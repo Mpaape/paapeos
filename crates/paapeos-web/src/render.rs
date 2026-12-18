@@ -7,7 +7,7 @@ use crate::routes::target_path;
 use crate::views::{
     hue_class, layout, meter, monogram, page_head, sparkline, still, usage_bar, Ctx,
 };
-use maud::{html, Markup};
+use maud::{html, Html};
 use paapeos_core::model::Health;
 use paapeos_core::presentation::ui::{
     Block, Card, CardStyle, Cell, Command, Field, FieldKind, LogLine, Screen, Stream, Tone,
@@ -16,7 +16,7 @@ use paapeos_core::presentation::ui::{
 /// Where every command and form of a screen is posted, but a restart.
 pub(crate) const COMMAND_PATH: &str = "/actions/command";
 
-fn status_pill(health: Health, label: &str) -> Markup {
+fn status_pill(health: Health, label: &str) -> Html {
     html! {
         span class=(format!("pill {}", health.slug())) { (label) }
     }
@@ -127,7 +127,7 @@ fn confirmation<'a>(cx: &'a Ctx, subject: Option<&str>, command: &Command) -> Op
 /// confirmation is a `<details>` element. Without a session (a token-only
 /// client) there is nothing to draw; a command this build does not know is
 /// its label, without a button.
-fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> Markup {
+fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> Html {
     let Some(csrf) = cx.csrf() else {
         return html! { "–" };
     };
@@ -216,7 +216,7 @@ fn cell_text(cell: &Cell) -> Option<&str> {
 }
 
 /// A cell; `subject` is the text of the cell that names its row.
-fn cell(cx: &Ctx, cell: &Cell, subject: Option<&str>) -> Markup {
+fn cell(cx: &Ctx, cell: &Cell, subject: Option<&str>) -> Html {
     match cell {
         Cell::Text { text } => html! { (text) },
         Cell::Code { text } => html! { code { (text) } },
@@ -266,7 +266,7 @@ fn href(card: &Card) -> Option<String> {
         })
 }
 
-fn poster(card: &Card) -> Markup {
+fn poster(card: &Card) -> Html {
     let inner = html! {
         span class="poster-mono" aria-hidden="true" { (monogram(&card.title)) }
         @if let Some(eyebrow) = &card.eyebrow { span class="poster-kind" { (eyebrow) } }
@@ -283,7 +283,7 @@ fn poster(card: &Card) -> Markup {
     }
 }
 
-fn panel(cx: &Ctx, card: &Card) -> Markup {
+fn panel(cx: &Ctx, card: &Card) -> Html {
     html! {
         article class="card" {
             header class="card-head" {
@@ -311,7 +311,7 @@ fn panel(cx: &Ctx, card: &Card) -> Markup {
     }
 }
 
-fn alert(card: &Card) -> Markup {
+fn alert(card: &Card) -> Html {
     let class = match &card.status {
         Some(status) => format!("card attention {}", status.health.slug()),
         None => "card attention".to_string(),
@@ -333,7 +333,7 @@ fn alert(card: &Card) -> Markup {
     }
 }
 
-fn heading(title: &str) -> Markup {
+fn heading(title: &str) -> Html {
     html! {
         @if !title.is_empty() { h2 { (title) } }
     }
@@ -342,7 +342,7 @@ fn heading(title: &str) -> Markup {
 /// Something to copy: the text, and a button that copies it. The button is
 /// hidden until the page's script finds a clipboard it may write to
 /// (ADR 11); without it the text is still there to select.
-fn copyable(cx: &Ctx, text: &str) -> Markup {
+fn copyable(cx: &Ctx, text: &str) -> Html {
     html! {
         div class="code-box" {
             pre { code { (text) } }
@@ -360,7 +360,7 @@ fn notice(
     text: &str,
     detail: Option<&String>,
     code: Option<&String>,
-) -> Markup {
+) -> Html {
     let (class, symbol) = match tone {
         Tone::Failed => ("state failed", "alert"),
         Tone::Good => ("state good", "check"),
@@ -383,7 +383,7 @@ fn notice(
     }
 }
 
-pub(crate) fn block(cx: &Ctx, block: &Block) -> Markup {
+pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
     match block {
         Block::Hero {
             eyebrow,
@@ -495,7 +495,7 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Markup {
                 section class="shelf" {
                     (heading(title))
                     p class="note" { (note) }
-                    @if let Some(code) = code { div class="qr-link" { (maud::PreEscaped(code)) } }
+                    @if let Some(code) = code { div class="qr-link" { (Html::from_already_escaped(code)) } }
                     (copyable(cx, text))
                 }
             }
@@ -507,7 +507,7 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Markup {
 
 /// One field of a form: its label, its control, its hint and its error,
 /// tied together for screen readers.
-fn field(item: &Field) -> Markup {
+fn field(item: &Field) -> Html {
     let id = format!("field-{}", item.name);
     let hint_id = format!("{id}-hint");
     let error_id = format!("{id}-error");
@@ -584,7 +584,7 @@ fn form(
     fields: &[Field],
     submit: &str,
     error: Option<&str>,
-) -> Markup {
+) -> Html {
     let (Some(csrf), Ok(json)) = (cx.csrf(), serde_json::to_string(command)) else {
         return html! {
             section class="shelf" {
@@ -624,7 +624,7 @@ fn form(
     }
 }
 
-fn field_or_hidden(item: &Field) -> Markup {
+fn field_or_hidden(item: &Field) -> Html {
     if item.kind == FieldKind::Hidden {
         html! { input type="hidden" name=(item.name) value=(item.value); }
     } else {
@@ -633,7 +633,7 @@ fn field_or_hidden(item: &Field) -> Markup {
 }
 
 /// Lines a program wrote, each marked with its stream.
-fn log(title: &str, note: Option<&str>, lines: &[LogLine]) -> Markup {
+fn log(title: &str, note: Option<&str>, lines: &[LogLine]) -> Html {
     html! {
         section class="shelf" {
             (heading(title))
@@ -656,7 +656,7 @@ fn log(title: &str, note: Option<&str>, lines: &[LogLine]) -> Markup {
     }
 }
 
-fn body(cx: &Ctx, screen: &Screen) -> Markup {
+fn body(cx: &Ctx, screen: &Screen) -> Html {
     let has_hero = matches!(screen.blocks.first(), Some(Block::Hero { .. }));
     html! {
         @if !has_hero { (page_head(&screen.title, Some(screen.module))) }
@@ -665,20 +665,20 @@ fn body(cx: &Ctx, screen: &Screen) -> Markup {
 }
 
 /// Draws any screen. A screen that opens with a hero needs no page heading.
-pub fn screen(cx: &Ctx, screen: &Screen) -> Markup {
+pub fn screen(cx: &Ctx, screen: &Screen) -> Html {
     layout(cx, &screen.title, body(cx, screen))
 }
 
 /// Draws a screen as a single card with no navigation: for a public page
 /// a visitor who is not signed in may open (Trust this device), which must
 /// not show the sections, the version or anything else of the lab.
-pub(crate) fn bare_screen(cx: &Ctx, screen: &Screen) -> Markup {
+pub(crate) fn bare_screen(cx: &Ctx, screen: &Screen) -> Html {
     crate::views::bare(cx, &screen.title, body(cx, screen))
 }
 
 /// Draws a screen that must not reload by itself: a form, or what a form
 /// sent back.
-pub(crate) fn still_screen(cx: &Ctx, screen: &Screen) -> Markup {
+pub(crate) fn still_screen(cx: &Ctx, screen: &Screen) -> Html {
     still(cx, &screen.title, body(cx, screen))
 }
 

@@ -21,6 +21,8 @@ struct Seen {
     auth: Option<String>,
     sid: Option<String>,
     body: Value,
+    /// The body as text, for the forms that are not JSON.
+    raw: String,
 }
 
 type Answer = fn(&Fake, &Seen) -> (StatusCode, Value);
@@ -64,6 +66,7 @@ async fn handle(
         auth: header("authorization"),
         sid: header("x-ftl-sid"),
         body: serde_json::from_slice(&body).unwrap_or(Value::Null),
+        raw: String::from_utf8_lossy(&body).into_owned(),
     };
     fake.seen.lock().unwrap().push(seen.clone());
     let (status, value) = (fake.answer)(&fake, &seen);
@@ -734,4 +737,327 @@ async fn an_older_opnsense_has_no_forwards_and_a_wrong_key_is_unauthorized() {
         Err(ProviderError::Unauthorized(_))
     ));
     assert!(credentials("nothing here").is_err());
+}
+
+// The Tailscale API v2, as its OpenAPI description (`?outputOpenapiSchema=true`)
+// and tailscale.com/kb/1215/oauth-clients describe it.
+const TS_DEVICES: &str = "/tailnet/-/devices?fields=all";
+
+fn tailscale_devices() -> Value {
+    json!({"devices": [
+        {"addresses": ["100.87.74.78", "fd7a:115c:a1e0:ac82:4843:ca90:697d:c36e"],
+         "id": "92960230385", "nodeId": "n292kg92CNTRL", "user": "ana@example.org",
+         "name": "laptop.tailfe8c.ts.net", "hostname": "laptop", "clientVersion": "v1.90.0",
+         "updateAvailable": false, "os": "linux", "created": "2026-01-01T05:23:30Z",
+         "connectedToControl": true, "keyExpiryDisabled": false,
+         "expires": "2027-06-30T04:44:05Z", "authorized": true, "isExternal": false,
+         "machineKey": "", "nodeKey": "nodekey:01234567890abcdef", "blocksIncomingConnections": false,
+         "enabledRoutes": [], "advertisedRoutes": [], "tags": [], "tailnetLockError": "",
+         "tailnetLockKey": "", "sshEnabled": false, "isEphemeral": false,
+         "clientConnectivity": {"endpoints": ["192.0.2.30:41641"], "mappingVariesByDestIP": false,
+             "latency": {"Dallas": {"latencyMs": 60.4}}, "clientSupports": {"hairPinning": null, "ipv6": false,
+             "pcp": false, "pmp": false, "udp": true, "upnp": false}}},
+        {"addresses": ["100.87.74.79"], "id": "92960230386", "nodeId": "n393kg93CNTRL",
+         "user": "ana@example.org", "name": "router.tailfe8c.ts.net", "hostname": "router",
+         "os": "linux", "connectedToControl": true, "keyExpiryDisabled": true,
+         "expires": "0001-01-01T00:00:00Z", "authorized": true,
+         "advertisedRoutes": ["192.0.2.0/24", "198.51.100.0/24", "0.0.0.0/0", "::/0"],
+         "enabledRoutes": ["192.0.2.0/24", "0.0.0.0/0", "::/0"], "tags": ["tag:router"]},
+        {"addresses": ["100.87.74.80"], "id": "92960230387", "nodeId": "n494kg94CNTRL",
+         "user": "bia@example.org", "name": "old-phone.tailfe8c.ts.net", "hostname": "old-phone",
+         "os": "android", "connectedToControl": false, "lastSeen": "2026-02-01T10:00:00Z",
+         "keyExpiryDisabled": false, "expires": "2026-03-01T00:00:00Z", "authorized": true,
+         "advertisedRoutes": [], "enabledRoutes": [], "tags": []},
+        {"addresses": ["100.87.74.81"], "id": "92960230388", "nodeId": "n595kg95CNTRL",
+         "user": "bia@example.org", "name": "new-tv.tailfe8c.ts.net", "hostname": "new-tv",
+         "os": "linux", "connectedToControl": false, "keyExpiryDisabled": false,
+         "expires": "2027-06-30T04:44:05Z", "authorized": false, "tags": []}
+    ]})
+}
+
+fn tailscale_keys() -> Value {
+    json!({"keys": [
+        {"id": "kAuth1CNTRL", "keyType": "auth", "expirySeconds": 7_776_000,
+         "created": "2026-10-01T00:00:00Z", "expires": "2026-12-30T00:00:00Z",
+         "capabilities": {"devices": {"create": {"reusable": false, "ephemeral": false,
+             "preauthorized": true, "tags": ["tag:router"]}}},
+         "description": "router", "userId": "uAna1CNTRL"},
+        {"id": "kApi1CNTRL", "keyType": "api", "expirySeconds": 7_776_000,
+         "created": "2026-01-01T00:00:00Z", "expires": "2026-04-01T00:00:00Z",
+         "scopes": ["all:read"], "description": "", "userId": "uAna1CNTRL"},
+        {"id": "kOld1CNTRL"}
+    ]})
+}
+
+fn tailscale_answer(_fake: &Fake, seen: &Seen) -> (StatusCode, Value) {
+    if seen.method == "POST" && seen.path == "/oauth/token" {
+        return if seen.raw.contains("client_id=kClient1CNTRL")
+            && seen.raw.contains("client_secret=tskey-client-SECRET")
+        {
+            (
+                StatusCode::OK,
+                json!({"access_token": "tskey-api-FROM-OAUTH", "token_type": "Bearer",
+                       "expires_in": 3600, "scope": "devices:core:read"}),
+            )
+        } else {
+            (
+                StatusCode::UNAUTHORIZED,
+                json!({"message": "invalid client"}),
+            )
+        };
+    }
+    if !matches!(
+        seen.auth.as_deref(),
+        Some("Bearer tskey-api-READ" | "Bearer tskey-api-FROM-OAUTH")
+    ) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            json!({"message": "API token invalid"}),
+        );
+    }
+    match (seen.method.as_str(), seen.path.as_str()) {
+        ("GET", TS_DEVICES) => (StatusCode::OK, tailscale_devices()),
+        ("GET", "/tailnet/-/keys") => (StatusCode::OK, tailscale_keys()),
+        ("GET", "/tailnet/-/keys/kOld1CNTRL") => (
+            StatusCode::OK,
+            json!({"id": "kOld1CNTRL", "key": "", "keyType": "auth",
+                   "created": "2025-01-01T00:00:00Z", "expires": "2025-04-01T00:00:00Z",
+                   "invalid": true}),
+        ),
+        // A tailnet the token does not belong to.
+        ("GET", path) if path.starts_with("/tailnet/T9999CNTRL/") => (
+            StatusCode::NOT_FOUND,
+            json!({"message": "tailnet not found"}),
+        ),
+        // An answer cut short by a proxy.
+        ("GET", path) if path.starts_with("/tailnet/Tbroken/") => {
+            (StatusCode::OK, json!("{\"devices\": [{\"nodeId\": "))
+        }
+        // An answer far longer than any tailnet's.
+        ("GET", path) if path.starts_with("/tailnet/Thuge/") => (
+            StatusCode::OK,
+            Value::String(" ".repeat(super::tailscale::DEVICES_MAX + 1)),
+        ),
+        _ => (StatusCode::NOT_FOUND, json!({"message": "not found"})),
+    }
+}
+
+fn tailscale_with(url: &str, tailnet: Option<&str>, token: &str) -> super::tailscale::Tailscale {
+    super::tailscale::Tailscale::new(
+        reqwest::Client::new(),
+        Some(url),
+        tailnet.map(str::to_string),
+        super::tailscale::Credential {
+            token_file: password_file("tailscale", token),
+            oauth_client_id: None,
+        },
+    )
+}
+
+#[tokio::test]
+async fn tailscale_reads_who_is_in_what_they_offer_and_when_keys_end() {
+    use paapeos_core::network::access::{KeyExpiry, KeyKind};
+    use paapeos_core::network::AccessPath;
+    let (url, fake) = serve(tailscale_answer, &[]).await;
+    let tailnet = tailscale_with(&url, None, "tskey-api-READ");
+    assert!(tailnet.read_only());
+    let peers = tailnet.peers().await.unwrap();
+    assert_eq!(fake.paths(), vec![format!("GET {TS_DEVICES}")]);
+    assert_eq!(peers.len(), 4);
+
+    let laptop = &peers[0];
+    assert_eq!(laptop.id, "n292kg92CNTRL", "the preferred id, nodeId");
+    assert_eq!(laptop.name, "laptop");
+    assert_eq!(laptop.owner.as_deref(), Some("ana@example.org"));
+    assert_eq!(laptop.addresses.len(), 2);
+    assert_eq!(laptop.online, Some(true));
+    assert_eq!(laptop.key_expiry, Some(KeyExpiry::At { at: 1_814_330_645 }));
+    assert!(laptop.enabled);
+    assert_eq!(laptop.routes.as_deref(), Some(&[][..]), "offers nothing");
+
+    let router = &peers[1];
+    assert_eq!(router.owner.as_deref(), Some("tag:router"), "a tag owns it");
+    assert_eq!(router.key_expiry, Some(KeyExpiry::Never));
+    let routes = router.routes.as_ref().unwrap();
+    assert_eq!(routes.len(), 4);
+    assert!(routes
+        .iter()
+        .any(|r| r.prefix == "192.0.2.0/24" && r.approved));
+    assert!(
+        routes
+            .iter()
+            .any(|r| r.prefix == "198.51.100.0/24" && !r.approved),
+        "advertised and waiting for approval"
+    );
+    assert!(routes.iter().filter(|r| r.is_exit()).all(|r| r.approved));
+
+    let old = &peers[2];
+    assert_eq!(old.online, Some(false));
+    assert!(old.last_seen.is_some());
+    assert!(!old.enabled, "its key ended");
+
+    let tv = &peers[3];
+    assert!(!tv.enabled, "not approved by an administrator yet");
+    assert!(tv.routes.is_none(), "the answer did not say what it offers");
+
+    let keys = tailnet.keys().await.unwrap();
+    assert_eq!(keys.len(), 3);
+    assert_eq!(keys[0].kind, KeyKind::Auth);
+    assert_eq!(keys[0].description.as_deref(), Some("router"));
+    assert_eq!(keys[0].expires, Some(1_798_588_800));
+    assert_eq!(keys[1].kind, KeyKind::Api);
+    assert_eq!(keys[1].description, None, "an empty description is none");
+    assert_eq!(keys[2].id, "kOld1CNTRL");
+    assert_eq!(
+        keys[2].expires,
+        Some(1_743_465_600),
+        "read again on its own"
+    );
+    assert!(fake
+        .paths()
+        .contains(&"GET /tailnet/-/keys/kOld1CNTRL".to_string()));
+    assert!(fake
+        .seen()
+        .iter()
+        .all(|seen| seen.auth.as_deref() == Some("Bearer tskey-api-READ")));
+}
+
+#[tokio::test]
+async fn tailscale_never_enrols_nor_revokes() {
+    use paapeos_core::network::AccessPath;
+    let (url, fake) = serve(tailscale_answer, &[]).await;
+    let tailnet = tailscale_with(&url, None, "tskey-api-READ");
+    assert!(matches!(
+        tailnet.enrol("tablet").await,
+        Err(ProviderError::Unsupported(_))
+    ));
+    assert!(matches!(
+        tailnet.revoke("n292kg92CNTRL").await,
+        Err(ProviderError::Unsupported(_))
+    ));
+    assert!(fake.seen().is_empty(), "nothing was asked");
+}
+
+#[tokio::test]
+async fn tailscale_signs_in_with_an_oauth_client_and_keeps_its_token() {
+    use paapeos_core::network::AccessPath;
+    let (url, fake) = serve(tailscale_answer, &[]).await;
+    let tailnet = super::tailscale::Tailscale::new(
+        reqwest::Client::new(),
+        Some(&url),
+        None,
+        super::tailscale::Credential {
+            token_file: password_file("tailscale-oauth", "tskey-client-SECRET"),
+            oauth_client_id: Some("kClient1CNTRL".into()),
+        },
+    );
+    assert_eq!(tailnet.peers().await.unwrap().len(), 4);
+    assert_eq!(tailnet.peers().await.unwrap().len(), 4);
+    assert_eq!(
+        fake.paths(),
+        vec![
+            "POST /oauth/token".to_string(),
+            format!("GET {TS_DEVICES}"),
+            format!("GET {TS_DEVICES}"),
+        ],
+        "one token for both reads"
+    );
+    assert!(fake.seen()[1..]
+        .iter()
+        .all(|seen| seen.auth.as_deref() == Some("Bearer tskey-api-FROM-OAUTH")));
+
+    let (url, _) = serve(tailscale_answer, &[]).await;
+    let wrong = super::tailscale::Tailscale::new(
+        reqwest::Client::new(),
+        Some(&url),
+        None,
+        super::tailscale::Credential {
+            token_file: password_file("tailscale-oauth-2", "tskey-client-WRONG"),
+            oauth_client_id: Some("kClient1CNTRL".into()),
+        },
+    );
+    assert!(matches!(
+        wrong.peers().await,
+        Err(ProviderError::Unauthorized(_))
+    ));
+}
+
+#[tokio::test]
+async fn tailscale_says_what_went_wrong_and_never_makes_a_list_up() {
+    use paapeos_core::network::AccessPath;
+    let (url, _) = serve(tailscale_answer, &[]).await;
+    let wrong = tailscale_with(&url, None, "tskey-api-WRONG");
+    assert!(matches!(
+        wrong.peers().await,
+        Err(ProviderError::Unauthorized(_))
+    ));
+    assert!(matches!(
+        wrong.keys().await,
+        Err(ProviderError::Unauthorized(_))
+    ));
+    let elsewhere = tailscale_with(&url, Some("T9999CNTRL"), "tskey-api-READ");
+    assert!(matches!(
+        elsewhere.peers().await,
+        Err(ProviderError::NotFound(_))
+    ));
+    let broken = tailscale_with(&url, Some("Tbroken"), "tskey-api-READ");
+    assert!(matches!(
+        broken.peers().await,
+        Err(ProviderError::Invalid(_))
+    ));
+    let huge = tailscale_with(&url, Some("Thuge"), "tskey-api-READ");
+    match huge.peers().await {
+        Err(ProviderError::Invalid(message)) => assert!(message.contains("longer than")),
+        other => panic!("a body too long was read: {other:?}"),
+    }
+    // A body without the list is an error, never an empty tailnet.
+    assert!(super::tailscale::parse_devices(&json!({"message": "x"}), 0).is_err());
+    assert!(super::tailscale::parse_token(&json!({"token_type": "Bearer"})).is_err());
+}
+
+#[test]
+fn a_tailscale_device_without_the_fields_says_it_does_not_know() {
+    // With `fields=default` the API gives no state, no expiry, no routes.
+    let body = json!({"devices": [{"addresses": ["100.64.0.1"], "id": "1", "nodeId": "nA1CNTRL",
+        "user": "ana@example.org", "name": "box.tailfe8c.ts.net", "hostname": "box",
+        "clientVersion": "v1.90.0", "updateAvailable": false, "os": "linux"}]});
+    let peers = super::tailscale::parse_devices(&body, 0).unwrap();
+    assert_eq!(peers[0].online, None);
+    assert_eq!(peers[0].key_expiry, None);
+    assert_eq!(peers[0].routes, None);
+    assert!(peers[0].enabled, "nothing says it cannot come in");
+}
+
+#[tokio::test]
+async fn tailscale_fails_like_every_adapter() {
+    use crate::fake::{check_failures, Reply};
+    use paapeos_core::network::AccessPath;
+    let routes = || {
+        vec![
+            (
+                "GET /tailnet/-/devices",
+                Reply::json(tailscale_devices().to_string()),
+            ),
+            (
+                "GET /tailnet/-/keys",
+                Reply::json(json!({"keys": []}).to_string()),
+            ),
+        ]
+    };
+    let read = |client, url: String, token| async move {
+        let tailnet = super::tailscale::Tailscale::new(
+            client,
+            Some(&url),
+            None,
+            super::tailscale::Credential {
+                token_file: token,
+                oauth_client_id: None,
+            },
+        );
+        let peers = tailnet.peers().await?;
+        let keys = tailnet.keys().await?;
+        Ok((peers.len(), keys.len()))
+    };
+    check_failures(routes, 0, super::tailscale::DEVICES_MAX, read).await;
+    check_failures(routes, 1, super::tailscale::KEYS_MAX, read).await;
 }

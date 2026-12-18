@@ -15,14 +15,43 @@ label and a human role. The server issues a random 256-bit ticket. Only
 its digest and grant live in a bounded, ten-minute, in-memory collection.
 The terminal displays the link and a QR encoding the same link.
 
-A browser opens the link and receives a remembered session, then a
-redirect to a clean URL. A native client posts the ticket for a device
+The ticket is in the link's fragment: `https://…/device/enrol#<ticket>`.
+A browser never sends a fragment to a server, so the ticket reaches no
+access log, no reverse proxy and no `Referer`, and no answer ever names
+it in a `Location`. `GET /device/enrol` is the same page for every
+invitation: it spends nothing and reveals nothing (not the label, the
+role nor who invited), so a chat's link preview, a mail or antivirus
+scanner and a browser's prefetch that fetch it leave the invitation,
+whatever headers they send. The page's script, served with the others
+under the content security policy (`script-src 'self'`, no inline
+script), copies the fragment into the form's hidden field, takes it off
+the address and the history entry, and only then enables the button.
+Only the button, a `POST /device/enrol` with the ticket in its body,
+redeems it and gives a remembered session, then a redirect to `/`. That
+`POST` is refused when its `Origin` names another host or its
+`Sec-Fetch-Site` is not `same-origin`, and an unknown, spent, expired or
+malformed ticket gets the same answer (410). The page carries
+`Referrer-Policy: no-referrer` and `Cache-Control: no-store`. A native
+client posts the ticket to `POST /api/v1/device/enrol` for a device
 credential. Both paths consume the same grant atomically. Both use the
 existing session store, issuer fingerprint, role checks and revocation.
-Issuance and redemption are audited without the ticket or URL.
+
+Each invitation has a short random id, returned with the link and no part
+of the ticket. The audit log names it: `device.invite` with the label and
+role, `device.enrol` with what redeemed it (a browser or a program), its
+rough name and its address as the trusted-proxy rule gives it, and
+`device.expire`. Neither the ticket nor the link is ever logged or
+audited. The session an invitation opens records the issuing token's
+origin as `approved_by` and its address in `approved_from`: it ends when
+that token leaves the configuration or is replaced, as the sessions
+approved from a page end with their approver. A device a token approves
+through the API is tied to the token the same way.
 
 For an existing short code, a configured personal token can approve
-through the API under the same role ceiling as the approval screen.
+through the API under the same role ceiling as the approval screen. It
+first sees what asks, as the page shows it (`POST /api/v1/device/lookup`:
+kind, name, address, when); `paapeos devices approve` shows that and asks
+before approving, unless told `--yes`.
 An operator grant requires the operator's own credential. A delegated
 session cannot stand in for this proof.
 
@@ -30,15 +59,20 @@ session cannot stand in for this proof.
 
 A restart discards unused tickets. Remembered devices survive, so
 invitations require persistent session storage. Whoever opens the link
-first can take the grant. Show it privately and avoid preview services.
-The browser entry point is a narrow exception to ADR 12's URL rule.
-Use HTTPS, suppress query logging at every proxy, forbid caching and
-referrer forwarding, and never include a reusable secret in the link.
+first and presses the button can take the grant. Show it privately.
+The page needs its script to read the fragment: a browser without
+JavaScript sees the page and a hint, and cannot redeem. The ticket never
+travels in an address, so ADR 12's URL rule holds without exception;
+still use HTTPS.
 
 ## Alternatives
 
-A short code alone still needs a second interaction. A URL fragment
-would hide the ticket from the transport logs but would require client
-scripting before a browser could sign in. Storing pending invitations
-on disk would extend their lifetime across restarts without helping an
-already enrolled device.
+Keeping the ticket in the query and exchanging it at once for a cookie
+on a redirect, with no script, was tried first: the first request still
+carries the ticket in its address, so a reverse proxy's access log keeps
+it. A page that redeems on `GET` unless the request looks like a
+prefetch, as first merged, is spent by any preview or scanner that sends
+none of those headers. A page that shows what the invitation grants
+before the button would tell whoever holds the link who invited and with
+which role. Storing pending invitations on disk would extend their
+lifetime across restarts without helping an already enrolled device.

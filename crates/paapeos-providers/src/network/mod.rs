@@ -7,6 +7,7 @@ pub mod adguard;
 pub mod headscale;
 pub mod opnsense;
 pub mod pihole;
+pub mod tailscale;
 pub mod wg_easy;
 
 use crate::http::status_error;

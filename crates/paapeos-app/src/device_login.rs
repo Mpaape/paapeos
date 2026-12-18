@@ -43,6 +43,10 @@ pub const APPROVE_ACTION: &str = "device.approve";
 pub const DENY_ACTION: &str = "device.deny";
 /// The audit name of a request that expired before it was collected.
 pub const EXPIRE_ACTION: &str = "device.expire";
+/// The audit name of an operator inviting a device.
+pub const INVITE_ACTION: &str = "device.invite";
+/// The audit name of an invitation redeemed.
+pub const ENROL_ACTION: &str = "device.enrol";
 /// The audit name of a person looking up user codes too often.
 pub const LOOKUP_ACTION: &str = "device.lookup";
 /// Who the audit log names for a device that is not signed in yet.
@@ -181,6 +185,31 @@ pub struct Waiting {
     pub expires_at: u64,
 }
 
+/// An invitation an operator makes, before it is kept.
+#[derive(Debug, Clone)]
+pub struct NewInvitation {
+    /// A short random id that names it in the audit log; never the ticket
+    /// nor a part of it.
+    pub id: String,
+    /// The digest of its ticket.
+    pub secret: SecretDigest,
+    /// The label the device will have under Devices.
+    pub device: String,
+    /// The role it signs in with.
+    pub role: Role,
+}
+
+/// Who redeems an invitation, as the audit log records it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Redeemer {
+    /// What will hold the session: a browser, or a program.
+    pub kind: SessionKind,
+    /// A rough name for the device, from its user agent; may be empty.
+    pub device: String,
+    /// Its address, as the trusted-proxy rule gives it; may be empty.
+    pub from: String,
+}
+
 /// A person authorising a device through a session or their configured token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Approver {
@@ -228,7 +257,9 @@ pub struct Grant {
     pub device: String,
     /// The approver's device, by its rough name.
     pub approved_from: String,
-    /// The approver's session.
+    /// The approver's session, or, when a token approved or invited
+    /// without one, that token's origin (`token:…`): the session lasts only
+    /// while what approved it does.
     pub approved_by: Option<String>,
     /// Whether the approver asked that a browser stay signed in.
     pub remember: bool,
@@ -433,30 +464,59 @@ pub struct DeviceLogins {
 }
 
 struct Invitation {
+    id: String,
     secret: SecretDigest,
     expires_at: u64,
     grant: Grant,
 }
 
 impl Invitation {
+    fn describe(&self) -> String {
+        let device: String = self.grant.device.chars().take(60).collect();
+        format!(
+            "invitation {}: device {device} as {}",
+            self.id,
+            self.grant.principal.role.slug()
+        )
+    }
+
     fn audit(&self, action: &str, outcome: AuditOutcome, now: u64) -> AuditEvent {
         event(
             &self.grant.principal.name,
             action,
-            format!(
-                "device {} as {}",
-                self.grant.device,
-                self.grant.principal.role.slug()
-            ),
+            self.describe(),
             outcome,
             now,
         )
     }
 }
 
+/// What the audit log says of who redeemed an invitation.
+fn redeemed_by(by: &Redeemer) -> String {
+    let kind = match by.kind {
+        SessionKind::Device => "program",
+        _ => "browser",
+    };
+    let device: String = by.device.chars().take(60).collect();
+    let from: String = by.from.chars().take(80).collect();
+    let mut text = format!(", redeemed by a {kind}");
+    if !device.is_empty() {
+        text.push_str(" (");
+        text.push_str(&device);
+        text.push(')');
+    }
+    if !from.is_empty() {
+        text.push_str(" from ");
+        text.push_str(&from);
+    }
+    text
+}
+
 impl DeviceLogins {
     /// Pre-authorise one device with the operator's own token. Only the
     /// digest of the ticket is retained. Returns the lifetime in seconds.
+    /// The session it opens is tied to that token (`approved_by` is its
+    /// origin).
     ///
     /// # Errors
     ///
@@ -465,11 +525,15 @@ impl DeviceLogins {
     pub async fn invite(
         &self,
         by: &Approver,
-        secret: SecretDigest,
-        device: String,
-        role: Role,
+        new: NewInvitation,
         now: u64,
     ) -> Result<u64, DeviceError> {
+        let NewInvitation {
+            id,
+            secret,
+            device,
+            role,
+        } = new;
         if by.session.is_some()
             || by.principal.role != Role::Operator
             || by.origin_role != Role::Operator
@@ -489,6 +553,7 @@ impl DeviceLogins {
             return Err(DeviceError::Full);
         }
         let invitation = Invitation {
+            id,
             secret,
             expires_at: now.saturating_add(REQUEST_TTL),
             grant: Grant {
@@ -501,12 +566,12 @@ impl DeviceLogins {
                 kind: SessionKind::Browser,
                 device,
                 approved_from: by.device.clone(),
-                approved_by: None,
+                approved_by: Some(by.origin.clone()),
                 remember: true,
             },
         };
         self.record(
-            invitation.audit("device.invite", AuditOutcome::Succeeded, now),
+            invitation.audit(INVITE_ACTION, AuditOutcome::Succeeded, now),
             "invitation could not be recorded",
         )
         .await?;
@@ -514,26 +579,43 @@ impl DeviceLogins {
         Ok(REQUEST_TTL)
     }
 
-    /// Consume once under the same lock for browser and native callers.
-    /// If opening a session subsequently fails a new invitation is needed.
+    /// Consume once under the same lock for browser and native callers,
+    /// for `by`, who is recorded with the invitation's id: what holds the
+    /// session, its rough name and its address. If opening a session
+    /// subsequently fails a new invitation is needed.
     ///
     /// # Errors
     ///
-    /// Unknown, spent and expired tickets are indistinguishable. A failed
-    /// audit write leaves a valid ticket unspent.
-    pub async fn redeem(&self, secret: &SecretDigest, now: u64) -> Result<Grant, DeviceError> {
+    /// Unknown, spent and expired tickets are indistinguishable
+    /// ([`DeviceError::NotFound`]). A failed audit write leaves a valid
+    /// ticket unspent.
+    pub async fn redeem(
+        &self,
+        secret: &SecretDigest,
+        by: &Redeemer,
+        now: u64,
+    ) -> Result<Grant, DeviceError> {
         let mut invitations = self.invitations.lock().await;
         self.expire_invitations(&mut invitations, now).await?;
         let index = invitations
             .iter()
             .position(|i| i.secret.matches(secret))
             .ok_or(DeviceError::NotFound)?;
+        let invitation = &invitations[index];
         self.record(
-            invitations[index].audit("device.enrol", AuditOutcome::Succeeded, now),
+            event(
+                &invitation.grant.principal.name,
+                ENROL_ACTION,
+                format!("{}{}", invitation.describe(), redeemed_by(by)),
+                AuditOutcome::Succeeded,
+                now,
+            ),
             "ticket redemption could not be recorded",
         )
         .await?;
-        Ok(invitations.swap_remove(index).grant)
+        let mut grant = invitations.swap_remove(index).grant;
+        grant.kind = by.kind;
+        Ok(grant)
     }
 
     async fn expire_invitations(
@@ -799,7 +881,7 @@ impl DeviceLogins {
                     kind: pending.kind,
                     device: pending.device.clone(),
                     approved_from: by.device.clone(),
-                    approved_by: by.session.clone(),
+                    approved_by: by.session.clone().or_else(|| Some(by.origin.clone())),
                     remember,
                 })),
             ),
@@ -1064,22 +1146,47 @@ mod tests {
             .collect()
     }
 
+    fn invitation(id: &str, secret: u8) -> NewInvitation {
+        NewInvitation {
+            id: id.to_string(),
+            secret: digest(secret),
+            device: "Pocket".to_string(),
+            role: Role::Viewer,
+        }
+    }
+
+    fn browser() -> Redeemer {
+        Redeemer {
+            kind: SessionKind::Browser,
+            device: "Firefox · Android".to_string(),
+            from: "192.0.2.20".to_string(),
+        }
+    }
+
+    /// The operator inviting with their own token: no session.
+    fn issuer() -> Approver {
+        Approver {
+            session: None,
+            device: "API (192.0.2.5)".to_string(),
+            ..approver(Role::Operator)
+        }
+    }
+
     #[tokio::test]
     async fn device_invite_expires_on_the_deadline_and_cannot_be_delegated() {
         let Lab { logins, audit } = lab();
-        let mut issuer = approver(Role::Operator);
-        let grant = || "Pocket".to_string();
+        let delegated = approver(Role::Operator);
         assert!(logins
-            .invite(&issuer, digest(9), grant(), Role::Viewer, 1)
+            .invite(&delegated, invitation("i9", 9), 1)
             .await
             .is_err());
-        issuer.session = None;
+        let issuer = issuer();
         logins
-            .invite(&issuer, digest(9), grant(), Role::Viewer, 1)
+            .invite(&issuer, invitation("i9", 9), 1)
             .await
             .unwrap();
         assert!(matches!(
-            logins.redeem(&digest(9), 1 + REQUEST_TTL).await,
+            logins.redeem(&digest(9), &browser(), 1 + REQUEST_TTL).await,
             Err(DeviceError::NotFound)
         ));
         assert!(actions(&audit)
@@ -1087,13 +1194,113 @@ mod tests {
             .iter()
             .any(|(_, action, _)| action == EXPIRE_ACTION));
         logins
-            .invite(&issuer, digest(10), grant(), Role::Viewer, 3 + REQUEST_TTL)
+            .invite(&issuer, invitation("i10", 10), 3 + REQUEST_TTL)
             .await
             .unwrap();
-        assert!(logins.redeem(&digest(11), 4 + REQUEST_TTL).await.is_err());
-        let granted = logins.redeem(&digest(10), 4 + REQUEST_TTL).await.unwrap();
+        assert!(logins
+            .redeem(&digest(11), &browser(), 4 + REQUEST_TTL)
+            .await
+            .is_err());
+        let granted = logins
+            .redeem(&digest(10), &browser(), 4 + REQUEST_TTL)
+            .await
+            .unwrap();
         assert_eq!(granted.principal.role, Role::Viewer);
-        assert!(logins.redeem(&digest(10), 4 + REQUEST_TTL).await.is_err());
+        assert!(logins
+            .redeem(&digest(10), &browser(), 4 + REQUEST_TTL)
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn an_invitation_records_which_it_was_and_who_redeemed_it() {
+        let Lab { logins, audit } = lab();
+        logins
+            .invite(&issuer(), invitation("a1b2c3d4", 1), 10)
+            .await
+            .unwrap();
+        let program = Redeemer {
+            kind: SessionKind::Device,
+            device: "paapeos 0.13 · linux".to_string(),
+            from: "192.0.2.30 (via 192.0.2.1)".to_string(),
+        };
+        let grant = logins.redeem(&digest(1), &program, 20).await.unwrap();
+        assert_eq!(grant.kind, SessionKind::Device);
+        let events = AuditLog::recent(audit.as_ref(), 10).await.unwrap();
+        let invited = events
+            .iter()
+            .find(|event| event.action == INVITE_ACTION)
+            .unwrap();
+        assert_eq!(invited.actor, "phone");
+        assert_eq!(
+            invited.target,
+            "invitation a1b2c3d4: device Pocket as viewer"
+        );
+        let enrolled = events
+            .iter()
+            .find(|event| event.action == ENROL_ACTION)
+            .unwrap();
+        assert_eq!(
+            enrolled.target,
+            "invitation a1b2c3d4: device Pocket as viewer, redeemed by a program \
+             (paapeos 0.13 · linux) from 192.0.2.30 (via 192.0.2.1)"
+        );
+    }
+
+    #[tokio::test]
+    async fn what_a_token_invites_or_approves_is_tied_to_that_token() {
+        let Lab { logins, .. } = lab();
+        let issuer = issuer();
+        logins
+            .invite(&issuer, invitation("i1", 1), 10)
+            .await
+            .unwrap();
+        let grant = logins.redeem(&digest(1), &browser(), 11).await.unwrap();
+        assert_eq!(grant.approved_by.as_deref(), Some("token:0011"));
+        assert_eq!(grant.approved_from, "API (192.0.2.5)");
+        logins
+            .request(ask("r", 2, "BCDFGHJK", SessionKind::Device), 12)
+            .await
+            .unwrap();
+        let viewer = Decision::Approve {
+            role: Role::Viewer,
+            remember: false,
+        };
+        logins
+            .decide(&issuer, "BCDFGHJK", viewer, 13)
+            .await
+            .unwrap();
+        let Poll::Approved(grant) = logins
+            .poll("r", &digest(2), SessionKind::Device, 20)
+            .await
+            .unwrap()
+        else {
+            panic!("approved");
+        };
+        assert_eq!(grant.approved_by.as_deref(), Some("token:0011"));
+    }
+
+    #[tokio::test]
+    async fn at_most_sixteen_invitations_wait_at_once() {
+        let Lab { logins, .. } = lab();
+        let issuer = issuer();
+        for n in 0..MAX_PENDING {
+            let secret = u8::try_from(n).unwrap();
+            logins
+                .invite(&issuer, invitation(&format!("i{n}"), secret), 10)
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            logins.invite(&issuer, invitation("full", 99), 10).await,
+            Err(DeviceError::Full)
+        );
+        // One redeemed makes room for one more.
+        logins.redeem(&digest(0), &browser(), 11).await.unwrap();
+        logins
+            .invite(&issuer, invitation("again", 99), 12)
+            .await
+            .unwrap();
     }
 
     #[test]

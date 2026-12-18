@@ -17,14 +17,55 @@ use serde_json::{json, Value};
 use std::io::{IsTerminal, Write};
 
 /// Runs the command line of this process and returns its exit code.
-pub async fn main() -> std::process::ExitCode {
-    let cli = match <Cli as clap::Parser>::try_parse() {
+///
+/// What [`start`] does with the process's arguments and standard output.
+pub fn main() -> std::process::ExitCode {
+    let args: Vec<_> = std::env::args_os().collect();
+    start(args, &mut std::io::stdout())
+}
+
+/// Runs one command line, from the program's name on, and returns its exit
+/// code; what it prints goes to `out`, its errors to standard error (as
+/// JSON to `out` with `--json`).
+///
+/// The command runs on a thread with
+/// [`PROGRAM_STACK_BYTES`](paapeos_core::stack::PROGRAM_STACK_BYTES) of
+/// stack, the same on every system, whatever stack the caller has: built
+/// unoptimised, parsing the command line alone needs more than the one
+/// mebibyte Windows gives a program's first thread.
+pub fn start<I, T>(args: I, out: &mut (dyn Write + Send)) -> std::process::ExitCode
+where
+    I: IntoIterator<Item = T> + Send,
+    T: Into<std::ffi::OsString> + Clone,
+{
+    let ran = paapeos_core::stack::on_program_stack(move || {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()?;
+        Ok::<_, std::io::Error>(runtime.block_on(command_line(args, out)))
+    });
+    match ran.and_then(|code| code) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("paapeos: cannot start: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+/// Parses a command line and runs it.
+async fn command_line<I, T>(args: I, out: &mut dyn Write) -> std::process::ExitCode
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString> + Clone,
+{
+    let cli = match <Cli as clap::Parser>::try_parse_from(args) {
         Ok(cli) => cli,
         Err(error) => error.exit(),
     };
     let json = cli.global.json;
-    let mut stdout = std::io::stdout();
-    match run(&cli, &mut stdout).await {
+    match run(&cli, &mut *out).await {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(CliError::OutputClosed) => std::process::ExitCode::SUCCESS,
         Err(error) => {
@@ -37,7 +78,7 @@ pub async fn main() -> std::process::ExitCode {
                         json!({ "error": { "kind": error.kind(), "message": error.to_string() } })
                     }
                 };
-                let _ = writeln!(stdout, "{}", pretty(&body));
+                let _ = writeln!(out, "{}", pretty(&body));
             } else {
                 eprintln!("paapeos: {}", clean(&error.to_string()));
                 if let Some(envelope) = error.envelope() {
@@ -196,7 +237,10 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
                 } else {
                     let heading = ctx.texts.fill(
                         "cli.devices.invited",
-                        &[("seconds", &invitation.expires_in.to_string())],
+                        &[
+                            ("id", &clean(&invitation.id)),
+                            ("seconds", &invitation.expires_in.to_string()),
+                        ],
                     );
                     let qr = invitation_qr(&invitation.url, ctx.paint.color)?;
                     ctx.write(&format!("{heading}\n{}\n{qr}", clean(&invitation.url)))
@@ -207,7 +251,18 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
                 role,
                 remember,
                 name,
+                yes,
             } => {
+                if !yes {
+                    if !std::io::stdin().is_terminal() {
+                        return Err(CliError::Usage(ctx.t("cli.devices.needs_tty")));
+                    }
+                    let asking = client.lookup_device(code).await?;
+                    eprintln!("{}", describe_asking(&asking, &ctx));
+                    if !confirm(&ctx.t("cli.devices.confirm"))? {
+                        return Err(CliError::Cancelled(ctx.t("cli.cancelled")));
+                    }
+                }
                 let reply = client
                     .approve_device(code, *role, *remember, name.as_deref())
                     .await?;
@@ -1215,6 +1270,33 @@ async fn device_login(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliE
     }
 }
 
+/// What a waiting device is, as `paapeos devices approve` shows it before
+/// asking: its code, kind, name, address and when it asked.
+fn describe_asking(asking: &paapeos_core::session::DeviceAsking, ctx: &Ctx<'_>) -> String {
+    let unknown = ctx.t("cli.devices.unknown");
+    let or_unknown = |text: &str| {
+        if text.trim().is_empty() {
+            unknown.clone()
+        } else {
+            clean(text)
+        }
+    };
+    let kind = match asking.kind {
+        SessionKind::Device => ctx.t("cli.devices.kind_program"),
+        _ => ctx.t("cli.devices.kind_browser"),
+    };
+    ctx.texts.fill(
+        "cli.devices.asking",
+        &[
+            ("code", &clean(&asking.user_code)),
+            ("kind", &kind),
+            ("device", &or_unknown(&asking.device)),
+            ("from", &or_unknown(&asking.from)),
+            ("when", &clean(&asking.requested_at)),
+        ],
+    )
+}
+
 /// Each character encodes two rows of modules, with a four-module
 /// quiet zone. Keep the background light on a dark terminal.
 fn invitation_qr(link: &str, color: bool) -> Result<String, CliError> {
@@ -1467,6 +1549,45 @@ async fn logout(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn approving_from_the_terminal_shows_what_asks() {
+        let texts = Texts::new(crate::Lang::En);
+        let mut out = Vec::new();
+        let ctx = Ctx {
+            texts: &texts,
+            paint: Paint { color: false },
+            json: false,
+            out: &mut out,
+        };
+        let mut asking = paapeos_core::session::DeviceAsking {
+            user_code: "BCDF-GHJK".to_string(),
+            kind: SessionKind::Device,
+            device: "paapeos 0.13 · linux".to_string(),
+            from: "192.0.2.10".to_string(),
+            requested_at: "2026-01-02T03:04:05Z".to_string(),
+            expires_at: "2026-01-02T03:14:05Z".to_string(),
+        };
+        let shown = describe_asking(&asking, &ctx);
+        for part in [
+            "BCDF-GHJK",
+            "a program",
+            "paapeos 0.13 · linux",
+            "192.0.2.10",
+            "2026-01-02T03:04:05Z",
+        ] {
+            assert!(shown.contains(part), "{part} in {shown}");
+        }
+        asking.kind = SessionKind::Browser;
+        asking.device = String::new();
+        asking.from = "\u{1b}[2J".to_string();
+        let shown = describe_asking(&asking, &ctx);
+        assert!(shown.contains("a browser") && shown.contains("unknown"));
+        assert!(
+            !shown.contains('\u{1b}'),
+            "no terminal escapes from the server"
+        );
+    }
 
     #[test]
     fn only_a_device_credential_names_a_session() {

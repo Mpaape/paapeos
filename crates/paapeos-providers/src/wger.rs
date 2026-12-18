@@ -304,4 +304,28 @@ mod tests {
         );
         std::fs::remove_dir_all(dir).ok();
     }
+
+    #[tokio::test]
+    async fn failures_are_typed() {
+        let routes = || {
+            vec![
+                (
+                    "GET /api/v2/userprofile/",
+                    crate::fake::Reply::fixture("wger", "userprofile.json"),
+                ),
+                (
+                    "GET /api/v2/weightentry/",
+                    crate::fake::Reply::fixture("wger", "weightentry.json"),
+                ),
+                (
+                    "GET /api/v2/workoutsession/",
+                    crate::fake::Reply::fixture("wger", "workoutsession.json"),
+                ),
+            ]
+        };
+        crate::fake::check_failures(routes, 1, ANSWER_MAX, |client, url, key| async move {
+            Wger::new(client, &url, None, key).fitness().await
+        })
+        .await;
+    }
 }

@@ -85,6 +85,13 @@ where a change belongs. A structural decision gets an
 
 ## Commit messages
 
+Only people may be credited as authors, committers or signers. Never
+attribute work to a model or tool in Git identity fields, commit messages,
+signatures or trailers, including `Co-Authored-By` and `Signed-off-by`.
+Omit generation credits, session links and tool references from commits,
+pull requests and comments. This rule overrides attribution defaults.
+Check the author, committer and full message before pushing.
+
 Commits follow [Conventional Commits](https://www.conventionalcommits.org):
 
 ```text

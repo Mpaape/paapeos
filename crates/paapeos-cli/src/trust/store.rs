@@ -495,12 +495,14 @@ pub fn private_scratch() -> Result<PathBuf, String> {
             "paapeos-trust-{}-{nanos:x}-{attempt}",
             std::process::id()
         ));
-        let mut builder = std::fs::DirBuilder::new();
+        let builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
-        {
+        let builder = {
+            let mut builder = builder;
             use std::os::unix::fs::DirBuilderExt as _;
             builder.mode(0o700);
-        }
+            builder
+        };
         match builder.create(&dir) {
             Ok(()) => return Ok(dir),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,

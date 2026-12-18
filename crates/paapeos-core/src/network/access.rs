@@ -54,6 +54,116 @@ pub struct Peer {
     pub last_seen: Option<u64>,
     /// Whether it may connect at all.
     pub enabled: bool,
+    /// When its key stops working, when the service says. `None` is "not
+    /// known", never "never": that is [`KeyExpiry::Never`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_expiry: Option<KeyExpiry>,
+    /// The networks it offers to the rest of the private network (subnet
+    /// routes, and `0.0.0.0/0` or `::/0` for an exit node), when the
+    /// service says. `None` is "not known"; an empty list is "nothing".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routes: Option<Vec<PeerRoute>>,
+}
+
+/// When a key stops working.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::network::access::KeyExpiry;
+///
+/// assert!(KeyExpiry::At { at: 10 }.ended(10));
+/// assert!(!KeyExpiry::At { at: 10 }.ended(9));
+/// assert!(!KeyExpiry::Never.ended(u64::MAX));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum KeyExpiry {
+    /// The owner turned expiry off for it: it never ends.
+    Never,
+    /// It ends then.
+    At {
+        /// Unix seconds.
+        at: u64,
+    },
+    /// A kind this build does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+impl KeyExpiry {
+    /// Whether it has ended at `now` (Unix seconds).
+    #[must_use]
+    pub fn ended(self, now: u64) -> bool {
+        matches!(self, KeyExpiry::At { at } if at <= now)
+    }
+}
+
+/// A network a device offers to the rest of the private network.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::network::access::PeerRoute;
+///
+/// let exit = PeerRoute { prefix: "0.0.0.0/0".into(), approved: true };
+/// assert!(exit.is_exit());
+/// assert!(!PeerRoute { prefix: "192.0.2.0/24".into(), approved: false }.is_exit());
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerRoute {
+    /// The network, as `address/length`.
+    pub prefix: String,
+    /// Whether an administrator approved it: only then does traffic use it.
+    pub approved: bool,
+}
+
+impl PeerRoute {
+    /// Whether it is a default route: the device offers itself as an exit
+    /// node to the internet.
+    #[must_use]
+    pub fn is_exit(&self) -> bool {
+        matches!(self.prefix.as_str(), "0.0.0.0/0" | "::/0")
+    }
+}
+
+/// What a key of the service is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum KeyKind {
+    /// It lets new devices join.
+    Auth,
+    /// It reads or changes the service through its API.
+    Api,
+    /// An OAuth client, which makes short-lived API tokens.
+    Client,
+    /// A federated identity, which trades another provider's tokens for
+    /// API tokens.
+    Federated,
+    /// A kind this build does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A key of the service itself (not a device's), and when it ends. Never
+/// its secret: only what identifies it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccessKey {
+    /// Its id at the service.
+    pub id: String,
+    /// What it is for.
+    pub kind: KeyKind,
+    /// What its owner wrote about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// When it was made (Unix seconds), when the service says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<u64>,
+    /// When it stops working (Unix seconds), when the service says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires: Option<u64>,
 }
 
 /// The address devices dial to come in, as the adapter knows it.
@@ -225,6 +335,12 @@ pub trait AccessPath: Send + Sync {
     /// What kind of way in it is.
     fn kind(&self) -> AccessKind;
 
+    /// Whether paapeOS only reads it: then it neither enrols nor revokes,
+    /// and screens offer neither.
+    fn read_only(&self) -> bool {
+        false
+    }
+
     /// The devices that may use it.
     ///
     /// # Errors
@@ -256,6 +372,19 @@ pub trait AccessPath: Send + Sync {
     /// [`crate::ports::ProviderError::NotFound`] when there is no such
     /// peer.
     async fn revoke(&self, peer: &str) -> ProviderResult<()>;
+
+    /// The service's own keys (to join devices, to use its API) and when
+    /// they end, as far as the credential paapeOS holds may see them.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::ports::ProviderError::Unsupported`] when the service has
+    /// none to tell (the default); another error when it cannot be asked.
+    async fn keys(&self) -> ProviderResult<Vec<AccessKey>> {
+        Err(crate::ports::ProviderError::Unsupported(
+            "this way in has no keys of its own to list".into(),
+        ))
+    }
 }
 
 /// One way in as the network module lists it.
@@ -271,6 +400,16 @@ pub struct AccessView {
     pub peers: Section<Vec<Peer>>,
     /// Whether it can work from outside.
     pub probe: Section<Probe>,
+    /// The service's own keys; not configured when it has none to tell.
+    #[serde(default = "not_configured")]
+    pub keys: Section<Vec<AccessKey>>,
+    /// Whether paapeOS only reads it (no enrolling, no revoking).
+    #[serde(default)]
+    pub read_only: bool,
+}
+
+fn not_configured<T>() -> Section<T> {
+    Section::NotConfigured
 }
 
 /// Whether `device` is a name a device may be enrolled under: 1 to 63

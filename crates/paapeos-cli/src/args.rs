@@ -642,7 +642,8 @@ pub enum SessionsAction {
         #[arg(long)]
         name: String,
     },
-    /// Approve a waiting device using your personal API token.
+    /// Approve a waiting device using your personal API token. Shows what
+    /// asks (kind, name, address, when) and asks first.
     Approve {
         /// Short code shown on the waiting device.
         code: String,
@@ -655,6 +656,9 @@ pub enum SessionsAction {
         /// Optional program name for the audit log.
         #[arg(long)]
         name: Option<String>,
+        /// Do not show the request nor ask first (for programs).
+        #[arg(long, short = 'y')]
+        yes: bool,
     },
     /// Every signed-in browser and device the token may see: all of them
     /// for an operator token, the token's own otherwise. Never a secret.
