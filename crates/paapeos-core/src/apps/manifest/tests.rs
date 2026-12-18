@@ -10,8 +10,10 @@ fn refused(text: &str) -> ManifestError {
 }
 
 /// The manifest with `from` replaced by `to` once; panics when `from` is
-/// not in it, so a test cannot pass by editing nothing.
+/// not in it, so a test cannot pass by editing nothing. Line ends are made
+/// `\n` first: a checkout on Windows may give the fixtures `\r\n`.
 fn edit(text: &str, from: &str, to: &str) -> String {
+    let text = text.replace("\r\n", "\n");
     assert!(text.contains(from), "{from:?} is not in the fixture");
     text.replacen(from, to, 1)
 }
