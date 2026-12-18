@@ -291,7 +291,7 @@ async fn serve(
     // The settings changed from paapeOS (ADR 30): over the file, through
     // the same checks. A bad overlay never stops the server: it starts on
     // the file alone and the settings screens say why.
-    let (loaded, ignored) = overlay(&cli, &policy, stores.state.as_ref()).await;
+    let (loaded, ignored) = overlay(&cli, &policy, stores.state.as_ref()).await?;
     let effective = match (&ignored, loaded.overlay.is_empty()) {
         (None, false) => match merged_settings(&file, &loaded.overlay, &http) {
             Ok(settings) => Ok(settings),
@@ -316,10 +316,7 @@ async fn serve(
             people: loaded.overlay.people.clone(),
             ..Default::default()
         };
-        let merged =
-            paapeos_core::settings::merge(&file, &people_only).map_err(anyhow::Error::msg)?;
-        effective.people =
-            paapeos_core::roster::Roster::from_table(&merged).map_err(anyhow::Error::msg)?;
+        effective = merged_settings(&file, &people_only, &http).map_err(anyhow::Error::msg)?;
     }
     let mut auth = auth
         .with_sessions(
@@ -677,35 +674,31 @@ async fn sample_health(runtime: Arc<Runtime>, every: Duration) {
     }
 }
 
-/// The overlay kept in the store, and why it is not applied when it is
-/// not: `--ignore-settings`, `[settings] enabled = false`, or a record that
-/// cannot be read.
+/// The overlay kept in the store and why its non-roster settings are ignored.
+/// An unreadable overlay cannot establish the current roster.
 async fn overlay(
     cli: &Cli,
     policy: &paapeos_core::settings::Policy,
     store: &dyn paapeos_core::ports::StateStore,
-) -> (paapeos_core::settings::Version, Option<String>) {
-    use paapeos_core::settings::Version;
-    let loaded = paapeos_app::settings::load(store).await;
-    match loaded {
-        Err(error) => {
-            tracing::error!(
-                "{error}; the server runs on the file alone (paaped settings reset forgets them)"
-            );
-            (Version::empty(), Some(error))
-        }
-        Ok(version) if cli.ignore_settings => {
-            tracing::warn!("--ignore-settings: the settings changed from paapeOS are left out");
-            (
-                version,
-                Some("the server was started with --ignore-settings".to_string()),
-            )
-        }
-        Ok(version) if !policy.enabled => (
+) -> anyhow::Result<(paapeos_core::settings::Version, Option<String>)> {
+    let version = paapeos_app::settings::load(store).await.map_err(|error| {
+        anyhow::anyhow!(
+            "{error}; cannot establish the roster (paaped settings reset forgets the overlay)"
+        )
+    })?;
+    if cli.ignore_settings {
+        tracing::warn!("--ignore-settings: changes other than the roster are left out");
+        Ok((
+            version,
+            Some("the server was started with --ignore-settings".to_string()),
+        ))
+    } else if !policy.enabled {
+        Ok((
             version,
             Some("[settings] enabled = false in the file".to_string()),
-        ),
-        Ok(version) => (version, None),
+        ))
+    } else {
+        Ok((version, None))
     }
 }
 

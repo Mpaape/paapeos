@@ -61,13 +61,14 @@ paapeOS never takes, stores or shows the secret itself.
 ## When a change no longer fits the file
 
 If the file changes so that the settings changed here no longer fit (a
-service they change left the file), the server starts on the file alone,
+service they change left the file), the server starts on the file with the
+roster changes applied,
 logs why, and the settings screens say so. Then either fix it from the
 screens, or, with the server stopped:
 
 ```sh
 paaped --config /etc/paapeos/config.toml settings reset   # forget every change, keep the history
-paaped --config /etc/paapeos/config.toml --ignore-settings # or start without them, once
+paaped --config /etc/paapeos/config.toml --ignore-settings # start with roster changes only
 ```
 
 ## People
