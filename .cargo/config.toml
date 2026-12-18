@@ -1,0 +1,6 @@
+# The television's module (crates/paapeos-tv) runs on web engines as old as
+# Chromium 94, which has no WebAssembly reference types: without this,
+# wasm-bindgen's glue keeps its values in an `externref` table and the
+# module does not load there (ADR 38). Nothing else is built for this target.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=-reference-types"]

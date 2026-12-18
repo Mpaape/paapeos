@@ -25,6 +25,14 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Most of a job is compiling our own crates for the tests. Line tables keep
+  # file and line in a backtrace at a fraction of the cost of full debug data.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # A pull request builds the programs unoptimised: the optimised build cost
+  # five to twelve minutes on every push and proved nothing the tests had not.
+  # The main branch and a release still build exactly what is published.
+  BUILD_FLAG: ${{ github.event_name != 'pull_request' && '--release' || '' }}
+  BUILD_DIR: ${{ github.event_name != 'pull_request' && 'release' || 'debug' }}
 
 jobs:
   check:
@@ -105,6 +113,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: msrv
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check
         # `+toolchain` wins over rust-toolchain.toml.
         run: cargo "+$MSRV" check --workspace --all-targets --locked
@@ -125,17 +134,17 @@ jobs:
       - name: Install musl tools
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Build static binary
-        run: cargo build --release --locked --target x86_64-unknown-linux-musl -p paaped -p paapeos-cli -p paapeos-agent
+        run: cargo build $BUILD_FLAG --locked --target x86_64-unknown-linux-musl -p paaped -p paapeos-cli -p paapeos-agent
       - name: Pack for Debian and install on Debian and Ubuntu
         run: |
           version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
-          bin=target/x86_64-unknown-linux-musl/release
+          bin=target/x86_64-unknown-linux-musl/$BUILD_DIR
           packaging/debian/build.sh "$version" amd64 "$bin" "$bin" debs
           packaging/debian/test.sh debs amd64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: paaped-x86_64-linux-musl
-          path: target/x86_64-unknown-linux-musl/release/paaped
+          path: target/x86_64-unknown-linux-musl/${{ env.BUILD_DIR }}/paaped
           if-no-files-found: error
 
   cli:
@@ -151,6 +160,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
+    env:
+      # Windows keeps the optimised build for now: built unoptimised, paaped
+      # overflows the one-megabyte stack Windows gives the first thread.
+      BUILD_FLAG: ${{ (github.event_name != 'pull_request' || matrix.os == 'windows-latest') && '--release' || '' }}
+      BUILD_DIR: ${{ (github.event_name != 'pull_request' || matrix.os == 'windows-latest') && 'release' || 'debug' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -161,7 +175,8 @@ jobs:
       - name: Test
         run: cargo test --locked -p paapeos-client -p paapeos-cli -p paapeos-agent -p paapeos-service
       - name: Build
-        run: cargo build --release --locked -p paapeos-cli -p paapeos-agent -p paaped
+        shell: bash
+        run: cargo build $BUILD_FLAG --locked -p paapeos-cli -p paapeos-agent -p paaped
       - name: Install the server and the agent as services, check them, remove them
         # For real, with the runner's root or administrator: systemd on
         # Linux, launchd on macOS, the service control manager on Windows.
@@ -169,7 +184,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bin=target/release
+          bin=target/$BUILD_DIR
           url=http://127.0.0.1:8080
           case "$RUNNER_OS" in
             Linux) config=/etc/paapeos/config.toml data=/var/lib/paapeos-agent ;;
@@ -237,10 +252,10 @@ jobs:
         with:
           name: paapeos-${{ matrix.os }}
           path: |
-            target/release/paapeos
-            target/release/paapeos.exe
-            target/release/paapeos-agent
-            target/release/paapeos-agent.exe
+            target/${{ env.BUILD_DIR }}/paapeos
+            target/${{ env.BUILD_DIR }}/paapeos.exe
+            target/${{ env.BUILD_DIR }}/paapeos-agent
+            target/${{ env.BUILD_DIR }}/paapeos-agent.exe
           if-no-files-found: error
 
   samba:
@@ -339,6 +354,59 @@ jobs:
       - name: Samba's log
         if: failure()
         run: docker logs samba
+
+  tv:
+    name: television module (WebAssembly)
+    # paapeos-tv is the only crate built for wasm32-unknown-unknown, so its
+    # checks have a job of their own and add nothing to the others: lint for
+    # that target, the minimum Rust, the module against the WebAssembly
+    # features of the oldest engine (Chromium 94, ADR 38), the application
+    # opened in the runner's Chrome, and the package.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: wasm32-unknown-unknown
+          cache-key: tv
+      - name: Lint for WebAssembly
+        run: cargo clippy -p paapeos-tv --target wasm32-unknown-unknown --locked -- -D warnings
+      - name: Check with the minimum Rust
+        run: |
+          msrv=$(sed -n 's/^rust-version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
+          rustup toolchain install "$msrv" --profile minimal --target wasm32-unknown-unknown
+          cargo "+$msrv" check -p paapeos-tv --target wasm32-unknown-unknown --locked
+      - name: Build the module and its glue
+        run: |
+          cargo build -p paapeos-tv --target wasm32-unknown-unknown --profile tv --locked
+          # The tool must be the version of the library in Cargo.lock.
+          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"/\1/p;}' Cargo.lock)
+          command -v wasm-bindgen >/dev/null && wasm-bindgen --version | grep -q " $version\$" \
+            || cargo install wasm-bindgen-cli --version "$version" --locked --force
+          wasm-bindgen --target no-modules --no-typescript --out-dir dist \
+            target/wasm32-unknown-unknown/tv/paapeos_tv.wasm
+          cp crates/paapeos-tv/app/* dist/
+      - name: Only the WebAssembly features Chromium 94 has
+        run: |
+          command -v wasm-tools >/dev/null || cargo install wasm-tools --locked
+          wasm-tools validate \
+            --features wasm1,mutable-global,sign-extension,saturating-float-to-int,bulk-memory,multi-value \
+            dist/paapeos_tv_bg.wasm
+      - name: Open the application in Chrome
+        run: |
+          PAAPEOS_TV_DIST="$PWD/dist" PAAPEOS_TV_CHROMIUM="$(command -v google-chrome)" \
+            cargo test -p paapeos-tv --test browser --locked
+      - name: Pack
+        run: cargo run --locked -p paapeos-cli -- tv pack --module dist --out paapeos-tv.wgt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paapeos-tv-unsigned
+          path: paapeos-tv.wgt
+          if-no-files-found: error
 
   android:
     name: client for Android

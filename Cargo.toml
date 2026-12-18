@@ -99,3 +99,12 @@ strip = true
 opt-level = 3
 [profile.dev.package.rsa]
 opt-level = 3
+
+# The television's module (paapeos-tv, for wasm32-unknown-unknown): a release
+# made small, since a television reads and compiles all of it before the
+# first screen.
+[profile.tv]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+panic = "abort"
