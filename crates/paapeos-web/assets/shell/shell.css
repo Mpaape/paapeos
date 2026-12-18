@@ -425,5 +425,6 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 #os.mobile #b-new span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #os.mobile .bt{padding:0 10px;min-width:44px;justify-content:center}
 .ly.away{opacity:0;pointer-events:none}
-/* A heading takes the focus so a screen reader starts there; it is not a control. */
-#os :is(h1,h2,h3,.h1)[tabindex="-1"]:focus{outline:none}
+/* A heading, a window's headline or a window takes the focus so a screen
+   reader starts there; none of them is a control, so no ring is drawn. */
+#os [tabindex="-1"]:focus{outline:none}
