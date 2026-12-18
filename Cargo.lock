@@ -2867,7 +2867,7 @@ dependencies = [
 
 [[package]]
 name = "paaped"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2898,7 +2898,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-agent"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2933,7 +2933,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-app"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2955,7 +2955,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-app-sdk"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "axum",
  "paapeos-core",
@@ -2968,7 +2968,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-cli"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "axum",
  "clap",
@@ -2985,6 +2985,7 @@ dependencies = [
  "paapeos-providers",
  "paapeos-store",
  "paapeos-web",
+ "qrcodegen",
  "ratatui",
  "ratatui-bubbletea-theme",
  "reqwest",
@@ -3001,7 +3002,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-client"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "axum",
  "paapeos-app",
@@ -3018,7 +3019,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-core"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "schemars",
@@ -3032,11 +3033,11 @@ dependencies = [
 
 [[package]]
 name = "paapeos-docs"
-version = "0.11.0"
+version = "0.12.0"
 
 [[package]]
 name = "paapeos-example-rss-kernel"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "paapeos-core",
@@ -3045,7 +3046,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-example-rss-reader"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -3059,7 +3060,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-providers"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -3087,7 +3088,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-service"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "thiserror 2.0.21",
  "windows-service",
@@ -3095,7 +3096,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-store"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "paapeos-core",
  "redb",
@@ -3108,7 +3109,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-tv"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "js-sys",
  "paapeos-core",
@@ -3121,7 +3122,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-web"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "axum",
  "base64 0.23.1",

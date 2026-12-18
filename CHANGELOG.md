@@ -10,6 +10,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **The Android client** ([ADR 41](docs/adr/0041-android-client-in-rust.md)): the first slice of the native Android application, a crate of its own, `paapeos-android`, built on `paapeos-client` and `paapeos-core`. It is a skeleton for now: a window drawn with egui/eframe and packaged as a debug APK with `cargo apk`; the Android CI job builds and uploads that APK. Signing in by device approval, keeping the credential in the Android key store and drawing the navigation and a module's screen are the slices that follow.
+- **Single-use device invitations** with `paapeos devices invite --role viewer --name Pocket`. Scan the QR code or open the private link to sign in and remember the device. [First device](docs/how-to/sign-in-on-a-new-device.md#first-device) · [ADR 40](docs/adr/0040-device-enrolment.md).
+- **Device approval** from the terminal with `paapeos devices approve <code>`. Use `devices list` and `devices revoke` to manage access. `sessions` remains an alias.
+
+### Fixed
+
+- When a push or webhook whose connection is never opened reaches its time limit, the delivery is reported as unreachable (nothing went) rather than interrupted (it may have arrived).
+- On Windows, the machine agent reports the size and free space of the disk that holds its work directory, instead of zero.
+
+## [0.12.0] - 2026-12-18
+
+### Added
+
 - **Automatic topology** from pool agents, configured providers, DNS, DHCP, apps and storage. Filter by physical, logical, compute, applications or storage and inspect each connection's source. Updated agents report interface addresses and network prefixes.
 - **Lab topology** under Infrastructure. Explore devices and their neighbours, download a standalone SVG or use `paapeos topology`, MCP and the JSON API. [Declare links](docs/reference/configuration.md#topologylinks) between inventory devices to show ports and labels.
 - **Projects** ([ADR 37](docs/adr/0037-projects.md), [how to](docs/how-to/follow-your-projects.md), [reference](docs/reference/projects.md)): how the work on the repositories you name is going, read from the code host where it already lives and never stored; paapeOS keeps no tasks. The first screen is one sentence, what waits for you, and one line per project ("0.12: 3 of 8 done, 1 waiting for you"); opening a project shows its roadmap (milestones with what is done and left), what is in progress with the pull request or branch behind it, what is to do, the open pull requests with the state of their checks, and the newest releases. What waits for you is an open issue with the label `needs-decision` (`options.decision_label` names another).
@@ -33,7 +45,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- When a push or webhook whose connection is never opened reaches its time limit, the delivery is reported as unreachable (nothing went) rather than interrupted (it may have arrived).
 - What to look at in the security screen names what an internal authority permits beyond the house, instead of the placeholder `{beyond}`.
 
 ## [0.11.0] - 2026-12-17
@@ -472,7 +483,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/Mpaape/paapeos/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Mpaape/paapeos/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Mpaape/paapeos/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/Mpaape/paapeos/compare/v0.9.0...v0.9.1
