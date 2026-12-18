@@ -155,3 +155,79 @@ async fn bodies_are_bounded_both_ways() {
         .await;
     assert_eq!(too_big.status, 413);
 }
+
+/// A server that sends every request elsewhere: to `to`, a path on another
+/// host, or one of its own.
+async fn redirecting(to: &'static str) -> String {
+    let app = axum::Router::new().fallback(move || async move {
+        (
+            axum::http::StatusCode::FOUND,
+            [(axum::http::header::LOCATION, to)],
+        )
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{address}/")
+}
+
+#[tokio::test]
+async fn a_redirect_is_never_followed_with_the_credential() {
+    // Another host that counts what reaches it, and what it was sent.
+    let reached = Arc::new(std::sync::Mutex::new(Vec::<Option<String>>::new()));
+    let seen = reached.clone();
+    let other = axum::Router::new().fallback(move |headers: axum::http::HeaderMap| {
+        let seen = seen.clone();
+        async move {
+            let authorization = headers
+                .get(axum::http::header::AUTHORIZATION)
+                .and_then(|value| value.to_str().ok())
+                .map(String::from);
+            seen.lock().unwrap().push(authorization);
+            "stolen"
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let other_address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, other).await.unwrap() });
+    let elsewhere: &'static str =
+        Box::leak(format!("http://{other_address}/collect?x=1").into_boxed_str());
+
+    let url = redirecting(elsewhere).await;
+    let proxy = proxy(&url, Some(OPERATOR));
+    for method in ["GET", "POST"] {
+        let answer = proxy
+            .forward(Incoming {
+                method: method.into(),
+                path: "/api/v1/whoami".into(),
+                headers: Vec::new(),
+                body: b"{}".to_vec(),
+            })
+            .await;
+        // The page gets the redirect as it came, to a host that is not the
+        // local origin, and the program itself never went there.
+        assert_eq!(answer.status, 302, "{method}");
+        assert!(
+            answer
+                .headers
+                .contains(&("location".to_string(), elsewhere.to_string())),
+            "{method}: {:?}",
+            answer.headers
+        );
+        assert_ne!(answer.body, b"stolen".to_vec());
+    }
+    assert!(
+        reached.lock().unwrap().is_empty(),
+        "{:?}",
+        reached.lock().unwrap()
+    );
+
+    // A redirect to the server's own page comes back on the local origin.
+    let own = redirecting("/shell?from=x").await;
+    let answer = self::proxy(&own, Some(OPERATOR)).forward(get("/")).await;
+    assert_eq!(answer.status, 302);
+    assert!(answer.headers.contains(&(
+        "location".to_string(),
+        format!("{}shell?from=x", local_origin())
+    )));
+}
