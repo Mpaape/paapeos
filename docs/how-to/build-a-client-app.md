@@ -88,12 +88,15 @@ revokes the session on the server (`DELETE /api/v1/sessions/{id}`, with
 
 A program with the operator's own configured bearer token calls
 `POST /api/v1/device/invite` with JSON `{"name":"Pocket","role":"viewer"}`.
-The response contains `url` and `expires_in` in seconds. Display the URL
+The response contains `url`, `id` (which names the invitation in the
+audit log; not secret) and `expires_in` in seconds. Display the URL
 privately. Never log it or record it in analytics.
 
-For a browser, open the URL directly. For a native client, verify that
-the HTTPS origin and base path match the intended server. Extract
-`ticket` from the query of `/device/enrol` **without opening the URL**.
+For a browser, open the URL directly: the page `/device/enrol` reads the
+ticket from the fragment and posts it when the person presses the
+button. For a native client, verify that the HTTPS origin and base path
+match the intended server. Take the ticket from the fragment, after
+`/device/enrol#`, **without opening the URL**.
 Send `POST /api/v1/device/enrol` with JSON `{"ticket":"…"}` to that same
 server without a bearer. Store the returned `access_token` in the system
 credential store, as with `POST /api/v1/device/token`. The Rust client
@@ -102,8 +105,12 @@ ticket. On HTTP 410 ask for a new invitation.
 
 ### Approve a waiting device
 
-A trusted program holding a personal API token may send
-`POST /api/v1/device/approve` with that bearer token and a JSON body
+A trusted program holding a personal API token may first see what waits
+with a code, as the approval page shows it: `POST /api/v1/device/lookup`
+with `{"code":"BCDF-GHJK"}` answers `user_code`, `kind`, `device`,
+`from`, `requested_at` and `expires_at` (404 when nothing waits), and
+spends nothing. Show it to the person and ask before approving. It then
+sends `POST /api/v1/device/approve` with that bearer token and a JSON body
 such as `{"code":"BCDF-GHJK","role":"viewer","remember":true}`.
 Only `code` is required. The role defaults to viewer, capped at the
 holder's own role. Set `remember` for a browser or `name` for a program.
