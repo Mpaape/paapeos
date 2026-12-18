@@ -724,6 +724,9 @@ pub enum Target {
     /// Trust this device: the house's authority and the one right step for
     /// the reader's system (ADR 33).
     Trust,
+    /// The lab's topology: its links and devices, the textual equivalent
+    /// of the diagram.
+    Topology,
     /// A place this build does not know, sent by a newer server; drawn as
     /// plain text. The kernel never builds one.
     #[serde(other)]

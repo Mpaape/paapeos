@@ -102,6 +102,12 @@ fn shape(name: &str) -> &'static str {
         "devices" => {
             r#"<rect x="3" y="4" width="13" height="10" rx="1.5"/><path d="M6 18h7"/><rect x="16" y="9" width="5" height="11" rx="1.2"/>"#
         }
+        "projects" => {
+            r#"<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 9h5M7 15h2"/><circle cx="15.5" cy="9" r="1.6"/><circle cx="12.5" cy="15" r="1.6"/>"#
+        }
+        "updates" => {
+            r#"<circle cx="12" cy="12" r="9"/><path d="M12 7.5v8M8.5 12l3.5 3.5 3.5-3.5"/>"#
+        }
         _ => r#"<circle cx="12" cy="12" r="3"/>"#,
     }
 }

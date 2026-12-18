@@ -17,7 +17,8 @@ use paapeos_core::model::{
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use paapeos_core::presentation::ui::{
-    Action, Block, Card, CardStyle, Cell, Column, Command, Fact, Meter, Screen, Status, Tone,
+    Action, Block, Card, CardStyle, Cell, Column, Command, Fact, Meter, Screen, Status, Target,
+    Tone,
 };
 use paapeos_core::section::{Failure, SourceOutcome};
 use paapeos_core::service::{AdapterInfo, Capability, ServiceStatus};
@@ -1058,7 +1059,7 @@ pub fn infra(tx: &Texts, data: &Infra, restartable: &dyn Fn(&Workload) -> bool) 
         cards: vec![Card {
             title: tx.t("topology.title"),
             subtitle: Some(tx.t("topology.subtitle")),
-            url: Some("/infra/topology".into()),
+            target: Some(Target::Topology),
             ..Card::default()
         }],
     };

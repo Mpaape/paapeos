@@ -1220,6 +1220,27 @@ mod tests {
         let graph: paapeos_core::topology::Topology = serde_json::from_str(&data).unwrap();
         assert_eq!(graph.links.len(), 4);
         assert_eq!(graph.devices.len(), 4);
+        // A front end opens the topology as a place, in its own window.
+        let opened = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/ui/open")
+                    .header("accept-language", "pt")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"kind": "topology"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(opened.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(opened.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let screen: paapeos_core::presentation::ui::Screen =
+            serde_json::from_slice(&bytes).unwrap();
+        assert!(serde_json::to_string(&screen).unwrap().contains("isolated"));
         assert_eq!(
             get_full(app, "/infra/topology?node=unknown", pt).await.0,
             StatusCode::NOT_FOUND
