@@ -305,4 +305,18 @@ mod tests {
         assert!(matches!(error, ProviderError::Unauthorized(_)), "{error}");
         std::fs::remove_dir_all(dir).ok();
     }
+
+    #[tokio::test]
+    async fn failures_are_typed() {
+        let routes = || {
+            vec![(
+                "GET /api/v1/accounts",
+                crate::fake::Reply::fixture("firefly-iii", "accounts-2.json"),
+            )]
+        };
+        crate::fake::check_failures(routes, 0, ANSWER_MAX, |client, url, token| async move {
+            Firefly::new(client, &url, None, token).finance().await
+        })
+        .await;
+    }
 }
