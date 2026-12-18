@@ -95,6 +95,31 @@ pub fn message_from(page: &str, loaded: bool, text: &str) -> Option<Message> {
 /// The address of the program's own pages, as the web view reports it.
 pub const OWN_PAGE: &str = "about:blank";
 
+/// The address that the engine reports when the program loads its own HTML.
+/// WebView2 reports a base64 data URL in NavigationStarting, even though
+/// the resulting document's address is about:blank.
+#[must_use]
+pub fn native_navigation(html: &str, windows: bool) -> String {
+    if windows {
+        format!(
+            "data:text/html;charset=utf-8;base64,{}",
+            base64(html.as_bytes())
+        )
+    } else {
+        OWN_PAGE.to_string()
+    }
+}
+
+/// Accepts the exact pending native navigation once. An arbitrary URL,
+/// even another HTML data URL, cannot consume the pending navigation.
+pub fn take_native_navigation(expected: &mut Option<String>, address: &str) -> bool {
+    if expected.as_deref() == Some(address) {
+        expected.take();
+        true
+    } else {
+        false
+    }
+}
 /// The page for `screen`, in `lang`.
 ///
 /// # Examples

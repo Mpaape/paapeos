@@ -10,7 +10,9 @@ use paapeos_desktop::config::{is_loopback, typed_address, Options, Settings};
 use paapeos_desktop::links::{
     decide, in_service, Ask, Declared, DeclaredApp, Destination, Pace, Step,
 };
-use paapeos_desktop::page::{message_from, render, Message, Screen, OWN_PAGE};
+use paapeos_desktop::page::{
+    message_from, native_navigation, render, take_native_navigation, Message, Screen, OWN_PAGE,
+};
 use paapeos_desktop::place::{Area, Placement};
 use paapeos_desktop::profile;
 use paapeos_desktop::proxy::{admit, local_origin, Answer, Incoming, Proxy, SCHEME, SHELL_WEBVIEW};
@@ -71,6 +73,8 @@ struct Shared {
     proxy: RwLock<Option<Arc<Proxy>>>,
     /// The program's own page is being shown: the web view may go to it.
     own_page: AtomicBool,
+    /// The exact native document the program is about to load.
+    native_pending: RwLock<Option<String>>,
     /// The program's own page has loaded: the document it replaced is gone,
     /// and only now may the page speak to the program.
     own_loaded: AtomicBool,
@@ -167,6 +171,7 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
         declared: RwLock::new(Declared::default()),
         proxy: RwLock::new(None),
         own_page: AtomicBool::new(true),
+        native_pending: RwLock::new(None),
         own_loaded: AtomicBool::new(false),
         events: Mutex::new(event_loop.create_proxy()),
     });
@@ -353,7 +358,10 @@ fn main_webview(
             });
         })
         .with_navigation_handler(move |url| {
-            if url == OWN_PAGE {
+            if take_native_navigation(&mut write(&navigation.native_pending), &url) {
+                return true;
+            }
+            if url == OWN_PAGE && !cfg!(windows) {
                 return navigation.own_page.load(Ordering::SeqCst);
             }
             let local = local_origin();
@@ -456,6 +464,7 @@ impl App {
         self.shared.own_page.store(true, Ordering::SeqCst);
         self.window.set_title("paapeOS");
         let html = render(&screen, &self.i18n, self.lang);
+        *write(&self.shared.native_pending) = Some(native_navigation(&html, cfg!(windows)));
         if let Err(error) = self.webview.load_html(&html) {
             eprintln!("paapeos-desktop: cannot show a page: {error}");
         }
@@ -663,6 +672,7 @@ impl App {
         };
         proxy.set_credential(credential.as_ref().map(|c| c.expose().to_string()));
         self.shared.own_page.store(false, Ordering::SeqCst);
+        *write(&self.shared.native_pending) = None;
         self.shared.own_loaded.store(false, Ordering::SeqCst);
         let address = format!("{}shell", local_origin());
         if let Err(error) = self.webview.load_url(&address) {

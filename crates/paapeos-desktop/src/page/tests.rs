@@ -161,3 +161,21 @@ fn a_message_counts_only_from_the_programs_own_page_once_loaded() {
     }
     assert_eq!(message_from("about:blank", true, "nonsense"), None);
 }
+
+#[test]
+fn only_the_exact_native_html_navigation_is_allowed_once() {
+    let mut expected = Some(native_navigation("<p>native</p>", true));
+    assert_eq!(
+        expected.as_deref(),
+        Some("data:text/html;charset=utf-8;base64,PHA+bmF0aXZlPC9wPg==")
+    );
+    assert!(!take_native_navigation(
+        &mut expected,
+        "data:text/html;charset=utf-8;base64,PHNjcmlwdD4="
+    ));
+    assert!(!take_native_navigation(&mut expected, "about:blank"));
+    let address = expected.clone().unwrap();
+    assert!(take_native_navigation(&mut expected, &address));
+    assert!(!take_native_navigation(&mut expected, &address));
+    assert_eq!(native_navigation("<p>native</p>", false), OWN_PAGE);
+}
