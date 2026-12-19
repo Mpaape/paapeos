@@ -22,6 +22,26 @@ pub(super) struct AndroidCipher {
 pub struct AndroidVault(EncryptedVault<AndroidCipher>);
 
 impl AndroidVault {
+    /// Opens the vault from the Android context installed by the Tao activity.
+    ///
+    /// # Errors
+    /// Returns an error when Android's context or private credential directory
+    /// is unavailable.
+    #[allow(unsafe_code)]
+    pub fn from_android_context() -> std::result::Result<Self, VaultError> {
+        let context = ndk_context::android_context();
+        // SAFETY: Tao initializes ndk-context before invoking the native shell;
+        // its context handle is a live global reference for the activity.
+        let vm = unsafe { JavaVM::from_raw(context.vm().cast()) }
+            .map_err(|_| VaultError::Unavailable("Android VM is unavailable".into()))?;
+        let mut env = vm
+            .attach_current_thread()
+            .map_err(|_| VaultError::Unavailable("Android VM is unavailable".into()))?;
+        // SAFETY: ndk-context owns this live global Context reference.
+        let object = unsafe { JObject::from_raw(context.context().cast()) };
+        Self::from_context(&mut env, &object)
+    }
+
     /// Opens a vault using the application's own no-backup directory. The
     /// caller supplies the activity or application context from Android.
     ///

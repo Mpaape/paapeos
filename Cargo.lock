@@ -3268,6 +3268,7 @@ dependencies = [
  "http",
  "jni",
  "ndk",
+ "ndk-context",
  "paapeos-client",
  "paapeos-core",
  "paapeos-desktop",
