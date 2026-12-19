@@ -55,9 +55,10 @@ its alias is `--key-alias` and its password comes from
 - CI packs the application and checks its leanback entry, so the
   packaging cannot rot unnoticed; installing it on a television and
   photographing the diagnosis page remain the owner's step, as on Tizen.
-- The module still does not sign in: against a server that asks for it,
-  the home screen says so. The short code of ADR 12 is the television
-  clients' next step, shared by both.
+- The TV module signs in by device approval (ADR 12): the home screen
+  asks for a code, shows it for a person to approve, collects the
+  credential and keeps it in the page's storage, and sends it as a
+  bearer token on the requests.
 - `usesCleartextTraffic` is on, because a household server is commonly
   reached over plain http on its own network; the address the
   application was packed with is the operator's choice, and the

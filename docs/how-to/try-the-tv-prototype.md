@@ -29,7 +29,7 @@ against that engine's features:
 ```sh
 cargo install wasm-tools --locked
 wasm-tools validate \
-    --features wasm1,mutable-global,sign-extension,saturating-float-to-int,bulk-memory,multi-value \
+    --features wasm1,mutable-global,sign-extension,saturating-float-int,multi-value \
     dist/paapeos_tv_bg.wasm
 ```
 
@@ -62,65 +62,8 @@ the known TV files at `/tv/` and `/tv/<asset>`. Open
 `https://paapeos.example.org/tv/` in the television browser. The page uses
 its own origin as the server address, so API requests including device
 approval stay same-origin. With the variable unset, the routes return 404.
-No CORS permission is added.
+No CORS permission is added. The test that CI runs does the same in a headless Chrome:
 
-The test that CI runs uses a headless Chrome:
-
-```sh
-PAAPEOS_TV_DIST="$PWD/dist" PAAPEOS_TV_CHROMIUM="$(command -v google-chrome)" \
-    cargo test -p paapeos-tv --test browser
-```
-
-## Pack
-
-```sh
-cargo run -p paapeos-cli -- tv pack --module dist --out paapeos-tv.wgt \
-    --server https://paapeos.example.org \
-    --probe-media https://media.example.org/film.mkv \
-    --probe-app org.example.player
-```
-
-The server's address and the probes are written into the package's copy of
-the page, and its manifest may reach those origins only. They are yours:
-the package is not for sharing. Every option but `--module` can be left
-out; the diagnosis page then reads "not asked" for that check.
-
-## Sign and install
-
-A television installs a package only when it is signed by an author
-certificate and a distributor certificate that names that television.
-`paapeos tv pack` does not sign yet (ADR 38, point 8); Samsung's tools do.
-The steps below are from Tizen's command-line reference; what is specific
-to televisions was not confirmed from Samsung's pages, which could not be
-opened when this was written.
-
-1. Install Tizen Studio with the TV extension, and in its Certificate
-   Manager make a **Samsung** certificate profile for a television: it
-   signs you in to a Samsung account and asks for the television's device
-   id (DUID). The files are yours: keep them out of any repository.
-2. On the television, open Apps, type `12345`, turn Developer mode on and
-   enter the address of the computer that will install; restart the
-   television.
-3. Sign the package with the profile, connect and install:
-
-   ```sh
-   tizen package -t wgt -s <profile> -- paapeos-tv.wgt
-   sdb connect 192.0.2.20
-   sdb devices                      # the television's name is the last column
-   tizen install -n paapeos-tv.wgt -t <television's name>
-   ```
-
-   `tizeThe server sends no `Access-Control-Allow-Origin`, so pages at another
-origin cannot read its answers. To use sign-in on Tizen without cross-origin
-access, serve the built page from the server itself. Set `PAAPEOS_TV_ASSETS`
-to the `dist` directory before starting paaped; the server then serves only
-the known TV files at `/tv/` and `/tv/<asset>`. Open
-`https://paapeos.example.org/tv/` in the television browser. The page uses
-its own origin as the server address, so API requests including device
-approval stay same-origin. With the variable unset, the routes return 404.
-No CORS permission is added.
-
-The test that CI runs uses a headless Chrome:
 ```sh
 PAAPEOS_TV_DIST="$PWD/dist" PAAPEOS_TV_CHROMIUM="$(command -v google-chrome)" \
     cargo test -p paapeos-tv --test browser
