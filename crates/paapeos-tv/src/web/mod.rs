@@ -17,6 +17,9 @@ use crate::page::{module_place, Leads, Page, Part};
 use crate::settings::Settings;
 use paapeos_core::model::Module;
 use paapeos_core::presentation::ui::{Screen, Target};
+use paapeos_core::session::{
+    DeviceAuthorization, DeviceCredential, DeviceRefusal, DeviceRefusalBody,
+};
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
@@ -26,6 +29,15 @@ use web_sys::{Document, HtmlElement, KeyboardEvent};
 /// and the page to settle.
 const SAMPLE_MS: f64 = 700.0;
 
+/// Where the page keeps the device credential collected at sign-in.
+const CREDENTIAL_KEY: &str = "paapeos-tv-credential";
+
+/// The device authorization grant of RFC 8628, as the server asks for it.
+const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+
+/// Seconds more to wait between polls after each `slow_down` (RFC 8628 §3.5).
+const SLOW_DOWN_SECS: u64 = 5;
+
 /// A place of the application.
 #[derive(Debug, Clone, PartialEq)]
 enum Place {
@@ -33,8 +45,19 @@ enum Place {
     Home,
     /// A place of the server, sent back to it as a screen carried it.
     Screen(Target),
+    /// Signing in by approval from another device (ADR 12): the code is
+    /// shown, and the credential collected when a person approves it.
+    SignIn,
     /// The diagnosis page.
     Diagnosis,
+}
+
+/// What `show` asks the server next.
+enum Ask {
+    /// A screen of the server, with the credential to send (if signed in).
+    Load(u32, String, Target, Option<String>),
+    /// A sign-in code to ask for and then poll.
+    SignIn(u32, String),
 }
 
 /// The application's own menu, on the home screen.
@@ -94,6 +117,7 @@ enum Act {
     Go(Place),
     Say(String),
     Run(Probe),
+    Retry,
     Nothing,
 }
 
@@ -212,6 +236,10 @@ impl App {
                 }
             }
             Some(Band::Check(check)) => Act::Run(check.probe),
+            // On the sign-in screen the centre key asks for a new code:
+            // the screen people see while waiting, and when the wait ended
+            // without a credential, both restart the asking.
+            Some(Band::Message { .. }) if *self.history.current() == Place::SignIn => Act::Retry,
             _ => Act::Nothing,
         }
     }
@@ -240,6 +268,32 @@ fn show() {
                 app.put(app.check_bands(), true, true);
                 app.say("Up and down move. The centre key runs a check again. Return goes back.");
                 return None;
+            }
+            Place::SignIn => {
+                app.title = "Sign in".to_owned();
+                let Some(server) = app.settings.server.clone() else {
+                    let detail = app.settings.server_error.clone().unwrap_or_else(|| {
+                        "This package was made without a server's address, so there is nothing \
+                         to sign in to."
+                            .to_owned()
+                    });
+                    let bands = vec![message(
+                        "No paapeOS server",
+                        "No server is set.",
+                        Some(detail),
+                        true,
+                    )];
+                    app.put(bands, true, true);
+                    return None;
+                };
+                let bands = vec![message(
+                    "Sign in to paapeOS",
+                    "Asking the server for a code\u{2026}",
+                    Some(server.clone()),
+                    false,
+                )];
+                app.put(bands, true, false);
+                return Some(Ask::SignIn(app.shown, server));
             }
             Place::Home => {
                 app.title = "Home".to_owned();
@@ -273,33 +327,65 @@ fn show() {
             false,
         )]);
         app.put(bands, true, false);
-        Some((app.shown, server, target))
+        Some(Ask::Load(
+            app.shown,
+            server,
+            target,
+            app.settings.credential.clone(),
+        ))
     })
     .flatten();
-    if let Some((shown, server, target)) = ask {
-        spawn_local(load(shown, server, target));
+    match ask {
+        Some(Ask::Load(shown, server, target, credential)) => {
+            spawn_local(load(shown, server, target, credential))
+        }
+        Some(Ask::SignIn(shown, server)) => spawn_local(signin(shown, server)),
+        None => {}
     }
 }
 
-async fn load(shown: u32, server: String, target: Target) {
+async fn load(shown: u32, server: String, target: Target, credential: Option<String>) {
     let answer = match &target {
         // A module's own screen has an address of its own, read with GET.
         Target::Module { module } => match serde_json::to_value(module) {
             Ok(serde_json::Value::String(slug)) => {
-                net::json::<Screen>("GET", &format!("{server}/api/v1/ui/{slug}"), None).await
+                net::json::<Screen>(
+                    "GET",
+                    &format!("{server}/api/v1/ui/{slug}"),
+                    None,
+                    credential.as_deref(),
+                )
+                .await
             }
             _ => Err(net::Failure::Unreadable("a module with no name".to_owned())),
         },
         place => match serde_json::to_string(place) {
             Ok(body) => {
-                net::json::<Screen>("POST", &format!("{server}/api/v1/ui/open"), Some(&body)).await
+                net::json::<Screen>(
+                    "POST",
+                    &format!("{server}/api/v1/ui/open"),
+                    Some(&body),
+                    credential.as_deref(),
+                )
+                .await
             }
             Err(problem) => Err(net::Failure::Unreadable(problem.to_string())),
         },
     };
-    with(|app| {
+    let sign_in = with(|app| {
         if app.shown != shown {
-            return;
+            return false;
+        }
+        // Asked for sign-in (no credential, or one the server no longer
+        // accepts): forget it and go to the code screen.
+        if matches!(answer, Err(net::Failure::Status(401, _)))
+            && *app.history.current() != Place::SignIn
+        {
+            app.settings.credential = None;
+            forget_credential(&server);
+            app.history
+                .open(Place::SignIn, crate::focus::Position::default());
+            return true;
         }
         let bands = match answer {
             Ok(screen) => {
@@ -325,7 +411,284 @@ async fn load(shown: u32, server: String, target: Target) {
         };
         let bands = app.framed(bands);
         app.put(bands, false, true);
+        false
     });
+    if sign_in == Some(true) {
+        show();
+    }
+}
+
+/// The storage key of the credential collected for `server`: the address
+/// is the server's own name, never a secret, and keeping credentials apart
+/// by server means trying another address never sends this one's token.
+fn credential_key(server: &str) -> String {
+    format!("{CREDENTIAL_KEY}:{server}")
+}
+
+/// The credential kept for `server`, when the page's storage has one.
+fn stored_credential(server: &str) -> Option<String> {
+    let storage = web_sys::window()?.local_storage().ok()??;
+    storage
+        .get_item(&credential_key(server))
+        .ok()
+        .flatten()
+        .filter(|kept| !kept.is_empty())
+}
+
+/// Keeps the credential collected for `server` in the page's storage.
+fn keep_credential(server: &str, credential: &str) {
+    if let Some(storage) = web_sys::window()
+        .and_then(|window| window.local_storage().ok())
+        .flatten()
+    {
+        let _ = storage.set_item(&credential_key(server), credential);
+    }
+}
+
+/// Forgets the credential kept for `server`, when the server says it is no
+/// longer accepted.
+fn forget_credential(server: &str) {
+    if let Some(storage) = web_sys::window()
+        .and_then(|window| window.local_storage().ok())
+        .flatten()
+    {
+        let _ = storage.remove_item(&credential_key(server));
+    }
+}
+
+/// A form value, percent-encoded.
+fn form_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(char::from(byte));
+            }
+            b' ' => out.push('+'),
+            byte => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// Whether the screen of `shown` is still the sign-in screen: once a person
+/// leaves it, or asks for a new code, the wait for the old code ends.
+fn still_signing_in(shown: u32) -> bool {
+    with(|app| app.shown == shown && *app.history.current() == Place::SignIn).unwrap_or(false)
+}
+
+/// Draws why signing in ended without a credential.
+fn signin_failed(shown: u32, title: &str, text: &str, detail: Option<String>) {
+    with(|app| {
+        if app.shown == shown && *app.history.current() == Place::SignIn {
+            app.title = "Sign in".to_owned();
+            app.put(
+                vec![message(title, text, detail, true)],
+                true,
+                true,
+            );
+            app.say("The centre key asks for a new code. Return goes back.");
+        }
+    });
+}
+
+/// Asks for a sign-in code, shows it, and polls until a person approves it
+/// (ADR 12): then the credential is kept and the place that asked for
+/// sign-in is shown again with it.
+async fn signin(shown: u32, server: String) {
+    let asked = format!(
+        "client_id=paapeos-tv&device_name={}",
+        form_escape("paapeOS television Tizen")
+    );
+    let authorization: DeviceAuthorization = match net::text(
+        "POST",
+        &format!("{server}/api/v1/device/code"),
+        Some(&asked),
+        None,
+        Some("application/x-www-form-urlencoded"),
+    )
+    .await
+    {
+        Ok((status, body)) if (200..300).contains(&status) => match serde_json::from_str(&body) {
+            Ok(authorization) => authorization,
+            Err(problem) => {
+                signin_failed(
+                    shown,
+                    "Sign-in code unreadable",
+                    "The server's answer is not a code this build reads.",
+                    Some(problem.to_string()),
+                );
+                return;
+            }
+        },
+        Ok((status, body)) => {
+            let (text, detail) = net::Failure::Status(status, body).words();
+            signin_failed(shown, "No sign-in code", &text, detail);
+            return;
+        }
+        Err(failure) => {
+            let (text, detail) = failure.words();
+            signin_failed(shown, "No sign-in code", &text, detail);
+            return;
+        }
+    };
+    let showing = with(|app| {
+        if app.shown != shown || *app.history.current() != Place::SignIn {
+            return false;
+        }
+        app.title = "Sign in".to_owned();
+        let minutes = authorization.expires_in.div_ceil(60);
+        app.put(
+            vec![message(
+                &authorization.user_code,
+                "Approve this television on a device where you are signed in.",
+                Some(format!(
+                    "{} · the code expires in {minutes} min",
+                    authorization.verification_uri
+                )),
+                false,
+            )],
+            true,
+            true,
+        );
+        app.say("Waiting for approval. The centre key asks for a new code. Return goes back.");
+        true
+    });
+    if showing != Some(true) {
+        return;
+    }
+
+    let mut interval = authorization.interval.max(1);
+    let mut waited = 0_u64;
+    loop {
+        if waited >= authorization.expires_in {
+            signin_failed(
+                shown,
+                "The code expired",
+                "Nobody approved the code before it expired.",
+                Some(format!(
+                    "Approve {} while it is on screen, then ask for a new code.",
+                    authorization.user_code
+                )),
+            );
+            return;
+        }
+        let wait_ms = i32::try_from(interval.saturating_mul(1000)).unwrap_or(i32::MAX);
+        js::sleep(wait_ms).await;
+        waited = waited.saturating_add(interval);
+        if !still_signing_in(shown) {
+            return;
+        }
+        let body = format!(
+            "grant_type={}&device_code={}",
+            form_escape(DEVICE_GRANT),
+            form_escape(&authorization.device_code)
+        );
+        match net::text(
+            "POST",
+            &format!("{server}/api/v1/device/token"),
+            Some(&body),
+            None,
+            Some("application/x-www-form-urlencoded"),
+        )
+        .await
+        {
+            Ok((status, body)) if (200..300).contains(&status) => {
+                match serde_json::from_str::<DeviceCredential>(&body) {
+                    Ok(credential) => {
+                        let returned = with(|app| {
+                            if app.shown != shown
+                                || *app.history.current() != Place::SignIn
+                            {
+                                return false;
+                            }
+                            keep_credential(&server, &credential.access_token);
+                            app.settings.credential = Some(credential.access_token);
+                            match app.history.back() {
+                                Back::Returned(position) => {
+                                    app.restore = Some(position);
+                                    true
+                                }
+                                // The sign-in screen is only ever opened
+                                // from a place, so there is one behind it.
+                                Back::Leave => false,
+                            }
+                        });
+                        if returned == Some(true) {
+                            show();
+                        }
+                        return;
+                    }
+                    Err(problem) => {
+                        signin_failed(
+                            shown,
+                            "Sign-in unreadable",
+                            "The server's answer is not a credential this build reads.",
+                            Some(problem.to_string()),
+                        );
+                        return;
+                    }
+                }
+            }
+            Ok((status, body)) => match serde_json::from_str::<DeviceRefusalBody>(&body) {
+                Ok(refusal) => match refusal.error {
+                    DeviceRefusal::AuthorizationPending => {}
+                    DeviceRefusal::SlowDown => {
+                        interval = interval.saturating_add(SLOW_DOWN_SECS);
+                    }
+                    DeviceRefusal::AccessDenied => {
+                        signin_failed(
+                            shown,
+                            "Denied",
+                            "A person denied this television's sign-in.",
+                            Some(
+                                "Ask for a new code when you are ready to approve it."
+                                    .to_owned(),
+                            ),
+                        );
+                        return;
+                    }
+                    DeviceRefusal::ExpiredToken => {
+                        signin_failed(
+                            shown,
+                            "The code expired",
+                            "The code expired before it was approved.",
+                            Some(
+                                "The centre key asks for a new code.".to_owned(),
+                            ),
+                        );
+                        return;
+                    }
+                    other => {
+                        signin_failed(
+                            shown,
+                            "Sign-in refused",
+                            "The server refused this television's sign-in.",
+                            Some(if refusal.error_description.is_empty() {
+                                other.slug().to_owned()
+                            } else {
+                                refusal.error_description
+                            }),
+                        );
+                        return;
+                    }
+                },
+                Err(_) => {
+                    let (text, detail) = net::Failure::Status(status, body).words();
+                    signin_failed(shown, "No credential yet", &text, detail);
+                    return;
+                }
+            },
+            // The server or the network is away for a moment: the code is
+            // still good until it expires.
+            Err(net::Failure::NoAnswer(_)) => {}
+            Err(failure) => {
+                let (text, detail) = failure.words();
+                signin_failed(shown, "No credential yet", &text, detail);
+                return;
+            }
+        }
+    }
 }
 
 /// Records a check and, on the diagnosis page, draws it.
@@ -394,6 +757,7 @@ fn on_key(event: &KeyboardEvent) {
                 with(|app| app.say(&text));
             }
             Some(Act::Run(probe)) => run(probe),
+            Some(Act::Retry) => show(),
             Some(Act::Nothing) | None => {}
         },
         Some(Outcome::Back) => back(),
