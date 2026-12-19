@@ -115,6 +115,8 @@ pub enum Command {
     /// Every name as each DNS server resolves it, load balancers, ingresses.
     #[command(visible_alias = "network")]
     Dns,
+    /// Ports and network health checks, bandwidth per interface and speed tests.
+    Networking,
     /// The service map: every registered service and its health.
     Services,
     /// Machines and devices as the owner declared them.
@@ -2117,6 +2119,7 @@ impl Command {
             Command::Agents { command: None } => Module::Agents,
             Command::Security { command: None } => Module::Security,
             Command::Dns => Module::Network,
+            Command::Networking => Module::Networking,
             Command::Services => Module::Services,
             _ => return None,
         })

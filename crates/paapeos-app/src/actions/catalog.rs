@@ -39,6 +39,8 @@ pub const NETWORK_ACT: &str = "network_act";
 pub const EXPOSURE_DECLARE: &str = "exposure_declare";
 /// Apply a reach to what runs a service (ADR 33).
 pub const EXPOSURE_APPLY: &str = "exposure_apply";
+/// Queue a run of the built-in speed test.
+pub const NETWORKING_SPEEDTEST: &str = "networking_speedtest";
 /// Run a workflow of an image generator.
 pub const STUDIO_IMAGE: &str = "studio_image_generate";
 /// Apply a video preset to a source.
@@ -669,6 +671,15 @@ pub fn native() -> Vec<ActionSpec> {
                 NETWORK_ACT,
                 "Act on a network service",
                 "Pause or resume filtering, add or remove a local record, allow, block or unlist a name, take a device out of a way in (revoke_peer). Never enrols a device: its key is shown once to a person, never kept nor given to an agent. Use it only when the owner asked, and set confirm only once they agreed. Audited and limited.",
+            )
+        }
+        .spec(),
+        Native {
+            confirm: Some("Run a speed test now? It uses the configured internet connection for a few seconds."),
+            ..Native::operator(
+                NETWORKING_SPEEDTEST,
+                "Run a speed test now",
+                "Queues one run of the built-in speed test configured in [networking.speedtest]; it runs in the background, never overlapping another run, and its result is kept in the history. Operator only; audited.",
             )
         }
         .spec(),

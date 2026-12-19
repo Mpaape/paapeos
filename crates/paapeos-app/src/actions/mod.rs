@@ -491,6 +491,8 @@ impl Service {
             self.exposure_settings().apply && !self.providers.enforcers.is_empty()
         } else if id == NETWORK_ACT {
             !self.providers.filters.is_empty() || !self.providers.access.is_empty()
+        } else if id == NETWORKING_SPEEDTEST {
+            self.networking.speedtest.enabled
         } else if id == HOME_ACT {
             self.providers.home.is_some()
         } else if id.starts_with("messages_") {
@@ -719,6 +721,7 @@ impl Service {
             EXPOSURE_DECLARE | EXPOSURE_APPLY => {
                 self.run_exposure(actor, &spec.id, &arguments).await
             }
+            NETWORKING_SPEEDTEST => self.run_networking_speedtest(actor).await,
             HOME_ACT => self.run_home(asker, actor, arguments).await,
             id if id.starts_with("messages_") => self.run_messages(asker, id, arguments).await,
             id if id.starts_with("study_") => self.run_study(asker, id, arguments).await,
@@ -991,6 +994,96 @@ impl Service {
             }
             _ => ran(OperationState::Uncertain, None),
         }
+    }
+
+    /// Queues one run of the built-in speed test. It does not wait for the
+    /// test: the background worker runs it, one at a time. Operator only;
+    /// the request and its outcome are audited.
+    async fn run_networking_speedtest(&self, actor: &Principal) -> Result<Ran, Refused> {
+        if !actor.role.may_act() {
+            return Err(ErrorBody::new(
+                ErrorKind::Forbidden,
+                "running a speed test needs the role operator",
+            )
+            .needs("role operator")
+            .into());
+        }
+        if !self.networking.speedtest.enabled {
+            return Err(off(
+                "[networking.speedtest] enabled = true",
+                "the built-in speed test",
+            )
+            .into());
+        }
+        if self.providers.speedtest_executor.is_none() {
+            return Err(ErrorBody::new(
+                ErrorKind::NotConfigured,
+                "the built-in speed test has no executor configured",
+            )
+            .needs("[networking.speedtest]")
+            .into());
+        }
+        if let Some(error) = self.builtin_speedtest().await.status.history_error {
+            return Err(ErrorBody::new(ErrorKind::Unavailable, error).into());
+        }
+        if self.speedtest_handle.is_running() {
+            return Err(
+                ErrorBody::new(ErrorKind::Conflict, "a speed test is already running").into(),
+            );
+        }
+        let Some(audit) = &self.audit_log else {
+            return Err(ErrorBody::new(
+                ErrorKind::NotConfigured,
+                "no audit log is configured, so no speed test is requested",
+            )
+            .needs("an audit log")
+            .into());
+        };
+        let event = |outcome: AuditOutcome| AuditEvent {
+            at: time::rfc3339(time::now_unix()),
+            actor: actor.name.clone(),
+            action: "networking.speedtest".to_string(),
+            target: "speedtest".to_string(),
+            outcome,
+            id: String::new(),
+            via: None,
+            reason: None,
+            operation: None,
+        };
+        audit
+            .record(event(AuditOutcome::Requested))
+            .await
+            .map_err(|error| {
+                ErrorBody::new(
+                    ErrorKind::Unavailable,
+                    format!(
+                        "the audit log could not be written, so nothing was requested: {error}"
+                    ),
+                )
+            })?;
+        if !self.speedtest_handle.request() {
+            let message = "a speed test is already queued or running";
+            let _ = audit
+                .record(event(AuditOutcome::Refused(message.into())))
+                .await;
+            return Err(ErrorBody::new(ErrorKind::Conflict, message).into());
+        }
+        audit
+            .record(event(AuditOutcome::Succeeded))
+            .await
+            .map_err(|error| {
+                ErrorBody::new(
+                    ErrorKind::Unavailable,
+                    format!(
+                        "the speed test was queued but its outcome could not be recorded: {error}"
+                    ),
+                )
+            })?;
+        Ok(Ran {
+            state: OperationState::Succeeded,
+            detail: Some("speed test queued".to_string()),
+            result: Some(json!({ "queued": true })),
+        })
     }
 
     /// Acts on a device of the smart home (ADR 26): the use case decides
