@@ -12,7 +12,7 @@ enrolment token on `/pool/enrol` (or `paapeos pool enroll`), and the page
 shows, under the token, the line for Linux, macOS and Windows, already
 filled in with the server's address, the token and the checksum of the
 script. Paste it on the machine. The token is valid once, for one machine,
-an hour by default; it goes in the environment, never in an argument.
+15 minutes by default; it goes in the environment, never in an argument.
 
 | System | What to run | What it installs | How to remove it |
 |---|---|---|---|
@@ -35,8 +35,15 @@ server serves, `<token>` the enrolment token.
 Linux (macOS: `shasum -a 256 -c` in place of `sha256sum -c`):
 
 ```sh
-f=$(mktemp) && curl --proto '=https' -fsSL -o "$f" 'https://paapeos.example.org/install' && echo '<sha256>  '"$f" | sha256sum -c && PAAPEOS_ENROLMENT_TOKEN='<token>' sh "$f" --url 'https://paapeos.example.org'; rm -f "$f"
+ f=$(mktemp) && curl --proto '=https' -fsSL -o "$f" 'https://paapeos.example.org/install' && echo '<sha256>  '"$f" | sha256sum -c && PAAPEOS_ENROLMENT_TOKEN='<token>' sh "$f" --url 'https://paapeos.example.org'; rm -f "$f"
 ```
+
+The Linux and macOS lines begin with one space and contain the enrolment
+token. bash omits such lines from its history when
+`HISTCONTROL=ignorespace` is set; zsh does so with
+`setopt HIST_IGNORE_SPACE`. If a line has already been saved, remove its
+entry with `history -d <number>` in bash or remove it from `$HISTFILE` in
+zsh. `history -c` (bash) or `fc -p` (zsh) clears the current history instead.
 
 Windows PowerShell, as administrator:
 
@@ -83,6 +90,13 @@ script is asked for, the server reads the release's `SHA256SUMS` and
 there is no line. Without internet access, point `releases` at a mirror of
 the release files (`<releases>/v<version>/...`).
 
+The lines use `[server] public_url` when it is configured. Otherwise the
+page uses the request's `Host` and `X-Forwarded-Proto`, falling back to
+`http` when the proxy does not send that header. A line whose address starts
+with `http://` is marked on the page as **plain HTTP without TLS**: the
+network can read its token. Set `public_url` to the HTTPS address machines
+use whenever there is one.
+
 ## The server and the command
 
 | System | What to run | What it installs | How to remove it |
@@ -92,6 +106,15 @@ the release files (`<releases>/v<version>/...`).
 | Any Linux, macOS, Windows | the static binary (`paaped-<arch>`, or the archive of `paapeos`), then `sudo paaped install` | `paaped` as a service of the system ([run with systemd](../how-to/run-with-systemd.md)) | `sudo paaped uninstall --purge` |
 | A container | `ghcr.io/<owner>/paapeos:<version>` ([Compose](../tutorials/first-deploy-compose.md), [Kubernetes](../tutorials/first-deploy-kubernetes.md)) | the image | remove the deployment |
 | macOS or Linux, with Homebrew | the release's `paapeos.rb` in a tap: `brew install <tap>/paapeos` | the command, its manual pages and completions | `brew uninstall paapeos` |
+
+The Debian and RPM `paapeos-server` packages start with token sign-in, not
+open authentication. On the first install each creates
+`/etc/paapeos/operator.token` if it is missing: 64 random hexadecimal
+characters, mode `0600`, owned by root. Reinstalling never replaces it. Read
+it as root to sign in, for example with
+`paapeos --url http://127.0.0.1:8080 --token-file /etc/paapeos/operator.token status`.
+systemd gives the service its own credential copy; the root-only file is not
+readable by other local users.
 
 ## Not yet
 

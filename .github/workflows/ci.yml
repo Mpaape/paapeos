@@ -365,8 +365,8 @@ jobs:
               sum=$(curl -fsS "$url/install" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1)
               check='sha256sum -c'; [ "$RUNNER_OS" = macOS ] && check='shasum -a 256 -c'
               # As the runner's user, as a person would: the script asks sudo.
-              line="f=\$(mktemp) && curl -fsSL -o \"\$f\" '$url/install' && echo '$sum  '\"\$f\" | $check && PAAPEOS_ENROLMENT_TOKEN='$token' sh \"\$f\" --url '$url' --label zone=ci; rm -f \"\$f\""
-              uninstall="f=\$(mktemp) && curl -fsSL -o \"\$f\" '$url/install' && echo '$sum  '\"\$f\" | $check && sh \"\$f\" --uninstall; rm -f \"\$f\""
+              line=" f=\$(mktemp) && curl -fsSL -o \"\$f\" '$url/install' && echo '$sum  '\"\$f\" | $check && PAAPEOS_ENROLMENT_TOKEN='$token' sh \"\$f\" --url '$url' --label zone=ci; rm -f \"\$f\""
+              uninstall=" f=\$(mktemp) && curl -fsSL -o \"\$f\" '$url/install' && echo '$sum  '\"\$f\" | $check && sh \"\$f\" --uninstall; rm -f \"\$f\""
               sh -c "$line"
               online
               sh -c "$uninstall"

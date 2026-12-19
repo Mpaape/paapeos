@@ -102,6 +102,37 @@ impl paapeos_core::ports::WorkloadDiagnostics for Doctor {
     }
 }
 
+struct Ready;
+
+#[async_trait]
+impl paapeos_app::settings::Prepared for Ready {
+    fn notes(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    async fn swap(self: Box<Self>) {}
+}
+
+struct ApplySettings;
+
+#[async_trait]
+impl paapeos_app::settings::Apply for ApplySettings {
+    async fn prepare(
+        &self,
+        _merged: &toml::Table,
+    ) -> Result<Box<dyn paapeos_app::settings::Prepared>, String> {
+        Ok(Box::new(Ready))
+    }
+
+    async fn probe(
+        &self,
+        _merged: &toml::Table,
+        _id: &str,
+    ) -> Result<paapeos_app::settings::Probe, String> {
+        Err("not configured".into())
+    }
+}
+
 async fn serve() -> String {
     serve_with_sessions(false).await
 }
@@ -139,6 +170,53 @@ async fn serve_with_sessions(persistent: bool) -> String {
         auth: Auth::from_settings(&settings)
             .unwrap()
             .with_sessions(store.clone(), audit.clone(), persistent)
+            .with_credentials(store, audit),
+        i18n: I18n::load().unwrap(),
+        sections: paapeos_core::sections::SectionCatalog::default(),
+        version: "test",
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{address}")
+}
+
+async fn serve_settings() -> String {
+    let raw = format!(
+        "mode = \"token\"\n\
+         [[tokens]]\nname = \"laptop\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
+         [[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n",
+        hash_token(OPERATOR),
+        hash_token(VIEWER)
+    );
+    let file: toml::Table = toml::from_str(&format!(
+        "[auth]\n{}",
+        raw.replace("[[tokens]]", "[[auth.tokens]]")
+    ))
+    .unwrap();
+    let auth_settings: AuthSettings = toml::from_str(&raw).unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let audit = paapeos_app::audit::stamped(store.clone());
+    let settings = paapeos_app::settings::Settings::new(
+        store.clone(),
+        audit.clone(),
+        file,
+        paapeos_core::settings::Policy::default(),
+        Arc::new(ApplySettings),
+        paapeos_core::settings::Version::empty(),
+        None,
+    );
+    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(500))
+        .with_audit(audit.clone())
+        .with_settings(Arc::new(settings));
+    let app = router(AppState {
+        service: Arc::new(service),
+        adapters: Vec::new(),
+        config: Config::default(),
+        server: ServerSettings::default(),
+        auth: Auth::from_settings(&auth_settings)
+            .unwrap()
+            .with_sessions(store.clone(), audit.clone(), false)
             .with_credentials(store, audit),
         i18n: I18n::load().unwrap(),
         sections: paapeos_core::sections::SectionCatalog::default(),
@@ -229,6 +307,113 @@ async fn device_invite_and_approval_reach_the_server_from_the_terminal() {
             "sessions",
             "revoke",
             &credential.session,
+        ],
+        &config,
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn explicit_versions_refuse_stale_settings_and_people_changes() {
+    let url = serve_settings().await;
+    let config = scratch("versions").join("config.toml");
+    run(
+        &[
+            "--url",
+            &url,
+            "--token",
+            OPERATOR,
+            "settings",
+            "interface",
+            "--default-lang",
+            "pt",
+            "--version",
+            "0",
+        ],
+        &config,
+    )
+    .await
+    .unwrap();
+    let stale = run(
+        &[
+            "--url",
+            &url,
+            "--token",
+            OPERATOR,
+            "settings",
+            "interface",
+            "--default-lang",
+            "en",
+            "--version",
+            "0",
+        ],
+        &config,
+    )
+    .await
+    .unwrap_err();
+    let message = stale.to_string();
+    assert!(
+        message.contains("version") || message.contains("conflict"),
+        "{message}"
+    );
+    run(
+        &[
+            "--url",
+            &url,
+            "--token",
+            OPERATOR,
+            "settings",
+            "interface",
+            "--default-lang",
+            "en",
+            "--version",
+            "1",
+        ],
+        &config,
+    )
+    .await
+    .unwrap();
+    run(
+        &[
+            "--url",
+            &url,
+            "--token",
+            OPERATOR,
+            "people",
+            "add",
+            "ana",
+            "--role",
+            "member",
+            "--version",
+            "2",
+        ],
+        &config,
+    )
+    .await
+    .unwrap();
+    let stale = run(
+        &[
+            "--url",
+            &url,
+            "--token",
+            OPERATOR,
+            "people",
+            "rename",
+            "ana",
+            "Ana",
+            "--version",
+            "1",
+        ],
+        &config,
+    )
+    .await
+    .unwrap_err();
+    assert!(stale.to_string().contains("version"), "{stale}");
+    // The convenience default still reads the current version before acting.
+    run(
+        &[
+            "--url", &url, "--token", OPERATOR, "people", "rename", "ana", "Ana",
         ],
         &config,
     )

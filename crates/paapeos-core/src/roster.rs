@@ -69,6 +69,26 @@ pub fn person_of_origin(origin: &str) -> Option<(&str, u64)> {
     }
 }
 
+/// The storage owner of a roster identity: the bare name for generation `0`,
+/// so existing state keeps working, and `name#generation` for a later identity.
+/// A person added again under a freed name therefore inherits none of the
+/// former person's name-keyed state.
+///
+/// ```
+/// use paapeos_core::roster::state_key;
+///
+/// assert_eq!(state_key("ana", 0), "ana");
+/// assert_eq!(state_key("ana", 7), "ana#7");
+/// ```
+#[must_use]
+pub fn state_key(name: &str, generation: u64) -> String {
+    if generation == 0 {
+        name.to_string()
+    } else {
+        format!("{name}#{generation}")
+    }
+}
+
 /// The longest display name, in characters.
 pub const DISPLAY_MAX: usize = 64;
 

@@ -78,6 +78,9 @@ install -D -m 644 "$here/paapeos-server/config.toml" "$dir/etc/paapeos/config.to
 install -m 644 "$root/config.example.toml" "$dir/usr/share/doc/paapeos-server/"
 echo /etc/paapeos/config.toml > "$dir/DEBIAN/conffiles"
 unit "$root/deploy/systemd/paapeos.service" paapeos.service
+# Root reads the token; systemd gives only the service its credential copy.
+sed -i '/^DynamicUser=yes$/a LoadCredential=operator.token:/etc/paapeos/operator.token' \
+  "$dir/usr/lib/systemd/system/paapeos.service"
 finish paapeos-server "init-system-helpers" "paapeOS server" \
   "The server of paapeOS: the web interface, the JSON API and the MCP tools, as a systemd service. Once installed it listens only on this machine, until /etc/paapeos/config.toml says otherwise."
 

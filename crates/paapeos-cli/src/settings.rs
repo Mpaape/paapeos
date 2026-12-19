@@ -1,6 +1,6 @@
 //! What `paapeos settings` does (ADR 30): reads the settings, and changes
-//! them through the action catalog, on top of the version it just read.
-//! Every rule is the server's.
+//! them through the action catalog on an explicit `--version`, or on the
+//! current version read just before the action. Every rule is the server's.
 
 use crate::actions::{call, RunOptions};
 use crate::args::SettingsCommand;
@@ -21,6 +21,7 @@ use serde_json::{json, Map, Value};
 pub(crate) async fn run(
     client: &Client,
     command: Option<&SettingsCommand>,
+    expected_version: Option<u64>,
     ctx: &mut Ctx<'_>,
 ) -> Result<(), CliError> {
     let command = command.unwrap_or(&SettingsCommand::Show);
@@ -126,7 +127,7 @@ pub(crate) async fn run(
             ("settings_network_set", fields, plain)
         }
         SettingsCommand::Interface {
-            lang,
+            default_lang,
             theme,
             shell,
             orders,
@@ -134,7 +135,7 @@ pub(crate) async fn run(
             show,
         } => {
             let mut fields = Map::new();
-            if let Some(lang) = lang {
+            if let Some(lang) = default_lang {
                 fields.insert("default_lang".into(), json!(lang));
             }
             if let Some(theme) = theme {
@@ -169,7 +170,7 @@ pub(crate) async fn run(
             }
             if fields.is_empty() {
                 return Err(CliError::Usage(
-                    "give --lang, --theme, --shell, --order, --hide or --show".into(),
+                    "give --default-lang, --theme, --shell, --order, --hide or --show".into(),
                 ));
             }
             ("settings_interface_set", fields, plain)
@@ -182,7 +183,11 @@ pub(crate) async fn run(
         ),
     };
     let mut arguments = arguments;
-    arguments.insert("version".into(), json!(current_version(client).await?));
+    let version = match expected_version {
+        Some(version) => version,
+        None => current_version(client).await?,
+    };
+    arguments.insert("version".into(), json!(version));
     let json = Value::Object(arguments).to_string();
     call(client, id, &[], Some(&json), &options, ctx).await
 }

@@ -29,6 +29,7 @@ use paapeos_app::Service;
 use paapeos_core::config::Config;
 use paapeos_core::credentials::ActorKind;
 use paapeos_core::model::{time, Module, Principal, Role};
+use paapeos_core::people::OwnGrant;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::sections::SectionCatalog;
 use paapeos_core::service::AdapterInfo;
@@ -303,6 +304,22 @@ pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<String> {
         .then(|| token.trim().to_string())
 }
 
+fn identity_generation(
+    state: &Shared,
+    principal: &Principal,
+    kind: Option<ActorKind>,
+    grant: Option<&OwnGrant>,
+) -> u64 {
+    let target = if kind == Some(ActorKind::Person) {
+        Some(principal.name.as_str())
+    } else {
+        grant.map(|grant| grant.person.as_str())
+    };
+    target
+        .and_then(|name| state.auth.roster().generation(name))
+        .unwrap_or(0)
+}
+
 /// Finds out who is calling: a bearer token, else a session cookie, else
 /// nobody. A bearer token is one of `[[auth.tokens]]`, a program's
 /// credential from signing in on another device, or, when the pool is on, a
@@ -382,6 +399,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 ..Caller::nobody(mode)
             }
         } else if let Some(principal) = principal {
+            let generation = identity_generation(&state, &principal, kind, grant.as_ref());
             Caller {
                 principal: Some(principal),
                 via: Via::Token,
@@ -391,6 +409,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 machine: None,
                 kind,
                 grant,
+                generation,
             }
         } else {
             // A device credential or an issued one is never a machine's.
@@ -422,6 +441,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 machine: Some(machine.id),
                 kind: Some(ActorKind::Machine),
                 grant: None,
+                generation: 0,
             }
         }
     } else {
@@ -438,6 +458,11 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 machine: None,
                 kind: Some(ActorKind::Person),
                 grant: None,
+                generation: state
+                    .auth
+                    .roster()
+                    .generation(&session.principal.name)
+                    .unwrap_or(0),
             },
             None => Caller::nobody(mode),
         }

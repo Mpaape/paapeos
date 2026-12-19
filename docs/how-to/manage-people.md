@@ -6,7 +6,10 @@ link them to their own folders and inbox, and remove them, all from
 anyone a token ([ADR 44](../adr/0044-people-in-settings.md)).
 
 You need an operator's session or token, and `[state] path` set (devices are
-remembered there). Every change below, but letting a device in and signing
+remembered there). Only an operator person may read the roster here; a viewer
+(or a viewer program credential) can read general settings but not the people,
+their account links, or `people.*` history keys. Every change below, but
+letting a device in and signing
 one out, is a change of settings: it can be tried first, it is in the audit
 log, and **Settings → History** goes back over it.
 
@@ -90,7 +93,13 @@ the mix, and the screen says so.
   refused, and they leave every section and account (an account that named
   only them leaves with them). **Settings → History** brings them back, but
   not their devices, program credentials, or grants. A recycled roster name
-  cannot inherit the former person's file token.
+  cannot inherit the former person's file token, shell preferences, study
+  decks, notifications, or subscriptions.
+
+From the terminal, pass the version shown by the screen or
+`paapeos settings show` to refuse a change made meanwhile, for example
+`paapeos people rename ana "Ana Souza" --version 7`; without `--version`, the
+current version is read just before acting.
 
   ```sh
   paapeos people remove ana

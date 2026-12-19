@@ -668,13 +668,14 @@ pub(crate) async fn form_command(
             notice(&tx, Module::Pool, Tone::Failed, "action.refused", None),
         );
     };
+    let public = state.server.public_base().ok().flatten();
     match run_command(
         &state,
         &tx,
         &principal,
         command,
         values,
-        server_url(&headers),
+        server_url(&headers, public.as_deref()),
     )
     .await
     {
@@ -711,13 +712,14 @@ pub(crate) async fn api_command(
     let cx = state.ctx(&headers, &caller, None);
     let asker = caller.asker();
     let tx = state.texts_as(cx.lang, &asker);
+    let public = state.server.public_base().ok().flatten();
     let ran = run_command(
         &state,
         &tx,
         &principal,
         request.command,
         request.fields,
-        server_url(&headers),
+        server_url(&headers, public.as_deref()),
     )
     .await;
     match ran {
@@ -788,12 +790,16 @@ fn status_of_error(error: &PoolError) -> StatusCode {
     }
 }
 
-/// The address machines reach this server at, as the browser reached it:
-/// the scheme a proxy says it served (`X-Forwarded-Proto`, `http` or
-/// `https`, else `http`) and the `Host` header. `None` when the host is not
-/// only a name or an address with a port, since the address goes into a
-/// command a person pastes in a shell.
-pub(crate) fn server_url(headers: &HeaderMap) -> Option<String> {
+/// The address machines reach this server at: `public` (`[server]
+/// public_url`) when configured, else as the browser reached it. Then the
+/// scheme is what a proxy says it served (`X-Forwarded-Proto`, `http` or
+/// `https`, else `http`) and the `Host` header. `None` when there is no
+/// configured address and the host is not only a name or an address with a
+/// port, since the address goes into a command a person pastes in a shell.
+pub(crate) fn server_url(headers: &HeaderMap, public: Option<&str>) -> Option<String> {
+    if let Some(public) = public {
+        return Some(public.trim_end_matches('/').to_string());
+    }
     let host = headers.get(header::HOST)?.to_str().ok()?.trim();
     let plain = !host.is_empty()
         && host.len() <= 255

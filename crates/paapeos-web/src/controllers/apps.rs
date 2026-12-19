@@ -590,8 +590,9 @@ pub(crate) async fn notifications(
     Query(query): Query<NotificationsQuery>,
 ) -> Answer {
     let who = principal(&caller, &headers)?;
+    let owner = paapeos_core::roster::state_key(&who.name, caller.generation);
     let (notifications, unread) = notifier(&state)?
-        .list(&who.name, query.unread, query.limit.unwrap_or(50))
+        .list(&owner, query.unread, query.limit.unwrap_or(50))
         .await
         .map_err(|error| failure(AppError::Unavailable(error.to_string())))?;
     Ok(ok(NotificationList {
@@ -608,9 +609,10 @@ pub(crate) async fn mark_read(
     bytes: Bytes,
 ) -> Answer {
     let who = principal(&caller, &headers)?;
+    let owner = paapeos_core::roster::state_key(&who.name, caller.generation);
     let request: MarkRead = body(&bytes)?;
     let marked = notifier(&state)?
-        .mark_read(&who.name, request.id)
+        .mark_read(&owner, request.id)
         .await
         .map_err(|error| failure(AppError::Unavailable(error.to_string())))?;
     Ok(ok(Marked { marked }))
@@ -623,8 +625,9 @@ pub(crate) async fn subscriptions(
     headers: HeaderMap,
 ) -> Answer {
     let who = principal(&caller, &headers)?;
+    let owner = paapeos_core::roster::state_key(&who.name, caller.generation);
     let topics = notifier(&state)?
-        .subscriptions(&who.name)
+        .subscriptions(&owner)
         .await
         .map_err(|error| failure(AppError::Unavailable(error.to_string())))?;
     Ok(ok(Subscriptions { topics }))
@@ -638,10 +641,11 @@ pub(crate) async fn subscribe(
     bytes: Bytes,
 ) -> Answer {
     let who = principal(&caller, &headers)?;
+    let owner = paapeos_core::roster::state_key(&who.name, caller.generation);
     let request: Subscriptions = body(&bytes)?;
     let notifier = notifier(&state)?;
     notifier
-        .subscribe(&who.name, request.topics)
+        .subscribe(&owner, request.topics)
         .await
         .map_err(|error| match error {
             paapeos_app::events::SubscriptionError::Invalid(message) => {
@@ -652,7 +656,7 @@ pub(crate) async fn subscribe(
             }
         })?;
     let topics = notifier
-        .subscriptions(&who.name)
+        .subscriptions(&owner)
         .await
         .map_err(|error| failure(AppError::Unavailable(error.to_string())))?;
     Ok(ok(Subscriptions { topics }))

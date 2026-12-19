@@ -84,7 +84,8 @@ pub(crate) async fn prefs_of(state: &Shared, caller: &Caller) -> (Prefs, bool) {
     let (Some(who), Some(shell)) = (person(caller), state.service.shell()) else {
         return (Prefs::default(), false);
     };
-    match shell.load(&who.name).await {
+    let owner = paapeos_core::roster::state_key(&who.name, caller.generation);
+    match shell.load(&owner).await {
         Ok(prefs) => (prefs, true),
         Err(_) => (Prefs::default(), false),
     }
@@ -109,7 +110,8 @@ pub(crate) async fn get_prefs(
     let Some(shell) = state.service.shell() else {
         return Json(Prefs::default().to_value()).into_response();
     };
-    match shell.load(&who.name).await {
+    let owner = paapeos_core::roster::state_key(&who.name, caller.generation);
+    match shell.load(&owner).await {
         Ok(prefs) => Json(prefs.to_value()).into_response(),
         Err(error) => refused(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -151,7 +153,8 @@ pub(crate) async fn put_prefs(
             None,
         );
     };
-    match shell.replace(&who.name, text).await {
+    let owner = paapeos_core::roster::state_key(&who.name, caller.generation);
+    match shell.replace(&owner, text).await {
         Ok(prefs) => Json(prefs.to_value()).into_response(),
         Err(paapeos_app::shell::ShellError::Invalid(error)) => prefs_refused(&error),
         Err(error) => refused(

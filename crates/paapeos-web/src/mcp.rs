@@ -985,21 +985,20 @@ async fn notifications(
             "events and notifications are off on this server",
         ));
     };
-    Ok(
-        match notifier.list(&principal.name, unread.unread, 50).await {
-            Ok((notifications, unread)) => structured(
-                &marked(
-                    serde_json::to_value(NotificationList {
-                        notifications,
-                        unread,
-                    })
-                    .unwrap_or_default(),
-                ),
-                false,
+    let owner = paapeos_core::roster::state_key(&principal.name, caller.generation);
+    Ok(match notifier.list(&owner, unread.unread, 50).await {
+        Ok((notifications, unread)) => structured(
+            &marked(
+                serde_json::to_value(NotificationList {
+                    notifications,
+                    unread,
+                })
+                .unwrap_or_default(),
             ),
-            Err(error) => tool_error(&error.to_string()),
-        },
-    )
+            false,
+        ),
+        Err(error) => tool_error(&error.to_string()),
+    })
 }
 
 #[derive(serde::Deserialize)]

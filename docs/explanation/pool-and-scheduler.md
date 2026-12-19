@@ -43,7 +43,7 @@ with no open port.
 ## Machines
 
 A machine joins with a **single-use enrolment token** an operator creates
-(valid for one hour by default; only its hash is kept), and
+(valid for 15 minutes by default; only its hash is kept), and
 trades it for a **credential** of its own, with the role `machine`. That
 credential reaches only the machine routes, and only about that machine.
 

@@ -262,8 +262,10 @@ pub struct Admitted {
 pub struct DeviceAdmission<'a> {
     /// The person whose device will be admitted.
     pub person: &'a Principal,
-    /// Their current access generation.
+    /// Their current access generation, which binds the new session.
     pub generation: u64,
+    /// Their identity generation, which scopes the private admission notice.
+    pub identity_generation: u64,
     /// Whether their browser should stay signed in.
     pub remember: bool,
     /// The mandatory private notice.
@@ -979,6 +981,7 @@ impl DeviceLogins {
         let DeviceAdmission {
             person,
             generation,
+            identity_generation,
             remember,
             notice,
         } = admission;
@@ -1036,6 +1039,7 @@ impl DeviceLogins {
             .notifier
             .device_admitted(
                 &admitted.person,
+                identity_generation,
                 paapeos_core::events::EventKind::DeviceAdmitted {
                     subject: notice.subject.clone(),
                     text,
@@ -2193,6 +2197,7 @@ mod tests {
                     DeviceAdmission {
                         person: &ana,
                         generation: 0,
+                        identity_generation: 0,
                         remember: false,
                         notice: &notice
                     },
@@ -2214,6 +2219,7 @@ mod tests {
                     DeviceAdmission {
                         person: &machine,
                         generation: 0,
+                        identity_generation: 0,
                         remember: false,
                         notice: &notice
                     },
@@ -2230,6 +2236,7 @@ mod tests {
                     DeviceAdmission {
                         person: &ana,
                         generation: 0,
+                        identity_generation: 0,
                         remember: true,
                         notice: &notice
                     },
@@ -2246,6 +2253,7 @@ mod tests {
                 DeviceAdmission {
                     person: &ana,
                     generation: 3,
+                    identity_generation: 3,
                     remember: true,
                     notice: &notice,
                 },
@@ -2257,10 +2265,16 @@ mod tests {
         assert_eq!(admitted.person, "ana");
         assert_eq!(admitted.by, "phone");
         assert!(admitted.device.contains("browser"), "{admitted:?}");
-        let notes = NotificationStore::notifications(lab.audit.as_ref(), "ana", false, 10)
+        let notes = NotificationStore::notifications(lab.audit.as_ref(), "ana#3", false, 10)
             .await
             .unwrap();
         assert_eq!(notes.len(), 1);
+        assert!(
+            NotificationStore::notifications(lab.audit.as_ref(), "ana", false, 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert!(!notes[0].read);
         assert!(
             matches!(&notes[0].event.kind, paapeos_core::events::EventKind::DeviceAdmitted { by, device, from, .. } if by == "phone" && device.contains("browser") && from.contains("Firefox"))

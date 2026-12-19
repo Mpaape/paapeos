@@ -19,7 +19,8 @@ pub(crate) async fn settings_index(
     headers: HeaderMap,
 ) -> Response {
     let cx = state.ctx(&headers, &caller, None);
-    let tx = state.texts(cx.lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let tx = state.texts_as(cx.lang, &asker);
     let (status, screen) = state.service.settings_screen(&tx, None, None).await;
     let status = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
     (status, page(render::screen(&cx, &screen))).into_response()
@@ -36,7 +37,8 @@ async fn place(
     let Some(part) = SettingsPart::from_slug(part) else {
         return (StatusCode::NOT_FOUND, page(crate::views::not_found(&cx))).into_response();
     };
-    let tx = state.texts(cx.lang, caller.principal.as_ref());
+    let asker = caller.asker();
+    let tx = state.texts_as(cx.lang, &asker);
     let target = Target::Settings { part, item };
     match crate::controllers::pages::place_screen(state, caller, &tx, &target).await {
         Some((status, screen)) => (status, page(render::screen(&cx, &screen))).into_response(),
@@ -73,6 +75,19 @@ fn reader(caller: &Caller) -> bool {
         .is_some_and(|principal| principal.role >= Role::Viewer && principal.role.may_read())
 }
 
+/// Roster details are for an operator person, never a viewer or a program.
+fn roster_reader(caller: &Caller) -> bool {
+    caller.is_person()
+        && caller
+            .principal
+            .as_ref()
+            .is_some_and(|principal| principal.role.may_act())
+}
+
+fn roster_key_visible(key: &str, roster_reader: bool) -> bool {
+    roster_reader || !key.starts_with("people.")
+}
+
 fn refused() -> Response {
     (
         StatusCode::FORBIDDEN,
@@ -104,6 +119,7 @@ pub(crate) async fn api_settings(
     };
     let current = settings.current();
     let merged = settings.merged();
+    let roster_reader = roster_reader(&caller);
     let now = view(&merged);
     let file = view(settings.file());
     let keys: std::collections::BTreeSet<String> = now
@@ -111,6 +127,7 @@ pub(crate) async fn api_settings(
         .chain(file.keys())
         .cloned()
         .chain(current.overlay.keys())
+        .filter(|key| roster_key_visible(key, roster_reader))
         .collect();
     let values: Vec<serde_json::Value> = keys
         .into_iter()
@@ -124,7 +141,12 @@ pub(crate) async fn api_settings(
             })
         })
         .collect();
-    let changed: Vec<String> = current.overlay.keys();
+    let changed: Vec<String> = current
+        .overlay
+        .keys()
+        .into_iter()
+        .filter(|key| roster_key_visible(key, roster_reader))
+        .collect();
     Json(json!({
         "version": current.version,
         "enabled": settings.policy().enabled,
@@ -150,6 +172,7 @@ pub(crate) async fn api_history(
     let Some(settings) = state.service.settings() else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    let roster_reader = roster_reader(&caller);
     match settings.history().await {
         Ok(versions) => Json(json!({
             "current": settings.current().version,
@@ -157,7 +180,7 @@ pub(crate) async fn api_history(
                 "version": v.version,
                 "at": paapeos_core::model::time::rfc3339(v.at),
                 "by": v.by,
-                "keys": v.keys,
+                "keys": v.keys.iter().filter(|key| roster_key_visible(key, roster_reader)).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
         }))
         .into_response(),

@@ -214,6 +214,7 @@ pub enum Action<'a> {
 ///     sums: Vec::new(),
 /// });
 /// let text = line(System::Linux, "https://paapeos.example.org", &scripts, Action::Install { token: "paapeos_enrol_x" });
+/// assert!(text.starts_with(" f=$(mktemp)"));
 /// assert!(text.contains(&scripts.unix.sha256));
 /// assert!(text.contains("PAAPEOS_ENROLMENT_TOKEN='paapeos_enrol_x' sh"));
 /// ```
@@ -241,7 +242,7 @@ pub fn line(system: System, server: &str, scripts: &Scripts, action: Action<'_>)
                 Action::Uninstall => "sh \"$f\" --uninstall".to_string(),
             };
             format!(
-                "f=$(mktemp) && curl{proto} -fsSL -o \"$f\" {} && echo {}\"$f\" | {check} && {run}; rm -f \"$f\"",
+                " f=$(mktemp) && curl{proto} -fsSL -o \"$f\" {} && echo {}\"$f\" | {check} && {run}; rm -f \"$f\"",
                 sh_quote(&format!("{server}/install")),
                 sh_quote(&format!("{}  ", scripts.unix.sha256)),
             )
@@ -415,6 +416,43 @@ mod tests {
     }
 
     #[test]
+    fn the_unix_lines_of_the_reference_and_of_ci_are_the_pages() {
+        let scripts = Scripts::new(release());
+        let install = line(
+            System::Linux,
+            "https://paapeos.example.org",
+            &scripts,
+            Action::Install { token: "<token>" },
+        )
+        .replace(&scripts.unix.sha256, "<sha256>");
+        assert!(include_str!("../../../../docs/reference/install.md").contains(&install));
+        let ci = include_str!("../../../../.github/workflows/ci.yml");
+        assert!(ci.contains("line=\" f=\\$(mktemp)"));
+        assert!(ci.contains("uninstall=\" f=\\$(mktemp)"));
+    }
+
+    #[test]
+    fn only_unix_lines_start_with_a_space_for_the_shell_history() {
+        let scripts = Scripts::new(release());
+        for system in [System::Linux, System::MacOs] {
+            for action in [Action::Install { token: "secret" }, Action::Uninstall] {
+                let text = line(system, "https://paapeos.example.org", &scripts, action);
+                assert!(text.starts_with(' '), "{system:?}: {text}");
+                assert!(!text.starts_with("  "), "{system:?}: one space only");
+            }
+        }
+        for action in [Action::Install { token: "secret" }, Action::Uninstall] {
+            let text = line(
+                System::Windows,
+                "https://paapeos.example.org",
+                &scripts,
+                action,
+            );
+            assert!(!text.starts_with(' '), "{text}");
+        }
+    }
+
+    #[test]
     fn the_windows_script_unpacks_where_only_administrators_write() {
         let script = WINDOWS_TEMPLATE;
         assert!(script.contains("$under = $env:ProgramFiles"));
@@ -510,7 +548,7 @@ mod tests {
         assert_eq!(
             linux,
             format!(
-                "f=$(mktemp) && curl --proto '=https' -fsSL -o \"$f\" 'https://paapeos.example.org/install' && echo '{}  '\"$f\" | sha256sum -c && PAAPEOS_ENROLMENT_TOKEN='{token}' sh \"$f\" --url 'https://paapeos.example.org'; rm -f \"$f\"",
+                " f=$(mktemp) && curl --proto '=https' -fsSL -o \"$f\" 'https://paapeos.example.org/install' && echo '{}  '\"$f\" | sha256sum -c && PAAPEOS_ENROLMENT_TOKEN='{token}' sh \"$f\" --url 'https://paapeos.example.org'; rm -f \"$f\"",
                 scripts.unix.sha256
             )
         );

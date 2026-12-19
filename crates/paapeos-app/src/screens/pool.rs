@@ -1612,9 +1612,25 @@ pub fn enrolment(
         detail: Some(detail),
         code: Some(command),
     }];
+    if url.starts_with("http://") {
+        blocks.push(Block::Notice {
+            title: tx.t("pool.install_http_title"),
+            tone: Tone::Failed,
+            text: tx.t("pool.install_http"),
+            detail: None,
+            code: None,
+        });
+    }
     match install {
         None => {}
         Some(Ok(scripts)) => {
+            blocks.push(Block::Notice {
+                title: tx.t("pool.install_history_title"),
+                tone: Tone::Empty,
+                text: tx.t("pool.install_history"),
+                detail: None,
+                code: None,
+            });
             let token = Action::Install {
                 token: &created.token,
             };

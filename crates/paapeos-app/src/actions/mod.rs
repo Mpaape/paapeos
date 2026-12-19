@@ -861,15 +861,16 @@ impl Service {
                     return Err(off("[events]", "the notification centre").into());
                 };
                 let mark: paapeos_core::api::apps::MarkRead = read(&arguments)?;
-                if !actor.role.may_read() {
+                if !asker.is_person() || !actor.role.may_read() {
                     return Err(ErrorBody::new(
                         ErrorKind::Forbidden,
                         "only a person reads notifications",
                     )
                     .into());
                 }
+                let owner = paapeos_core::roster::state_key(&actor.name, asker.generation);
                 let marked = notifier
-                    .mark_read(&actor.name, mark.id)
+                    .mark_read(&owner, mark.id)
                     .await
                     .map_err(|error| ErrorBody::new(ErrorKind::Unavailable, error.to_string()))?;
                 Ok(done(json!({ "marked": marked })))
