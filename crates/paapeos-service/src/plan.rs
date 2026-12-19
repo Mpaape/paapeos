@@ -277,14 +277,17 @@ pub fn install(
         if upgrade {
             let dir = layout.data.to_string_lossy().into_owned();
             // An administrator may have narrowed the old directory, but a
-            // pre-existing owner or explicit entries may still be hostile.
-            // Take the whole tree, reset it, then apply our access list.
+            // pre-existing owner or explicit entries on the directory may
+            // still be hostile. Take the directory itself, reset it, then
+            // apply our access list. Files already inside keep the access
+            // they inherited when the service made them; a fresh install
+            // above refuses a directory it did not make, so unowned files
+            // are never adopted.
             plan.steps.push(Step::Command {
                 argv: vec![
                     "takeown".into(),
                     "/F".into(),
                     dir.clone(),
-                    "/R".into(),
                     "/D".into(),
                     "Y".into(),
                     "/A".into(),
@@ -293,13 +296,7 @@ pub fn install(
                 may_fail: false,
             });
             plan.steps.push(Step::Command {
-                argv: vec![
-                    "icacls".into(),
-                    dir,
-                    "/reset".into(),
-                    "/T".into(),
-                    "/C".into(),
-                ],
+                argv: vec!["icacls".into(), dir, "/reset".into(), "/C".into()],
                 undo: None,
                 may_fail: false,
             });
@@ -695,7 +692,6 @@ fn windows_acl(dir: &Path, account: &str) -> Vec<String> {
         "*S-1-5-18:(OI)(CI)F".into(),
         "*S-1-5-32-544:(OI)(CI)F".into(),
         format!("{account}:(OI)(CI)F"),
-        "/T".into(),
     ]
 }
 

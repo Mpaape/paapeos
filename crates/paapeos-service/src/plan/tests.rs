@@ -471,8 +471,7 @@ fn windows_registers_a_service_under_its_virtual_account() {
     };
     assert!(argv.contains(&"/inheritance:r".to_string()));
     assert!(argv.contains(&r"NT SERVICE\demo-agent:(OI)(CI)F".to_string()));
-    assert!(argv.contains(&"/T".to_string()), "descendants too");
-    assert_eq!(argv.len(), 8, "only the service, SYSTEM and Administrators");
+    assert_eq!(argv.len(), 7, "only the service, SYSTEM and Administrators");
     let setup = position(&plan, |s| matches!(s, Step::Setup { .. }));
     assert!(acl < setup);
     assert!(matches!(
@@ -509,7 +508,7 @@ fn a_fresh_windows_install_refuses_a_data_directory_it_did_not_make() {
 }
 
 #[test]
-fn a_windows_upgrade_stops_the_service_and_resets_the_data_tree() {
+fn a_windows_upgrade_stops_the_service_and_resets_the_data_directory() {
     let description = agent();
     let system = system(Os::Windows, Some(Manager::WindowsScm));
     let plan = plan_for(&description, &system, &installed(Os::Windows), None).unwrap();
@@ -539,7 +538,6 @@ fn a_windows_upgrade_stops_the_service_and_resets_the_data_tree() {
                 "takeown".into(),
                 "/F".into(),
                 data.to_string_lossy().into_owned(),
-                "/R".into(),
                 "/D".into(),
                 "Y".into(),
                 "/A".into(),
@@ -555,7 +553,6 @@ fn a_windows_upgrade_stops_the_service_and_resets_the_data_tree() {
                 "icacls".into(),
                 data.to_string_lossy().into_owned(),
                 "/reset".into(),
-                "/T".into(),
                 "/C".into(),
             ],
             undo: None,
@@ -564,7 +561,7 @@ fn a_windows_upgrade_stops_the_service_and_resets_the_data_tree() {
     );
     let shown = plan.to_string();
     assert!(shown.contains("takeown /F"), "{shown}");
-    assert!(shown.contains("/reset /T /C"), "{shown}");
+    assert!(shown.contains("/reset /C"), "{shown}");
 }
 
 #[test]

@@ -115,8 +115,8 @@ The account has no login and no password; on Linux it is made with
 there is, on macOS with `dscl`. The directory has mode `0700` and belongs
 to the account; on Windows its access list holds only the account, SYSTEM
 and the administrators, and what is made in it inherits that. A Windows
-upgrade first gives the directory tree to the Administrators group and
-resets its existing access lists, then narrows the whole tree again. The
+upgrade first gives the data directory to the Administrators group and
+resets its access list, then narrows it again. The
 binary is written beside its place and renamed over it. The units are those of
 [`deploy/agent`](../../deploy/agent/README.md).
 
