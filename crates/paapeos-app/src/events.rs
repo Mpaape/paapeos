@@ -347,11 +347,13 @@ impl Notifier {
     pub async fn device_admitted(
         &self,
         person: &str,
+        generation: u64,
         notice: EventKind,
         now: u64,
     ) -> ProviderResult<u64> {
+        let owner = paapeos_core::roster::state_key(person, generation);
         self.store
-            .notify_one(person, notice, now, NOTIFICATIONS_KEPT)
+            .notify_one(&owner, notice, now, NOTIFICATIONS_KEPT)
             .await
     }
 

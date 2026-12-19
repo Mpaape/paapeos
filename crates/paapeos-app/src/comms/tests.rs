@@ -844,6 +844,48 @@ async fn the_centre_lists_once_even_across_a_crash() {
     );
 }
 
+#[tokio::test]
+async fn centre_delivery_uses_the_current_roster_generation() {
+    let store = Arc::new(MemoryStore::default());
+    let roster = paapeos_core::roster::Roster::from_table(
+        &toml::from_str("[people.ana]\nrole = \"member\"\ngeneration = 4\n").unwrap(),
+    )
+    .unwrap();
+    let mut channels: BTreeMap<String, Arc<dyn Channel>> = BTreeMap::new();
+    channels.insert(
+        "centre".into(),
+        Arc::new(
+            CentreChannel::new(store.clone(), 50)
+                .with_roster(Arc::new(std::sync::RwLock::new(roster))),
+        ),
+    );
+    let mut settings = settings();
+    settings.channels.remove("mail");
+    settings.routes[0].channels = vec!["centre".into()];
+    let comms = Comms::new(
+        store.clone(),
+        Arc::new(MemoryStore::default()),
+        Arc::new(ManualClock::new(NOW)),
+        settings,
+        channels,
+    )
+    .unwrap();
+    comms
+        .publish("x", message(MessageKind::Notice, Priority::Normal))
+        .await
+        .unwrap();
+    comms.tick().await.unwrap();
+    assert_eq!(
+        store.notifications("ana#4", false, 10).await.unwrap().len(),
+        1
+    );
+    assert!(store
+        .notifications("ana", false, 10)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
 // ------------------------------------------------------------------ events
 
 const APP: &str = "manifest_version = 1\n[app]\nid = \"finance\"\nversion = \"1.0.0\"\nname = \"Finance\"\nsection = \"apps\"\nicon = \"apps\"\nlevels = [\"shortcut\", \"notifications\"]\n[entry]\nkind = \"http\"\nprotocol = \"paapeos-app/1\"\n[permissions]\nnotify = true\n[[events]]\nid = \"bill_due\"\ntitle = \"Bill due\"\nseverity = \"warning\"\nnotify = \"opt_in\"\n";

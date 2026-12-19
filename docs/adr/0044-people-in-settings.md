@@ -139,6 +139,21 @@ opening a person shows their sections, their devices, their accounts and
 the forms that change them. The shell, the web pages and the terminal draw
 the same blocks; `paapeos people ...` sends the same actions.
 
+**9. Roster visibility and name-keyed state (added by #93).** General settings
+remain readable by viewers and operators under ADR 30, but the roster itself
+is for operator people only: Settings → People, the `people.*` values in
+`GET /api/v1/settings`, and people keys in the settings history are not shown
+to viewer people or to program credentials of any role. State kept under a
+person's name is scoped to the roster identity generation
+(`paapeos_core::roster::state_key`): shell preferences, study decks, the
+notification centre and subscriptions, and centre deliveries prepared for a
+user. Generation 0 keeps the bare name for compatibility; a later identity
+under a recycled name starts with none of the former person's scoped state.
+Program-credential verification and revocation share a lifecycle lock, read
+only the credential record during verification, always try every key on
+revocation, and reconcile orphaned last-use/name entries when roster access
+is reconciled.
+
 ## Consequences
 
 - The owner adds, changes and removes people and their devices without the
@@ -154,7 +169,8 @@ the same blocks; `paapeos people ...` sends the same actions.
   so an interruption after persisting settings cannot revive an old credential.
   The person keeps their identity generation through a role change. Roster generations
   prevent a reused name or a restored historical version from inheriting
-  the former person's sessions.
+  the former person's sessions or generation-scoped state (shell preferences,
+  study decks, notifications and subscriptions).
 - Going back to an older version may bring a removed person back to the
   roster, but not their devices: those were ended.
 - People who sign in with the provider are not added to the roster: their

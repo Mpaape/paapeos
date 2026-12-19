@@ -252,9 +252,11 @@ paapeos call restart_workload '{"source":"cluster","scope":"web","kind":"service
 The settings changed from paapeOS over the configuration file
 ([ADR 30](../adr/0030-settings.md), [configuration](configuration.md#settings)).
 Reading needs a viewer's token; every change an operator's (an agent's
-credential only when `[settings] agents` names it). Each change reads the
-current version first and sends it, so a change someone made meanwhile is
-refused (`conflict`) instead of overwritten.
+credential only when `[settings] agents` names it). Pass `--version N`, the
+version shown by `paapeos settings show` or the screen being changed, so a
+change someone made meanwhile is refused (`conflict`) instead of overwritten;
+without it, the current version is read just before acting. The people part
+and `people.*` values are shown only to an operator person.
 
 ```sh
 paapeos settings                                   # every value, its origin and the file's value
@@ -264,7 +266,7 @@ paapeos settings service wiki --adapter web --url https://wiki.example.org
 paapeos settings service films --url http://192.0.2.21:32400 --token-file /srv/paapeos/plex.token
 paapeos settings disable films                     # enable takes it back; remove forgets one added here
 paapeos settings network --resolver "router 192.0.2.1" --resolver "filter 192.0.2.53"
-paapeos settings interface --lang pt --theme dark --shell on --hide ml --order media=5
+paapeos settings interface --default-lang pt --theme dark --shell on --hide ml --order media=5
 paapeos settings reset server.default_lang         # back to the file's value
 paapeos settings history
 paapeos settings restore 3
@@ -282,11 +284,12 @@ paapeos settings restore 3
 
 The people of the house, their devices and accounts, and the programs
 ([ADR 44](../adr/0044-people-in-settings.md),
-[how to](../how-to/manage-people.md)). Reading needs a viewer's token; every
-change an operator's. A change of a person is a change of settings: it
-reads the current version first, is audited as `settings.change`, and is
-undone with `paapeos settings restore`. No token is shown, but once, by
-`programs new`.
+[how to](../how-to/manage-people.md)). Reading the roster needs an operator
+person's token; every change an operator's. A change of a person is a change
+of settings: pass `--version N` from the screen or `paapeos settings show`
+being changed (without it, the current version is read just before acting),
+is audited as `settings.change`, and is undone with
+`paapeos settings restore`. No token is shown, but once, by `programs new`.
 
 ```sh
 paapeos people                                     # name, role, devices, origin; the programs

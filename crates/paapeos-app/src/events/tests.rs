@@ -302,6 +302,60 @@ async fn subscriptions_are_bounded_and_unique() {
 }
 
 #[tokio::test]
+async fn recycled_names_inherit_no_admission_notice_or_subscription() {
+    let store = Arc::new(MemoryStore::default());
+    let notifier = Notifier::new(bus(&store, 100, 1).await, store.clone(), None);
+    let notice = |who: &str| EventKind::DeviceAdmitted {
+        subject: "Device admitted".into(),
+        text: format!("A device was admitted for {who}"),
+        by: "operator".into(),
+        device: "browser".into(),
+        from: "phone".into(),
+    };
+    notifier
+        .device_admitted("ana", 0, notice("old"), 1)
+        .await
+        .unwrap();
+    notifier.subscribe("ana", vec![Topic::Tasks]).await.unwrap();
+    let replacement = paapeos_core::roster::state_key("ana", 2);
+    assert!(notifier
+        .list(&replacement, false, 10)
+        .await
+        .unwrap()
+        .0
+        .is_empty());
+    assert!(notifier
+        .subscriptions(&replacement)
+        .await
+        .unwrap()
+        .is_empty());
+
+    notifier
+        .device_admitted("ana", 2, notice("new"), 2)
+        .await
+        .unwrap();
+    notifier
+        .subscribe(&replacement, vec![Topic::Health])
+        .await
+        .unwrap();
+    assert_eq!(
+        notifier
+            .list(&replacement, false, 10)
+            .await
+            .unwrap()
+            .0
+            .len(),
+        1
+    );
+    assert_eq!(
+        notifier.subscriptions(&replacement).await.unwrap(),
+        [Topic::Health]
+    );
+    assert_eq!(notifier.list("ana", false, 10).await.unwrap().0.len(), 1);
+    assert_eq!(notifier.subscriptions("ana").await.unwrap(), [Topic::Tasks]);
+}
+
+#[tokio::test]
 async fn a_cursor_past_the_end_of_the_log_hears_what_comes_next() {
     let store = Arc::new(MemoryStore::default());
     let bus = bus(&store, 1000, 4).await;

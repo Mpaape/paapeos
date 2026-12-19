@@ -1,6 +1,7 @@
 //! What `paapeos people` does (ADR 44): the people of the house, read
 //! from the Settings → People screen, and changed through the action
-//! catalog on top of the version just read. Every rule is the server's.
+//! catalog on an explicit `--version`, or on the version read just before
+//! the action. Every rule is the server's.
 
 use crate::actions::{call, RunOptions};
 use crate::args::PeopleCommand;
@@ -20,6 +21,7 @@ use serde_json::{json, Map, Value};
 pub(crate) async fn run(
     client: &Client,
     command: Option<&PeopleCommand>,
+    expected_version: Option<u64>,
     ctx: &mut Ctx<'_>,
 ) -> Result<(), CliError> {
     let command = command.unwrap_or(&PeopleCommand::List);
@@ -112,7 +114,11 @@ pub(crate) async fn run(
     };
     let mut arguments = arguments;
     if versioned {
-        arguments.insert("version".into(), json!(current_version(client).await?));
+        let version = match expected_version {
+            Some(version) => version,
+            None => current_version(client).await?,
+        };
+        arguments.insert("version".into(), json!(version));
     }
     let json = Value::Object(arguments).to_string();
     call(client, id, &[], Some(&json), &options, ctx).await

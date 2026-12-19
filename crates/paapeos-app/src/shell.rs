@@ -168,6 +168,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_recycled_name_does_not_inherit_the_former_identitys_preferences() {
+        let store = Arc::new(Memory::default());
+        let shell = Shell::new(store);
+        shell
+            .replace("ana", r#"{"theme":"cyberpunk"}"#)
+            .await
+            .unwrap();
+        let replacement = paapeos_core::roster::state_key("ana", 3);
+        assert_eq!(shell.load(&replacement).await.unwrap(), Prefs::default());
+        shell
+            .replace(&replacement, r#"{"theme":"dark"}"#)
+            .await
+            .unwrap();
+        assert_eq!(shell.load("ana").await.unwrap().theme, "cyberpunk");
+        assert_eq!(shell.load(&replacement).await.unwrap().theme, "dark");
+    }
+
+    #[tokio::test]
     async fn what_is_kept_is_read_strictly_again() {
         let store = Arc::new(Memory::default());
         store

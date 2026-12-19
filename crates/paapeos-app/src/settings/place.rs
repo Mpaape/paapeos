@@ -21,7 +21,8 @@ pub type Status = u16;
 
 impl Service {
     /// The settings place `part` (all parts when `None`), or its `item`.
-    /// Viewers and operators read it; anyone else is refused.
+    /// Viewers and operators read general settings. Only an operator person
+    /// reads the roster and account links in Settings → People.
     pub async fn settings_screen(
         &self,
         tx: &Texts<'_>,
@@ -50,6 +51,11 @@ impl Service {
         let Some(part) = part else {
             return (200, screens::index(tx, &basis));
         };
+        if part == SettingsPart::People
+            && !(tx.asker.is_person() && tx.caller.is_some_and(|caller| caller.role.may_act()))
+        {
+            return (403, screens::refused(tx, "settings.forbidden"));
+        }
         match part {
             SettingsPart::Services => self.services_place(tx, &basis, item).await,
             SettingsPart::Network => (

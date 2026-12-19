@@ -268,6 +268,9 @@ pub struct Caller {
     /// What an issued credential was granted of its issuer's own things
     /// (ADR 31).
     pub grant: Option<OwnGrant>,
+    /// The roster identity generation of the person, or of a program grant's
+    /// target person, whose state this caller reads (ADR 44).
+    pub generation: u64,
 }
 
 impl Caller {
@@ -283,6 +286,7 @@ impl Caller {
             machine: None,
             kind: None,
             grant: None,
+            generation: 0,
         }
     }
 
@@ -322,7 +326,17 @@ impl Caller {
             principal: self.principal.clone(),
             kind: self.kind,
             grant: self.grant.clone(),
+            generation: self.generation,
         }
+    }
+
+    /// The caller's generation-scoped notification owner, when a person.
+    #[must_use]
+    pub fn state_key(&self) -> Option<String> {
+        self.principal
+            .as_ref()
+            .filter(|_| self.is_person())
+            .map(|who| paapeos_core::roster::state_key(&who.name, self.generation))
     }
 
     /// Whether `sent` is this session's CSRF token.
@@ -738,6 +752,9 @@ impl Auth {
             {
                 eprintln!("paapeos-web: reconciling credentials: {error}");
             }
+            if let Err(error) = credentials.cleanup_orphans().await {
+                eprintln!("paapeos-web: cleaning credential leftovers: {error}");
+            }
         }
     }
 
@@ -758,6 +775,13 @@ impl Auth {
             (None, None | Some(0)) => true,
             (None, Some(_)) => false,
         }
+    }
+
+    /// The live roster handle, for adapters that scope delivery to the
+    /// identity generation current when they commit.
+    #[must_use]
+    pub fn roster_handle(&self) -> Arc<RwLock<Roster>> {
+        self.roster.clone()
     }
 
     /// The people of the house now.
@@ -1620,13 +1644,14 @@ impl Auth {
                         role: target.role,
                     },
                     target.access_generation,
+                    target.generation,
                     remember,
                 ))
             }
             _ => None,
         };
         let decision = match (&person, decision) {
-            (Some((person, _, remember)), Decision::Approve { .. }) => Decision::Approve {
+            (Some((person, _, _, remember)), Decision::Approve { .. }) => Decision::Approve {
                 role: person.role,
                 remember: *remember,
             },
@@ -1676,7 +1701,7 @@ impl Auth {
             origin_role: record.origin_role,
             device: record.device,
         };
-        if let Some((person, generation, remember)) = person {
+        if let Some((person, generation, identity_generation, remember)) = person {
             let notice = notice.ok_or(DeviceLoginError::Unavailable)?;
             return devices
                 .admit(
@@ -1685,6 +1710,7 @@ impl Auth {
                     DeviceAdmission {
                         person: &person,
                         generation,
+                        identity_generation,
                         remember,
                         notice,
                     },
@@ -1754,6 +1780,7 @@ impl Auth {
                 DeviceAdmission {
                     person: &person,
                     generation: target.access_generation,
+                    identity_generation: target.generation,
                     remember,
                     notice,
                 },
@@ -2340,6 +2367,7 @@ mod tests {
             machine: None,
             kind: None,
             grant: None,
+            generation: 0,
         };
         assert!(caller.csrf_matches(&session.csrf));
         assert!(!caller.csrf_matches(""));

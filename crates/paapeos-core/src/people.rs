@@ -87,6 +87,7 @@ pub static NOBODY: Asker = Asker {
     principal: None,
     kind: None,
     grant: None,
+    generation: 0,
 };
 
 /// Who asks for a person's own things, with what the use case needs to
@@ -100,6 +101,9 @@ pub struct Asker {
     pub kind: Option<ActorKind>,
     /// What a program's credential was granted, if anything.
     pub grant: Option<OwnGrant>,
+    /// The roster identity generation whose state this caller reads. For a
+    /// program grant, this is the generation of the person named by it.
+    pub generation: u64,
 }
 
 impl Asker {
@@ -116,6 +120,7 @@ impl Asker {
             principal: Some(principal),
             kind: Some(ActorKind::Person),
             grant: None,
+            generation: 0,
         }
     }
 
@@ -127,7 +132,15 @@ impl Asker {
             principal: Some(principal),
             kind: Some(kind),
             grant,
+            generation: 0,
         }
+    }
+
+    /// This caller reading the state of roster identity `generation`.
+    #[must_use]
+    pub fn with_generation(mut self, generation: u64) -> Asker {
+        self.generation = generation;
+        self
     }
 
     /// Who asks, when known.
@@ -182,6 +195,15 @@ impl Asker {
             ActorKind::Machine | ActorKind::Unknown => None,
         }
     }
+
+    /// The storage key of the person whose `what` this caller may read.
+    /// Unlike [`owner`](Self::owner), this is generation-scoped and must not
+    /// be shown as the person's display name.
+    #[must_use]
+    pub fn storage_owner(&self, what: Own) -> Option<String> {
+        self.owner(what)
+            .map(|name| crate::roster::state_key(name, self.generation))
+    }
 }
 
 #[cfg(test)]
@@ -230,6 +252,7 @@ mod tests {
             principal: Some(who("ana", Role::Viewer)),
             kind: None,
             grant: None,
+            generation: 0,
         };
         assert_eq!(unknown.owner(Own::Study), None);
     }
@@ -261,6 +284,19 @@ mod tests {
             }),
         );
         assert_eq!(empty.owner(Own::Messages), None);
+    }
+
+    #[test]
+    fn storage_owners_follow_the_identity_not_just_its_name() {
+        let original = Asker::person(who("ana", Role::Viewer));
+        let replacement = original.clone().with_generation(4);
+        assert_eq!(original.owner(Own::Study), Some("ana"));
+        assert_eq!(original.storage_owner(Own::Study).as_deref(), Some("ana"));
+        assert_eq!(replacement.owner(Own::Study), Some("ana"));
+        assert_eq!(
+            replacement.storage_owner(Own::Study).as_deref(),
+            Some("ana#4")
+        );
     }
 
     #[test]

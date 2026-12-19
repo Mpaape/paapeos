@@ -564,6 +564,67 @@ async fn a_member_reads_and_changes_nobody_and_a_screen_s_form_needs_its_token()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn roster_details_are_for_operator_people_only() {
+    let lab = Lab::start("people-roster-audience").await;
+    let (status, added) = act(
+        &lab,
+        "people_add",
+        json!({"name": "ana", "role": "member", "version": 0}),
+    )
+    .await;
+    assert_eq!(status, 200, "{added}");
+
+    let (status, issued) = call(
+        &lab,
+        reqwest::Method::POST,
+        "api/v1/credentials",
+        support::OPERATOR_TOKEN,
+        Some(json!({"name": "viewer-helper", "kind": "agent", "role": "viewer"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{issued}");
+    let program = serde_json::from_str::<Value>(&issued).unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    for token in [support::VIEWER_TOKEN, program.as_str()] {
+        let (status, settings) = get_as(&lab, "api/v1/settings", token).await;
+        assert_eq!(status, 200, "{settings}");
+        let settings: Value = serde_json::from_str(&settings).unwrap();
+        assert!(settings["values"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .all(|value| {
+                !value["key"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("people.")
+            }));
+        let (status, history) = get_as(&lab, "api/v1/settings/history", token).await;
+        assert_eq!(status, 200, "{history}");
+        assert!(!history.contains("people.ana"), "{history}");
+        for path in ["settings/people", "settings/people/ana"] {
+            let (status, body) = get_as(&lab, path, token).await;
+            assert_eq!(status, 403, "{path}: {body}");
+        }
+    }
+
+    let (status, settings) = get_as(&lab, "api/v1/settings", support::OPERATOR_TOKEN).await;
+    assert_eq!(status, 200, "{settings}");
+    assert!(settings.contains("people.ana"), "{settings}");
+    let (status, history) = get_as(&lab, "api/v1/settings/history", support::OPERATOR_TOKEN).await;
+    assert_eq!(status, 200, "{history}");
+    assert!(history.contains("people.ana"), "{history}");
+    for path in ["settings/people", "settings/people/ana"] {
+        let (status, body) = get_as(&lab, path, support::OPERATOR_TOKEN).await;
+        assert_eq!(status, 200, "{path}: {body}");
+        assert!(body.contains("ana"), "{path}: {body}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn removing_a_person_ends_what_they_held_and_nobody_inherits_it() {
     let lab = Lab::start("people-departed").await;
     let v0 = version(&lab).await;
