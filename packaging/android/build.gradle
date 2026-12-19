@@ -1,0 +1,124 @@
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.ZipFile
+
+plugins {
+    id 'com.android.application' version '8.13.2'
+    id 'org.jetbrains.kotlin.android' version '2.2.21'
+}
+
+// These are build products of the two Cargo invocations, never sources.
+def staging = file(findProperty('paapeosAndroidInputs') ?: '../../target/android-inputs')
+def generated = layout.buildDirectory.dir('generated/wry')
+def abis = ['arm64-v8a': 183, 'x86_64': 62]
+
+android {
+    namespace 'org.paapeos.android'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+
+    defaultConfig {
+        applicationId 'org.paapeos.android'
+        minSdk 28
+        targetSdk 35
+        versionCode 1
+        versionName 'debug'
+        ndk {
+            abiFilters.addAll(abis.keySet())
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main {
+            java.srcDir(generated)
+            jniLibs.srcDirs = [new File(staging, 'jniLibs')]
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.1'
+    implementation 'androidx.activity:activity:1.10.1'
+    implementation 'androidx.lifecycle:lifecycle-process:2.9.4'
+    implementation 'androidx.webkit:webkit:1.14.0'
+}
+
+tasks.register('validateAndroidInputs') {
+    doLast {
+        def activity = new File(staging, 'wry/WryActivity.kt')
+        if (!activity.isFile() || !activity.text.contains('abstract class WryActivity : AppCompatActivity()')) {
+            throw new GradleException('Build the Rust client first: Wry Kotlin files are missing or the activity template has changed.')
+        }
+        def bindings = new File(staging, 'wry/Rust.kt')
+        if (!bindings.isFile() || !bindings.text.contains('System.loadLibrary("paapeos_android")') ||
+            !bindings.text.contains('package org.paapeos.android')) {
+            throw new GradleException('Wry bindings must name the Android package and Rust library.')
+        }
+        abis.each { abi, machine ->
+            if (!new File(staging, "jniLibs/${abi}/libpaapeos_android.so").isFile()) {
+                throw new GradleException("Build the Rust client for ${abi} first.")
+            }
+        }
+    }
+}
+
+// Wry supplies the Android WebView/Activity binding. Make that generated
+// Activity concrete and inheritable; a second empty Activity provides a
+// separate service window. All application behavior lives in Rust.
+tasks.register('prepareWryKotlin', Sync) {
+    dependsOn 'validateAndroidInputs'
+    from(new File(staging, 'wry')) {
+        include '*.kt'
+        filter { String line -> line.replace('abstract class WryActivity : AppCompatActivity()',
+                                               'open class WryActivity : AppCompatActivity()') }
+    }
+    into generated
+    doLast {
+        new File(destinationDir, 'ServiceActivity.kt').text =
+            'package org.paapeos.android\n\nclass ServiceActivity : WryActivity()\n'
+    }
+}
+
+tasks.named('preBuild') {
+    dependsOn 'prepareWryKotlin'
+}
+
+// Assert the APK contains both actual 64-bit ELF architectures, rather than
+// merely accepting an APK which happens to have the right filename.
+tasks.register('verifyDebugApk') {
+    dependsOn 'assembleDebug'
+    doLast {
+        def apk = layout.buildDirectory.file('outputs/apk/debug/paapeos-android-debug.apk').get().asFile
+        new ZipFile(apk).withCloseable { archive ->
+            ['AndroidManifest.xml', 'classes.dex'].each { path ->
+                if (archive.getEntry(path) == null) {
+                    throw new GradleException("Missing ${path} in debug APK")
+                }
+            }
+            abis.each { abi, machine ->
+                def path = "lib/${abi}/libpaapeos_android.so"
+                def entry = archive.getEntry(path)
+                if (entry == null) {
+                    throw new GradleException("Missing ${path} in debug APK")
+                }
+                byte[] header = archive.getInputStream(entry).withCloseable { it.readNBytes(20) }
+                if (header.length != 20 || header[0] != 0x7f || header[1] != 0x45 ||
+                    header[2] != 0x4c || header[3] != 0x46 || header[4] != 2 || header[5] != 1 ||
+                    ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).getShort(18) != machine) {
+                    throw new GradleException("Incorrect ELF architecture in ${path}")
+                }
+            }
+        }
+    }
+}
