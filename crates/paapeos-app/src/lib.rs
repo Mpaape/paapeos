@@ -2,15 +2,17 @@
 
 use futures::future::join_all;
 use paapeos_core::api::apps::{AppRefusal, AppRefusalKind};
-use paapeos_core::config::{Actions, AgentEntry, AppEntry, Network as NetworkConfig};
+use paapeos_core::config::{
+    Actions, AgentEntry, AppEntry, Network as NetworkConfig, Networking as NetworkingConfig,
+};
 use paapeos_core::events::EventKind;
 use paapeos_core::model::{
     time, Agent, Alert, App, AppSource, AuditEvent, AuditOutcome, Check, Disk, DnsAnswer, DnsName,
-    DnsOutcome, DnsResolver, Health, HealthSample, Jobs, Machine, Module, Pool, Principal,
-    Workload, WorkloadKind, WorkloadRef,
+    DnsOutcome, DnsResolver, Health, HealthSample, Jobs, Machine, Module, NetHealthStatus, Pool,
+    PortStatus, Principal, ProbeOutcome, Workload, WorkloadKind, WorkloadRef,
 };
 use paapeos_core::ports::{
-    AuditLog, EventSink, HealthHistory, ProviderError, ProviderResult, Sourced,
+    AuditLog, EventSink, HealthHistory, ProviderError, ProviderResult, Sourced, StateStore,
 };
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::section::{join, Failure, FailureKind, Joinable, SourceOutcome};
@@ -46,6 +48,7 @@ pub mod security;
 pub mod sessions;
 pub mod settings;
 pub mod shell;
+pub mod speedtest;
 pub mod sso;
 pub mod studio;
 pub mod study;
@@ -58,8 +61,9 @@ pub use paapeos_core::ports::Providers;
 /// The aggregates each use case returns. They are defined in
 /// [`paapeos_core::api`], so a client reads them without this crate.
 pub use paapeos_core::api::{
-    Attention, AttentionKind, CheckSummary, Code, CodeHost, Dns, Infra, MachineLearning, Media,
-    MediaServer, MediaSource, ModelSource, Monitoring, Network, Overview, Snapshot, Storage, Vault,
+    Attention, AttentionKind, BuiltinSpeedTest, CheckSummary, Code, CodeHost, Dns, Infra,
+    MachineLearning, Media, MediaServer, MediaSource, ModelSource, Monitoring, NetSource, Network,
+    Networking, Overview, Snapshot, Storage, Vault,
 };
 
 /// How long the result of probing the apps and agents is reused. Probing sends
@@ -161,6 +165,7 @@ struct Caches {
     relations: Cached<Vec<topology::Batch>>,
     storage: Cached<Storage>,
     network: Cached<Network>,
+    networking: Cached<Networking>,
     monitoring: Cached<Monitoring>,
     machine_learning: Cached<MachineLearning>,
     media: Cached<Media>,
@@ -176,6 +181,7 @@ impl Caches {
             relations: Cached::new(DATA_TTL),
             storage: Cached::new(DATA_TTL),
             network: Cached::new(DATA_TTL),
+            networking: Cached::new(PROBE_TTL),
             monitoring: Cached::new(DATA_TTL),
             machine_learning: Cached::new(SLOW_TTL),
             media: Cached::new(SLOW_TTL),
@@ -341,6 +347,9 @@ pub struct Service {
     declared_apps: Vec<AppEntry>,
     declared_agents: Vec<AgentEntry>,
     network: NetworkConfig,
+    networking: NetworkingConfig,
+    state_store: Option<Arc<dyn StateStore>>,
+    speedtest_handle: Arc<speedtest::SpeedTestHandle>,
     limit: Duration,
     apps_cache: Cached<Section<Vec<App>>>,
     agents_cache: Cached<Section<Vec<Agent>>>,
@@ -486,6 +495,9 @@ impl Service {
             declared_apps,
             declared_agents: Vec::new(),
             network: NetworkConfig::default(),
+            networking: NetworkingConfig::default(),
+            state_store: None,
+            speedtest_handle: Arc::new(speedtest::SpeedTestHandle::new()),
             limit,
             apps_cache: Cached::new(PROBE_TTL),
             agents_cache: Cached::new(PROBE_TTL),
@@ -711,6 +723,10 @@ impl Service {
             Capability::Requests => json(serde_json::to_value(self.media().await.requests)),
             Capability::Indexers => json(serde_json::to_value(self.media().await.indexers)),
             Capability::Subtitles => json(serde_json::to_value(self.media().await.subtitles)),
+            Capability::Bandwidth => json(serde_json::to_value(self.networking().await.bandwidth)),
+            Capability::SpeedTests => {
+                json(serde_json::to_value(self.networking().await.speed_tests))
+            }
             // What the house is like, without the actions of any person.
             Capability::Home => json(serde_json::to_value(self.home_state().await)),
             Capability::Games => json(serde_json::to_value(self.game_libraries().await)),
@@ -792,6 +808,27 @@ impl Service {
     /// The `[network]` section: DNS servers and names to compare.
     pub fn with_network(mut self, network: NetworkConfig) -> Service {
         self.network = network;
+        self
+    }
+
+    /// The ports and network health checks declared in `[networking]`.
+    #[must_use]
+    pub fn with_networking(mut self, networking: NetworkingConfig) -> Service {
+        self.networking = networking;
+        self
+    }
+
+    /// The state store that keeps the built-in speed test history.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Service {
+        self.state_store = Some(state);
+        self
+    }
+
+    /// The handle shared with the background speed test worker.
+    #[must_use]
+    pub fn with_speedtest_handle(mut self, handle: Arc<speedtest::SpeedTestHandle>) -> Service {
+        self.speedtest_handle = handle;
         self
     }
 
@@ -1281,6 +1318,100 @@ impl Service {
         Section::Ready(bounded(agents, PARALLEL).await)
     }
 
+    /// The networking module: runtime data is reused for a few seconds so
+    /// that every reader shares one load and the probes are not repeated.
+    pub async fn networking(&self) -> Networking {
+        self.caches.networking.get(|| self.load_networking()).await
+    }
+
+    async fn load_networking(&self) -> Networking {
+        let p = &self.providers;
+        let bandwidth = join_all(p.bandwidth.iter().map(|provider| async move {
+            NetSource {
+                name: provider.name(),
+                data: section(Some(provider.bandwidth()), self.limit).await,
+            }
+        }));
+        let speed_tests = join_all(p.speed_tests.iter().map(|provider| async move {
+            NetSource {
+                name: provider.name(),
+                data: section(Some(provider.speed_tests()), self.limit).await,
+            }
+        }));
+        let (bandwidth, speed_tests) = tokio::join!(bandwidth, speed_tests);
+        let builtin_speedtest = self.builtin_speedtest().await;
+        let limit = self.limit;
+        let ports = match (&p.network_prober, self.networking.ports.is_empty()) {
+            (Some(prober), false) => {
+                let checks = self.networking.ports.clone().into_iter().map(|entry| {
+                    let prober = Arc::clone(prober);
+                    async move {
+                        let outcome =
+                            tokio::time::timeout(limit, prober.tcp(&entry.host, entry.port))
+                                .await
+                                .unwrap_or_else(|_| probe_timed_out());
+                        PortStatus {
+                            name: entry.name,
+                            host: entry.host,
+                            port: entry.port,
+                            open: outcome.up,
+                            latency_ms: outcome.latency_ms,
+                            detail: outcome.detail,
+                        }
+                    }
+                });
+                Section::Ready(bounded(checks, PARALLEL).await)
+            }
+            _ => Section::NotConfigured,
+        };
+        let health = match (&p.network_prober, self.networking.health.is_empty()) {
+            (Some(prober), false) => {
+                let checks = self.networking.health.clone().into_iter().map(|entry| {
+                    let prober = Arc::clone(prober);
+                    async move {
+                        let (target, outcome) = match (&entry.url, &entry.host, entry.port) {
+                            (Some(url), _, _) => (
+                                url.split('?').next().unwrap_or_default().to_string(),
+                                tokio::time::timeout(limit, prober.http(url))
+                                    .await
+                                    .unwrap_or_else(|_| probe_timed_out()),
+                            ),
+                            (_, Some(host), Some(port)) => (
+                                probe_target(host, port),
+                                tokio::time::timeout(limit, prober.tcp(host, port))
+                                    .await
+                                    .unwrap_or_else(|_| probe_timed_out()),
+                            ),
+                            _ => return None,
+                        };
+                        Some(NetHealthStatus {
+                            name: entry.name,
+                            target,
+                            up: outcome.up,
+                            latency_ms: outcome.latency_ms,
+                            detail: outcome.detail,
+                        })
+                    }
+                });
+                Section::Ready(
+                    bounded(checks, PARALLEL)
+                        .await
+                        .into_iter()
+                        .flatten()
+                        .collect(),
+                )
+            }
+            _ => Section::NotConfigured,
+        };
+        Networking {
+            ports,
+            health,
+            bandwidth,
+            speed_tests,
+            builtin_speedtest,
+        }
+    }
+
     /// The network module, reused for a few seconds so that every reader shares one load.
     pub async fn network(&self) -> Network {
         self.caches.network.get(|| self.load_network()).await
@@ -1580,6 +1711,7 @@ impl Service {
                 screen
             }
             Module::Security => screens::security::overview(tx, &*self.security().await),
+            Module::Networking => screens::networking::screen(tx, &self.networking().await),
             Module::Monitoring => screens::monitoring(tx, &self.monitoring().await),
             Module::Ml => screens::machine_learning(tx, &self.machine_learning().await),
             Module::Vault => screens::vault(tx, &self.vault().await),
@@ -1670,11 +1802,24 @@ impl Service {
     /// Every module at once, loaded concurrently: what the context for
     /// agents is written from.
     pub async fn snapshot(&self) -> Snapshot {
-        let (overview, infra, storage, network, monitoring, agents, media, code, vault, services) = tokio::join!(
+        let (
+            overview,
+            infra,
+            storage,
+            network,
+            networking,
+            monitoring,
+            agents,
+            media,
+            code,
+            vault,
+            services,
+        ) = tokio::join!(
             self.overview(),
             self.infra(),
             self.storage(),
             self.network(),
+            self.networking(),
             self.monitoring(),
             self.agents(),
             self.media(),
@@ -1687,6 +1832,7 @@ impl Service {
             infra,
             storage,
             network,
+            networking,
             monitoring,
             agents,
             media,
@@ -1788,6 +1934,22 @@ impl Service {
             )
             .await,
         }
+    }
+}
+
+fn probe_timed_out() -> ProbeOutcome {
+    ProbeOutcome {
+        up: false,
+        latency_ms: None,
+        detail: Some("timed out".to_string()),
+    }
+}
+
+fn probe_target(host: &str, port: u16) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
     }
 }
 

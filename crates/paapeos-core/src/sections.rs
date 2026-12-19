@@ -360,6 +360,7 @@ fn builtin_names(module: Module) -> [&'static str; 3] {
         Module::Storage => ["Storage", "Almacenamiento", "Armazenamento"],
         Module::Network => ["Network", "Red", "Rede"],
         Module::Security => ["Security", "Seguridad", "Segurança"],
+        Module::Networking => ["Networking", "Conectividad", "Conectividade"],
         Module::Monitoring => ["Monitoring", "Monitoreo", "Monitoramento"],
         Module::Ml => [
             "Machine learning",

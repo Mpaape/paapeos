@@ -109,6 +109,8 @@ pub enum Module {
     /// Who may reach each service, and the certificates the house trusts
     /// (ADR 33).
     Security,
+    /// Ports, bandwidth, speed tests and network health checks.
+    Networking,
     /// Firing alerts and health checks.
     Monitoring,
     /// Machine-learning models.
@@ -129,7 +131,7 @@ impl Module {
     }
 
     /// Every module, in navigation order.
-    pub const ALL: [Module; 14] = [
+    pub const ALL: [Module; 15] = [
         Module::Overview,
         Module::Apps,
         Module::Media,
@@ -139,6 +141,7 @@ impl Module {
         Module::Pool,
         Module::Storage,
         Module::Network,
+        Module::Networking,
         Module::Security,
         Module::Monitoring,
         Module::Ml,
@@ -157,6 +160,7 @@ impl Module {
             Module::Agents => "agents",
             Module::Network => "network",
             Module::Security => "security",
+            Module::Networking => "networking",
             Module::Infra => "infra",
             Module::Pool => "pool",
             Module::Storage => "storage",
@@ -930,6 +934,135 @@ pub struct Subtitles {
     pub health: Vec<SubtitleIssue>,
 }
 
+/// What an active network probe saw: whether it answered, how long it took
+/// in milliseconds, and a short word on what happened or failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProbeOutcome {
+    /// Whether the target answered.
+    pub up: bool,
+    /// How long the answer took, in milliseconds, when there was one.
+    pub latency_ms: Option<u64>,
+    /// A short reason or status, such as `HTTP 200` or `connection refused`.
+    pub detail: Option<String>,
+}
+
+/// One configured TCP port and whether it accepts a connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortStatus {
+    /// Its name, as configured.
+    pub name: String,
+    /// The host name or address.
+    pub host: String,
+    /// The TCP port.
+    pub port: u16,
+    /// Whether the connection was accepted.
+    pub open: bool,
+    /// How long the connection took, in milliseconds, when it was accepted.
+    pub latency_ms: Option<u64>,
+    /// What failed, when it did.
+    pub detail: Option<String>,
+}
+
+/// One configured network health check and what the probe saw.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetHealthStatus {
+    /// Its name, as configured.
+    pub name: String,
+    /// The URL or `host:port` probed.
+    pub target: String,
+    /// Whether it answered.
+    pub up: bool,
+    /// How long the answer took, in milliseconds, when there was one.
+    pub latency_ms: Option<u64>,
+    /// The status or what failed, when known.
+    pub detail: Option<String>,
+}
+
+/// One network interface and its current throughput.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BandwidthInterface {
+    /// The machine that reports it.
+    pub machine: String,
+    /// The interface name, such as `eth0`.
+    pub interface: String,
+    /// Bytes received per second, averaged over the query window.
+    pub receive_bytes_per_second: Option<u64>,
+    /// Bytes sent per second, averaged over the query window.
+    pub transmit_bytes_per_second: Option<u64>,
+    /// Whether the interface is up, when the metrics say.
+    pub up: Option<bool>,
+}
+
+/// Current throughput of every interface a source reports, and the totals.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Bandwidth {
+    /// The interfaces, sorted by machine and name.
+    pub interfaces: Vec<BandwidthInterface>,
+    /// Sum of receive rates, when every reported interface has a reading.
+    pub receive_bytes_per_second: Option<u64>,
+    /// Sum of transmit rates, when every reported interface has a reading.
+    pub transmit_bytes_per_second: Option<u64>,
+}
+
+/// One speed test result.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpeedTestResult {
+    /// When the test ran, RFC 3339.
+    pub at: Option<String>,
+    /// Download speed in bits per second.
+    pub download_bits_per_second: Option<u64>,
+    /// Upload speed in bits per second.
+    pub upload_bits_per_second: Option<u64>,
+    /// Ping latency in milliseconds.
+    pub ping_ms: Option<f64>,
+    /// Jitter in milliseconds.
+    pub jitter_ms: Option<f64>,
+    /// The server used, by name.
+    pub server: Option<String>,
+    /// The internet provider, when the result says.
+    pub isp: Option<String>,
+    /// The source's word for the result's status.
+    pub status: Option<String>,
+    /// Bytes downloaded during the test, when paapeOS measured it.
+    #[serde(default)]
+    pub bytes_downloaded: Option<u64>,
+    /// Bytes uploaded during the test, when paapeOS measured it.
+    #[serde(default)]
+    pub bytes_uploaded: Option<u64>,
+    /// What failed, when the test failed.
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// The state of the built-in, scheduled speed test of paapeOS.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpeedTestStatus {
+    /// Whether the built-in test is enabled in `[networking.speedtest]`.
+    pub enabled: bool,
+    /// Whether a test is running right now.
+    pub running: bool,
+    /// Minutes between scheduled runs.
+    pub interval_minutes: u64,
+    /// Results kept in the history.
+    pub retention: u64,
+    /// When the last run finished, unix seconds.
+    pub last_run_unix: Option<u64>,
+    /// When the next run is due, unix seconds; absent when disabled.
+    pub next_run_unix: Option<u64>,
+    /// Why the history or schedule cannot be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_error: Option<String>,
+}
+
+/// Speed test results of a source, newest first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpeedTests {
+    /// The most recent results, up to the page read.
+    pub results: Vec<SpeedTestResult>,
+    /// How many results the source holds in all.
+    pub total: u64,
+}
+
 /// A long-running AI agent: an assistant, a coding agent, a memory server.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Agent {
@@ -1689,6 +1822,15 @@ pub mod time {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn networking_is_a_separate_viewer_module_from_network_access() {
+        let networking = Module::from_slug("networking").expect("the connectivity module");
+        assert_eq!(networking.slug(), "networking");
+        assert_eq!(networking.audience(), Audience::Viewer);
+        assert_eq!(Module::from_slug("network"), Some(Module::Network));
+        assert_ne!(networking, Module::Network);
+    }
 
     #[test]
     fn a_machine_neither_reads_nor_acts() {

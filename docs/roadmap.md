@@ -74,7 +74,7 @@ Not promises; the order the work makes sense in. What has shipped is in
 - **The Android TV client**: the television module (ADR 38) packaged as
   an installed Android application (`paapeos tv pack-android`) with a
   leanback launcher entry, a WebView host and the host's player
-  ([ADR 45](adr/0045-television-client-on-android-tv.md)) (unreleased).
+  ([ADR 46](adr/0046-television-client-on-android-tv.md)) (unreleased).
 
 ## Next
 

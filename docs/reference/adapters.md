@@ -8,7 +8,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 
 | Adapter | Capabilities | `url` | `token_file` | Options |
 |---|---|---|---|---|
-| `prometheus` | machines (also pools and disks) | required | optional, sent as `Authorization: Bearer` | – |
+| `prometheus` | machines (also pools and disks), bandwidth | required | optional, sent as `Authorization: Bearer` | – |
 | `alertmanager` | alerts | required | optional, bearer | `filter`, `ignore` |
 | `gatus` | checks | required | optional, bearer | – |
 | `kubernetes` | cluster, volumes, routes | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `discover_ingresses`, `longhorn` |
@@ -27,6 +27,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `seerr` | requests | required | **required**, `X-Api-Key` | – |
 | `prowlarr` | indexers | required | **required**, `X-Api-Key` | – |
 | `bazarr` | subtitles | required | **required**, `X-API-KEY` | – |
+| `speedtest-tracker` | speed_tests | required | **required**, `Authorization: Bearer` (an API token with `results:read`) | – |
 | `firefly-iii` | finance (sensitive) | required | **required**, `Authorization: Bearer` (a Personal Access Token) | – |
 | `wger` | fitness (sensitive) | required | **required**, `Authorization: Token` (a permanent API key) | – |
 | `kavita` | reading | required | **required**, `x-api-key` (the user's auth key) | – |
@@ -58,12 +59,13 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 
 ## prometheus
 
-Machines and filesystems from `node_exporter`; storage pools and disks when their metrics are there.
+Machines and filesystems from `node_exporter`, current interface throughput, and storage pools and disks when their metrics are there.
 
 | | |
 |---|---|
 | Reads | `GET /api/v1/query` (instant queries) |
 | Machines | `node_uname_info`, `up`, `node_cpu_seconds_total`, `node_memory_*`, `node_filesystem_*` |
+| Bandwidth | `rate(node_network_receive_bytes_total{device!="lo"}[5m])`, `rate(node_network_transmit_bytes_total{device!="lo"}[5m])` and `node_network_up{device!="lo"}`; bytes per second per machine and interface, with a total only when all reported interfaces have that rate and their sum fits |
 | Pools | `node_zfs_zpool_state` (`node_exporter`, ZFS collector) or `zfs_pool_health`, `zfs_pool_size_bytes`, `zfs_pool_free_bytes` (`zfs_exporter`) |
 | Disks | `smartctl_device`, `smartctl_device_smart_status`, `smartctl_device_temperature`, `smartctl_device_capacity_bytes`, `smartctl_device_power_on_seconds`, `smartctl_device_attribute` (`smartctl_exporter`), or `smartmon_*` (the `smartmon` text-file collector) |
 | Without them | No pool or disk metric: the Storage screen leaves those blocks out |
@@ -278,6 +280,16 @@ Missing subtitles of a [Bazarr](https://www.bazarr.media/) subtitle manager, wri
 | Reads | `GET /api/badges` (the providers with problems), `GET /api/episodes/wanted?start=0&length=10`, `GET /api/movies/wanted?start=0&length=10` and `GET /api/system/health` |
 | Shows | The first 10 wanted episodes and 10 wanted films with the missing languages by name, the episode as Bazarr writes it (`1x2 — Title`); how many episodes and films are missing subtitles in all; how many providers have problems; the health issues, each with its object and issue |
 | Healthy | No wanted item and no health issue: a good notice |
+
+## speedtest-tracker
+
+Latest speed test results of a [Speedtest Tracker](https://docs.speedtest-tracker.dev/) server, written from its official API v1 (`openapi.json` in [alexjustesen/speedtest-tracker](https://github.com/alexjustesen/speedtest-tracker)). `token_file` holds an API token with the `results:read` ability (admin → API tokens), sent as `Authorization: Bearer`; requests send `Accept: application/json`.
+
+| | |
+|---|---|
+| Reads | `GET /api/v1/results?per.page=10&sort=-created_at` |
+| Shows | The 10 newest results with when, download and upload in Mbps, ping and jitter in ms, server and provider; how many results the server holds in all (`meta.total`) |
+| Healthy | No result yet: an empty notice |
 
 ## firefly-iii
 

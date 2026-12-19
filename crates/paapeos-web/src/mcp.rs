@@ -38,7 +38,7 @@ const fn tool(name: &'static str, title: &'static str, description: &'static str
 
 const CONTEXT_TOOL: &str = "lab_context";
 
-pub const TOOLS: [Tool; 31] = [
+pub const TOOLS: [Tool; 32] = [
     tool(
         CONTEXT_TOOL,
         "Lab context",
@@ -74,6 +74,11 @@ pub const TOOLS: [Tool; 31] = [
         "network",
         "Network",
         "Each DNS server and how it resolves every name that matters; every DNS filter and whether it blocks, with its counts; every way in from outside with its devices and whether it can work.",
+    ),
+    tool(
+        "networking",
+        "Networking",
+        "Probed TCP ports and network health checks with latency, interface throughput per machine and interface, and the latest speed test results.",
     ),
     tool(
         "security",
@@ -735,6 +740,7 @@ async fn call_tool(
         "infra" => serde_json::to_value(service.infra().await),
         "storage" => serde_json::to_value(service.storage().await),
         "network" => serde_json::to_value(service.network().await),
+        "networking" => serde_json::to_value(service.networking().await),
         "security" => serde_json::to_value(&*service.security().await),
         "monitoring" => serde_json::to_value(service.monitoring().await),
         "media" => serde_json::to_value(service.media().await),

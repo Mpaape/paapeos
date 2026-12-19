@@ -111,7 +111,7 @@ The application appears among the television's apps as paapeOS.
 ## Pack and install for Android TV
 
 The same module, page and diagnosis page are packaged for Android TV
-([ADR 45](../adr/0045-television-client-on-android-tv.md)): an installed
+([ADR 46](../adr/0046-television-client-on-android-tv.md)): an installed
 application whose host is a WebView and a small bridge to the system
 (leaving, opening another application or address, and the player). You
 need the Android SDK (build tools, a platform) and a JDK; the packer

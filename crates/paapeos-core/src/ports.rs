@@ -46,10 +46,10 @@
 use crate::apps::{AppId, AppRecord, ManifestRevision};
 use crate::events::{Event, EventKind, EventPage, Notification, Topic};
 use crate::model::{
-    Alert, App, AuditEvent, Check, ClusterNode, Disk, DnsOutcome, Downloads, Filesystem, Health,
-    HealthSample, Indexers, IngressRoute, Jobs, Library, LoadBalancer, Machine, Model, Playback,
-    Pool, Repository, Requests, Subtitles, VaultStatus, Volume, VolumeClaim, Wanted, Workload,
-    WorkloadKind, WorkloadRef,
+    Alert, App, AuditEvent, Bandwidth, Check, ClusterNode, Disk, DnsOutcome, Downloads, Filesystem,
+    Health, HealthSample, Indexers, IngressRoute, Jobs, Library, LoadBalancer, Machine, Model,
+    Playback, Pool, ProbeOutcome, Repository, Requests, SpeedTestResult, SpeedTests, Subtitles,
+    VaultStatus, Volume, VolumeClaim, Wanted, Workload, WorkloadKind, WorkloadRef,
 };
 use crate::pool;
 use crate::session::SessionRecord;
@@ -457,6 +457,55 @@ pub trait SubtitleProvider: Send + Sync {
     ///
     /// A [`ProviderError`] when the source cannot be asked.
     async fn subtitles(&self) -> ProviderResult<Subtitles>;
+}
+
+/// Current network throughput per interface, from a monitoring system.
+#[async_trait]
+pub trait BandwidthProvider: Send + Sync {
+    /// Human-readable name of the source, shown as the heading.
+    fn name(&self) -> String;
+
+    /// The interfaces with their receive and transmit rates and their totals.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the source cannot be asked.
+    async fn bandwidth(&self) -> ProviderResult<Bandwidth>;
+}
+
+/// Speed test results held by a speed test service.
+#[async_trait]
+pub trait SpeedTestProvider: Send + Sync {
+    /// Human-readable name of the source, shown as the heading.
+    fn name(&self) -> String;
+
+    /// The most recent results, newest first, and how many there are in all.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the source cannot be asked.
+    async fn speed_tests(&self) -> ProviderResult<SpeedTests>;
+}
+
+/// Runs one built-in speed test: measures download and upload throughput
+/// against the configured URLs. Never fails: an error is a result with
+/// `status = "failed"` and the reason in `error`.
+#[async_trait]
+pub trait SpeedTestExecutor: Send + Sync {
+    /// Runs one test and returns its result.
+    async fn run(&self) -> SpeedTestResult;
+}
+
+/// An active network probe run by paapeOS itself, for the ports and health
+/// checks the owner declares. Never fails: an unreachable target is an
+/// outcome with `up = false`, not an error.
+#[async_trait]
+pub trait NetworkProber: Send + Sync {
+    /// Opens a TCP connection to `host:port`.
+    async fn tcp(&self, host: &str, port: u16) -> ProbeOutcome;
+
+    /// Sends an HTTP GET to `url` and reads the status line only.
+    async fn http(&self, url: &str) -> ProbeOutcome;
 }
 
 /// A personal finance manager: the owner's accounts and balances. Its data
@@ -1629,6 +1678,14 @@ pub struct Providers {
     pub indexers: Vec<Arc<dyn IndexerProvider>>,
     /// Every subtitle manager, in configuration order.
     pub subtitles: Vec<Arc<dyn SubtitleProvider>>,
+    /// Every source of interface throughput, in configuration order.
+    pub bandwidth: Vec<Arc<dyn BandwidthProvider>>,
+    /// Every speed test source, in configuration order.
+    pub speed_tests: Vec<Arc<dyn SpeedTestProvider>>,
+    /// What probes the declared ports and health checks. Built in.
+    pub network_prober: Option<Arc<dyn NetworkProber>>,
+    /// What runs the built-in speed test, when it is enabled.
+    pub speedtest_executor: Option<Arc<dyn SpeedTestExecutor>>,
     /// Every personal finance manager, in configuration order.
     pub finance: Vec<Arc<dyn FinanceProvider>>,
     /// Every training log, in configuration order.

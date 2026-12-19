@@ -77,6 +77,16 @@ server is newer than the front end.
   including the ones added later. See
   [build a client app](../how-to/build-a-client-app.md).
 
+The Networking screen shows the contract at work: its built-in speed test
+is a table with its schedule, state, kept count and, in the last cell of the
+row, a `command` of kind `call` (`{"action": "call", "id":
+"networking_speedtest", "confirm": "..."}`) only for an operator. The web
+page and the visual shell draw it as a button, `paapeos tui` draws it as an
+action line that asks the same question before sending, and a phone or
+desktop client reads the same `Cell::Command` and posts it to
+`POST /api/v1/commands`; history is a second table in the same screen. No
+front end knows what a speed test is.
+
 ## Consequences
 
 - Front ends are thin and stay in step: the same text, the same order, the

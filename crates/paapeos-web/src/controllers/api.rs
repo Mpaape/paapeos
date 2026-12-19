@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Extension;
 use axum::Json;
 use paapeos_app::{
-    Code, Infra, MachineLearning, Media, Monitoring, Network, Overview, Storage, Vault,
+    Code, Infra, MachineLearning, Media, Monitoring, Network, Networking, Overview, Storage, Vault,
 };
 use paapeos_core::config::HostEntry;
 use paapeos_core::model::{Agent, App, AuditEvent, Module};
@@ -39,6 +39,10 @@ pub(crate) async fn api_agents(State(state): State<Shared>) -> Json<Section<Vec<
 
 pub(crate) async fn api_network(State(state): State<Shared>) -> Json<Network> {
     Json(state.service.network().await)
+}
+
+pub(crate) async fn api_networking(State(state): State<Shared>) -> Json<Networking> {
+    Json(state.service.networking().await)
 }
 
 pub(crate) async fn api_infra(State(state): State<Shared>) -> Json<Infra> {

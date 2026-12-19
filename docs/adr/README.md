@@ -50,8 +50,8 @@ a new status.
 | [42](0042-desktop-client.md) | The desktop client: the system's webview, the shell through a local scheme, the credential in the system's vault | 2026-12-18 | Proposed |
 | [43](0043-installers.md) | Installers: one checked line per system, and packages that only wrap the binaries | 2026-12-18 | Proposed |
 | [44](0044-people-in-settings.md) | People, their sign-in and their devices, set from Settings | 2026-12-18 | Accepted |
-| [45](0045-television-client-on-android-tv.md) | The television client on Android TV: the same module, in an installed application | 2026-12-19 | Accepted |
-
+| [45](0045-networking.md) | Networking: declared probes, throughput and speed tests | 2026-12-19 | Proposed |
+| [46](0046-television-client-on-android-tv.md) | The television client on Android TV: the same module, in an installed application | 2026-12-19 | Accepted |
 ## Writing a new record
 
 1. Copy [template.md](template.md) to `NNNN-short-title.md`, with the next

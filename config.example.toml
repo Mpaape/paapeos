@@ -215,6 +215,15 @@ url = "https://vault.example.internal"
 # url = "http://subtitles.example.internal:6767"
 # token_file = "/etc/paapeos/bazarr-key"
 
+# Latest speed test results of a Speedtest Tracker server (API v1).
+# token_file holds an API token with the results:read ability (admin >
+# API tokens), sent as Authorization: Bearer.
+# [[services]]
+# id = "speedtests"
+# adapter = "speedtest-tracker"
+# url = "http://speedtests.example.internal:8080"
+# token_file = "/etc/paapeos/speedtest-tracker-token"
+
 # Accounts and balances of a Firefly III personal finance manager. Sensitive:
 # shown only by a section with shows = "finance", to the readers it names
 # (ADR 25). The token is a Personal Access Token.
@@ -371,6 +380,45 @@ address = "192.0.2.53"
 [[network.resolvers]]
 name = "Backup DNS"
 address = "192.0.2.54:53"
+
+# [networking]: targets the Networking screen probes itself, without an
+# external service. Empty by default.
+[networking]
+# [[networking.ports]]: a TCP port to check whether it accepts a connection.
+# [[networking.ports]]
+# name = "NAS SMB"
+# host = "192.0.2.20"
+# port = 445
+#
+# [[networking.ports]]
+# name = "Cluster API"
+# host = "192.0.2.100"
+# port = 6443
+#
+# [[networking.health]]: an HTTP(S) url, or a host and TCP port, probed for
+# reachability and latency. Exactly one of the two forms per entry.
+# [[networking.health]]
+# name = "Gateway"
+# url = "http://192.0.2.1/"
+#
+# [[networking.health]]
+# name = "Cluster API"
+# host = "192.0.2.100"
+# port = 6443
+#
+# [networking.speedtest]: paapeOS's own scheduled speed test, run in the
+# background one at a time. Off by default; when enabled, both URLs are
+# required. Any HTTP(S) endpoint that returns a body on GET (download_url)
+# and accepts a POST body (upload_url) works.
+# [networking.speedtest]
+# enabled = false
+# interval_minutes = 60
+# download_url = "https://speed.cloudflare.com/__down?bytes=25000000"
+# upload_url = "https://speed.cloudflare.com/__up"
+# download_bytes = 25000000
+# upload_bytes = 10000000
+# timeout_seconds = 60
+# retention = 100
 
 # The machine pool (ADR 9 and ADR 10): machines of any architecture or
 # operating system join with a single-use enrolment token that an operator
