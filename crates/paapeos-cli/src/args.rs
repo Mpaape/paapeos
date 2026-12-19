@@ -1258,6 +1258,7 @@ pub enum StudioCommand {
 /// `settings show` being changed to refuse a concurrent update; without it,
 /// the current version is read just before the action for convenience.
 #[derive(Debug, Clone, Subcommand)]
+#[command(disable_version_flag = true)]
 pub enum SettingsCommand {
     /// Every value that can be changed here, where it comes from (default,
     /// file, here), and the file's value.
@@ -1335,8 +1336,8 @@ pub enum SettingsCommand {
     /// What every interface starts from.
     Interface {
         /// The default language: en, es or pt.
-        #[arg(long)]
-        lang: Option<String>,
+        #[arg(long = "default-lang")]
+        default_lang: Option<String>,
         /// The default theme: auto or a built-in theme.
         #[arg(long)]
         theme: Option<String>,
@@ -1374,6 +1375,7 @@ pub enum SettingsCommand {
 /// it, the current version is read just before the action. Each change is
 /// audited and undone from `paapeos settings restore`.
 #[derive(Debug, Clone, Subcommand)]
+#[command(disable_version_flag = true)]
 pub enum PeopleCommand {
     /// Everyone: name, role, devices, where they come from; and the
     /// programs.

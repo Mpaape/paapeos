@@ -127,7 +127,7 @@ pub(crate) async fn run(
             ("settings_network_set", fields, plain)
         }
         SettingsCommand::Interface {
-            lang,
+            default_lang,
             theme,
             shell,
             orders,
@@ -135,7 +135,7 @@ pub(crate) async fn run(
             show,
         } => {
             let mut fields = Map::new();
-            if let Some(lang) = lang {
+            if let Some(lang) = default_lang {
                 fields.insert("default_lang".into(), json!(lang));
             }
             if let Some(theme) = theme {
@@ -170,7 +170,7 @@ pub(crate) async fn run(
             }
             if fields.is_empty() {
                 return Err(CliError::Usage(
-                    "give --lang, --theme, --shell, --order, --hide or --show".into(),
+                    "give --default-lang, --theme, --shell, --order, --hide or --show".into(),
                 ));
             }
             ("settings_interface_set", fields, plain)
