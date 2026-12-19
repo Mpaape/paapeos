@@ -48,6 +48,10 @@ pub enum Capability {
     Indexers,
     /// Missing subtitles and health issues of a subtitle manager.
     Subtitles,
+    /// Current throughput per network interface.
+    Bandwidth,
+    /// Speed test results of a speed test service.
+    SpeedTests,
     /// Accounts and balances of a personal finance manager. Sensitive: shown
     /// only by a section the owner declares, to the audience it names
     /// (ADR 25).
@@ -96,7 +100,7 @@ impl Capability {
     /// Every capability that feeds a built-in module or a section of the
     /// system, in the order the API lists them. The personal ones are in
     /// [`Capability::PERSONAL`].
-    pub const ALL: [Capability; 26] = [
+    pub const ALL: [Capability; 28] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -111,6 +115,8 @@ impl Capability {
         Capability::Requests,
         Capability::Indexers,
         Capability::Subtitles,
+        Capability::Bandwidth,
+        Capability::SpeedTests,
         Capability::Home,
         Capability::Messages,
         Capability::Games,
@@ -152,6 +158,8 @@ impl Capability {
             Capability::Requests => "requests",
             Capability::Indexers => "indexers",
             Capability::Subtitles => "subtitles",
+            Capability::Bandwidth => "bandwidth",
+            Capability::SpeedTests => "speed_tests",
             Capability::Finance => "finance",
             Capability::Fitness => "fitness",
             Capability::Reading => "reading",
@@ -198,6 +206,7 @@ impl Capability {
             | Capability::Requests
             | Capability::Indexers
             | Capability::Subtitles => &[Module::Media],
+            Capability::Bandwidth | Capability::SpeedTests => &[Module::Networking],
             // Personal capabilities feed no module: a declared section shows
             // them (ADR 25).
             Capability::Finance | Capability::Fitness | Capability::Reading | Capability::News => {

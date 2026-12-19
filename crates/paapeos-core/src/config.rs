@@ -74,6 +74,9 @@ pub struct Config {
     /// `[network]`: the DNS servers to compare.
     #[serde(default)]
     pub network: Network,
+    /// `[networking]`: ports and network health checks to probe.
+    #[serde(default)]
+    pub networking: Networking,
     /// `[context]`: what the document for agents adds.
     #[serde(default)]
     pub context: Context,
@@ -563,6 +566,226 @@ impl Default for Network {
     }
 }
 
+/// The `[networking]` section: the targets the Networking screen probes
+/// itself, without an external service. Empty by default.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Networking {
+    /// `[[networking.ports]]`: TCP ports to check whether they accept a connection.
+    pub ports: Vec<PortCheckEntry>,
+    /// `[[networking.health]]`: hosts and URLs to probe for reachability and latency.
+    pub health: Vec<HealthCheckEntry>,
+    /// `[networking.speedtest]`: the built-in speed test and its schedule.
+    pub speedtest: SpeedTestSettings,
+}
+
+/// The `[networking.speedtest]` section: paapeOS's own speed test, scheduled
+/// in the background. Off by default, so paapeOS makes no outbound call for
+/// it unless the owner turns it on.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SpeedTestSettings {
+    /// Whether the built-in test is scheduled and may be run.
+    pub enabled: bool,
+    /// Minutes between scheduled runs.
+    pub interval_minutes: u64,
+    /// HTTP(S) address that returns the download payload.
+    pub download_url: Option<String>,
+    /// HTTP(S) address that accepts the uploaded payload with POST.
+    pub upload_url: Option<String>,
+    /// Bytes downloaded at most before stopping.
+    pub download_bytes: u64,
+    /// Bytes uploaded.
+    pub upload_bytes: u64,
+    /// Time limit for each of the download and upload phases, in seconds.
+    pub timeout_seconds: u64,
+    /// Results kept in the history.
+    pub retention: u64,
+}
+
+impl Default for SpeedTestSettings {
+    fn default() -> Self {
+        SpeedTestSettings {
+            enabled: false,
+            interval_minutes: 60,
+            download_url: None,
+            upload_url: None,
+            download_bytes: 25_000_000,
+            upload_bytes: 10_000_000,
+            timeout_seconds: 60,
+            retention: 100,
+        }
+    }
+}
+
+impl Networking {
+    /// Checks names, hosts, ports and URLs.
+    ///
+    /// # Errors
+    ///
+    /// A sentence naming the first key that breaks a rule.
+    pub fn validate(&self) -> Result<(), String> {
+        let mut names = std::collections::HashSet::new();
+        for (index, entry) in self.ports.iter().enumerate() {
+            check_name("ports", index, &entry.name, &mut names)?;
+            if !valid_probe_host(&entry.host) {
+                return Err(format!(
+                    "networking.ports[{index}].host \"{}\" is not a host name or address",
+                    entry.host
+                ));
+            }
+            if entry.port == 0 {
+                return Err(format!(
+                    "networking.ports[{index}].port must be from 1 to 65535"
+                ));
+            }
+        }
+        let mut names = std::collections::HashSet::new();
+        for (index, entry) in self.health.iter().enumerate() {
+            check_name("health", index, &entry.name, &mut names)?;
+            match (&entry.url, &entry.host, entry.port) {
+                (Some(url), None, None) => {
+                    if !valid_probe_url(url) {
+                        return Err(format!(
+                            "networking.health[{index}].url must be an HTTP(S) address without credentials or a fragment"
+                        ));
+                    }
+                }
+                (None, Some(host), Some(port)) => {
+                    if !valid_probe_host(host) {
+                        return Err(format!(
+                            "networking.health[{index}].host \"{host}\" is not a host name or address"
+                        ));
+                    }
+                    if port == 0 {
+                        return Err(format!(
+                            "networking.health[{index}].port must be from 1 to 65535"
+                        ));
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "networking.health[{index}] needs either url, or host and port"
+                    ));
+                }
+            }
+        }
+        let speed = &self.speedtest;
+        if !(1..=10_080).contains(&speed.interval_minutes) {
+            return Err(
+                "networking.speedtest.interval_minutes must be from 1 to 10080".to_string(),
+            );
+        }
+        if !(10_000..=50_000_000).contains(&speed.download_bytes) {
+            return Err(
+                "networking.speedtest.download_bytes must be from 10000 to 50000000".to_string(),
+            );
+        }
+        if !(10_000..=50_000_000).contains(&speed.upload_bytes) {
+            return Err(
+                "networking.speedtest.upload_bytes must be from 10000 to 50000000".to_string(),
+            );
+        }
+        if !(5..=600).contains(&speed.timeout_seconds) {
+            return Err("networking.speedtest.timeout_seconds must be from 5 to 600".to_string());
+        }
+        if !(1..=1000).contains(&speed.retention) {
+            return Err("networking.speedtest.retention must be from 1 to 1000".to_string());
+        }
+        for (key, url) in [
+            ("download_url", &speed.download_url),
+            ("upload_url", &speed.upload_url),
+        ] {
+            if let Some(url) = url {
+                if !valid_probe_url(url) {
+                    return Err(format!(
+                        "networking.speedtest.{key} must be an HTTP(S) address without credentials or a fragment"
+                    ));
+                }
+            }
+            if speed.enabled && url.is_none() {
+                return Err(format!(
+                    "networking.speedtest.{key} is required when the built-in speed test is enabled"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn check_name(
+    list: &str,
+    index: usize,
+    name: &str,
+    seen: &mut std::collections::HashSet<String>,
+) -> Result<(), String> {
+    if name.trim().is_empty() || name.len() > 120 || name.chars().any(char::is_control) {
+        return Err(format!(
+            "networking.{list}[{index}].name must be 1 to 120 characters without control characters"
+        ));
+    }
+    if !seen.insert(name.to_string()) {
+        return Err(format!(
+            "networking.{list}[{index}].name \"{name}\" is used more than once"
+        ));
+    }
+    Ok(())
+}
+
+fn valid_probe_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 255
+        && host.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '[' | ']' | '%')
+        })
+}
+
+fn valid_probe_url(url: &str) -> bool {
+    if !is_http_url(url)
+        || url.len() > 2048
+        || url.contains(['#', '\\'])
+        || url.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return false;
+    }
+    let authority = url
+        .split_once("://")
+        .map_or("", |(_, rest)| rest)
+        .split(['/', '?'])
+        .next()
+        .unwrap_or_default();
+    !authority.is_empty() && !authority.contains('@')
+}
+
+/// One `[[networking.ports]]` entry: a TCP port to check.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PortCheckEntry {
+    /// Its name, as shown.
+    pub name: String,
+    /// The host name or address.
+    pub host: String,
+    /// The TCP port, 1 to 65535.
+    pub port: u16,
+}
+
+/// One `[[networking.health]]` entry: an HTTP(S) URL, or a host and TCP port.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HealthCheckEntry {
+    /// Its name, as shown.
+    pub name: String,
+    /// An HTTP(S) address to probe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// A host to open a TCP connection to; needs `port`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// The TCP port for `host`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+}
+
 /// One `[[network.resolvers]]` entry: a DNS server to compare.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -798,6 +1021,7 @@ impl Config {
                 )));
             }
         }
+        self.networking.validate().map_err(ConfigError::Invalid)?;
         self.pool.validate().map_err(ConfigError::Invalid)?;
         Ok(())
     }
@@ -972,5 +1196,48 @@ mod tests {
                 .unwrap();
         assert!(hosts.app_platform.allows_host("finance.example.com"));
         assert!(Config::from_toml("[app_platform]\nroot = true\n").is_err());
+    }
+
+    #[test]
+    fn networking_entries_are_checked() {
+        let ok = "[networking]\n\
+                  [[networking.ports]]\nname = \"NAS SMB\"\nhost = \"192.0.2.20\"\nport = 445\n\
+                  [[networking.health]]\nname = \"Gateway\"\nurl = \"http://192.0.2.1/\"\n\
+                  [[networking.health]]\nname = \"API\"\nhost = \"192.0.2.100\"\nport = 6443\n";
+        let config = Config::from_toml(ok).unwrap();
+        assert_eq!(config.networking.ports.len(), 1);
+        assert_eq!(config.networking.health.len(), 2);
+        let duplicate = "[[networking.ports]]\nname = \"A\"\nhost = \"192.0.2.1\"\nport = 80\n\
+                         [[networking.ports]]\nname = \"A\"\nhost = \"192.0.2.2\"\nport = 81\n";
+        assert!(Config::from_toml(duplicate)
+            .unwrap_err()
+            .to_string()
+            .contains("used more than once"));
+        for bad in [
+            "[[networking.ports]]\nname = \"A\"\nhost = \"192.0.2.1/x\"\nport = 80\n",
+            "[[networking.ports]]\nname = \"A\"\nhost = \"192.0.2.1\"\nport = 0\n",
+            "[[networking.health]]\nname = \"A\"\nurl = \"ftp://192.0.2.1/\"\n",
+            "[[networking.health]]\nname = \"A\"\nurl = \"http://user:secret@example.org/\"\n",
+            "[[networking.health]]\nname = \"A\"\nurl = \"http://example.org/#private\"\n",
+            "[[networking.health]]\nname = \"A\"\nurl = \"http:///path\"\n",
+            "[[networking.health]]\nname = \"A\"\n",
+            "[[networking.health]]\nname = \"A\"\nurl = \"http://192.0.2.1/\"\nport = 80\n",
+        ] {
+            assert!(Config::from_toml(bad).is_err(), "{bad}");
+        }
+        let speed_ok = "[networking.speedtest]\nenabled = true\ninterval_minutes = 30\n\
+                        download_url = \"http://192.0.2.1/down\"\nupload_url = \"http://192.0.2.1/up\"\n";
+        assert!(Config::from_toml(speed_ok).is_ok());
+        for bad in [
+            "[networking.speedtest]\nenabled = true\n",
+            "[networking.speedtest]\nenabled = true\ndownload_url = \"http://192.0.2.1/down\"\n",
+            "[networking.speedtest]\ninterval_minutes = 0\n",
+            "[networking.speedtest]\ntimeout_seconds = 1\n",
+            "[networking.speedtest]\nretention = 0\n",
+            "[networking.speedtest]\nupload_url = \"ftp://192.0.2.1/up\"\n",
+            "[networking.speedtest]\nupload_url = \"https://user:secret@example.org/up\"\n",
+        ] {
+            assert!(Config::from_toml(bad).is_err(), "{bad}");
+        }
     }
 }
