@@ -1,0 +1,86 @@
+//! Device approval and per-server credential lifecycle for the Android shell.
+
+use paapeos_client::{Client, ClientConfig, ClientError};
+use paapeos_desktop::{signin, vault::Vault};
+
+/// An authorization request ready to display in the Android shell.
+pub type Approval = signin::Pending;
+
+/// Result of checking a saved device credential.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Session {
+    /// Server is in open mode.
+    Open,
+    /// Previously saved credential is accepted.
+    SignedIn {
+        /// Device bearer credential.
+        credential: String,
+        /// Name reported by the server for this identity.
+        name: String,
+    },
+    /// A person must approve a new device credential.
+    ApprovalRequired,
+}
+
+/// Errors while contacting the configured server.
+pub type AuthError = ClientError;
+
+/// Checks the Android vault and server before starting sign-in.
+pub async fn session(server: &str, vault: &impl Vault) -> Result<Session, AuthError> {
+    let config = ClientConfig::new(server)?;
+    if let Some(token) = vault.load(config.base().as_str()).ok().flatten() {
+        match Client::new(config.clone().with_token(token.clone()))?
+            .whoami()
+            .await
+        {
+            Ok(identity) if identity.signed_in => {
+                return Ok(Session::SignedIn {
+                    credential: token,
+                    name: identity.name.unwrap_or_default(),
+                });
+            }
+            Ok(_) | Err(ClientError::Unauthorized(_)) => {
+                let _ = vault.forget(config.base().as_str());
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    match Client::new(config)?.whoami().await {
+        Ok(identity) if identity.mode == "open" => Ok(Session::Open),
+        Ok(_) | Err(ClientError::Unauthorized(_)) => Ok(Session::ApprovalRequired),
+        Err(error) => Err(error),
+    }
+}
+
+/// Requests the server's one-time approval code for this Android device.
+pub async fn request_approval(server: &str) -> Result<Approval, AuthError> {
+    let client = Client::new(ClientConfig::new(server)?)?;
+    signin::ask(&client, "paapeOS Android").await
+}
+
+/// Waits for approval and persists the resulting credential in the Android vault.
+pub async fn finish_approval(
+    server: &str,
+    approval: &Approval,
+    vault: &impl Vault,
+) -> Result<String, FinishError> {
+    let config = ClientConfig::new(server)?;
+    let client = Client::new(config.clone())?;
+    let credential = signin::wait(&client, approval).await?;
+    vault.store(config.base().as_str(), credential.expose())?;
+    Ok(credential.expose().to_owned())
+}
+
+/// Errors from polling or securing the approved credential.
+#[derive(Debug, thiserror::Error)]
+pub enum FinishError {
+    /// The server request failed.
+    #[error(transparent)]
+    Client(#[from] ClientError),
+    /// Approval failed or expired.
+    #[error(transparent)]
+    Approval(#[from] signin::SignInError),
+    /// Android could not persist the credential.
+    #[error(transparent)]
+    Vault(#[from] paapeos_desktop::vault::VaultError),
+}
