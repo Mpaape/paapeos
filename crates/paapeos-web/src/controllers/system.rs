@@ -84,6 +84,50 @@ pub(crate) async fn asset(Path(name): Path<String>) -> Response {
     }
 }
 
+/// A television page file from the explicitly configured `PAAPEOS_TV_ASSETS`
+/// directory. Only the four files the page loads are reachable here.
+pub(crate) async fn tv_asset(Path(name): Path<String>) -> Response {
+    use axum::http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE};
+    use std::path::Path;
+
+    let (file, kind) = match name.as_str() {
+        "index.html" => ("index.html", "text/html; charset=utf-8"),
+        "tv.css" => ("tv.css", "text/css; charset=utf-8"),
+        "paapeos_tv.js" => ("paapeos_tv.js", "text/javascript; charset=utf-8"),
+        "paapeos_tv_bg.wasm" => ("paapeos_tv_bg.wasm", "application/wasm"),
+        "tv-bootstrap.js" => ("tv-bootstrap.js", "text/javascript; charset=utf-8"),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    let Some(root) = std::env::var_os("PAAPEOS_TV_ASSETS") else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let root = Path::new(&root);
+    let Ok(root) = root.canonicalize() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(path) = root.join(file).canonicalize() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if !path.starts_with(&root) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mut response = bytes.into_response();
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, axum::http::HeaderValue::from_static(kind));
+    response.headers_mut().insert(CONTENT_SECURITY_POLICY, axum::http::HeaderValue::from_static(
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    ));
+    response
+}
+
+pub(crate) async fn tv_index() -> Response {
+    tv_asset(Path("index.html".to_owned())).await
+}
+
 /// The service worker, at the root so that its scope is the whole site.
 /// Browsers must check it for updates on every visit.
 pub(crate) async fn service_worker(State(state): State<Shared>) -> Response {
