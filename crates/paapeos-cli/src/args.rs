@@ -504,7 +504,7 @@ pub enum TvCommand {
         package_id: Option<String>,
     },
     /// Make the Android TV application (`.apk`) from the television
-    /// module's files: the same page in a WebView, with a leanback
+    /// module's files: the same page in a `WebView`, with a leanback
     /// launcher entry. Needs the Android SDK build tools and a JDK.
     /// Signed with the keystore given, or with a generated debug one.
     PackAndroid {
