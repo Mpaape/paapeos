@@ -38,6 +38,13 @@ Linux (macOS: `shasum -a 256 -c` in place of `sha256sum -c`):
  f=$(mktemp) && curl --proto '=https' -fsSL -o "$f" 'https://paapeos.example.org/install' && echo '<sha256>  '"$f" | sha256sum -c && PAAPEOS_ENROLMENT_TOKEN='<token>' sh "$f" --url 'https://paapeos.example.org'; rm -f "$f"
 ```
 
+The Linux and macOS lines begin with one space and contain the enrolment
+token. bash omits such lines from its history when
+`HISTCONTROL=ignorespace` is set; zsh does so with
+`setopt HIST_IGNORE_SPACE`. If a line has already been saved, remove its
+entry with `history -d <number>` in bash or remove it from `$HISTFILE` in
+zsh. `history -c` (bash) or `fc -p` (zsh) clears the current history instead.
+
 Windows PowerShell, as administrator:
 
 ```powershell
@@ -82,6 +89,13 @@ script is asked for, the server reads the release's `SHA256SUMS` and
 `/install` answers `503` with the reason and the enrolment page says why
 there is no line. Without internet access, point `releases` at a mirror of
 the release files (`<releases>/v<version>/...`).
+
+The lines use `[server] public_url` when it is configured. Otherwise the
+page uses the request's `Host` and `X-Forwarded-Proto`, falling back to
+`http` when the proxy does not send that header. A line whose address starts
+with `http://` is marked on the page as **plain HTTP without TLS**: the
+network can read its token. Set `public_url` to the HTTPS address machines
+use whenever there is one.
 
 ## The server and the command
 

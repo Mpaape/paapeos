@@ -127,6 +127,9 @@ that rule.
   permanent token is never put in a line. The shell's history may keep the
   line, and with it the token: once the machine joined it is spent, but a
   line pasted and never run keeps a token that is valid until it expires.
+  The Linux and macOS install and uninstall lines therefore start with one
+  space, which bash and zsh can exclude from history, and the page says how
+  to remove a line that was already saved.
 - **No asking.** No prompt, no choice: the script finds the system and the
   architecture, and refuses plainly (changing nothing) when it does not
   know them, when it is not root or administrator and cannot become one
@@ -135,7 +138,10 @@ that rule.
   source the server wrote in; the script refuses to download over plain
   HTTP unless the server was configured with such a mirror. curl is told so
   for every redirect too; BusyBox's wget cannot be, and what it fetches
-  still has to match the checksum before anything runs.
+  still has to match the checksum before anything runs. The page prefers
+  `[server] public_url` to the request's address; without it, a proxy that
+  omits `X-Forwarded-Proto` leaves an `http://` line, which the page marks
+  plainly as having no TLS.
 - **No credential in the scripts.** A mirror address with `user:password@`
   is refused in the configuration: the scripts are public.
 - **Nothing left behind.** Temporary files are removed on every exit; the
