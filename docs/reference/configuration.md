@@ -738,7 +738,7 @@ notes and service URLs.
 
 ## `[networking]`
 
-Targets the Networking screen (`/networking`, `/api/v1/networking`, MCP `networking`) probes itself, without an external service. Empty by default; without entries the screen says it is not configured.
+Targets the Networking screen (`/networking`, `/api/v1/networking`, MCP `networking`) probes itself, without an external service ([ADR 45](../adr/0045-networking.md)). Empty by default; without entries the screen says it is not configured.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
@@ -760,7 +760,7 @@ A probe opens a TCP connection with a 3-second limit and reports open or closed,
 | Key | Type | Required | Meaning |
 |---|---|---|---|
 | `name` | string | yes | Its name, as shown; unique in the list. |
-| `url` | string | one of the two forms | `http://` or `https://` address. Sends an HTTP GET with a 5-second limit; a response below 500 is up. |
+| `url` | string | one of the two forms | `http://` or `https://` address without user credentials, a fragment, control characters or backslashes. Sends an HTTP GET with a 5-second limit; a response below 500 is up. The displayed address omits its query. |
 | `host` | string | one of the two forms | Host name or address for a TCP connection; needs `port`. |
 | `port` | integer | one of the two forms | TCP port for `host`, 1 to 65535. |
 
@@ -768,18 +768,19 @@ Each entry has either `url`, or `host` and `port`; giving both or neither is ref
 
 ### `[networking.speedtest]`
 
-paapeOS's own scheduled speed test, run in the background one run at a time. Off by default, so paapeOS makes no outbound call for it unless `enabled = true`. A run downloads at most `download_bytes` from `download_url`, then uploads `upload_bytes` to `upload_url` with POST; the time limit applies to each phase. Results are kept newest first in the state store (`[state] path`), bounded by `retention`; missed cycles while the server was down are not replayed.
+paapeOS's own scheduled speed test, run in the background one run at a time. Off by default, so paapeOS makes no outbound call for it unless `enabled = true`. A run requests a byte range and reads at most `download_bytes` from `download_url`, then uploads `upload_bytes` to `upload_url` with POST; the time limit applies to each phase. Its ping measures the time to the HTTP response headers. HTTP checks and speed tests follow redirects only on the same origin. Results are kept newest first in the state store, bounded by `retention`. They survive restart when `[state] path` is set; otherwise the history lasts the server run. Missed cycles while the server was down are skipped. An unreadable or invalid history prevents new runs, and its error is exposed in `status.history_error` with no next run time. Requests to run a second test while one is queued or running are refused and audited.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `enabled` | boolean | `false` | Whether the test is scheduled and operators may run it from the screen or action `networking_speedtest`. |
 | `interval_minutes` | integer | `60` | Minutes between runs, 1 to 10080. The next run is counted from when the last run finished. |
-| `download_url` | string | none | HTTP(S) address whose GET returns a body; required when enabled. |
-| `upload_url` | string | none | HTTP(S) address that accepts a POST body; required when enabled. |
+| `download_url` | string | none | HTTP(S) address whose GET returns a body; required when enabled. The same URL restrictions as health checks apply. |
+| `upload_url` | string | none | HTTP(S) address that accepts a POST body; required when enabled. The same URL restrictions as health checks apply. |
 | `download_bytes` | integer | `25000000` | Bytes read at most before stopping the download, 10000 to 50000000. |
 | `upload_bytes` | integer | `10000000` | Bytes sent in the upload, 10000 to 50000000. |
 | `timeout_seconds` | integer | `60` | Time limit for each phase, 5 to 600. |
 | `retention` | integer | `100` | Results kept in the history, 1 to 1000. |
+
 ## `[exposure]`
 
 Certificates the house trusts, and who may reach each service ([ADR 33](../adr/0033-certificates-and-reach.md)). Every service is `house` unless an operator declares otherwise from paapeOS; declarations are kept in the `[state]` store, not here.

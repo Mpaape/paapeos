@@ -733,6 +733,23 @@ session or its CSRF token is missing. Clients with a token use the JSON
 routes of the pool instead; the use cases, their checks and their audit are
 the same.
 
+### `GET /api/v1/networking`
+
+Connectivity observations from the server's configured targets and adapters
+([ADR 45](../adr/0045-networking.md)). `ports` and `health` are `Section`
+values. `bandwidth` and `speed_tests` contain named sources, each with its
+own `data` section. Receive and transmit totals and individual rates are
+bytes per second; an unknown total or rate is `null`, and a measured zero
+is `0`. Speed test download and upload fields are bits per second; unknown
+measurements are `null`. The `builtin_speedtest` object has `status` and
+newest-first `results`. The status reports enablement, running state,
+interval, retention, last and next run times (Unix seconds), and an
+optional `history_error`. A history error means the worker cannot use the
+history and no next run is scheduled. A failed test has an error and may
+have partial measurements. Viewers can read all of these observations.
+An operator may queue the enabled built-in test with the audited
+`networking_speedtest` action through `/api/v1/commands`.
+
 ### `POST /api/v1/network/actions`
 
 An action on a network service ([ADR 28](../adr/0028-network-services.md)), by the id of its `[[services]]` entry. The caller says it was confirmed:

@@ -695,7 +695,7 @@
 "networking.speedtest_disabled" = "Disabled"
 "networking.speedtest_running" = "Running"
 "networking.run_now" = "Run now"
-"networking.speedtest_confirm" = "Run a speed test now? It uses the configured internet connection for a few seconds."
+"networking.speedtest_confirm" = "Run a speed test now? It transfers data to and from the configured endpoints."
 "media.library.photo" = "Photos"
 "playback.playing" = "Playing"
 "playback.paused" = "Paused"

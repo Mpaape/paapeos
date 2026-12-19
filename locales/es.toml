@@ -695,7 +695,7 @@
 "networking.speedtest_disabled" = "Desactivada"
 "networking.speedtest_running" = "En curso"
 "networking.run_now" = "Ejecutar ahora"
-"networking.speedtest_confirm" = "¿Ejecutar una prueba de velocidad ahora? Usa la conexión a internet configurada durante unos segundos."
+"networking.speedtest_confirm" = "¿Ejecutar una prueba de velocidad ahora? Transfiere datos desde y hacia las direcciones configuradas."
 "media.library.photo" = "Fotos"
 "playback.playing" = "Reproduciendo"
 "playback.paused" = "En pausa"
