@@ -394,6 +394,11 @@ pub enum Command {
         /// What to do; nothing to show the values.
         #[command(subcommand)]
         command: Option<SettingsCommand>,
+        /// Expect this settings version from `settings show`; a later
+        /// version makes the server refuse the change as a conflict.
+        /// Without it, read the current version just before acting.
+        #[arg(long, global = true, value_name = "N")]
+        version: Option<u64>,
     },
     /// The people of the house (ADR 44): add, rename, set the role,
     /// choose what they see, let their devices in, link their accounts,
@@ -402,6 +407,11 @@ pub enum Command {
         /// What to do; nothing to list the people.
         #[command(subcommand)]
         command: Option<PeopleCommand>,
+        /// Expect this settings version from `settings show`; a later
+        /// version makes the server refuse the change as a conflict.
+        /// Without it, read the current version just before acting.
+        #[arg(long, global = true, value_name = "N")]
+        version: Option<u64>,
     },
     /// The action catalog: every action the server offers, run one, or
     /// follow what became of it. Alone, the list.
@@ -1244,8 +1254,9 @@ pub enum StudioCommand {
     },
 }
 
-/// What `paapeos settings` does. Every change reads the current version
-/// first, so a change made meanwhile by someone else is refused.
+/// What `paapeos settings` does. Pass `--version N` from the screen or
+/// `settings show` being changed to refuse a concurrent update; without it,
+/// the current version is read just before the action for convenience.
 #[derive(Debug, Clone, Subcommand)]
 pub enum SettingsCommand {
     /// Every value that can be changed here, where it comes from (default,
@@ -1358,9 +1369,10 @@ pub enum SettingsCommand {
     },
 }
 
-/// What `paapeos people` does (ADR 44). Every change reads the current
-/// version of the settings first, so a change made meanwhile is refused;
-/// each one is audited and undone from `paapeos settings restore`.
+/// What `paapeos people` does (ADR 44). Pass `--version N` from the screen
+/// or `settings show` being changed to refuse a concurrent update; without
+/// it, the current version is read just before the action. Each change is
+/// audited and undone from `paapeos settings restore`.
 #[derive(Debug, Clone, Subcommand)]
 pub enum PeopleCommand {
     /// Everyone: name, role, devices, where they come from; and the
