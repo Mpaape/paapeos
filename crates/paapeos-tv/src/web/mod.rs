@@ -482,11 +482,7 @@ fn signin_failed(shown: u32, title: &str, text: &str, detail: Option<String>) {
     with(|app| {
         if app.shown == shown && *app.history.current() == Place::SignIn {
             app.title = "Sign in".to_owned();
-            app.put(
-                vec![message(title, text, detail, true)],
-                true,
-                true,
-            );
+            app.put(vec![message(title, text, detail, true)], true, true);
             app.say("The centre key asks for a new code. Return goes back.");
         }
     });
@@ -597,9 +593,7 @@ async fn signin(shown: u32, server: String) {
                 match serde_json::from_str::<DeviceCredential>(&body) {
                     Ok(credential) => {
                         let returned = with(|app| {
-                            if app.shown != shown
-                                || *app.history.current() != Place::SignIn
-                            {
+                            if app.shown != shown || *app.history.current() != Place::SignIn {
                                 return false;
                             }
                             keep_credential(&server, &credential.access_token);
@@ -641,10 +635,7 @@ async fn signin(shown: u32, server: String) {
                             shown,
                             "Denied",
                             "A person denied this television's sign-in.",
-                            Some(
-                                "Ask for a new code when you are ready to approve it."
-                                    .to_owned(),
-                            ),
+                            Some("Ask for a new code when you are ready to approve it.".to_owned()),
                         );
                         return;
                     }
@@ -653,9 +644,7 @@ async fn signin(shown: u32, server: String) {
                             shown,
                             "The code expired",
                             "The code expired before it was approved.",
-                            Some(
-                                "The centre key asks for a new code.".to_owned(),
-                            ),
+                            Some("The centre key asks for a new code.".to_owned()),
                         );
                         return;
                     }

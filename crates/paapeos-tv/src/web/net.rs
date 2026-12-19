@@ -34,10 +34,7 @@ impl Failure {
             ),
             Failure::Status(401, _) => (
                 "The server asks for sign-in.".to_owned(),
-                Some(
-                    "Approve the code this application shows to sign in (ADR 12)."
-                        .to_owned(),
-                ),
+                Some("Approve the code this application shows to sign in (ADR 12).".to_owned()),
             ),
             Failure::Status(status, body) => (
                 format!("The server answered {status}."),
