@@ -1021,6 +1021,7 @@ mod tests {
                 "index.html",
                 "paapeos_tv.js",
                 "paapeos_tv_bg.wasm",
+                "tv-bootstrap.js",
                 "tv.css"
             ]
         );
@@ -1093,6 +1094,7 @@ mod tests {
                 "assets/index.html",
                 "assets/paapeos_tv.js",
                 "assets/paapeos_tv_bg.wasm",
+                "assets/tv-bootstrap.js",
                 "assets/tv.css"
             ]
         );

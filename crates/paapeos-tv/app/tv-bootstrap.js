@@ -3,7 +3,8 @@
 // server's origin and can use the device flow without cross-origin access.
 (function () {
   var server = document.querySelector('meta[name="paapeos-server"]');
-  if (server && !server.content && (location.protocol === 'http:' || location.protocol === 'https:')) {
+  if (server && !server.content && location.pathname === '/tv/' &&
+      (location.protocol === 'http:' || location.protocol === 'https:')) {
     server.content = location.origin;
   }
   function failed(why) {
