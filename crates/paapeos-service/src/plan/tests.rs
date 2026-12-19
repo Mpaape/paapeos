@@ -538,8 +538,6 @@ fn a_windows_upgrade_stops_the_service_and_resets_the_data_directory() {
                 "takeown".into(),
                 "/F".into(),
                 data.to_string_lossy().into_owned(),
-                "/D".into(),
-                "Y".into(),
                 "/A".into(),
             ],
             undo: None,

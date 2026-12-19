@@ -284,14 +284,7 @@ pub fn install(
             // above refuses a directory it did not make, so unowned files
             // are never adopted.
             plan.steps.push(Step::Command {
-                argv: vec![
-                    "takeown".into(),
-                    "/F".into(),
-                    dir.clone(),
-                    "/D".into(),
-                    "Y".into(),
-                    "/A".into(),
-                ],
+                argv: vec!["takeown".into(), "/F".into(), dir.clone(), "/A".into()],
                 undo: None,
                 may_fail: false,
             });
