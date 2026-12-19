@@ -5,85 +5,91 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::WindowBuilder;
 use wry::WebViewBuilder;
 
-#[allow(unsafe_code)]
-fn launch_link() -> Option<String> {
-    let context = ndk_context::android_context();
-    // SAFETY: the Tao activity initializes these handles before `run_shell`.
-    let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()).ok()? };
-    let mut env = vm.attach_current_thread().ok()?;
-    // SAFETY: ndk-context owns this live global Activity reference.
-    let activity = unsafe { jni::objects::JObject::from_raw(context.context().cast()) };
-    let intent = env
-        .call_method(&activity, "getIntent", "()Landroid/content/Intent;", &[])
-        .ok()?
-        .l()
-        .ok()?;
-    let data = env
-        .call_method(&intent, "getData", "()Landroid/net/Uri;", &[])
-        .ok()?
-        .l()
-        .ok()?;
-    if !data.is_null() {
-        let text = env
-            .call_method(&data, "toString", "()Ljava/lang/String;", &[])
-            .ok()?
-            .l()
-            .ok()?;
-        return env
-            .get_string(&jni::objects::JString::from(text))
-            .ok()
-            .map(Into::into);
-    }
-    let extra = env.new_string("android.intent.extra.TEXT").ok()?;
-    let text = env
-        .call_method(
-            &intent,
-            "getStringExtra",
-            "(Ljava/lang/String;)Ljava/lang/String;",
-            &[jni::objects::JValue::Object(&extra)],
-        )
-        .ok()?
-        .l()
-        .ok()?;
-    if text.is_null() {
-        return None;
-    }
-    env.get_string(&jni::objects::JString::from(text))
-        .ok()
-        .map(Into::into)
+#[derive(Default)]
+struct LaunchData {
+    link: Option<String>,
+    service_url: Option<String>,
 }
+static LAUNCH_DATA: std::sync::OnceLock<std::sync::Mutex<LaunchData>> = std::sync::OnceLock::new();
 
 #[allow(unsafe_code)]
-fn service_activity_url() -> Option<paapeos_client::Url> {
-    let context = ndk_context::android_context();
-    // SAFETY: Tao initializes and retains these handles for this Activity.
-    let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()).ok()? };
-    let mut env = vm.attach_current_thread().ok()?;
-    // SAFETY: ndk-context owns this live global Activity reference.
-    let activity = unsafe { jni::objects::JObject::from_raw(context.context().cast()) };
+fn android_setup(
+    package: &str,
+    mut env: jni::JNIEnv<'_>,
+    looper: &ndk::looper::ThreadLooper,
+    activity: jni::objects::GlobalRef,
+) {
     let intent = env
-        .call_method(&activity, "getIntent", "()Landroid/content/Intent;", &[])
-        .ok()?
-        .l()
-        .ok()?;
-    let key = env.new_string("paapeos_service_url").ok()?;
-    let raw = env
         .call_method(
-            &intent,
-            "getStringExtra",
-            "(Ljava/lang/String;)Ljava/lang/String;",
-            &[jni::objects::JValue::Object(&key)],
+            activity.as_obj(),
+            "getIntent",
+            "()Landroid/content/Intent;",
+            &[],
         )
-        .ok()?
-        .l()
-        .ok()?;
-    if raw.is_null() {
-        return None;
+        .and_then(|value| value.l());
+    if let Ok(intent) = intent {
+        let data = env
+            .call_method(&intent, "getData", "()Landroid/net/Uri;", &[])
+            .and_then(|value| value.l())
+            .ok();
+        let link = data.filter(|value| !value.is_null()).and_then(|data| {
+            env.call_method(data, "toString", "()Ljava/lang/String;", &[])
+                .and_then(|value| value.l())
+                .ok()
+                .and_then(|value| {
+                    let string = jni::objects::JString::from(value);
+                    env.get_string(&string).ok().map(|text| text.into())
+                })
+        });
+        let link = link.or_else(|| {
+            let key = env.new_string("android.intent.extra.TEXT").ok()?;
+            let value = env
+                .call_method(
+                    &intent,
+                    "getStringExtra",
+                    "(Ljava/lang/String;)Ljava/lang/String;",
+                    &[jni::objects::JValue::Object(&key)],
+                )
+                .ok()?
+                .l()
+                .ok()?;
+            if value.is_null() {
+                return None;
+            }
+            let string = jni::objects::JString::from(value);
+            env.get_string(&string).ok().map(|text| text.into())
+        });
+        let extra = env.new_string("paapeos_service_url").ok();
+        let service_url = extra.and_then(|key| {
+            env.call_method(
+                &intent,
+                "getStringExtra",
+                "(Ljava/lang/String;)Ljava/lang/String;",
+                &[jni::objects::JValue::Object(&key)],
+            )
+            .ok()?
+            .l()
+            .ok()
+            .filter(|value| !value.is_null())
+            .and_then(|value| {
+                let string = jni::objects::JString::from(value);
+                env.get_string(&string).ok().map(|text| text.into())
+            })
+        });
+        if let Ok(mut state) = LAUNCH_DATA.get_or_init(Default::default).lock() {
+            *state = LaunchData { link, service_url };
+        }
     }
-    let text: String = env
-        .get_string(&jni::objects::JString::from(raw))
-        .ok()?
-        .into();
+    // SAFETY: Wry requires this callback to initialize its per-Activity JNI state.
+    unsafe { wry::android_setup(package, env, looper, activity) };
+}
+
+fn launch_link() -> Option<String> {
+    LAUNCH_DATA.get()?.lock().ok()?.link.clone()
+}
+
+fn service_activity_url() -> Option<paapeos_client::Url> {
+    let text = LAUNCH_DATA.get()?.lock().ok()?.service_url.clone()?;
     let url = paapeos_client::Url::parse(&text).ok()?;
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
@@ -143,6 +149,13 @@ fn start_service_activity(url: &paapeos_client::Url) -> Result<(), String> {
     )
     .map_err(|_| "cannot prepare service activity")?;
     env.call_method(
+        &intent,
+        "addFlags",
+        "(I)Landroid/content/Intent;",
+        &[jni::objects::JValue::Int(0x1000_0000)],
+    )
+    .map_err(|_| "cannot prepare service activity")?;
+    env.call_method(
         activity,
         "startActivity",
         "(Landroid/content/Intent;)V",
@@ -153,7 +166,7 @@ fn start_service_activity(url: &paapeos_client::Url) -> Result<(), String> {
 }
 
 fn register_android_bindings() {
-    tao::android_binding!(org_paapeos, android, Rust, wry::android_setup, run_shell);
+    tao::android_binding!(org_paapeos, android, Rust, android_setup, run_shell);
     wry::android_binding!(org_paapeos, android);
 }
 
@@ -190,25 +203,34 @@ fn run_shell() {
                 let Ok(url) = paapeos_client::Url::parse(&address) else {
                     return false;
                 };
-                if url.scheme() != "http"
-                    || !url
+                let local_shell = url.scheme() == "http"
+                    && url
                         .host_str()
-                        .is_some_and(|host| host.ends_with(".localhost"))
-                {
-                    return false;
-                }
-                let Some(id) = url.path().strip_prefix("/service/") else {
-                    return true;
+                        .is_some_and(|host| host.ends_with(".localhost"));
+                let service_id = if local_shell {
+                    let Some(id) = url.path().strip_prefix("/service/") else {
+                        return true;
+                    };
+                    let id = id.split('/').next().unwrap_or_default();
+                    if id.is_empty()
+                        || id.len() > 128
+                        || !id
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+                    {
+                        return false;
+                    }
+                    Some(id.to_owned())
+                } else {
+                    if !matches!(url.scheme(), "http" | "https")
+                        || url.host_str().is_none()
+                        || !url.username().is_empty()
+                        || url.password().is_some()
+                    {
+                        return false;
+                    }
+                    None
                 };
-                let id = id.split('/').next().unwrap_or_default().to_owned();
-                if id.is_empty()
-                    || id.len() > 128
-                    || !id
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-                {
-                    return false;
-                }
                 let Some((server, token)) = session.lock().ok().and_then(|slot| slot.clone())
                 else {
                     return false;
@@ -220,13 +242,19 @@ fn run_shell() {
                         .build()
                         .map_err(|error| error.to_string())
                         .and_then(|runtime| {
-                            runtime
-                                .block_on(crate::auth::declared_service(
+                            match service_id {
+                                Some(id) => runtime.block_on(crate::auth::declared_service(
                                     &server,
                                     token.as_deref(),
                                     &id,
-                                ))
-                                .map_err(|error| error.to_string())
+                                )),
+                                None => runtime.block_on(crate::auth::declared_service_url(
+                                    &server,
+                                    token.as_deref(),
+                                    &url,
+                                )),
+                            }
+                            .map_err(|error| error.to_string())
                         });
                     match result {
                         Ok(url) => {

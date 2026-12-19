@@ -113,6 +113,39 @@ pub async fn declared_service(
     Ok(url)
 }
 
+/// Checks whether an external link is the URL of a declared service.
+///
+/// # Errors
+/// Returns an error if the service registry cannot be read or no declared
+/// service exactly matches the link.
+pub async fn declared_service_url(
+    server: &str,
+    credential: Option<&str>,
+    requested: &paapeos_client::Url,
+) -> Result<paapeos_client::Url, AuthError> {
+    let mut config = ClientConfig::new(server)?;
+    if let Some(credential) = credential {
+        config = config.with_token(credential.to_owned());
+    }
+    for service in Client::new(config)?.services().await? {
+        let Some(address) = service.service.url else {
+            continue;
+        };
+        let Ok(url) = paapeos_client::Url::parse(&address) else {
+            continue;
+        };
+        if url == *requested
+            && matches!(url.scheme(), "http" | "https")
+            && url.host_str().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+        {
+            return Ok(url);
+        }
+    }
+    Err(ClientError::Config("link is not a declared service".into()))
+}
+
 /// Redeems a single-use invitation and stores the returned device credential.
 ///
 /// # Errors
@@ -188,5 +221,45 @@ mod tests {
     fn logout_rejects_invalid_server_addresses() {
         let vault = MemoryVault::default();
         assert!(logout("javascript:alert(1)", &vault).is_err());
+    }
+
+    #[tokio::test]
+    async fn declared_service_lookup_matches_the_public_registry_contract() {
+        use axum::{routing::get, Json, Router};
+
+        let app = Router::new().route(
+            "/api/v1/services",
+            get(|| async {
+                Json(serde_json::json!([{
+                    "id": "demo",
+                    "name": "Demo",
+                    "adapter": "generic",
+                    "capabilities": [],
+                    "modules": [],
+                    "url": "http://127.0.0.1:8766/",
+                    "runs_on": null,
+                    "health": "unknown"
+                }]))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}/", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let by_id = declared_service(&server, Some("fake-device-token"), "demo")
+            .await
+            .unwrap();
+        assert_eq!(by_id.as_str(), "http://127.0.0.1:8766/");
+        let by_url = declared_service_url(&server, Some("fake-device-token"), &by_id)
+            .await
+            .unwrap();
+        assert_eq!(by_url, by_id);
+        let unlisted = paapeos_client::Url::parse("http://127.0.0.1:8767/").unwrap();
+        assert!(
+            declared_service_url(&server, Some("fake-device-token"), &unlisted)
+                .await
+                .is_err()
+        );
+        task.abort();
     }
 }
