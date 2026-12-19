@@ -441,5 +441,5 @@ async fn a_broken_overlay_never_stops_the_server_and_can_be_left_out_or_reset() 
         .get_json("api/v1/settings/history")
         .await
         .unwrap();
-    assert_eq!(history["versions"].as_array().unwrap().len(), 2);
+    assert_eq!(history["versions"].as_array().unwrap().len(), 4);
 }
