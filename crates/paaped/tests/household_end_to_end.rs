@@ -382,12 +382,10 @@ person = "ana"
             "{name}: {answer}"
         );
     }
-    for path in [
-        "api/v1/notifications",
-        "api/v1/events",
-        "api/v1/events/stream",
-        "context.md",
-    ] {
+    let (status, notes) = get_as(&lab, "api/v1/notifications", BO_TOKEN).await;
+    assert_eq!(status, 200);
+    assert!(!notes.contains(SECRET) && !notes.contains(ANA_CARD));
+    for path in ["api/v1/events", "api/v1/events/stream", "context.md"] {
         let (status, body) = get_as(&lab, path, BO_TOKEN).await;
         assert_eq!(status, 403, "{path}: {body}");
     }

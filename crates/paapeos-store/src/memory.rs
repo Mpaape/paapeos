@@ -396,6 +396,17 @@ impl NotificationStore for MemoryStore {
         self.pool_write(move |tables| platform::deliver(tables, &event, &users, keep))
     }
 
+    async fn notify_one(
+        &self,
+        user: &str,
+        kind: EventKind,
+        unix: u64,
+        keep: usize,
+    ) -> ProviderResult<u64> {
+        let user = user.to_string();
+        self.pool_write(move |tables| platform::notify_one(tables, &user, kind, unix, keep))
+    }
+
     async fn delivered(&self) -> ProviderResult<u64> {
         self.pool(platform::delivered)
     }

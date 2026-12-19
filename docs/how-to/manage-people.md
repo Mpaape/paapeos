@@ -1,0 +1,123 @@
+# How to manage people, their devices and accounts
+
+Add the people of the house, choose what each one sees, let their phone in,
+link them to their own folders and inbox, and remove them, all from
+**Settings → People**, without editing `config.toml` and without handing
+anyone a token ([ADR 44](../adr/0044-people-in-settings.md)).
+
+You need an operator's session or token, and `[state] path` set (devices are
+remembered there). Every change below, but letting a device in and signing
+one out, is a change of settings: it can be tried first, it is in the audit
+log, and **Settings → History** goes back over it.
+
+## Add a person
+
+1. Open **Settings → People** (`/settings/people`, or Settings in the
+   shell). Each person is one line: name, role, devices, and where they
+   come from (a token of the file, the file, or changed here).
+2. Under **Add a person**, give their name (what everything records them as;
+   it never changes), a display name if you like, and a role:
+   - **member**: sees only what is shown to the household;
+   - **viewer**: reads every module;
+   - **operator**: reads and acts.
+3. Keep **Then: Test, change nothing**, send it, then send it again with
+   **Save and apply**.
+
+```sh
+paapeos people add ana --role member --display "Ana" --test
+paapeos people add ana --role member --display "Ana"
+```
+
+The person holds no token. They get in by a device you let in for them.
+
+## Let their device in
+
+1. On their phone or computer, open paapeOS and choose **Sign in from
+   another device**. It shows a short code (`BCDF-GHJK`) and a QR code.
+2. On your device, open the person in **Settings → People**, type the code
+   follow **Invite a device** to the approval page and type the code.
+   Enter your personal token again or sign in freshly with the provider.
+   Or, from the command line using your personal API token:
+
+   ```sh
+   paapeos people invite ana BCDF-GHJK
+   ```
+
+3. Their device signs in as them, with their role. In a browser, it stays
+   signed in across restarts when you ticked **remember**.
+
+Every admission requires your own proof, whichever role the person holds. Open
+`/device?for=<name>` on your device, or scan their QR code and add
+`&for=<name>` to the address.
+
+The person receives a notice in their notification centre naming the device
+and who admitted it. Their devices are listed on their page, each with **End**; ending one signs
+that device out (`paapeos people sign-out <session>`).
+
+## Choose what they see
+
+Their role decides first. Among the sections that name their readers
+(`[[sections]]` with `readers`, such as `games` or a finance section), their
+page has **Give** and **Take away** for each:
+
+```sh
+paapeos people sees ana games files      # exactly these; none takes every one away
+```
+
+A section with no readers list follows its audience alone.
+
+## Link their accounts
+
+Their page lists the services that belong to someone or are shared: an
+inbox, a photo library, a folder. **Make it theirs** sets the service's
+`options.person`; **Share it with them** adds them to `options.readers`;
+**Unlink** takes them out.
+
+```sh
+paapeos people link ana photos-ana --as owner
+paapeos people link ana family-folder --as reader
+paapeos people link ana family-folder --as reader --unlink
+```
+
+A service is either one person's or shared, never both: the adapter refuses
+the mix, and the screen says so.
+
+## Change or remove someone
+
+- **Rename** changes the display name only: `paapeos people rename ana "Ana Souza"`.
+- **Role**: `paapeos people role ana viewer`. Their devices sign in again, and their program credentials and grants end.
+- **Remove**: their devices end, a token of the file with their name is
+  refused, and they leave every section and account (an account that named
+  only them leaves with them). **Settings → History** brings them back, but
+  not their devices, program credentials, or grants. A recycled roster name
+  cannot inherit the former person's file token.
+
+  ```sh
+  paapeos people remove ana
+  ```
+
+The server is never left without an operator: removing, or taking the role
+from, the last operator is refused, and so is removing yourself while no
+other operator with a live device or file token exists. An operator group
+from the configured provider also gives a way in.
+
+## Programs
+
+Agents and other programs have credentials of their own, listed under
+**Programs** with their role and last use. Create one on the Programs page
+(`/credentials`, linked from there) or:
+
+```sh
+paapeos people programs new hermes --kind agent --role viewer
+paapeos people programs                  # list
+paapeos people programs revoke <id>
+```
+
+Its token is shown once, when it is created, and never again.
+
+## What stays in the file
+
+The way people sign in (`[auth] mode`, the tokens themselves, single sign-on)
+stays in the file. People who sign in with the identity provider get their
+role from its groups and are not added to the list; their sessions are
+shown. See [the configuration reference](../reference/configuration.md#people).

@@ -398,12 +398,10 @@ async fn the_bell_and_the_servers_settings_are_drawn_only_for_who_has_them() {
             );
         }
     }
-    // A member reads neither the notifications nor the lab's health and
-    // events: their shell draws no bell and asks only whether the server
-    // answers, which it may.
+    // Members see their notices but cannot read lab health or events.
     let auth = bearer(MEMBER);
     let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
-    assert!(!page.body.contains("id=\"b-bell\""));
+    assert!(page.body.contains("id=\"b-bell\""));
     assert!(page.body.contains("\"lab\":false"));
     for path in [
         "/api/v1/notifications",
@@ -411,7 +409,12 @@ async fn the_bell_and_the_servers_settings_are_drawn_only_for_who_has_them() {
         "/api/v1/events",
     ] {
         let answer = call(&lab, "GET", path, &[("authorization", &auth)], "").await;
-        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path}");
+        let expected = if path.ends_with("notifications") {
+            StatusCode::OK
+        } else {
+            StatusCode::FORBIDDEN
+        };
+        assert_eq!(answer.status, expected, "{path}");
     }
     let whoami = call(
         &lab,

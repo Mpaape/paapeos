@@ -651,6 +651,13 @@ machine_labels = { trust = "builds" }
 # audience = "member"
 # names = { en = "Files", es = "Archivos", pt = "Arquivos" }
 
+# People with no token (ADR 44): usually added from Settings → People
+# instead, where their device is let in by a short code. The holders of
+# [[auth.tokens]] are people too; [people.<name>] role wins over theirs.
+# [people.ana]
+# role = "member"          # member, viewer or operator
+# display = "Ana"          # the name people read; "ana" stays her name
+
 # Settings changed from paapeOS itself (ADR 30): kept in [state], laid over
 # this file, never written into it. On by default; what may be changed and
 # from where is decided here only.

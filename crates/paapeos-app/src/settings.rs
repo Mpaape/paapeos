@@ -23,9 +23,10 @@
 use paapeos_core::async_trait;
 use paapeos_core::config::{ResolverEntry, ServiceEntry};
 use paapeos_core::credentials::ActorKind;
-use paapeos_core::model::{time, AuditEvent, AuditOutcome, Health, Principal};
+use paapeos_core::model::{time, AuditEvent, AuditOutcome, Health, Principal, Role};
 use paapeos_core::ports::{AuditLog, StateStore};
 use paapeos_core::presentation::i18n::Lang;
+use paapeos_core::roster::Roster;
 use paapeos_core::settings::{
     self, changes, check_files, merge, service_key, Change, Overlay, Policy, Refusal,
     SectionLayout, ServiceChange, ServiceRequest, Version, HISTORY_KEPT,
@@ -43,17 +44,24 @@ pub const HISTORY_PREFIX: &str = "settings/history/";
 pub const CHANGE_ACTION: &str = "settings.change";
 
 /// A result built and ready to be swapped in.
+#[async_trait]
 pub trait Prepared: Send {
     /// What the screen should say about it: what needs a restart.
     fn notes(&self) -> Vec<String>;
-    /// Puts it in place of the running one.
-    fn swap(self: Box<Self>);
+    /// Puts it in place of the running one, and ends at once what no
+    /// longer has a place in it (the devices of a person removed, ADR 44).
+    async fn swap(self: Box<Self>);
 }
 
 /// What the composition root does with a merged configuration: build all
 /// of it, as at start, without serving it yet; and try one service.
 #[async_trait]
 pub trait Apply: Send + Sync {
+    /// Whether a person has a live operator device that survives the proposed roster.
+    async fn operator_devices(&self, _roster: &Roster) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Reads and checks `merged` as `paaped --check` reads the file, and
     /// builds every adapter, channel and workflow.
     ///
@@ -178,6 +186,58 @@ pub enum Edit {
         /// That version.
         version: u64,
     },
+    /// Add a person, or change one (ADR 44): absent fields keep theirs.
+    Person {
+        /// Their name: what everything records them as. It never changes.
+        name: String,
+        /// The name people read; empty forgets the one given here.
+        display: Option<String>,
+        /// Their role.
+        role: Option<Role>,
+        /// Exactly the sections, among those that name their readers, they
+        /// read.
+        sees: Option<Vec<String>>,
+        /// A new person: refused when the name is taken.
+        new: bool,
+    },
+    /// Take a person out, with their sections and accounts.
+    RemovePerson {
+        /// Their name.
+        name: String,
+    },
+    /// Link a person to an account of a service, or unlink them.
+    Link {
+        /// The person.
+        person: String,
+        /// The service: an inbox, a photo library, a folder.
+        service: String,
+        /// How: theirs alone (`options.person`) or shared with them
+        /// (`options.readers`).
+        how: LinkKind,
+        /// Linked (`true`) or not (`false`).
+        linked: bool,
+    },
+}
+
+/// How a person is linked to an account (ADR 31, 43).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkKind {
+    /// The account is theirs alone: `options.person`.
+    Owner,
+    /// The account is shared with them: `options.readers`.
+    Reader,
+}
+
+impl LinkKind {
+    /// The option of the service it sets.
+    #[must_use]
+    pub fn option(self) -> &'static str {
+        match self {
+            LinkKind::Owner => "person",
+            LinkKind::Reader => "readers",
+        }
+    }
 }
 
 /// What a save, or its dry run, answers.
@@ -315,6 +375,57 @@ pub fn service_in(table: &toml::Table, id: &str) -> Option<ServiceEntry> {
         .and_then(|entry| entry.clone().try_into().ok())
 }
 
+/// Refuses a change of the roster that would leave the house with no
+/// operator, or one by which `actor`, an operator, takes themselves out or
+/// gives up their role while no other operator remains (ADR 44).
+///
+/// # Errors
+///
+/// [`SettingsError::Refused`] naming the person, or
+/// [`SettingsError::Invalid`] when `after` holds no readable roster.
+pub fn keeps_an_operator(
+    actor: &Principal,
+    before: &toml::Table,
+    after: &toml::Table,
+    devices: &[String],
+) -> Result<(), SettingsError> {
+    let after = Roster::from_table(after).map_err(SettingsError::Invalid)?;
+    let was_operator = Roster::from_table(before)
+        .ok()
+        .and_then(|roster| roster.role(&actor.name))
+        == Some(Role::Operator);
+    let still_operator = after.role(&actor.name) == Some(Role::Operator);
+    let can_enter = |except: Option<&str>| {
+        after.provider_operators()
+            || after.people().any(|person| {
+                person.role == Role::Operator
+                    && Some(person.name.as_str()) != except
+                    && (person.token || devices.contains(&person.name))
+            })
+    };
+    if was_operator && !still_operator && !can_enter(Some(&actor.name)) {
+        return Err(SettingsError::Refused(Refusal {
+            field: "name".into(),
+            message: "you are the only operator: make another person an operator first".into(),
+        }));
+    }
+    if !can_enter(None) {
+        return Err(SettingsError::Refused(Refusal {
+            field: "role".into(),
+            message: "this would leave no operator: keep at least one person who is an operator"
+                .into(),
+        }));
+    }
+    Ok(())
+}
+
+fn person_refusal(field: &str, message: impl Into<String>) -> SettingsError {
+    SettingsError::Refused(Refusal {
+        field: field.into(),
+        message: message.into(),
+    })
+}
+
 /// Resolves a path as the system does; `None` when it does not exist.
 fn resolve(path: &Path) -> Option<PathBuf> {
     std::fs::canonicalize(path).ok()
@@ -356,8 +467,7 @@ impl Settings {
             .unwrap_or_else(|_| Version::empty())
     }
 
-    /// Why the server runs on the file alone, when it does although the
-    /// overlay holds something.
+    /// Why the server applies only the roster changes from the overlay.
     #[must_use]
     pub fn ignored(&self) -> Option<String> {
         self.live.read().ok().and_then(|live| live.ignored.clone())
@@ -375,12 +485,16 @@ impl Settings {
         &self.policy
     }
 
-    /// What runs: the file with the overlay over it, or the file alone when
-    /// the overlay is ignored.
+    /// What runs: the file with the overlay over it, or only its roster
+    /// changes when the rest of the overlay is ignored.
     #[must_use]
     pub fn merged(&self) -> toml::Table {
         if self.ignored().is_some() || !self.policy.enabled {
-            return self.file.clone();
+            let people_only = Overlay {
+                people: self.current().overlay.people,
+                ..Default::default()
+            };
+            return merge(&self.file, &people_only).unwrap_or_else(|_| self.file.clone());
         }
         merge(&self.file, &self.current().overlay).unwrap_or_else(|_| self.file.clone())
     }
@@ -459,11 +573,41 @@ impl Settings {
             Edit::Service(request) => Some(request.id.clone()),
             _ => None,
         };
-        let overlay = self.edited(&current.overlay, &before, edit).await?;
+        let overlay = self
+            .edited(&current.overlay, &before, edit, current.version + 1)
+            .await?;
         let after = merge(&self.file, &overlay).map_err(SettingsError::Invalid)?;
         let changed = changes(&before, &after);
         if changed.is_empty() && !dry_run {
             return Err(SettingsError::Invalid("this changes nothing".to_string()));
+        }
+        if changed
+            .iter()
+            .any(|change| change.key.starts_with("people."))
+        {
+            let roster = Roster::from_table(&after).map_err(SettingsError::Invalid)?;
+            let devices = self.apply.operator_devices(&roster).await;
+            if let Err(error) = keeps_an_operator(actor, &before, &after, &devices) {
+                let _ = self
+                    .audit
+                    .record(AuditEvent {
+                        id: String::new(),
+                        at: time::rfc3339(time::now_unix()),
+                        actor: actor.name.clone(),
+                        action: CHANGE_ACTION.into(),
+                        target: changed
+                            .iter()
+                            .map(|change| change.key.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        outcome: AuditOutcome::Refused(error.to_string()),
+                        operation: None,
+                        via: None,
+                        reason: None,
+                    })
+                    .await;
+                return Err(error);
+            }
         }
         let prepared = self
             .apply
@@ -532,7 +676,7 @@ impl Settings {
                 .await;
             return Err(SettingsError::Store(error));
         }
-        prepared.swap();
+        prepared.swap().await;
         if let Ok(mut live) = self.live.write() {
             live.version = next.clone();
             live.ignored = None;
@@ -574,6 +718,7 @@ impl Settings {
         overlay: &Overlay,
         merged: &toml::Table,
         edit: Edit,
+        version: u64,
     ) -> Result<Overlay, SettingsError> {
         let mut next = overlay.clone();
         let check_id = |id: &str| {
@@ -637,6 +782,7 @@ impl Settings {
                     )));
                 }
                 next = next.without(&key);
+                self.keep_generations(&mut next, merged, version)?;
             }
             Edit::Network { resolvers, names } => {
                 if resolvers.is_none() && names.is_none() {
@@ -684,19 +830,265 @@ impl Settings {
                     }
                 }
             }
-            Edit::Restore { version } => {
+            Edit::Person {
+                name,
+                display,
+                role,
+                sees,
+                new,
+            } => {
+                let roster = Roster::from_table(merged).map_err(SettingsError::Invalid)?;
+                if !paapeos_core::credentials::valid_name(&name) {
+                    return Err(person_refusal(
+                        "name",
+                        "1 to 64 letters, digits, - _ . (not starting with sso-)",
+                    ));
+                }
+                let known = roster.get(&name).is_some();
+                if new && known {
+                    return Err(person_refusal("name", "a person already has this name"));
+                }
+                if new {
+                    let credentials = self
+                        .store
+                        .get(&format!("{}{}", crate::credentials::NAME_PREFIX, name))
+                        .await
+                        .map_err(store_error)?;
+                    let provider_names =
+                        self.store.keys("sso/names/").await.map_err(store_error)?;
+                    if credentials.is_some()
+                        || provider_names
+                            .iter()
+                            .any(|key| key.rsplit('/').next() == Some(name.as_str()))
+                    {
+                        return Err(person_refusal(
+                            "name",
+                            "this name belongs to a credential or provider login",
+                        ));
+                    }
+                }
+                if !new && !known {
+                    return Err(SettingsError::NotFound(format!("no person \"{name}\"")));
+                }
+                if new && role.is_none() {
+                    return Err(person_refusal("role", "a new person needs a role"));
+                }
+                if let Some(role) = role {
+                    if !role.for_people() {
+                        return Err(person_refusal("role", "operator, viewer or member"));
+                    }
+                }
+                // Older overlays only masked the former person's links with a
+                // removal marker. Materialize those unlinks before reusing the name.
+                if new && roster.removed(&name) {
+                    let mut before = next.clone();
+                    before.people.remove(&name);
+                    let before = merge(&self.file, &before).map_err(SettingsError::Invalid)?;
+                    self.preserve_unlinked_accounts(&mut next, &before, &name)?;
+                }
+                let previous_role = roster.role(&name);
+                let change = next.people.entry(name).or_default();
+                if new {
+                    // A name taken out before and given again starts anew,
+                    // as another generation: the devices and credentials of
+                    // the one before are not theirs (ADR 44).
+                    *change = paapeos_core::settings::PersonChange {
+                        generation: Some(version),
+                        sees: Some(Vec::new()),
+                        ..Default::default()
+                    };
+                }
+                if let Some(display) = display {
+                    let display = display.trim().to_string();
+                    if display.is_empty() {
+                        change.display = None;
+                    } else if paapeos_core::roster::valid_display(&display) {
+                        change.display = Some(display);
+                    } else {
+                        return Err(person_refusal(
+                            "display",
+                            "1 to 64 characters, none of them a control character",
+                        ));
+                    }
+                }
+                if role.is_some() {
+                    if !new && role != previous_role {
+                        change.access_generation = Some(version);
+                    }
+                    change.role = role;
+                }
+                if let Some(mut sees) = sees {
+                    sees.sort();
+                    sees.dedup();
+                    change.sees = Some(sees);
+                }
+            }
+            Edit::RemovePerson { name } => {
+                let roster = Roster::from_table(merged).map_err(SettingsError::Invalid)?;
+                if roster.get(&name).is_none() {
+                    return Err(SettingsError::NotFound(format!("no person \"{name}\"")));
+                }
+                next.people.insert(
+                    name.clone(),
+                    paapeos_core::settings::PersonChange {
+                        removed: true,
+                        ..Default::default()
+                    },
+                );
+                self.preserve_unlinked_accounts(&mut next, merged, &name)?;
+            }
+            Edit::Link {
+                person,
+                service,
+                how,
+                linked,
+            } => {
+                let roster = Roster::from_table(merged).map_err(SettingsError::Invalid)?;
+                if roster.get(&person).is_none() {
+                    return Err(SettingsError::NotFound(format!("no person \"{person}\"")));
+                }
+                check_id(&service)?;
+                let current = service_in(merged, &service)
+                    .ok_or_else(|| SettingsError::NotFound(format!("no service \"{service}\"")))?;
+                let mut options = current.options.clone();
+                match (how, linked) {
+                    (LinkKind::Owner, true) => {
+                        options.insert("person".into(), toml::Value::String(person.clone()));
+                    }
+                    (LinkKind::Owner, false) => {
+                        if options.get("person").and_then(toml::Value::as_str)
+                            == Some(person.as_str())
+                        {
+                            options.remove("person");
+                        }
+                    }
+                    (LinkKind::Reader, linked) => {
+                        let mut readers: Vec<toml::Value> = options
+                            .get("readers")
+                            .and_then(toml::Value::as_array)
+                            .cloned()
+                            .unwrap_or_default();
+                        readers.retain(|reader| reader.as_str() != Some(person.as_str()));
+                        if linked {
+                            readers.push(toml::Value::String(person.clone()));
+                        }
+                        if readers.is_empty() {
+                            options.remove("readers");
+                        } else {
+                            options.insert("readers".into(), toml::Value::Array(readers));
+                        }
+                    }
+                }
+                let request = ServiceRequest {
+                    id: service.clone(),
+                    options: Some(options),
+                    ..ServiceRequest::default()
+                };
+                let entry = request.entry(Some(&current))?;
+                let from_file = service_in(&self.file, &service);
+                check_files(&entry, from_file.as_ref(), &self.policy, &resolve)?;
+                let change = next.services.entry(service).or_default();
+                change.entry = Some(entry);
+            }
+            Edit::Restore { version: to } => {
                 let bytes = self
                     .store
-                    .get(&history_key(version))
+                    .get(&history_key(to))
                     .await
                     .map_err(store_error)?
-                    .ok_or_else(|| SettingsError::NotFound(format!("no version {version}")))?;
+                    .ok_or_else(|| SettingsError::NotFound(format!("no version {to}")))?;
                 let old: Version = serde_json::from_slice(&bytes)
                     .map_err(|error| SettingsError::Invalid(error.to_string()))?;
                 next = old.overlay;
+                self.keep_generations(&mut next, merged, version)?;
             }
         }
         Ok(next)
+    }
+
+    /// Persists the account changes a removal makes so replacing the marker
+    /// with a new person cannot restore the removed person's links.
+    fn preserve_unlinked_accounts(
+        &self,
+        next: &mut Overlay,
+        before: &toml::Table,
+        name: &str,
+    ) -> Result<(), SettingsError> {
+        let after = merge(&self.file, next).map_err(SettingsError::Invalid)?;
+        let services = before
+            .get("services")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten();
+        for service in services {
+            let Some(id) = service.get("id").and_then(toml::Value::as_str) else {
+                continue;
+            };
+            let Some(mut original) = service_in(before, id) else {
+                continue;
+            };
+            let owner = original.options.get("person").and_then(toml::Value::as_str) == Some(name);
+            let reader = original
+                .options
+                .get("readers")
+                .and_then(toml::Value::as_array)
+                .is_some_and(|readers| readers.iter().any(|reader| reader.as_str() == Some(name)));
+            if !owner && !reader {
+                continue;
+            }
+            let change = match service_in(&after, id) {
+                Some(detached) => ServiceChange {
+                    entry: Some(detached),
+                    disabled: false,
+                },
+                None => {
+                    if owner {
+                        original.options.remove("person");
+                    }
+                    if let Some(toml::Value::Array(readers)) = original.options.get_mut("readers") {
+                        readers.retain(|reader| reader.as_str() != Some(name));
+                    }
+                    ServiceChange {
+                        entry: Some(original),
+                        disabled: true,
+                    }
+                }
+            };
+            next.services.insert(id.to_string(), change);
+        }
+        Ok(())
+    }
+
+    /// After going back to an older version or to the file's value: a
+    /// person who is in the roster now keeps the generation they have, and
+    /// one who comes back gets a new one, `version`. Going back never
+    /// brings a generation of before, with its devices and credentials,
+    /// back to life (ADR 44).
+    fn keep_generations(
+        &self,
+        next: &mut Overlay,
+        before: &toml::Table,
+        version: u64,
+    ) -> Result<(), SettingsError> {
+        let now = Roster::from_table(before).map_err(SettingsError::Invalid)?;
+        let after = merge(&self.file, next).map_err(SettingsError::Invalid)?;
+        let after = Roster::from_table(&after).map_err(SettingsError::Invalid)?;
+        for person in after.people() {
+            let generation = now.generation(&person.name).unwrap_or(version);
+            let access_generation = match now.get(&person.name) {
+                Some(previous) if previous.role == person.role => previous.access_generation,
+                _ => version,
+            };
+            if access_generation != person.access_generation {
+                let entry = next.people.entry(person.name.clone()).or_default();
+                entry.access_generation = Some(access_generation);
+            }
+            if generation != person.generation {
+                let entry = next.people.entry(person.name.clone()).or_default();
+                entry.generation = (generation != 0).then_some(generation);
+            }
+        }
+        Ok(())
     }
 }
 

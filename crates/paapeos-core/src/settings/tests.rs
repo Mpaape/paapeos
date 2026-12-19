@@ -416,3 +416,152 @@ fn an_overlay_is_kept_and_read_back_as_json() {
     let back: Version = serde_json::from_slice(&json).unwrap();
     assert_eq!(back, version);
 }
+
+const PEOPLE: &str = r#"
+[[auth.tokens]]
+name = "ops"
+role = "operator"
+sha256 = "00"
+
+[[auth.tokens]]
+name = "tv"
+role = "viewer"
+sha256 = "11"
+
+[[services]]
+id = "mail"
+adapter = "matrix"
+url = "https://matrix.example.org"
+[services.options]
+person = "tv"
+
+[[services]]
+id = "shared"
+adapter = "folder"
+[services.options]
+path = "/srv/shared"
+readers = ["tv", "ops"]
+
+[[sections]]
+id = "money"
+[sections.readers]
+people = ["ops"]
+
+[[sections]]
+id = "open"
+"#;
+
+fn people_file() -> toml::Table {
+    toml::from_str(PEOPLE).unwrap()
+}
+
+#[test]
+fn a_person_added_here_is_merged_into_the_roster_and_seen_as_a_key() {
+    let mut overlay = Overlay::default();
+    overlay.people.insert(
+        "ana".into(),
+        PersonChange {
+            role: Some(crate::model::Role::Member),
+            display: Some("Ana".into()),
+            sees: Some(vec!["money".into()]),
+            removed: false,
+            generation: Some(4),
+            access_generation: None,
+        },
+    );
+    assert!(overlay.sets("people.ana"));
+    assert_eq!(overlay.keys(), vec!["people.ana".to_string()]);
+    assert!(known_key("people.ana"));
+    assert!(!known_key("people.a b"));
+    let merged = merge(&people_file(), &overlay).unwrap();
+    let roster = crate::roster::Roster::from_table(&merged).unwrap();
+    let ana = roster.get("ana").unwrap();
+    assert_eq!(ana.role, crate::model::Role::Member);
+    assert_eq!(ana.sees, vec!["money".to_string()]);
+    let changed = changes(&people_file(), &merged);
+    let keys: Vec<&str> = changed.iter().map(|c| c.key.as_str()).collect();
+    assert_eq!(keys, vec!["people.ana"]);
+    assert_eq!(overlay.origin(&people_file(), "people.ana"), Origin::Here);
+    assert_eq!(overlay.origin(&people_file(), "people.ops"), Origin::File);
+    assert!(overlay.without("people.ana").is_empty());
+}
+
+#[test]
+fn a_role_changed_here_wins_over_the_token() {
+    let mut overlay = Overlay::default();
+    overlay.people.insert(
+        "tv".into(),
+        PersonChange {
+            role: Some(crate::model::Role::Member),
+            ..PersonChange::default()
+        },
+    );
+    let merged = merge(&people_file(), &overlay).unwrap();
+    let roster = crate::roster::Roster::from_table(&merged).unwrap();
+    assert_eq!(roster.role("tv"), Some(crate::model::Role::Member));
+    assert!(roster.get("tv").unwrap().token);
+}
+
+#[test]
+fn a_person_removed_here_leaves_their_sections_and_accounts() {
+    let mut file = people_file();
+    // tv reads money too, in the file.
+    let merged_before = {
+        let mut overlay = Overlay::default();
+        overlay.people.insert(
+            "tv".into(),
+            PersonChange {
+                sees: Some(vec!["money".into()]),
+                ..PersonChange::default()
+            },
+        );
+        merge(&file, &overlay).unwrap()
+    };
+    file = merged_before;
+    let mut overlay = Overlay::default();
+    overlay.people.insert(
+        "tv".into(),
+        PersonChange {
+            removed: true,
+            ..PersonChange::default()
+        },
+    );
+    let merged = merge(&file, &overlay).unwrap();
+    let roster = crate::roster::Roster::from_table(&merged).unwrap();
+    assert!(roster.get("tv").is_none());
+    assert!(roster.removed("tv"));
+    let text = toml::to_string(&merged).unwrap();
+    assert!(!text.contains("person = \"tv\""), "{text}");
+    // The inbox named nobody but tv: it leaves with them.
+    assert!(!text.contains("id = \"mail\""), "{text}");
+    assert!(text.contains("readers = [\"ops\"]"), "{text}");
+    assert_eq!(
+        crate::roster::readers_lists(&merged),
+        vec![("money".to_string(), vec!["ops".to_string()])]
+    );
+    let keys: Vec<String> = changes(&file, &merged).into_iter().map(|c| c.key).collect();
+    assert!(keys.contains(&"people.tv".to_string()));
+    assert!(keys.contains(&"services.mail".to_string()));
+    assert!(keys.contains(&"services.shared".to_string()));
+}
+
+#[test]
+fn a_person_sees_only_sections_that_name_their_readers() {
+    let mut overlay = Overlay::default();
+    overlay.people.insert(
+        "ops".into(),
+        PersonChange {
+            sees: Some(vec!["open".into()]),
+            ..PersonChange::default()
+        },
+    );
+    let error = merge(&people_file(), &overlay).unwrap_err();
+    assert!(error.contains("people.ops.sees"), "{error}");
+    // An empty list takes them out of every list.
+    overlay.people.get_mut("ops").unwrap().sees = Some(Vec::new());
+    let merged = merge(&people_file(), &overlay).unwrap();
+    assert_eq!(
+        crate::roster::readers_lists(&merged),
+        vec![("money".to_string(), Vec::new())]
+    );
+}

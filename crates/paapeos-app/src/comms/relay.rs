@@ -127,7 +127,9 @@ pub fn describe(event: &Event) -> Option<(String, String)> {
                     .unwrap_or_default()
             ),
         ),
-        EventKind::Message { .. } | EventKind::Unknown => return None,
+        EventKind::Message { .. } | EventKind::DeviceAdmitted { .. } | EventKind::Unknown => {
+            return None
+        }
     };
     Some((
         clean(&subject, SUBJECT_MAX),

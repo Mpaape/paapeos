@@ -1916,3 +1916,225 @@ async fn the_offline_page_the_app_keeps_says_nothing_about_the_caller() {
 
 #[path = "credentials_tests.rs"]
 mod credentials;
+
+/// The server of [`server`], with `roster` as the people of the house.
+async fn server_with_people(store: &Arc<MemoryStore>, roster: &str) -> Router {
+    let settings: auth::AuthSettings = toml::from_str(&both_tokens()).unwrap();
+    let auth =
+        Auth::from_settings(&settings)
+            .unwrap()
+            .with_sessions(store.clone(), store.clone(), true);
+    let mut table: toml::Table = toml::from_str(roster).unwrap();
+    let tokens: Vec<toml::Value> = [("phone", "operator"), ("tv", "viewer")]
+        .into_iter()
+        .map(|(name, role)| {
+            let mut entry = toml::Table::new();
+            entry.insert("name".into(), name.into());
+            entry.insert("role".into(), role.into());
+            toml::Value::Table(entry)
+        })
+        .collect();
+    let mut auth_table = toml::Table::new();
+    auth_table.insert("tokens".into(), toml::Value::Array(tokens));
+    table.insert("auth".into(), toml::Value::Table(auth_table));
+    auth.set_roster(paapeos_core::roster::Roster::from_table(&table).unwrap());
+    let bus = Arc::new(
+        paapeos_app::events::Bus::new(
+            store.clone(),
+            Arc::new(paapeos_core::ports::SystemClock),
+            100,
+            8,
+        )
+        .await
+        .unwrap(),
+    );
+    let notifier = Arc::new(paapeos_app::events::Notifier::new(bus, store.clone(), None));
+    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
+        .with_audit(store.clone())
+        .with_notifier(notifier);
+    router(AppState {
+        service: Arc::new(service),
+        adapters: Vec::new(),
+        config: Config::default(),
+        server: ServerSettings::default(),
+        auth,
+        i18n: I18n::load().unwrap(),
+        sections: paapeos_core::sections::SectionCatalog::default(),
+        version: "test",
+    })
+}
+
+#[tokio::test]
+async fn an_operator_lets_a_device_in_for_a_person_with_their_role() {
+    let store = Arc::new(MemoryStore::default());
+    let server = server_with_people(
+        &store,
+        "[people.ana]\nrole = \"member\"\n[people.bea]\nrole = \"operator\"\n",
+    )
+    .await;
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    // The page names whom it is for.
+    let code = ask_for_a_code(&server, "ana-phone").await;
+    let user_code = code["user_code"].as_str().unwrap().to_string();
+    let device_code = code["device_code"].as_str().unwrap().to_string();
+    let page = call(
+        &server,
+        "GET",
+        &format!("/device?code={user_code}&for=ana"),
+        &[("cookie", &phone)],
+        "",
+    )
+    .await;
+    assert!(
+        page.body.contains("name=\"person\" value=\"ana\""),
+        "{}",
+        page.body
+    );
+    // Even a member's device needs the approver's own proof: a copy of the
+    // cookie alone lets nothing in as someone else.
+    let without = decide_with(
+        &server,
+        &phone,
+        &user_code,
+        "approve",
+        "member",
+        "&person=ana",
+    )
+    .await;
+    assert_eq!(without.status, StatusCode::FORBIDDEN, "{}", without.body);
+    // With it, the role asked in the form is not what it gets: the
+    // person's is.
+    let approved = decide_with(
+        &server,
+        &phone,
+        &user_code,
+        "approve",
+        "operator",
+        &format!("&person=ana&token={OPERATOR}"),
+    )
+    .await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    let credential = poll(&server, &device_code).await.json();
+    assert_eq!(credential["name"], "ana");
+    assert_eq!(credential["role"], "member");
+    let ana = format!("Bearer {}", credential["access_token"].as_str().unwrap());
+    let whoami = call(
+        &server,
+        "GET",
+        "/api/v1/whoami",
+        &[("authorization", &ana)],
+        "",
+    )
+    .await;
+    assert_eq!(whoami.status, StatusCode::OK, "{}", whoami.body);
+    // The local centre works with communications disabled and no subscriptions.
+    let notes = call(
+        &server,
+        "GET",
+        "/api/v1/notifications",
+        &[("authorization", &ana)],
+        "",
+    )
+    .await;
+    assert_eq!(notes.status, StatusCode::OK, "{}", notes.body);
+    let notes = notes.json();
+    let events = notes["notifications"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["event"]["kind"], "device_admitted");
+    assert_eq!(events[0]["event"]["by"], "phone");
+    assert!(events[0]["event"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("ana-phone"));
+    let other = call(
+        &server,
+        "GET",
+        "/api/v1/notifications",
+        &[("authorization", &format!("Bearer {OPERATOR}"))],
+        "",
+    )
+    .await;
+    assert_eq!(other.status, StatusCode::OK, "{}", other.body);
+    assert!(other.json()["notifications"].as_array().unwrap().is_empty());
+    let events = paapeos_core::ports::EventLog::read(store.as_ref(), 0, 100)
+        .await
+        .unwrap();
+    assert!(events.events.is_empty());
+    // Every refusal and the admission are in the audit log, with who let
+    // what in for whom.
+    let audit = store.recent(50).await.unwrap();
+    assert!(audit.iter().any(|e| e.action == "device.admit"
+        && e.actor == "phone"
+        && e.target.contains("for ana as member")
+        && e.target.contains("ana-phone")));
+    // An operator's device needs the token typed again.
+    let code = ask_for_a_code(&server, "bea-phone").await;
+    let user_code = code["user_code"].as_str().unwrap().to_string();
+    let device_code = code["device_code"].as_str().unwrap().to_string();
+    let without = decide_with(
+        &server,
+        &phone,
+        &user_code,
+        "approve",
+        "member",
+        "&person=bea",
+    )
+    .await;
+    assert_eq!(without.status, StatusCode::FORBIDDEN, "{}", without.body);
+    let typed = decide_with(
+        &server,
+        &phone,
+        &user_code,
+        "approve",
+        "member",
+        &format!("&person=bea&token={OPERATOR}"),
+    )
+    .await;
+    assert_eq!(typed.status, StatusCode::OK, "{}", typed.body);
+    let credential = poll(&server, &device_code).await.json();
+    assert_eq!(credential["name"], "bea");
+    assert_eq!(credential["role"], "operator");
+    // A viewer lets nobody in for someone else.
+    let (tv, _) = sign_in(&server, VIEWER, PHONE, true).await;
+    let code = ask_for_a_code(&server, "zoe").await;
+    let user_code = code["user_code"].as_str().unwrap().to_string();
+    let refused = decide_with(&server, &tv, &user_code, "approve", "viewer", "&person=ana").await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    // Her device does not fall when the operator who let it in signs out.
+    let sessions = call(&server, "GET", "/sessions", &[("cookie", &phone)], "").await;
+    let csrf = csrf_in(&sessions.body);
+    let out = call(
+        &server,
+        "POST",
+        "/logout",
+        &[("cookie", &phone), FORM],
+        &format!("csrf={csrf}"),
+    )
+    .await;
+    assert!(
+        out.status.is_redirection() || out.status.is_success(),
+        "{}",
+        out.body
+    );
+    let whoami = call(
+        &server,
+        "GET",
+        "/api/v1/whoami",
+        &[("authorization", &ana)],
+        "",
+    )
+    .await;
+    assert_eq!(whoami.status, StatusCode::OK, "{}", whoami.body);
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    // Nor is a name outside the roster let in.
+    let refused = decide_with(
+        &server,
+        &phone,
+        &user_code,
+        "approve",
+        "viewer",
+        "&person=zoe",
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+}

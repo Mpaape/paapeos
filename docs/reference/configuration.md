@@ -41,6 +41,7 @@ comments, and a test parses it, so it always matches this page.
 | [`[context]`](#context) | `paapeos-core` | Notes for the context document for agents |
 | [`[interface]`](#interface) | `paapeos-core` | The default theme, the sections' order and visibility |
 | [`[settings]`](#settings) | `paaped` | What may be changed from paapeOS itself |
+| [`[people]`](#people) | `paaped`, `paapeos-web` | People with no token, and the role and name people read |
 | [`[providers]`](#providers-deprecated) | `paapeos-providers` | Deprecated; read as `[[services]]` |
 
 ## `[server]`
@@ -774,9 +775,33 @@ Only in this file: nothing changed from paapeOS can change it.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `enabled` | boolean | `true` | Whether the settings changed from paapeOS are read and new changes taken. Off, the server runs on the file alone and the settings screens only read. |
+| `enabled` | boolean | `true` | Whether the settings changed from paapeOS are read and new changes taken. Off, the server runs on the file with roster changes applied and the settings screens only read. |
 | `files_dir` | path | none | An absolute directory: a `token_file` or a `*_file` option set from paapeOS may name a file inside it. Unset, only the reference this file already gives the same service may be given again. |
 | `agents` | list of strings | `[]` | Names of agents' and apps' credentials that may change settings. Without it they read them only. |
+
+## `[people]`
+
+The people of the house ([ADR 44](../adr/0044-people-in-settings.md)).
+Every holder of an `[[auth.tokens]]` entry is a person; `[people.<name>]`
+declares one with no token, or gives a token's holder a display name or
+another role. People are usually added and changed from Settings → People
+instead, which keeps the change in `[state]` and never writes this file.
+
+```toml
+[people.ana]
+role = "member"
+display = "Ana"
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `<name>` | table | | The person's name: letters, digits, `-`, `_` and `.`, at most 64, not starting with `sso-`. It is what the audit log, sessions, `options.person` and `readers` say, and it never changes. |
+| `role` | `"member"`, `"viewer"`, `"operator"` | the token's role | What they may do. Required for a person with no token; for a token's holder it wins over the token's role. |
+| `display` | string | none | The name people read, 1 to 64 characters. |
+| `removed` | boolean | `false` | Taken out: a token with this name is refused. Written by Settings when a person is removed; in this file, take the token out instead. |
+
+A person with no token gets in by a device an operator lets in for them
+(Settings → People → the person → Invite a device, or `/device?for=<name>`).
 
 ## Settings changed here
 
@@ -790,8 +815,10 @@ the `[state]` store, never in this file, and wins over it:
 | `network.resolvers`, `network.names` | The whole list. |
 | `server.default_lang`, `server.shell` | The value. |
 | `interface.theme`, `interface.sections.<id>` | The value; a section's `order` and `hidden` one by one. |
+| `people.<name>` | The person's `role` and `display`, the sections (among `[[sections]]` that name their `readers`) whose `readers.people` name them, or their removal, which also takes them out of every section's readers and every service's `person` and `readers` ([ADR 44](../adr/0044-people-in-settings.md)). A change that would leave no operator is refused. |
 
-Everything else stays in this file only: `[auth]`, `[state]`, `[http]`,
+Everything else stays in this file only: `[auth]` (but the people of
+`people.<name>`), `[state]`, `[http]`,
 `[server] listen`, `public_url`, `trusted_proxies` and `title`, `[pool]`,
 `[app_platform]`, `[comms]`, `[actions]`, `[home]`, `[studio]`, `[context]`,
 `[network] remote_access` and `query_log`, `[[inventory]]`, `[[topology.links]]`, `[[apps]]`,
@@ -811,8 +838,8 @@ Everything else stays in this file only: `[auth]`, `[state]`, `[http]`,
   `token`, `secret`, `key` or `api_key` is refused.
 - `--check` checks this file alone. When the file and the changes made here
   no longer fit together at start (a service they change left the file),
-  the server starts on the file alone, logs why, and the settings screens
-  say so. `paaped --ignore-settings` starts on the file alone on purpose;
+  the server starts with the file and roster changes, logs why, and the settings screens
+  say so. `paaped --ignore-settings` applies only roster changes on purpose;
   `paaped settings reset`, with the server stopped, forgets every change
   and keeps the history.
 - Installed apps learn of a service added or removed here at the next

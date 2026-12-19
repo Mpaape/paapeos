@@ -836,6 +836,9 @@ pub(crate) enum ApproveView<'a> {
     Enter {
         /// What to fill the field with.
         code: &'a str,
+        /// The person the device will be let in for (ADR 44), when not
+        /// the approver.
+        person: Option<&'a str>,
     },
     /// No request waits with `code`.
     NotFound {
@@ -851,6 +854,9 @@ pub(crate) enum ApproveView<'a> {
         house: Option<String>,
         /// Who decides, with the role their session acts with.
         approver: Principal,
+        /// The person the device is let in for, with their role, when it
+        /// is not the approver (ADR 44).
+        person: Option<Principal>,
         /// Whether the caller can send the form: a browser session.
         may_decide: bool,
         /// Whether a browser it approves can be remembered: sessions
@@ -878,9 +884,13 @@ fn grantable(approver: &Principal) -> Vec<Role> {
         .collect()
 }
 
-fn enter_code(cx: &Ctx, code: &str) -> Html {
+fn enter_code(cx: &Ctx, code: &str, person: Option<&str>) -> Html {
     html! {
         form method="get" action="/device" class="login approve" {
+            @if let Some(person) = person {
+                input type="hidden" name="for" value=(person);
+                p class="hint" { (cx.t("device.for_person").replace("{person}", person)) }
+            }
             label for="code" { (cx.t("device.enter_code")) }
             input id="code" name="code" type="text" required autocomplete="off" autocapitalize="characters"
                 spellcheck="false" inputmode="text" maxlength="12" value=(code) placeholder="BCDF-GHJK";
@@ -895,13 +905,13 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Html {
     let body = html! {
         (page_head(title, None))
         @match view {
-            ApproveView::Enter { code } => {
+            ApproveView::Enter { code, person } => {
                 p class="lead" { (cx.t("device.approve_lead")) }
-                (enter_code(cx, code))
+                (enter_code(cx, code, *person))
             },
             ApproveView::NotFound { code } => {
                 (state_note("state failed", "alert", cx.t("device.not_found"), None))
-                (enter_code(cx, code))
+                (enter_code(cx, code, None))
             },
             ApproveView::Problem(key) => {
                 (state_note("state failed", "alert", cx.t(key), None))
@@ -915,7 +925,7 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Html {
                 }
                 p { a class="button" href="/sessions" { (icon("devices")) span { (cx.t("sessions.title")) } } }
             },
-            ApproveView::Confirm { waiting, house, approver, may_decide, remembers, provider } => {
+            ApproveView::Confirm { waiting, house, approver, person, may_decide, remembers, provider } => {
                 p class="lead" { (cx.t("device.confirm_lead")) }
                 section class="shelf" {
                     dl class="approve-facts" {
@@ -932,7 +942,12 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Html {
                         dt { (cx.t("device.requested")) }
                         dd { (format::timestamp(&time::rfc3339(waiting.requested_at))) }
                         dt { (cx.t("device.grant")) }
-                        dd { (approver.name) }
+                        dd {
+                            @match person {
+                                Some(person) => { (person.name) " · " (cx.t(&format!("role.{}", person.role.slug()))) },
+                                None => { (approver.name) },
+                            }
+                        }
                         @if let Some(house) = house {
                             dt { (cx.t("device.house_fingerprint")) }
                             dd { code { (house) } }
@@ -944,19 +959,25 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Html {
                         form method="post" action="/device" class="login approve" {
                             input type="hidden" name="csrf" value=(csrf);
                             input type="hidden" name="code" value=(waiting.user_code);
-                            label for="role" { (cx.t("device.role")) }
-                            select id="role" name="role" aria-describedby="role-hint" {
-                                @for role in grantable(approver) {
-                                    option value=(role.slug()) selected[role == Role::Viewer] { (cx.t(&format!("role.{}", role.slug()))) }
+                            @if let Some(person) = person {
+                                input type="hidden" name="person" value=(person.name);
+                                input type="hidden" name="role" value=(person.role.slug());
+                                p class="hint" { (cx.t("device.for_person").replace("{person}", &person.name)) }
+                            } @else {
+                                label for="role" { (cx.t("device.role")) }
+                                select id="role" name="role" aria-describedby="role-hint" {
+                                    @for role in grantable(approver) {
+                                        option value=(role.slug()) selected[role == Role::Viewer] { (cx.t(&format!("role.{}", role.slug()))) }
+                                    }
                                 }
+                                p id="role-hint" class="hint" { (cx.t("device.role_hint")) }
                             }
-                            p id="role-hint" class="hint" { (cx.t("device.role_hint")) }
-                            @if waiting.kind == SessionKind::Device {
+                            @if waiting.kind == SessionKind::Device && person.is_none() {
                                 label for="program" { (cx.t("device.program_name")) }
                                 input id="program" name="name" type="text" maxlength="64" pattern="[A-Za-z0-9._-]{1,64}" autocomplete="off" aria-describedby="program-hint";
                                 p id="program-hint" class="hint" { (cx.t("device.program_name_hint").replace("{approver}", &approver.name)) }
                             }
-                            @if approver.role.may_act() {
+                            @if person.as_ref().map_or(approver.role, |p| p.role).may_act() {
                                 @match provider {
                                     Some((name, session)) if session.fresh => {
                                         p class="hint" { (cx.t("device.sso_fresh").replace("{provider}", name)) }

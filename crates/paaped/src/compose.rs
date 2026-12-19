@@ -159,15 +159,22 @@ struct Ready {
     runtime: Arc<Runtime>,
     state: AppState,
     notes: Vec<String>,
+    people: paapeos_core::roster::Roster,
 }
 
+#[async_trait]
 impl Prepared for Ready {
     fn notes(&self) -> Vec<String> {
         self.notes.clone()
     }
 
-    fn swap(self: Box<Self>) {
+    async fn swap(self: Box<Self>) {
+        // The people first: a request served by the new state already
+        // finds who they are now (ADR 44); then what those who left or
+        // changed held is ended, not only refused.
+        self.runtime.auth.set_roster(self.people);
         self.runtime.serve(self.state);
+        self.runtime.auth.reconcile_roster_access("settings").await;
     }
 }
 
@@ -177,6 +184,28 @@ fn service_ids(config: &paapeos_core::config::Config) -> Vec<String> {
 
 #[async_trait]
 impl Apply for Applier {
+    async fn operator_devices(&self, roster: &paapeos_core::roster::Roster) -> Vec<String> {
+        use paapeos_app::people::Directory;
+        use paapeos_core::model::{Principal, Role};
+        let auth = &self.0.auth;
+        let current = auth.roster();
+        auth.sessions(&Principal {
+            name: String::new(),
+            role: Role::Operator,
+        })
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|session| {
+            let name = session.principal.name;
+            (session.principal.role == Role::Operator
+                && roster.role(&name) == Some(Role::Operator)
+                && current.access_generation(&name) == roster.access_generation(&name))
+            .then_some(name)
+        })
+        .collect()
+    }
+
     async fn prepare(&self, merged: &toml::Table) -> Result<Box<dyn Prepared>, String> {
         let settings = Settings::from_table(merged.clone()).map_err(|error| error.to_string())?;
         let state = self.0.assemble(&settings)?;
@@ -196,6 +225,7 @@ impl Apply for Applier {
         }
         Ok(Box::new(Ready {
             runtime: self.0.clone(),
+            people: settings.people.clone(),
             state,
             notes,
         }))

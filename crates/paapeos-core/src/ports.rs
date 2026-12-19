@@ -1379,6 +1379,20 @@ pub trait NotificationStore: Send + Sync {
     /// When the store cannot be written; nothing was then delivered.
     async fn deliver(&self, event: &Event, users: &[String], keep: usize) -> ProviderResult<()>;
 
+    /// Writes one unread private notification, with a unique event number,
+    /// without appending it to the event log or moving the delivery cursor.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written.
+    async fn notify_one(
+        &self,
+        user: &str,
+        kind: EventKind,
+        unix: u64,
+        keep: usize,
+    ) -> ProviderResult<u64>;
+
     /// The sequence number of the last event delivered; 0 at first.
     ///
     /// # Errors

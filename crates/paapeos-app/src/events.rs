@@ -338,6 +338,23 @@ impl Notifier {
         &self.bus
     }
 
+    /// Writes an admission notice directly to the person's centre,
+    /// independently of subscriptions or communications routing.
+    ///
+    /// # Errors
+    ///
+    /// When the private notification cannot be saved.
+    pub async fn device_admitted(
+        &self,
+        person: &str,
+        notice: EventKind,
+        now: u64,
+    ) -> ProviderResult<u64> {
+        self.store
+            .notify_one(person, notice, now, NOTIFICATIONS_KEPT)
+            .await
+    }
+
     /// Whether an app's event may become a notification now.
     async fn may_notify(&self, app: &AppId, event: &str) -> ProviderResult<bool> {
         match &self.apps {

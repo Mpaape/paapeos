@@ -501,7 +501,7 @@ pub(crate) async fn shell_page(
         theme: &theme,
         csrf: caller.csrf.as_deref(),
         kept,
-        centre: lab && caller.is_person() && state.service.notifier().is_some(),
+        centre: caller.is_person() && state.service.notifier().is_some(),
         lab,
         server_settings: state.service.settings().is_some()
             && caller

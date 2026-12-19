@@ -801,6 +801,25 @@ impl Client {
             .await
     }
 
+    /// Lets a pending device in for `person`, a person of the roster, with
+    /// the caller's personal token as their proof (ADR 44): the device signs
+    /// in as that person, with their role.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; a refusal when the token is no operator's
+    /// personal token or nothing waits with `code`.
+    pub async fn admit_device(
+        &self,
+        code: &str,
+        person: &str,
+        remember: bool,
+    ) -> Result<Value, ClientError> {
+        let body = json!({"code": code, "person": person, "remember": remember});
+        self.send_json(Method::POST, "api/v1/device/approve", Some(&body))
+            .await
+    }
+
     /// `DELETE /api/v1/sessions/{id}`: signs one browser out. Returns the
     /// audit event the server recorded.
     ///

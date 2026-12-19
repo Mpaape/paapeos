@@ -35,8 +35,8 @@ pub(crate) struct PageInput<'a> {
     pub csrf: Option<&'a str>,
     /// Whether the person's preferences are kept.
     pub kept: bool,
-    /// Whether the person has a notification centre: a viewer or an
-    /// operator signed in, and events on. Without one the bell is not drawn
+    /// Whether the person has a notification centre: a person
+    /// signed in, and events on. Without one the bell is not drawn
     /// and nothing asks for notifications.
     pub centre: bool,
     /// Whether the person reads the lab's health and events (ADR 22): a

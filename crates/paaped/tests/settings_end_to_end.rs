@@ -344,11 +344,13 @@ async fn the_last_way_an_operator_has_in_is_not_revoked() {
 #[tokio::test]
 async fn a_broken_overlay_never_stops_the_server_and_can_be_left_out_or_reset() {
     let (metrics, _seen) = fake().await;
+    let other_token = "test-second-viewer-0123456789abcdef";
     let mut lab = Lab::start_with(
         "settings-broken",
         LabOptions {
             extra: format!(
-                "[[services]]\nid = \"metrics\"\nadapter = \"web\"\nurl = {}\n",
+                "[[auth.tokens]]\nname = \"other\"\nrole = \"viewer\"\nsha256 = \"{}\"\n\n[[services]]\nid = \"metrics\"\nadapter = \"web\"\nurl = {}\n",
+                paapeos_web::auth::hash_token(other_token),
                 toml_string(&metrics)
             ),
             ..LabOptions::default()
@@ -366,6 +368,22 @@ async fn a_broken_overlay_never_stops_the_server_and_can_be_left_out_or_reset() 
     assert!(!service_ids(&lab.operator)
         .await
         .contains(&"metrics".to_string()));
+    let v = version(&lab.operator).await;
+    call(
+        &lab.operator,
+        "people_remove",
+        json!({ "name": "viewer", "version": v }),
+    )
+    .await
+    .unwrap();
+    let v = version(&lab.operator).await;
+    call(
+        &lab.operator,
+        "people_set",
+        json!({"name": "other", "role": "member", "version": v}),
+    )
+    .await
+    .unwrap();
     // The file drops the service the overlay disables: the overlay no
     // longer fits, and the server starts on the file alone.
     let config = lab.dir.path().join("config.toml");
@@ -373,6 +391,20 @@ async fn a_broken_overlay_never_stops_the_server_and_can_be_left_out_or_reset() 
     let start = text.find("[[services]]\nid = \"metrics\"").unwrap();
     std::fs::write(&config, &text[..start]).unwrap();
     lab.restart().await;
+    assert!(
+        lab.viewer.get_json("api/v1/whoami").await.is_err(),
+        "a broken overlay cannot restore a removed token"
+    );
+    let other: Value = reqwest::Client::new()
+        .get(format!("{}/api/v1/whoami", lab.url()))
+        .bearer_auth(other_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(other["role"], "member", "{other}");
     let settings = lab.operator.get_json("api/v1/settings").await.unwrap();
     assert_eq!(settings["applied"], false, "{settings}");
     assert!(
@@ -409,5 +441,5 @@ async fn a_broken_overlay_never_stops_the_server_and_can_be_left_out_or_reset() 
         .get_json("api/v1/settings/history")
         .await
         .unwrap();
-    assert_eq!(history["versions"].as_array().unwrap().len(), 2);
+    assert_eq!(history["versions"].as_array().unwrap().len(), 4);
 }

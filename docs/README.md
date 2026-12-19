@@ -22,6 +22,7 @@ crate documentation.
 
 - [Add a service](how-to/add-a-service.md)
 - [Change settings from paapeOS](how-to/change-settings-from-paapeos.md): services, DNS and the interface, over a read-only file
+- [Manage people](how-to/manage-people.md): add people, let their devices in, choose what they see, link their accounts, from Settings
 - [Turn on token sign-in](how-to/enable-token-login.md)
 - [Stay signed in on your devices](how-to/stay-signed-in.md), and see or revoke them
 - [Sign in on a new device](how-to/sign-in-on-a-new-device.md) by approving it from one already signed in

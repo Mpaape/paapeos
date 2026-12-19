@@ -48,6 +48,7 @@ a new status.
 | [39](0039-topology.md) | One lab graph with sourced relationships and five views | 2026-12-17 | Proposed |
 | [40](0040-device-enrolment.md) | A single-use invitation for the first device | 2026-12-18 | Proposed |
 | [43](0043-installers.md) | Installers: one checked line per system, and packages that only wrap the binaries | 2026-12-18 | Proposed |
+| [44](0044-people-in-settings.md) | People, their sign-in and their devices, set from Settings | 2026-12-18 | Accepted |
 
 ## Writing a new record
 

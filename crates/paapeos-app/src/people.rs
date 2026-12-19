@@ -101,6 +101,8 @@ mod tests {
             created_at: 0,
             expires_at: None,
             secret: SecretDigest([0; 32]),
+            last_used_at: None,
+            owner_generation: None,
         }
     }
 

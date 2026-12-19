@@ -30,11 +30,12 @@ struct Ready {
     swapped: Arc<Mutex<Vec<toml::Table>>>,
 }
 
+#[async_trait]
 impl Prepared for Ready {
     fn notes(&self) -> Vec<String> {
         Vec::new()
     }
-    fn swap(self: Box<Self>) {
+    async fn swap(self: Box<Self>) {
         self.swapped.lock().unwrap().push(self.merged);
     }
 }
@@ -350,4 +351,386 @@ async fn reset_saves_an_empty_overlay_and_keeps_the_history() {
     assert!(load(store.as_ref()).await.is_err());
     assert_eq!(reset(store.as_ref(), "paaped").await.unwrap(), Some(3));
     assert!(load(store.as_ref()).await.unwrap().overlay.is_empty());
+}
+
+const HOUSE: &str = r#"
+[[auth.tokens]]
+name = "ops"
+role = "operator"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+
+[[services]]
+id = "mail"
+adapter = "matrix"
+url = "https://matrix.example.org"
+
+[[sections]]
+id = "money"
+[sections.readers]
+people = ["ops"]
+"#;
+
+fn house() -> (Settings, Arc<MemoryStore>) {
+    let store = Arc::new(MemoryStore::default());
+    let settings = Settings::new(
+        store.clone(),
+        store.clone(),
+        toml::from_str(HOUSE).unwrap(),
+        Policy::default(),
+        Arc::new(Fake::default()),
+        Version::empty(),
+        None,
+    );
+    (settings, store)
+}
+
+fn add(name: &str, role: Role) -> Edit {
+    Edit::Person {
+        name: name.into(),
+        display: None,
+        role: Some(role),
+        sees: None,
+        new: true,
+    }
+}
+
+fn set_role(name: &str, role: Role) -> Edit {
+    Edit::Person {
+        name: name.into(),
+        display: None,
+        role: Some(role),
+        sees: None,
+        new: false,
+    }
+}
+
+fn roster(settings: &Settings) -> Roster {
+    Roster::from_table(&settings.merged()).unwrap()
+}
+
+#[tokio::test]
+async fn a_name_given_again_or_brought_back_is_never_a_generation_of_before() {
+    let (settings, _store) = house();
+    let ops = operator();
+    let generation = |settings: &Settings| roster(settings).generation("ana");
+    settings
+        .save(&ops, 0, add("ana", Role::Member), false)
+        .await
+        .unwrap();
+    let first = generation(&settings).unwrap();
+    assert_ne!(
+        first, 0,
+        "a person added here has a generation of their own"
+    );
+    settings
+        .save(&ops, 1, Edit::RemovePerson { name: "ana".into() }, false)
+        .await
+        .unwrap();
+    // Given again, with nothing between: another person.
+    settings
+        .save(&ops, 2, add("ana", Role::Member), false)
+        .await
+        .unwrap();
+    let second = generation(&settings).unwrap();
+    assert_ne!(second, first);
+    // Going back to when the first was there keeps the one there now,
+    // which then changes nothing.
+    let same = settings
+        .save(&ops, 3, Edit::Restore { version: 1 }, false)
+        .await;
+    assert!(matches!(same, Err(SettingsError::Invalid(_))), "{same:?}");
+    assert_eq!(generation(&settings), Some(second));
+    // Removed, then brought back by the history: a new generation again.
+    settings
+        .save(&ops, 3, Edit::RemovePerson { name: "ana".into() }, false)
+        .await
+        .unwrap();
+    settings
+        .save(&ops, 4, Edit::Restore { version: 1 }, false)
+        .await
+        .unwrap();
+    let third = generation(&settings).unwrap();
+    assert!(![0, first, second].contains(&third), "{third}");
+}
+
+#[tokio::test]
+async fn a_person_is_added_renamed_given_a_role_and_removed_and_each_step_is_audited() {
+    let (settings, store) = house();
+    let ops = operator();
+    let dry = settings
+        .save(&ops, 0, add("ana", Role::Member), true)
+        .await
+        .unwrap();
+    assert!(dry.dry_run);
+    assert_eq!(dry.changes[0].key, "people.ana");
+    assert!(
+        roster(&settings).get("ana").is_none(),
+        "a dry run adds nobody"
+    );
+    settings
+        .save(&ops, 0, add("ana", Role::Member), false)
+        .await
+        .unwrap();
+    assert_eq!(roster(&settings).role("ana"), Some(Role::Member));
+    let taken = settings
+        .save(&ops, 1, add("ana", Role::Viewer), false)
+        .await;
+    assert!(matches!(taken, Err(SettingsError::Refused(_))), "{taken:?}");
+    settings
+        .save(
+            &ops,
+            1,
+            Edit::Person {
+                name: "ana".into(),
+                display: Some("Ana Souza".into()),
+                role: None,
+                sees: Some(vec!["money".into()]),
+                new: false,
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    let ana = roster(&settings).get("ana").cloned().unwrap();
+    assert_eq!(ana.shown(), "Ana Souza");
+    assert_eq!(ana.sees, vec!["money".to_string()]);
+    settings
+        .save(&ops, 2, set_role("ana", Role::Viewer), false)
+        .await
+        .unwrap();
+    assert_eq!(roster(&settings).role("ana"), Some(Role::Viewer));
+    settings
+        .save(&ops, 3, Edit::RemovePerson { name: "ana".into() }, false)
+        .await
+        .unwrap();
+    assert!(roster(&settings).get("ana").is_none());
+    assert_eq!(
+        paapeos_core::roster::readers_lists(&settings.merged()),
+        vec![("money".to_string(), vec!["ops".to_string()])]
+    );
+    let targets: Vec<String> = store
+        .recent(100)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.outcome == AuditOutcome::Succeeded)
+        .map(|e| e.target)
+        .collect();
+    assert!(targets
+        .iter()
+        .any(|t| t.starts_with("people.ana: (not set) -> ")));
+    assert!(targets
+        .iter()
+        .any(|t| t.starts_with("people.ana: ") && t.ends_with("-> (not set)")));
+    // Undone from the history: the person is back.
+    settings
+        .save(&ops, 4, Edit::Restore { version: 3 }, false)
+        .await
+        .unwrap();
+    assert_eq!(roster(&settings).role("ana"), Some(Role::Viewer));
+}
+
+#[tokio::test]
+async fn the_server_is_never_left_without_an_operator() {
+    let (settings, audit) = house();
+    let ops = operator();
+    // The only operator cannot remove themselves, nor give up their role.
+    for edit in [
+        Edit::RemovePerson { name: "ops".into() },
+        set_role("ops", Role::Viewer),
+    ] {
+        let refused = settings.save(&ops, 0, edit.clone(), false).await;
+        match refused {
+            Err(SettingsError::Refused(refusal)) => {
+                assert!(refusal.message.contains("only operator"), "{refusal:?}")
+            }
+            other => panic!("{edit:?}: {other:?}"),
+        }
+        // Not even as a dry run.
+        assert!(settings.save(&ops, 0, edit, true).await.is_err());
+    }
+    assert_eq!(roster(&settings).role("ops"), Some(Role::Operator));
+    // A newly declared operator has no way to sign in yet.
+    settings
+        .save(&ops, 0, add("bea", Role::Operator), false)
+        .await
+        .unwrap();
+    assert!(settings
+        .save(&ops, 1, Edit::RemovePerson { name: "ops".into() }, false)
+        .await
+        .is_err());
+    assert!(settings
+        .save(&ops, 1, set_role("ops", Role::Member), false)
+        .await
+        .is_err());
+    assert!(audit.recent(100).await.unwrap().iter().any(|event| {
+        event.action == CHANGE_ACTION && matches!(event.outcome, AuditOutcome::Refused(_))
+    }));
+}
+
+#[tokio::test]
+async fn an_operator_not_in_the_roster_still_cannot_empty_it_of_operators() {
+    let (settings, _) = house();
+    let program = Principal {
+        name: "sso-1234".into(),
+        role: Role::Operator,
+    };
+    let refused = settings
+        .save(
+            &program,
+            0,
+            Edit::RemovePerson { name: "ops".into() },
+            false,
+        )
+        .await;
+    match refused {
+        Err(SettingsError::Refused(refusal)) => {
+            assert!(refusal.message.contains("no operator"), "{refusal:?}")
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_person_is_linked_to_an_account_and_unlinked() {
+    let (settings, _) = house();
+    let ops = operator();
+    settings
+        .save(&ops, 0, add("ana", Role::Member), false)
+        .await
+        .unwrap();
+    let link = |linked| Edit::Link {
+        person: "ana".into(),
+        service: "mail".into(),
+        how: LinkKind::Owner,
+        linked,
+    };
+    settings.save(&ops, 1, link(true), false).await.unwrap();
+    let mail = service_in(&settings.merged(), "mail").unwrap();
+    assert_eq!(
+        mail.options.get("person").and_then(toml::Value::as_str),
+        Some("ana")
+    );
+    settings
+        .save(
+            &ops,
+            2,
+            Edit::Link {
+                person: "ana".into(),
+                service: "mail".into(),
+                how: LinkKind::Reader,
+                linked: true,
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    settings.save(&ops, 3, link(false), false).await.unwrap();
+    let mail = service_in(&settings.merged(), "mail").unwrap();
+    assert!(mail.options.get("person").is_none());
+    assert_eq!(
+        mail.options
+            .get("readers")
+            .and_then(toml::Value::as_array)
+            .map(Vec::len),
+        Some(1)
+    );
+    let nobody = settings
+        .save(
+            &ops,
+            4,
+            Edit::Link {
+                person: "zoe".into(),
+                service: "mail".into(),
+                how: LinkKind::Owner,
+                linked: true,
+            },
+            false,
+        )
+        .await;
+    assert!(matches!(nobody, Err(SettingsError::NotFound(_))));
+    // Removing ana takes her out of the account too; it named nobody
+    // else, so it leaves with her.
+    settings
+        .save(&ops, 4, Edit::RemovePerson { name: "ana".into() }, false)
+        .await
+        .unwrap();
+    assert!(service_in(&settings.merged(), "mail").is_none());
+    settings
+        .save(&ops, 5, add("ana", Role::Member), false)
+        .await
+        .unwrap();
+    assert!(
+        service_in(&settings.merged(), "mail").is_none(),
+        "the old account cannot return for a new person"
+    );
+}
+
+#[tokio::test]
+async fn a_recycled_name_loses_file_accounts_and_sections() {
+    let (mut settings, _) = house();
+    settings.file = toml::from_str(&HOUSE.replace("[sections.readers]\npeople = [\"ops\"]", "[sections.readers]\npeople = [\"ops\", \"ana\"]").replace("[[sections]]", "[services.options]\nperson = \"ana\"\n\n[people.ana]\nrole = \"member\"\n\n[[sections]]")).unwrap();
+    assert_eq!(roster(&settings).get("ana").unwrap().sees, vec!["money"]);
+    assert!(service_in(&settings.merged(), "mail").is_some());
+    settings
+        .save(
+            &operator(),
+            0,
+            Edit::RemovePerson { name: "ana".into() },
+            false,
+        )
+        .await
+        .unwrap();
+    settings
+        .save(&operator(), 1, add("ana", Role::Member), false)
+        .await
+        .unwrap();
+    assert!(service_in(&settings.merged(), "mail").is_none());
+    assert!(roster(&settings).get("ana").unwrap().sees.is_empty());
+    // Even when a broken non-roster overlay is discarded, the file's old link is not revived.
+    let people_only = Overlay {
+        people: settings.current().overlay.people,
+        ..Default::default()
+    };
+    let fallback = merge(&settings.file, &people_only).unwrap();
+    assert!(service_in(&fallback, "mail").is_none());
+}
+
+#[tokio::test]
+async fn role_changes_and_history_advance_access_without_replacing_identity() {
+    let (settings, _) = house();
+    settings
+        .save(&operator(), 0, add("ana", Role::Operator), false)
+        .await
+        .unwrap();
+    let identity = roster(&settings).generation("ana");
+    let first = roster(&settings).access_generation("ana");
+    settings
+        .save(&operator(), 1, set_role("ana", Role::Viewer), false)
+        .await
+        .unwrap();
+    let downgraded = roster(&settings).access_generation("ana");
+    assert_ne!(first, downgraded);
+    assert_eq!(roster(&settings).generation("ana"), identity);
+    settings
+        .save(&operator(), 2, Edit::Restore { version: 1 }, false)
+        .await
+        .unwrap();
+    let restored = roster(&settings).access_generation("ana");
+    assert_ne!(restored, first);
+    assert_ne!(restored, downgraded);
+    assert_eq!(roster(&settings).generation("ana"), identity);
+}
+
+#[tokio::test]
+async fn a_person_cannot_take_a_reserved_name() {
+    let (settings, store) = house();
+    for key in ["credential-names/hermes", "sso/names/provider/alex"] {
+        store.put(key, b"reserved".to_vec()).await.unwrap();
+        let name = key.rsplit('/').next().unwrap();
+        assert!(settings
+            .save(&operator(), 0, add(name, Role::Member), false)
+            .await
+            .is_err());
+    }
 }

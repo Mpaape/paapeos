@@ -24,7 +24,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
 use paapeos_app::device_login::Redeemer;
-use paapeos_app::device_login::{Decision, DeviceError};
+use paapeos_app::device_login::{AdmissionNotice, Decision, DeviceError};
 use paapeos_app::sessions::SessionError;
 use paapeos_core::model::{time, Role};
 use paapeos_core::session::{
@@ -387,10 +387,15 @@ pub(crate) struct Approval {
     #[serde(default)]
     remember: bool,
     name: Option<String>,
+    /// A person of the roster to let the device in for (ADR 44): it then
+    /// signs in as them, with their role, and `role` and `name` are not
+    /// read.
+    person: Option<String>,
 }
 
 /// `POST /api/v1/device/approve`: a person approves a waiting device with
-/// their personal token; where they approved from is their address.
+/// their personal token; where they approved from is their address. With
+/// `person`, an operator lets it in for that person of the roster.
 pub(crate) async fn api_approve(State(state): State<Shared>, request: Request) -> Response {
     let (from, _) = origin_of(&state, &request);
     let Some(token) = crate::bearer_token(request.headers()) else {
@@ -399,18 +404,59 @@ pub(crate) async fn api_approve(State(state): State<Shared>, request: Request) -
     let Ok(Json(form)) = Json::<Approval>::from_request(request, &state).await else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    match state
-        .auth
-        .approve_with_token(
-            &token,
-            &from,
-            &form.code,
-            form.role,
-            form.remember,
-            form.name.as_deref(),
-        )
-        .await
-    {
+    let decided = match form.person.as_deref().map(str::trim) {
+        Some(person) if !person.is_empty() => {
+            let notice = admission_notice(&state);
+            match state
+                .auth
+                .admit_with_token(
+                    &token,
+                    &from,
+                    person,
+                    &form.code,
+                    form.remember,
+                    notice.as_ref(),
+                )
+                .await
+            {
+                Ok(_) => Ok(()),
+                Err(error) => {
+                    let actor = state.auth.verify(&token).or(state
+                        .auth
+                        .verify_credential(&token, time::now_unix())
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|(principal, _, _)| principal));
+                    state
+                        .auth
+                        .admit_refused(
+                            actor
+                                .as_ref()
+                                .map_or("unknown", |principal| principal.name.as_str()),
+                            person,
+                            &error,
+                        )
+                        .await;
+                    Err(error)
+                }
+            }
+        }
+        _ => {
+            state
+                .auth
+                .approve_with_token(
+                    &token,
+                    &from,
+                    &form.code,
+                    form.role,
+                    form.remember,
+                    form.name.as_deref(),
+                )
+                .await
+        }
+    };
+    match decided {
         Ok(()) => Json(serde_json::json!({"approved":true})).into_response(),
         Err(error) => refusal_of(&error),
     }
@@ -698,6 +744,9 @@ pub(crate) async fn start(
 pub(crate) struct CodeQuery {
     #[serde(default)]
     code: Option<String>,
+    /// Let the device in for this person (ADR 44); operators only.
+    #[serde(default, rename = "for")]
+    person: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -720,6 +769,10 @@ pub(crate) struct DecideForm {
     /// `<approver>/<name>` (ADR 22).
     #[serde(default)]
     name: String,
+    /// The person the device is let in for, when it is not the approver
+    /// (ADR 44): the device gets their role.
+    #[serde(default)]
+    person: String,
 }
 
 /// `GET /device`: the approval page. Shows what asks with the code given,
@@ -735,8 +788,30 @@ pub(crate) async fn approve_page(
     let Some(principal) = caller.principal.clone() else {
         return Redirect::to("/login?next=/device").into_response();
     };
+    // For someone else: an operator, and a person of the roster.
+    let person = query
+        .person
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && principal.role.may_act())
+        .and_then(|name| {
+            state
+                .auth
+                .roster()
+                .role(name)
+                .map(|role| paapeos_core::model::Principal {
+                    name: name.to_string(),
+                    role,
+                })
+        });
     if code.trim().is_empty() {
-        return page(views::device_approve(&cx, &ApproveView::Enter { code: "" }));
+        return page(views::device_approve(
+            &cx,
+            &ApproveView::Enter {
+                code: "",
+                person: person.as_ref().map(|p| p.name.as_str()),
+            },
+        ));
     }
     let provider = match (&caller.session, state.auth.sso_name()) {
         (Some(id), Some(name)) if caller.via == Via::Session => state
@@ -757,6 +832,7 @@ pub(crate) async fn approve_page(
                     .await
                     .map(|authority| authority.fingerprint),
                 approver: principal,
+                person,
                 may_decide: caller.via == Via::Session,
                 remembers: state.auth.remembers(),
                 provider,
@@ -815,6 +891,7 @@ pub(crate) async fn decide(
                 .into_response()
         }
     };
+    let notice = admission_notice(&state);
     let decided = state
         .auth
         .decide_device(
@@ -823,11 +900,23 @@ pub(crate) async fn decide(
             &form.code,
             decision,
             &form.token,
-            Some(form.name.as_str()),
+            crate::auth::Named {
+                program: Some(form.name.as_str()),
+                person: Some(form.person.as_str()),
+                notice: notice.as_ref(),
+            },
         )
         .await;
+    if let Err(error) = &decided {
+        if !form.person.trim().is_empty() {
+            state
+                .auth
+                .admit_refused(&principal.name, &form.person, error)
+                .await;
+        }
+    }
     let (status, view) = match decided {
-        Ok(()) => (
+        Ok(_) => (
             StatusCode::OK,
             ApproveView::Done {
                 approved: matches!(decision, Decision::Approve { .. }),
@@ -863,6 +952,18 @@ pub(crate) async fn decide(
     };
     let cx = state.ctx(&headers, &caller, None);
     (status, page(views::device_approve(&cx, &view))).into_response()
+}
+
+/// The mandatory private notice, translated before admission. It is saved
+/// before the device can collect its credentials, even with comms off.
+fn admission_notice(state: &Shared) -> Option<AdmissionNotice<'_>> {
+    let notifier = state.service.notifier()?;
+    let lang = state.server.default_lang;
+    Some(AdmissionNotice {
+        notifier,
+        subject: state.i18n.t(lang, "device.admitted_subject").to_string(),
+        text: state.i18n.t(lang, "device.admitted_text").to_string(),
+    })
 }
 
 #[cfg(test)]

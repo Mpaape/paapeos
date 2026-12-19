@@ -8,7 +8,7 @@
 //! recorded in the audit log before anything changes.
 
 use paapeos_core::credentials::{valid_name, ActorKind, CredentialRecord, NewCredential};
-use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
+use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
 use paapeos_core::people::{Own, OwnGrant};
 use paapeos_core::ports::{AuditLog, StateStore};
 use paapeos_core::session::SecretDigest;
@@ -19,6 +19,12 @@ const KEY_PREFIX: &str = "credentials/";
 /// Where each credential's name points to its id, so single sign-on can
 /// tell a name is a program's without reading the records (ADR 22).
 pub const NAME_PREFIX: &str = "credential-names/";
+/// When each credential was last used (`credential-used/<id>`), kept
+/// apart from the record so that noting a use never writes the record a
+/// revocation removes.
+const USED_PREFIX: &str = "credential-used/";
+/// A use is noted at most once a minute per credential.
+const USE_EVERY: u64 = 60;
 /// Where single sign-on binds the names of people to their subject
 /// (`sso/names/<provider>/<name>`): a credential never takes one.
 const SSO_NAMES: &str = "sso/names/";
@@ -83,6 +89,9 @@ pub struct Issue {
     /// only a person may grant what is their own (`reads`), never a
     /// program issuing for another.
     pub by_person: bool,
+    /// The issuer's access generation in the roster, when they are one of its
+    /// people (ADR 44).
+    pub owner_generation: Option<u64>,
 }
 
 /// The credentials use case.
@@ -118,11 +127,40 @@ impl Credentials {
         presented: &SecretDigest,
         now: u64,
     ) -> Result<Option<(Principal, ActorKind, Option<OwnGrant>)>, CredentialError> {
+        self.verify_owned(id, presented, now, |_| true).await
+    }
+
+    /// As [`Credentials::verify`], and refused unless `owned` says the
+    /// credential still belongs to its issuer (ADR 44): not once they left
+    /// the roster, nor when the person of that name is now another one.
+    ///
+    /// # Errors
+    ///
+    /// [`CredentialError::Store`] when the store fails.
+    pub async fn verify_owned(
+        &self,
+        id: &str,
+        presented: &SecretDigest,
+        now: u64,
+        owned: impl Fn(&CredentialRecord) -> bool,
+    ) -> Result<Option<(Principal, ActorKind, Option<OwnGrant>)>, CredentialError> {
         let Some(record) = self.record(id).await? else {
             return Ok(None);
         };
-        Ok((record.secret.matches(presented) && record.live(now))
-            .then(|| (record.principal(), record.kind, record.grant())))
+        let valid = record.secret.matches(presented) && record.live(now) && owned(&record);
+        if valid
+            && record
+                .last_used_at
+                .is_none_or(|last| now >= last + USE_EVERY)
+        {
+            // Best effort: a store that cannot note the use still lets the
+            // program in; the list then shows an older use.
+            let _ = self
+                .store
+                .put(&used_key(id), now.to_string().into_bytes())
+                .await;
+        }
+        Ok(valid.then(|| (record.principal(), record.kind, record.grant())))
     }
 
     /// Every credential, live or expired, newest first, for an operator.
@@ -266,6 +304,8 @@ impl Credentials {
             expires_at,
             secret: issue.secret,
             reads,
+            last_used_at: None,
+            owner_generation: issue.owner_generation,
         };
         let target = describe(&record);
         self.audit
@@ -324,6 +364,16 @@ impl Credentials {
         id: &str,
         now: u64,
     ) -> Result<Option<AuditEvent>, CredentialError> {
+        self.revoke_because(by, id, now, None).await
+    }
+
+    async fn revoke_because(
+        &self,
+        by: &Principal,
+        id: &str,
+        now: u64,
+        reason: Option<&str>,
+    ) -> Result<Option<AuditEvent>, CredentialError> {
         if !by.role.may_act() {
             return Err(CredentialError::NotAllowed(
                 "only an operator may revoke a credential".into(),
@@ -332,7 +382,10 @@ impl Credentials {
         let Some(record) = self.record(id).await? else {
             return Ok(None);
         };
-        let target = describe(&record);
+        let target = match reason {
+            Some(reason) => format!("{}: {reason}", describe(&record)),
+            None => describe(&record),
+        };
         self.audit
             .record(event(
                 &by.name,
@@ -353,6 +406,9 @@ impl Credentials {
         if deleted.is_ok() {
             deleted = self.store.delete(&name_key(&record.name)).await;
         }
+        if deleted.is_ok() {
+            deleted = self.store.delete(&used_key(id)).await;
+        }
         let outcome = match deleted {
             Ok(()) => AuditOutcome::Succeeded,
             Err(error) => AuditOutcome::Failed(error.to_string()),
@@ -364,6 +420,46 @@ impl Credentials {
             ))
         })?;
         Ok(Some(done))
+    }
+
+    /// Revokes every credential selected by `matches`, as `by` with
+    /// `reason`. Returns how many were revoked.
+    ///
+    /// # Errors
+    ///
+    /// The first [`CredentialError`]; the others are still tried.
+    pub async fn revoke_where(
+        &self,
+        matches: impl Fn(&CredentialRecord) -> bool,
+        by: &str,
+        reason: &str,
+        now: u64,
+    ) -> Result<usize, CredentialError> {
+        let actor = Principal {
+            name: by.to_string(),
+            role: Role::Operator,
+        };
+        let mut revoked = 0;
+        let mut first = None;
+        for record in self.all().await? {
+            if !matches(&record) {
+                continue;
+            }
+            match self
+                .revoke_because(&actor, &record.id, now, Some(reason))
+                .await
+            {
+                Ok(Some(_)) => revoked += 1,
+                Ok(None) => {}
+                Err(error) => {
+                    first.get_or_insert(error);
+                }
+            }
+        }
+        match first {
+            Some(error) => Err(error),
+            None => Ok(revoked),
+        }
     }
 
     async fn record(&self, id: &str) -> Result<Option<CredentialRecord>, CredentialError> {
@@ -378,7 +474,20 @@ impl Credentials {
         else {
             return Ok(None);
         };
-        Ok(serde_json::from_slice(&bytes).ok())
+        let Ok(mut record) = serde_json::from_slice::<CredentialRecord>(&bytes) else {
+            return Ok(None);
+        };
+        // When it was last used is read apart; a store that cannot say
+        // leaves it unknown.
+        record.last_used_at = self
+            .store
+            .get(&used_key(id))
+            .await
+            .ok()
+            .flatten()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .and_then(|text| text.parse().ok());
+        Ok(Some(record))
     }
 
     async fn all(&self) -> Result<Vec<CredentialRecord>, CredentialError> {
@@ -400,6 +509,10 @@ impl Credentials {
 
 fn key(id: &str) -> String {
     format!("{KEY_PREFIX}{id}")
+}
+
+fn used_key(id: &str) -> String {
+    format!("{USED_PREFIX}{id}")
 }
 
 fn name_key(name: &str) -> String {
@@ -440,7 +553,6 @@ fn event(actor: &str, action: &str, target: &str, outcome: AuditOutcome, now: u6
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paapeos_core::model::Role;
     use paapeos_store::MemoryStore;
 
     fn operator() -> Principal {
@@ -462,12 +574,41 @@ mod tests {
             id: format!("{id:032x}"),
             secret: SecretDigest([id; 32]),
             by_person: true,
+            owner_generation: None,
         }
     }
 
     fn use_case() -> (Credentials, Arc<MemoryStore>) {
         let store = Arc::new(MemoryStore::default());
         (Credentials::new(store.clone(), store.clone()), store)
+    }
+
+    #[tokio::test]
+    async fn a_use_is_noted_at_most_once_a_minute_and_listed() {
+        let (credentials, _store) = use_case();
+        let record = credentials
+            .issue(&operator(), issue("hermes", 1), |_| false, 100)
+            .await
+            .unwrap();
+        async fn listed(credentials: &Credentials) -> Option<u64> {
+            credentials.list(&operator()).await.unwrap()[0].last_used_at
+        }
+        assert_eq!(listed(&credentials).await, None, "never used yet");
+        let secret = SecretDigest([1; 32]);
+        credentials.verify(&record.id, &secret, 200).await.unwrap();
+        assert_eq!(listed(&credentials).await, Some(200));
+        credentials.verify(&record.id, &secret, 230).await.unwrap();
+        assert_eq!(listed(&credentials).await, Some(200), "within the minute");
+        credentials.verify(&record.id, &secret, 261).await.unwrap();
+        assert_eq!(listed(&credentials).await, Some(261));
+        // A wrong secret is no use.
+        credentials
+            .verify(&record.id, &SecretDigest([2; 32]), 400)
+            .await
+            .unwrap();
+        assert_eq!(listed(&credentials).await, Some(261));
+        let info = credentials.list(&operator()).await.unwrap()[0].info();
+        assert!(info.last_used_at.unwrap().starts_with("1970-01-01T00:04"));
     }
 
     #[tokio::test]

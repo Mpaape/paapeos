@@ -40,6 +40,9 @@ pub struct Settings {
     pub uses_legacy_providers: bool,
     /// `[settings]`: what may be changed from paapeOS itself (ADR 30).
     pub policy: paapeos_core::settings::Policy,
+    /// The people: the holders of `[[auth.tokens]]` and `[people]`
+    /// (ADR 44).
+    pub people: paapeos_core::roster::Roster,
 }
 
 impl Settings {
@@ -54,6 +57,9 @@ impl Settings {
     /// Checks a parsed file, or the file with the settings changed from
     /// paapeOS over it (ADR 30): the same reading and the same rules.
     pub fn from_table(mut table: toml::Table) -> Result<Settings, ConfigError> {
+        let people =
+            paapeos_core::roster::Roster::from_table(&table).map_err(ConfigError::Invalid)?;
+        table.remove("people");
         let policy: paapeos_core::settings::Policy = section(&mut table, "settings")?;
         policy.validate().map_err(ConfigError::Invalid)?;
         let server: ServerSettings = section(&mut table, "server")?;
@@ -91,6 +97,7 @@ impl Settings {
             pool_kubernetes,
             uses_legacy_providers,
             policy,
+            people,
         })
     }
 }

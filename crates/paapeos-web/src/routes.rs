@@ -303,7 +303,14 @@ pub fn target_path(target: &Target) -> Option<String> {
                 .then(|| part.slug())?;
             match item {
                 None => Some(format!("/settings/{slug}")),
-                Some(item) => settings_item(item).then(|| format!("/settings/{slug}/{item}")),
+                Some(item) => {
+                    let valid = if *part == paapeos_core::settings::SettingsPart::People {
+                        paapeos_core::credentials::valid_name(item)
+                    } else {
+                        settings_item(item)
+                    };
+                    valid.then(|| format!("/settings/{slug}/{item}"))
+                }
             }
         }
         _ => None,
@@ -1478,7 +1485,10 @@ fn core_catalog() -> Vec<Route> {
             "The caller's notifications, newest first, and how many are unread (unread, limit)",
             || get(apps::notifications),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        // Each person reads only their own: a member is told there
+        // of a device let in as them (ADR 44).
+        .for_members(),
         route(
             "POST",
             "/api/v1/notifications/read",
@@ -1486,7 +1496,10 @@ fn core_catalog() -> Vec<Route> {
             "Mark one of the caller's notifications read (id), or all of them",
             || post(apps::mark_read),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        // Each person reads only their own: a member is told there
+        // of a device let in as them (ADR 44).
+        .for_members(),
         route(
             "GET",
             "/api/v1/notifications/subscriptions",
@@ -2210,6 +2223,24 @@ pub fn as_json() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn person_names_are_valid_settings_paths() {
+        use paapeos_core::settings::SettingsPart;
+        assert_eq!(
+            target_path(&Target::Settings {
+                part: SettingsPart::People,
+                item: Some("Ana_S.2".into())
+            })
+            .as_deref(),
+            Some("/settings/people/Ana_S.2")
+        );
+        assert!(target_path(&Target::Settings {
+            part: SettingsPart::People,
+            item: Some("../other".into())
+        })
+        .is_none());
+    }
 
     #[test]
     fn every_module_has_its_own_page_in_the_catalog() {

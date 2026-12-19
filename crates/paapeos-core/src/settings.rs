@@ -202,8 +202,8 @@ impl Interface {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Policy {
-    /// Whether the overlay is read and changes are taken. Off, the server
-    /// runs on the file alone and the screens only read.
+    /// Whether overlay changes are taken. Off, the server runs on the file
+    /// with roster changes applied, and the screens only read.
     pub enabled: bool,
     /// The directory whose files a `token_file` or `*_file` option set here
     /// may name. Unset (the default), only the reference the file already
@@ -278,6 +278,44 @@ pub struct Overlay {
     /// `interface.sections.<id>`, field by field.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sections: BTreeMap<String, SectionLayout>,
+    /// `people.<name>`: people added, changed or removed (ADR 44).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub people: BTreeMap<String, PersonChange>,
+}
+
+/// What the overlay says about one person (ADR 44). Never a token, a hash
+/// or anything else that lets someone in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PersonChange {
+    /// The name people read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<String>,
+    /// Their role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<crate::model::Role>,
+    /// Exactly the sections, among those that name their readers, whose
+    /// readers name them; `None` leaves the file's lists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sees: Option<Vec<String>>,
+    /// Taken out of the roster, their token, their sections and their
+    /// accounts with them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
+    /// The generation Settings gave a person it added
+    /// ([`crate::roster::PersonEntry::generation`]): the version of the
+    /// settings that added them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u64>,
+    /// Settings version that last changed this person's role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_generation: Option<u64>,
+}
+
+/// A key of the overlay for the person `name`.
+#[must_use]
+pub fn person_key(name: &str) -> String {
+    format!("people.{name}")
 }
 
 /// Where a value comes from.
@@ -368,6 +406,7 @@ impl Overlay {
                     .keys()
                     .map(|id| format!("interface.sections.{id}")),
             )
+            .chain(self.people.keys().map(|name| person_key(name)))
             .collect();
         keys.sort();
         keys
@@ -382,6 +421,9 @@ impl Overlay {
         }
         if let Some(id) = key.strip_prefix("interface.sections.") {
             return self.sections.contains_key(id);
+        }
+        if let Some(name) = key.strip_prefix("people.") {
+            return self.people.contains_key(name);
         }
         match key {
             "network.resolvers" => self.resolvers.is_some(),
@@ -413,6 +455,8 @@ impl Overlay {
             next.services.remove(id);
         } else if let Some(id) = key.strip_prefix("interface.sections.") {
             next.sections.remove(id);
+        } else if let Some(name) = key.strip_prefix("people.") {
+            next.people.remove(name);
         } else {
             match key {
                 "network.resolvers" => next.resolvers = None,
@@ -434,7 +478,12 @@ pub fn known_key(key: &str) -> bool {
         key.strip_prefix(prefix)
             .is_some_and(|id| !id.is_empty() && id.len() <= 64 && crate::sections::is_slug(id))
     };
-    SCALAR_KEYS.contains(&key) || id_after("services.") || id_after("interface.sections.")
+    SCALAR_KEYS.contains(&key)
+        || id_after("services.")
+        || id_after("interface.sections.")
+        || key
+            .strip_prefix("people.")
+            .is_some_and(crate::credentials::valid_name)
 }
 
 fn table_mut<'a>(table: &'a mut toml::Table, key: &str) -> Result<&'a mut toml::Table, String> {
@@ -528,7 +577,129 @@ pub fn merge(file: &toml::Table, overlay: &Overlay) -> Result<toml::Table, Strin
             }
         }
     }
+    for (name, change) in &overlay.people {
+        merge_person(&mut merged, name, change, &overlay.services)?;
+    }
     Ok(merged)
+}
+
+/// Lays one person's change over `merged` (ADR 44): their entry in
+/// `[people]`, the sections whose readers name them, and, when they are
+/// removed, every service's `person` and `readers`.
+fn merge_person(
+    merged: &mut toml::Table,
+    name: &str,
+    change: &PersonChange,
+    services_changed: &BTreeMap<String, ServiceChange>,
+) -> Result<(), String> {
+    let people = table_mut(merged, "people")?;
+    let entry = table_mut(people, name)?;
+    if change.removed {
+        entry.clear();
+        entry.insert("removed".into(), toml::Value::Boolean(true));
+    } else {
+        if let Some(role) = change.role {
+            entry.insert("role".into(), to_value(&role)?);
+        }
+        if let Some(display) = &change.display {
+            entry.insert("display".into(), to_value(display)?);
+        }
+        if let Some(generation) = change.generation {
+            entry.insert("generation".into(), to_value(&generation)?);
+        }
+        if let Some(generation) = change.access_generation {
+            entry.insert("access_generation".into(), to_value(&generation)?);
+        }
+    }
+    let sees: Option<BTreeSet<&str>> = if change.removed {
+        Some(BTreeSet::new())
+    } else {
+        change
+            .sees
+            .as_ref()
+            .map(|ids| ids.iter().map(String::as_str).collect())
+    };
+    if let Some(sees) = sees {
+        let mut found = BTreeSet::new();
+        if let Some(sections) = merged
+            .get_mut("sections")
+            .and_then(toml::Value::as_array_mut)
+        {
+            for section in sections {
+                let id = section
+                    .get("id")
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let Some(readers) = section
+                    .get_mut("readers")
+                    .and_then(toml::Value::as_table_mut)
+                else {
+                    continue;
+                };
+                found.insert(id.clone());
+                let list = readers
+                    .entry("people")
+                    .or_insert_with(|| toml::Value::Array(Vec::new()));
+                let toml::Value::Array(list) = list else {
+                    return Err(format!("sections.{id}.readers.people is not a list"));
+                };
+                list.retain(|person| person.as_str() != Some(name));
+                if sees.contains(id.as_str()) {
+                    list.push(toml::Value::String(name.to_string()));
+                }
+            }
+        }
+        if let Some(missing) = sees.iter().find(|id| !found.contains(**id)) {
+            return Err(format!(
+                "people.{name}.sees: no section \"{missing}\" names its readers; its audience alone decides who sees it"
+            ));
+        }
+    }
+    if change.removed || change.generation.is_some_and(|generation| generation != 0) {
+        if let Some(services) = merged
+            .get_mut("services")
+            .and_then(toml::Value::as_array_mut)
+        {
+            // An account that named nobody but them leaves with them: it
+            // would otherwise belong to nobody, which its adapter refuses.
+            services.retain_mut(|service| {
+                // A new identity must never inherit a link declared in the file
+                // for a former person. An explicit current service edit can link it.
+                if !change.removed
+                    && service
+                        .get("id")
+                        .and_then(toml::Value::as_str)
+                        .and_then(|id| services_changed.get(id))
+                        .is_some_and(|change| change.entry.is_some())
+                {
+                    return true;
+                }
+                let Some(options) = service
+                    .get_mut("options")
+                    .and_then(toml::Value::as_table_mut)
+                else {
+                    return true;
+                };
+                let named = |options: &toml::Table| {
+                    options.contains_key("person")
+                        || options
+                            .get("readers")
+                            .and_then(toml::Value::as_array)
+                            .is_some_and(|readers| !readers.is_empty())
+                };
+                let before = named(options);
+                if options.get("person").and_then(toml::Value::as_str) == Some(name) {
+                    options.remove("person");
+                }
+                if let Some(toml::Value::Array(readers)) = options.get_mut("readers") {
+                    readers.retain(|reader| reader.as_str() != Some(name));
+                }
+                !before || named(options)
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Every key the overlay may hold that `table` defines, with its value as
@@ -560,6 +731,35 @@ pub fn view(table: &toml::Table) -> BTreeMap<String, String> {
     if let Some(sections) = at("interface", "sections").and_then(toml::Value::as_table) {
         for (id, layout) in sections {
             out.insert(format!("interface.sections.{id}"), layout.to_string());
+        }
+    }
+    if let Ok(roster) = crate::roster::Roster::from_table(table) {
+        for person in roster.people() {
+            let mut line = toml::Table::new();
+            line.insert(
+                "role".into(),
+                toml::Value::String(person.role.slug().into()),
+            );
+            if let Some(display) = &person.display {
+                line.insert("display".into(), toml::Value::String(display.clone()));
+            }
+            if !person.sees.is_empty() {
+                line.insert(
+                    "sees".into(),
+                    toml::Value::Array(
+                        person
+                            .sees
+                            .iter()
+                            .cloned()
+                            .map(toml::Value::String)
+                            .collect(),
+                    ),
+                );
+            }
+            out.insert(
+                person_key(&person.name),
+                toml::Value::Table(line).to_string(),
+            );
         }
     }
     out

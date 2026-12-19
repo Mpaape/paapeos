@@ -191,6 +191,10 @@ something is no action of the catalog.
 | `settings_restore` | Go back to an earlier version | `to`, `version`. |
 | `people_end_session` | End a session | `id`, as `GET /api/v1/sessions` lists it. Operators. |
 | `people_revoke_credential` | Revoke a credential | `id`. Never the last way an operator has in. Operators. |
+| `people_add` | Add a person | `name`, `role` (`operator`, `viewer`, `member`), `display`, `version`. They hold no token: a device is let in for them from `/device?for=<name>` or `paapeos people invite`, with the approver's own proof (ADR 44); no tool does it. |
+| `people_set` | Change a person | `name`, `display`, `role`, `sees` (the sections, among those that name their readers, they read), `version`. Never leaves the server with no operator. |
+| `people_remove` | Remove a person | `name`, `version`. Their devices end, their token of the file is refused, and they leave every section and account. Never the last operator, nor yourself without another operator. |
+| `people_link` | Link a person to an account | `name`, `service`, `as` (`owner` sets `options.person`, `reader` adds to `options.readers`), `linked` (false unlinks), `version`. |
 | `app__<app>__<action>` | Action of an app | An action an operator granted to an enabled app (`app.<app>.<action>` in the catalog). Its title and description are paapeOS's own words: the app's label, confirmation and parameter labels stay out of the tool list and are read, marked untrusted, with `actions`. |
 | `credentials_list` | Credentials of programs | `GET /api/v1/credentials`. Operators. |
 | `credential_create` | Issue a credential | `POST /api/v1/credentials`: `name`, `kind`, `role`, `expires_in_days`, `reads` (what it may read of the caller's own things, ADR 31), `reason`. Answers the token once. Operators; audited. |

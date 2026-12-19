@@ -21,6 +21,7 @@ pub mod pool;
 pub mod ports;
 pub mod presentation;
 pub mod projects;
+pub mod roster;
 pub mod section;
 pub mod sections;
 pub mod service;

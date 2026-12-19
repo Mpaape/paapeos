@@ -871,9 +871,7 @@ impl Service {
                     .map_err(|error| ErrorBody::new(ErrorKind::Unavailable, error.to_string()))?;
                 Ok(done(json!({ "marked": marked })))
             }
-            id if id.starts_with("settings_") => {
-                self.run_settings_call(actor, id, &arguments).await
-            }
+            id if is_settings(id) => self.run_settings_call(actor, id, &arguments).await,
             PEOPLE_END_SESSION | PEOPLE_REVOKE => {
                 self.run_people(actor, &spec.id, &arguments).await
             }
@@ -1118,7 +1116,7 @@ impl Service {
         arguments: Map<String, Value>,
     ) -> Result<DryRun, ErrorBody> {
         match spec.id.as_str() {
-            id if id.starts_with("settings_") => self.settings_dry_run(actor, id, &arguments).await,
+            id if is_settings(id) => self.settings_dry_run(actor, id, &arguments).await,
             EXPOSURE_APPLY => self.exposure_dry_run(actor, &arguments).await,
             RESTART => {
                 let restart: RestartArguments = read(&arguments)?;

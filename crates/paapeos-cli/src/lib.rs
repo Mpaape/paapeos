@@ -13,6 +13,7 @@ pub mod home;
 pub mod messages;
 pub mod network;
 pub mod parity;
+pub mod people;
 pub mod pool;
 pub mod projects;
 pub mod render;

@@ -125,6 +125,20 @@ pub enum EventKind {
         /// The outbox delivery that listed it.
         delivery: u64,
     },
+    /// A device was let in for a person. This private notification is
+    /// written only to that person's centre, never to the event log.
+    DeviceAdmitted {
+        /// The notice's title, in the server's language.
+        subject: String,
+        /// The notice's details, including how to end the device.
+        text: String,
+        /// The operator who admitted the device.
+        by: String,
+        /// The device that was admitted.
+        device: String,
+        /// Where the operator approved the device from.
+        from: String,
+    },
     /// A kind this build does not know, read from a newer server or state
     /// file. It is never published, and notifies nobody.
     #[serde(other)]
@@ -145,7 +159,9 @@ impl EventKind {
             | EventKind::AppStateChanged { .. } => Topic::Apps,
             EventKind::TaskFinished { .. } => Topic::Tasks,
             EventKind::AppEvent { app, .. } => Topic::App(app.clone()),
-            EventKind::Message { .. } | EventKind::Unknown => return None,
+            EventKind::Message { .. } | EventKind::DeviceAdmitted { .. } | EventKind::Unknown => {
+                return None
+            }
         })
     }
 
@@ -163,6 +179,7 @@ impl EventKind {
             EventKind::TaskFinished { .. } => "task_finished",
             EventKind::AppEvent { .. } => "app_event",
             EventKind::Message { .. } => "message",
+            EventKind::DeviceAdmitted { .. } => "device_admitted",
             EventKind::Unknown => "unknown",
         }
     }

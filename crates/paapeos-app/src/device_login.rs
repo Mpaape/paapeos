@@ -41,6 +41,8 @@ pub const REQUEST_ACTION: &str = "device.request";
 pub const APPROVE_ACTION: &str = "device.approve";
 /// The audit name of a person denying a device.
 pub const DENY_ACTION: &str = "device.deny";
+/// What the audit log calls letting a device in for a person (ADR 44).
+pub const ADMIT_ACTION: &str = "device.admit";
 /// The audit name of a request that expired before it was collected.
 pub const EXPIRE_ACTION: &str = "device.expire";
 /// The audit name of an operator inviting a device.
@@ -242,6 +244,43 @@ pub enum Decision {
     Deny,
 }
 
+/// A device let in for a person (ADR 44): what the person is told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Admitted {
+    /// Whom it signs in as.
+    pub person: String,
+    /// Who let it in.
+    pub by: String,
+    /// What it is: browser or program, its rough name and address.
+    pub device: String,
+    /// The approver's device, by its rough name.
+    pub from: String,
+}
+
+/// The person and proof generation for a device admission, with its
+/// mandatory private notice.
+pub struct DeviceAdmission<'a> {
+    /// The person whose device will be admitted.
+    pub person: &'a Principal,
+    /// Their current access generation.
+    pub generation: u64,
+    /// Whether their browser should stay signed in.
+    pub remember: bool,
+    /// The mandatory private notice.
+    pub notice: &'a AdmissionNotice<'a>,
+}
+
+/// The localized notice of an admission. Its placeholders are filled
+/// with the actual device and approver before the device may collect it.
+pub struct AdmissionNotice<'a> {
+    /// The local notification centre.
+    pub notifier: &'a crate::events::Notifier,
+    /// A localized subject.
+    pub subject: String,
+    /// Localized text containing the device, approver, location and time placeholders.
+    pub text: String,
+}
+
 /// What an approved device collects, to open its session with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Grant {
@@ -312,6 +351,8 @@ pub enum DeviceError {
     NotAllowed(String),
     /// The audit log could not be written, so nothing was done.
     NotAudited(String),
+    /// The private notice could not be saved, so the device was not admitted.
+    NoticeUnavailable(String),
 }
 
 impl std::fmt::Display for DeviceError {
@@ -328,7 +369,7 @@ impl std::fmt::Display for DeviceError {
             DeviceError::NotFound => {
                 f.write_str("no device is waiting with this code: it may have expired")
             }
-            DeviceError::NotAllowed(message) | DeviceError::NotAudited(message) => {
+            DeviceError::NotAllowed(message) | DeviceError::NotAudited(message) | DeviceError::NoticeUnavailable(message) => {
                 f.write_str(message)
             }
         }
@@ -903,6 +944,129 @@ impl DeviceLogins {
         Ok(())
     }
 
+    /// Lets in the device waiting with `code` for `person`, of the roster's
+    /// `generation`, with the person's role, for `by`, an operator (ADR 44).
+    /// The grant's origin is the person's place in the roster
+    /// ([`paapeos_core::roster::person_origin`]), not `by`'s credential:
+    /// the device lasts while the person is in the roster with that role,
+    /// and not while `by`'s session does (a device let in for someone else
+    /// does not fall when its approver signs out). A program let in this
+    /// way acts as the person themselves. Whoever lets it in holds it and,
+    /// for a moment, acts as the person: the front end asks for `by`'s own
+    /// proof first, and the person is told ([`Admitted`]).
+    ///
+    /// Not to be confused with [`DeviceLogins::invite`], the single-use
+    /// invitation of ADR 40, which an operator makes for themselves; this
+    /// is where an invitation for a person will take over: the person, the
+    /// role and the origin stay; only how the device is found changes.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::NotAllowed`] when `by` is no operator or `person`'s
+    /// role is above `by`'s or not a person's; [`DeviceError::NotFound`] for
+    /// no such request; [`DeviceError::TooMany`] past the lookups allowed;
+    /// [`DeviceError::NoticeUnavailable`] when the private notice cannot be
+    /// saved; [`DeviceError::NotAudited`] when the audit record cannot be
+    /// written. Neither failure lets the device collect a grant. A notice
+    /// already saved before an audit failure remains in the centre.
+    pub async fn admit(
+        &self,
+        by: &Approver,
+        code: &str,
+        admission: DeviceAdmission<'_>,
+        now: u64,
+    ) -> Result<Admitted, DeviceError> {
+        let DeviceAdmission {
+            person,
+            generation,
+            remember,
+            notice,
+        } = admission;
+        if !by.principal.role.may_act() {
+            return Err(DeviceError::NotAllowed(
+                "only an operator lets a device in for someone else".to_string(),
+            ));
+        }
+        if !person.role.for_people() || person.role > by.principal.role {
+            return Err(DeviceError::NotAllowed(format!(
+                "a {} may let in a device for a role up to {}",
+                by.principal.role.slug(),
+                by.principal.role.slug()
+            )));
+        }
+        self.admit_lookup(&by.principal, now).await?;
+        let code = normalize_user_code(code).ok_or(DeviceError::NotFound)?;
+        let mut requests = self.requests.lock().await;
+        self.expire(&mut requests, now).await;
+        let index = find(&requests, &code, now).ok_or(DeviceError::NotFound)?;
+        let pending = &mut requests[index];
+        let remember = remember && pending.kind == SessionKind::Browser;
+        let device = pending.describe();
+        let target = format!(
+            "{device} for {} as {}{}, from {}",
+            person.name,
+            person.role.slug(),
+            if remember { ", remembered" } else { "" },
+            by.device
+        );
+        let state = State::Approved(Box::new(Grant {
+            principal: person.clone(),
+            origin: paapeos_core::roster::person_origin(&person.name, generation),
+            origin_role: person.role,
+            kind: pending.kind,
+            device: pending.device.clone(),
+            // Shown in the person's own list of devices: who let it in.
+            approved_from: format!("{}, {}", by.principal.name, by.device),
+            approved_by: None,
+            remember,
+        }));
+        let admitted = Admitted {
+            person: person.name.clone(),
+            by: by.principal.name.clone(),
+            device,
+            from: by.device.clone(),
+        };
+        let text = notice
+            .text
+            .replace("{by}", &admitted.by)
+            .replace("{device}", &admitted.device)
+            .replace("{from}", &admitted.from)
+            .replace("{when}", &time::rfc3339(now));
+        notice
+            .notifier
+            .device_admitted(
+                &admitted.person,
+                paapeos_core::events::EventKind::DeviceAdmitted {
+                    subject: notice.subject.clone(),
+                    text,
+                    by: admitted.by.clone(),
+                    device: admitted.device.clone(),
+                    from: admitted.from.clone(),
+                },
+                now,
+            )
+            .await
+            .map_err(|error| {
+                DeviceError::NoticeUnavailable(format!(
+                    "the person could not be told of the admission, so nothing was done: {error}"
+                ))
+            })?;
+        let decided = event(
+            &by.principal.name,
+            ADMIT_ACTION,
+            target,
+            AuditOutcome::Succeeded,
+            now,
+        );
+        self.record(
+            decided,
+            "the invitation could not be recorded, so nothing was done",
+        )
+        .await?;
+        pending.state = state;
+        Ok(admitted)
+    }
+
     /// What the request `id` holds for a device presenting the secret
     /// whose digest is `presented`, at `now`. An approval is handed to one
     /// poll at a time, and kept until the front end reports it
@@ -1053,6 +1217,20 @@ impl DeviceLogins {
             }
         }
         requests.retain(|pending| now < pending.expires_at.saturating_add(REQUEST_TTL));
+    }
+
+    /// Records a refused admission without recording its secret or code.
+    pub async fn admit_refused(&self, actor: &str, person: &str, reason: &str, now: u64) {
+        let _ = self
+            .audit
+            .record(event(
+                actor,
+                ADMIT_ACTION,
+                person.to_string(),
+                AuditOutcome::Refused(reason.to_string()),
+                now,
+            ))
+            .await;
     }
 
     async fn record(&self, event: AuditEvent, failure: &str) -> Result<(), DeviceError> {
@@ -1981,5 +2159,142 @@ mod tests {
         let mut fourth = ask("r3", 1, "BCDFGHJK", SessionKind::Device);
         fourth.from = "198.51.100.4".to_string();
         assert_eq!(lab.logins.request(fourth, 0).await, Err(DeviceError::Full));
+    }
+
+    #[tokio::test]
+    async fn a_device_is_let_in_for_a_person_with_their_role_by_an_operator_only() {
+        use paapeos_core::ports::{EventLog, NotificationStore, SystemClock};
+        let lab = lab();
+        let bus = Arc::new(
+            crate::events::Bus::new(lab.audit.clone(), Arc::new(SystemClock), 100, 8)
+                .await
+                .unwrap(),
+        );
+        let notifier = crate::events::Notifier::new(bus, lab.audit.clone(), None);
+        let notice = AdmissionNotice {
+            notifier: &notifier,
+            subject: "A device was let in as you".into(),
+            text: "{by} let in {device} from {from} at {when}".into(),
+        };
+        lab.logins
+            .request(ask("r", 1, "BCDFGHJK", SessionKind::Browser), 0)
+            .await
+            .unwrap();
+        let ana = Principal {
+            name: "ana".to_string(),
+            role: Role::Member,
+        };
+        // A viewer lets nobody in for someone else.
+        assert!(matches!(
+            lab.logins
+                .admit(
+                    &approver(Role::Viewer),
+                    "BCDF-GHJK",
+                    DeviceAdmission {
+                        person: &ana,
+                        generation: 0,
+                        remember: false,
+                        notice: &notice
+                    },
+                    1
+                )
+                .await,
+            Err(DeviceError::NotAllowed(_))
+        ));
+        // Nor is a role no person holds granted.
+        let machine = Principal {
+            name: "ana".to_string(),
+            role: Role::Machine,
+        };
+        assert!(matches!(
+            lab.logins
+                .admit(
+                    &approver(Role::Operator),
+                    "BCDF-GHJK",
+                    DeviceAdmission {
+                        person: &machine,
+                        generation: 0,
+                        remember: false,
+                        notice: &notice
+                    },
+                    1
+                )
+                .await,
+            Err(DeviceError::NotAllowed(_))
+        ));
+        assert_eq!(
+            lab.logins
+                .admit(
+                    &approver(Role::Operator),
+                    "ZZZZ-ZZZZ",
+                    DeviceAdmission {
+                        person: &ana,
+                        generation: 0,
+                        remember: true,
+                        notice: &notice
+                    },
+                    1
+                )
+                .await,
+            Err(DeviceError::NotFound)
+        );
+        let admitted = lab
+            .logins
+            .admit(
+                &approver(Role::Operator),
+                "bcdf ghjk",
+                DeviceAdmission {
+                    person: &ana,
+                    generation: 3,
+                    remember: true,
+                    notice: &notice,
+                },
+                2,
+            )
+            .await
+            .unwrap();
+        // What the person is told: who let in what.
+        assert_eq!(admitted.person, "ana");
+        assert_eq!(admitted.by, "phone");
+        assert!(admitted.device.contains("browser"), "{admitted:?}");
+        let notes = NotificationStore::notifications(lab.audit.as_ref(), "ana", false, 10)
+            .await
+            .unwrap();
+        assert_eq!(notes.len(), 1);
+        assert!(!notes[0].read);
+        assert!(
+            matches!(&notes[0].event.kind, paapeos_core::events::EventKind::DeviceAdmitted { by, device, from, .. } if by == "phone" && device.contains("browser") && from.contains("Firefox"))
+        );
+        assert!(
+            NotificationStore::notifications(lab.audit.as_ref(), "phone", false, 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(EventLog::read(lab.audit.as_ref(), 0, 10)
+            .await
+            .unwrap()
+            .events
+            .is_empty());
+        let Poll::Approved(grant) = lab
+            .logins
+            .poll("r", &digest(1), SessionKind::Browser, 10)
+            .await
+            .unwrap()
+        else {
+            panic!("approved");
+        };
+        assert_eq!(grant.principal, ana);
+        assert_eq!(grant.origin, "person:ana#3");
+        assert_eq!(grant.origin_role, Role::Member);
+        assert!(grant.remember);
+        // It does not end with the approver's session, and its own list
+        // of devices names who let it in.
+        assert_eq!(grant.approved_by, None);
+        assert!(grant.approved_from.starts_with("phone, "), "{grant:?}");
+        let audited = actions(&lab.audit).await;
+        assert!(audited
+            .iter()
+            .any(|(actor, action, _)| actor == "phone" && action == ADMIT_ACTION));
     }
 }

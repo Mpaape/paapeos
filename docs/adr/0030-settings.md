@@ -1,6 +1,6 @@
 # 30. Settings: a checked overlay over the file, applied live
 
-Date: 2026-12-17. Status: proposed.
+Date: 2026-12-17. Status: proposed. Amended by [ADR 44](0044-people-in-settings.md): the overlay holds the people.
 
 ## Context
 
@@ -82,7 +82,8 @@ untouched and is not written.
 the overlay together fail the checks at start (a file edited since, an
 adapter that went away, a store that cannot be read), the server logs the
 error, starts on the file alone, and the settings screens say so with the
-reason. `paaped --ignore-settings` starts on the file alone on purpose,
+reason. `paaped --ignore-settings` starts on the file alone on purpose
+(amended by [ADR 44](0044-people-in-settings.md), which retains roster changes),
 and `paaped settings reset` (with the server stopped) saves an empty
 overlay as a new version, keeping the history. A file that is invalid on
 its own still stops the start, as before.
