@@ -827,8 +827,11 @@ fn a_new_token_comes_with_the_install_line_of_each_system() {
         })
         .collect();
     assert_eq!(codes.len(), 4, "the join, then Linux, macOS and Windows");
+    assert!(codes[1].starts_with(" f=$(mktemp)"));
     assert!(codes[1].contains("sha256sum -c") && codes[1].contains(&scripts.unix.sha256));
+    assert!(codes[2].starts_with(" f=$(mktemp)"));
     assert!(codes[2].contains("shasum -a 256 -c"));
+    assert!(!codes[3].starts_with(' '));
     assert!(codes[3].contains(&scripts.windows.sha256));
     for code in &codes[1..] {
         assert!(code.contains("https://paapeos.example.org/install"));

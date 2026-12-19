@@ -54,6 +54,20 @@ install -d %{buildroot}%{_mandir}/man1
 cp -a %{payload}/man/*/*.1.gz %{buildroot}%{_mandir}/man1/
 
 %post -n paapeos-server
+set -e
+# One operator credential, created once and never replaced by a package.
+# systemd loads it for the service; only root reads the file in /etc.
+install -d -m 0755 -o root -g root /etc/paapeos
+if [ ! -e /etc/paapeos/operator.token ]; then
+  umask 077
+  token=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+  [ "${#token}" -eq 64 ]
+  printf '%s\n' "$token" > /etc/paapeos/operator.token
+  unset token
+  echo "paapeos-server: the operator token is in root-only /etc/paapeos/operator.token" >&2
+fi
+chown root:root /etc/paapeos/operator.token
+chmod 0600 /etc/paapeos/operator.token
 # Enabled on the first install; later, what the administrator chose stays.
 if [ "$1" -eq 1 ]; then
   systemctl enable paapeos.service >/dev/null 2>&1 || :

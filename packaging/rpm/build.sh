@@ -49,6 +49,11 @@ install -D -m 644 "$root/config.example.toml" "$files/usr/share/doc/paapeos-serv
 for unit in systemd/paapeos.service agent/paapeos-agent.service; do
   sed -e '/^\[Unit\]/,$!d' -e 's#/usr/local/bin/#/usr/bin/#g' "$root/deploy/$unit" \
     > "$work/$(basename "$unit")"
+  if [ "$unit" = systemd/paapeos.service ]; then
+    # Root reads the token; systemd gives only the service its credential copy.
+    sed -i '/^DynamicUser=yes$/a LoadCredential=operator.token:/etc/paapeos/operator.token' \
+      "$work/paapeos.service"
+  fi
   install -D -m 644 "$work/$(basename "$unit")" "$files/usr/lib/systemd/system/$(basename "$unit")"
 done
 install -D -m 644 "$root/LICENSE" "$files/usr/share/licenses/paapeos/LICENSE"

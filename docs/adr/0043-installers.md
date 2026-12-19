@@ -36,7 +36,11 @@ publishes, so what it checks and what it never does has to be written down.
 | A **winget manifest** and a **Homebrew formula**, as files of each release | people who submit them to winget-pkgs or keep a tap | generated with the right checksums at release time; publishing them is the maintainers' choice, not the workflow's |
 
 Every form installs the same binaries from the same release. None has a
-feature the others lack.
+feature the others lack. The Debian and RPM server packages start in token
+mode, not with an operator for every local shell: their install scripts
+create a 64-hex-character operator token once, mode 0600 and owned by root,
+never replacing it. systemd loads that root-only file as a credential for
+the otherwise unprivileged service.
 
 ### How the line checks what it runs
 
@@ -122,11 +126,14 @@ that rule.
 - **No secret in an argument.** The enrolment token travels in the
   environment (`PAAPEOS_ENROLMENT_TOKEN`), never in an argument that `ps`
   or the Windows process list shows, never in a unit or a file. It is the
-  pool's enrolment token: valid once, for one machine, an hour by default
+  pool's enrolment token: valid once, for one machine, 15 minutes by default
   (`[pool] enrolment_ttl_seconds`), created by an operator for this line. A
   permanent token is never put in a line. The shell's history may keep the
   line, and with it the token: once the machine joined it is spent, but a
   line pasted and never run keeps a token that is valid until it expires.
+  The Linux and macOS install and uninstall lines therefore start with one
+  space, which bash and zsh can exclude from history, and the page says how
+  to remove a line that was already saved.
 - **No asking.** No prompt, no choice: the script finds the system and the
   architecture, and refuses plainly (changing nothing) when it does not
   know them, when it is not root or administrator and cannot become one
@@ -135,7 +142,10 @@ that rule.
   source the server wrote in; the script refuses to download over plain
   HTTP unless the server was configured with such a mirror. curl is told so
   for every redirect too; BusyBox's wget cannot be, and what it fetches
-  still has to match the checksum before anything runs.
+  still has to match the checksum before anything runs. The page prefers
+  `[server] public_url` to the request's address; without it, a proxy that
+  omits `X-Forwarded-Proto` leaves an `http://` line, which the page marks
+  plainly as having no TLS.
 - **No credential in the scripts.** A mirror address with `user:password@`
   is refused in the configuration: the scripts are public.
 - **Nothing left behind.** Temporary files are removed on every exit; the

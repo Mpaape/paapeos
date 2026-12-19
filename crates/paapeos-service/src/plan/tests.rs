@@ -488,7 +488,27 @@ fn windows_registers_a_service_under_its_virtual_account() {
 }
 
 #[test]
-fn a_windows_upgrade_stops_the_service_before_replacing_its_program() {
+fn a_fresh_windows_install_refuses_a_data_directory_it_did_not_make() {
+    let description = agent();
+    let system = system(Os::Windows, Some(Manager::WindowsScm));
+    let facts = Facts {
+        data_exists: true,
+        ..fresh(Os::Windows)
+    };
+    let refusal = plan_for(&description, &system, &facts, None).unwrap_err();
+    assert!(
+        matches!(refusal, Refusal::UnsafeDirectory(_)),
+        "{refusal:?}"
+    );
+    let message = refusal.to_string();
+    assert!(message.contains("already exists"));
+    assert!(message.contains("was not made by this installer"));
+    assert!(message.contains("nothing was changed"));
+    assert!(message.contains("Remove it deliberately"));
+}
+
+#[test]
+fn a_windows_upgrade_stops_the_service_and_resets_the_data_directory() {
     let description = agent();
     let system = system(Os::Windows, Some(Manager::WindowsScm));
     let plan = plan_for(&description, &system, &installed(Os::Windows), None).unwrap();
@@ -497,6 +517,49 @@ fn a_windows_upgrade_stops_the_service_before_replacing_its_program() {
         .steps
         .iter()
         .any(|s| matches!(s, Step::WindowsService { exists: true, .. })));
+    let data = PathBuf::from(r"C:\ProgramData").join("demo-agent");
+    let takeown = position(
+        &plan,
+        |s| matches!(s, Step::Command { argv, .. } if argv[0] == "takeown"),
+    );
+    let reset = position(
+        &plan,
+        |s| matches!(s, Step::Command { argv, .. } if argv[0] == "icacls" && argv.contains(&"/reset".into())),
+    );
+    let narrowed = position(
+        &plan,
+        |s| matches!(s, Step::Command { argv, .. } if argv[0] == "icacls" && argv.contains(&"/inheritance:r".into())),
+    );
+    assert!(takeown < reset && reset < narrowed);
+    assert_eq!(
+        plan.steps[takeown],
+        Step::Command {
+            argv: vec![
+                "takeown".into(),
+                "/F".into(),
+                data.to_string_lossy().into_owned(),
+                "/A".into(),
+            ],
+            undo: None,
+            may_fail: false,
+        }
+    );
+    assert_eq!(
+        plan.steps[reset],
+        Step::Command {
+            argv: vec![
+                "icacls".into(),
+                data.to_string_lossy().into_owned(),
+                "/reset".into(),
+                "/C".into(),
+            ],
+            undo: None,
+            may_fail: false,
+        }
+    );
+    let shown = plan.to_string();
+    assert!(shown.contains("takeown /F"), "{shown}");
+    assert!(shown.contains("/reset /C"), "{shown}");
 }
 
 #[test]

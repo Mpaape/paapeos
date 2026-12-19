@@ -380,7 +380,7 @@ address = "192.0.2.54:53"
 # [auth] mode = "token", and it only runs what a profile below allows.
 [pool]
 enabled = false
-enrolment_ttl_seconds = 3600     # how long a new enrolment token is valid
+enrolment_ttl_seconds = 900      # how long a new enrolment token is valid
 task_log_bytes = 1048576         # most output kept per task, oldest dropped first
 
 # The pool's clocks, in seconds (these are the defaults).

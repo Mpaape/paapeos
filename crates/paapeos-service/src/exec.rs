@@ -284,7 +284,10 @@ fn trivially_undone(argv: &[String]) -> bool {
     let args: Vec<&str> = argv.iter().map(String::as_str).collect();
     matches!(
         args.as_slice(),
-        ["systemctl", "daemon-reload"] | ["launchctl", "enable", ..] | ["icacls", ..]
+        ["systemctl", "daemon-reload"]
+            | ["launchctl", "enable", ..]
+            | ["icacls", ..]
+            | ["takeown", ..]
     ) || (args.first() == Some(&"dscl") && args.len() > 4)
 }
 

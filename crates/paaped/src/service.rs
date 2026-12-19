@@ -7,9 +7,10 @@ use paapeos_service::{ConfigFile, Description, Layout};
 use std::path::Path;
 use std::time::Duration;
 
-/// The first configuration: it listens only on this machine. The same text
-/// the Debian package installs; only the state's path differs per system.
-const FIRST_CONFIG: &str = include_str!("../../../packaging/debian/paapeos-server/config.toml");
+/// The first configuration for `paaped install`: it listens only on this
+/// machine. Packages use token mode instead; only the state's path differs
+/// per system here.
+const FIRST_CONFIG: &str = include_str!("first-config.toml");
 
 /// The state's path in [`FIRST_CONFIG`], as written there.
 const STATE_IN_FIRST_CONFIG: &str = "\"/var/lib/paapeos/state.redb\"";
@@ -188,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn the_first_configuration_is_the_packages_with_this_systems_state() {
+    fn the_first_configuration_is_loopback_open_with_this_systems_state() {
         let description = description();
         let linux = Layout::new(&description, &system(Os::Linux, Manager::Systemd), None);
         // A simulated Unix layout still uses the host separator on join.
