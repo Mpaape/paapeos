@@ -42,6 +42,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/workloads/{source}/{scope}/{name}` | `paapeos workload` | Gap | no screen of its own yet; paapeos workload, with --logs for an operator |
 | `GET` | `/storage` | `paapeos storage` | TUI | module **storage** |
 | `GET` | `/network` | `paapeos dns` | TUI | module **network** |
+| `GET` | `/networking` | `paapeos networking` | TUI | module **networking** |
 | `GET` | `/security` | `paapeos security` | TUI | module **security** |
 | `GET` | `/security/services/{id}` | `paapeos security show` | TUI | module **security** |
 | `GET` | `/trust` | `paapeos trust status` | TUI | module **security** |
@@ -132,6 +133,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/infra` | `paapeos infra` | TUI | module **infra** |
 | `GET` | `/api/v1/storage` | `paapeos storage` | TUI | module **storage** |
 | `GET` | `/api/v1/network` | `paapeos dns` | TUI | module **network** |
+| `GET` | `/api/v1/networking` | `paapeos networking` | TUI | module **networking** |
 | `GET` | `/api/v1/security` | `paapeos security` | TUI | module **security** |
 | `GET` | `/api/v1/security/services/{id}` | `paapeos security show` | TUI | module **security** |
 | `GET` | `/api/v1/trust` | `paapeos trust status` | TUI | module **security** |

@@ -12,9 +12,10 @@
 //! machine pool's bodies are in [`pool`].
 
 use crate::model::{
-    Agent, Alert, App, Check, ClusterNode, Disk, DnsName, DnsResolver, Downloads, Filesystem,
-    Health, Indexers, IngressRoute, Jobs, Library, LoadBalancer, Machine, Model, Module, Playback,
-    Pool, Repository, Requests, Subtitles, VaultStatus, Volume, VolumeClaim, Wanted, Workload,
+    Agent, Alert, App, Bandwidth, Check, ClusterNode, Disk, DnsName, DnsResolver, Downloads,
+    Filesystem, Health, Indexers, IngressRoute, Jobs, Library, LoadBalancer, Machine, Model,
+    Module, NetHealthStatus, Playback, Pool, PortStatus, Repository, Requests, SpeedTestResult,
+    SpeedTestStatus, SpeedTests, Subtitles, VaultStatus, Volume, VolumeClaim, Wanted, Workload,
 };
 use crate::section::SourceOutcome;
 use crate::service::ServiceStatus;
@@ -159,6 +160,58 @@ pub struct Network {
     /// none is configured.
     #[serde(default)]
     pub firewalls: Vec<crate::network::FirewallView>,
+}
+
+/// One source of a networking list (bandwidth or speed tests) and what it
+/// said.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NetSource<T> {
+    /// The source's name, as configured.
+    pub name: String,
+    /// What it said.
+    pub data: Section<T>,
+}
+
+/// The built-in, scheduled speed test of paapeOS: whether it is enabled,
+/// running and when it runs next, with its kept history, newest first.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BuiltinSpeedTest {
+    /// The schedule and whether a run is in progress.
+    pub status: SpeedTestStatus,
+    /// The kept results, newest first.
+    #[serde(default)]
+    pub results: Vec<SpeedTestResult>,
+}
+
+/// The networking module: probed ports and health checks, interface
+/// throughput, the built-in speed test and external speed test results.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Networking {
+    /// The declared TCP ports and whether they accept a connection.
+    pub ports: Section<Vec<PortStatus>>,
+    /// The declared network health checks and what the probe saw.
+    pub health: Section<Vec<NetHealthStatus>>,
+    /// Interface throughput from every source, in configuration order.
+    #[serde(default)]
+    pub bandwidth: Vec<NetSource<Bandwidth>>,
+    /// Speed test results from every external source, in configuration order.
+    #[serde(default)]
+    pub speed_tests: Vec<NetSource<SpeedTests>>,
+    /// The built-in speed test and its kept results.
+    #[serde(default)]
+    pub builtin_speedtest: BuiltinSpeedTest,
+}
+
+impl Default for Networking {
+    fn default() -> Self {
+        Networking {
+            ports: Section::NotConfigured,
+            health: Section::NotConfigured,
+            bandwidth: Vec::new(),
+            speed_tests: Vec::new(),
+            builtin_speedtest: BuiltinSpeedTest::default(),
+        }
+    }
 }
 
 /// The infrastructure module: machines, cluster nodes, workloads and jobs.
@@ -314,6 +367,9 @@ pub struct Snapshot {
     pub storage: Storage,
     /// The network module.
     pub network: Network,
+    /// The networking module: ports, health checks, bandwidth and speed tests.
+    #[serde(default)]
+    pub networking: Networking,
     /// The monitoring module.
     pub monitoring: Monitoring,
     /// The AI agents and whether each answers.

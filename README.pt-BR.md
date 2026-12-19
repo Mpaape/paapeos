@@ -25,6 +25,7 @@ O paapeOS não substitui as ferramentas que você já usa. Ele lê essas ferrame
 | Infraestrutura | Máquinas, nós do cluster, cargas de trabalho (DaemonSets inclusive), tarefas agendadas e execuções com falha | Prometheus (node_exporter), Kubernetes |
 | Armazenamento | Sistemas de arquivos, pools ZFS, saúde SMART dos discos, pedidos de armazenamento (PVCs), volumes replicados | Prometheus (node_exporter, zfs_exporter, smartctl_exporter), Kubernetes, Longhorn |
 | Rede | Filtragem DNS com suas listas (pausa, registros locais, permitir e bloquear); acessos de fora e seus dispositivos (cadastro uma vez, remoção); o que um firewall deixa aberto, somente leitura; concessões DHCP e certificados que terminam logo; cada nome, como cada servidor DNS resolve; endereços de balanceador e rotas de entrada | AdGuard Home, Pi-hole 6, Headscale, wg-easy 15, Tailscale (somente leitura), OPNsense, cliente DNS embutido, Kubernetes |
+| Conectividade | Portas e verificações de saúde da rede sondadas pelo paapeOS, banda por interface, resultados de testes de velocidade | `[[networking.ports]]`, `[[networking.health]]`, Prometheus, Speedtest Tracker |
 | Monitoramento | Alertas disparando, verificações de saúde | Alertmanager, Gatus |
 | Machine learning | Modelos que você serve e publica | servidores compatíveis com OpenAI, hubs compatíveis com Hugging Face, Hangar |
 | Cofre | Se o cofre de senhas responde | Vaultwarden |

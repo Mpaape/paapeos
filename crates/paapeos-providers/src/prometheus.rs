@@ -8,8 +8,8 @@
 
 use crate::http::{base, bearer, json};
 use async_trait::async_trait;
-use paapeos_core::model::{Disk, Filesystem, Machine, Pool};
-use paapeos_core::ports::{MachineProvider, ProviderError, ProviderResult};
+use paapeos_core::model::{Bandwidth, BandwidthInterface, Disk, Filesystem, Machine, Pool};
+use paapeos_core::ports::{BandwidthProvider, MachineProvider, ProviderError, ProviderResult};
 use reqwest::Client;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -31,6 +31,9 @@ const POOLS: &str =
 /// SMART metrics from `smartctl_exporter` or the `smartmon` text-file collector.
 const DISKS: &str = r#"{__name__=~"smartctl_device|smartctl_device_smart_status|smartctl_device_temperature|smartctl_device_capacity_bytes|smartctl_device_power_on_seconds|smartmon_device_info|smartmon_device_smart_healthy|smartmon_temperature_celsius_raw_value|smartmon_reallocated_sector_ct_raw_value|smartmon_current_pending_sector_raw_value|smartmon_power_on_hours_raw_value"} or smartctl_device_attribute{attribute_value_type="raw",attribute_name=~"Reallocated_Sector_Ct|Current_Pending_Sector"}"#;
 const FS_FILTER: &str = r#"{fstype!~"tmpfs|overlay|squashfs|ramfs|devtmpfs|nsfs|autofs|fuse.*|nfs.*|vfat|efivarfs",mountpoint!~"/var/lib/(kubelet|docker|containers|rancher)/.*|/run/.*|/boot.*"}"#;
+const BANDWIDTH_RECEIVE: &str = r#"rate(node_network_receive_bytes_total{device!="lo"}[5m])"#;
+const BANDWIDTH_TRANSMIT: &str = r#"rate(node_network_transmit_bytes_total{device!="lo"}[5m])"#;
+const BANDWIDTH_UP: &str = r#"node_network_up{device!="lo"}"#;
 
 /// One series of an instant vector: its labels and its current value.
 #[derive(Debug, Clone, PartialEq)]
@@ -123,6 +126,84 @@ impl MachineProvider for Prometheus {
     async fn disks(&self) -> ProviderResult<Vec<Disk>> {
         let (names, samples) = futures::try_join!(self.query(NAMES), self.query(DISKS))?;
         Ok(build_disks(&names, &samples))
+    }
+}
+
+#[async_trait]
+impl BandwidthProvider for Prometheus {
+    fn name(&self) -> String {
+        "Prometheus".to_string()
+    }
+
+    async fn bandwidth(&self) -> ProviderResult<Bandwidth> {
+        let (names, receive, transmit, up) = futures::try_join!(
+            self.query(NAMES),
+            self.query(BANDWIDTH_RECEIVE),
+            self.query(BANDWIDTH_TRANSMIT),
+            self.query(BANDWIDTH_UP),
+        )?;
+        Ok(build_bandwidth(&names, &receive, &transmit, &up))
+    }
+}
+
+fn bytes_per_second(value: f64) -> Option<u64> {
+    if !value.is_finite() || value < 0.0 {
+        return None;
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Some(value.round() as u64)
+}
+
+/// Current throughput per machine and interface from the rate queries, the
+/// interface state and the names of the machines.
+pub fn build_bandwidth(
+    names: &[Sample],
+    receive: &[Sample],
+    transmit: &[Sample],
+    up: &[Sample],
+) -> Bandwidth {
+    let key = |sample: &Sample| -> Option<(String, String)> {
+        let instance = sample.label("instance");
+        let device = sample.label("device");
+        (!instance.is_empty() && !device.is_empty() && device != "lo")
+            .then(|| (instance.to_string(), device.to_string()))
+    };
+    let mut interfaces: BTreeMap<(String, String), BandwidthInterface> = BTreeMap::new();
+    let blank = |instance: &str, device: String| BandwidthInterface {
+        machine: machine_name(names, instance),
+        interface: device,
+        receive_bytes_per_second: None,
+        transmit_bytes_per_second: None,
+        up: None,
+    };
+    for (list, apply) in [(receive, 0_u8), (transmit, 1_u8), (up, 2_u8)] {
+        for sample in list {
+            let Some((instance, device)) = key(sample) else {
+                continue;
+            };
+            let existing = interfaces
+                .entry((instance.clone(), device.clone()))
+                .or_insert_with(|| blank(&instance, device));
+            match apply {
+                0 => existing.receive_bytes_per_second = bytes_per_second(sample.value),
+                1 => existing.transmit_bytes_per_second = bytes_per_second(sample.value),
+                _ => existing.up = Some(sample.value > 0.0),
+            }
+        }
+    }
+    let interfaces: Vec<BandwidthInterface> = interfaces.into_values().collect();
+    let sum = |pick: fn(&BandwidthInterface) -> Option<u64>| -> Option<u64> {
+        if interfaces.is_empty() {
+            return None;
+        }
+        interfaces
+            .iter()
+            .try_fold(0_u64, |total, item| total.checked_add(pick(item)?))
+    };
+    Bandwidth {
+        receive_bytes_per_second: sum(|item| item.receive_bytes_per_second),
+        transmit_bytes_per_second: sum(|item| item.transmit_bytes_per_second),
+        interfaces,
     }
 }
 
@@ -654,5 +735,51 @@ mod tests {
             filesystems[1].size_bytes, 1050,
             "free space plus 100 + 50 of data"
         );
+    }
+
+    #[test]
+    fn bandwidth_is_summed_per_interface_and_named_after_the_machine() {
+        let names = vec![
+            sample(
+                &[("instance", "192.0.2.10:9100"), ("nodename", "node-00")],
+                1.0,
+            ),
+            sample(&[("instance", "192.0.2.20:9100"), ("nodename", "nas")], 1.0),
+        ];
+        let labels = |instance: &'static str, device: &'static str| {
+            vec![("instance", instance), ("device", device)]
+        };
+        let receive = vec![
+            sample(&labels("192.0.2.10:9100", "eth0"), 1_500.4),
+            sample(&labels("192.0.2.20:9100", "eth0"), 250.0),
+            sample(&labels("192.0.2.20:9100", "lo"), 999.0),
+        ];
+        let transmit = vec![
+            sample(&labels("192.0.2.10:9100", "eth0"), 300.0),
+            sample(&labels("192.0.2.20:9100", "eth0"), 100.2),
+        ];
+        let up = vec![sample(&labels("192.0.2.10:9100", "eth0"), 1.0)];
+        let bandwidth = build_bandwidth(&names, &receive, &transmit, &up);
+        assert_eq!(
+            bandwidth.interfaces.len(),
+            2,
+            "loopback and unknown devices left out"
+        );
+        assert_eq!(bandwidth.interfaces[0].machine, "node-00");
+        assert_eq!(bandwidth.interfaces[0].interface, "eth0");
+        assert_eq!(bandwidth.interfaces[0].receive_bytes_per_second, Some(1500));
+        assert_eq!(bandwidth.interfaces[0].transmit_bytes_per_second, Some(300));
+        assert_eq!(bandwidth.interfaces[0].up, Some(true));
+        assert_eq!(bandwidth.interfaces[1].machine, "nas");
+        assert_eq!(bandwidth.interfaces[1].receive_bytes_per_second, Some(250));
+        assert_eq!(bandwidth.interfaces[1].up, None);
+        assert_eq!(bandwidth.receive_bytes_per_second, Some(1750));
+        assert_eq!(bandwidth.transmit_bytes_per_second, Some(400));
+        let incomplete = build_bandwidth(&names, &receive, &[], &up);
+        assert_eq!(incomplete.receive_bytes_per_second, Some(1750));
+        assert_eq!(incomplete.transmit_bytes_per_second, None);
+        let empty = build_bandwidth(&[], &[], &[], &[]);
+        assert_eq!(empty.receive_bytes_per_second, None);
+        assert_eq!(empty.transmit_bytes_per_second, None);
     }
 }

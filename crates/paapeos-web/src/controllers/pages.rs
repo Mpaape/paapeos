@@ -90,6 +90,14 @@ pub(crate) async fn network(
     show(&state, &headers, &caller, Module::Network).await
 }
 
+pub(crate) async fn networking(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    show(&state, &headers, &caller, Module::Networking).await
+}
+
 pub(crate) async fn infra(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,

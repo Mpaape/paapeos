@@ -31,6 +31,7 @@ pub mod games;
 pub mod home;
 pub mod messages;
 pub mod network;
+pub mod networking;
 pub mod personal;
 pub mod pool;
 pub mod projects;
@@ -2005,6 +2006,7 @@ pub fn services(
 mod tests {
     use super::*;
     use crate::{CheckSummary, Dns};
+    use paapeos_core::api::Networking;
     use paapeos_core::service::{ServiceInfo, TokenUse};
 
     fn adapter(name: &'static str, capability: Capability) -> AdapterInfo {
@@ -2086,6 +2088,7 @@ mod tests {
                         firewalls: Vec::new(),
                     },
                 ),
+                networking::screen(tx, &Networking::default()),
                 infra(
                     tx,
                     &Infra {

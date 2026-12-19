@@ -1,0 +1,50 @@
+{
+  "data": [
+    {
+      "id": 42,
+      "service": "ookla",
+      "ping": 12.5,
+      "download": 940,
+      "upload": 210,
+      "download_bits": 940000000,
+      "upload_bits": 210000000,
+      "download_bits_human": "940 Mbps",
+      "upload_bits_human": "210 Mbps",
+      "healthy": true,
+      "status": "completed",
+      "scheduled": true,
+      "created_at": "2026-02-03T04:05:06Z",
+      "updated_at": "2026-02-03T04:06:00Z",
+      "data": {
+        "isp": "Example ISP",
+        "ping": { "low": 11.0, "high": 14.0, "jitter": 1.25, "latency": 12.5 },
+        "server": { "id": 1, "name": "Example Fiber", "host": "speed.example.net" },
+        "type": "ookla"
+      }
+    },
+    {
+      "id": 41,
+      "service": "ookla",
+      "ping": 20.0,
+      "download": 500,
+      "upload": 100,
+      "download_bits": 500000000,
+      "upload_bits": 100000000,
+      "download_bits_human": "500 Mbps",
+      "upload_bits_human": "100 Mbps",
+      "healthy": true,
+      "status": "completed",
+      "scheduled": true,
+      "created_at": "2026-02-02T04:05:06Z",
+      "updated_at": "2026-02-02T04:06:00Z",
+      "data": {
+        "isp": "Example ISP",
+        "ping": { "low": 18.0, "high": 22.0, "latency": 20.0 },
+        "server": { "id": 1, "name": "Example Fiber", "host": "speed.example.net" },
+        "type": "ookla"
+      }
+    }
+  ],
+  "links": { "first": "http://speedtest.example.internal/api/v1/results?page=1", "last": "http://speedtest.example.internal/api/v1/results?page=5", "prev": null, "next": "http://speedtest.example.internal/api/v1/results?page=2" },
+  "meta": { "current_page": 1, "from": 1, "last_page": 5, "path": "http://speedtest.example.internal/api/v1/results", "per.page": 10, "to": 2, "total": 42 }
+}

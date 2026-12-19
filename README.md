@@ -25,6 +25,7 @@ paapeOS does not replace the tools you already run. It reads them (Prometheus, A
 | Infrastructure | Machines, cluster nodes, workloads (DaemonSets included), scheduled jobs and failed runs | Prometheus (node_exporter), Kubernetes |
 | Storage | Filesystems, ZFS pools, disk SMART health, storage claims, replicated volumes | Prometheus (node_exporter, zfs_exporter, smartctl_exporter), Kubernetes, Longhorn |
 | Network | DNS filtering with its lists (pause, local records, allow and block); ways in from outside and their devices (enrol once, revoke); what a firewall leaves open, read only; DHCP leases and certificates ending soon; every name as each DNS server resolves it; load balancer addresses and ingress routes | AdGuard Home, Pi-hole 6, Headscale, wg-easy 15, Tailscale (read only), OPNsense, built-in DNS client, Kubernetes |
+| Networking | Ports and network health checks probed by paapeOS, interface bandwidth, speed test results | `[[networking.ports]]`, `[[networking.health]]`, Prometheus, Speedtest Tracker |
 | Monitoring | Firing alerts, health checks | Alertmanager, Gatus |
 | Machine learning | Models you serve and publish | OpenAI-compatible servers, Hugging Face-compatible hubs, Hangar |
 | Vault | Whether the password vault answers | Vaultwarden |
