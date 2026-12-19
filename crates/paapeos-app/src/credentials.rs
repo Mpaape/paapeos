@@ -674,7 +674,10 @@ fn event(actor: &str, action: &str, target: &str, outcome: AuditOutcome, now: u6
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paapeos_core::async_trait;
+    use paapeos_core::ports::{ProviderError, ProviderResult};
     use paapeos_store::MemoryStore;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn operator() -> Principal {
         Principal {
@@ -702,6 +705,52 @@ mod tests {
     fn use_case() -> (Credentials, Arc<MemoryStore>) {
         let store = Arc::new(MemoryStore::default());
         (Credentials::new(store.clone(), store.clone()), store)
+    }
+
+    #[derive(Default)]
+    struct InstrumentedStore {
+        inner: MemoryStore,
+        fail_delete: Mutex<Option<String>>,
+        gets: AtomicUsize,
+    }
+
+    impl InstrumentedStore {
+        fn fail_delete(&self, key: String) {
+            *self.fail_delete.lock().unwrap() = Some(key);
+        }
+
+        fn clear_failure(&self) {
+            *self.fail_delete.lock().unwrap() = None;
+        }
+    }
+
+    #[async_trait]
+    impl StateStore for InstrumentedStore {
+        async fn get(&self, key: &str) -> ProviderResult<Option<Vec<u8>>> {
+            self.gets.fetch_add(1, Ordering::SeqCst);
+            self.inner.get(key).await
+        }
+
+        async fn put(&self, key: &str, value: Vec<u8>) -> ProviderResult<()> {
+            self.inner.put(key, value).await
+        }
+
+        async fn delete(&self, key: &str) -> ProviderResult<()> {
+            if self.fail_delete.lock().unwrap().as_deref() == Some(key) {
+                return Err(ProviderError::Unreachable("injected delete failure".into()));
+            }
+            self.inner.delete(key).await
+        }
+
+        async fn keys(&self, prefix: &str) -> ProviderResult<Vec<String>> {
+            self.inner.keys(prefix).await
+        }
+    }
+
+    fn instrumented() -> (Credentials, Arc<InstrumentedStore>, Arc<MemoryStore>) {
+        let store = Arc::new(InstrumentedStore::default());
+        let audit = Arc::new(MemoryStore::default());
+        (Credentials::new(store.clone(), audit.clone()), store, audit)
     }
 
     #[tokio::test]
@@ -926,5 +975,142 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(plain.grant(), None);
+    }
+
+    #[tokio::test]
+    async fn verification_reads_only_the_credential_record() {
+        let (credentials, store, _audit) = instrumented();
+        let record = credentials
+            .issue(&operator(), issue("hermes", 1), |_| false, 100)
+            .await
+            .unwrap();
+        store.gets.store(0, Ordering::SeqCst);
+        assert!(credentials
+            .verify(&record.id, &SecretDigest([1; 32]), 200)
+            .await
+            .unwrap()
+            .is_some());
+        assert_eq!(store.gets.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn verify_and_revoke_never_leave_a_recreated_last_use_entry() {
+        let (credentials, store) = use_case();
+        let credentials = Arc::new(credentials);
+        for n in 1..=4_u8 {
+            let record = credentials
+                .issue(
+                    &operator(),
+                    issue(&format!("hermes-{n}"), n),
+                    |_| false,
+                    100,
+                )
+                .await
+                .unwrap();
+            credentials
+                .verify(&record.id, &SecretDigest([n; 32]), 200)
+                .await
+                .unwrap();
+            let verifying = {
+                let credentials = credentials.clone();
+                let id = record.id.clone();
+                tokio::spawn(
+                    async move { credentials.verify(&id, &SecretDigest([n; 32]), 261).await },
+                )
+            };
+            let revoking = {
+                let credentials = credentials.clone();
+                let id = record.id.clone();
+                tokio::spawn(async move { credentials.revoke(&operator(), &id, 262).await })
+            };
+            verifying.await.unwrap().unwrap();
+            revoking.await.unwrap().unwrap();
+            assert_eq!(store.get(&used_key(&record.id)).await.unwrap(), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn orphaned_last_use_and_name_entries_are_reconciled() {
+        let (credentials, store) = use_case();
+        let live = credentials
+            .issue(&operator(), issue("hermes", 1), |_| false, 100)
+            .await
+            .unwrap();
+        credentials
+            .verify(&live.id, &SecretDigest([1; 32]), 200)
+            .await
+            .unwrap();
+        let missing = "f".repeat(32);
+        store
+            .put(&used_key(&missing), b"200".to_vec())
+            .await
+            .unwrap();
+        store
+            .put(&name_key("orphan"), missing.clone().into_bytes())
+            .await
+            .unwrap();
+        assert_eq!(credentials.cleanup_orphans().await.unwrap(), 2);
+        assert_eq!(store.get(&used_key(&missing)).await.unwrap(), None);
+        assert_eq!(store.get(&name_key("orphan")).await.unwrap(), None);
+        assert!(store.get(&used_key(&live.id)).await.unwrap().is_some());
+        assert!(store.get(&name_key(&live.name)).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_partial_revocation_reports_leftovers_and_cleans_them_later() {
+        let (credentials, store, audit) = instrumented();
+        let record = credentials
+            .issue(&operator(), issue("hermes", 1), |_| false, 100)
+            .await
+            .unwrap();
+        credentials
+            .verify(&record.id, &SecretDigest([1; 32]), 200)
+            .await
+            .unwrap();
+        store.fail_delete(used_key(&record.id));
+        let error = credentials
+            .revoke(&operator(), &record.id, 300)
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("revoked, but leftover"),
+            "{error}"
+        );
+        assert_eq!(store.get(&key(&record.id)).await.unwrap(), None);
+        assert_eq!(store.get(&name_key(&record.name)).await.unwrap(), None);
+        assert!(store.get(&used_key(&record.id)).await.unwrap().is_some());
+        let latest = audit.recent(1).await.unwrap().remove(0);
+        assert!(
+            matches!(latest.outcome, AuditOutcome::Failed(ref why) if why.contains("leftover"))
+        );
+        store.clear_failure();
+        assert_eq!(credentials.cleanup_orphans().await.unwrap(), 1);
+        assert_eq!(store.get(&used_key(&record.id)).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_failed_record_delete_means_the_credential_was_not_revoked() {
+        let (credentials, store, audit) = instrumented();
+        let record = credentials
+            .issue(&operator(), issue("hermes", 1), |_| false, 100)
+            .await
+            .unwrap();
+        credentials
+            .verify(&record.id, &SecretDigest([1; 32]), 200)
+            .await
+            .unwrap();
+        store.fail_delete(key(&record.id));
+        let error = credentials
+            .revoke(&operator(), &record.id, 300)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("not revoked"), "{error}");
+        assert!(store.get(&key(&record.id)).await.unwrap().is_some());
+        assert_eq!(store.get(&name_key(&record.name)).await.unwrap(), None);
+        assert_eq!(store.get(&used_key(&record.id)).await.unwrap(), None);
+        let latest = audit.recent(1).await.unwrap().remove(0);
+        assert!(
+            matches!(latest.outcome, AuditOutcome::Failed(ref why) if why.contains("not revoked"))
+        );
     }
 }

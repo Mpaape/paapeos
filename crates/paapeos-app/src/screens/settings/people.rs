@@ -641,7 +641,10 @@ person = "ana"
     }
 
     #[test]
-    fn a_viewer_reads_and_changes_nothing() {
+    fn a_viewer_has_no_change_controls_even_when_a_people_screen_is_rendered() {
+        // settings_screen refuses this whole place to viewers. The rendering
+        // also carries no action controls, rather than relying on hiding a
+        // form alone for authorization.
         let file: toml::Table = toml::from_str(HOUSE).unwrap();
         let roster = Roster::from_table(&file).unwrap();
         let current = Version::empty();
