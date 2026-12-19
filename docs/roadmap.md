@@ -71,6 +71,10 @@ Not promises; the order the work makes sense in. What has shipped is in
   system's vault, and the services the server declares in windows of
   their own ([ADR 42](adr/0042-desktop-client.md),
   [how to](how-to/run-the-desktop-client.md)) (unreleased).
+- **The Android TV client**: the television module (ADR 38) packaged as
+  an installed Android application (`paapeos tv pack-android`) with a
+  leanback launcher entry, a WebView host and the host's player
+  ([ADR 46](adr/0046-television-client-on-android-tv.md)) (unreleased).
 
 ## Next
 
@@ -94,8 +98,9 @@ Not promises; the order the work makes sense in. What has shipped is in
    things (only operators issue credentials today), a grant chosen when a
    program is approved from another device, and the terminal interface
    opening a conversation and a deck.
-7. **Native clients** (Android, Android TV) in Rust, on top of
-   `/api/v1/` and the block contract; the desktop one is in place. Next
+7. **Native clients** (Android) in Rust, on top of
+   `/api/v1/` and the block contract; the desktop and Android TV ones are
+   in place. Next
    for it: the shell's buttons that run commands, which still ask for a
    browser session; the shell's preferences of the person who approved it
    rather than its own, packages per system that wrap the same binary, and
@@ -125,8 +130,8 @@ Not promises; the order the work makes sense in. What has shipped is in
    developer mode lasts. The prototype and the study behind it are in
    the tree ([ADR 38](adr/0038-television-client-on-tizen.md),
    [how to try it](how-to/try-the-tv-prototype.md)); what it shows on the
-   television is still to be recorded. The Android TV client shares
-   everything but the player and the packaging.
+   television is still to be recorded. The Android TV client (above)
+   shares everything but the player and the packaging.
 9. **Updates, further.** Applying a machine's security packages through
    its agent (one machine at a time, never two control planes together,
    draining first), a snapshot adapter (CSI volume snapshots) so stateful

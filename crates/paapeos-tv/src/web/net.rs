@@ -34,11 +34,7 @@ impl Failure {
             ),
             Failure::Status(401, _) => (
                 "The server asks for sign-in.".to_owned(),
-                Some(
-                    "This prototype does not sign in yet (the short code of ADR 12 comes with \
-                     the client itself)."
-                        .to_owned(),
-                ),
+                Some("Approve the code this application shows to sign in (ADR 12).".to_owned()),
             ),
             Failure::Status(status, body) => (
                 format!("The server answered {status}."),
@@ -52,11 +48,16 @@ impl Failure {
     }
 }
 
-/// Sends a request and reads the answer's status and text.
+/// Sends a request and reads the answer's status and text. `token` is
+/// the device credential collected at sign-in, sent as a bearer token;
+/// `content_type` is what a body is, JSON unless the device flow's form
+/// is asked for.
 pub(super) async fn text(
     method: &str,
     url: &str,
     body: Option<&str>,
+    token: Option<&str>,
+    content_type: Option<&str>,
 ) -> Result<(u16, String), Failure> {
     let unsent = |error: JsValue| Failure::NoAnswer(js::describe(&error));
     let init = RequestInit::new();
@@ -69,10 +70,16 @@ pub(super) async fn text(
         .headers()
         .set("Accept", "application/json")
         .map_err(unsent)?;
+    if let Some(token) = token {
+        request
+            .headers()
+            .set("Authorization", &format!("Bearer {token}"))
+            .map_err(unsent)?;
+    }
     if body.is_some() {
         request
             .headers()
-            .set("Content-Type", "application/json")
+            .set("Content-Type", content_type.unwrap_or("application/json"))
             .map_err(unsent)?;
     }
     let window = web_sys::window().ok_or_else(|| Failure::NoAnswer("no window".to_owned()))?;
@@ -101,8 +108,9 @@ pub(super) async fn json<T: DeserializeOwned>(
     method: &str,
     url: &str,
     body: Option<&str>,
+    token: Option<&str>,
 ) -> Result<T, Failure> {
-    let (status, text) = text(method, url, body).await?;
+    let (status, text) = text(method, url, body, token, None).await?;
     match serde_json::from_str(&text) {
         Ok(value) => Ok(value),
         Err(_) if !(200..300).contains(&status) => Err(Failure::Status(status, text)),

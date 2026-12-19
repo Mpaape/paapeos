@@ -238,9 +238,10 @@ every "not confirmed" that matters with a photograph.
   new package; forms, program output and secrets are not drawn yet.
 - The prototype's own few words (menu, checks) are English only. The
   client's must come from the server's catalogs, like every other text.
-- The prototype does not sign in: against a server that asks for it, the
-  home screen says so. The short code of ADR 12 is the client's first
-  step, and needs the answers of point 7 first.
+- The TV module signs in by device approval (ADR 12): the home screen
+  asks for a code, shows it for a person to approve, collects the
+  credential and keeps it in the page's storage, and sends it as a
+  bearer token on the requests.
 - Until the photographs exist, this record's "not confirmed" items stay
   open, and its status stays proposed.
 

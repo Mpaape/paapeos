@@ -413,7 +413,7 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
         "{diagnosis}"
     );
     assert_eq!(state(&diagnosis, "Load time"), "OK");
-    assert_eq!(state(&diagnosis, "Player (AVPlay)"), "NOT ON THIS DEVICE");
+    assert_eq!(state(&diagnosis, "Player"), "NOT ON THIS DEVICE");
     assert_eq!(state(&diagnosis, "Open another app"), "NOT ON THIS DEVICE");
     assert_eq!(state(&diagnosis, "Server"), "FAILED");
     assert!(diagnosis.contains("answered 404 over http"), "{diagnosis}");

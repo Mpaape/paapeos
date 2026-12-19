@@ -558,10 +558,22 @@ jobs:
             cargo test -p paapeos-tv --test browser --locked
       - name: Pack
         run: cargo run --locked -p paapeos-cli -- tv pack --module dist --out paapeos-tv.wgt
+      - name: Pack for Android TV
+        run: |
+          cargo run --locked -p paapeos-cli -- tv pack-android --module dist \
+            --out paapeos-tv.apk --server https://paapeos.example.org
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)
+          "$bt/aapt2" dump badging paapeos-tv.apk \
+            | grep -q "leanback-launchable-activity: name='org.paapeos.tv.MainActivity'"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: paapeos-tv-unsigned
           path: paapeos-tv.wgt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paapeos-android-tv-debug
+          path: paapeos-tv.apk
           if-no-files-found: error
 
   android:

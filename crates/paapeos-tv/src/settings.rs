@@ -20,6 +20,10 @@ pub struct Settings {
     /// Whether the application opens on the diagnosis page (`start` is
     /// `diagnosis`), with the home screen behind it.
     pub start_at_diagnosis: bool,
+    /// The device credential collected at sign-in, kept by the page in
+    /// its own storage (never in a package or an address); sent as a
+    /// bearer token. `None` until a person approves this television.
+    pub credential: Option<String>,
 }
 
 impl Settings {

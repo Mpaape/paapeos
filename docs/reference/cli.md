@@ -55,11 +55,11 @@ Without `--json`, module commands draw the module's screen, the same blocks as t
 
 | Symbol | Meaning |
 |---|---|
-| `●` | up, healthy, nothing to do (green) |
-| `▲` | degraded, a warning (amber) |
-| `✖` | down, failed (red) |
-| `○` | unknown, empty, not configured (dim) |
-| `↻` | an action you may take (a restart) |
+| `â—` | up, healthy, nothing to do (green) |
+| `â–²` | degraded, a warning (amber) |
+| `âœ–` | down, failed (red) |
+| `â—‹` | unknown, empty, not configured (dim) |
+| `â†»` | an action you may take (a restart) |
 
 Text from the server is cleaned before it is printed: control characters (escape sequences, carriage returns) and bidirectional overrides are shown escaped (`\x1B`), so a provider cannot move the cursor or recolour the terminal.
 
@@ -90,7 +90,7 @@ Every web app with its address, where it was found and whether it answers. `--js
 
 ### `paapeos infra`
 
-Machines (CPU, memory, disk), cluster nodes, workloads with ready and desired replicas, scheduled jobs and failed runs. An operator sees `↻ Restart` on the workloads they may restart. `--json`: `/api/v1/infra`.
+Machines (CPU, memory, disk), cluster nodes, workloads with ready and desired replicas, scheduled jobs and failed runs. An operator sees `â†» Restart` on the workloads they may restart. `--json`: `/api/v1/infra`.
 
 ### `paapeos storage`
 
@@ -158,7 +158,7 @@ Only the alerts firing now, by severity. `--json` prints the `alerts` section of
 
 ### `paapeos audit [--limit N] [--actor NAME] [--action VERB] [--target TEXT] [--since TIME] [--outcome OUTCOME]`
 
-The audit log, newest first: who did what, to what, when, through which front end, and how it ended (50 events by default; the server allows at most 1000). The filters are those of `/api/v1/audit`: `--actor phone/hermes`, `--action credential.create`, `--target` (contained in the target), `--since 2026-12-17T00:00:00Z`, `--outcome succeeded|refused|failed|requested`. A caller's reason is shown in «quotes»: it is the caller's own words, untrusted. `--json`: `/api/v1/audit` with the same filters.
+The audit log, newest first: who did what, to what, when, through which front end, and how it ended (50 events by default; the server allows at most 1000). The filters are those of `/api/v1/audit`: `--actor phone/hermes`, `--action credential.create`, `--target` (contained in the target), `--since 2026-12-17T00:00:00Z`, `--outcome succeeded|refused|failed|requested`. A caller's reason is shown in Â«quotesÂ»: it is the caller's own words, untrusted. `--json`: `/api/v1/audit` with the same filters.
 
 ### `paapeos agents new <name> [--kind agent|client|machine|app] [--role member|viewer|operator] [--expires-in-days N] [--reads messages,photos,study] [--reason TEXT]`
 
@@ -182,7 +182,7 @@ Who the server thinks you are: the token's name and role, and the access mode. `
 
 ### `paapeos devices invite --role <role> --name <device>`
 
-Print a private one-time link (`https://…/device/enrol#<ticket>`) and a
+Print a private one-time link (`https://â€¦/device/enrol#<ticket>`) and a
 QR code of it for a remembered device, with the invitation's id, which
 names it in the audit log. Opening the link shows a page with a button;
 only the button spends it.
@@ -242,7 +242,7 @@ Why a workload is, or is not, running (ADR 24): its instances with their phase, 
 
 ### `paapeos call [<tool> [<json>]]`
 
-A bridge to the MCP endpoint, for agents and scripts that cannot speak MCP. Without a tool, lists the tools (destructive ones are marked `▲`); `--json` prints their names, descriptions and input schemas. With a tool, calls it with the arguments given as a JSON object:
+A bridge to the MCP endpoint, for agents and scripts that cannot speak MCP. Without a tool, lists the tools (destructive ones are marked `â–²`); `--json` prints their names, descriptions and input schemas. With a tool, calls it with the arguments given as a JSON object:
 
 ```sh
 paapeos call infra --json
@@ -347,7 +347,7 @@ paapeos actions operation op-3f2a9c0d1e4b5a67 --wait
   replica is ready again. `operation <id>` prints where one of your
   operations stands.
 
-It prints the operation (`op-... restart_workload: running · ...`), or the
+It prints the operation (`op-... restart_workload: running Â· ...`), or the
 operation as JSON with `--json`. An operation that failed, was refused or
 ended uncertain exits with code 6. A refusal prints `kind: message` and the
 hint on standard error; with `--json` it prints `{"error": {...}}`, the
@@ -365,11 +365,11 @@ Saves the server's address and a credential in the configuration file (mode 600)
 $ paapeos login --url https://paapeos.homelab.example
 On a device where you are signed in, open https://paapeos.homelab.example/device and enter the code BCDF-GHJK
 Or open this link there: https://paapeos.homelab.example/device?code=BCDF-GHJK
-Waiting for approval; the code expires in 10 min…
-● Signed in as phone (viewer) with a credential of this device. Saved to ~/.config/paapeos/config.toml.
+Waiting for approval; the code expires in 10 minâ€¦
+â— Signed in as phone (viewer) with a credential of this device. Saved to ~/.config/paapeos/config.toml.
 ```
 
-A person signed in on that device sees what asks and approves it with a role no higher than theirs. The command line gets a credential of its own (`paapeos_device_…`), listed and revoked like any session (`paapeos devices`); it lasts `[auth] remember_idle_days` without use and `remember_max_days` at most. `--device` does this anywhere, even with a token set or no terminal; with `--json` the code goes to the standard error. See [sign in on a new device](../how-to/sign-in-on-a-new-device.md).
+A person signed in on that device sees what asks and approves it with a role no higher than theirs. The command line gets a credential of its own (`paapeos_device_â€¦`), listed and revoked like any session (`paapeos devices`); it lasts `[auth] remember_idle_days` without use and `remember_max_days` at most. `--device` does this anywhere, even with a token set or no terminal; with `--json` the code goes to the standard error. See [sign in on a new device](../how-to/sign-in-on-a-new-device.md).
 
 **With a token.** A token from `--token`, `PAAPEOS_TOKEN`, `--token-file` (the path is saved, not the token), `--token-cmd` (the command is saved, not the token) or standard input, or typed at the prompt `--prompt` shows (it does not echo), is checked against the server (`/api/v1/whoami`) first; nothing is written for a token the server does not accept.
 
@@ -381,7 +381,7 @@ paapeos login --url https://paapeos.homelab.example --token-cmd "pass show homel
 
 ### `paapeos logout`
 
-Removes `token`, `token_file` and `token_cmd` from the configuration file, and keeps everything else. When the file holds a credential this device got by being approved from another one (`paapeos_device_…`), `logout` first revokes it on the server (`DELETE /api/v1/sessions/{id}`), so a copy of the file stops working too. If the server cannot be reached, the file is cleaned all the same and a warning names the session to revoke with `paapeos devices revoke` or on the Devices page; `--json` gives it as `warning`. A new `paapeos login` that replaces such a credential revokes it the same way.
+Removes `token`, `token_file` and `token_cmd` from the configuration file, and keeps everything else. When the file holds a credential this device got by being approved from another one (`paapeos_device_â€¦`), `logout` first revokes it on the server (`DELETE /api/v1/sessions/{id}`), so a copy of the file stops working too. If the server cannot be reached, the file is cleaned all the same and a warning names the session to revoke with `paapeos devices revoke` or on the Devices page; `--json` gives it as `warning`. A new `paapeos login` that replaces such a credential revokes it the same way.
 
 ### `paapeos pool [machines|show|enroll|drain|resume|label|remove]`
 
@@ -443,7 +443,7 @@ Writing an app ([write an app from zero](../how-to/write-an-app-from-zero.md)). 
 
 - `paapeos app new <dir> [--id ID] [--sdk-path PATH]`: writes a new app into a directory that does not exist or is empty: `Cargo.toml` (a workspace of its own, on `paapeos-app-sdk`), `paapeos-app.toml`, `src/main.rs` with one screen, and `.gitignore`. The id is the directory's name unless `--id` gives one; the manifest is validated before anything is written. The SDK is this command's release from git (`tag = "v<version>"`), or the path given. `--json`: `{"id", "files"}`.
 - `paapeos app validate [<dir or file>]`: reads `paapeos-app.toml` (in the directory, `.` by default, or the file given) and checks every rule of the manifest that does not depend on an installation. Exit code 6, with the field and the rule, when one is broken; the section must still exist where the app is installed. `--json`: the manifest as an app serves it.
-- `paapeos app check <url> [--secret-file FILE] [--timeout SECONDS]`: asks a running app every route its manifest declares and reads each answer as the server would: the manifest without a secret, its health, that a call without the secret or with a wrong one is refused with 401, each widget's screen (known blocks, only the declared kinds, one block for the overview), its events (declared ids, a cursor, nothing sent twice after it) and its search (declared kinds, the limit). Actions are listed but never called. Without a secret (`--secret-file`, or `PAAPEOS_APP_SECRET`) only the routes that need none are asked. One line per check, `✓`, `✗` or `·` (not run); exit code 6 when one failed. `--json`: `{"checks": [{"name", "ok", "detail"}]}`, `ok` is `null` for a check not run.
+- `paapeos app check <url> [--secret-file FILE] [--timeout SECONDS]`: asks a running app every route its manifest declares and reads each answer as the server would: the manifest without a secret, its health, that a call without the secret or with a wrong one is refused with 401, each widget's screen (known blocks, only the declared kinds, one block for the overview), its events (declared ids, a cursor, nothing sent twice after it) and its search (declared kinds, the limit). Actions are listed but never called. Without a secret (`--secret-file`, or `PAAPEOS_APP_SECRET`) only the routes that need none are asked. One line per check, `âœ“`, `âœ—` or `Â·` (not run); exit code 6 when one failed. `--json`: `{"checks": [{"name", "ok", "detail"}]}`, `ok` is `null` for a check not run.
 
 ### `paapeos sections [<id>] [--data]`
 
@@ -605,7 +605,7 @@ The theme is the one `paapeos theme` has in use; `t` opens the list of themes, w
 
 Colour themes of the terminal interface, and of the whole terminal when [`paapeos shell`](#paapeos-shell-showinstalluninstallsetaliasinit) is installed. Needs no server.
 
-- `paapeos theme` or `paapeos theme list`: every theme with its colours, and `▸` at the one in use. `--json` gives `name`, `own`, `current`, `accent` and `background`.
+- `paapeos theme` or `paapeos theme list`: every theme with its colours, and `â–¸` at the one in use. `--json` gives `name`, `own`, `current`, `accent` and `background`.
 - `paapeos theme use <name>`: keeps it as `theme` in the configuration. `paapeos` is the look without a theme.
 - `paapeos theme add <url|file> [--name NAME]`: from a repository on GitHub, the HTTPS address of a `colors.toml`, or a file. Only colours are read from it (64 KiB at most). It is kept in `themes/` beside the configuration, and wins over a built-in theme of the same name.
 - `paapeos theme remove <name>`: one you added.
@@ -625,7 +625,15 @@ Your own bash or zsh, set up by settings. Needs no server. See [make the termina
 ### `paapeos tv pack --module <dir> [--server URL] [--probe-media URL] [--probe-app ID]`
 
 Makes the web package (`.wgt`) of the television prototype
-([ADR 38](../adr/0038-television-client-on-tizen.md)), without a server:
+([ADR 38](../adr/0038-television-client-on-tizen.md)), without a server.
+`paapeos tv pack-android --module <dir> [--server URL] [--probe-media URL]
+[--probe-app ID] [--package ID] [--sdk DIR] [--keystore FILE --key-alias ALIAS]`
+makes the Android TV application (`.apk`) instead
+([ADR 46](../adr/0046-television-client-on-android-tv.md)): the same page
+and module in a WebView host with a leanback entry, compiled, dexed and
+signed with the Android SDK's build tools and a JDK; with no `--keystore`
+a generated debug one signs it, and with one its password comes from
+`PAAPEOS_ANDROID_KEYSTORE_PASSWORD`:
 
 ```sh
 paapeos tv pack --module dist --out paapeos-tv.wgt \
@@ -641,6 +649,9 @@ application reach those origins and no other. `--package-id` sets the
 television's name for it (ten letters or digits). The same files give the
 same bytes. The package is **not signed**: see
 [try the television prototype](../how-to/try-the-tv-prototype.md).
+`pack-android` takes the same settings (with `--package` for the
+application id, `--android` for the host sources, `--sdk` for the SDK
+root) and signs what it makes.
 
 ### `paapeos completions <shell>`
 

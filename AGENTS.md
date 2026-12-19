@@ -51,7 +51,7 @@ apply; see also [CONTRIBUTING.md](CONTRIBUTING.md).
 | `crates/paapeos-agent` | `paapeos-agent`, the machine agent: joins a machine to the pool and runs its tasks (Linux, macOS, Windows) |
 | `crates/paapeos-release` | `paapeos-release`, run by the release workflow and never shipped: the winget manifest and the Homebrew formulas from a release's sums (ADR 43) |
 | `crates/paapeos-service` | installs the two binaries as services of any system: a pure plan per system (systemd, OpenRC, launchd, Windows) and an executor that undoes a failed run |
-| `crates/paapeos-tv` | the television prototype (ADR 38): rules of focus and navigation in plain Rust, and a half compiled only for `wasm32-unknown-unknown`; `app/` holds its page, manifest and style |
+| `crates/paapeos-tv` | the television client (ADR 38, ADR 45): rules of focus and navigation in plain Rust, and a half compiled only for `wasm32-unknown-unknown`; `app/` holds its page, manifest and style, `android/` the Android TV host and manifest |
 | `crates/paapeos-desktop` | the desktop client (ADR 42): the shell in a window of the system's webview, sign-in by approval, the credential in the system's vault; the rules build anywhere, the window behind the `window` feature |
 | `crates/paaped` | the server binary; its `tests/` hold the end-to-end tests (a real server and real agents) |
 | `deploy/install` | the two entry scripts of the one-line installers (`install.sh`, `install.ps1`), served filled in by the server (ADR 43); the only product code that is not Rust |
