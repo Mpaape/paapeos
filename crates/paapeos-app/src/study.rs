@@ -89,7 +89,7 @@ impl Service {
     fn studying<'a>(
         &self,
         asker: &'a Asker,
-    ) -> Result<(&Arc<dyn StudyStore>, &'a str), StudyRefusal> {
+    ) -> Result<(&Arc<dyn StudyStore>, &'a str, String), StudyRefusal> {
         let Some(store) = &self.study else {
             return Err(refused(
                 StudyRefusalKind::Unavailable,
@@ -97,7 +97,11 @@ impl Service {
             ));
         };
         match asker.owner(Own::Study) {
-            Some(person) => Ok((store, person)),
+            Some(person) => Ok((
+                store,
+                person,
+                paapeos_core::roster::state_key(person, asker.generation),
+            )),
             None => Err(refused(
                 StudyRefusalKind::Anonymous,
                 "sign in to study: decks are each person's own",
@@ -112,16 +116,18 @@ impl Service {
     /// A [`StudyRefusal`]: anonymous, or the store failed.
     pub async fn study(&self, asker: &Asker) -> Result<StudyView, StudyRefusal> {
         let now = time::now_unix();
-        let (store, owner) = self.studying(asker)?;
-        let mut decks = store.decks(owner).await.map_err(|e| unavailable(&e))?;
+        let (store, person, owner) = self.studying(asker)?;
+        let mut decks = store.decks(&owner).await.map_err(|e| unavailable(&e))?;
         decks.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
         let mut summaries = Vec::with_capacity(decks.len());
-        for deck in decks {
+        for mut deck in decks {
             let cards = store
-                .cards(owner, deck.id)
+                .cards(&owner, deck.id)
                 .await
                 .map_err(|e| unavailable(&e))?
                 .unwrap_or_default();
+            // Storage is scoped by identity; the public model keeps the name.
+            deck.owner = person.to_string();
             let due = cards.iter().filter(|c| c.schedule.due <= now).count() as u64;
             let new = cards.iter().filter(|c| c.schedule.last.is_none()).count() as u64;
             let next_due = (due == 0)
@@ -136,7 +142,7 @@ impl Service {
             });
         }
         Ok(StudyView {
-            person: Some(owner.to_string()),
+            person: Some(person.to_string()),
             decks: summaries,
             now,
         })
@@ -160,19 +166,27 @@ impl Service {
     }
 
     async fn make_deck(&self, asker: &Asker, name: &str) -> Result<Deck, StudyRefusal> {
-        let (store, owner) = self.studying(asker)?;
+        let (store, person, owner) = self.studying(asker)?;
         let name = clean_text(name, NAME_MAX, "a deck's name")
             .map_err(|reason| refused(StudyRefusalKind::Invalid, reason))?;
-        if store.decks(owner).await.map_err(|e| unavailable(&e))?.len() >= MAX_DECKS {
+        if store
+            .decks(&owner)
+            .await
+            .map_err(|e| unavailable(&e))?
+            .len()
+            >= MAX_DECKS
+        {
             return Err(refused(
                 StudyRefusalKind::Full,
                 format!("a person keeps at most {MAX_DECKS} decks"),
             ));
         }
-        store
-            .create_deck(owner, &name, time::now_unix())
+        let mut deck = store
+            .create_deck(&owner, &name, time::now_unix())
             .await
-            .map_err(|e| unavailable(&e))
+            .map_err(|e| unavailable(&e))?;
+        deck.owner = person.to_string();
+        Ok(deck)
     }
 
     /// Removes one of the caller's decks and its cards.
@@ -194,9 +208,9 @@ impl Service {
     }
 
     async fn remove_deck(&self, asker: &Asker, deck: DeckId) -> Result<(), StudyRefusal> {
-        let (store, owner) = self.studying(asker)?;
+        let (store, _person, owner) = self.studying(asker)?;
         if store
-            .delete_deck(owner, deck)
+            .delete_deck(&owner, deck)
             .await
             .map_err(|e| unavailable(&e))?
         {
@@ -212,9 +226,9 @@ impl Service {
     ///
     /// As [`delete_deck`](Self::delete_deck).
     pub async fn deck_cards(&self, asker: &Asker, deck: DeckId) -> Result<Vec<Card>, StudyRefusal> {
-        let (store, owner) = self.studying(asker)?;
+        let (store, _person, owner) = self.studying(asker)?;
         store
-            .cards(owner, deck)
+            .cards(&owner, deck)
             .await
             .map_err(|e| unavailable(&e))?
             .ok_or_else(|| refused(StudyRefusalKind::NotFound, "you have no such deck"))
@@ -281,9 +295,9 @@ impl Service {
                 format!("a deck holds at most {MAX_CARDS} cards"),
             ));
         }
-        let (store, owner) = self.studying(asker)?;
+        let (store, _person, owner) = self.studying(asker)?;
         store
-            .add_card(owner, deck, &front, &back, time::now_unix())
+            .add_card(&owner, deck, &front, &back, time::now_unix())
             .await
             .map_err(|e| unavailable(&e))?
             .ok_or_else(|| refused(StudyRefusalKind::NotFound, "you have no such deck"))
@@ -318,16 +332,16 @@ impl Service {
         card: CardId,
         grade: Grade,
     ) -> Result<Card, StudyRefusal> {
-        let (store, owner) = self.studying(asker)?;
+        let (store, _person, owner) = self.studying(asker)?;
         let not_found = || refused(StudyRefusalKind::NotFound, "you have no such card");
         let mut found = store
-            .card(owner, card)
+            .card(&owner, card)
             .await
             .map_err(|e| unavailable(&e))?
             .ok_or_else(not_found)?;
         found.schedule = review(&found.schedule, grade, time::now_unix());
         if store
-            .reschedule(owner, card, found.schedule)
+            .reschedule(&owner, card, found.schedule)
             .await
             .map_err(|e| unavailable(&e))?
         {
@@ -355,9 +369,9 @@ impl Service {
     }
 
     async fn remove_card(&self, asker: &Asker, card: CardId) -> Result<(), StudyRefusal> {
-        let (store, owner) = self.studying(asker)?;
+        let (store, _person, owner) = self.studying(asker)?;
         if store
-            .delete_card(owner, card)
+            .delete_card(&owner, card)
             .await
             .map_err(|e| unavailable(&e))?
         {
@@ -525,6 +539,35 @@ mod tests {
             reads: vec![Own::Study],
         }));
         assert_eq!(service.study(&granted).await.unwrap().decks[0].deck, deck);
+    }
+
+    #[tokio::test]
+    async fn a_recycled_name_does_not_inherit_the_former_identitys_decks() {
+        let store = Arc::new(MemoryStore::default());
+        let service = Service::new(Providers::default(), Vec::new(), Duration::from_secs(1))
+            .with_study(store.clone());
+        let original = who("ana");
+        let old = service
+            .create_deck(&original, "Old identity")
+            .await
+            .unwrap();
+        assert_eq!(old.owner, "ana");
+
+        let replacement = original.clone().with_generation(2);
+        let view = service.study(&replacement).await.unwrap();
+        assert_eq!(view.person.as_deref(), Some("ana"));
+        assert!(view.decks.is_empty());
+        let new = service
+            .create_deck(&replacement, "New identity")
+            .await
+            .unwrap();
+        assert_eq!(new.owner, "ana");
+        assert_eq!(service.study(&original).await.unwrap().decks[0].deck, old);
+        assert_eq!(
+            service.study(&replacement).await.unwrap().decks[0].deck,
+            new
+        );
+        assert_eq!(store.decks("ana#2").await.unwrap()[0].owner, "ana#2");
     }
 
     #[tokio::test]

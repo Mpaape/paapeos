@@ -6,7 +6,8 @@ use paapeos_core::comms::{
 };
 use paapeos_core::model::time;
 use paapeos_core::ports::{Channel, OutboxStore, PreparedDelivery};
-use std::sync::Arc;
+use paapeos_core::roster::Roster;
+use std::sync::{Arc, RwLock};
 
 /// Lists a message in its user's notification centre. The notification is
 /// written in the same transaction that marks the delivery delivered, so a
@@ -15,6 +16,7 @@ use std::sync::Arc;
 pub struct CentreChannel {
     store: Arc<dyn OutboxStore>,
     keep: usize,
+    roster: Option<Arc<RwLock<Roster>>>,
 }
 
 impl CentreChannel {
@@ -22,7 +24,20 @@ impl CentreChannel {
     /// notifications.
     #[must_use]
     pub fn new(store: Arc<dyn OutboxStore>, keep: usize) -> CentreChannel {
-        CentreChannel { store, keep }
+        CentreChannel {
+            store,
+            keep,
+            roster: None,
+        }
+    }
+
+    /// Scopes each user address to the roster generation current when the
+    /// delivery is prepared. Without this, the channel keeps legacy
+    /// generation-0 behavior.
+    #[must_use]
+    pub fn with_roster(mut self, roster: Arc<RwLock<Roster>>) -> CentreChannel {
+        self.roster = Some(roster);
+        self
     }
 }
 
@@ -79,11 +94,24 @@ impl Channel for CentreChannel {
     async fn prepare(&self, envelope: &Envelope) -> Result<Box<dyn PreparedDelivery>, Outcome> {
         paapeos_core::comms::validate_user(&envelope.address)
             .map_err(|error| Outcome::failed(Reason::Policy, error.to_string()))?;
+        let user = match &self.roster {
+            Some(roster) => {
+                let generation = roster
+                    .read()
+                    .map_err(|_| {
+                        Outcome::deferred(Reason::Unreachable, "the roster is unavailable")
+                    })?
+                    .generation(&envelope.address)
+                    .unwrap_or(0);
+                paapeos_core::roster::state_key(&envelope.address, generation)
+            }
+            None => envelope.address.clone(),
+        };
         let message = &envelope.message;
         Ok(Box::new(Listing {
             store: self.store.clone(),
             notice: CentreNotice {
-                user: envelope.address.clone(),
+                user,
                 delivery: envelope.delivery,
                 kind: message.kind,
                 priority: message.priority,

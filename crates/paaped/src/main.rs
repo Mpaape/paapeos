@@ -427,10 +427,10 @@ async fn serve(
         }
         for (name, entry) in &config.comms.channels {
             if entry.adapter == "centre" {
-                let centre: Arc<dyn Channel> = Arc::new(CentreChannel::new(
-                    stores.outbox.clone(),
-                    NOTIFICATIONS_KEPT,
-                ));
+                let centre: Arc<dyn Channel> = Arc::new(
+                    CentreChannel::new(stores.outbox.clone(), NOTIFICATIONS_KEPT)
+                        .with_roster(auth.roster_handle()),
+                );
                 channels.insert(name.clone(), centre);
             }
         }

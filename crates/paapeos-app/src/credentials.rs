@@ -12,7 +12,8 @@ use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
 use paapeos_core::people::{Own, OwnGrant};
 use paapeos_core::ports::{AuditLog, StateStore};
 use paapeos_core::session::SecretDigest;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 /// Where the records live in the state store.
 const KEY_PREFIX: &str = "credentials/";
@@ -101,6 +102,13 @@ pub struct Credentials {
     /// Held while a name is checked and a credential written, so two
     /// requests cannot take the same name.
     issuing: tokio::sync::Mutex<()>,
+    /// Verification holds a read lock through its last-use write; revocation
+    /// holds the write lock through every delete, so no use can be recreated
+    /// after its credential has gone.
+    lifecycle: tokio::sync::RwLock<()>,
+    /// The last use noted in this process, used to avoid reading the separate
+    /// last-use key on every authentication.
+    last_used: Mutex<HashMap<String, u64>>,
 }
 
 impl Credentials {
@@ -111,6 +119,8 @@ impl Credentials {
             store,
             audit,
             issuing: tokio::sync::Mutex::new(()),
+            lifecycle: tokio::sync::RwLock::new(()),
+            last_used: Mutex::new(HashMap::new()),
         }
     }
 
@@ -144,15 +154,26 @@ impl Credentials {
         now: u64,
         owned: impl Fn(&CredentialRecord) -> bool,
     ) -> Result<Option<(Principal, ActorKind, Option<OwnGrant>)>, CredentialError> {
+        let _lifecycle = self.lifecycle.read().await;
+        // Authentication reads only the credential record. Last use is
+        // throttled in memory rather than read back on every request.
         let Some(record) = self.record(id).await? else {
             return Ok(None);
         };
         let valid = record.secret.matches(presented) && record.live(now) && owned(&record);
-        if valid
-            && record
-                .last_used_at
-                .is_none_or(|last| now >= last + USE_EVERY)
-        {
+        let note = valid && {
+            let mut noted = self.last_used.lock().unwrap_or_else(|e| e.into_inner());
+            if noted
+                .get(id)
+                .is_some_and(|last| now.saturating_sub(*last) < USE_EVERY)
+            {
+                false
+            } else {
+                noted.insert(id.to_string(), now);
+                true
+            }
+        };
+        if note {
             // Best effort: a store that cannot note the use still lets the
             // program in; the list then shows an older use.
             let _ = self
@@ -176,6 +197,9 @@ impl Credentials {
             ));
         }
         let mut all = self.all().await?;
+        for record in &mut all {
+            record.last_used_at = self.read_last_used(&record.id).await;
+        }
         all.sort_by(|a, b| {
             b.created_at
                 .cmp(&a.created_at)
@@ -324,6 +348,9 @@ impl Credentials {
             })?;
         let bytes = serde_json::to_vec(&record)
             .map_err(|error| CredentialError::Store(error.to_string()))?;
+        // Cleanup and revocation cannot mistake the index's earlier write
+        // for an orphan while the record is being written.
+        let _lifecycle = self.lifecycle.write().await;
         let mut written = self
             .store
             .put(&name_key(&record.name), record.id.clone().into_bytes())
@@ -379,6 +406,7 @@ impl Credentials {
                 "only an operator may revoke a credential".into(),
             ));
         }
+        let _lifecycle = self.lifecycle.write().await;
         let Some(record) = self.record(id).await? else {
             return Ok(None);
         };
@@ -400,18 +428,39 @@ impl Credentials {
                     "the request could not be recorded, so nothing was revoked: {error}"
                 ))
             })?;
-        // The record first: once it is gone, the token is refused. The
-        // name stays held until its index goes too.
-        let mut deleted = self.store.delete(&key(id)).await;
-        if deleted.is_ok() {
-            deleted = self.store.delete(&name_key(&record.name)).await;
+        // Always try every key. The record decides whether the credential is
+        // revoked; index and last-use failures are reported as leftovers.
+        let record_deleted = self.store.delete(&key(id)).await;
+        let name_deleted = self.store.delete(&name_key(&record.name)).await;
+        let used_deleted = self.store.delete(&used_key(id)).await;
+        self.last_used
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        let mut failures = Vec::new();
+        if let Err(error) = &record_deleted {
+            failures.push(format!("credential record: {error}"));
         }
-        if deleted.is_ok() {
-            deleted = self.store.delete(&used_key(id)).await;
+        if let Err(error) = &name_deleted {
+            failures.push(format!("name index: {error}"));
         }
-        let outcome = match deleted {
-            Ok(()) => AuditOutcome::Succeeded,
-            Err(error) => AuditOutcome::Failed(error.to_string()),
+        if let Err(error) = &used_deleted {
+            failures.push(format!("last-use entry: {error}"));
+        }
+        let detail = if failures.is_empty() {
+            String::new()
+        } else if record_deleted.is_err() {
+            format!("the credential was not revoked; {}", failures.join("; "))
+        } else {
+            format!(
+                "the credential was revoked, but leftover state remains: {}",
+                failures.join("; ")
+            )
+        };
+        let outcome = if failures.is_empty() {
+            AuditOutcome::Succeeded
+        } else {
+            AuditOutcome::Failed(detail.clone())
         };
         let done = event(&by.name, REVOKE_ACTION, &target, outcome, now);
         self.audit.record(done.clone()).await.map_err(|error| {
@@ -419,7 +468,11 @@ impl Credentials {
                 "the revocation was tried but its result could not be recorded: {error}"
             ))
         })?;
-        Ok(Some(done))
+        if failures.is_empty() {
+            Ok(Some(done))
+        } else {
+            Err(CredentialError::Store(detail))
+        }
     }
 
     /// Revokes every credential selected by `matches`, as `by` with
@@ -462,6 +515,74 @@ impl Credentials {
         }
     }
 
+    /// Removes last-use entries with no credential and name indexes that
+    /// point to no credential. Returns how many orphaned keys were removed.
+    ///
+    /// # Errors
+    ///
+    /// [`CredentialError::Store`] when a key cannot be inspected or removed;
+    /// every other orphan is still tried.
+    pub async fn cleanup_orphans(&self) -> Result<usize, CredentialError> {
+        let _lifecycle = self.lifecycle.write().await;
+        let mut removed = 0;
+        let mut first = None;
+        for prefix in [USED_PREFIX, NAME_PREFIX] {
+            let keys = self
+                .store
+                .keys(prefix)
+                .await
+                .map_err(|error| CredentialError::Store(error.to_string()))?;
+            for orphan in keys {
+                let suffix = orphan.trim_start_matches(prefix);
+                let id = if prefix == USED_PREFIX {
+                    suffix.to_string()
+                } else {
+                    match self.store.get(&orphan).await {
+                        Ok(Some(bytes)) => String::from_utf8(bytes).unwrap_or_default(),
+                        Ok(None) => {
+                            // A concurrent external removal needs no cleanup.
+                            continue;
+                        }
+                        Err(error) => {
+                            first.get_or_insert_with(|| {
+                                CredentialError::Store(format!("{orphan}: {error}"))
+                            });
+                            continue;
+                        }
+                    }
+                };
+                let credential = match self.record(&id).await {
+                    Ok(record) => record,
+                    Err(error) => {
+                        first.get_or_insert(error);
+                        continue;
+                    }
+                };
+                if credential.is_some() {
+                    continue;
+                }
+                match self.store.delete(&orphan).await {
+                    Ok(()) => {
+                        removed += 1;
+                        self.last_used
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(&id);
+                    }
+                    Err(error) => {
+                        first.get_or_insert_with(|| {
+                            CredentialError::Store(format!("{orphan}: {error}"))
+                        });
+                    }
+                }
+            }
+        }
+        match first {
+            Some(error) => Err(error),
+            None => Ok(removed),
+        }
+    }
+
     async fn record(&self, id: &str) -> Result<Option<CredentialRecord>, CredentialError> {
         if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Ok(None);
@@ -474,20 +595,20 @@ impl Credentials {
         else {
             return Ok(None);
         };
-        let Ok(mut record) = serde_json::from_slice::<CredentialRecord>(&bytes) else {
+        let Ok(record) = serde_json::from_slice::<CredentialRecord>(&bytes) else {
             return Ok(None);
         };
-        // When it was last used is read apart; a store that cannot say
-        // leaves it unknown.
-        record.last_used_at = self
-            .store
+        Ok(Some(record))
+    }
+
+    async fn read_last_used(&self, id: &str) -> Option<u64> {
+        self.store
             .get(&used_key(id))
             .await
             .ok()
             .flatten()
             .and_then(|bytes| String::from_utf8(bytes).ok())
-            .and_then(|text| text.parse().ok());
-        Ok(Some(record))
+            .and_then(|text| text.parse().ok())
     }
 
     async fn all(&self) -> Result<Vec<CredentialRecord>, CredentialError> {
