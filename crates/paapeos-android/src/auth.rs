@@ -25,6 +25,17 @@ pub enum Session {
 /// Errors while contacting the configured server.
 pub type AuthError = ClientError;
 
+/// Removes the saved credential for the given server.
+///
+/// # Errors
+/// Returns a vault error when the credential or its Android Keystore key
+/// cannot be removed.
+pub fn logout(server: &str, vault: &impl Vault) -> Result<(), paapeos_desktop::vault::VaultError> {
+    let config = ClientConfig::new(server)
+        .map_err(|error| paapeos_desktop::vault::VaultError::Failed(error.to_string()))?;
+    vault.forget(config.base().as_str())
+}
+
 /// Checks the Android vault and server before starting sign-in.
 ///
 /// # Errors
@@ -112,4 +123,35 @@ pub enum FinishError {
     /// Android could not persist the credential.
     #[error(transparent)]
     Vault(#[from] paapeos_desktop::vault::VaultError),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_desktop::vault::MemoryVault;
+
+    #[test]
+    fn logout_forgets_only_the_named_server_credential() {
+        let vault = MemoryVault::default();
+        vault
+            .store("https://one.example.org/", "token-one")
+            .unwrap();
+        vault
+            .store("https://two.example.org/", "token-two")
+            .unwrap();
+
+        logout("https://one.example.org/", &vault).unwrap();
+
+        assert_eq!(vault.load("https://one.example.org/").unwrap(), None);
+        assert_eq!(
+            vault.load("https://two.example.org/").unwrap().as_deref(),
+            Some("token-two")
+        );
+    }
+
+    #[test]
+    fn logout_rejects_invalid_server_addresses() {
+        let vault = MemoryVault::default();
+        assert!(logout("javascript:alert(1)", &vault).is_err());
+    }
 }
