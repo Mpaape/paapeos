@@ -1,9 +1,9 @@
 //! Android entry point for the native Wry shell.
 
 use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::WindowBuilder;
-use wry::WebViewBuilder;
+use wry::{NewWindowResponse, WebViewBuilder};
 
 #[derive(Default)]
 struct LaunchData {
@@ -107,6 +107,79 @@ enum ShellEvent {
     Service(paapeos_client::Url),
 }
 type SessionSlot = std::sync::Arc<std::sync::Mutex<Option<(String, Option<String>)>>>;
+
+fn queue_service_open(
+    address: &str,
+    session: &SessionSlot,
+    proxy: &EventLoopProxy<ShellEvent>,
+) -> bool {
+    let Ok(url) = paapeos_client::Url::parse(address) else {
+        return false;
+    };
+    let local_shell = url.scheme() == "http"
+        && url
+            .host_str()
+            .is_some_and(|host| host.ends_with(".localhost"));
+    let service_id = if local_shell {
+        let Some(id) = url.path().strip_prefix("/service/") else {
+            return false;
+        };
+        let id = id.split('/').next().unwrap_or_default();
+        if id.is_empty()
+            || id.len() > 128
+            || !id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        {
+            return false;
+        }
+        Some(id.to_owned())
+    } else {
+        if !matches!(url.scheme(), "http" | "https")
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return false;
+        }
+        None
+    };
+    let Some((server, token)) = session.lock().ok().and_then(|slot| slot.clone()) else {
+        return false;
+    };
+    let proxy = proxy.clone();
+    std::thread::spawn(move || {
+        let result = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| error.to_string())
+            .and_then(|runtime| {
+                match service_id {
+                    Some(id) => runtime.block_on(crate::auth::declared_service(
+                        &server,
+                        token.as_deref(),
+                        &id,
+                    )),
+                    None => runtime.block_on(crate::auth::declared_service_url(
+                        &server,
+                        token.as_deref(),
+                        &url,
+                    )),
+                }
+                .map_err(|error| error.to_string())
+            });
+        match result {
+            Ok(url) => {
+                let _ = proxy.send_event(ShellEvent::Service(url));
+            }
+            Err(error) => {
+                let error = serde_json::to_string(&error).unwrap_or_default();
+                let _ = proxy.send_event(ShellEvent::Script(format!("showStatus({error})")));
+            }
+        }
+    });
+    true
+}
 
 #[allow(unsafe_code)]
 fn start_service_activity(url: &paapeos_client::Url) -> Result<(), String> {
@@ -268,6 +341,14 @@ fn run_shell() {
                     }
                 });
                 false
+            }
+        })
+        .with_new_window_req_handler({
+            let proxy = proxy.clone();
+            let session = session.clone();
+            move |address, _features| {
+                let _ = queue_service_open(&address, &session, &proxy);
+                NewWindowResponse::Deny
             }
         })
         .with_ipc_handler({
