@@ -5,6 +5,13 @@
 # verified, not started.
 set -eu
 dnf install -y -q /rpms/paapeos-*"$1".rpm >/dev/null
+# The generated token is root-only, random, and loaded like systemd does in
+# this container without a service manager.
+test "$(stat -c %U:%a /etc/paapeos/operator.token)" = root:600
+grep -Eq '^[0-9a-f]{64}$' /etc/paapeos/operator.token
+token_sum=$(sha256sum /etc/paapeos/operator.token)
+install -d -m 0700 /run/credentials/paapeos.service
+install -m 0600 /etc/paapeos/operator.token /run/credentials/paapeos.service/operator.token
 paapeos --version
 paapeos-agent --version
 paaped --check
@@ -25,11 +32,13 @@ until paapeos --url http://127.0.0.1:8080 ping; do
   sleep 0.5
 done
 paapeos --url http://127.0.0.1:8080 version
+paapeos --url http://127.0.0.1:8080 --token-file /etc/paapeos/operator.token status
 kill "$server"
 # An edited configuration survives a reinstall; removing keeps it aside.
 echo "# mine" >> /etc/paapeos/config.toml
 dnf reinstall -y -q /rpms/paapeos-server-*"$1".rpm >/dev/null
 grep -q "# mine" /etc/paapeos/config.toml
+test "$token_sum" = "$(sha256sum /etc/paapeos/operator.token)"
 dnf remove -y -q paapeos paapeos-server paapeos-agent >/dev/null
 test ! -e /usr/bin/paapeos-agent
 test ! -e /var/lib/paapeos-agent

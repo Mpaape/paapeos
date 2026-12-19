@@ -36,7 +36,11 @@ publishes, so what it checks and what it never does has to be written down.
 | A **winget manifest** and a **Homebrew formula**, as files of each release | people who submit them to winget-pkgs or keep a tap | generated with the right checksums at release time; publishing them is the maintainers' choice, not the workflow's |
 
 Every form installs the same binaries from the same release. None has a
-feature the others lack.
+feature the others lack. The Debian and RPM server packages start in token
+mode, not with an operator for every local shell: their install scripts
+create a 64-hex-character operator token once, mode 0600 and owned by root,
+never replacing it. systemd loads that root-only file as a credential for
+the otherwise unprivileged service.
 
 ### How the line checks what it runs
 

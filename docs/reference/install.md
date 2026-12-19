@@ -107,6 +107,15 @@ use whenever there is one.
 | A container | `ghcr.io/<owner>/paapeos:<version>` ([Compose](../tutorials/first-deploy-compose.md), [Kubernetes](../tutorials/first-deploy-kubernetes.md)) | the image | remove the deployment |
 | macOS or Linux, with Homebrew | the release's `paapeos.rb` in a tap: `brew install <tap>/paapeos` | the command, its manual pages and completions | `brew uninstall paapeos` |
 
+The Debian and RPM `paapeos-server` packages start with token sign-in, not
+open authentication. On the first install each creates
+`/etc/paapeos/operator.token` if it is missing: 64 random hexadecimal
+characters, mode `0600`, owned by root. Reinstalling never replaces it. Read
+it as root to sign in, for example with
+`paapeos --url http://127.0.0.1:8080 --token-file /etc/paapeos/operator.token status`.
+systemd gives the service its own credential copy; the root-only file is not
+readable by other local users.
+
 ## Not yet
 
 Planned separately (ADR 43), and not done by this release:
