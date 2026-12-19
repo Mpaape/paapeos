@@ -63,7 +63,7 @@ public final class PlayerActivity extends Activity {
     private void prepare(SurfaceHolder holder) {
         try {
             player = new MediaPlayer();
-            player.setDisplay(holder.getSurface());
+            player.setDisplay(holder);
             player.setDataSource(url);
             player.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
                 @Override

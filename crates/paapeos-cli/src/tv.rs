@@ -465,7 +465,7 @@ fn build_android_in(
     std::fs::copy(dex_dir.join("classes.dex"), staging.join("classes.dex"))
         .map_err(|error| PackError::Read(dex_dir.join("classes.dex"), error))?;
     run_tool(
-        &build_tools.join(exe_name("aapt2")),
+        &build_tools.join(exe_name("aapt")),
         &[
             "add".to_owned(),
             base.to_string_lossy().into_owned(),
