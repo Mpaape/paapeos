@@ -78,6 +78,41 @@ pub async fn request_approval(server: &str) -> Result<Approval, AuthError> {
     signin::ask(&client, "paapeOS Android").await
 }
 
+/// Resolves the URL of a service declared by this server for isolated display.
+///
+/// # Errors
+/// Returns an error if the caller cannot read the service registry or the
+/// service is absent, malformed, or lacks a usable URL.
+pub async fn declared_service(
+    server: &str,
+    credential: Option<&str>,
+    service_id: &str,
+) -> Result<paapeos_client::Url, AuthError> {
+    let mut config = ClientConfig::new(server)?;
+    if let Some(credential) = credential {
+        config = config.with_token(credential.to_owned());
+    }
+    let services = Client::new(config)?.services().await?;
+    let service = services
+        .into_iter()
+        .find(|service| service.service.id == service_id)
+        .ok_or_else(|| ClientError::Config("service is not declared".into()))?;
+    let address = service
+        .service
+        .url
+        .ok_or_else(|| ClientError::Config("declared service has no URL".into()))?;
+    let url = paapeos_client::Url::parse(&address)
+        .map_err(|_| ClientError::Config("declared service URL is invalid".into()))?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(ClientError::Config("declared service URL is unsafe".into()));
+    }
+    Ok(url)
+}
+
 /// Redeems a single-use invitation and stores the returned device credential.
 ///
 /// # Errors

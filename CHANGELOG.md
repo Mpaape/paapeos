@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- The Android shell signs in with a server address or device invitation, shows the device approval code without blocking its UI, stores the per-server credential in Android Keystore, and opens the authenticated shell through its private loopback bridge. Launch links are read from the Android activity intent.
+- The Android shell signs in with a server address or device invitation, shows the device approval code without blocking its UI, stores the per-server credential in Android Keystore, and opens `/shell` through its private loopback bridge. Links to declared services are checked against the authenticated service registry and opened in a separate, credential-free Activity. Launch and shared links are read from Android intents.
 
 ### Security
 
