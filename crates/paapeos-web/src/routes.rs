@@ -207,6 +207,7 @@ pub fn page_path(module: Module) -> &'static str {
         Module::Code => "/code",
         Module::Agents => "/agents",
         Module::Network => "/network",
+        Module::Networking => "/networking",
         Module::Security => "/security",
         Module::Infra => "/infra",
         Module::Storage => "/storage",
@@ -592,6 +593,13 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "One way into the lab from outside: whether it can work, its devices, and letting one in (operators)",
             || get(pages::network_access),
+        ),
+        route(
+            "GET",
+            "/networking",
+            Page,
+            "Ports, bandwidth, speed tests and network health checks",
+            || get(pages::networking),
         ),
         route(
             "GET",
@@ -1295,6 +1303,13 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "DNS servers and how each resolves every name",
             || get(api::api_network),
+        ),
+        route(
+            "GET",
+            "/api/v1/networking",
+            Api,
+            "Probed ports and health checks, interface throughput and speed test results",
+            || get(api::api_networking),
         ),
         route(
             "GET",

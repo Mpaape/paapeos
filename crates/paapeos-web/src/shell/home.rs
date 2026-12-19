@@ -165,6 +165,7 @@ fn words_of(module: Module) -> Vec<String> {
         Module::Infra => "server servidor cluster workload node cpu memory memoria",
         Module::Pool => "machine maquina task tarefa tarea",
         Module::Storage => "disk disco volume nas backup zfs",
+        Module::Networking => "speed velocidade banda bandwidth port porta ping latencia latency",
         Module::Network => "dns vpn firewall adblock dhcp",
         Module::Security => {
             "security seguridad seguranca https certificate certificado reach tunnel trust"

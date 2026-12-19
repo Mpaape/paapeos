@@ -561,6 +561,117 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot) {
         },
     );
 
+    out.heading("Networking");
+    let networking = &snapshot.networking;
+    let networking_empty = matches!(networking.ports, Section::NotConfigured)
+        && matches!(networking.health, Section::NotConfigured)
+        && networking.bandwidth.is_empty()
+        && networking.speed_tests.is_empty()
+        && !networking.builtin_speedtest.status.enabled
+        && networking.builtin_speedtest.results.is_empty();
+    if networking_empty {
+        out.line("Not configured.");
+    }
+    let builtin = &networking.builtin_speedtest;
+    if builtin.status.enabled || !builtin.results.is_empty() {
+        let state = if builtin.status.running {
+            "running"
+        } else if builtin.status.enabled {
+            "enabled"
+        } else {
+            "disabled"
+        };
+        let mut line = format!(
+            "- Speed test (paapeOS): {state}, every {} min, {} results kept",
+            builtin.status.interval_minutes,
+            builtin.results.len()
+        );
+        if let Some(latest) = builtin.results.first() {
+            if let Some(error) = &latest.error {
+                line.push_str(&format!(", latest failed ({error})"));
+            } else if let Some(download) = latest.download_bits_per_second {
+                let upload = latest.upload_bits_per_second.unwrap_or(0);
+                #[allow(clippy::cast_precision_loss)]
+                let (down, up) = (download as f64 / 1_000_000.0, upload as f64 / 1_000_000.0);
+                line.push_str(&format!(", latest {down:.1} Mbps down, {up:.1} Mbps up"));
+            }
+        }
+        out.line(line);
+    }
+    match &networking.ports {
+        Section::Ready(ports) => {
+            let open = ports.iter().filter(|port| port.open).count();
+            let closed: Vec<&str> = ports
+                .iter()
+                .filter(|port| !port.open)
+                .map(|port| port.name.as_str())
+                .collect();
+            let mut line = format!("- Ports: {} of {} open", open, ports.len());
+            if !closed.is_empty() {
+                line.push_str(&format!(", closed: {}", closed.join(", ")));
+            }
+            out.line(line);
+        }
+        Section::NotConfigured => {}
+        Section::Failed(error) => out.line(format!("- Ports: failed to load ({error})")),
+    }
+    match &networking.health {
+        Section::Ready(checks) => {
+            let up = checks.iter().filter(|check| check.up).count();
+            let down: Vec<&str> = checks
+                .iter()
+                .filter(|check| !check.up)
+                .map(|check| check.name.as_str())
+                .collect();
+            let mut line = format!("- Network health: {} of {} up", up, checks.len());
+            if !down.is_empty() {
+                line.push_str(&format!(", down: {}", down.join(", ")));
+            }
+            out.line(line);
+        }
+        Section::NotConfigured => {}
+        Section::Failed(error) => out.line(format!("- Network health: failed to load ({error})")),
+    }
+    for source in &networking.bandwidth {
+        match &source.data {
+            Section::Ready(bandwidth) => out.line(format!(
+                "- {}: {} interfaces, {}/s in, {}/s out",
+                source.name,
+                bandwidth.interfaces.len(),
+                format::bytes(LANG, bandwidth.receive_bytes_per_second),
+                format::bytes(LANG, bandwidth.transmit_bytes_per_second)
+            )),
+            Section::NotConfigured => {}
+            Section::Failed(error) => {
+                out.line(format!("- {}: failed to load ({error})", source.name));
+            }
+        }
+    }
+    for source in &networking.speed_tests {
+        match &source.data {
+            Section::Ready(tests) => {
+                let line = match tests.results.first() {
+                    Some(latest) => {
+                        let download =
+                            latest.download_bits_per_second.unwrap_or(0) as f64 / 1_000_000.0;
+                        let upload =
+                            latest.upload_bits_per_second.unwrap_or(0) as f64 / 1_000_000.0;
+                        format!(
+                            "- {}: {} results, latest {download:.1} Mbps down, {upload:.1} Mbps up",
+                            source.name, tests.total
+                        )
+                    }
+                    None => format!("- {}: no results", source.name),
+                };
+                out.line(line);
+            }
+            Section::NotConfigured => {}
+            Section::Failed(error) => {
+                out.line(format!("- {}: failed to load ({error})", source.name));
+            }
+        }
+    }
+
     out.heading("Media");
     let media = &snapshot.media;
     if media.servers.is_empty()
