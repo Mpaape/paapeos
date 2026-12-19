@@ -19,7 +19,7 @@ fn run_shell() {
         .expect("create Android window");
     let _webview = WebViewBuilder::new()
         .with_url("https://localhost/")
-        .build()
+        .build(&window)
         .expect("create Android webview");
     event_loop.run(|event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
