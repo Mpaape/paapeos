@@ -621,7 +621,15 @@ Your own bash or zsh, set up by settings. Needs no server. See [make the termina
 ### `paapeos tv pack --module <dir> [--server URL] [--probe-media URL] [--probe-app ID]`
 
 Makes the web package (`.wgt`) of the television prototype
-([ADR 38](../adr/0038-television-client-on-tizen.md)), without a server:
+([ADR 38](../adr/0038-television-client-on-tizen.md)), without a server.
+`paapeos tv pack-android --module <dir> [--server URL] [--probe-media URL]
+[--probe-app ID] [--package ID] [--sdk DIR] [--keystore FILE --key-alias ALIAS]`
+makes the Android TV application (`.apk`) instead
+([ADR 45](../adr/0045-television-client-on-android-tv.md)): the same page
+and module in a WebView host with a leanback entry, compiled, dexed and
+signed with the Android SDK's build tools and a JDK; with no `--keystore`
+a generated debug one signs it, and with one its password comes from
+`PAAPEOS_ANDROID_KEYSTORE_PASSWORD`:
 
 ```sh
 paapeos tv pack --module dist --out paapeos-tv.wgt \
@@ -637,6 +645,9 @@ application reach those origins and no other. `--package-id` sets the
 television's name for it (ten letters or digits). The same files give the
 same bytes. The package is **not signed**: see
 [try the television prototype](../how-to/try-the-tv-prototype.md).
+`pack-android` takes the same settings (with `--package` for the
+application id, `--android` for the host sources, `--sdk` for the SDK
+root) and signs what it makes.
 
 ### `paapeos completions <shell>`
 

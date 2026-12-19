@@ -108,6 +108,31 @@ opened when this was written.
 
 The application appears among the television's apps as paapeOS.
 
+## Pack and install for Android TV
+
+The same module, page and diagnosis page are packaged for Android TV
+([ADR 45](../adr/0045-television-client-on-android-tv.md)): an installed
+application whose host is a WebView and a small bridge to the system
+(leaving, opening another application or address, and the player). You
+need the Android SDK (build tools, a platform) and a JDK; the packer
+finds the SDK in `--sdk` or `ANDROID_HOME`:
+
+```sh
+cargo run -p paapeos-cli -- tv pack-android --module dist \
+    --out paapeos-tv.apk --server https://paapeos.example.org \
+    --probe-media https://media.example.org/film.mkv \
+    --probe-app org.example.player
+adb install paapeos-tv.apk
+```
+
+With no `--keystore` the application is signed with a debug keystore
+made for the occasion, which is enough to install and try it; with
+`--keystore` and `--key-alias`, its password comes from
+`PAAPEOS_ANDROID_KEYSTORE_PASSWORD`. The application appears among the
+television's apps as paapeOS, with a leanback launcher entry. On the
+diagnosis page, the player check plays through the host's player and
+the last check opens the other application by intent.
+
 ## What to photograph
 
 Open **Diagnosis** from the home screen and move up and down a few times
@@ -119,7 +144,7 @@ first, so the frame counter has something to count. Each line is a check:
 | Load time | milliseconds from the start of the page to the first screen |
 | Frames while navigating | frames per second, the longest frame and how many were slow, measured for 0.7 s after every key |
 | Server | whether the server answers over https, and if not, which of the reasons a page can tell apart |
-| Player (AVPlay) | whether the television's player opens the media address, every audio and subtitle track it finds, whether it plays and changes track |
+| Player | whether the television's player (AVPlay on Tizen, the host's player on Android TV) opens the media address, every audio and subtitle track it finds, whether it plays and changes track |
 | Open another app | whether the application is installed; the centre key on this line opens it |
 
 The centre key on a line runs that check again (on Frames, it starts the
