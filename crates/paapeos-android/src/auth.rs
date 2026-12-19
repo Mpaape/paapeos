@@ -67,6 +67,22 @@ pub async fn request_approval(server: &str) -> Result<Approval, AuthError> {
     signin::ask(&client, "paapeOS Android").await
 }
 
+/// Redeems a single-use invitation and stores the returned device credential.
+///
+/// # Errors
+/// Returns an error when the address or ticket is invalid, the server refuses
+/// the invitation, or the Android vault cannot persist the credential.
+pub async fn redeem_invitation(
+    server: &str,
+    ticket: &str,
+    vault: &impl Vault,
+) -> Result<String, FinishError> {
+    let config = ClientConfig::new(server)?;
+    let credential = Client::new(config.clone())?.enrol_device(ticket).await?;
+    vault.store(config.base().as_str(), &credential.access_token)?;
+    Ok(credential.access_token)
+}
+
 /// Waits for approval and persists the resulting credential in the Android vault.
 ///
 /// # Errors
