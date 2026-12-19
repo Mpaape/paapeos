@@ -71,6 +71,11 @@ fn lab(pool_on: bool) -> Lab {
 
 /// As [`lab`], installing `version`.
 fn lab_with(pool_on: bool, version: &str) -> Lab {
+    lab_with_public(pool_on, version, None)
+}
+
+/// As [`lab_with`], with a configured public address when given.
+fn lab_with_public(pool_on: bool, version: &str, public_url: Option<&str>) -> Lab {
     let raw = format!(
         "mode = \"token\"\n\
          [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
@@ -108,7 +113,10 @@ fn lab_with(pool_on: bool, version: &str) -> Lab {
         service: Arc::new(service),
         adapters: Vec::new(),
         config: Config::default(),
-        server: ServerSettings::default(),
+        server: ServerSettings {
+            public_url: public_url.map(str::to_string),
+            ..ServerSettings::default()
+        },
         auth: Auth::from_settings(&auth_settings).unwrap().with_sessions(
             store.clone(),
             store.clone(),
@@ -441,6 +449,42 @@ async fn an_operator_creates_an_enrolment_token_and_gets_the_command_to_copy() {
 }
 
 #[tokio::test]
+async fn enrolment_uses_the_public_address_and_warns_when_it_is_plain_http() {
+    let configured = lab_with_public(true, "1.2.3", Some("https://paapeos.example.org/lab/"));
+    let operator = Browser::sign_in(&configured, OPERATOR).await;
+    let created = operator
+        .send_with(
+            &configured,
+            ENROL,
+            &[("ttl", "900")],
+            &[("host", "ignored.example.org")],
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::OK, "{}", created.body);
+    assert!(created
+        .body
+        .contains(" paapeos-agent join --url https://paapeos.example.org/lab<"));
+    assert!(!created.body.contains("This line uses plain HTTP"));
+
+    let lab = lab(true);
+    let operator = Browser::sign_in(&lab, OPERATOR).await;
+    let created = operator
+        .send_with(
+            &lab,
+            ENROL,
+            &[("ttl", "900")],
+            &[("host", "lab.example.org:8080")],
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::OK, "{}", created.body);
+    assert!(created.body.contains("This line uses plain HTTP"));
+    assert!(created.body.contains("without TLS"));
+    assert!(created.body.contains("HISTCONTROL=ignorespace"));
+    assert!(created.body.contains("HIST_IGNORE_SPACE"));
+    assert!(created.body.contains("history -d"));
+}
+
+#[tokio::test]
 async fn a_host_that_is_not_a_plain_address_is_never_put_in_the_command() {
     let lab = lab(true);
     let operator = Browser::sign_in(&lab, OPERATOR).await;
@@ -514,7 +558,7 @@ async fn the_install_scripts_are_served_and_the_page_gives_their_lines() {
     assert!(created.body.contains("sha256sum -c"));
     assert!(created.body.contains("shasum -a 256 -c"));
     // The lines are text in the page, escaped: copied, they are the lines.
-    assert!(created.body.contains("f=$(mktemp) &amp;&amp; curl"));
+    assert!(created.body.contains(" f=$(mktemp) &amp;&amp; curl"));
     assert!(created.body.contains("-o &quot;$f&quot;"));
     assert!(!created.body.contains(" && ") && !created.body.contains("-o \"$f\""));
 
@@ -726,7 +770,7 @@ async fn with_the_pool_off_every_pool_page_says_it_is_not_configured() {
 }
 
 #[test]
-fn the_server_address_comes_from_the_host_and_the_proxys_scheme() {
+fn the_server_address_prefers_the_configuration_then_the_request() {
     use crate::controllers::actions::server_url;
     let headers = |pairs: &[(&'static str, &'static str)]| {
         let mut map = HeaderMap::new();
@@ -736,34 +780,47 @@ fn the_server_address_comes_from_the_host_and_the_proxys_scheme() {
         map
     };
     assert_eq!(
-        server_url(&headers(&[("host", "192.0.2.10:8080")])).as_deref(),
+        server_url(&headers(&[("host", "192.0.2.10:8080")]), None).as_deref(),
         Some("http://192.0.2.10:8080")
     );
     assert_eq!(
-        server_url(&headers(&[
-            ("host", "lab.example.org"),
-            ("x-forwarded-proto", "https")
-        ]))
+        server_url(
+            &headers(&[("host", "lab.example.org"), ("x-forwarded-proto", "https")]),
+            None
+        )
         .as_deref(),
         Some("https://lab.example.org")
     );
     assert_eq!(
-        server_url(&headers(&[("host", "[2001:db8::1]:8080")])).as_deref(),
+        server_url(&headers(&[("host", "[2001:db8::1]:8080")]), None).as_deref(),
         Some("http://[2001:db8::1]:8080")
     );
     // A scheme a proxy should never send falls back to http.
     assert_eq!(
-        server_url(&headers(&[
-            ("host", "lab.example.org"),
-            ("x-forwarded-proto", "javascript")
-        ]))
+        server_url(
+            &headers(&[
+                ("host", "lab.example.org"),
+                ("x-forwarded-proto", "javascript")
+            ]),
+            None
+        )
         .as_deref(),
         Some("http://lab.example.org")
     );
     for host in ["", "-lab", ".lab", "lab example", "lab$(id)", "lab/../x"] {
         let mut map = HeaderMap::new();
         map.insert("host", HeaderValue::from_str(host).unwrap());
-        assert_eq!(server_url(&map), None, "{host:?}");
+        assert_eq!(server_url(&map, None), None, "{host:?}");
     }
-    assert_eq!(server_url(&HeaderMap::new()), None);
+    assert_eq!(server_url(&HeaderMap::new(), None), None);
+    // The configured public address needs no request headers and cannot be
+    // replaced by a forged Host or proxy scheme.
+    assert_eq!(
+        server_url(
+            &headers(&[("host", "lab$(id)"), ("x-forwarded-proto", "http")]),
+            Some("https://paapeos.example.org/lab/")
+        )
+        .as_deref(),
+        Some("https://paapeos.example.org/lab")
+    );
 }

@@ -78,8 +78,8 @@ pub mod limits {
     pub const ENROLMENT_TTL_MIN_SECONDS: u64 = 60;
     /// Longest validity of an enrolment token: seven days.
     pub const ENROLMENT_TTL_MAX_SECONDS: u64 = 7 * 86_400;
-    /// Validity of an enrolment token that does not set one: one hour.
-    pub const ENROLMENT_TTL_DEFAULT_SECONDS: u64 = 3600;
+    /// Validity of an enrolment token that does not set one: fifteen minutes.
+    pub const ENROLMENT_TTL_DEFAULT_SECONDS: u64 = 900;
 }
 
 /// A value that breaks one of the pool's rules. Names the field, as a path

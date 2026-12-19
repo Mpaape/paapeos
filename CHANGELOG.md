@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Linux and macOS installer and uninstaller lines begin with a space so bash and zsh can keep them out of the interactive history when their ignore-space setting is enabled. The enrolment page explains the token's history exposure and how to remove a saved entry ([#91](https://github.com/Mpaape/paapeos/issues/91)).
+- Installer lines prefer the configured `[server] public_url` over request headers. When the fallback address is plain HTTP, the enrolment page warns that there is no TLS and the network can read the token ([#91](https://github.com/Mpaape/paapeos/issues/91)).
+- On Windows, a fresh service installation refuses a pre-existing data directory instead of adopting its unknown owner and files. Upgrades take ownership of the data directory, reset its access list, and restrict it again to the service account, SYSTEM and Administrators ([#91](https://github.com/Mpaape/paapeos/issues/91)).
+- Debian and RPM server packages now start with token sign-in instead of open authentication. They create a root-only, 64-hex-character operator token once, preserve it across reinstalls, and pass it to the unprivileged service as a systemd credential ([#91](https://github.com/Mpaape/paapeos/issues/91)).
+
 ### Fixed
 
 - **Roster identity state is scoped to the person, not just their name** ([#93](https://github.com/Mpaape/paapeos/issues/93)): shell preferences, study decks, the notification centre and its subscriptions, and centre-delivered notices now use the current roster identity generation. Removing a person and adding the same name again (or restoring a historical roster version) gives a new identity none of the former person's scoped state, while the display name and public owner stay unchanged. Existing generation-0 state keeps its bare name.
@@ -55,6 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `paapeos settings ...` and `paapeos people ...` accept `--version N`, the settings version shown by the screen or `paapeos settings show` being changed ([#93](https://github.com/Mpaape/paapeos/issues/93)). With it, a later concurrent save is refused as a conflict; without it, the current version is read just before acting for convenience.
+- Enrolment tokens now expire after 15 minutes by default instead of one hour, limiting how long an unused installer line remains valid ([#91](https://github.com/Mpaape/paapeos/issues/91)).
 - Dependencies brought up to date: `dirs` 7, `maud` 0.28, `nix` 0.32, `toml` 1.2, `cap-std` 4, `base64` 0.23, `tracing` 0.1.45 and `tracing-subscriber` 0.3.24. `sysinfo` stays at 0.38, because every newer release needs Rust 1.95 and the minimum Rust is still 1.90.
 - The join command that `paapeos pool enroll` and the enrolment page print puts the token in the environment (`PAAPEOS_ENROLMENT_TOKEN=... paapeos-agent join --url ...`) instead of an argument that the process list shows.
 

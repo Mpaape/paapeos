@@ -303,7 +303,7 @@ English (shortened):
         ]
       },
       "required": true,
-      "value": "3600",
+      "value": "900",
       "hint": null,
       "error": null,
       "group": null

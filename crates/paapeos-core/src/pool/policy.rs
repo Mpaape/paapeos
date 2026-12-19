@@ -731,6 +731,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(settings.timing.heartbeat_seconds, 5);
+        assert_eq!(settings.enrolment_ttl_seconds, 900);
         assert_eq!(settings.validate(), Ok(()));
         assert!(settings.profile("builds").is_ok());
         assert_eq!(

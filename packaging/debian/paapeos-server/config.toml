@@ -1,19 +1,25 @@
-# paapeOS as first installed: it answers only on this machine and shows
-# nothing until you declare your services. The Debian package and
-# `paaped install` both start from this file.
-# Every key, with examples: config.example.toml (in the release, and in
+# paapeOS as the Debian and RPM packages first install it: it answers only
+# on this machine and shows nothing until you declare your services. Every
+# key, with examples: config.example.toml (in the release, and in
 # /usr/share/doc/paapeos-server/ with the Debian package).
-# After a change, check it with `paaped --check --config <this file>`, then
-# restart the service.
+# After a change, check it while the service is running with
+# `paaped --check --config <this file>`, then restart the service.
 
 [server]
 listen = "127.0.0.1:8080"
 
-# Before listening on the network ("0.0.0.0:8080"), turn on sign-in: set
-# mode = "token" and paste here the entry that this command prints:
-#   paaped token new --name me --role operator
+# Sign-in is on from the first start. The package creates
+# /etc/paapeos/operator.token once, mode 0600 and owned by root, with 64
+# random hexadecimal characters; it never overwrites it. Read it as root to
+# sign in. systemd passes it to the service at this credential path without
+# making the root-only file readable by local users.
 [auth]
-mode = "open"
+mode = "token"
+
+[[auth.tokens]]
+name = "admin"
+role = "operator"
+token_file = "/run/credentials/paapeos.service/operator.token"
 
 # The audit log, the health history and the signed-in browsers, kept over
 # restarts. The service makes this directory, readable only by itself.

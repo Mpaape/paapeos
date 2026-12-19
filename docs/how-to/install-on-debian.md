@@ -38,10 +38,13 @@ command, and each has its page: `man paapeos-pool-enroll`. For scripts, add
 
 ```sh
 sudo apt install ./paapeos-server_<version>_amd64.deb
-paapeos --url http://127.0.0.1:8080 status
+paapeos --url http://127.0.0.1:8080 --token-file /etc/paapeos/operator.token status
 ```
 
-It starts at once and listens **only on this machine**. Declare your services
+It starts at once and listens **only on this machine**, with token sign-in
+already on. The package creates `/etc/paapeos/operator.token` once, mode
+`0600` and owned by root, with 64 random hexadecimal characters. Read it as
+root; an update never replaces it. Declare your services
 in `/etc/paapeos/config.toml`; every key is in
 `/usr/share/doc/paapeos-server/config.example.toml`. Then:
 
@@ -51,10 +54,9 @@ sudo systemctl restart paapeos
 journalctl -u paapeos -f
 ```
 
-Before it listens on your network, turn on sign-in: create a token with
-`paaped token new --name me --role operator`, paste the entry it prints into
-the configuration, set `mode = "token"` under `[auth]` and
-`listen = "0.0.0.0:8080"` under `[server]`
+Keep sign-in on before it listens on your network. Add people with
+`paaped token new --name me --role operator`, paste the entries it prints into
+the configuration, and set `listen = "0.0.0.0:8080"` under `[server]`
 ([turn on token sign-in](enable-token-login.md)).
 
 ## A machine of the pool
