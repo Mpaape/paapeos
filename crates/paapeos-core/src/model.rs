@@ -1691,6 +1691,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn networking_is_a_separate_viewer_module_from_network_access() {
+        let networking = Module::from_slug("networking").expect("the connectivity module");
+        assert_eq!(networking.slug(), "networking");
+        assert_eq!(networking.audience(), Audience::Viewer);
+        assert_eq!(Module::from_slug("network"), Some(Module::Network));
+        assert_ne!(networking, Module::Network);
+    }
+
+    #[test]
     fn a_machine_neither_reads_nor_acts() {
         let all = [Role::Unknown, Role::Machine, Role::Viewer, Role::Operator];
         for pair in all.windows(2) {
