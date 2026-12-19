@@ -5,17 +5,19 @@ use tao::event_loop::{ControlFlow, EventLoop};
 use tao::window::WindowBuilder;
 use wry::WebViewBuilder;
 
-tao::android_binding!(org, paapeos, WryActivity, wry::android_setup, android_main);
-wry::android_binding!(org, paapeos);
+fn register_android_bindings() {
+    tao::android_binding!(org, paapeos, WryActivity, wry::android_setup, run_shell);
+    wry::android_binding!(org, paapeos);
+}
 
 /// Runs the shell on Android's native activity thread.
-fn android_main() {
+fn run_shell() {
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
         .with_title("paapeOS")
         .build(&event_loop)
         .expect("create Android window");
-    let _webview = WebViewBuilder::new(&window)
+    let _webview = WebViewBuilder::new()
         .with_url("https://localhost/")
         .build()
         .expect("create Android webview");
