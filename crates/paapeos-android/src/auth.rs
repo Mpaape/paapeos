@@ -26,6 +26,11 @@ pub enum Session {
 pub type AuthError = ClientError;
 
 /// Checks the Android vault and server before starting sign-in.
+///
+/// # Errors
+/// Returns a client error if the server address is invalid or its identity
+/// endpoint cannot be reached. Vault read failures are treated as no saved
+/// credential so the user can sign in again.
 pub async fn session(server: &str, vault: &impl Vault) -> Result<Session, AuthError> {
     let config = ClientConfig::new(server)?;
     if let Some(token) = vault.load(config.base().as_str()).ok().flatten() {
@@ -53,12 +58,20 @@ pub async fn session(server: &str, vault: &impl Vault) -> Result<Session, AuthEr
 }
 
 /// Requests the server's one-time approval code for this Android device.
+///
+/// # Errors
+/// Returns a client error when the address is invalid or the server refuses
+/// or cannot serve a device approval request.
 pub async fn request_approval(server: &str) -> Result<Approval, AuthError> {
     let client = Client::new(ClientConfig::new(server)?)?;
     signin::ask(&client, "paapeOS Android").await
 }
 
 /// Waits for approval and persists the resulting credential in the Android vault.
+///
+/// # Errors
+/// Returns an error when the address is invalid, approval is denied or expires,
+/// the server cannot be reached, or the vault cannot persist the credential.
 pub async fn finish_approval(
     server: &str,
     approval: &Approval,
