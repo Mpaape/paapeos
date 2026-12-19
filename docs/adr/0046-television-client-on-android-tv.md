@@ -1,4 +1,4 @@
-# 45. The television client on Android TV: the same module, in an installed application
+# 46. The television client on Android TV: the same module, in an installed application
 
 Date: 2026-12-19. Status: accepted. Builds on [ADR 38](0038-television-client-on-tizen.md).
 
@@ -74,3 +74,4 @@ its alias is `--key-alias` and its password comes from
 - **Packaging by hand with Gradle**: a second build system to keep for
   two activities; the SDK's own command-line tools, invoked by the
   packer, are enough and are checked in CI.
+
