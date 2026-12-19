@@ -114,15 +114,19 @@ The account has no login and no password; on Linux it is made with
 `useradd`, or `adduser` (BusyBox's or the Debian script) where that is all
 there is, on macOS with `dscl`. The directory has mode `0700` and belongs
 to the account; on Windows its access list holds only the account, SYSTEM
-and the administrators, and what is made in it inherits that. The binary is
-written beside its place and renamed over it. The units are those of
+and the administrators, and what is made in it inherits that. A Windows
+upgrade first gives the directory tree to the Administrators group and
+resets its existing access lists, then narrows the whole tree again. The
+binary is written beside its place and renamed over it. The units are those of
 [`deploy/agent`](../../deploy/agent/README.md).
 
 It refuses, before changing anything (exit code 4), when it does not run as
 root or administrator; on Linux with neither systemd nor OpenRC (it says
 what to start at boot by hand); when a package of the system already
 installs `paapeos-agent.service`; when a directory it would write in can be
-written by a user other than root (or the one who ran `sudo`); and when the
+written by a user other than root (or the one who ran `sudo`); on a fresh
+Windows install when the data directory already exists (remove it
+deliberately rather than adopting its unknown owner and files); and when the
 machine has not joined and no `--url` and token are given.
 
 ### `uninstall`

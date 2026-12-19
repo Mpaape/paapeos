@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Linux and macOS installer and uninstaller lines begin with a space so bash and zsh can keep them out of the interactive history when their ignore-space setting is enabled. The enrolment page explains the token's history exposure and how to remove a saved entry ([#91](https://github.com/Mpaape/paapeos/issues/91)).
 - Installer lines prefer the configured `[server] public_url` over request headers. When the fallback address is plain HTTP, the enrolment page warns that there is no TLS and the network can read the token ([#91](https://github.com/Mpaape/paapeos/issues/91)).
+- On Windows, a fresh service installation refuses a pre-existing data directory instead of adopting its unknown owner and files. Upgrades take ownership of the directory tree and reset existing access lists before recursively restricting it to the service account, SYSTEM and Administrators ([#91](https://github.com/Mpaape/paapeos/issues/91)).
 
 ### Fixed
 

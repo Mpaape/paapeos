@@ -91,6 +91,16 @@ fn mode(path: &Path) -> u32 {
 }
 
 #[test]
+fn access_list_commands_need_no_separate_undo() {
+    for argv in [
+        vec!["icacls".to_string(), "dir".into(), "/reset".into()],
+        vec!["takeown".to_string(), "/F".into(), "dir".into()],
+    ] {
+        assert!(trivially_undone(&argv));
+    }
+}
+
+#[test]
 fn a_plan_makes_its_directories_and_files_with_their_modes() {
     let root = Root::new("install");
     let from = source(&root, "new program");
