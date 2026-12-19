@@ -3,3 +3,6 @@
 pub mod bridge;
 pub mod entry;
 pub mod vault;
+
+#[cfg(target_os = "android")]
+mod runtime;
