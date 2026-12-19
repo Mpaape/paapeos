@@ -14,10 +14,12 @@ struct TestCipher {
     state: Arc<Mutex<TestKeys>>,
 }
 
+type CipherRecord = (String, Vec<u8>, [u8; IV_BYTES], Vec<u8>);
+
 #[derive(Default)]
 struct TestKeys {
     next: u8,
-    records: HashMap<(String, Vec<u8>, [u8; IV_BYTES], Vec<u8>), Vec<u8>>,
+    records: HashMap<CipherRecord, Vec<u8>>,
 }
 
 impl Cipher for TestCipher {
