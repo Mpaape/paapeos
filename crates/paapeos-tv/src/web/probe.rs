@@ -4,8 +4,8 @@
 use super::{js, net};
 use crate::diagnosis::{duration, shortened, track_lines, Check, Engine, Probe, State, Track};
 use crate::settings::Settings;
-use js_sys::{Array, Uint8Array, WebAssembly};
-use wasm_bindgen::{JsCast, JsValue};
+use js_sys::{Array, Reflect, Uint8Array, WebAssembly};
+use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 
 /// How long the player may take to prepare a file.
 const PREPARE_MS: i32 = 30_000;
@@ -89,6 +89,11 @@ pub(super) fn engine() -> Check {
                 present(&["tizen"]),
                 present(&["webapis"]),
                 present(&["webapis", "avplay"])
+            ),
+            format!(
+                "android {}, bridge {}",
+                engine.android.as_deref().unwrap_or("not said"),
+                present(&["paapeosAndroid"])
             ),
             shortened(&user_agent, 130),
         ],
@@ -206,6 +211,13 @@ pub(super) async fn player(settings: &Settings) -> Check {
         );
     };
     let Some(avplay) = js::global(&["webapis", "avplay"]) else {
+        if let Some(bridge) = js::android_bridge() {
+            let mut details = vec![shortened(url, 110)];
+            return match android_player(&bridge, url, &mut details).await {
+                Ok(value) => check(Probe::Player, State::Passed, value, details),
+                Err(why) => check(Probe::Player, State::Failed, why, details),
+            };
+        }
         return check(
             Probe::Player,
             State::Absent,
@@ -222,6 +234,62 @@ pub(super) async fn player(settings: &Settings) -> Check {
         Ok(value) => check(Probe::Player, State::Passed, value, details),
         Err(why) => check(Probe::Player, State::Failed, why, details),
     }
+}
+
+/// Whether the Android host's `method` answered yes for `argument`. The
+/// bridge returns a boolean, or the text `"true"` from older hosts.
+fn bridge_bool(bridge: &JsValue, method: &str, argument: &str) -> bool {
+    js::call(bridge, method, &[argument.into()])
+        .map(|value| {
+            value
+                .as_bool()
+                .unwrap_or_else(|| value.as_string().as_deref() == Some("true"))
+        })
+        .unwrap_or(false)
+}
+
+/// Android TV has no `AVPlay`: the host activity owns a player activity
+/// (a `MediaPlayer` over the address), plays for a few seconds, changes
+/// track when it can, and answers through `window.paapeosAndroidPlayer`
+/// with the details as lines of text, the first one the summary.
+async fn android_player(
+    bridge: &JsValue,
+    url: &str,
+    details: &mut Vec<String>,
+) -> Result<String, String> {
+    let asked = js::answered(|resolved, refused| {
+        let window = js::global(&[]).ok_or_else(|| "no window".to_owned())?;
+        let resolved = resolved.clone();
+        let refused = refused.clone();
+        let callback: Closure<dyn FnMut(JsValue, JsValue)> =
+            Closure::new(move |result: JsValue, ok: JsValue| {
+                let target = if ok.as_bool().unwrap_or(false) {
+                    &resolved
+                } else {
+                    &refused
+                };
+                let _ = target.call1(&JsValue::NULL, &result);
+            });
+        Reflect::set(
+            &window,
+            &JsValue::from_str("paapeosAndroidPlayer"),
+            callback.as_ref(),
+        )
+        .map_err(|error| js::describe(&error))?;
+        // The host calls back at most once, when the player activity ends;
+        // the closure is forgotten on purpose, as the page's listeners are.
+        callback.forget();
+        js::call(bridge, "play", &[url.into()]).map(|_| ())
+    });
+    let answer = js::within(PREPARE_MS + PLAY_MS + 15_000, asked)
+        .await
+        .ok_or_else(|| "the Android player: nothing after the wait".to_owned())?
+        .map_err(|why| format!("the Android player: {why}"))?;
+    let text = answer.as_string().unwrap_or_default();
+    let mut lines = text.lines();
+    let summary = lines.next().unwrap_or("played").to_owned();
+    details.extend(lines.map(|line| shortened(line, 110)));
+    Ok(summary)
 }
 
 async fn play(avplay: &JsValue, url: &str, details: &mut Vec<String>) -> Result<String, String> {
@@ -343,6 +411,20 @@ pub(super) fn launch_info(settings: &Settings) -> Check {
         );
     };
     let Some(application) = js::global(&["tizen", "application"]) else {
+        if let Some(bridge) = js::android_bridge() {
+            let mut details = vec![id.clone(), "Android bridge".to_owned()];
+            if remembered().as_deref() == Some(id.as_str()) {
+                details.push(
+                    "It was opened from here before, and this application came back.".to_owned(),
+                );
+            }
+            let value = if bridge_bool(&bridge, "isInstalled", id) {
+                format!("{id} is installed: press the centre key here to open it")
+            } else {
+                "not seen as installed: press the centre key here to try opening it".to_owned()
+            };
+            return check(Probe::Launch, State::Waiting, value, details);
+        }
         return check(
             Probe::Launch,
             State::Absent,
@@ -373,6 +455,24 @@ pub(super) async fn launch(settings: &Settings) -> Check {
     let (Some(id), Some(application)) =
         (&settings.probe_app, js::global(&["tizen", "application"]))
     else {
+        if let (Some(id), Some(bridge)) = (&settings.probe_app, js::android_bridge()) {
+            remember(id);
+            return if bridge_bool(&bridge, "launchApp", id) {
+                check(
+                    Probe::Launch,
+                    State::Passed,
+                    "the television accepted opening it",
+                    vec![id.clone()],
+                )
+            } else {
+                check(
+                    Probe::Launch,
+                    State::Failed,
+                    "launch: the Android host could not open it",
+                    vec![id.clone()],
+                )
+            };
+        }
         return launch_info(settings);
     };
     remember(id);

@@ -16,6 +16,14 @@ pub(super) fn global(path: &[&str]) -> Option<JsValue> {
     Some(value)
 }
 
+/// The Android host's bridge, when the module runs inside the Android TV
+/// application: the activity puts `paapeosAndroid` on the page (exit,
+/// opening another application or address, and the player). A browser and
+/// a Tizen television have none.
+pub(super) fn android_bridge() -> Option<JsValue> {
+    global(&["paapeosAndroid"])
+}
+
 /// A member of an object; `None` when it is missing, undefined or null.
 pub(super) fn member(object: &JsValue, name: &str) -> Option<JsValue> {
     Reflect::get(object, &JsValue::from_str(name))

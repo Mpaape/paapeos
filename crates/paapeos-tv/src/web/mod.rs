@@ -198,9 +198,16 @@ impl App {
             Some(Band::Part(Part::Row(row))) => {
                 match row.items.get(at.column).map(|item| &item.leads) {
                     Some(Leads::Place(target)) => Act::Go(Place::Screen(target.clone())),
-                    Some(Leads::Address(address)) => Act::Say(format!(
-                        "This leads to {address}, which a television does not open by itself."
-                    )),
+                    Some(Leads::Address(address)) => {
+                        if let Some(bridge) = js::android_bridge() {
+                            let _ = js::call(&bridge, "openUrl", &[address.clone().into()]);
+                            Act::Say(format!("Opening {address} in another application."))
+                        } else {
+                            Act::Say(format!(
+                                "This leads to {address}, which a television does not open by itself."
+                            ))
+                        }
+                    }
                     _ => Act::Nothing,
                 }
             }
@@ -412,7 +419,16 @@ fn back() {
             let left = js::global(&["tizen", "application"])
                 .ok_or_else(|| "this is a browser, which has nowhere to return to".to_owned())
                 .and_then(|application| js::call(&application, "getCurrentApplication", &[]))
-                .and_then(|current| js::call(&current, "exit", &[]));
+                .and_then(|current| js::call(&current, "exit", &[]))
+                .or_else(|why| {
+                    js::android_bridge()
+                        .ok_or_else(|| why.clone())
+                        .and_then(|bridge| {
+                            js::call(&bridge, "exitApp", &[]).map_err(|bridge_why| {
+                                format!("{why}; the Android host said: {bridge_why}")
+                            })
+                        })
+                });
             if let Err(why) = left {
                 with(|app| app.say(&format!("This is the first screen ({why}).")));
             }
