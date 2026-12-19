@@ -598,12 +598,16 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot) {
         && networking.bandwidth.is_empty()
         && networking.speed_tests.is_empty()
         && !networking.builtin_speedtest.status.enabled
+        && networking.builtin_speedtest.status.history_error.is_none()
         && networking.builtin_speedtest.results.is_empty();
     if networking_empty {
         out.line("Not configured.");
     }
     let builtin = &networking.builtin_speedtest;
-    if builtin.status.enabled || !builtin.results.is_empty() {
+    if builtin.status.enabled
+        || builtin.status.history_error.is_some()
+        || !builtin.results.is_empty()
+    {
         let state = if builtin.status.running {
             "running"
         } else if builtin.status.enabled {
@@ -618,6 +622,9 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot) {
         );
         if let Some(latest) = builtin.results.first() {
             line.push_str(&format!(", {}", speedtest_result(latest)));
+        }
+        if let Some(error) = &builtin.status.history_error {
+            line.push_str(&format!(", history unavailable ({error})"));
         }
         out.line(line);
     }
