@@ -227,7 +227,7 @@ jobs:
             sleep 1
           done
           curl --fail --silent http://127.0.0.1:18731/api/v1/whoami >/dev/null
-          xvfb-run -a -s '-screen 0 1440x900x24' bash -euc '
+          WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s '-screen 0 1440x900x24' bash -euc '
             "$bin/paapeos-desktop" --url http://127.0.0.1:18731 --config "$fixture/client.toml" --data-dir "$fixture/profiles" > "$fixture/client.log" 2>&1 &
             desktop=$!
             trap "kill \"$desktop\" 2>/dev/null || true" EXIT
@@ -241,6 +241,7 @@ jobs:
             sleep 5
             kill -0 "$desktop"
             import -window root "$fixture/shell.png"
+            test "$(identify -format %k "$fixture/shell.png")" -gt 32
           '
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: runner.os == 'Linux' && always()
