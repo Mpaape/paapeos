@@ -124,6 +124,10 @@ AI agents with their workload and health. `--json`: `/api/v1/agents`.
 
 How each DNS server resolves every name that matters, load balancer addresses and ingress routes. Alias: `network`. `--json`: `/api/v1/network`.
 
+### `paapeos networking`
+
+Ports and network health checks probed by paapeOS, bandwidth per interface from monitoring systems, the built-in scheduled speed test with its kept history and latest results from Speedtest Tracker servers. An operator sees the `Run now` command in the built-in speed test row: in `paapeos tui` Enter asks for confirmation and queues a background run; from a shell, `paapeos command '{"action":"call","id":"networking_speedtest","arguments":{}}'` or `paapeos actions run networking_speedtest` does the same, audited. `--json`: `/api/v1/networking`.
+
 ### `paapeos services`
 
 The service map: every registered service, its adapter, what it feeds and whether it answers. `--json`: `/api/v1/services`.

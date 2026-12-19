@@ -81,6 +81,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/workloads/{source}/{scope}/{name}` | page | read | One workload: why it is or is not running, what to do first; its logs for an operator who asks (?logs=) |
 | `GET` | `/storage` | page | read | Filesystems and replicated volumes |
 | `GET` | `/network` | page | read | Every name, as each DNS server resolves it |
+| `GET` | `/networking` | page | read | Ports, bandwidth, speed tests and network health checks |
 | `GET` | `/security` | page | read | Who may reach each service, what publishes it, and the house's certificates (ADR 33) |
 | `GET` | `/security/services/{id}` | page | read | One service's reach: declared, seen, each finding with its correction; forms for operators |
 | `GET` | `/trust` | page | public | Trust this device: the house's authority, its fingerprint, the one right step for the reader's system |
@@ -177,6 +178,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/infra` | api | read | Machines, cluster nodes, workloads |
 | `GET` | `/api/v1/storage` | api | read | Filesystems and replicated volumes |
 | `GET` | `/api/v1/network` | api | read | DNS servers and how each resolves every name |
+| `GET` | `/api/v1/networking` | api | read | Probed ports and health checks, interface throughput and speed test results |
 | `GET` | `/api/v1/security` | api | read | Every service's declared and seen reach, the house's certificates, what to look at |
 | `GET` | `/api/v1/security/services/{id}` | api | read | One service's reach: declared, seen, routes, findings, what is not known |
 | `GET` | `/api/v1/trust` | api | public | The house's authority, public data only: subject, SHA-256 fingerprint, end, PEM |
@@ -643,7 +645,7 @@ a new build.
 The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `pool_cancel`, `pool_retry`, `pool_drain`, `app_install`, `app_update`,
 `app_remove`, `app_enable`, `app_disable`, `comms_send`, `comms_test`,
-`comms_retry`, `network_act`, `home_act`, `messages_read`, `messages_reply`,
+`comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
 `studio_build`, `notifications_read` and the nine `updates_*` actions

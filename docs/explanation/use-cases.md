@@ -59,6 +59,12 @@ fills them. A module shows data only when a provider supplies it.
 - **Needs attention:** a name a server does not know; servers that give different private addresses for the same name; a server that answers nothing (reported once, not once per name).
 - **Does not** change DNS records. Public names that rotate between addresses are not flagged.
 
+## Networking: "How is the network behaving?"
+
+- **Shows:** the TCP ports declared in `[[networking.ports]]` with whether they are open, their latency and why one failed; the network health checks of `[[networking.health]]` (an HTTP(S) URL or a host and TCP port) with whether each is up, latency and status; current interface throughput per machine and interface from `node_exporter` metrics in Prometheus, with totals; the built-in speed test (`[networking.speedtest]`) with its schedule, whether a run is in progress, the next run and its bounded history; and the newest speed test results from Speedtest Tracker servers with download, upload, ping, jitter, server and provider.
+- **Probes itself** the declared ports and health checks (unprivileged TCP connect, or HTTP GET for a URL), bounded in time; their results are cached briefly with the rest of the module. Its built-in speed test runs in one background worker, never overlapping, with timeouts on both phases and the history persisted in the state store; operators can queue a run from the screen button (terminal, web or any client drawing the blocks) or the action `networking_speedtest`.
+- **Does not** change firewall rules or scan hosts that were not declared.
+
 ## Monitoring: "What is wrong right now?"
 
 - **Shows:** firing alerts (not silenced, not inhibited), most severe first, and every health check grouped as the provider groups them, with response time.

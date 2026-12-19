@@ -560,10 +560,10 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | Key | Type | Required | Meaning |
 |---|---|---|---|
 | `id` | string | yes | Short and unique: lowercase letters, digits and hyphens. Names the service in the API and in the health history. |
-| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `kubernetes`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `web`. |
+| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `kubernetes`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `web`. |
 | `name` | string | no | What people see; the id when not given. |
 | `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default. |
-| `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`vaultwarden`, `web`); required by `plex`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr` and the others whose table in the [adapter reference](adapters.md) says so. |
+| `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`vaultwarden`, `web`); required by `plex`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
 | `runs_on` | string | no | Where it runs, in your own words; shown on the service map. |
 | `category` | string | no | When set, the service is also a tile on the Apps screen, in this group, if its `url` is a page to open (`http://` or `https://`); a source of files never is. |
 | `health_path` | string | no | Path (starting with `/`) asked to learn whether it answers; `url` itself when not given. |
@@ -736,6 +736,50 @@ notes and service URLs.
 | `name` | string | yes | Its name, as shown. |
 | `address` | string | yes | IP address, optionally with a port (`10.0.0.53`, `10.0.0.53:5353`, `[2001:db8::1]:53`); port 53 by default. Host names are refused. |
 
+## `[networking]`
+
+Targets the Networking screen (`/networking`, `/api/v1/networking`, MCP `networking`) probes itself, without an external service. Empty by default; without entries the screen says it is not configured.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `ports` | list of tables | `[]` | TCP ports to check, as `[[networking.ports]]`. |
+| `health` | list of tables | `[]` | Network health checks, as `[[networking.health]]`. |
+
+### `[[networking.ports]]`
+
+| Key | Type | Required | Meaning |
+|---|---|---|---|
+| `name` | string | yes | Its name, as shown; unique in the list; 1 to 120 characters. |
+| `host` | string | yes | Host name or address; no scheme, path or spaces. |
+| `port` | integer | yes | TCP port, 1 to 65535. |
+
+A probe opens a TCP connection with a 3-second limit and reports open or closed, latency in milliseconds and a short reason when it fails.
+
+### `[[networking.health]]`
+
+| Key | Type | Required | Meaning |
+|---|---|---|---|
+| `name` | string | yes | Its name, as shown; unique in the list. |
+| `url` | string | one of the two forms | `http://` or `https://` address. Sends an HTTP GET with a 5-second limit; a response below 500 is up. |
+| `host` | string | one of the two forms | Host name or address for a TCP connection; needs `port`. |
+| `port` | integer | one of the two forms | TCP port for `host`, 1 to 65535. |
+
+Each entry has either `url`, or `host` and `port`; giving both or neither is refused by `--check`.
+
+### `[networking.speedtest]`
+
+paapeOS's own scheduled speed test, run in the background one run at a time. Off by default, so paapeOS makes no outbound call for it unless `enabled = true`. A run downloads at most `download_bytes` from `download_url`, then uploads `upload_bytes` to `upload_url` with POST; the time limit applies to each phase. Results are kept newest first in the state store (`[state] path`), bounded by `retention`; missed cycles while the server was down are not replayed.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | boolean | `false` | Whether the test is scheduled and operators may run it from the screen or action `networking_speedtest`. |
+| `interval_minutes` | integer | `60` | Minutes between runs, 1 to 10080. The next run is counted from when the last run finished. |
+| `download_url` | string | none | HTTP(S) address whose GET returns a body; required when enabled. |
+| `upload_url` | string | none | HTTP(S) address that accepts a POST body; required when enabled. |
+| `download_bytes` | integer | `25000000` | Bytes read at most before stopping the download, 10000 to 50000000. |
+| `upload_bytes` | integer | `10000000` | Bytes sent in the upload, 10000 to 50000000. |
+| `timeout_seconds` | integer | `60` | Time limit for each phase, 5 to 600. |
+| `retention` | integer | `100` | Results kept in the history, 1 to 1000. |
 ## `[exposure]`
 
 Certificates the house trusts, and who may reach each service ([ADR 33](../adr/0033-certificates-and-reach.md)). Every service is `house` unless an operator declares otherwise from paapeOS; declarations are kept in the `[state]` store, not here.
