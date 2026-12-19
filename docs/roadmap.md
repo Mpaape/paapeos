@@ -66,6 +66,11 @@ Not promises; the order the work makes sense in. What has shipped is in
   releases read from GitHub, Forgejo or Gitea, with what waits for the
   owner on top; read only, nothing stored
   ([ADR 37](adr/0037-projects.md)) (unreleased).
+- **The desktop client**: the visual shell in a window of its own on Linux,
+  Windows and macOS, signed in by approval with its credential in the
+  system's vault, and the services the server declares in windows of
+  their own ([ADR 42](adr/0042-desktop-client.md),
+  [how to](how-to/run-the-desktop-client.md)) (unreleased).
 
 ## Next
 
@@ -89,8 +94,12 @@ Not promises; the order the work makes sense in. What has shipped is in
    things (only operators issue credentials today), a grant chosen when a
    program is approved from another device, and the terminal interface
    opening a conversation and a deck.
-7. **Native clients** (desktop, Android, Android TV) in Rust, on top of
-   `/api/v1/` and the block contract.
+7. **Native clients** (Android, Android TV) in Rust, on top of
+   `/api/v1/` and the block contract; the desktop one is in place. Next
+   for it: the shell's buttons that run commands, which still ask for a
+   browser session; the shell's preferences of the person who approved it
+   rather than its own, packages per system that wrap the same binary, and
+   notifications of the system.
 8. **paapeOS on Samsung TVs** (Tizen), under study. One app installed
    once, from which the household opens everything it watches:
    - **Its own media plays inside the app.** Libraries, what is being

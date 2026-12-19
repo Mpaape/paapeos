@@ -1,0 +1,86 @@
+[package]
+name = "paapeos-desktop"
+description = "The paapeOS desktop client: the visual shell in a window of its own on Linux, Windows and macOS."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+# The workspace's lints, but `unsafe_code` denied rather than forbidden:
+# one module, Windows only, calls WebView2's COM interface to learn whether
+# a person started a navigation (`src/gesture.rs`, ADR 42), and allows it
+# there alone. Keep this list the same as the workspace's otherwise.
+[lints.rust]
+missing_docs = "deny"
+unsafe_code = "deny"
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+bare_urls = "deny"
+invalid_html_tags = "deny"
+invalid_codeblock_attributes = "deny"
+missing_crate_level_docs = "deny"
+unescaped_backticks = "warn"
+
+[lints.clippy]
+missing_errors_doc = "deny"
+missing_panics_doc = "deny"
+doc_markdown = "warn"
+
+[features]
+default = []
+# The window and the system's webview (tao and wry). Building it on Linux
+# needs the development files of WebKitGTK 4.1 and GTK 3; the rest of the
+# crate builds and is tested without them (ADR 42).
+window = ["dep:tao", "dep:wry", "dep:resvg", "dep:png", "dep:webview2-com", "dep:windows"]
+
+[[bin]]
+name = "paapeos-desktop"
+path = "src/main.rs"
+required-features = ["window"]
+
+[dependencies]
+clap.workspace = true
+dirs.workspace = true
+# The requests a web view hands the program (the same crate wry uses).
+http = "1"
+# The configuration file of the `paapeos` command, read and written as it does.
+paapeos-cli.workspace = true
+keyring = "4"
+paapeos-client.workspace = true
+paapeos-core.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+sha2.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+toml.workspace = true
+
+tao = { version = "0.38", optional = true }
+# `linux-body`: WebKitGTK hands the program a request's body (2.40 and
+# later); without it every POST of the shell reached the server empty.
+wry = { version = "0.58", features = ["linux-body"], optional = true }
+resvg = { version = "0.51", default-features = false, optional = true }
+png = { version = "0.18", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+mslnk = "0.1"
+# The Credential Manager entry kept on this machine only (`Local`), never
+# carried by a roaming profile: the `keyring` crate's store takes it as a
+# modifier of `keyring-core`'s entry.
+keyring-core = "1"
+# WebView2's own events, for what `wry` does not pass on: whether a person
+# started a navigation or a new window (`IsUserInitiated`).
+webview2-com = { version = "0.39", optional = true }
+windows = { version = "0.62", optional = true }
+
+[dev-dependencies]
+axum.workspace = true
+paapeos-app.workspace = true
+paapeos-store.workspace = true
+paapeos-web.workspace = true

@@ -166,3 +166,12 @@ Services explorer and a service's sheet. It fails on a console
 error, a script error, a request that fails or answers `4xx` or `5xx`, and a
 window that never draws its screen, and keeps the screenshots with the run. The audit of December 2026 is in
 [docs/design/audit](../design/audit/shell-2026-12.md).
+
+## As an application
+
+On a computer, `paapeos-desktop` opens the shell in a window of its own,
+without tabs or an address bar, and opens the services the server lists in
+windows of their own ([ADR 42](../adr/0042-desktop-client.md),
+[how to](../how-to/run-the-desktop-client.md)). It draws the same page
+from the same server: the program only gives it a window, a credential
+from the system's vault and the rules of which address opens where.

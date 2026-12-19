@@ -1,0 +1,198 @@
+# 42. The desktop client: the system's webview, the shell through a local scheme, the credential in the system's vault
+
+Date: 2026-12-18. Status: proposed.
+
+## Context
+
+The visual shell (ADR 27) is served at `/shell` and works in any browser,
+but a browser is not an application: the shell shares a window with tabs
+and an address bar, a service the shell opens lands in yet another tab,
+and signing in means a session cookie in the browser's profile. The owner
+asked for the program that opens paapeOS as an application of its own on
+Linux, Windows and macOS (issue 52, its desktop half), signs in without a
+typed token, and wraps the services the lab already runs, some of them web
+applications, in windows of their own.
+
+Premises 1 to 3 bound the answer. It is Rust. It holds no rule about the
+lab: the shell already draws the API, and this program only gives it a
+window. What differs between systems (the webview, the vault, the menu
+entry) stays inside the program and is said plainly where it is missing.
+
+## Decision
+
+**A window and the system's webview, with `tao` and `wry`.** A new crate,
+`paapeos-desktop`, opens a window with `tao` and draws the shell in the
+webview the system already has, through `wry`: WebKitGTK on Linux, WebView2
+on Windows (present on Windows 10 and 11), WKWebView on macOS. Both crates
+are Apache-2.0 or MIT, need no build tool of their own, and add no licence
+to `deny.toml`. The window is behind the crate's `window` feature, which
+the binary requires: the rest of the crate (the rules below) builds and is
+tested anywhere, without the system libraries of a webview, so the other
+jobs of the workspace do not need them.
+
+**The shell is loaded through a local scheme, never directly.** The
+webview opens `paapeos://localhost/shell` (`http://paapeos.localhost/shell`
+on Windows, where WebView2 maps custom schemes so). Every request the page
+makes to that origin, the page, its style, its script and its calls to the
+API, is answered by the program, which forwards it to the server with
+`reqwest`:
+
+- it adds `Authorization: Bearer` with the device's credential, so the
+  credential never enters the webview: no cookie, nothing a script can
+  read;
+- it trusts the certificate authority given with `--ca-cert` (or `ca_cert`
+  in the configuration file), as the `paapeos` command does, which a
+  webview alone cannot do without changing the trust of the whole system;
+- it forwards only the headers a page needs (`accept`, `content-type`,
+  `accept-language`), drops cookies, `origin` and `referer`, never follows
+  a redirect itself, and maps a redirect to the server back to the local
+  origin;
+- a `401` with the stored credential makes the program ask the server
+  who it is; only when the server no longer accepts the credential is it
+  forgotten and the person asked to sign in again;
+- it forwards only for the shell's own web view (it has an id, and any
+  other web view is answered `403`), and requires the exact local request
+  origin, rejecting a foreign `Origin` or `Referer`. Every method other
+  than `GET` or `HEAD` also requires a local `Origin`. On Windows, wry
+  delivers the request URI with the custom scheme restored and its headers
+  with the browser's HTTP origin. Both are checked. The services' windows
+  live in a web context of their own, where the local scheme is not even
+  registered: on Linux a scheme belongs to the context, and a service page
+  on the shell's context could otherwise send requests the program would
+  forward with the credential;
+- bodies are bounded both ways (64 MiB), and messages name an address by
+  its origin only, since a path or a query can carry a secret.
+
+The shell has one private webview profile per server address, under the
+user's local data directory. When the window changes server it clears
+the previous profile's browsing data and withdraws that webview's proxy
+slot. Even a late request from a retired service worker cannot acquire
+the next server's credential. The shell and service windows deny webview
+permission requests.
+
+**Only `https`, except on the same machine.** A plain `http://` address is
+refused: the credential, the device code and every request of the shell
+would cross the network in clear. A server on the same machine
+(`localhost`, `127.0.0.0/8`, `::1`) is accepted over `http`, and is then
+reached directly, never through the system's proxy.
+
+**The program's own pages** (the address, the code, a problem) are a
+document of the program's own, `about:blank`. A message from a page counts
+only when it comes from that document and after it has finished loading,
+so the shell's document it replaces can never speak for it.
+WebView2 reports the native HTML as a base64 data URL during navigation;
+only the exact document the program generated is admitted, once.
+
+**Signing in is the device approval of ADR 12.** With no credential, the
+program asks for a code (`POST /api/v1/device/code`, through
+`paapeos-client`), shows the short code and the server's QR code in its
+own window, and polls as the standard says (the interval, five seconds
+more after `slow_down`). The person approves it from a phone or a browser
+where they are signed in, and names it (`desktop`, `work-laptop`); the
+program then acts as `<them>/<name>`, an actor of its own in the audit log
+(ADR 22), listed under Devices and revoked there.
+
+**The credential is kept in the system's vault.** The Secret Service on
+Linux (spoken over D-Bus in Rust, no C library), the Credential Manager on
+Windows (local persistence), the Keychain on macOS, through the `keyring` crate, under the
+service `paapeos-desktop` and the server's address. The program never
+writes it to a file. On a system with no vault (a Linux desktop with no
+Secret Service running) it says so, keeps the credential for that run
+only, and asks again next time. The vault sits behind a trait, so the
+rules are tested with a vault in memory.
+
+**A server with no sign-in is opened as it is.** When `whoami` answers
+`open`, the program asks for nothing and opens the shell.
+
+**Services open in windows of their own, only when the server declares
+them.** A link the shell would open in another tab (`target=_blank`,
+`window.open`) is decided by one pure function: when its address is one of
+the services the server lists (`GET /api/v1/services`, their `url`) or one
+of its web apps (`GET /api/v1/apps`), same scheme, host and port, under
+that address's path, it opens in a window of paapeOS titled with the
+service's name, with its logo from the shell when the server has one, and
+no address bar. Every other address opens in the system's browser. A
+service window cancels navigation out of its own origin. Only a new window
+confirmed by the engine as user-initiated can open elsewhere. Where the
+engine does not expose the gesture, new windows are denied. The service's
+own sign-in is the service's: its window
+keeps its cookies in the program's data directory, and paapeOS's
+credential is never sent to it.
+A service's window has no address bar, so the person cannot see where it
+is: a service, or a page it lets in, can draw a screen that imitates a
+sign-in, paapeOS's own included. paapeOS never asks for a password or a
+token in a window, only for an approval on another device, and the how-to
+says so. Windows and browser tabs open at a bounded pace (five in ten
+seconds), counted separately for the shell and service windows.
+
+**The window is remembered.** Its size, position, maximised and full-screen
+state are kept in `desktop.toml` next to the configuration file of the
+`paapeos` command, and restored only when the position is still on a
+screen.
+
+**Configuration is the command's.** The server's address comes from
+`--url`, then `PAAPEOS_URL`, then `url` in the same configuration file the
+`paapeos` command reads, and is asked for in the window on the first run
+and written there. The certificate authority comes the same way
+(`--ca-cert`, `PAAPEOS_CA_CERT`, `ca_cert`).
+
+**The program installs its own menu entry.** `paapeos-desktop install`
+writes, for the person running it, a `.desktop` entry and its icon on
+Linux (under `$XDG_DATA_HOME`), a shortcut in the Start menu on Windows (a
+`.lnk` written in Rust), and an application bundle in `~/Applications` on
+macOS whose executable is a link to the binary; `uninstall` removes what
+`install` wrote and nothing else. Each is a pure plan of files per system,
+tested on every system, and an executor that writes it.
+
+## Consequences
+
+- paapeOS opens as an application on the three systems, from the menu, and
+  stays signed in until its credential is revoked or expires, without a
+  token being typed or a cookie living in a browser profile.
+- The desktop is a device of its own: what the shell keeps per person (ADR
+  27: theme, arrangement) is kept under the program's name
+  (`<them>/desktop`), not under the person's, so it starts with the
+  defaults. Letting an approved device read and write its approver's
+  preferences is a change to the server, left for its own decision.
+- The shell's script runs a section's command (a button of a screen) only
+  when its page carries a browser session's CSRF token, which a request
+  with a bearer credential never has: under the desktop client those
+  buttons answer "Sign in with a browser session to run this". The server
+  already accepts the command with the credential alone; teaching the
+  shell's page and script that a bearer caller needs no token is a change
+  to the web crate, left for its own pull request.
+- Building the window on Linux needs the development files of WebKitGTK 4.1
+  and GTK 3, and Rust 1.92 (the GTK crates ask for it; the rest of the
+  crate builds on the workspace's `rust-version`); running it needs
+  WebKitGTK 4.1, which every current desktop distribution packages.
+  Windows needs the WebView2 runtime; macOS nothing. The crate's tests
+  need none of them.
+- Every request of the shell takes one more hop inside the program. It is a
+  local call; the server sees the same requests it sees from the command
+  line, now with `via` `api`.
+- A webview that renders one service badly is the system's: the program
+  cannot ship a newer engine. That is the price of a small program.
+
+## Alternatives
+
+- **Tauri.** It wraps the same `tao` and `wry`, and adds a build tool, a
+  configuration format, a bundler, an IPC layer and its permissions
+  system. Nothing here needs them; the shell is already served, and the
+  program's rules fit in a few hundred lines. Tauri's bundler would also
+  bring installers per system that premise 2 asks to keep as wrappings,
+  not features.
+- **Drawing without a webview** (`egui`, `iced`, `slint`). The shell would
+  be written twice, once in the server and once here, and drift; and the
+  services that are web applications could not be wrapped at all.
+- **Electron or a bundled Chromium.** Not Rust, and a hundred megabytes for
+  each install.
+- **Letting the webview talk to the server itself**, signed in with the
+  browser flow of `/login/device`. The credential would be a rotating
+  cookie in the webview's profile, out of reach of the system's vault, and
+  an internal certificate authority would have to be trusted by the whole
+  system for the webview to accept it.
+- **Keeping the credential in a file** when there is no vault. A file
+  readable by its owner is what the command line does, and is right for a
+  terminal; a desktop program has a vault to use and is better off asking
+  again than leaving a long-lived credential in a file the person did not
+  choose.

@@ -1,0 +1,425 @@
+//! Where an address opens: in the shell's own window, in a window of
+//! paapeOS for a service the server declares, or in the system's browser.
+//!
+//! Only the server says what is a service: the addresses it lists in
+//! `GET /api/v1/services` (their `url`) and `GET /api/v1/apps`. An address
+//! opens in a window of its own only when it has the same scheme, host and
+//! port as one of them and lies under its path; anything else goes to the
+//! browser, and an address that is neither the web nor mail is refused.
+
+use paapeos_client::Url;
+use paapeos_core::model::App;
+use paapeos_core::service::ServiceStatus;
+
+/// A service or web app the server declares, that opens in a window of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeclaredApp {
+    /// Its name, the window's title.
+    pub name: String,
+    /// Where it answers: the window opens here, and only addresses under it
+    /// open in this window.
+    pub url: Url,
+    /// Names the shell's logos may be filed under, most likely first: the
+    /// adapter and the id of a service, then its name.
+    pub logo_names: Vec<String>,
+}
+
+impl DeclaredApp {
+    /// Whether `address` lies under this app: same scheme, host and port,
+    /// and a path under the app's own.
+    #[must_use]
+    pub fn covers(&self, address: &Url) -> bool {
+        same_origin(&self.url, address) && under(self.url.path(), address.path())
+    }
+
+    /// Whether `address` is on this app's origin, where its window may go.
+    #[must_use]
+    pub fn same_origin(&self, address: &Url) -> bool {
+        same_origin(&self.url, address)
+    }
+}
+
+/// What the server declares.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Declared {
+    apps: Vec<DeclaredApp>,
+}
+
+impl Declared {
+    /// The services and web apps the server listed. An entry without an
+    /// address, with one that is not `http` or `https`, that carries a user
+    /// name or password, or that is the server itself, is left out.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_desktop::links::Declared;
+    /// use paapeos_client::Url;
+    ///
+    /// let server = Url::parse("https://paapeos.homelab.example/")?;
+    /// let declared = Declared::from_lists(&server, &[], &[]);
+    /// assert!(declared.is_empty());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn from_lists(server: &Url, services: &[ServiceStatus], apps: &[App]) -> Declared {
+        let mut found = Vec::new();
+        for status in services {
+            let info = &status.service;
+            let Some(url) = info.url.as_deref().and_then(acceptable) else {
+                continue;
+            };
+            let mut logo_names = vec![info.adapter.clone(), info.id.clone()];
+            logo_names.push(logo_name(&info.name));
+            found.push(DeclaredApp {
+                name: info.name.clone(),
+                url,
+                logo_names: unique(logo_names),
+            });
+        }
+        for app in apps {
+            let Some(url) = acceptable(&app.url) else {
+                continue;
+            };
+            found.push(DeclaredApp {
+                name: app.name.clone(),
+                url,
+                logo_names: unique(vec![logo_name(&app.name)]),
+            });
+        }
+        found.retain(|app| !same_origin(&app.url, server));
+        Declared { apps: found }
+    }
+
+    /// Whether the server declares nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.apps.is_empty()
+    }
+
+    /// The declared app that covers `address`: the one with the longest
+    /// path when several do.
+    #[must_use]
+    pub fn find(&self, address: &Url) -> Option<&DeclaredApp> {
+        self.apps
+            .iter()
+            .filter(|app| app.covers(address))
+            .max_by_key(|app| app.url.path().len())
+    }
+}
+
+/// Where an address opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Destination {
+    /// The server's own page, in the shell's window, at this path (with its
+    /// query).
+    Shell(String),
+    /// A declared service or web app, in a window of its own, at this
+    /// address.
+    App {
+        /// The app.
+        app: DeclaredApp,
+        /// The address to open in its window.
+        address: Url,
+    },
+    /// The system's browser (or mail program).
+    Browser(Url),
+    /// Nothing: not an address a person should be sent to.
+    Refused,
+}
+
+/// Where `address`, a link the shell or a service window follows, opens.
+/// `server` is the server's address, `local` the origin the shell is drawn
+/// from inside the program.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_desktop::links::{decide, Declared, Destination};
+/// use paapeos_client::Url;
+///
+/// let server = Url::parse("https://paapeos.homelab.example/")?;
+/// let local = Url::parse("paapeos://localhost/")?;
+/// let nothing = Declared::default();
+/// assert_eq!(
+///     decide("https://paapeos.homelab.example/sessions", &server, &local, &nothing),
+///     Destination::Shell("/sessions".into()),
+/// );
+/// assert!(matches!(
+///     decide("https://example.org/", &server, &local, &nothing),
+///     Destination::Browser(_),
+/// ));
+/// assert_eq!(decide("file:///etc/passwd", &server, &local, &nothing), Destination::Refused);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[must_use]
+pub fn decide(address: &str, server: &Url, local: &Url, declared: &Declared) -> Destination {
+    let Ok(url) = Url::parse(address.trim()) else {
+        return Destination::Refused;
+    };
+    if same_origin(&url, local) || same_origin(&url, server) && under(server.path(), url.path()) {
+        let base = if same_origin(&url, local) {
+            "/"
+        } else {
+            server.path()
+        };
+        let rest = url
+            .path()
+            .get(base.trim_end_matches('/').len()..)
+            .unwrap_or_default();
+        let mut path = if rest.starts_with('/') {
+            rest.to_string()
+        } else {
+            format!("/{rest}")
+        };
+        if let Some(query) = url.query() {
+            path.push('?');
+            path.push_str(query);
+        }
+        return Destination::Shell(path);
+    }
+    match url.scheme() {
+        "http" | "https" => {}
+        "mailto" => return Destination::Browser(plain_mail(url)),
+        _ => return Destination::Refused,
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Destination::Refused;
+    }
+    match declared.find(&url) {
+        Some(app) => Destination::App {
+            app: app.clone(),
+            address: url,
+        },
+        None => Destination::Browser(url),
+    }
+}
+
+/// How the engine asked to show an address in a service's window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// The window itself would go there (a link, `location`, a meta
+    /// refresh, a redirect; on Linux and macOS a frame inside it too).
+    Navigation(Gesture),
+    /// The page asked for a new window (`target=_blank`, `window.open`).
+    NewWindow(Gesture),
+}
+
+/// Whether a person's gesture started a request, as far as the engine says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gesture {
+    /// A click or a key: `WebView2` says so (`IsUserInitiated`).
+    Person,
+    /// The page's own script, a timer or a refresh: `WebView2` says so.
+    Page,
+    /// The engine does not say (`WebKitGTK` and `WKWebView` through `wry`).
+    Unknown,
+}
+
+/// What a service's window does with an address it is asked to show.
+// A step is decided and used at once, never kept: its size does not matter.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// Show it here, in the service's window.
+    Stay,
+    /// Neither show it nor open it anywhere.
+    Cancel,
+    /// Not here: open it there.
+    Open(Destination),
+}
+
+/// What a service's window does with `address`: it stays on its own origin
+/// (and on the blank, `srcdoc` and same-origin `blob:` documents its frames
+/// use); anything else is cancelled unless a person asked for a new window, which
+/// opens as a link of the shell would, except that the shell's own pages
+/// open in the browser, never inside a service's window, and the local
+/// origin is refused. A page never sends the person anywhere on its own:
+/// no browser tab, no window, no mail program opens without a gesture.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_desktop::links::{in_service, Ask, Declared, Gesture, Step};
+/// use paapeos_client::Url;
+///
+/// let server = Url::parse("https://paapeos.homelab.example/")?;
+/// let local = Url::parse("paapeos://localhost/")?;
+/// let declared = Declared::default();
+/// let app = paapeos_desktop::links::DeclaredApp {
+///     name: "Grafana".into(),
+///     url: Url::parse("https://grafana.homelab.example/")?,
+///     logo_names: Vec::new(),
+/// };
+/// let away = "https://example.org/";
+/// let page = Ask::Navigation(Gesture::Page);
+/// assert_eq!(in_service(&app, away, page, &server, &local, &declared), Step::Cancel);
+/// let click = Ask::NewWindow(Gesture::Person);
+/// assert!(matches!(in_service(&app, away, click, &server, &local, &declared), Step::Open(_)));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[must_use]
+pub fn in_service(
+    app: &DeclaredApp,
+    address: &str,
+    ask: Ask,
+    server: &Url,
+    local: &Url,
+    declared: &Declared,
+) -> Step {
+    let Ok(url) = Url::parse(address.trim()) else {
+        // What cannot be read cannot be checked: it goes nowhere.
+        return Step::Cancel;
+    };
+    let (gesture, new_window) = match ask {
+        Ask::Navigation(gesture) => (gesture, false),
+        Ask::NewWindow(gesture) => (gesture, true),
+    };
+    if !new_window && frame_document(app, &url) {
+        return Step::Stay;
+    }
+    if !new_window || gesture != Gesture::Person {
+        return Step::Cancel;
+    }
+    if app.same_origin(&url) {
+        // A window the service opens on its own origin is another window
+        // of the same service.
+        return if new_window {
+            Step::Open(Destination::App {
+                app: app.clone(),
+                address: url,
+            })
+        } else {
+            Step::Stay
+        };
+    }
+    Step::Open(match decide(address, server, local, declared) {
+        Destination::Shell(_) if same_origin(&url, local) => Destination::Refused,
+        Destination::Shell(_) => Destination::Browser(url),
+        other => other,
+    })
+}
+
+/// Whether `url` is a document a service's window shows in place: its own
+/// origin, a blank or `srcdoc` frame, or a `blob:` of its own origin.
+fn frame_document(app: &DeclaredApp, url: &Url) -> bool {
+    match url.scheme() {
+        "about" => matches!(url.path(), "blank" | "srcdoc"),
+        "blob" => Url::parse(url.path()).is_ok_and(|inner| app.same_origin(&inner)),
+        _ => app.same_origin(url),
+    }
+}
+
+/// How many windows and browser tabs may open in a while: a page, the
+/// shell's or a service's, cannot open them without end.
+#[derive(Debug, Clone)]
+pub struct Pace {
+    most: usize,
+    per: std::time::Duration,
+    opened: std::collections::VecDeque<std::time::Instant>,
+}
+
+impl Pace {
+    /// At most `most` openings in any span of `per`.
+    #[must_use]
+    pub fn new(most: usize, per: std::time::Duration) -> Pace {
+        Pace {
+            most,
+            per,
+            opened: std::collections::VecDeque::new(),
+        }
+    }
+
+    /// Whether one more may open at `now`; counts it when it may.
+    pub fn allow(&mut self, now: std::time::Instant) -> bool {
+        while self
+            .opened
+            .front()
+            .is_some_and(|first| now.saturating_duration_since(*first) >= self.per)
+        {
+            self.opened.pop_front();
+        }
+        if self.opened.len() >= self.most {
+            return false;
+        }
+        self.opened.push_back(now);
+        true
+    }
+}
+
+/// How an address is told in a message: its origin only, since a path or
+/// a query can carry a secret (a token in a link, a reset code).
+#[must_use]
+pub fn shown(url: &Url) -> String {
+    let origin = url.origin();
+    if origin.is_tuple() {
+        origin.ascii_serialization()
+    } else {
+        format!("a {}: address", url.scheme())
+    }
+}
+
+/// A `mailto:` address with only its recipient, `subject` and `body`: a
+/// page must not make the mail program attach a file (`attach=`) or copy
+/// someone in.
+fn plain_mail(mut url: Url) -> Url {
+    let kept: Vec<&str> = url
+        .query()
+        .unwrap_or_default()
+        .split('&')
+        .filter(|pair| {
+            let name = pair.split('=').next().unwrap_or_default();
+            name.eq_ignore_ascii_case("subject") || name.eq_ignore_ascii_case("body")
+        })
+        .collect();
+    let query = kept.join("&");
+    url.set_query((!query.is_empty()).then_some(query.as_str()));
+    url
+}
+
+fn acceptable(text: &str) -> Option<Url> {
+    let url = Url::parse(text.trim()).ok()?;
+    let fine = matches!(url.scheme(), "http" | "https")
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none();
+    fine.then_some(url)
+}
+
+fn same_origin(a: &Url, b: &Url) -> bool {
+    a.scheme() == b.scheme()
+        && a.host_str().map(str::to_ascii_lowercase) == b.host_str().map(str::to_ascii_lowercase)
+        && a.port_or_known_default() == b.port_or_known_default()
+}
+
+/// Whether `path` is `base` or lies under it, by whole segments.
+fn under(base: &str, path: &str) -> bool {
+    let base = base.trim_end_matches('/');
+    path == base || path.starts_with(&format!("{base}/"))
+}
+
+/// A name as the shell's logo files are named: lower case, letters and
+/// digits only.
+fn logo_name(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+fn unique(names: Vec<String>) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for name in names {
+        let name = name.trim().to_ascii_lowercase();
+        if !name.is_empty()
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            && !kept.contains(&name)
+        {
+            kept.push(name);
+        }
+    }
+    kept
+}
+
+#[cfg(test)]
+mod tests;
