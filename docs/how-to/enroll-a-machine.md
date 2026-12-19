@@ -36,7 +36,7 @@ On any computer with the `paapeos` command, signed in as an operator:
 paapeos pool enroll --note "attic workstation"
 ```
 
-It prints a token, valid for one hour and for one machine, and a line that
+It prints a token, valid for 15 minutes and for one machine, and a line that
 joins and runs the agent in the foreground (handy for a try); step 3
 installs it as a service instead:
 

@@ -12,7 +12,7 @@ enrolment token on `/pool/enrol` (or `paapeos pool enroll`), and the page
 shows, under the token, the line for Linux, macOS and Windows, already
 filled in with the server's address, the token and the checksum of the
 script. Paste it on the machine. The token is valid once, for one machine,
-an hour by default; it goes in the environment, never in an argument.
+15 minutes by default; it goes in the environment, never in an argument.
 
 | System | What to run | What it installs | How to remove it |
 |---|---|---|---|

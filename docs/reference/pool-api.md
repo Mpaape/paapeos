@@ -106,7 +106,7 @@ the pool's store or the audit log could not be used: nothing changed.
 ### `POST /api/v1/pool/enrolments`
 
 Creates a single-use enrolment token. `ttl_seconds` is 60 to 604800, the
-server's `[pool] enrolment_ttl_seconds` (3600) when not given; `note` is
+server's `[pool] enrolment_ttl_seconds` (900) when not given; `note` is
 for people and goes to the audit log. `machine`, when given, makes it to
 enrol that machine again (it lost its credential, or a cluster node gets an
 agent): only that machine's identity may use it. Without it, the token only
@@ -577,6 +577,6 @@ What becomes of the task:
 | One argument; one variable's value; the command | 8 KiB; 32 KiB; 4 KiB |
 | Attempts of a task | 10 (3 by default) |
 | A task's time limit | 7 days (1 hour by default) |
-| An enrolment token's life | 7 days, at least one minute (1 hour by default) |
+| An enrolment token's life | 7 days, at least one minute (15 minutes by default) |
 | Output kept per task | `[pool] task_log_bytes` (1 MiB by default) |
 | Attempts a machine runs at once | 1024 |

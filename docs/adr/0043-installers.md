@@ -122,7 +122,7 @@ that rule.
 - **No secret in an argument.** The enrolment token travels in the
   environment (`PAAPEOS_ENROLMENT_TOKEN`), never in an argument that `ps`
   or the Windows process list shows, never in a unit or a file. It is the
-  pool's enrolment token: valid once, for one machine, an hour by default
+  pool's enrolment token: valid once, for one machine, 15 minutes by default
   (`[pool] enrolment_ttl_seconds`), created by an operator for this line. A
   permanent token is never put in a line. The shell's history may keep the
   line, and with it the token: once the machine joined it is spent, but a

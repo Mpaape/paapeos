@@ -45,7 +45,7 @@ refused call from a machine about an attempt that is not current.
 
 - An operator creates an enrolment token. It carries 256 random bits, is
   shown once, and only its SHA-256 is stored, with who created it, a note
-  and an expiry (one hour by default, from one minute to seven days).
+  and an expiry (15 minutes by default, from one minute to seven days).
 - The agent joins with the token and what the machine is. In one
   transaction the server spends the token, creates the machine (or, for a
   physical identity already in the pool, re-enrols it: same id, new

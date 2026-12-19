@@ -51,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Enrolment tokens now expire after 15 minutes by default instead of one hour, limiting how long an unused installer line remains valid ([#91](https://github.com/Mpaape/paapeos/issues/91)).
 - Dependencies brought up to date: `dirs` 7, `maud` 0.28, `nix` 0.32, `toml` 1.2, `cap-std` 4, `base64` 0.23, `tracing` 0.1.45 and `tracing-subscriber` 0.3.24. `sysinfo` stays at 0.38, because every newer release needs Rust 1.95 and the minimum Rust is still 1.90.
 - The join command that `paapeos pool enroll` and the enrolment page print puts the token in the environment (`PAAPEOS_ENROLMENT_TOKEN=... paapeos-agent join --url ...`) instead of an argument that the process list shows.
 
