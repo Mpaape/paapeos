@@ -133,7 +133,7 @@ pub(super) async fn server(settings: &Settings) -> Check {
     };
     let url = format!("{server}/api/v1/version");
     let started = super::now();
-    match net::text("GET", &url, None).await {
+    match net::text("GET", &url, None, None, None).await {
         Ok((status, body)) => {
             let took = duration(super::now() - started);
             let mut details = vec![server.clone()];
