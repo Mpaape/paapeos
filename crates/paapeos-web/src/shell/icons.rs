@@ -132,6 +132,7 @@ fn capability_glyph(capability: Capability) -> Option<&'static str> {
         Capability::Files => "files",
         Capability::DnsFilter | Capability::Firewall | Capability::Certificates => "security",
         Capability::Access | Capability::Routes => "network",
+        Capability::Bandwidth | Capability::SpeedTests => "networking",
         _ => return None,
     })
 }

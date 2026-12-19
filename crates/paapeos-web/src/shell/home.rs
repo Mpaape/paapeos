@@ -165,7 +165,9 @@ fn words_of(module: Module) -> Vec<String> {
         Module::Infra => "server servidor cluster workload node cpu memory memoria",
         Module::Pool => "machine maquina task tarefa tarea",
         Module::Storage => "disk disco volume nas backup zfs",
-        Module::Networking => "speed velocidade banda bandwidth port porta ping latencia latency",
+        Module::Networking => {
+            "speed velocidade velocidad banda bandwidth port porta puerto ping latencia latency"
+        }
         Module::Network => "dns vpn firewall adblock dhcp",
         Module::Security => {
             "security seguridad seguranca https certificate certificado reach tunnel trust"
@@ -527,6 +529,30 @@ mod tests {
             .unwrap();
         assert_eq!(map.name, "Topologia do lab");
         assert_eq!(map.open, Open::Topology);
+    }
+
+    #[test]
+    fn networking_keeps_network_and_infrastructure_reachable() {
+        let built = home(&[], &[], &Arrangement::default());
+        for (id, module) in [
+            ("networking", Module::Networking),
+            ("network", Module::Network),
+            ("infra", Module::Infra),
+        ] {
+            let group_index = built.groups.iter().position(|g| g.id == id).unwrap();
+            assert!(
+                built.pages.iter().any(|page| page.contains(&group_index)),
+                "{id}"
+            );
+            let group = &built.groups[group_index];
+            assert!(
+                group
+                    .items
+                    .iter()
+                    .any(|i| built.items[*i].open == Open::Module(module)),
+                "{id}"
+            );
+        }
     }
 
     #[test]

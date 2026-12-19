@@ -1060,7 +1060,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         let json: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(json["machines"]["state"], "not_configured");
-        for path in ["/api/v1/agents", "/api/v1/network"] {
+        for path in ["/api/v1/agents", "/api/v1/network", "/api/v1/networking"] {
             let (status, body) = get_page(path, "accept", "application/json").await;
             assert_eq!(status, StatusCode::OK, "{path}");
             assert!(body.contains("not_configured"), "{path}");
@@ -1075,6 +1075,7 @@ mod tests {
             assert!(body.starts_with("# paapeOS: context for agents"), "{path}");
             assert!(body.contains("Nothing needs attention."), "{path}");
             assert!(body.contains("## Machines\n\nNot configured."), "{path}");
+            assert!(body.contains("## Networking\n\nNot configured."), "{path}");
             assert!(!body.contains("## Inventory"), "{path}");
             assert!(!body.contains("## Routes"), "{path}");
 
@@ -1105,6 +1106,34 @@ mod tests {
         let live = body.find("## Needs attention").expect("live state follows");
         assert!(notes < live);
         assert!(body.contains("paapeOS 9.9.9"));
+    }
+
+    #[tokio::test]
+    async fn networking_context_keeps_unknown_rates_and_failed_tests_honest() {
+        let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(50));
+        let mut snapshot = service.snapshot().await;
+        snapshot.networking = serde_json::from_value(serde_json::json!({
+            "ports": { "state": "not_configured" },
+            "health": { "state": "not_configured" },
+            "builtin_speedtest": {
+                "status": { "enabled": true, "running": false, "interval_minutes": 60, "retention": 100 },
+                "results": [{ "download_bits_per_second": 12_000_000 }]
+            },
+            "speed_tests": [{
+                "name": "External test",
+                "data": { "state": "ready", "data": { "total": 1, "results": [{ "error": "timeout" }] } }
+            }],
+            "bandwidth": [{
+                "name": "Interface monitoring",
+                "data": { "state": "ready", "data": { "interfaces": [], "receive_bytes_per_second": null, "transmit_bytes_per_second": 0 } }
+            }]
+        })).unwrap();
+        let mut live = context::Live::default();
+        context::modules(&mut live, &snapshot);
+        let body = context::render("Lab", "9.9.9", None, &[], context::Detail::Summary, &live);
+        assert!(body.contains("latest 12.0 Mbps down, unknown up"));
+        assert!(body.contains("latest failed (timeout)"));
+        assert!(body.contains("unknown in, 0 B/s out"));
     }
 
     #[tokio::test]

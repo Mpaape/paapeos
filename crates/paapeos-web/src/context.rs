@@ -6,7 +6,7 @@ use crate::routes::{self, Kind};
 use paapeos_app::pool::Pool;
 use paapeos_app::Snapshot;
 use paapeos_core::config::HostEntry;
-use paapeos_core::model::{DnsOutcome, Health};
+use paapeos_core::model::{DnsOutcome, Health, SpeedTestResult};
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::sections::is_hidden_format;
@@ -35,6 +35,36 @@ fn percent(value: Option<f64>) -> String {
 
 fn bytes(value: Option<u64>) -> String {
     value.map_or_else(|| "unknown".to_string(), |v| format::bytes(LANG, v))
+}
+
+fn megabits(value: Option<u64>) -> String {
+    #[allow(clippy::cast_precision_loss)]
+    value.map_or_else(
+        || "unknown".to_string(),
+        |v| format!("{:.1} Mbps", v as f64 / 1_000_000.0),
+    )
+}
+
+fn byte_rate(value: Option<u64>) -> String {
+    value.map_or_else(
+        || "unknown".to_string(),
+        |v| format!("{}/s", format::bytes(LANG, v)),
+    )
+}
+
+fn speedtest_result(result: &SpeedTestResult) -> String {
+    if let Some(error) = &result.error {
+        return format!("latest failed ({error})");
+    }
+    let mut result_line = format!(
+        "latest {} down, {} up",
+        megabits(result.download_bits_per_second),
+        megabits(result.upload_bits_per_second)
+    );
+    if let Some(status) = &result.status {
+        result_line.push_str(&format!(" ({status})"));
+    }
+    result_line
 }
 
 fn up(yes: bool) -> &'static str {
@@ -587,14 +617,7 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot) {
             builtin.results.len()
         );
         if let Some(latest) = builtin.results.first() {
-            if let Some(error) = &latest.error {
-                line.push_str(&format!(", latest failed ({error})"));
-            } else if let Some(download) = latest.download_bits_per_second {
-                let upload = latest.upload_bits_per_second.unwrap_or(0);
-                #[allow(clippy::cast_precision_loss)]
-                let (down, up) = (download as f64 / 1_000_000.0, upload as f64 / 1_000_000.0);
-                line.push_str(&format!(", latest {down:.1} Mbps down, {up:.1} Mbps up"));
-            }
+            line.push_str(&format!(", {}", speedtest_result(latest)));
         }
         out.line(line);
     }
@@ -635,11 +658,11 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot) {
     for source in &networking.bandwidth {
         match &source.data {
             Section::Ready(bandwidth) => out.line(format!(
-                "- {}: {} interfaces, {}/s in, {}/s out",
+                "- {}: {} interfaces, {} in, {} out",
                 source.name,
                 bandwidth.interfaces.len(),
-                format::bytes(LANG, bandwidth.receive_bytes_per_second),
-                format::bytes(LANG, bandwidth.transmit_bytes_per_second)
+                byte_rate(bandwidth.receive_bytes_per_second),
+                byte_rate(bandwidth.transmit_bytes_per_second)
             )),
             Section::NotConfigured => {}
             Section::Failed(error) => {
@@ -651,16 +674,12 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot) {
         match &source.data {
             Section::Ready(tests) => {
                 let line = match tests.results.first() {
-                    Some(latest) => {
-                        let download =
-                            latest.download_bits_per_second.unwrap_or(0) as f64 / 1_000_000.0;
-                        let upload =
-                            latest.upload_bits_per_second.unwrap_or(0) as f64 / 1_000_000.0;
-                        format!(
-                            "- {}: {} results, latest {download:.1} Mbps down, {upload:.1} Mbps up",
-                            source.name, tests.total
-                        )
-                    }
+                    Some(latest) => format!(
+                        "- {}: {} results, {}",
+                        source.name,
+                        tests.total,
+                        speedtest_result(latest)
+                    ),
                     None => format!("- {}: no results", source.name),
                 };
                 out.line(line);

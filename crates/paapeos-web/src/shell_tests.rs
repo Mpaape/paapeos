@@ -717,6 +717,7 @@ async fn a_member_sees_only_their_audience_and_keeps_their_own_screen() {
         "data-group=\"books\"",
         "data-group=\"media\"",
         "data-group=\"infra\"",
+        "data-group=\"networking\"",
         "plex",
         "node-a",
         "sys:services",
@@ -743,6 +744,20 @@ async fn a_member_sees_only_their_audience_and_keeps_their_own_screen() {
     )
     .await;
     assert!(viewer.body.contains("data-group=\"books\"") && viewer.body.contains("plex"));
+    for visible in [
+        "data-group=\"networking\"",
+        "data-group=\"infra\"",
+        "data-open=\"module:networking\"",
+        "data-open=\"place:topology\"",
+    ] {
+        assert!(viewer.body.contains(visible), "{visible}");
+    }
+    for path in ["/api/v1/networking", "/api/v1/ui/networking"] {
+        let viewer = call(&lab, "GET", path, &[("authorization", &bearer(VIEWER))], "").await;
+        assert_eq!(viewer.status, StatusCode::OK, "{path}");
+        let member = call(&lab, "GET", path, &[("authorization", &member)], "").await;
+        assert_eq!(member.status, StatusCode::FORBIDDEN, "{path}");
+    }
 }
 
 #[tokio::test]
