@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Linux and macOS installer and uninstaller lines begin with a space so bash and zsh can keep them out of the interactive history when their ignore-space setting is enabled ([#91](https://github.com/Mpaape/paapeos/issues/91)).
+
 ### Fixed
 
 - Pool agents send heartbeats independently of machine load sampling and resume asking for work and reporting finished attempts as soon as the server answers again. This prevents a slow sample or reconnect backoff from expiring healthy leases or unfetched reservations. On Windows the agent also terminates an attempt's process tree without blocking the asynchronous runtime ([#90](https://github.com/Mpaape/paapeos/issues/90)).

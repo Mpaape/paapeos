@@ -514,7 +514,7 @@ async fn the_install_scripts_are_served_and_the_page_gives_their_lines() {
     assert!(created.body.contains("sha256sum -c"));
     assert!(created.body.contains("shasum -a 256 -c"));
     // The lines are text in the page, escaped: copied, they are the lines.
-    assert!(created.body.contains("f=$(mktemp) &amp;&amp; curl"));
+    assert!(created.body.contains(" f=$(mktemp) &amp;&amp; curl"));
     assert!(created.body.contains("-o &quot;$f&quot;"));
     assert!(!created.body.contains(" && ") && !created.body.contains("-o \"$f\""));
 
