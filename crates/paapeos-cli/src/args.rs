@@ -503,6 +503,47 @@ pub enum TvCommand {
         #[arg(long, value_name = "ID")]
         package_id: Option<String>,
     },
+    /// Make the Android TV application (`.apk`) from the television
+    /// module's files: the same page in a WebView, with a leanback
+    /// launcher entry. Needs the Android SDK build tools and a JDK.
+    /// Signed with the keystore given, or with a generated debug one.
+    PackAndroid {
+        /// The directory of the page and the style sheet.
+        #[arg(long, value_name = "DIR", default_value = "crates/paapeos-tv/app")]
+        app: PathBuf,
+        /// The directory wasm-bindgen wrote the module and its glue into.
+        #[arg(long, value_name = "DIR")]
+        module: PathBuf,
+        /// The directory of the host sources and the manifest template.
+        #[arg(long, value_name = "DIR", default_value = "crates/paapeos-tv/android")]
+        android: PathBuf,
+        /// The package to write.
+        #[arg(long, value_name = "FILE", default_value = "paapeos-tv.apk")]
+        out: PathBuf,
+        /// The paapeOS server the television asks, such as
+        /// `https://paapeos.example.org`.
+        #[arg(long, value_name = "URL")]
+        server: Option<String>,
+        /// A media address the diagnosis page asks the player to open.
+        #[arg(long, value_name = "URL")]
+        probe_media: Option<String>,
+        /// The id of another application the diagnosis page tries to open.
+        #[arg(long, value_name = "ID")]
+        probe_app: Option<String>,
+        /// The application id, such as `org.paapeos.tv`.
+        #[arg(long, value_name = "ID")]
+        package_id: Option<String>,
+        /// The Android SDK root; `ANDROID_HOME` when not given.
+        #[arg(long, value_name = "DIR")]
+        sdk: Option<PathBuf>,
+        /// The keystore to sign with; a debug one is made when not given.
+        /// Its password comes from `PAAPEOS_ANDROID_KEYSTORE_PASSWORD`.
+        #[arg(long, value_name = "FILE")]
+        keystore: Option<PathBuf>,
+        /// The signing key's alias in the keystore.
+        #[arg(long, value_name = "ALIAS")]
+        key_alias: Option<String>,
+    },
 }
 
 /// What `paapeos theme` does.

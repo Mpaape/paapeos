@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The manifest of the Android TV application. `paapeos tv pack-android`
+     fills in the package id, the version and the settings of the household
+     (the server, what the diagnosis page tries); nothing of a household is
+     written here. The application is the television module of
+     `crates/paapeos-tv` in a WebView, with a leanback launcher entry. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="__PACKAGE__"
+    android:versionCode="__VERSION_CODE__" android:versionName="__VERSION_NAME__">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-feature android:name="android.software.leanback" android:required="true" />
+    <application
+        android:label="paapeOS"
+        android:allowBackup="false"
+        android:usesCleartextTraffic="true"
+        android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:screenOrientation="landscape"
+            android:configChanges="keyboardHidden|orientation|screenSize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="paapeos.server" android:value="__SERVER__" />
+            <meta-data android:name="paapeos.probe_media" android:value="__PROBE_MEDIA__" />
+            <meta-data android:name="paapeos.probe_app" android:value="__PROBE_APP__" />
+        </activity>
+        <activity
+            android:name=".PlayerActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="keyboardHidden|orientation|screenSize" />
+    </application>
+</manifest>

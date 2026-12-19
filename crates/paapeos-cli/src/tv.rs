@@ -19,6 +19,7 @@ use flate2::{Compression, Crc};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// The page of the package, where the settings are written.
 const PAGE: &str = "index.html";
@@ -170,6 +171,510 @@ pub fn files(pack: &Pack) -> Result<BTreeMap<String, Vec<u8>>, PackError> {
 /// As [`files`], and [`PackError::TooLarge`].
 pub fn package(pack: &Pack) -> Result<Vec<u8>, PackError> {
     zip(&files(pack)?)
+}
+
+/// What an Android TV application is made from, and with which settings:
+/// the same page and module as [`Pack`], plus the host sources and the
+/// manifest template of the Android application.
+#[derive(Debug, Clone, Default)]
+pub struct AndroidPack {
+    /// The directory of the page and the style sheet (`crates/paapeos-tv/app`).
+    pub app: PathBuf,
+    /// The directory `wasm-bindgen` wrote the module and its glue into.
+    pub module: PathBuf,
+    /// The directory of `AndroidManifest.xml` and the Java host sources
+    /// (`crates/paapeos-tv/android`).
+    pub android: PathBuf,
+    /// The paapeOS server the television asks.
+    pub server: Option<String>,
+    /// A media address the diagnosis page asks the player to open.
+    pub probe_media: Option<String>,
+    /// The id of another application the diagnosis page tries to open.
+    pub probe_app: Option<String>,
+    /// The application id, such as `org.paapeos.tv`.
+    pub package: Option<String>,
+    /// The version written in the manifest.
+    pub version: String,
+}
+
+/// The files of an Android TV application, by name in the package: the
+/// manifest at the root and the page, style sheet and module under
+/// `assets/`, with the settings written in. The Tizen manifest of the
+/// page directory is not Android's, and the television script of the
+/// page (`$WEBAPIS`) is not loaded there, so both are left out.
+///
+/// # Errors
+///
+/// As [`files`], and for an application id or a version that does not fit.
+pub fn android_files(pack: &AndroidPack) -> Result<BTreeMap<String, Vec<u8>>, PackError> {
+    let base = files(&Pack {
+        app: pack.app.clone(),
+        module: pack.module.clone(),
+        server: pack.server.clone(),
+        probe_media: pack.probe_media.clone(),
+        probe_app: pack.probe_app.clone(),
+        package: None,
+        version: pack.version.clone(),
+    })?;
+    if let Some(media) = &pack.probe_media {
+        origin(media)?;
+    }
+    let package = android_package(pack.package.as_deref())?;
+    let mut out = BTreeMap::new();
+    for (name, bytes) in base {
+        if name == MANIFEST {
+            continue;
+        }
+        if name == PAGE {
+            let page = String::from_utf8(bytes)
+                .map_err(|_| PackError::Setting(format!("{PAGE} is not UTF-8")))?;
+            let page = page.replace("<script src=\"$WEBAPIS/webapis/webapis.js\"></script>", "");
+            out.insert("assets/index.html".to_owned(), page.into_bytes());
+        } else {
+            out.insert(format!("assets/{name}"), bytes);
+        }
+    }
+    let manifest_path = pack.android.join("AndroidManifest.xml");
+    let manifest = std::fs::read_to_string(&manifest_path)
+        .map_err(|error| PackError::Read(manifest_path.clone(), error))?;
+    let manifest = replaced(manifest, "AndroidManifest.xml", "__PACKAGE__", &package)?;
+    let manifest = replaced(
+        manifest,
+        "AndroidManifest.xml",
+        "__VERSION_CODE__",
+        &version_code(&pack.version)?.to_string(),
+    )?;
+    let manifest = replaced(
+        manifest,
+        "AndroidManifest.xml",
+        "__VERSION_NAME__",
+        &attribute(&pack.version),
+    )?;
+    let server = pack
+        .server
+        .as_deref()
+        .map(origin)
+        .transpose()?
+        .unwrap_or_default();
+    let manifest = replaced(
+        manifest,
+        "AndroidManifest.xml",
+        "__SERVER__",
+        &attribute(&server),
+    )?;
+    let manifest = replaced(
+        manifest,
+        "AndroidManifest.xml",
+        "__PROBE_MEDIA__",
+        &attribute(pack.probe_media.as_deref().unwrap_or_default()),
+    )?;
+    let manifest = replaced(
+        manifest,
+        "AndroidManifest.xml",
+        "__PROBE_APP__",
+        &attribute(pack.probe_app.as_deref().unwrap_or_default()),
+    )?;
+    out.insert("AndroidManifest.xml".to_owned(), manifest.into_bytes());
+    Ok(out)
+}
+
+/// An Android application id: at least two dot-separated segments of
+/// lowercase letters, digits and underscores, each starting with a letter
+/// or an underscore.
+fn android_package(given: Option<&str>) -> Result<String, PackError> {
+    let id = given.unwrap_or("org.paapeos.tv");
+    let valid = {
+        let mut segments = id.split('.');
+        let mut count = 0;
+        let mut ok = true;
+        for segment in &mut segments {
+            count += 1;
+            let mut chars = segment.chars();
+            let first = chars
+                .next()
+                .is_some_and(|c| c.is_ascii_lowercase() || c == '_');
+            ok &= first
+                && segment
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        }
+        ok && count >= 2
+    };
+    if !valid {
+        return Err(PackError::Setting(format!(
+            "\"{id}\" is not an Android application id (dot-separated lowercase segments)"
+        )));
+    }
+    Ok(id.to_owned())
+}
+
+/// The numeric version code of a dotted version: `0.12.0` is `1200`.
+fn version_code(version: &str) -> Result<u32, PackError> {
+    let mut parts = [0_u32; 3];
+    for (slot, part) in parts.iter_mut().zip(version.split('.')) {
+        let digits: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
+        *slot = digits
+            .parse()
+            .map_err(|_| PackError::Setting(format!("\"{version}\" is not a dotted version")))?;
+    }
+    Ok((parts[0] * 10_000 + parts[1] * 100 + parts[2]).max(1))
+}
+
+/// Builds the Android TV application at `out`, with the SDK's own tools
+/// (`javac`, `d8`, `aapt2`, `zipalign`, `apksigner`, all named by the SDK
+/// at `sdk` or `ANDROID_HOME`): the host sources are compiled, dexed and
+/// packaged with the files of [`android_files`], aligned and signed.
+/// With no keystore a debug one is made in the staging directory and
+/// thrown away with it; with one, its password comes from
+/// `PAAPEOS_ANDROID_KEYSTORE_PASSWORD` and its alias is `key_alias`.
+///
+/// # Errors
+///
+/// [`PackError`] when a file cannot be read or written, the SDK or a JDK
+/// is not there, or a tool fails (its own words are in the error).
+pub fn build_android(
+    pack: &AndroidPack,
+    sdk: Option<&Path>,
+    keystore: Option<&Path>,
+    key_alias: Option<&str>,
+    out: &Path,
+) -> Result<(), PackError> {
+    let staging = std::env::temp_dir().join(format!(
+        "paapeos-android-tv-{}-{}",
+        std::process::id(),
+        out.file_stem()
+            .map(|stem| stem.to_string_lossy().replace('-', "_"))
+            .unwrap_or_else(|| "app".to_owned())
+    ));
+    let _ = std::fs::remove_dir_all(&staging);
+    let result = build_android_in(pack, sdk, keystore, key_alias, out, &staging);
+    let _ = std::fs::remove_dir_all(&staging);
+    result
+}
+
+fn build_android_in(
+    pack: &AndroidPack,
+    sdk: Option<&Path>,
+    keystore: Option<&Path>,
+    key_alias: Option<&str>,
+    out: &Path,
+    staging: &Path,
+) -> Result<(), PackError> {
+    let root = sdk_root(sdk)?;
+    let build_tools = newest_dir(&root.join("build-tools"))?;
+    let platform = newest_dir(&root.join("platforms"))?;
+    let android_jar = platform.join("android.jar");
+    if !android_jar.is_file() {
+        return Err(PackError::Setting(format!(
+            "no android.jar in {}",
+            platform.display()
+        )));
+    }
+    let write = |relative: &str, bytes: &[u8]| -> Result<PathBuf, PackError> {
+        let path = staging.join(relative);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| PackError::Read(parent.to_owned(), error))?;
+        }
+        std::fs::write(&path, bytes).map_err(|error| PackError::Read(path.clone(), error))?;
+        Ok(path)
+    };
+    let _ = std::fs::remove_dir_all(staging);
+    std::fs::create_dir_all(staging).map_err(|error| PackError::Read(staging.to_owned(), error))?;
+    for (name, bytes) in android_files(pack)? {
+        write(&name, &bytes)?;
+    }
+    // The host sources, compiled as they are kept in the repository.
+    let java_root = pack.android.join("java");
+    let mut sources = Vec::new();
+    for source in files_under(&java_root)? {
+        let relative = source.strip_prefix(&java_root).unwrap_or(&source);
+        let target = staging.join("src").join(relative);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| PackError::Read(parent.to_owned(), error))?;
+        }
+        std::fs::copy(&source, &target).map_err(|error| PackError::Read(source.clone(), error))?;
+        sources.push(target);
+    }
+    if sources.is_empty() {
+        return Err(PackError::Setting(format!(
+            "no Java host sources in {}",
+            java_root.display()
+        )));
+    }
+    let classes = staging.join("classes");
+    let mut javac = vec![
+        "-encoding".to_owned(),
+        "UTF-8".to_owned(),
+        "-cp".to_owned(),
+        android_jar.to_string_lossy().into_owned(),
+        "-d".to_owned(),
+        classes.to_string_lossy().into_owned(),
+    ];
+    javac.extend(
+        sources
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned()),
+    );
+    run_tool(&jdk_tool("javac"), &javac, None)?;
+    let mut class_files = Vec::new();
+    collect_files(&classes, "class", &mut class_files)?;
+    let dex_dir = staging.join("dex");
+    std::fs::create_dir_all(&dex_dir).map_err(|error| PackError::Read(dex_dir.clone(), error))?;
+    let mut d8 = vec![
+        "-cp".to_owned(),
+        build_tools
+            .join("lib")
+            .join("d8.jar")
+            .to_string_lossy()
+            .into_owned(),
+        "com.android.tools.r8.D8".to_owned(),
+        "--output".to_owned(),
+        dex_dir.to_string_lossy().into_owned(),
+    ];
+    d8.extend(
+        class_files
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned()),
+    );
+    run_tool(&jdk_tool("java"), &d8, None)?;
+    let base = staging.join("base.apk");
+    run_tool(
+        &build_tools.join(exe_name("aapt2")),
+        &[
+            "link".to_owned(),
+            "-o".to_owned(),
+            base.to_string_lossy().into_owned(),
+            "-I".to_owned(),
+            android_jar.to_string_lossy().into_owned(),
+            "--manifest".to_owned(),
+            staging
+                .join("AndroidManifest.xml")
+                .to_string_lossy()
+                .into_owned(),
+            "--min-sdk-version".to_owned(),
+            "26".to_owned(),
+            "--target-sdk-version".to_owned(),
+            "35".to_owned(),
+            "-A".to_owned(),
+            staging.join("assets").to_string_lossy().into_owned(),
+        ],
+        None,
+    )?;
+    std::fs::copy(dex_dir.join("classes.dex"), staging.join("classes.dex"))
+        .map_err(|error| PackError::Read(dex_dir.join("classes.dex"), error))?;
+    run_tool(
+        &build_tools.join(exe_name("aapt2")),
+        &[
+            "add".to_owned(),
+            base.to_string_lossy().into_owned(),
+            "classes.dex".to_owned(),
+        ],
+        Some(staging),
+    )?;
+    let aligned = staging.join("aligned.apk");
+    run_tool(
+        &build_tools.join(exe_name("zipalign")),
+        &[
+            "-f".to_owned(),
+            "4".to_owned(),
+            base.to_string_lossy().into_owned(),
+            aligned.to_string_lossy().into_owned(),
+        ],
+        None,
+    )?;
+    let (keystore_path, alias, password) = match keystore {
+        Some(path) => {
+            let alias = key_alias
+                .ok_or_else(|| PackError::Setting("give --key-alias with --keystore".to_owned()))?;
+            let password = std::env::var("PAAPEOS_ANDROID_KEYSTORE_PASSWORD").map_err(|_| {
+                PackError::Setting(
+                    "set PAAPEOS_ANDROID_KEYSTORE_PASSWORD for the keystore's password".to_owned(),
+                )
+            })?;
+            (path.to_path_buf(), alias.to_owned(), password)
+        }
+        None => {
+            let path = staging.join("debug.keystore");
+            run_tool(
+                &jdk_tool("keytool"),
+                &[
+                    "-genkeypair".to_owned(),
+                    "-keystore".to_owned(),
+                    path.to_string_lossy().into_owned(),
+                    "-alias".to_owned(),
+                    "androiddebugkey".to_owned(),
+                    "-keyalg".to_owned(),
+                    "RSA".to_owned(),
+                    "-keysize".to_owned(),
+                    "2048".to_owned(),
+                    "-validity".to_owned(),
+                    "10000".to_owned(),
+                    "-storepass".to_owned(),
+                    "android".to_owned(),
+                    "-keypass".to_owned(),
+                    "android".to_owned(),
+                    "-dname".to_owned(),
+                    "CN=Android Debug,O=Android,C=US".to_owned(),
+                ],
+                None,
+            )?;
+            (path, "androiddebugkey".to_owned(), "android".to_owned())
+        }
+    };
+    if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| PackError::Read(parent.to_owned(), error))?;
+    }
+    let apksigner = build_tools.join("lib").join("apksigner.jar");
+    run_tool(
+        &jdk_tool("java"),
+        &[
+            "-jar".to_owned(),
+            apksigner.to_string_lossy().into_owned(),
+            "sign".to_owned(),
+            "--ks".to_owned(),
+            keystore_path.to_string_lossy().into_owned(),
+            "--ks-key-alias".to_owned(),
+            alias,
+            "--ks-pass".to_owned(),
+            format!("pass:{password}"),
+            "--key-pass".to_owned(),
+            format!("pass:{password}"),
+            "--out".to_owned(),
+            out.to_string_lossy().into_owned(),
+            aligned.to_string_lossy().into_owned(),
+        ],
+        None,
+    )?;
+    run_tool(
+        &jdk_tool("java"),
+        &[
+            "-jar".to_owned(),
+            apksigner.to_string_lossy().into_owned(),
+            "verify".to_owned(),
+            out.to_string_lossy().into_owned(),
+        ],
+        None,
+    )
+}
+
+/// Runs one SDK or JDK tool; its failure is the error, with its words.
+fn run_tool(program: &Path, arguments: &[String], cwd: Option<&Path>) -> Result<(), PackError> {
+    let mut command = Command::new(program);
+    command.args(arguments);
+    if let Some(dir) = cwd {
+        command.current_dir(dir);
+    }
+    let output = command.output().map_err(|error| {
+        PackError::Setting(format!("cannot run {}: {error}", program.display()))
+    })?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&output.stderr);
+    let said = if said.trim().is_empty() {
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    } else {
+        said.into_owned()
+    };
+    Err(PackError::Setting(format!(
+        "{} failed ({}): {}",
+        program.display(),
+        output.status,
+        said.trim()
+    )))
+}
+
+/// The Android SDK root: the one given, else `ANDROID_HOME` or
+/// `ANDROID_SDK_ROOT`.
+fn sdk_root(given: Option<&Path>) -> Result<PathBuf, PackError> {
+    if let Some(path) = given {
+        return Ok(path.to_path_buf());
+    }
+    for name in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
+        if let Ok(value) = std::env::var(name) {
+            if !value.trim().is_empty() {
+                return Ok(PathBuf::from(value));
+            }
+        }
+    }
+    Err(PackError::Setting(
+        "no Android SDK: give --sdk or set ANDROID_HOME".to_owned(),
+    ))
+}
+
+/// The newest directory in `parent` (build tools `36.0.0`, platforms
+/// `android-36`): the greatest name, which is the newest for both.
+fn newest_dir(parent: &Path) -> Result<PathBuf, PackError> {
+    let read =
+        std::fs::read_dir(parent).map_err(|error| PackError::Read(parent.to_owned(), error))?;
+    let mut found: Vec<PathBuf> = Vec::new();
+    for entry in read {
+        let entry = entry.map_err(|error| PackError::Read(parent.to_owned(), error))?;
+        if entry.path().is_dir() {
+            found.push(entry.path());
+        }
+    }
+    found.sort();
+    found
+        .into_iter()
+        .last()
+        .ok_or_else(|| PackError::Setting(format!("{} holds nothing", parent.display())))
+}
+
+/// A JDK tool by name: under `JAVA_HOME` when it is set, else on `PATH`.
+fn jdk_tool(name: &str) -> PathBuf {
+    let file = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_owned()
+    };
+    std::env::var_os("JAVA_HOME")
+        .map(|home| PathBuf::from(home).join("bin").join(&file))
+        .unwrap_or_else(|| PathBuf::from(file))
+}
+
+/// A build-tools program's file name on this system.
+fn exe_name(name: &str) -> String {
+    if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_owned()
+    }
+}
+
+/// Every file under `dir`, recursively, by path.
+fn files_under(dir: &Path) -> Result<Vec<PathBuf>, PackError> {
+    let mut found = Vec::new();
+    collect_files(dir, "", &mut found)?;
+    found.sort();
+    Ok(found)
+}
+
+/// Every file under `dir` whose name ends in `.<ending>` (every file
+/// when `ending` is empty), recursively.
+fn collect_files(dir: &Path, ending: &str, found: &mut Vec<PathBuf>) -> Result<(), PackError> {
+    let read = std::fs::read_dir(dir).map_err(|error| PackError::Read(dir.to_owned(), error))?;
+    let mut entries: Vec<PathBuf> = Vec::new();
+    for entry in read {
+        let entry = entry.map_err(|error| PackError::Read(dir.to_owned(), error))?;
+        entries.push(entry.path());
+    }
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            collect_files(&path, ending, found)?;
+        } else if ending.is_empty()
+            || path
+                .extension()
+                .is_some_and(|ext| ext.to_string_lossy() == ending)
+        {
+            found.push(path);
+        }
+    }
+    Ok(())
 }
 
 /// Every file directly in a directory, by name. Names starting with a dot
@@ -329,6 +834,41 @@ fn zip(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, PackError> {
 /// [`CliError::Usage`] with the reason a package was not made, or the
 /// error of writing it.
 pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
+    if let TvCommand::PackAndroid {
+        app,
+        module,
+        android,
+        out: file,
+        server,
+        probe_media,
+        probe_app,
+        package_id,
+        sdk,
+        keystore,
+        key_alias,
+    } = command
+    {
+        let pack = AndroidPack {
+            app: app.clone(),
+            module: module.clone(),
+            android: android.clone(),
+            server: server.clone(),
+            probe_media: probe_media.clone(),
+            probe_app: probe_app.clone(),
+            package: package_id.clone(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+        };
+        build_android(
+            &pack,
+            sdk.as_deref(),
+            keystore.as_deref(),
+            key_alias.as_deref(),
+            file,
+        )
+        .map_err(|error| CliError::Usage(error.to_string()))?;
+        writeln!(out, "{}: signed Android TV application", file.display())?;
+        return Ok(());
+    }
     let TvCommand::Pack {
         app,
         module,
@@ -337,7 +877,10 @@ pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
         probe_media,
         probe_app,
         package_id,
-    } = command;
+    } = command
+    else {
+        unreachable!("pack-android is handled above")
+    };
     let pack = Pack {
         app: app.clone(),
         module: module.clone(),
@@ -525,6 +1068,89 @@ mod tests {
         assert!(!std::fs::read_to_string(pack.app.join(MANIFEST))
             .expect("the manifest")
             .contains("<access"));
+    }
+
+    #[test]
+    fn the_android_application_carries_the_page_as_assets() {
+        let pack = AndroidPack {
+            android: Path::new(env!("CARGO_MANIFEST_DIR")).join("../paapeos-tv/android"),
+            server: Some("https://paapeos.example.org:8443/".to_owned()),
+            probe_app: Some("org.example.player".to_owned()),
+            ..AndroidPack {
+                app: Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../paapeos-tv/app")
+                    .to_path_buf(),
+                module: lab("android").module,
+                version: "1.2.3".to_owned(),
+                ..AndroidPack::default()
+            }
+        };
+        let files = android_files(&pack).expect("files");
+        assert_eq!(
+            files.keys().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "AndroidManifest.xml",
+                "assets/index.html",
+                "assets/paapeos_tv.js",
+                "assets/paapeos_tv_bg.wasm",
+                "assets/tv.css"
+            ]
+        );
+        let manifest = String::from_utf8(files["AndroidManifest.xml"].clone()).expect("text");
+        assert!(
+            manifest.contains(r#"package="org.paapeos.tv""#),
+            "{manifest}"
+        );
+        assert!(
+            manifest.contains(r#"android:versionCode="10203""#),
+            "{manifest}"
+        );
+        assert!(
+            manifest.contains(r#"android:versionName="1.2.3""#),
+            "{manifest}"
+        );
+        assert!(
+            manifest.contains("android.intent.category.LEANBACK_LAUNCHER"),
+            "{manifest}"
+        );
+        assert!(
+            manifest.contains(r#"android:value="https://paapeos.example.org:8443""#),
+            "{manifest}"
+        );
+        assert!(
+            manifest.contains(r#"android:value="org.example.player""#),
+            "{manifest}"
+        );
+        assert!(
+            !manifest.contains("__"),
+            "every placeholder filled: {manifest}"
+        );
+        let page = String::from_utf8(files["assets/index.html"].clone()).expect("text");
+        assert!(
+            !page.contains("$WEBAPIS"),
+            "no Tizen script on Android: {page}"
+        );
+        assert!(page.contains(
+            r#"<meta name="paapeos-server" content="https://paapeos.example.org:8443">"#
+        ));
+    }
+
+    #[test]
+    fn an_android_application_id_that_does_not_fit_is_refused() {
+        let pack = AndroidPack {
+            android: Path::new(env!("CARGO_MANIFEST_DIR")).join("../paapeos-tv/android"),
+            package: Some("Paapeos TV".to_owned()),
+            ..AndroidPack {
+                app: Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../paapeos-tv/app")
+                    .to_path_buf(),
+                module: lab("android-id").module,
+                version: "1.2.3".to_owned(),
+                ..AndroidPack::default()
+            }
+        };
+        let why = android_files(&pack).expect_err("refused").to_string();
+        assert!(why.contains("application id"), "{why}");
     }
 
     #[test]
