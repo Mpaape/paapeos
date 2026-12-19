@@ -1,0 +1,118 @@
+# Install the Android client
+
+The Android client opens the paapeOS shell in the phone's system WebView.
+It uses the same server and device sign-in as the other clients. The app
+requires Android 9 (API 28) or later and a 64-bit ARM or x86-64 processor.
+
+## Install a debug build
+
+Open a successful run of the `client for Android` check on the repository's
+Actions page. Download the `paapeos-android-debug` artifact, extract it, and
+install `paapeos-android-debug.apk` on the phone. The APK contains native
+libraries for both architectures. It is a debug build signed with the build
+machine's debug key. It is intended for testing, not a production release.
+
+For a phone or emulator you own, you can also install using Android's SDK:
+
+```sh
+adb shell getprop ro.product.cpu.abi
+adb install -r paapeos-android-debug.apk
+```
+
+When multiple devices are connected, use `adb -s <serial>` for each command.
+
+## Sign in and open a service
+
+Open paapeOS on the phone and give the app the HTTPS address of your server.
+To sign in with a single-use invitation, make an invitation from an already
+signed-in device. Scan its QR code with the phone's camera or QR reader and
+share the invitation link to paapeOS. Android may first open the link in its
+browser; sharing or copying the URL into the app still gives the app the
+one-time invitation. Confirm the sign-in in the app. There is no API token
+to type. A short-code approval is also available.
+
+The shell opens after sign-in. Open a web service from the shell to see it
+in its own Android activity. The server credential stays in the app's
+Android Keystore-backed storage and is used only for the paapeOS server.
+Restarting the app or phone restores the sign-in while the device remains
+admitted. End the device from the server's device list to revoke it.
+
+## Build the APK from source
+
+Install the repository's pinned Rust toolchain, the two Android Rust
+compilation targets, JDK 17 or 21, Gradle 8.13, and the Android SDK. Install
+SDK platform 36, Build Tools 36.0.0 and NDK r28c (`28.2.13676358`). Set
+`ANDROID_HOME` to the SDK directory and `JAVA_HOME` to your JDK.
+
+```sh
+rustup target add aarch64-linux-android x86_64-linux-android
+sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+```
+
+Run the following from the repository root on Linux. The debug profile uses
+no debug symbols to keep the APK small during development.
+
+```sh
+ndk="$ANDROID_HOME/ndk/28.2.13676358"
+bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+staging="$PWD/target/android-inputs"
+mkdir -p "$staging/wry" "$staging/jniLibs/arm64-v8a" "$staging/jniLibs/x86_64"
+export WRY_ANDROID_PACKAGE=org.paapeos.android
+export WRY_ANDROID_LIBRARY=paapeos_android
+export WRY_ANDROID_KOTLIN_FILES_OUT_DIR="$staging/wry"
+export CC_aarch64_linux_android="$bin/aarch64-linux-android28-clang"
+export CC_x86_64_linux_android="$bin/x86_64-linux-android28-clang"
+export AR_aarch64_linux_android="$bin/llvm-ar"
+export AR_x86_64_linux_android="$bin/llvm-ar"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$CC_x86_64_linux_android"
+export CARGO_PROFILE_DEV_DEBUG=0
+export CARGO_INCREMENTAL=0
+cargo build --locked -p paapeos-android --target aarch64-linux-android
+cargo build --locked -p paapeos-android --target x86_64-linux-android
+target="${CARGO_TARGET_DIR:-target}"
+cp "$target/aarch64-linux-android/debug/libpaapeos_android.so" "$staging/jniLibs/arm64-v8a/"
+cp "$target/x86_64-linux-android/debug/libpaapeos_android.so" "$staging/jniLibs/x86_64/"
+gradle -p packaging/android -PpaapeosAndroidInputs="$staging" verifyDebugApk
+```
+
+On Windows, use PowerShell and the Windows NDK compiler wrappers:
+
+```powershell
+$ndk = Join-Path $env:ANDROID_HOME 'ndk/28.2.13676358'
+$bin = Join-Path $ndk 'toolchains/llvm/prebuilt/windows-x86_64/bin'
+$staging = Join-Path (Get-Location).Path 'target/android-inputs'
+New-Item -ItemType Directory -Force "$staging/wry", "$staging/jniLibs/arm64-v8a", "$staging/jniLibs/x86_64" | Out-Null
+$env:WRY_ANDROID_PACKAGE = 'org.paapeos.android'
+$env:WRY_ANDROID_LIBRARY = 'paapeos_android'
+$env:WRY_ANDROID_KOTLIN_FILES_OUT_DIR = "$staging/wry"
+$env:CC_aarch64_linux_android = "$bin/aarch64-linux-android28-clang.cmd"
+$env:CC_x86_64_linux_android = "$bin/x86_64-linux-android28-clang.cmd"
+$env:AR_aarch64_linux_android = "$bin/llvm-ar.exe"
+$env:AR_x86_64_linux_android = "$bin/llvm-ar.exe"
+$env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = $env:CC_aarch64_linux_android
+$env:CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER = $env:CC_x86_64_linux_android
+$env:CARGO_PROFILE_DEV_DEBUG = '0'
+$env:CARGO_INCREMENTAL = '0'
+cargo build --locked -p paapeos-android --target aarch64-linux-android
+cargo build --locked -p paapeos-android --target x86_64-linux-android
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+Copy-Item "$target/aarch64-linux-android/debug/libpaapeos_android.so" "$staging/jniLibs/arm64-v8a/"
+Copy-Item "$target/x86_64-linux-android/debug/libpaapeos_android.so" "$staging/jniLibs/x86_64/"
+gradle -p packaging/android "-PpaapeosAndroidInputs=$staging" verifyDebugApk
+```
+
+If the NDK is outside the SDK, also pass `-PpaapeosAndroidNdk=<path>` to
+Gradle. The `verifyDebugApk` task checks both native ELF architectures and
+creates `packaging/android/build/outputs/apk/debug/paapeos-android-debug.apk`.
+The CI check also verifies its signature, alignment, package, launcher and
+SDK metadata with Android Build Tools.
+
+During Cargo's build, Wry generates its Kotlin Android binding files in the
+staging directory. The Gradle packaging step makes the generated launcher
+activity concrete and generates a second empty activity for service windows.
+Neither generated source is checked into the repository. All application
+behavior is implemented in Rust. The manifest permits the local HTTP
+loopback used by the native shell and web services on HTTP; the app requires
+HTTPS for the remote paapeOS server and its device credential. Backup of the
+app's data is disabled.
