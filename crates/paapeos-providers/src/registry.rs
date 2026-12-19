@@ -22,6 +22,7 @@ use crate::kubernetes::{Kubernetes, KubernetesSettings};
 use crate::matrix::Matrix;
 use crate::miniflux::Miniflux;
 use crate::models::{Hangar, Hub, OpenAiCompatible};
+use crate::netprobe::NetProber;
 use crate::plex::Plex;
 use crate::probe::HttpProber;
 use crate::prometheus::Prometheus;
@@ -29,6 +30,7 @@ use crate::prowlarr::Prowlarr;
 use crate::qbittorrent::{Login, QBittorrent};
 use crate::romm::Romm;
 use crate::seerr::Seerr;
+use crate::speedtest_tracker::SpeedTestTracker;
 use crate::vaultwarden::Vaultwarden;
 use crate::wger::Wger;
 use paapeos_core::config::ServiceEntry;
@@ -37,11 +39,11 @@ use paapeos_core::exposure::enforce::ReachEnforcer;
 use paapeos_core::exposure::reach::PublishedRoutes;
 use paapeos_core::network::{AccessPath, DnsFilter, Firewall, Source};
 use paapeos_core::ports::{
-    AlertProvider, AppProber, CheckProvider, ClusterProvider, CodeProvider, DnsClient,
-    DownloadProvider, FinanceProvider, FitnessProvider, IndexerProvider, MachineProvider,
-    MediaProvider, ModelProvider, NewsProvider, Providers, ReadingProvider, RequestProvider,
-    Sourced, SubtitleProvider, VaultProvider, VolumeProvider, WantedProvider, WorkloadControl,
-    WorkloadDiagnostics,
+    AlertProvider, AppProber, BandwidthProvider, CheckProvider, ClusterProvider, CodeProvider,
+    DnsClient, DownloadProvider, FinanceProvider, FitnessProvider, IndexerProvider,
+    MachineProvider, MediaProvider, ModelProvider, NetworkProber, NewsProvider, Providers,
+    ReadingProvider, RequestProvider, Sourced, SpeedTestProvider, SubtitleProvider, VaultProvider,
+    VolumeProvider, WantedProvider, WorkloadControl, WorkloadDiagnostics,
 };
 use paapeos_core::service::{modules_of, AdapterInfo, Capability, ServiceInfo, TokenUse};
 use reqwest::Client;
@@ -95,6 +97,10 @@ pub struct Plug {
     pub indexers: Option<Arc<dyn IndexerProvider>>,
     /// Missing subtitles of a subtitle manager.
     pub subtitles: Option<Arc<dyn SubtitleProvider>>,
+    /// Current throughput per interface.
+    pub bandwidth: Option<Arc<dyn BandwidthProvider>>,
+    /// Speed test results.
+    pub speed_tests: Option<Arc<dyn SpeedTestProvider>>,
     /// Accounts and balances of a personal finance manager.
     pub finance: Option<Arc<dyn FinanceProvider>>,
     /// Body weight and workouts of a training log.
@@ -149,6 +155,8 @@ impl Plug {
             (Capability::Requests, self.requests.is_some()),
             (Capability::Indexers, self.indexers.is_some()),
             (Capability::Subtitles, self.subtitles.is_some()),
+            (Capability::Bandwidth, self.bandwidth.is_some()),
+            (Capability::SpeedTests, self.speed_tests.is_some()),
             (Capability::Finance, self.finance.is_some()),
             (Capability::Fitness, self.fitness.is_some()),
             (Capability::Reading, self.reading.is_some()),
@@ -195,8 +203,8 @@ pub struct Adapter {
 pub const ADAPTERS: &[Adapter] = &[
     Adapter {
         name: "prometheus",
-        summary: "Machines and filesystems from node_exporter metrics in Prometheus",
-        capabilities: &[Capability::Machines],
+        summary: "Machines, filesystems and interface throughput from node_exporter metrics in Prometheus",
+        capabilities: &[Capability::Machines, Capability::Bandwidth],
         needs_url: true,
         options: &[],
         token: TokenUse::Optional,
@@ -355,6 +363,15 @@ pub const ADAPTERS: &[Adapter] = &[
         options: &[],
         token: TokenUse::Required,
         build: bazarr,
+    },
+    Adapter {
+        name: "speedtest-tracker",
+        summary: "Latest speed test results of a Speedtest Tracker server (API v1)",
+        capabilities: &[Capability::SpeedTests],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        build: speedtest_tracker,
     },
     Adapter {
         name: "firefly-iii",
@@ -544,12 +561,14 @@ fn url(entry: &ServiceEntry) -> &str {
 }
 
 fn prometheus(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let prometheus = Arc::new(Prometheus::new(
+        cx.client.clone(),
+        url(entry),
+        entry.token_file.clone(),
+    ));
     Ok(Plug {
-        machines: Some(Arc::new(Prometheus::new(
-            cx.client.clone(),
-            url(entry),
-            entry.token_file.clone(),
-        ))),
+        machines: Some(prometheus.clone()),
+        bandwidth: Some(prometheus),
         ..Plug::default()
     })
 }
@@ -842,6 +861,18 @@ fn prowlarr(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
 fn bazarr(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
         subtitles: Some(Arc::new(Bazarr::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            required_token(entry)?,
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn speedtest_tracker(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        speed_tests: Some(Arc::new(SpeedTestTracker::new(
             cx.client.clone(),
             url(entry),
             entry.name.as_deref(),
@@ -1334,6 +1365,7 @@ pub fn build(
     };
     let mut providers = Providers {
         prober: Some(Arc::new(HttpProber::new(client.clone())) as Arc<dyn AppProber>),
+        network_prober: Some(Arc::new(NetProber::new(client.clone())) as Arc<dyn NetworkProber>),
         dns: Some(Arc::new(UdpDns::new(Duration::from_secs(
             http_settings.timeout_seconds.clamp(1, 3),
         ))) as Arc<dyn DnsClient>),
@@ -1478,6 +1510,8 @@ fn plug_in(providers: &mut Providers, source: &str, plug: Plug) -> Result<(), St
     providers.requests.extend(plug.requests);
     providers.indexers.extend(plug.indexers);
     providers.subtitles.extend(plug.subtitles);
+    providers.bandwidth.extend(plug.bandwidth);
+    providers.speed_tests.extend(plug.speed_tests);
     providers.finance.extend(plug.finance);
     providers.fitness.extend(plug.fitness);
     providers.reading.extend(plug.reading);
@@ -1543,7 +1577,10 @@ mod tests {
         assert_eq!(providers.machines.len(), 1);
         assert_eq!(providers.models.len(), 1);
         assert_eq!(services.len(), 3);
-        assert_eq!(services[0].capabilities, vec![Capability::Machines]);
+        assert_eq!(
+            services[0].capabilities,
+            vec![Capability::Machines, Capability::Bandwidth]
+        );
         assert_eq!(services[0].runs_on.as_deref(), Some("rack"));
         assert_eq!(
             services[1].health_url.as_deref(),
@@ -1664,6 +1701,27 @@ mod tests {
         let no_key = "[[services]]\nid = \"p\"\nadapter = \"prowlarr\"\nurl = \"http://p\"\n";
         assert!(built(no_key).err().unwrap().contains("token_file"));
         let no_key = "[[services]]\nid = \"b\"\nadapter = \"bazarr\"\nurl = \"http://b\"\n";
+        assert!(built(no_key).err().unwrap().contains("token_file"));
+    }
+
+    #[test]
+    fn speed_test_sources_and_bandwidth_plug_into_networking() {
+        let raw = "[[services]]\nid = \"metrics\"\nadapter = \"prometheus\"\nurl = \"http://p:9090\"\n\
+                   [[services]]\nid = \"speed\"\nadapter = \"speedtest-tracker\"\nurl = \"http://s:8080\"\ntoken_file = \"/run/t\"\n";
+        let (providers, services) = built(raw).expect("builds");
+        assert_eq!(providers.bandwidth.len(), 1);
+        assert_eq!(providers.speed_tests.len(), 1);
+        assert!(providers.network_prober.is_some());
+        assert_eq!(services[1].capabilities, vec![Capability::SpeedTests]);
+        assert_eq!(
+            services[1].modules,
+            vec![paapeos_core::model::Module::Networking]
+        );
+        assert!(services[0]
+            .modules
+            .contains(&paapeos_core::model::Module::Networking));
+        let no_key =
+            "[[services]]\nid = \"s\"\nadapter = \"speedtest-tracker\"\nurl = \"http://s\"\n";
         assert!(built(no_key).err().unwrap().contains("token_file"));
     }
 

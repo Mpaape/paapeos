@@ -6,7 +6,7 @@ use crate::routes::{self, Kind};
 use paapeos_app::pool::Pool;
 use paapeos_app::Snapshot;
 use paapeos_core::config::HostEntry;
-use paapeos_core::model::{DnsOutcome, Health};
+use paapeos_core::model::{DnsOutcome, Health, SpeedTestResult};
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::sections::is_hidden_format;
@@ -35,6 +35,36 @@ fn percent(value: Option<f64>) -> String {
 
 fn bytes(value: Option<u64>) -> String {
     value.map_or_else(|| "unknown".to_string(), |v| format::bytes(LANG, v))
+}
+
+fn megabits(value: Option<u64>) -> String {
+    #[allow(clippy::cast_precision_loss)]
+    value.map_or_else(
+        || "unknown".to_string(),
+        |v| format!("{:.1} Mbps", v as f64 / 1_000_000.0),
+    )
+}
+
+fn byte_rate(value: Option<u64>) -> String {
+    value.map_or_else(
+        || "unknown".to_string(),
+        |v| format!("{}/s", format::bytes(LANG, v)),
+    )
+}
+
+fn speedtest_result(result: &SpeedTestResult) -> String {
+    if let Some(error) = &result.error {
+        return format!("latest failed ({error})");
+    }
+    let mut result_line = format!(
+        "latest {} down, {} up",
+        megabits(result.download_bits_per_second),
+        megabits(result.upload_bits_per_second)
+    );
+    if let Some(status) = &result.status {
+        result_line.push_str(&format!(" ({status})"));
+    }
+    result_line
 }
 
 fn up(yes: bool) -> &'static str {
@@ -560,6 +590,113 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot) {
             }
         },
     );
+
+    out.heading("Networking");
+    let networking = &snapshot.networking;
+    let networking_empty = matches!(networking.ports, Section::NotConfigured)
+        && matches!(networking.health, Section::NotConfigured)
+        && networking.bandwidth.is_empty()
+        && networking.speed_tests.is_empty()
+        && !networking.builtin_speedtest.status.enabled
+        && networking.builtin_speedtest.status.history_error.is_none()
+        && networking.builtin_speedtest.results.is_empty();
+    if networking_empty {
+        out.line("Not configured.");
+    }
+    let builtin = &networking.builtin_speedtest;
+    if builtin.status.enabled
+        || builtin.status.history_error.is_some()
+        || !builtin.results.is_empty()
+    {
+        let state = if builtin.status.running {
+            "running"
+        } else if builtin.status.enabled {
+            "enabled"
+        } else {
+            "disabled"
+        };
+        let mut line = format!(
+            "- Speed test (paapeOS): {state}, every {} min, {} results kept",
+            builtin.status.interval_minutes,
+            builtin.results.len()
+        );
+        if let Some(latest) = builtin.results.first() {
+            line.push_str(&format!(", {}", speedtest_result(latest)));
+        }
+        if let Some(error) = &builtin.status.history_error {
+            line.push_str(&format!(", history unavailable ({error})"));
+        }
+        out.line(line);
+    }
+    match &networking.ports {
+        Section::Ready(ports) => {
+            let open = ports.iter().filter(|port| port.open).count();
+            let closed: Vec<&str> = ports
+                .iter()
+                .filter(|port| !port.open)
+                .map(|port| port.name.as_str())
+                .collect();
+            let mut line = format!("- Ports: {} of {} open", open, ports.len());
+            if !closed.is_empty() {
+                line.push_str(&format!(", closed: {}", closed.join(", ")));
+            }
+            out.line(line);
+        }
+        Section::NotConfigured => {}
+        Section::Failed(error) => out.line(format!("- Ports: failed to load ({error})")),
+    }
+    match &networking.health {
+        Section::Ready(checks) => {
+            let up = checks.iter().filter(|check| check.up).count();
+            let down: Vec<&str> = checks
+                .iter()
+                .filter(|check| !check.up)
+                .map(|check| check.name.as_str())
+                .collect();
+            let mut line = format!("- Network health: {} of {} up", up, checks.len());
+            if !down.is_empty() {
+                line.push_str(&format!(", down: {}", down.join(", ")));
+            }
+            out.line(line);
+        }
+        Section::NotConfigured => {}
+        Section::Failed(error) => out.line(format!("- Network health: failed to load ({error})")),
+    }
+    for source in &networking.bandwidth {
+        match &source.data {
+            Section::Ready(bandwidth) => out.line(format!(
+                "- {}: {} interfaces, {} in, {} out",
+                source.name,
+                bandwidth.interfaces.len(),
+                byte_rate(bandwidth.receive_bytes_per_second),
+                byte_rate(bandwidth.transmit_bytes_per_second)
+            )),
+            Section::NotConfigured => {}
+            Section::Failed(error) => {
+                out.line(format!("- {}: failed to load ({error})", source.name));
+            }
+        }
+    }
+    for source in &networking.speed_tests {
+        match &source.data {
+            Section::Ready(tests) => {
+                let line = match tests.results.first() {
+                    Some(latest) => format!(
+                        "- {}: {} results, {}",
+                        source.name,
+                        tests.total,
+                        speedtest_result(latest)
+                    ),
+                    None => format!("- {}: no results", source.name),
+                };
+                out.line(line);
+            }
+            Section::NotConfigured => {}
+            Section::Failed(error) => {
+                out.line(format!("- {}: failed to load ({error})", source.name));
+            }
+        }
+    }
 
     out.heading("Media");
     let media = &snapshot.media;

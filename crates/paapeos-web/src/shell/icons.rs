@@ -132,6 +132,7 @@ fn capability_glyph(capability: Capability) -> Option<&'static str> {
         Capability::Files => "files",
         Capability::DnsFilter | Capability::Firewall | Capability::Certificates => "security",
         Capability::Access | Capability::Routes => "network",
+        Capability::Bandwidth | Capability::SpeedTests => "networking",
         _ => return None,
     })
 }
@@ -195,6 +196,9 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         }
         "network" => {
             r#"<path class="s" d="M12 6.2 5.8 17.6h12.4z"/><circle class="b" cx="12" cy="6.2" r="3.1"/><circle class="b" cx="5.8" cy="17.6" r="3.1"/><circle class="b" cx="18.2" cy="17.6" r="3.1"/>"#
+        }
+        "networking" => {
+            r#"<path class="a" d="M3 13h4l2.5-6 4.5 11 2.5-5h4v7H3z"/><path class="k" d="M3 13h4l2.5-6 4.5 11 2.5-5h4"/><path class="s" d="M3 4h18"/>"#
         }
         "security" => {
             r#"<path class="a" d="M12 2.8 4.5 5.6v5.8c0 4.6 3.1 8.5 7.5 9.8 4.4-1.3 7.5-5.2 7.5-9.8V5.6z"/><path class="k" d="m8.8 12 2.2 2.2 4.2-4.4"/>"#
@@ -290,6 +294,7 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "pool" => "pool",
         "storage" => "storage",
         "network" => "network",
+        "networking" => "networking",
         "security" => "security",
         "monitoring" => "monitoring",
         "ml" => "ml",

@@ -616,6 +616,7 @@ async fn serve(
         audit: stores.audit.clone(),
         history: stores.history.clone(),
         study: stores.study.clone(),
+        speedtest: Arc::new(paapeos_app::speedtest::SpeedTestHandle::new()),
         auth,
         notifier,
         apps,
@@ -653,6 +654,13 @@ async fn serve(
             state_settings.sample_every(),
         ));
     }
+    if config.networking.speedtest.enabled {
+        tracing::info!(
+            interval_minutes = config.networking.speedtest.interval_minutes,
+            "the built-in speed test is on"
+        );
+        tokio::spawn(run_speedtests(runtime.clone(), runtime.speedtest.clone()));
+    }
     let listener = tokio::net::TcpListener::bind(&listen)
         .await
         .with_context(|| format!("cannot listen on {listen}"))?;
@@ -676,6 +684,28 @@ async fn serve(
 /// apps (`[app_platform] enabled`).
 fn samples_health(keeps_history: bool, config: &Config) -> bool {
     keeps_history || config.app_platform.enabled
+}
+
+/// The built-in speed test worker: one loop per server, woken every five
+/// seconds and immediately when an operator queues a run. It asks the
+/// service the router serves now for one tick; a tick runs at most one test
+/// and returns at once when none is due or one is already running.
+async fn run_speedtests(
+    runtime: Arc<Runtime>,
+    handle: Arc<paapeos_app::speedtest::SpeedTestHandle>,
+) {
+    loop {
+        tokio::select! {
+            () = handle.notified() => {}
+            () = tokio::time::sleep(Duration::from_secs(5)) => {}
+        }
+        let Some(service) = runtime.service() else {
+            continue;
+        };
+        if let Err(error) = service.speedtest_tick().await {
+            tracing::warn!(%error, "the built-in speed test failed");
+        }
+    }
 }
 
 /// Samples the health of every service once per cycle, for the history and

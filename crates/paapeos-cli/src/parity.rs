@@ -140,6 +140,12 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry(
         "GET",
+        "/networking",
+        "networking",
+        Tui::Module("networking"),
+    ),
+    entry(
+        "GET",
         "/network/filters/{id}",
         "net filter",
         Tui::Gap(NETWORK),
@@ -481,6 +487,12 @@ pub const ROUTES: &[Entry] = &[
         Tui::Module("security"),
     ),
     entry("GET", "/api/v1/trust", "trust status", Tui::Module("security")),
+    entry(
+        "GET",
+        "/api/v1/networking",
+        "networking",
+        Tui::Module("networking"),
+    ),
     entry(
         "GET",
         "/api/v1/monitoring",

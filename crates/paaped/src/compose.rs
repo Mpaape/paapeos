@@ -48,6 +48,8 @@ pub(crate) struct Runtime {
     pub history: Arc<dyn HealthHistory>,
     /// Study decks and cards.
     pub study: Arc<dyn paapeos_core::study::StudyStore>,
+    /// Coordination between the speed test action and its worker.
+    pub speedtest: Arc<paapeos_app::speedtest::SpeedTestHandle>,
     /// Tokens, sessions and credentials.
     pub auth: Auth,
     /// The notification centre and its bus.
@@ -80,7 +82,15 @@ impl Runtime {
     /// the use cases, the sections. Nothing is served yet.
     pub fn assemble(&self, settings: &Settings) -> Result<AppState, String> {
         let config = &settings.config;
-        let (providers, services) = registry::build(&config.services, &self.http)?;
+        let (mut providers, services) = registry::build(&config.services, &self.http)?;
+        if config.networking.speedtest.enabled {
+            let executor = paapeos_providers::builtin_speedtest::BuiltinSpeedTest::new(
+                &self.http,
+                &config.networking.speedtest,
+            )
+            .map_err(|error| format!("[networking.speedtest]: {error}"))?;
+            providers.speedtest_executor = Some(Arc::new(executor));
+        }
         let studio = crate::studio_settings(config, &services)?;
         let sections = SectionCatalog::new(config.sections.clone())
             .map_err(|error| format!("[[sections]]: {error}"))?
@@ -88,6 +98,9 @@ impl Runtime {
         let mut service = Service::new(providers, config.declared_apps(), self.limit)
             .with_agents(config.agents.clone())
             .with_network(config.network.clone())
+            .with_networking(config.networking.clone())
+            .with_state(self.state.clone())
+            .with_speedtest_handle(self.speedtest.clone())
             .with_services(services)
             .with_actions(config.actions.clone())
             .with_home(config.home.clone())

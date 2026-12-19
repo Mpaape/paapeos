@@ -50,6 +50,7 @@ impl TextKey for Module {
             Module::Agents => "nav.agents",
             Module::Network => "nav.network",
             Module::Security => "nav.security",
+            Module::Networking => "nav.networking",
             Module::Infra => "nav.infra",
             Module::Pool => "nav.pool",
             Module::Storage => "nav.storage",
