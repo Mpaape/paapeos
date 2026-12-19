@@ -48,7 +48,7 @@ Little information per screen, more one layer at a time:
   over it or the keyboard reaches it, and to a screen reader by its label.
   With many windows open its icons shrink so that every one stays in sight.
   On a desktop the wheel or the dots turn the pages. The bell is drawn only
-  for a person who has a notification centre (a viewer or an operator signed
+  for a person who has a notification centre (a person signed
   in, with events on); nobody else's shell asks for notifications.
 - **A group** is one icon, the symbol of its subject; it is never fanned
   into its apps nor drawn over another. Clicking it opens a glass balloon
