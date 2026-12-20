@@ -428,4 +428,44 @@ mod tests {
             json!("/library/parts/../secrets");
         assert!(media_part(&body, "3", "12").is_err());
     }
+
+    #[tokio::test]
+    async fn direct_play_reads_only_the_resolved_range_with_the_upstream_token() {
+        use axum::http::{HeaderMap, StatusCode};
+        use axum::response::IntoResponse;
+        use axum::routing::get;
+        const TOKEN: &str = "fixture-plex-token";
+        let app = axum::Router::new()
+            .route("/library/sections", get(|| async { axum::Json(json!({"MediaContainer":{"Directory":[{"key":"1","title":"Films","type":"movie"}]}})) }))
+            .route("/library/sections/1/all", get(|| async { axum::Json(json!({"MediaContainer":{"Metadata":[{"ratingKey":"2","title":"Film"}],"totalSize":1}})) }))
+            .route("/library/metadata/2", get(|| async { axum::Json(json!({"MediaContainer":{"Metadata":[{"ratingKey":"2","librarySectionID":1,"type":"movie","Media":[{"container":"mkv","Part":[{"key":"/library/parts/3/file.mkv","size":10}]}]}]}})) }))
+            .route("/library/parts/3/file.mkv", get(|headers: HeaderMap| async move {
+                assert_eq!(headers["x-plex-token"], TOKEN);
+                assert_eq!(headers["range"], "bytes=3-5");
+                (StatusCode::PARTIAL_CONTENT, [("content-range", "bytes 3-5/10")], "def").into_response()
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let token_file =
+            std::env::temp_dir().join(format!("paapeos-plex-catalog-{}", std::process::id()));
+        std::fs::write(&token_file, TOKEN).unwrap();
+        let plex = Plex::new(
+            Client::new(),
+            &format!("http://{address}"),
+            None,
+            token_file.clone(),
+        )
+        .with_catalog_id("media");
+        let libraries = plex.catalog_libraries().await.unwrap();
+        assert_eq!(libraries[0].title, "Films");
+        let page = plex.catalog_items("1", 0, 30).await.unwrap();
+        assert_eq!(page.items[0].title, "Film");
+        assert_eq!(page.next_offset, None);
+        let media = plex.open_media("1", "2").await.unwrap();
+        assert_eq!(media.content_type, "video/x-matroska");
+        assert_eq!(media.reader.read(3, 3).await.unwrap(), b"def");
+        task.abort();
+        std::fs::remove_file(token_file).unwrap();
+    }
 }

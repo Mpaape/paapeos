@@ -1,5 +1,5 @@
 //! Process-local, media-scoped authorizations for native stream decoders.
-//! The underlying device or browser session must remain live. A media
+//! The underlying device session must remain live. A media
 //! token is not part of ordinary auth and only opens its one stream.
 
 use crate::auth::{equal, hash_token, new_token};

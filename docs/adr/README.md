@@ -52,6 +52,7 @@ a new status.
 | [44](0044-people-in-settings.md) | People, their sign-in and their devices, set from Settings | 2026-12-18 | Accepted |
 | [45](0045-networking.md) | Networking: declared probes, throughput and speed tests | 2026-12-19 | Proposed |
 | [46](0046-television-client-on-android-tv.md) | The television client on Android TV: the same module, in an installed application | 2026-12-19 | Accepted |
+| [48](0048-media-direct-play.md) | Direct playback of media through a stream-specific credential | 2026-12-20 | Proposed |
 ## Writing a new record
 
 1. Copy [template.md](template.md) to `NNNN-short-title.md`, with the next
