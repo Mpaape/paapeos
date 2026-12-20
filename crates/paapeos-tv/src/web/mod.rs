@@ -392,6 +392,11 @@ async fn load_media(shown: u32, server: String, target: MediaTarget, credential:
     let answer = if film {
         match media::ticket(&server, &target, credential.as_deref()).await {
             Ok(ticket) if with(|app| app.shown == shown).unwrap_or(false) => {
+                with(|app| {
+                    if let Some(root) = app.document.document_element() {
+                        let _ = root.class_list().add_1("playing");
+                    }
+                });
                 media::start(&server, ticket, shown)
                     .await
                     .map_err(net::Failure::Unreadable)
@@ -426,6 +431,9 @@ async fn load_media(shown: u32, server: String, target: MediaTarget, credential:
                 bands
             }
             Err(failure) => {
+                if let Some(root) = app.document.document_element() {
+                    let _ = root.class_list().remove_1("playing");
+                }
                 let (text, detail) = failure.words();
                 vec![message("Media", &text, detail, true)]
             }
