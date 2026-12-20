@@ -318,6 +318,18 @@ async fn native_media_ticket_is_scoped_to_one_stream_and_live_device() {
     assert!(!path.contains(token));
     assert!(!cookie.contains(token));
     assert_eq!(
+        call(
+            &router,
+            "GET",
+            "/api/v1/media/catalog",
+            &[("cookie", cookie)],
+            ""
+        )
+        .await
+        .status,
+        StatusCode::UNAUTHORIZED,
+    );
+    assert_eq!(
         call(&router, "GET", path, &[], "").await.status,
         StatusCode::UNAUTHORIZED
     );
