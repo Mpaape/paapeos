@@ -192,8 +192,26 @@ fn start_service_activity(url: &paapeos_client::Url) -> Result<(), String> {
         .map_err(|_| "Android VM is unavailable")?;
     // SAFETY: ndk-context owns this live global Context reference.
     let activity = unsafe { jni::objects::JObject::from_raw(context.context().cast()) };
+    let class_loader = env
+        .call_method(
+            &activity,
+            "getClassLoader",
+            "()Ljava/lang/ClassLoader;",
+            &[],
+        )
+        .and_then(|value| value.l())
+        .map_err(|_| "service activity is unavailable")?;
+    let class_name = env
+        .new_string("org.paapeos.android.ServiceActivity")
+        .map_err(|_| "service activity is unavailable")?;
     let class = env
-        .find_class("org/paapeos/android/ServiceActivity")
+        .call_method(
+            class_loader,
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[jni::objects::JValue::Object(&class_name)],
+        )
+        .and_then(|value| value.l())
         .map_err(|_| "service activity is unavailable")?;
     let intent = env
         .new_object(
