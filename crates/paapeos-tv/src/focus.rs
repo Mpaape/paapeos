@@ -31,8 +31,9 @@ impl Key {
     /// The key of a `keydown` event, from its `keyCode`.
     ///
     /// The arrows and Enter have the codes every browser uses; `10009` is
-    /// the return key of a Tizen remote. Escape and Backspace go back too,
-    /// so the application is driven from a keyboard on a desk.
+    /// the return key of a Tizen remote and `4` the back key an Android
+    /// remote sends. Escape and Backspace go back too, so the application
+    /// is driven from a keyboard on a desk.
     ///
     /// # Examples
     ///
@@ -51,7 +52,7 @@ impl Key {
             39 => Key::Right,
             40 => Key::Down,
             13 => Key::Enter,
-            10009 | 27 | 8 => Key::Back,
+            10009 | 4 | 27 | 8 => Key::Back,
             _ => Key::Other,
         }
     }
@@ -227,7 +228,7 @@ mod tests {
         assert_eq!(Key::from_code(39), Key::Right);
         assert_eq!(Key::from_code(40), Key::Down);
         assert_eq!(Key::from_code(13), Key::Enter);
-        for back in [10009, 27, 8] {
+        for back in [10009, 4, 27, 8] {
             assert_eq!(Key::from_code(back), Key::Back);
         }
         assert_eq!(Key::from_code(0), Key::Other);

@@ -87,7 +87,7 @@ impl Probe {
             Probe::Load => "Load time",
             Probe::Frames => "Frames while navigating",
             Probe::Server => "Server",
-            Probe::Player => "Player (AVPlay)",
+            Probe::Player => "Player",
             Probe::Launch => "Open another app",
         }
     }
@@ -126,6 +126,8 @@ pub struct Engine {
     pub chromium: Option<String>,
     /// The Tizen version, such as `7.0`; `None` on anything else.
     pub tizen: Option<String>,
+    /// The Android version, such as `12`; `None` on anything else.
+    pub android: Option<String>,
 }
 
 impl Engine {
@@ -143,6 +145,7 @@ impl Engine {
     /// );
     /// assert_eq!(engine.tizen.as_deref(), Some("7.0"));
     /// assert_eq!(engine.chromium.as_deref(), Some("94.0.4606.31"));
+    /// assert_eq!(Engine::from_user_agent("Mozilla/5.0 (Linux; Android 12; TV) AppleWebKit Chrome/120 Safari/537.36").android.as_deref(), Some("12"));
     /// assert_eq!(engine.chromium_major(), Some(94));
     /// ```
     #[must_use]
@@ -152,6 +155,7 @@ impl Engine {
                 .or_else(|| after(user_agent, "Chromium/"))
                 .or_else(|| bare_version(user_agent)),
             tizen: after(user_agent, "Tizen "),
+            android: after(user_agent, "Android "),
         }
     }
 

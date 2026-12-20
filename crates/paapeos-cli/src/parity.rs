@@ -904,6 +904,8 @@ pub const ROUTES: &[Entry] = &[
         "--",
         Tui::Gap("the web interface's files"),
     ),
+    entry("GET", "/tv/", "--", Tui::Gap("the optional television client")),
+    entry("GET", "/tv/{file}", "--", Tui::Gap("the optional television client assets")),
     entry("GET", "/shell", "--", Tui::Gap(SHELL)),
     entry("GET", "/shell/theme.css", "--", Tui::Gap(SHELL)),
     entry("GET", "/shell/wallpapers/{file}", "--", Tui::Gap(SHELL)),

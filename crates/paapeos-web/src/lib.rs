@@ -891,6 +891,8 @@ mod tests {
                 }
                 // No pool here: no install script.
                 _ if route.path.starts_with("/install") => StatusCode::NOT_FOUND,
+                // TV assets are served only when their directory is explicitly set.
+                _ if route.path.starts_with("/tv") => StatusCode::NOT_FOUND,
                 // The visual shell is off by default: all of it answers 404.
                 _ if route.path.starts_with("/shell")
                     || route.path.starts_with("/api/v1/shell") =>
@@ -1383,6 +1385,7 @@ mod tests {
             "/context.md",
             "/nowhere",
             "/api/v1/ui/x",
+            "/tv/not-an-asset",
         ] {
             let (_, headers, _) = get_full(app(), path, &[]).await;
             assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff", "{path}");
@@ -1394,6 +1397,8 @@ mod tests {
         }
         let (_, headers, _) = get_full(app(), "/assets/app.css", &[]).await;
         assert_eq!(headers[header::CACHE_CONTROL], "public, max-age=86400");
+        let (status, _, _) = get_full(app(), "/tv/not-an-asset", &[]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

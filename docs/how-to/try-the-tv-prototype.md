@@ -29,7 +29,7 @@ against that engine's features:
 ```sh
 cargo install wasm-tools --locked
 wasm-tools validate \
-    --features wasm1,mutable-global,sign-extension,saturating-float-to-int,bulk-memory,multi-value \
+    --features wasm1,mutable-global,sign-extension,saturating-float-int,multi-value \
     dist/paapeos_tv_bg.wasm
 ```
 
@@ -53,10 +53,16 @@ for what a package carries:
 | `&app=org.example.player` | the application the last check opens |
 | `&start=diagnosis` | open on the diagnosis page |
 
-The arrows move, Enter opens, Escape or Backspace is the return key. A
-browser refuses the server's answers when the page comes from another
-origin (the server sends no `Access-Control-Allow-Origin`); the diagnosis
-page says so. The test that CI runs does the same in a headless Chrome:
+The arrows move, Enter opens, Escape or Backspace is the return key. The
+server sends no `Access-Control-Allow-Origin`, so pages at another
+origin cannot read its answers. To use sign-in on Tizen without cross-origin
+access, serve the built page from the server itself. Set `PAAPEOS_TV_ASSETS`
+to the `dist` directory before starting paaped; the server then serves only
+the known TV files at `/tv/` and `/tv/<asset>`. Open
+`https://paapeos.example.org/tv/` in the television browser. The page uses
+its own origin as the server address, so API requests including device
+approval stay same-origin. With the variable unset, the routes return 404.
+No CORS permission is added. The test that CI runs does the same in a headless Chrome:
 
 ```sh
 PAAPEOS_TV_DIST="$PWD/dist" PAAPEOS_TV_CHROMIUM="$(command -v google-chrome)" \
@@ -108,6 +114,31 @@ opened when this was written.
 
 The application appears among the television's apps as paapeOS.
 
+## Pack and install for Android TV
+
+The same module, page and diagnosis page are packaged for Android TV
+([ADR 46](../adr/0046-television-client-on-android-tv.md)): an installed
+application whose host is a WebView and a small bridge to the system
+(leaving, opening another application or address, and the player). You
+need the Android SDK (build tools, a platform) and a JDK; the packer
+finds the SDK in `--sdk` or `ANDROID_HOME`:
+
+```sh
+cargo run -p paapeos-cli -- tv pack-android --module dist \
+    --out paapeos-tv.apk --server https://paapeos.example.org \
+    --probe-media https://media.example.org/film.mkv \
+    --probe-app org.example.player
+adb install paapeos-tv.apk
+```
+
+With no `--keystore` the application is signed with a debug keystore
+made for the occasion, which is enough to install and try it; with
+`--keystore` and `--key-alias`, its password comes from
+`PAAPEOS_ANDROID_KEYSTORE_PASSWORD`. The application appears among the
+television's apps as paapeOS, with a leanback launcher entry. On the
+diagnosis page, the player check plays through the host's player and
+the last check opens the other application by intent.
+
 ## What to photograph
 
 Open **Diagnosis** from the home screen and move up and down a few times
@@ -119,7 +150,7 @@ first, so the frame counter has something to count. Each line is a check:
 | Load time | milliseconds from the start of the page to the first screen |
 | Frames while navigating | frames per second, the longest frame and how many were slow, measured for 0.7 s after every key |
 | Server | whether the server answers over https, and if not, which of the reasons a page can tell apart |
-| Player (AVPlay) | whether the television's player opens the media address, every audio and subtitle track it finds, whether it plays and changes track |
+| Player | whether the television's player (AVPlay on Tizen, the host's player on Android TV) opens the media address, every audio and subtitle track it finds, whether it plays and changes track |
 | Open another app | whether the application is installed; the centre key on this line opens it |
 
 The centre key on a line runs that check again (on Frames, it starts the

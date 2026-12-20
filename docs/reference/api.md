@@ -405,6 +405,8 @@ Where a person creates things with the lab's machines ([ADR 29](../adr/0029-stud
 |---|---|---|---|---|
 | `GET` | `/healthz` | system | public | Liveness probe |
 | `GET` | `/assets/{file}` | system | public | Files of the web interface: app.css, pwa.js, icon.svg and the app icons |
+| `GET` | `/tv/` | system | public | The television client when `PAAPEOS_TV_ASSETS` is set |
+| `GET` | `/tv/{file}` | system | public | A fixed television client asset, only when configured |
 | `GET` | `/manifest.webmanifest` | system | public | Web app manifest, to install the interface as an app |
 | `GET` | `/sw.js` | system | public | Service worker: keeps the offline page and the interface's files, never data |
 | `GET` | `/install` | system | public | The install script for Linux and macOS, filled in from a release whose signature this server checked (ADR 43) |

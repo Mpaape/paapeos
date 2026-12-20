@@ -2164,6 +2164,12 @@ fn core_catalog() -> Vec<Route> {
         route("GET", "/healthz", System, "Liveness probe", || {
             get(system::healthz)
         }),
+        route("GET", "/tv/", System, "Television client served from this server's own origin", || {
+            get(system::tv_index)
+        }),
+        route("GET", "/tv/{file}", System, "A fixed television client asset", || {
+            get(system::tv_asset)
+        }),
         route(
             "GET",
             "/assets/{file}",
