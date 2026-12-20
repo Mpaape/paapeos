@@ -162,6 +162,7 @@ struct Listener {
 
 thread_local! {
     static LISTENER: RefCell<Option<Listener>> = const { RefCell::new(None) };
+    static STREAM: RefCell<Option<net::PlaybackStream>> = const { RefCell::new(None) };
     static SUBTITLE_SERIAL: Cell<u32> = const { Cell::new(0) };
 }
 
@@ -179,10 +180,12 @@ fn listen(player: &JsValue, shown: u32) -> Result<(), String> {
         if let Ok(player) = avplay() {
             let _ = js::call(&player, "stop", &[]);
         }
+        STREAM.with(|stream| stream.borrow_mut().take());
         clear_subtitle();
         super::with(|app| app.say("Playback finished. Return goes back to the library."));
     });
     let error = Closure::<dyn FnMut()>::new(|| {
+        STREAM.with(|stream| stream.borrow_mut().take());
         clear_subtitle();
         super::with(|app| app.say("Playback failed. Return goes back to the library."));
     });
@@ -240,23 +243,27 @@ pub(super) fn stop() {
         let _ = js::call(&player, "close", &[]);
     }
     LISTENER.with(|listener| listener.borrow_mut().take());
+    STREAM.with(|stream| stream.borrow_mut().take());
     clear_subtitle();
 }
 
 pub(super) async fn start(server: &str, ticket: Ticket, shown: u32) -> Result<Vec<Band>, String> {
     let player = avplay()?;
+    let stream = net::playback_stream(server, &ticket.path, &ticket.cookie).await?;
+    if !super::with(|app| app.shown == shown).unwrap_or(false) {
+        return Err("Playback cancelled.".to_owned());
+    }
+    let url = stream.url.clone();
+    let cookie = stream.cookie.clone();
+    STREAM.with(|slot| *slot.borrow_mut() = Some(stream));
     let result = async {
-        js::call(
-            &player,
-            "open",
-            &[format!("{server}{}", ticket.path).into()],
-        )
-        .map_err(|_| "The player could not open the stream.".to_owned())?;
+        js::call(&player, "open", &[url.into()])
+            .map_err(|_| "The player could not open the stream.".to_owned())?;
         listen(&player, shown)?;
         js::call(
             &player,
             "setStreamingProperty",
-            &["COOKIE".into(), ticket.cookie.into()],
+            &["COOKIE".into(), cookie.into()],
         )
         .map_err(|_| "The player could not accept the playback credential.".to_owned())?;
         js::call(

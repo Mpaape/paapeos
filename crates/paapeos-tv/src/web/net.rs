@@ -1,6 +1,9 @@
 //! Asking the paapeOS server, with the browser's own `fetch`.
 
+mod playback;
+
 use super::js;
+pub(super) use playback::{playback_stream, private_ca, PlaybackStream};
 use serde::de::DeserializeOwned;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
