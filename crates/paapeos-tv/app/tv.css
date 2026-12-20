@@ -89,3 +89,9 @@ body {
 .result.failed .state { color: var(--down); }
 .result.running .state, .result.waiting .state { color: var(--degraded); }
 .result.absent .state, .result.not-asked .state { color: var(--unknown); }
+
+/* Leave the upper part of the page to the native video plane during playback. */
+html.playing, html.playing body { background: transparent; }
+html.playing #top { display: none; }
+html.playing #view { margin-top: 65vh; background: var(--ground); }
+html.playing #hint { background: var(--ground); }

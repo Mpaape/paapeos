@@ -20,6 +20,7 @@
 pub mod diagnosis;
 pub mod draw;
 pub mod focus;
+pub mod media;
 pub mod nav;
 pub mod page;
 pub mod settings;
