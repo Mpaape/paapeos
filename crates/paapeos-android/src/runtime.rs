@@ -2,13 +2,13 @@
 
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tao::platform::android::WindowBuilderExtAndroid;
 use tao::window::WindowBuilder;
 use wry::{NewWindowResponse, WebViewBuilder};
 
 #[derive(Default)]
 struct LaunchData {
     link: Option<String>,
-    service_url: Option<String>,
 }
 static LAUNCH_DATA: std::sync::OnceLock<std::sync::Mutex<LaunchData>> = std::sync::OnceLock::new();
 
@@ -59,25 +59,8 @@ fn android_setup(
             let string = jni::objects::JString::from(value);
             env.get_string(&string).ok().map(|text| text.into())
         });
-        let extra = env.new_string("paapeos_service_url").ok();
-        let service_url = extra.and_then(|key| {
-            env.call_method(
-                &intent,
-                "getStringExtra",
-                "(Ljava/lang/String;)Ljava/lang/String;",
-                &[jni::objects::JValue::Object(&key)],
-            )
-            .ok()?
-            .l()
-            .ok()
-            .filter(|value| !value.is_null())
-            .and_then(|value| {
-                let string = jni::objects::JString::from(value);
-                env.get_string(&string).ok().map(|text| text.into())
-            })
-        });
         if let Ok(mut state) = LAUNCH_DATA.get_or_init(Default::default).lock() {
-            *state = LaunchData { link, service_url };
+            *state = LaunchData { link };
         }
     }
     // SAFETY: Wry requires this callback to initialize its per-Activity JNI state.
@@ -86,19 +69,6 @@ fn android_setup(
 
 fn launch_link() -> Option<String> {
     LAUNCH_DATA.get()?.lock().ok()?.link.clone()
-}
-
-fn service_activity_url() -> Option<paapeos_client::Url> {
-    let text = LAUNCH_DATA.get()?.lock().ok()?.service_url.clone()?;
-    let url = paapeos_client::Url::parse(&text).ok()?;
-    if !matches!(url.scheme(), "http" | "https")
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return None;
-    }
-    Some(url)
 }
 
 enum ShellEvent {
@@ -181,81 +151,6 @@ fn queue_service_open(
     true
 }
 
-#[allow(unsafe_code)]
-fn start_service_activity(url: &paapeos_client::Url) -> Result<(), String> {
-    let context = ndk_context::android_context();
-    // SAFETY: Tao keeps these Android handles alive for the activity.
-    let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) }
-        .map_err(|_| "Android VM is unavailable")?;
-    let mut env = vm
-        .attach_current_thread()
-        .map_err(|_| "Android VM is unavailable")?;
-    // SAFETY: ndk-context owns this live global Context reference.
-    let activity = unsafe { jni::objects::JObject::from_raw(context.context().cast()) };
-    let class_loader = env
-        .call_method(
-            &activity,
-            "getClassLoader",
-            "()Ljava/lang/ClassLoader;",
-            &[],
-        )
-        .and_then(|value| value.l())
-        .map_err(|_| "service activity is unavailable")?;
-    let class_name = env
-        .new_string("org.paapeos.android.ServiceActivity")
-        .map_err(|_| "service activity is unavailable")?;
-    let class = env
-        .call_method(
-            class_loader,
-            "loadClass",
-            "(Ljava/lang/String;)Ljava/lang/Class;",
-            &[jni::objects::JValue::Object(&class_name)],
-        )
-        .and_then(|value| value.l())
-        .map_err(|_| "service activity is unavailable")?;
-    let intent = env
-        .new_object(
-            "android/content/Intent",
-            "(Landroid/content/Context;Ljava/lang/Class;)V",
-            &[
-                jni::objects::JValue::Object(&activity),
-                jni::objects::JValue::Object(&class),
-            ],
-        )
-        .map_err(|_| "cannot create service activity")?;
-    let name = env
-        .new_string("paapeos_service_url")
-        .map_err(|_| "cannot prepare service activity")?;
-    let address = env
-        .new_string(url.as_str())
-        .map_err(|_| "cannot prepare service activity")?;
-    env.call_method(
-        &intent,
-        "putExtra",
-        "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
-        &[
-            jni::objects::JValue::Object(&name),
-            jni::objects::JValue::Object(&address),
-        ],
-    )
-    .map_err(|_| "cannot prepare service activity")?;
-    env.call_method(
-        &intent,
-        "addFlags",
-        "(I)Landroid/content/Intent;",
-        &[jni::objects::JValue::Int(0x1000_0000)],
-    )
-    .map_err(|_| "cannot prepare service activity")?;
-    env.call_method(
-        activity,
-        "startActivity",
-        "(Landroid/content/Intent;)V",
-        &[jni::objects::JValue::Object(&intent)],
-    )
-    .map_err(|_| "cannot open service")?;
-    Ok(())
-}
-
 fn register_android_bindings() {
     tao::android_binding!(org_paapeos, android, Rust, android_setup, run_shell);
     wry::android_binding!(org_paapeos, android);
@@ -275,9 +170,6 @@ pub extern "system" fn JNI_OnLoad(
 
 /// Runs the shell on Android's native activity thread.
 fn run_shell() {
-    if let Some(url) = service_activity_url() {
-        run_service_activity(url);
-    }
     let event_loop = EventLoopBuilder::<ShellEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let window = WindowBuilder::new()
@@ -466,7 +358,9 @@ fn run_shell() {
         .build()
         .expect("create Android shell runtime");
     let mut _bridge: Option<crate::bridge::Bridge> = None;
-    event_loop.run(move |event, _, control_flow| {
+    let shell_id = window.id();
+    let mut services = std::collections::HashMap::new();
+    event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
             Event::UserEvent(ShellEvent::Script(script)) => {
@@ -498,50 +392,48 @@ fn run_shell() {
                 }
             }
             Event::UserEvent(ShellEvent::Service(url)) => {
-                if let Err(error) = start_service_activity(&url) {
-                    let error = serde_json::to_string(&error).unwrap_or_default();
-                    let _ = webview.evaluate_script(&format!("showStatus({error})"));
+                let result = WindowBuilder::new()
+                    .with_title("paapeOS service")
+                    .with_activity_name("ServiceActivity".to_owned())
+                    .build(target)
+                    .map_err(|error| error.to_string())
+                    .and_then(|window| {
+                        let origin = url.origin().ascii_serialization();
+                        let webview = WebViewBuilder::new()
+                            .with_url(url.as_str())
+                            .with_navigation_handler(move |address| {
+                                paapeos_client::Url::parse(&address)
+                                    .is_ok_and(|url| url.origin().ascii_serialization() == origin)
+                            })
+                            .build(&window)
+                            .map_err(|error| error.to_string())?;
+                        Ok((window, webview))
+                    });
+                match result {
+                    Ok((window, service)) => {
+                        services.insert(window.id(), (service, window));
+                    }
+                    Err(error) => {
+                        let error = serde_json::to_string(&error).unwrap_or_default();
+                        let _ = webview.evaluate_script(&format!("showStatus({error})"));
+                    }
                 }
             }
             Event::WindowEvent {
-                event: WindowEvent::CloseRequested,
+                window_id,
+                event: WindowEvent::CloseRequested | WindowEvent::Destroyed,
                 ..
             } => {
-                _bridge = None;
-                *control_flow = ControlFlow::Exit;
+                if window_id == shell_id {
+                    _bridge = None;
+                    *control_flow = ControlFlow::Exit;
+                } else {
+                    services.remove(&window_id);
+                }
             }
             _ => {}
         }
     });
-}
-
-fn run_service_activity(service_url: paapeos_client::Url) -> ! {
-    let event_loop = tao::event_loop::EventLoop::new();
-    let window = WindowBuilder::new()
-        .with_title("paapeOS service")
-        .build(&event_loop)
-        .expect("create service window");
-    let origin = service_url.origin().ascii_serialization();
-    let _webview = WebViewBuilder::new()
-        .with_url(service_url.as_str())
-        .with_navigation_handler(move |address| {
-            paapeos_client::Url::parse(&address)
-                .is_ok_and(|url| url.origin().ascii_serialization() == origin)
-        })
-        .build(&window)
-        .expect("create isolated service webview");
-    event_loop.run(|event, _, control_flow| {
-        *control_flow = ControlFlow::Wait;
-        if matches!(
-            event,
-            Event::WindowEvent {
-                event: WindowEvent::CloseRequested,
-                ..
-            }
-        ) {
-            *control_flow = ControlFlow::Exit;
-        }
-    })
 }
 
 const CONNECT_HTML: &str = r##"<!doctype html><html lang="pt-BR"><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"><title>paapeOS</title><style>body{font:16px system-ui;background:#10151d;color:#f4f6fa;margin:12vh auto;max-width:32rem;padding:1.5rem}input,button{font:inherit;padding:.8rem;border-radius:.6rem;border:1px solid #526070}input{box-sizing:border-box;width:100%;margin:.6rem 0;background:#19222e;color:white}button{background:#77bdfb;color:#10151d;width:100%}p{color:#b8c4d3}.code{font-size:2rem;letter-spacing:.15em;color:#77bdfb}</style><h1>Conectar ao paapeOS</h1><p>Informe o endereço do servidor ou cole um convite compartilhado.</p><form id="connect"><input id="server" autocomplete="url" placeholder="https://paapeos.example.org" required><button>Continuar</button></form><p id="approval"></p><p id="status" role="status"></p><script>function showApproval(code,url){approval.innerHTML='Aprove este dispositivo em <a id="approve"></a><br>Código: <strong class="code" id="code"></strong>';document.getElementById('approve').href=url;document.getElementById('approve').textContent=url;document.getElementById('code').textContent=code}function showStatus(value){status.textContent=value}connect.onsubmit=e=>{e.preventDefault();window.ipc.postMessage(JSON.stringify({server:server.value}));status.textContent='Verificando o endereço…'}</script></html>"##;
