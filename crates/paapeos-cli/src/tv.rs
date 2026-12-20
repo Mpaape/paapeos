@@ -8,9 +8,8 @@
 //! written into the copy of the page that goes in the package, never into
 //! the repository's files.
 //!
-//! The package is not signed: a television only installs a package signed
-//! with the certificates of its owner, and that step is done with Samsung's
-//! own tool for now (see `docs/how-to/try-the-tv-prototype.md`).
+//! The package is unsigned. The sign and install commands delegate to the
+//! Tizen Studio CLI with the television owner's registered certificates.
 
 use crate::args::TvCommand;
 use crate::CliError;
@@ -834,6 +833,92 @@ fn zip(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, PackError> {
 /// [`CliError::Usage`] with the reason a package was not made, or the
 /// error of writing it.
 pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
+    match command {
+        TvCommand::Sign {
+            package,
+            profile,
+            tizen,
+        } => {
+            let package = widget_path(package)?;
+            let tizen = tizen_cli(tizen.as_deref());
+            run_tool(
+                &tizen,
+                &[
+                    "package".to_owned(),
+                    "-t".to_owned(),
+                    "wgt".to_owned(),
+                    "-s".to_owned(),
+                    profile.clone(),
+                    "--".to_owned(),
+                    package.to_string_lossy().into_owned(),
+                ],
+                None,
+            )
+            .map_err(|error| CliError::Usage(error.to_string()))?;
+            writeln!(out, "{}: signed with profile {profile}", package.display())?;
+            return Ok(());
+        }
+        TvCommand::Install {
+            package,
+            serial,
+            tizen,
+        } => {
+            let package = widget_path(package)?;
+            let name = package.file_name().expect("a file has a name");
+            let directory = package.parent().expect("an absolute file has a parent");
+            let tizen = tizen_cli(tizen.as_deref());
+            run_tool(
+                &tizen,
+                &[
+                    "install".to_owned(),
+                    "-s".to_owned(),
+                    serial.clone(),
+                    "-n".to_owned(),
+                    name.to_string_lossy().into_owned(),
+                    "--".to_owned(),
+                    directory.to_string_lossy().into_owned(),
+                ],
+                None,
+            )
+            .map_err(|error| CliError::Usage(error.to_string()))?;
+            writeln!(out, "{}: installed on {serial}", package.display())?;
+            return Ok(());
+        }
+        TvCommand::Deploy {
+            package,
+            tv,
+            apps2samsung,
+            partner,
+            samsung_cert,
+            launch,
+        } => {
+            let package = widget_path(package)?;
+            let cli = apps2samsung
+                .clone()
+                .unwrap_or_else(|| PathBuf::from(exe_name("apps2samsung-cli")));
+            let mut arguments = vec![
+                "install".to_owned(),
+                package.to_string_lossy().into_owned(),
+                "--tv".to_owned(),
+                tv.to_string(),
+                "--plain".to_owned(),
+                "--no-browser".to_owned(),
+            ];
+            for (enabled, flag) in [
+                (*partner, "--partner"),
+                (*samsung_cert, "--samsung-cert"),
+                (*launch, "--launch"),
+            ] {
+                if enabled {
+                    arguments.push(flag.to_owned());
+                }
+            }
+            run_tool(&cli, &arguments, None).map_err(|error| CliError::Usage(error.to_string()))?;
+            writeln!(out, "{}: signed and installed on {tv}", package.display())?;
+            return Ok(());
+        }
+        _ => {}
+    }
     if let TvCommand::PackAndroid {
         app,
         module,
@@ -879,7 +964,7 @@ pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
         package_id,
     } = command
     else {
-        unreachable!("pack-android is handled above")
+        unreachable!("other television commands are handled above")
     };
     let pack = Pack {
         app: app.clone(),
@@ -900,10 +985,26 @@ pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
     writeln!(
         out,
         "Not signed. A television installs it only signed with its owner's certificates:\n  \
-         tizen package -t wgt -s <profile> -- {}",
+         paapeos tv sign --profile <profile> {}",
         file.display()
     )?;
     Ok(())
+}
+
+fn tizen_cli(given: Option<&Path>) -> PathBuf {
+    given
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "tizen.bat" } else { "tizen" }))
+}
+
+fn widget_path(path: &Path) -> Result<PathBuf, CliError> {
+    if path.extension().and_then(|extension| extension.to_str()) != Some("wgt") || !path.is_file() {
+        return Err(CliError::Usage(format!(
+            "{} is not an existing .wgt file",
+            path.display()
+        )));
+    }
+    Ok(std::path::absolute(path)?)
 }
 
 #[cfg(test)]
@@ -947,6 +1048,23 @@ mod tests {
             version: "1.2.3".to_owned(),
             ..Pack::default()
         }
+    }
+
+    #[test]
+    fn deployment_refuses_a_missing_widget_or_other_file_type() {
+        let dir = temp("deployment");
+        let missing = dir.join("missing.wgt");
+        assert!(widget_path(&missing).is_err());
+        let apk = dir.join("other.apk");
+        std::fs::write(&apk, []).expect("apk");
+        assert!(widget_path(&apk).is_err());
+        let widget = dir.join("test package.wgt");
+        std::fs::write(
+            &widget,
+            package(&lab("deployment-widget")).expect("package"),
+        )
+        .expect("widget");
+        assert_eq!(widget_path(&widget).expect("path"), widget);
     }
 
     /// Reads an archive back by its central directory, checking every
