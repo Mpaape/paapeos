@@ -91,7 +91,11 @@ body {
 .result.absent .state, .result.not-asked .state { color: var(--unknown); }
 
 /* Leave the upper part of the page to the native video plane during playback. */
+#native-video, #subtitle { display: none; }
 html.playing, html.playing body { background: transparent; }
+html.playing #native-video { display: block; position: absolute; left: 0; top: 0; width: 100vw; height: 69.444vh; }
+html.playing #subtitle { display: block; position: absolute; top: 60vh; left: 8vw; right: 8vw; text-align: center; color: white; text-shadow: 1px 1px 4px black; white-space: pre-line; pointer-events: none; }
+html.playing body { padding-top: 0; padding-bottom: 1rem; }
 html.playing #top { display: none; }
-html.playing #view { margin-top: 65vh; background: var(--ground); }
+html.playing #view { margin-top: 69.444vh; background: var(--ground); }
 html.playing #hint { background: var(--ground); }
