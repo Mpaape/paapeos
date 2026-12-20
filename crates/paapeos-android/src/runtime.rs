@@ -6,69 +6,28 @@ use tao::platform::android::WindowBuilderExtAndroid;
 use tao::window::WindowBuilder;
 use wry::{NewWindowResponse, WebViewBuilder};
 
-#[derive(Default)]
-struct LaunchData {
-    link: Option<String>,
-}
-static LAUNCH_DATA: std::sync::OnceLock<std::sync::Mutex<LaunchData>> = std::sync::OnceLock::new();
-
 #[allow(unsafe_code)]
 fn android_setup(
     package: &str,
-    mut env: jni::JNIEnv<'_>,
+    env: jni::JNIEnv<'_>,
     looper: &ndk::looper::ThreadLooper,
     activity: jni::objects::GlobalRef,
 ) {
-    let intent = env
-        .call_method(
-            activity.as_obj(),
-            "getIntent",
-            "()Landroid/content/Intent;",
-            &[],
-        )
-        .and_then(|value| value.l());
-    if let Ok(intent) = intent {
-        let data = env
-            .call_method(&intent, "getData", "()Landroid/net/Uri;", &[])
-            .and_then(|value| value.l())
-            .ok();
-        let link = data.filter(|value| !value.is_null()).and_then(|data| {
-            env.call_method(data, "toString", "()Ljava/lang/String;", &[])
-                .and_then(|value| value.l())
-                .ok()
-                .and_then(|value| {
-                    let string = jni::objects::JString::from(value);
-                    env.get_string(&string).ok().map(|text| text.into())
-                })
-        });
-        let link = link.or_else(|| {
-            let key = env.new_string("android.intent.extra.TEXT").ok()?;
-            let value = env
-                .call_method(
-                    &intent,
-                    "getStringExtra",
-                    "(Ljava/lang/String;)Ljava/lang/String;",
-                    &[jni::objects::JValue::Object(&key)],
-                )
-                .ok()?
-                .l()
-                .ok()?;
-            if value.is_null() {
-                return None;
-            }
-            let string = jni::objects::JString::from(value);
-            env.get_string(&string).ok().map(|text| text.into())
-        });
-        if let Ok(mut state) = LAUNCH_DATA.get_or_init(Default::default).lock() {
-            *state = LaunchData { link };
-        }
-    }
     // SAFETY: Wry requires this callback to initialize its per-Activity JNI state.
     unsafe { wry::android_setup(package, env, looper, activity) };
 }
 
-fn launch_link() -> Option<String> {
-    LAUNCH_DATA.get()?.lock().ok()?.link.clone()
+fn invitation_form(address: &str) -> String {
+    let value = address
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    CONNECT_HTML.replacen(
+        "id=\"server\"",
+        &format!("id=\"server\" value=\"{value}\""),
+        1,
+    )
 }
 
 enum ShellEvent {
@@ -348,10 +307,6 @@ fn run_shell() {
         })
         .build(&window)
         .expect("create Android webview");
-    if let Some(link) = launch_link() {
-        let link = serde_json::to_string(&link).unwrap_or_default();
-        let _ = webview.evaluate_script(&format!("server.value={link};connect.requestSubmit()"));
-    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -363,6 +318,20 @@ fn run_shell() {
     event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
+            Event::Opened { urls } => {
+                if let Some(address) = urls
+                    .iter()
+                    .find(|url| crate::entry::parse(url.as_str()).is_ok())
+                {
+                    // Never inject an invitation into the server's shell. Load the
+                    // native connection form and let the person confirm redemption.
+                    if let Ok(mut slot) = session.lock() {
+                        *slot = None;
+                    }
+                    _bridge = None;
+                    let _ = webview.load_html(&invitation_form(address.as_str()));
+                }
+            }
             Event::UserEvent(ShellEvent::Script(script)) => {
                 let _ = webview.evaluate_script(&script);
             }
