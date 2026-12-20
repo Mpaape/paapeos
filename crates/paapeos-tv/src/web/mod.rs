@@ -6,12 +6,14 @@
 //! [`crate::page`] and [`crate::draw`].
 
 mod js;
+mod media;
 mod net;
 mod probe;
 
 use crate::diagnosis::{Check, Frames, Probe};
 use crate::draw::{self, Band};
 use crate::focus::{Focus, Key, Outcome, Position};
+use crate::media::{Control, Target as MediaTarget};
 use crate::nav::{Back, History};
 use crate::page::{module_place, Leads, Page, Part};
 use crate::settings::Settings;
@@ -50,6 +52,7 @@ enum Place {
     SignIn,
     /// The diagnosis page.
     Diagnosis,
+    Media(MediaTarget),
 }
 
 /// What `show` asks the server next.
@@ -58,14 +61,16 @@ enum Ask {
     Load(u32, String, Target, Option<String>),
     /// A sign-in code to ask for and then poll.
     SignIn(u32, String),
+    Media(u32, String, MediaTarget, Option<String>),
 }
 
 /// The application's own menu, on the home screen.
-fn menu() -> [(&'static str, Place); 3] {
+fn menu() -> [(&'static str, Place); 4] {
     [
         ("Overview", Place::Screen(module_place(Module::Overview))),
         ("Apps", Place::Screen(module_place(Module::Apps))),
         ("Diagnosis", Place::Diagnosis),
+        ("Media", Place::Media(MediaTarget::Catalog)),
     ]
 }
 
@@ -118,6 +123,7 @@ enum Act {
     Say(String),
     Run(Probe),
     Retry,
+    Playback(Control),
     Nothing,
 }
 
@@ -222,6 +228,8 @@ impl App {
             Some(Band::Part(Part::Row(row))) => {
                 match row.items.get(at.column).map(|item| &item.leads) {
                     Some(Leads::Place(target)) => Act::Go(Place::Screen(target.clone())),
+                    Some(Leads::Media(target)) => Act::Go(Place::Media(target.clone())),
+                    Some(Leads::Playback(control)) => Act::Playback(control.clone()),
                     Some(Leads::Address(address)) => {
                         if let Some(bridge) = js::android_bridge() {
                             let _ = js::call(&bridge, "openUrl", &[address.clone().into()]);
@@ -262,6 +270,9 @@ fn message(title: &str, text: &str, detail: Option<String>, wrong: bool) -> Band
 fn show() {
     let ask = with(|app| {
         app.shown += 1;
+        if let Some(root) = app.document.document_element() {
+            let _ = root.class_list().remove_1("playing");
+        }
         let target = match app.history.current().clone() {
             Place::Diagnosis => {
                 app.title = "Diagnosis".to_owned();
@@ -294,6 +305,35 @@ fn show() {
                 )];
                 app.put(bands, true, false);
                 return Some(Ask::SignIn(app.shown, server));
+            }
+            Place::Media(target) => {
+                app.title = match &target {
+                    MediaTarget::Catalog => "Media".into(),
+                    MediaTarget::Library { title, .. } | MediaTarget::Film { title, .. } => {
+                        title.clone()
+                    }
+                };
+                let Some(server) = app.settings.server.clone() else {
+                    app.put(
+                        vec![message("Media", "No server is set.", None, true)],
+                        true,
+                        true,
+                    );
+                    return None;
+                };
+                let label = if matches!(target, MediaTarget::Film { .. }) {
+                    "Preparing playback?"
+                } else {
+                    "Reading media?"
+                };
+                app.put(vec![message("Media", label, None, false)], true, false);
+                app.say("Return goes back.");
+                return Some(Ask::Media(
+                    app.shown,
+                    server,
+                    target,
+                    app.settings.credential.clone(),
+                ));
             }
             Place::Home => {
                 app.title = "Home".to_owned();
@@ -340,7 +380,61 @@ fn show() {
             spawn_local(load(shown, server, target, credential))
         }
         Some(Ask::SignIn(shown, server)) => spawn_local(signin(shown, server)),
+        Some(Ask::Media(shown, server, target, credential)) => {
+            spawn_local(load_media(shown, server, target, credential))
+        }
         None => {}
+    }
+}
+
+async fn load_media(shown: u32, server: String, target: MediaTarget, credential: Option<String>) {
+    let film = matches!(&target, MediaTarget::Film { .. });
+    let answer = if film {
+        match media::ticket(&server, &target, credential.as_deref()).await {
+            Ok(ticket) if with(|app| app.shown == shown).unwrap_or(false) => {
+                media::start(&server, ticket, shown)
+                    .await
+                    .map_err(net::Failure::Unreadable)
+            }
+            Ok(_) => return,
+            Err(failure) => Err(failure),
+        }
+    } else {
+        media::browse(&server, &target, credential.as_deref()).await
+    };
+    let sign_in = with(|app| {
+        if app.shown != shown {
+            return false;
+        }
+        if matches!(answer, Err(net::Failure::Status(401, _))) {
+            app.settings.credential = None;
+            forget_credential(&server);
+            app.history.open(Place::SignIn, Position::default());
+            return true;
+        }
+        let bands = match answer {
+            Ok(bands) if bands.is_empty() => {
+                vec![message("Media", "No media is available here.", None, false)]
+            }
+            Ok(bands) => {
+                if film {
+                    if let Some(root) = app.document.document_element() {
+                        let _ = root.class_list().add_1("playing");
+                    }
+                    app.say("The centre key uses the selected control. Return stops playback.");
+                }
+                bands
+            }
+            Err(failure) => {
+                let (text, detail) = failure.words();
+                vec![message("Media", &text, detail, true)]
+            }
+        };
+        app.put(bands, true, true);
+        false
+    });
+    if sign_in == Some(true) {
+        show();
     }
 }
 
@@ -746,6 +840,11 @@ fn on_key(event: &KeyboardEvent) {
                 with(|app| app.say(&text));
             }
             Some(Act::Run(probe)) => run(probe),
+            Some(Act::Playback(control)) => {
+                if let Err(why) = media::control(control) {
+                    with(|app| app.say(&why));
+                }
+            }
             Some(Act::Retry) => show(),
             Some(Act::Nothing) | None => {}
         },
@@ -755,6 +854,16 @@ fn on_key(event: &KeyboardEvent) {
 }
 
 fn back() {
+    if with(|app| {
+        matches!(
+            app.history.current(),
+            Place::Media(MediaTarget::Film { .. })
+        )
+    })
+    .unwrap_or(false)
+    {
+        media::stop();
+    }
     let leave = with(|app| match app.history.back() {
         Back::Returned(position) => {
             app.restore = Some(position);

@@ -102,6 +102,10 @@ pub enum Leads {
     Place(Target),
     /// An address outside paapeOS, which a television cannot open itself.
     Address(String),
+    /// A place in the media catalogue.
+    Media(crate::media::Target),
+    /// A control on the player.
+    Playback(crate::media::Control),
     /// Nowhere: it is only read.
     #[default]
     Nowhere,
