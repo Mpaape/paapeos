@@ -647,8 +647,14 @@ style sheet. The server's address and what the diagnosis page tries are
 written into the package's copy of the page, and the manifest lets the
 application reach those origins and no other. `--package-id` sets the
 television's name for it (ten letters or digits). The same files give the
-same bytes. The package is **not signed**: see
+same bytes. Sign the package in place with `paapeos tv sign --profile NAME FILE`,
+then install it on the selected connected television with
+`paapeos tv install --serial SERIAL FILE`. Both use the Tizen Studio CLI,
+which can be selected with `--tizen FILE`. See
 [try the television prototype](../how-to/try-the-tv-prototype.md).
+`paapeos tv deploy --tv IP FILE [--apps2samsung FILE]` signs and installs
+through an existing Apps2Samsung CLI setup. It accepts `--partner`,
+`--samsung-cert` and `--launch` for the selected profile and launch behavior.
 `pack-android` takes the same settings (with `--package` for the
 application id, `--android` for the host sources, `--sdk` for the SDK
 root) and signs what it makes.

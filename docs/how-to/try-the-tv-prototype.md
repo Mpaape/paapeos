@@ -87,10 +87,9 @@ out; the diagnosis page then reads "not asked" for that check.
 
 A television installs a package only when it is signed by an author
 certificate and a distributor certificate that names that television.
-`paapeos tv pack` does not sign yet (ADR 38, point 8); Samsung's tools do.
-The steps below are from Tizen's command-line reference; what is specific
-to televisions was not confirmed from Samsung's pages, which could not be
-opened when this was written.
+`paapeos tv pack` creates an unsigned package. `paapeos tv sign` and
+`paapeos tv install` invoke the installed Tizen Studio CLI (see [Samsung's
+command-line guide](https://developer.samsung.com/smarttv/develop/getting-started/using-sdk/command-line-interface.html)).
 
 1. Install Tizen Studio with the TV extension, and in its Certificate
    Manager make a **Samsung** certificate profile for a television: it
@@ -99,20 +98,37 @@ opened when this was written.
 2. On the television, open Apps, type `12345`, turn Developer mode on and
    enter the address of the computer that will install; restart the
    television.
-3. Sign the package with the profile, connect and install:
+3. Sign the package with the profile, connect and install. In Device
+   Manager, allow installing applications on the connected television:
 
    ```sh
-   tizen package -t wgt -s <profile> -- paapeos-tv.wgt
+   paapeos tv sign --profile <profile> paapeos-tv.wgt
    sdb connect 192.0.2.20
-   sdb devices                      # the television's name is the last column
-   tizen install -n paapeos-tv.wgt -t <television's name>
+   sdb devices                      # the television's serial is the first column
+   paapeos tv install --serial <serial> paapeos-tv.wgt
    ```
 
-   `tizen package` signs a package again when it is given one. A profile
+   Both commands accept `--tizen <file>` if the CLI is not on PATH.
+   Signing modifies the package in place. A profile
    made elsewhere is registered with
    `tizen security-profiles add -n <profile> -a author.p12 -p <password> -d distributor.p12 -dp <password>`.
 
 The application appears among the television's apps as paapeOS.
+
+Owners who already use [Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung)
+can use its configured signing and connection instead of Tizen Studio.
+The following command requires its CLI and an existing certificate setup:
+
+```sh
+paapeos tv deploy --tv 192.0.2.20 paapeos-tv.wgt
+```
+
+Use `--apps2samsung <file>` when the CLI is outside PATH. The tool signs
+and installs the package for the television at the address given.
+Use `--partner --samsung-cert` if your configured profile uses a Samsung
+partner distributor certificate, and `--launch` to open the application
+after installing. The command uses the existing certificate setup without
+opening a browser for sign-in.
 
 ## Pack and install for Android TV
 
