@@ -529,7 +529,7 @@ pub enum TvCommand {
         #[arg(long, value_name = "FILE")]
         tizen: Option<PathBuf>,
     },
-    /// Sign and install a web package using an existing Apps2Samsung setup.
+    /// Sign and install a web package using an existing `Apps2Samsung` setup.
     Deploy {
         /// The web package to sign and install.
         #[arg(value_name = "FILE")]
@@ -537,7 +537,7 @@ pub enum TvCommand {
         /// The address of the Samsung television in developer mode.
         #[arg(long, value_name = "IP")]
         tv: std::net::IpAddr,
-        /// The path to the Apps2Samsung CLI, if it is not on PATH.
+        /// The path to the `Apps2Samsung` CLI, if it is not on PATH.
         #[arg(long, value_name = "FILE")]
         apps2samsung: Option<PathBuf>,
         /// Use a registered Samsung partner-level distributor certificate.

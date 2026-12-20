@@ -864,8 +864,10 @@ pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
             tizen,
         } => {
             let package = widget_path(package)?;
-            let name = package.file_name().expect("a file has a name");
-            let directory = package.parent().expect("an absolute file has a parent");
+            let invalid_path =
+                || CliError::Usage(format!("{} has no package file name", package.display()));
+            let name = package.file_name().ok_or_else(invalid_path)?;
+            let directory = package.parent().ok_or_else(invalid_path)?;
             let tizen = tizen_cli(tizen.as_deref());
             run_tool(
                 &tizen,
