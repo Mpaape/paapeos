@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Browse a configured Plex movie or series library and play a supported media file directly with an approved television device. Playback uses a short-lived, media-specific authorization cookie and byte ranges through the server ([#44](https://github.com/Mpaape/paapeos/issues/44)).
 - The Tizen television can browse the authenticated media catalogue and play a film through AVPlay with a short-lived playback credential. Choose audio and subtitle tracks with the remote control ([#44](https://github.com/Mpaape/paapeos/issues/44)).
+- Sign a Samsung TV package with a registered Tizen Studio certificate profile and install it on a connected television selected by serial number using `paapeos tv sign` and `paapeos tv install`. `paapeos tv deploy` supports an existing Apps2Samsung setup for signing and installing a package at the television's IP address ([#45](https://github.com/Mpaape/paapeos/issues/45)).
 
 - The TV WebAssembly page can be served from the server's own origin at `/tv/` by setting `PAAPEOS_TV_ASSETS` to its built asset directory. Tizen sign-in then uses same-origin requests without enabling CORS; with the setting absent, the route returns 404.
 - The TV client signs in by device approval (ADR 12), as the other clients: the home screen asks for a code, shows it for a person to approve, collects the credential and keeps it in the page's storage, and sends it as a bearer token on the requests.

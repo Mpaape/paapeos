@@ -505,6 +505,51 @@ pub enum TvCommand {
         #[arg(long, value_name = "ID")]
         package_id: Option<String>,
     },
+    /// Sign a web package with the owner's Tizen Studio certificate profile.
+    Sign {
+        /// The web package to sign.
+        #[arg(value_name = "FILE")]
+        package: PathBuf,
+        /// The certificate profile already registered in Tizen Studio.
+        #[arg(long, value_name = "NAME")]
+        profile: String,
+        /// The path to the Tizen Studio CLI, if it is not on PATH.
+        #[arg(long, value_name = "FILE")]
+        tizen: Option<PathBuf>,
+    },
+    /// Install a signed web package on an explicitly selected connected TV.
+    Install {
+        /// The signed web package to install.
+        #[arg(value_name = "FILE")]
+        package: PathBuf,
+        /// The television's serial number as shown by `sdb devices`.
+        #[arg(long, value_name = "SERIAL")]
+        serial: String,
+        /// The path to the Tizen Studio CLI, if it is not on PATH.
+        #[arg(long, value_name = "FILE")]
+        tizen: Option<PathBuf>,
+    },
+    /// Sign and install a web package using an existing `Apps2Samsung` setup.
+    Deploy {
+        /// The web package to sign and install.
+        #[arg(value_name = "FILE")]
+        package: PathBuf,
+        /// The address of the Samsung television in developer mode.
+        #[arg(long, value_name = "IP")]
+        tv: std::net::IpAddr,
+        /// The path to the `Apps2Samsung` CLI, if it is not on PATH.
+        #[arg(long, value_name = "FILE")]
+        apps2samsung: Option<PathBuf>,
+        /// Use a registered Samsung partner-level distributor certificate.
+        #[arg(long)]
+        partner: bool,
+        /// Use the Samsung certificate signer.
+        #[arg(long)]
+        samsung_cert: bool,
+        /// Launch the application after installation.
+        #[arg(long)]
+        launch: bool,
+    },
     /// Make the Android TV application (`.apk`) from the television
     /// module's files: the same page in a `WebView`, with a leanback
     /// launcher entry. Needs the Android SDK build tools and a JDK.
