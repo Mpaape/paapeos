@@ -1,14 +1,18 @@
 //! Libraries and current playback of a Plex server.
 
-use crate::http::{base, json, secret, text};
+use crate::http::{base, capped_body, json, secret, status_error, text};
 use async_trait::async_trait;
 use futures::future::join_all;
+use paapeos_core::media_catalog::{
+    CatalogItem, CatalogLibrary, CatalogPage, MediaContent, MediaReader, MEDIA_CHUNK_MAX,
+};
 use paapeos_core::model::{Library, Playback};
 use paapeos_core::ports::ProviderError;
 use paapeos_core::ports::{MediaProvider, ProviderResult};
 use reqwest::Client;
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// A [`MediaProvider`] that reads the libraries and the current playback of
 /// a Plex Media Server, authenticated by its `X-Plex-Token`.
@@ -17,6 +21,7 @@ pub struct Plex {
     url: String,
     name: String,
     token_file: PathBuf,
+    catalog_id: Option<String>,
 }
 
 impl Plex {
@@ -28,7 +33,15 @@ impl Plex {
             url: base(url),
             name: name.unwrap_or("Plex").to_string(),
             token_file,
+            catalog_id: None,
         }
+    }
+
+    /// Enable direct playback under a stable configured service id.
+    #[must_use]
+    pub fn with_catalog_id(mut self, id: &str) -> Self {
+        self.catalog_id = Some(id.to_owned());
+        self
     }
 
     async fn get(&self, path: &str, query: &[(&str, &str)]) -> ProviderResult<Value> {
@@ -74,6 +87,196 @@ impl MediaProvider for Plex {
 
     async fn playing(&self) -> ProviderResult<Vec<Playback>> {
         parse_sessions(&self.get("/status/sessions", &[]).await?)
+    }
+
+    fn catalog_id(&self) -> Option<&str> {
+        self.catalog_id.as_deref()
+    }
+
+    async fn catalog_libraries(&self) -> ProviderResult<Vec<CatalogLibrary>> {
+        Ok(parse_sections(&self.get("/library/sections", &[]).await?)?
+            .into_iter()
+            .filter(|(id, _, kind)| numeric_id(id) && matches!(kind.as_str(), "movie" | "show"))
+            .map(|(id, title, kind)| CatalogLibrary { id, title, kind })
+            .collect())
+    }
+
+    async fn catalog_items(
+        &self,
+        library: &str,
+        offset: usize,
+        limit: usize,
+    ) -> ProviderResult<CatalogPage> {
+        let section = self
+            .catalog_libraries()
+            .await?
+            .into_iter()
+            .find(|section| section.id == library)
+            .ok_or_else(|| ProviderError::NotFound("plex: library unavailable".into()))?;
+        let kind = if section.kind == "show" { "4" } else { "1" };
+        let offset_text = offset.to_string();
+        let limit_text = limit.to_string();
+        let body = self
+            .get(
+                &format!("/library/sections/{library}/all"),
+                &[
+                    ("type", kind),
+                    ("X-Plex-Container-Start", &offset_text),
+                    ("X-Plex-Container-Size", &limit_text),
+                ],
+            )
+            .await?;
+        let metadata = list(&body, "Metadata")?;
+        let items = metadata
+            .iter()
+            .filter_map(|item| {
+                let id = text(item, "/ratingKey").filter(|id| numeric_id(id))?;
+                let title = text(item, "/title")?;
+                let title = text(item, "/grandparentTitle")
+                    .map_or_else(|| title.clone(), |series| format!("{series} · {title}"));
+                Some(CatalogItem { id, title })
+            })
+            .collect();
+        let next = offset.saturating_add(metadata.len());
+        let next_offset = (!metadata.is_empty()
+            && parse_total(&body).map_or(metadata.len() == limit, |total| (next as u64) < total))
+        .then_some(next);
+        Ok(CatalogPage { items, next_offset })
+    }
+
+    async fn open_media(&self, library: &str, item: &str) -> ProviderResult<MediaContent> {
+        if !numeric_id(library) || !numeric_id(item) {
+            return Err(ProviderError::NotFound("plex: media unavailable".into()));
+        }
+        if !self
+            .catalog_libraries()
+            .await?
+            .iter()
+            .any(|section| section.id == library)
+        {
+            return Err(ProviderError::NotFound("plex: media unavailable".into()));
+        }
+        let body = self.get(&format!("/library/metadata/{item}"), &[]).await?;
+        let (path, size, content_type) = media_part(&body, library, item)?;
+        Ok(MediaContent {
+            size,
+            content_type,
+            reader: Arc::new(PlexMedia {
+                client: self.client.clone(),
+                url: format!("{}{path}", self.url),
+                token_file: self.token_file.clone(),
+                size,
+            }),
+        })
+    }
+}
+
+fn numeric_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 32 && id.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn media_part(body: &Value, library: &str, item: &str) -> ProviderResult<(String, u64, String)> {
+    let unavailable = || ProviderError::NotFound("plex: media unavailable".into());
+    let metadata = list(body, "Metadata")?
+        .iter()
+        .find(|entry| text(entry, "/ratingKey").as_deref() == Some(item))
+        .ok_or_else(unavailable)?;
+    if !matches!(
+        text(metadata, "/type").as_deref(),
+        Some("movie" | "episode")
+    ) {
+        return Err(unavailable());
+    }
+    let section_id = metadata
+        .get("librarySectionID")
+        .or_else(|| body.pointer("/MediaContainer/librarySectionID"));
+    let belongs = section_id.is_some_and(|id| {
+        id.as_str() == Some(library) || id.as_u64().is_some_and(|id| id.to_string() == library)
+    });
+    if !belongs {
+        return Err(unavailable());
+    }
+    let media = metadata
+        .get("Media")
+        .and_then(Value::as_array)
+        .and_then(|media| media.first())
+        .ok_or_else(unavailable)?;
+    let part = media
+        .get("Part")
+        .and_then(Value::as_array)
+        .filter(|parts| parts.len() == 1)
+        .and_then(|parts| parts.first())
+        .ok_or_else(unavailable)?;
+    let path = text(part, "/key")
+        .filter(|path| {
+            path.starts_with("/library/parts/")
+                && !path.contains(['?', '#', '%', '\\'])
+                && !path
+                    .split('/')
+                    .any(|segment| segment == ".." || segment == ".")
+        })
+        .ok_or_else(unavailable)?;
+    let size = part
+        .get("size")
+        .and_then(Value::as_u64)
+        .filter(|size| *size > 0)
+        .ok_or_else(unavailable)?;
+    let content_type = match text(media, "/container").as_deref() {
+        Some("mkv") => "video/x-matroska",
+        Some("mp4" | "m4v") => "video/mp4",
+        Some("mpegts" | "ts") => "video/mp2t",
+        _ => {
+            return Err(ProviderError::Unsupported(
+                "plex: media container is not supported for direct play".into(),
+            ))
+        }
+    };
+    Ok((path, size, content_type.to_owned()))
+}
+
+struct PlexMedia {
+    client: Client,
+    url: String,
+    token_file: PathBuf,
+    size: u64,
+}
+
+#[async_trait]
+impl MediaReader for PlexMedia {
+    async fn read(&self, offset: u64, length: usize) -> ProviderResult<Vec<u8>> {
+        if length == 0 || length > MEDIA_CHUNK_MAX || offset >= self.size {
+            return Err(ProviderError::Invalid("plex: invalid media range".into()));
+        }
+        let end = offset.saturating_add(length as u64 - 1).min(self.size - 1);
+        let length = usize::try_from(end - offset + 1)
+            .map_err(|_| ProviderError::Invalid("plex: invalid media range".into()))?;
+        let token = secret(&self.token_file, "Plex token").await?;
+        let response = self
+            .client
+            .get(&self.url)
+            .header("X-Plex-Token", token)
+            .header(reqwest::header::RANGE, format!("bytes={offset}-{end}"))
+            .header(reqwest::header::ACCEPT_ENCODING, "identity")
+            .send()
+            .await
+            .map_err(|_| ProviderError::Unreachable("plex: media request failed".into()))?;
+        let expected = format!("bytes {offset}-{end}/{}", self.size);
+        if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+            return Err(status_error("plex", response.status().as_u16()));
+        }
+        if response
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|header| header.to_str().ok())
+            != Some(expected.as_str())
+        {
+            return Err(ProviderError::Invalid("plex: media range changed".into()));
+        }
+        let bytes = capped_body(response, "plex", length).await?;
+        if bytes.len() != length {
+            return Err(ProviderError::Invalid("plex: truncated media range".into()));
+        }
+        Ok(bytes)
     }
 }
 
@@ -203,5 +406,26 @@ mod tests {
         assert!(parse_sessions(&json!({ "MediaContainer": { "size": 0 } }))
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn direct_play_resolves_only_the_selected_library_item_and_safe_part() {
+        let mut body = json!({"MediaContainer": {"Metadata": [{
+            "ratingKey": "12", "type": "movie", "librarySectionID": 3,
+            "Media": [{"container": "mkv", "Part": [{"key": "/library/parts/9/10/file.mkv", "size": 123}]}]
+        }]}});
+        assert_eq!(
+            media_part(&body, "3", "12").unwrap(),
+            (
+                "/library/parts/9/10/file.mkv".into(),
+                123,
+                "video/x-matroska".into()
+            )
+        );
+        assert!(media_part(&body, "2", "12").is_err());
+        assert!(media_part(&body, "3", "14").is_err());
+        body["MediaContainer"]["Metadata"][0]["Media"][0]["Part"][0]["key"] =
+            json!("/library/parts/../secrets");
+        assert!(media_part(&body, "3", "12").is_err());
     }
 }

@@ -777,12 +777,15 @@ fn required_token(entry: &ServiceEntry) -> Result<PathBuf, String> {
 fn plex(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     let token_file = required_token(entry)?;
     Ok(Plug {
-        media: Some(Arc::new(Plex::new(
-            cx.client.clone(),
-            url(entry),
-            entry.name.as_deref(),
-            token_file,
-        ))),
+        media: Some(Arc::new(
+            Plex::new(
+                cx.client.clone(),
+                url(entry),
+                entry.name.as_deref(),
+                token_file,
+            )
+            .with_catalog_id(&entry.id),
+        )),
         ..Plug::default()
     })
 }

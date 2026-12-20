@@ -527,6 +527,7 @@ pub struct Auth {
     /// The people of the house, as the merged configuration gives them now
     /// (ADR 44): shared by every clone, replaced whenever settings apply.
     roster: Arc<RwLock<Roster>>,
+    pub(crate) media_playback: Arc<crate::media_playback::Tickets>,
 }
 
 impl Default for Auth {
@@ -544,6 +545,7 @@ impl Default for Auth {
             sso_name: None,
             credentials: None,
             roster: Arc::new(RwLock::new(Roster::default())),
+            media_playback: Arc::default(),
         }
     }
 }
@@ -667,6 +669,7 @@ impl Auth {
         );
         Ok(Auth {
             roster: Arc::new(RwLock::new(roster)),
+            media_playback: Arc::default(),
             mode: settings.mode,
             policy,
             tokens,
@@ -2072,7 +2075,7 @@ fn parse_hash(text: &str) -> Option<[u8; 32]> {
 
 /// Constant-time equality for secrets of the same length; different
 /// lengths are unequal (the length of a CSRF token is not a secret).
-fn equal(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn equal(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && bool::from(a.ct_eq(b))
 }
 

@@ -8,6 +8,7 @@ mod icons;
 mod mcp;
 mod mcp_personal;
 mod mcp_studio;
+mod media_playback;
 mod prefs;
 mod qr;
 mod render;

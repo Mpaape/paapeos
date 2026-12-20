@@ -40,9 +40,21 @@ fn server<S>(store: &Arc<S>, persistent: bool, raw: &str) -> Router
 where
     S: SessionStore + AuditLog + 'static,
 {
+    server_with_providers(store, persistent, raw, Providers::default())
+}
+
+fn server_with_providers<S>(
+    store: &Arc<S>,
+    persistent: bool,
+    raw: &str,
+    providers: Providers,
+) -> Router
+where
+    S: SessionStore + AuditLog + 'static,
+{
     let settings: auth::AuthSettings = toml::from_str(raw).unwrap();
-    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
-        .with_audit(store.clone());
+    let service =
+        Service::new(providers, Vec::new(), Duration::from_millis(200)).with_audit(store.clone());
     router(AppState {
         service: Arc::new(service),
         adapters: Vec::new(),
@@ -176,6 +188,212 @@ async fn device_post(router: &Router, path: &str, token: &str, body: Value) -> A
         &body.to_string(),
     )
     .await
+}
+
+struct MediaFixture;
+
+#[paapeos_core::async_trait]
+impl paapeos_core::ports::MediaProvider for MediaFixture {
+    fn name(&self) -> String {
+        "Fixture".into()
+    }
+    async fn libraries(&self) -> ProviderResult<Vec<paapeos_core::model::Library>> {
+        Ok(Vec::new())
+    }
+    async fn playing(&self) -> ProviderResult<Vec<paapeos_core::model::Playback>> {
+        Ok(Vec::new())
+    }
+    fn catalog_id(&self) -> Option<&str> {
+        Some("media")
+    }
+    async fn catalog_libraries(
+        &self,
+    ) -> ProviderResult<Vec<paapeos_core::media_catalog::CatalogLibrary>> {
+        Ok(vec![paapeos_core::media_catalog::CatalogLibrary {
+            id: "1".into(),
+            title: "Films".into(),
+            kind: "movie".into(),
+        }])
+    }
+    async fn catalog_items(
+        &self,
+        library: &str,
+        _offset: usize,
+        _limit: usize,
+    ) -> ProviderResult<paapeos_core::media_catalog::CatalogPage> {
+        assert_eq!(library, "1");
+        Ok(paapeos_core::media_catalog::CatalogPage {
+            items: vec![paapeos_core::media_catalog::CatalogItem {
+                id: "2".into(),
+                title: "Film".into(),
+            }],
+            next_offset: None,
+        })
+    }
+    async fn open_media(
+        &self,
+        library: &str,
+        item: &str,
+    ) -> ProviderResult<paapeos_core::media_catalog::MediaContent> {
+        if (library, item) != ("1", "2") {
+            return Err(paapeos_core::ports::ProviderError::NotFound(
+                "unavailable".into(),
+            ));
+        }
+        Ok(paapeos_core::media_catalog::MediaContent {
+            size: 10,
+            content_type: "video/x-matroska".into(),
+            reader: Arc::new(MediaFixture),
+        })
+    }
+}
+
+#[paapeos_core::async_trait]
+impl paapeos_core::media_catalog::MediaReader for MediaFixture {
+    async fn read(&self, offset: u64, length: usize) -> ProviderResult<Vec<u8>> {
+        let start = usize::try_from(offset).unwrap();
+        Ok(b"abcdefghij"[start..start + length].to_vec())
+    }
+}
+
+#[tokio::test]
+async fn native_media_ticket_is_scoped_to_one_stream_and_live_device() {
+    let store = Arc::new(MemoryStore::default());
+    let providers = Providers {
+        media: vec![Arc::new(MediaFixture)],
+        ..Providers::default()
+    };
+    let router = server_with_providers(&store, true, &both_tokens(), providers);
+    let selection = serde_json::json!({"library": "1", "item": "2"});
+    let play = "/api/v1/media/catalog/media/play";
+    assert_eq!(
+        device_post(&router, play, VIEWER, selection.clone())
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    let code = ask_for_a_code(&router, "media-tv").await;
+    assert_eq!(
+        device_post(
+            &router,
+            "/api/v1/device/approve",
+            OPERATOR,
+            serde_json::json!({"code": code["user_code"], "role": "viewer", "name": "media-tv"})
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    let credential = poll(&router, code["device_code"].as_str().unwrap())
+        .await
+        .json();
+    let token = credential["access_token"].as_str().unwrap();
+    let bearer = format!("Bearer {token}");
+    let catalog = call(
+        &router,
+        "GET",
+        "/api/v1/media/catalog",
+        &[("authorization", &bearer)],
+        "",
+    )
+    .await;
+    assert_eq!(
+        catalog.json()["sources"][0]["libraries"][0]["title"],
+        "Films"
+    );
+    let items = call(
+        &router,
+        "GET",
+        "/api/v1/media/catalog/media/1",
+        &[("authorization", &bearer)],
+        "",
+    )
+    .await;
+    assert_eq!(items.json()["items"][0]["title"], "Film");
+    let ticket = device_post(&router, play, token, selection.clone()).await;
+    assert_eq!(ticket.status, StatusCode::OK, "{}", ticket.body);
+    let ticket = ticket.json();
+    let path = ticket["path"].as_str().unwrap();
+    let cookie = ticket["cookie"].as_str().unwrap();
+    assert!(!path.contains(token));
+    assert!(!cookie.contains(token));
+    assert_eq!(
+        call(&router, "GET", path, &[], "").await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    let part = call(
+        &router,
+        "GET",
+        path,
+        &[("cookie", cookie), ("range", "bytes=3-5")],
+        "",
+    )
+    .await;
+    assert_eq!(part.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(part.headers[header::CONTENT_RANGE], "bytes 3-5/10");
+    assert_eq!(part.body, "def");
+    assert_eq!(
+        call(
+            &router,
+            "GET",
+            path,
+            &[("cookie", cookie), ("range", "bytes=12-")],
+            ""
+        )
+        .await
+        .status,
+        StatusCode::RANGE_NOT_SATISFIABLE
+    );
+    let replacement = device_post(&router, play, token, selection).await.json();
+    assert_eq!(
+        call(&router, "GET", path, &[("cookie", cookie)], "")
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    let new_path = replacement["path"].as_str().unwrap();
+    let new_cookie = replacement["cookie"].as_str().unwrap();
+    assert_eq!(
+        call(&router, "GET", new_path, &[("cookie", cookie)], "")
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(&router, "GET", new_path, &[("cookie", new_cookie)], "")
+            .await
+            .body,
+        "abcdefghij"
+    );
+    let id = credential["session"].as_str().unwrap();
+    let (operator_cookie, _) = sign_in(&router, OPERATOR, PHONE, true).await;
+    let page = call(
+        &router,
+        "GET",
+        "/sessions",
+        &[("cookie", &operator_cookie)],
+        "",
+    )
+    .await;
+    let csrf = csrf_in(&page.body);
+    assert_eq!(
+        call(
+            &router,
+            "DELETE",
+            &format!("/api/v1/sessions/{id}"),
+            &[("cookie", &operator_cookie), ("x-csrf-token", &csrf)],
+            ""
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(&router, "GET", new_path, &[("cookie", new_cookie)], "")
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
 }
 
 #[tokio::test]
