@@ -115,12 +115,20 @@ body {
 }
 .line.illustrated { padding-top: 16.95rem; }
 .line.illustrated h3, .poster.illustrated:not(:has(.eyebrow)):not(:has(.subtitle)) h3 {
-  padding: 0.42rem 0.55rem;
-  margin: 0;
+  padding: 0 0.55rem;
+  margin: 0.45rem 0;
   font-size: 1.14rem;
   line-height: 1.25;
-  background: #171a2a;
 }
+.line.illustrated:not(.focus), .poster.illustrated:not(:has(.eyebrow)):not(:has(.subtitle)) {
+  min-height: 20.7rem;
+  background-color: #171a2a;
+}
+.poster.illustrated:not(:has(.eyebrow)):not(:has(.subtitle)) {
+  padding-top: 16.95rem;
+  justify-content: flex-start;
+}
+.poster.illustrated:not(.focus) .eyebrow { display: none; }
 .line.illustrated p { padding: 0 0.7rem; font-size: 1.12rem; }
 .line.illustrated:not(.focus) p:not(.eyebrow) { display: none; }
 .line.illustrated .eyebrow {
