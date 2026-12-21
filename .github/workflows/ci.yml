@@ -513,7 +513,7 @@ jobs:
 
   tv:
     name: television module (WebAssembly)
-    # paapeos-tv is the only crate built for wasm32-unknown-unknown, so its
+    # The TV client and its TLS worker target WebAssembly. Their
     # checks have a job of their own and add nothing to the others: lint for
     # that target, the minimum Rust, the module against the WebAssembly
     # features of the oldest engine (Chromium 94, ADR 38), the application
@@ -530,21 +530,23 @@ jobs:
           targets: wasm32-unknown-unknown
           cache-key: tv
       - name: Lint for WebAssembly
-        run: cargo clippy -p paapeos-tv --target wasm32-unknown-unknown --locked -- -D warnings
+        run: cargo clippy -p paapeos-tv -p paapeos-tv-tls --target wasm32-unknown-unknown --locked -- -D warnings
       - name: Check with the minimum Rust
         run: |
           msrv=$(sed -n 's/^rust-version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
           rustup toolchain install "$msrv" --profile minimal --target wasm32-unknown-unknown
-          cargo "+$msrv" check -p paapeos-tv --target wasm32-unknown-unknown --locked
+          cargo "+$msrv" check -p paapeos-tv -p paapeos-tv-tls --target wasm32-unknown-unknown --locked
       - name: Build the module and its glue
         run: |
-          cargo build -p paapeos-tv --target wasm32-unknown-unknown --profile tv --locked
+          cargo build -p paapeos-tv -p paapeos-tv-tls --target wasm32-unknown-unknown --profile tv --locked
           # The tool must be the version of the library in Cargo.lock.
           version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"/\1/p;}' Cargo.lock)
           command -v wasm-bindgen >/dev/null && wasm-bindgen --version | grep -q " $version\$" \
             || cargo install wasm-bindgen-cli --version "$version" --locked --force
           wasm-bindgen --target no-modules --no-typescript --out-dir dist \
             target/wasm32-unknown-unknown/tv/paapeos_tv.wasm
+          wasm-bindgen --target no-modules --no-typescript --out-dir dist \
+            target/wasm32-unknown-unknown/tv/paapeos_tv_tls.wasm
           cp crates/paapeos-tv/app/* dist/
       - name: Only the WebAssembly features Chromium 94 has
         run: |
@@ -558,6 +560,10 @@ jobs:
             cargo test -p paapeos-tv --test browser --locked
       - name: Pack
         run: cargo run --locked -p paapeos-cli -- tv pack --module dist --out paapeos-tv.wgt
+      - name: Pack with a public HTTPS origin
+        run: |
+          cargo run --locked -p paapeos-cli -- tv pack --module dist --server https://paapeos.example.org --out tls.wgt
+          unzip -l tls.wgt | grep paapeos_tv_tls_bg.wasm
       - name: Pack for Android TV
         run: |
           cargo run --locked -p paapeos-cli -- tv pack-android --module dist \

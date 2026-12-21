@@ -33,6 +33,33 @@ wasm-tools validate \
     dist/paapeos_tv_bg.wasm
 ```
 
+## HTTPS on a Tizen television
+
+For an installed application on a television with Tizen WebAssembly worker
+sockets, build the TLS worker alongside the module above. The build needs
+Clang and LLVM with WebAssembly support. The same package command accepts
+any HTTPS origin. Use the public roots by default, or supply the public
+PEM certificate of the issuing CA for an internal service.
+
+```sh
+cargo build -p paapeos-tv-tls --target wasm32-unknown-unknown --profile tv --locked
+wasm-bindgen --target no-modules --no-typescript --out-dir dist \
+    target/wasm32-unknown-unknown/tv/paapeos_tv_tls.wasm
+paapeos tv pack --module dist --server https://tv.example.org --out public.wgt
+paapeos tv pack --module dist --server https://lab.example.org \
+    --ca-certificate root-ca.pem --out private.wgt
+```
+
+The worker checks the server name and chain with the selected roots. Supply
+one CA certificate per package. Keep the signing key with the issuer.
+Repack and sign again when rotating the CA or changing the server address.
+Without the worker files the original browser transport remains available.
+
+On first launch, approve the displayed code on the server's `/device` page.
+For playback, select Media, a library and a title. The server needs a
+configured Plex source and the media catalogue API in ADR 48. The TV decodes
+the original file. Return stops playback and closes the local relay.
+
 ## Open it in a browser
 
 A browser has none of a television's interfaces; the application says so

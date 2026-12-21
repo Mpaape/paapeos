@@ -18,6 +18,38 @@ function connectServer(name, port) {
   throw Error('No address answered');
 }
 
+function listenLocal() {
+  const t = self.tizentvwasm, m = t.SocketsManager;
+  const fd = m.create('af_inet', 'sock_stream', 0);
+  try {
+    m.bind(fd, new t.NetAddress('af_inet', new Uint8Array([127,0,0,1]), 0));
+    m.listen(fd, 4);
+    postMessage(JSON.stringify([m.getSockName(fd).port, 'ready']));
+    return fd;
+  } catch (error) {
+    m.close(fd);
+    throw error;
+  }
+}
+
+function localPort(fd) {
+  return self.tizentvwasm.SocketsManager.getSockName(fd).port;
+}
+
+function acceptLocal(server) {
+  const t = self.tizentvwasm, m = t.SocketsManager;
+  if (!m.poll([new t.PollFd(server, t.PollFlags.POLLIN)], 500)) return -1;
+  const fd = m.accept4(server, 0);
+  try {
+    m.setSockOpt(fd, 'sol_socket', 'so_rcvtimeo', new t.SockOptTimeVal(2, 0));
+    m.setSockOpt(fd, 'sol_socket', 'so_sndtimeo', new t.SockOptTimeVal(3, 0));
+    return fd;
+  } catch (error) {
+    m.close(fd);
+    throw error;
+  }
+}
+
 self.onmessage = ({data}) => {
   try {
     const xhr = new XMLHttpRequest();

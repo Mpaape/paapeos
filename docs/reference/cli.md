@@ -622,7 +622,7 @@ Your own bash or zsh, set up by settings. Needs no server. See [make the termina
 - `paapeos shell alias <name> [command]`: a short name; without a command, forgets it.
 - `paapeos shell init <bash|zsh>`: prints what the shell evaluates.
 
-### `paapeos tv pack --module <dir> [--server URL] [--probe-media URL] [--probe-app ID]`
+### `paapeos tv pack --module <dir> [--server URL] [--ca-certificate PEM] [--probe-media URL] [--probe-app ID]`
 
 Makes the web package (`.wgt`) of the television prototype
 ([ADR 38](../adr/0038-television-client-on-tizen.md)), without a server.

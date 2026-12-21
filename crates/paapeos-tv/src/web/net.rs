@@ -3,7 +3,7 @@
 mod playback;
 
 use super::js;
-pub(super) use playback::{playback_stream, private_ca, PlaybackStream};
+pub(super) use playback::{playback_stream, uses_tls_worker, PlaybackStream};
 use serde::de::DeserializeOwned;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
@@ -11,17 +11,6 @@ use web_sys::{Request, RequestInit, RequestMode, Response};
 
 /// How long an answer is waited for.
 pub(super) const PATIENCE_MS: i32 = 12_000;
-
-pub(super) fn private_ca() -> bool {
-    web_sys::window()
-        .and_then(|w| w.document())
-        .and_then(|d| {
-            d.query_selector(r#"meta[name="paapeos-private-ca"][content="true"]"#)
-                .ok()
-                .flatten()
-        })
-        .is_some()
-}
 
 /// A disposable worker keeps synchronous socket calls off the UI thread.
 /// Terminate on timeout as well as on success, including cancellation.
@@ -110,7 +99,7 @@ pub(super) async fn text(
     content_type: Option<&str>,
 ) -> Result<(u16, String), Failure> {
     let unsent = |error: JsValue| Failure::NoAnswer(js::describe(&error));
-    if private_ca() {
+    if uses_tls_worker() {
         return private_request(
             serde_json::json!({
                 "method":method, "url":url, "token":token, "body":body, "content_type":content_type

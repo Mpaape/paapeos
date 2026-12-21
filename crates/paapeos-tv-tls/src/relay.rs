@@ -244,20 +244,16 @@ mod tests {
             "https://host.example/api/v1/media/stream/../else",
             "https://host.example/api/v1/media/stream/id?token=x",
         ] {
-            assert!(
-                parsed
-                    .upstream("https://host.example", url, "paapeos_media=token")
-                    .is_err()
-            );
+            assert!(parsed
+                .upstream("https://host.example", url, "paapeos_media=token")
+                .is_err());
         }
-        assert!(
-            parsed
-                .upstream(
-                    "https://host.example",
-                    "https://host.example/api/v1/media/stream/id",
-                    "paapeos_media=x\r\nX-Other: y"
-                )
-                .is_err()
-        );
+        assert!(parsed
+            .upstream(
+                "https://host.example",
+                "https://host.example/api/v1/media/stream/id",
+                "paapeos_media=x\r\nX-Other: y"
+            )
+            .is_err());
     }
 }

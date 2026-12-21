@@ -93,12 +93,17 @@ fn chunked(reader: &mut impl BufRead) -> io::Result<Vec<u8>> {
     }
 }
 
-pub(super) fn response(stream: impl Read) -> io::Result<(u16, String)> {
-    let mut reader = BufReader::new(stream);
+pub(super) fn read_head(mut reader: impl BufRead, limit: usize) -> io::Result<Vec<u8>> {
     let mut head = Vec::new();
     while !head.ends_with(b"\r\n\r\n") {
-        line(&mut reader, &mut head, MAX_HEAD)?;
+        line(&mut reader, &mut head, limit)?;
     }
+    Ok(head)
+}
+
+pub(super) fn response(stream: impl Read) -> io::Result<(u16, String)> {
+    let mut reader = BufReader::new(stream);
+    let head = read_head(&mut reader, MAX_HEAD)?;
     let mut headers = [httparse::EMPTY_HEADER; 64];
     let mut response = httparse::Response::new(&mut headers);
     if !matches!(response.parse(&head), Ok(httparse::Status::Complete(_))) {
@@ -147,6 +152,59 @@ pub(super) fn response(stream: impl Read) -> io::Result<(u16, String)> {
     ))
 }
 
+// Forward only media headers. Never pass through a redirect or a Set-Cookie
+// from the remote server to the native player on the loopback origin.
+pub(super) fn stream(input: impl Read, mut output: impl Write, head_only: bool) -> io::Result<()> {
+    let mut reader = BufReader::new(input);
+    let head = read_head(&mut reader, MAX_HEAD)?;
+    let mut headers = [httparse::EMPTY_HEADER; 64];
+    let mut answer = httparse::Response::new(&mut headers);
+    if !matches!(answer.parse(&head), Ok(httparse::Status::Complete(_))) {
+        return Err(bad("invalid media response"));
+    }
+    let status = match answer.code {
+        Some(200) => "200 OK",
+        Some(206) => "206 Partial Content",
+        Some(416) => "416 Range Not Satisfiable",
+        Some(401 | 403) => "403 Forbidden",
+        _ => return Err(bad("unexpected media status")),
+    };
+    let mut length = None;
+    let mut reply = Vec::new();
+    write!(
+        reply,
+        "HTTP/1.1 {status}\r\nConnection: close\r\nCache-Control: no-store\r\n"
+    )?;
+    for field in answer.headers {
+        match field.name.to_ascii_lowercase().as_str() {
+            "content-type" | "content-range" | "accept-ranges" => {
+                write!(reply, "{}: ", field.name)?;
+                reply.extend_from_slice(field.value);
+                reply.extend_from_slice(b"\r\n");
+            }
+            "content-length" if length.is_none() => {
+                length = Some(
+                    std::str::from_utf8(field.value)
+                        .ok()
+                        .and_then(|s| s.parse::<u64>().ok())
+                        .ok_or_else(|| bad("bad media length"))?,
+                );
+            }
+            "content-length" | "transfer-encoding" | "content-encoding" => {
+                return Err(bad("ambiguous media framing"));
+            }
+            _ => {}
+        }
+    }
+    let length = length.ok_or_else(|| bad("missing media length"))?;
+    write!(reply, "Content-Length: {length}\r\n\r\n")?;
+    output.write_all(&reply)?;
+    if !head_only && io::copy(&mut reader.take(length), &mut output)? != length {
+        return Err(bad("truncated media"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,6 +236,21 @@ mod tests {
         assert!(req.ends_with(
             "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 4\r\n\r\nq=é"
         ));
+    }
+
+    #[test]
+    fn relay_limits_the_body_and_keeps_upstream_credentials_private() {
+        let reply = b"HTTP/1.1 206 Partial Content\r\nSet-Cookie: private=1\r\nContent-Length: 3\r\nContent-Range: bytes 1-3/4\r\n\r\nabc";
+        let mut out = Vec::new();
+        stream(&reply[..], &mut out, false).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("Content-Range: bytes 1-3/4"));
+        assert!(!text.contains("private=1"));
+        assert!(text.ends_with("\r\n\r\nabc"));
+        let mut headers = Vec::new();
+        stream(&reply[..], &mut headers, true).unwrap();
+        assert!(headers.ends_with(b"\r\n\r\n"));
+        assert!(stream(&reply[..reply.len() - 1], Vec::new(), false).is_err());
     }
 
     #[test]

@@ -7,12 +7,12 @@ use web_sys::{ErrorEvent, MessageEvent, Worker};
 
 const READY_MS: i32 = 12_000;
 
-/// Whether the operator explicitly packaged a private root certificate.
-pub(in crate::web) fn private_ca() -> bool {
+/// Whether the package includes the Tizen TLS worker.
+pub(in crate::web) fn uses_tls_worker() -> bool {
     web_sys::window()
         .and_then(|window| window.document())
         .and_then(|doc| {
-            doc.query_selector("meta[name=\"paapeos-private-ca\"]")
+            doc.query_selector("meta[name=\"paapeos-tls-worker\"]")
                 .ok()
                 .flatten()
         })
@@ -46,8 +46,8 @@ fn local_secret() -> Result<String, String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// Use native HTTPS when the system trust store is sufficient. With an
-/// explicit private CA, give `AVPlay` a loopback-only listener whose worker
+/// Use native HTTPS when the system trust store is sufficient. With a
+/// packaged TLS worker, give `AVPlay` a loopback-only listener whose worker
 /// validates TLS and owns the upstream playback authorization.
 pub(in crate::web) async fn playback_stream(
     server: &str,
@@ -55,7 +55,7 @@ pub(in crate::web) async fn playback_stream(
     cookie: &str,
 ) -> Result<PlaybackStream, String> {
     let url = format!("{server}{path}");
-    if !super::private_ca() {
+    if !super::uses_tls_worker() {
         return Ok(PlaybackStream {
             url,
             cookie: cookie.to_owned(),
@@ -65,7 +65,7 @@ pub(in crate::web) async fn playback_stream(
     let local = local_secret()?;
     let worker = Relay(
         Worker::new("paapeos_tv_tls.js")
-            .map_err(|_| "The private-CA playback worker could not start.".to_owned())?,
+            .map_err(|_| "The TLS playback worker could not start.".to_owned())?,
     );
     let mut message = None;
     let mut error = None;
@@ -115,7 +115,7 @@ pub(in crate::web) async fn playback_stream(
         .and_then(|port| port.as_f64())
         .map(|port| port as u16)
         .filter(|port| *port > 0)
-        .ok_or_else(|| "The private-CA playback relay could not start.".to_owned())?;
+        .ok_or_else(|| "The TLS playback relay could not start.".to_owned())?;
     Ok(PlaybackStream {
         url: format!("http://127.0.0.1:{port}/stream"),
         cookie: format!("relay={local}"),

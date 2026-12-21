@@ -8,6 +8,12 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 extern "C" {
+    #[wasm_bindgen(catch)]
+    fn listenLocal() -> Result<i32, JsValue>;
+    #[wasm_bindgen(catch)]
+    fn localPort(fd: i32) -> Result<u16, JsValue>;
+    #[wasm_bindgen(catch)]
+    fn acceptLocal(fd: i32) -> Result<i32, JsValue>;
     #[wasm_bindgen(catch, js_namespace = ["tizentvwasm", "SocketsManager"])]
     fn recv(fd: i32, buf: &mut [u8], flags: i32) -> Result<i32, JsValue>;
     #[wasm_bindgen(catch, js_namespace = ["tizentvwasm", "SocketsManager"])]
@@ -53,13 +59,17 @@ struct Server {
     origin: String,
     host: String,
     port: u16,
-    ca: String,
+    ca: Option<String>,
 }
 
 impl Server {
     fn connect(&self) -> Result<StreamOwned<ClientConnection, Tcp>, JsError> {
         let mut roots = RootCertStore::empty();
-        roots.add(CertificateDer::from_pem_slice(self.ca.as_bytes())?)?;
+        if let Some(ca) = &self.ca {
+            roots.add(CertificateDer::from_pem_slice(ca.as_bytes())?)?;
+        } else {
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        }
         // The ring backend targets wasm32-unknown-unknown. The default AWS-LC
         // provider with post-quantum support does not target this web runtime.
         #[allow(deprecated)]
@@ -78,7 +88,14 @@ impl Server {
 #[derive(Deserialize)]
 struct Request<'a> {
     url: String,
+    #[serde(default)]
     method: String,
+    #[serde(default)]
+    relay: bool,
+    #[serde(default)]
+    local: String,
+    #[serde(default)]
+    cookie: String,
     token: Option<String>,
     body: Option<String>,
     content_type: Option<&'a str>,
@@ -94,6 +111,9 @@ struct Request<'a> {
 pub fn exchange(settings: &str, args: &str) -> Result<String, JsError> {
     let server: Server = serde_json::from_str(settings)?;
     let ask: Request<'_> = serde_json::from_str(args)?;
+    if ask.relay {
+        return playback(server, ask);
+    }
     let bytes = http::request(
         &server.origin,
         &ask.url,
@@ -107,4 +127,46 @@ pub fn exchange(settings: &str, args: &str) -> Result<String, JsError> {
     conn.flush()?;
     let answer = http::response(conn)?;
     Ok(serde_json::to_string(&answer)?)
+}
+
+fn playback(server: Server, ask: Request<'_>) -> Result<String, JsError> {
+    use crate::relay;
+    // Validate the ticket before opening a local socket.
+    relay::RelayRequest {
+        method: "HEAD".into(),
+        range: None,
+    }
+    .upstream(&server.origin, &ask.url, &ask.cookie)?;
+    let error = |_| JsError::new("loopback unavailable");
+    let listener = Tcp(listenLocal().map_err(error)?);
+    let port = localPort(listener.0).map_err(error)?;
+    // One player owns this worker. The UI terminates it on stop, exit or
+    // replacement. Polling lets the runtime interrupt an idle worker.
+    loop {
+        let fd = acceptLocal(listener.0).map_err(error)?;
+        if fd < 0 {
+            continue;
+        }
+        let mut client = Tcp(fd);
+        let request = http::read_head(
+            &mut std::io::BufReader::new(&mut client),
+            relay::MAX_REQUEST,
+        )
+        .and_then(|head| relay::parse_request(&head, &ask.local, port));
+        let Ok(request) = request else {
+            let _ = client.write_all(
+                b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            continue;
+        };
+        let bytes = request.upstream(&server.origin, &ask.url, &ask.cookie)?;
+        let Ok(mut tls) = server.connect() else {
+            continue;
+        };
+        if tls.write_all(&bytes).is_err() || tls.flush().is_err() {
+            continue;
+        }
+        // A seek closes the previous range. Discard just this connection.
+        let _ = http::stream(tls, client, request.method == "HEAD");
+    }
 }

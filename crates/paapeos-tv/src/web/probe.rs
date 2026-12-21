@@ -165,14 +165,14 @@ pub(super) async fn server(settings: &Settings) -> Check {
         }
         Err(failure) => {
             let mut details = vec![server.clone()];
-            if net::private_ca() {
+            if net::uses_tls_worker() {
                 if let net::Failure::NoAnswer(why) = &failure {
                     details.push(shortened(why, 160));
                 }
                 return check(
                     Probe::Server,
                     State::Failed,
-                    "private HTTPS request failed",
+                    "TV HTTPS request failed",
                     details,
                 );
             }

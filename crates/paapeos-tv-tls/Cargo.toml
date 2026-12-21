@@ -22,6 +22,7 @@ httparse = "1"
 # Use the worker's secure RNG and clock. The normal TV module stays unchanged.
 ring = { version = "0.17", features = ["wasm32_unknown_unknown_js"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
 rustls-pki-types = { version = "1", features = ["web"] }
 wasm-bindgen = "0.2"
 serde.workspace = true

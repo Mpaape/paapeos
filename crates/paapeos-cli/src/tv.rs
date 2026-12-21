@@ -83,6 +83,17 @@ pub enum PackError {
 /// [`PackError`] when a directory cannot be read, a needed file is missing,
 /// a name does not fit, or a setting is refused.
 pub fn files(pack: &Pack) -> Result<BTreeMap<String, Vec<u8>>, PackError> {
+    package_files(pack, true)
+}
+
+fn package_files(pack: &Pack, tizen: bool) -> Result<BTreeMap<String, Vec<u8>>, PackError> {
+    let use_worker = tizen
+        && (pack.ca_certificate.is_some()
+            || (pack.module.join("paapeos_tv_tls.js").is_file()
+                && pack
+                    .server
+                    .as_deref()
+                    .is_some_and(|server| server.starts_with("https://"))));
     let mut files = BTreeMap::new();
     for (name, bytes) in read_dir(&pack.app)? {
         files.insert(name, bytes);
@@ -91,7 +102,12 @@ pub fn files(pack: &Pack) -> Result<BTreeMap<String, Vec<u8>>, PackError> {
     let mut module = 0;
     for (name, bytes) in read_dir(&pack.module)? {
         if name.starts_with("paapeos_tv_tls") {
-            if pack.ca_certificate.is_some() {
+            if use_worker
+                && matches!(
+                    name.as_str(),
+                    "paapeos_tv_tls.js" | "paapeos_tv_tls_bg.wasm"
+                )
+            {
                 files.insert(name, bytes);
             }
             continue;
@@ -116,8 +132,13 @@ pub fn files(pack: &Pack) -> Result<BTreeMap<String, Vec<u8>>, PackError> {
     }
 
     let page = text(&mut files, PAGE)?;
-    let page = if let Some(ca) = &pack.ca_certificate {
-        configure_worker(&mut files, page, ca, pack.server.as_deref())?
+    let page = if use_worker {
+        configure_worker(
+            &mut files,
+            page,
+            pack.ca_certificate.as_deref(),
+            pack.server.as_deref(),
+        )?
     } else {
         page
     };
@@ -219,16 +240,19 @@ pub struct AndroidPack {
 ///
 /// As [`files`], and for an application id or a version that does not fit.
 pub fn android_files(pack: &AndroidPack) -> Result<BTreeMap<String, Vec<u8>>, PackError> {
-    let base = files(&Pack {
-        app: pack.app.clone(),
-        module: pack.module.clone(),
-        server: pack.server.clone(),
-        ca_certificate: None,
-        probe_media: pack.probe_media.clone(),
-        probe_app: pack.probe_app.clone(),
-        package: None,
-        version: pack.version.clone(),
-    })?;
+    let base = package_files(
+        &Pack {
+            app: pack.app.clone(),
+            module: pack.module.clone(),
+            server: pack.server.clone(),
+            ca_certificate: None,
+            probe_media: pack.probe_media.clone(),
+            probe_app: pack.probe_app.clone(),
+            package: None,
+            version: pack.version.clone(),
+        },
+        false,
+    )?;
     if let Some(media) = &pack.probe_media {
         origin(media)?;
     }
@@ -741,12 +765,32 @@ fn filled(page: String, name: &str, value: Option<String>) -> Result<String, Pac
     )
 }
 
+fn read_root(path: &Path) -> Result<String, PackError> {
+    let bad_pem =
+        || PackError::Setting("expected exactly one PEM CA certificate without keys".into());
+    let input = std::fs::read_to_string(path).map_err(|e| PackError::Read(path.into(), e))?;
+    let ca = input.trim();
+    if ca.len() > 65536
+        || !ca.starts_with("-----BEGIN CERTIFICATE-----")
+        || !ca.ends_with("-----END CERTIFICATE-----")
+    {
+        return Err(bad_pem());
+    }
+    let (rest, pem) = x509_parser::pem::parse_x509_pem(ca.as_bytes()).map_err(|_| bad_pem())?;
+    let (trailing, cert) =
+        x509_parser::parse_x509_certificate(&pem.contents).map_err(|_| bad_pem())?;
+    if !rest.is_empty() || !trailing.is_empty() || pem.label != "CERTIFICATE" || !cert.is_ca() {
+        return Err(bad_pem());
+    }
+    Ok(ca.to_owned())
+}
+
 /// Put trust material only in the separately signed worker script. The page
 /// can request a path but cannot replace the origin or the trust anchor.
 fn configure_worker(
     files: &mut BTreeMap<String, Vec<u8>>,
     page: String,
-    path: &Path,
+    path: Option<&Path>,
     server: Option<&str>,
 ) -> Result<String, PackError> {
     let bad_origin = || PackError::Setting("--ca-certificate needs an HTTPS server origin".into());
@@ -772,22 +816,7 @@ fn configure_worker(
         .ok_or_else(bad_origin)?
         .trim_matches(['[', ']']);
     let port = url.port_or_known_default().ok_or_else(bad_origin)?;
-    let bad_pem =
-        || PackError::Setting("expected exactly one PEM CA certificate without keys".into());
-    let input = std::fs::read_to_string(path).map_err(|e| PackError::Read(path.into(), e))?;
-    let ca = input.trim();
-    if ca.len() > 65536
-        || !ca.starts_with("-----BEGIN CERTIFICATE-----")
-        || !ca.ends_with("-----END CERTIFICATE-----")
-    {
-        return Err(bad_pem());
-    }
-    let (rest, pem) = x509_parser::pem::parse_x509_pem(ca.as_bytes()).map_err(|_| bad_pem())?;
-    let (trailing, cert) =
-        x509_parser::parse_x509_certificate(&pem.contents).map_err(|_| bad_pem())?;
-    if !rest.is_empty() || !trailing.is_empty() || pem.label != "CERTIFICATE" || !cert.is_ca() {
-        return Err(bad_pem());
-    }
+    let ca = path.map(read_root).transpose()?;
     const SCRIPT: &str = "paapeos_tv_tls.js";
     let mut code = text(files, SCRIPT)?;
     if !files.contains_key("paapeos_tv_tls_bg.wasm") {
@@ -804,7 +833,7 @@ fn configure_worker(
         page,
         PAGE,
         "</head>",
-        r#"<meta name="paapeos-private-ca" content="true"></head>"#,
+        r#"<meta name="paapeos-tls-worker" content="true"></head>"#,
     )
 }
 
@@ -1156,7 +1185,7 @@ mod tests {
         assert!(worker.contains(r#""port":8443"#));
         assert!(std::str::from_utf8(&data[PAGE])
             .unwrap()
-            .contains("paapeos-private-ca"));
+            .contains("paapeos-tls-worker"));
         for bad in [
             "http://example.org",
             "https://user@example.org",
@@ -1175,6 +1204,11 @@ mod tests {
             assert!(files(&p).is_err());
         }
         p.ca_certificate = None;
+        let public = files(&p).unwrap();
+        let worker = std::str::from_utf8(&public["paapeos_tv_tls.js"]).unwrap();
+        assert!(worker.contains(r#""ca":null"#));
+        assert!(!worker.contains("BEGIN CERTIFICATE"));
+        p.server = None;
         assert!(!files(&p)
             .unwrap()
             .keys()

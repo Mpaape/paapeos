@@ -3526,6 +3526,7 @@ dependencies = [
  "serde",
  "serde_json",
  "wasm-bindgen",
+ "webpki-roots",
 ]
 
 [[package]]
