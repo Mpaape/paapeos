@@ -56,6 +56,10 @@ Repack and sign again when rotating the CA or changing the server address.
 Without the worker files the original browser transport remains available.
 
 On first launch, approve the displayed code on the server's `/device` page.
+Reopening the application resumes a pending approval until the code expires.
+If the server has reached its limit of pending requests, the television
+waits a minute before trying again. Return leaves the sign-in screen.
+
 For playback, select Media, a library and a title. The server needs a
 configured Plex source and the media catalogue API in ADR 48. The TV decodes
 the original file. Return stops playback and closes the local relay.

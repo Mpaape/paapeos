@@ -39,7 +39,9 @@ response, and reads the source a bounded piece at a time. HTTP `Range` and
 `Content-Range` follow the same rules as the files module (ADR 36), and the
 response is private and non-cacheable. The TV checks the relative path it
 receives and only sends the cookie to the server's own HTTPS stream endpoint.
-Samsung's `AVPlay` receives that cookie after opening the media URL. The
+With the [Tizen TLS worker](0047-tizen-https.md), the native decoder
+receives a second cookie for the loopback listener. On the direct HTTPS
+path it receives the stream cookie after opening the media URL. The
 device bearer credential and upstream stream URL are never passed to it.
 
 ## Consequences
@@ -50,8 +52,8 @@ so traffic passes through the paapeOS server and streaming depends on both
 it and the upstream media server. The original stream is served directly;
 the server does not transcode unsupported codecs or containers. The first
 slice supports the Samsung player; other media adapters and the Android TV
-player can implement the same contract incrementally. The decoder must be
-able to reach the server and trust its HTTPS certificate.
+player can implement the same contract incrementally. The configured transport must
+reach the server and verify its HTTPS certificate.
 
 ## Alternatives
 
