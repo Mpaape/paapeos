@@ -10,6 +10,7 @@ mod media;
 mod net;
 mod probe;
 
+use crate::artwork::Artwork;
 use crate::diagnosis::{Check, Frames, Probe};
 use crate::draw::{self, Band};
 use crate::focus::{Focus, Key, Outcome, Position};
@@ -45,6 +46,7 @@ const SLOW_DOWN_SECS: u64 = 5;
 enum Place {
     /// The menu, and what the household watches.
     Home,
+    Group(crate::page::Row),
     /// A place of the server, sent back to it as a screen carried it.
     Screen(Target),
     /// Signing in by approval from another device (ADR 12): the code is
@@ -76,6 +78,7 @@ fn menu() -> [(&'static str, Place); 4] {
 
 struct App {
     document: Document,
+    artwork: Artwork,
     settings: Settings,
     history: History<Place>,
     title: String,
@@ -172,6 +175,7 @@ impl App {
         if let Some(bands) = self.element("bands") {
             bands.set_inner_html(&draw::html(&self.bands));
         }
+        self.apply_artwork();
         if let Some(title) = self.element("title") {
             title.set_text_content(Some(&self.title));
         }
@@ -180,6 +184,30 @@ impl App {
         }
         self.focused = None;
         self.show_focus();
+    }
+
+    /// Match local art to the media title, independently of row order or
+    /// provider. Episodes may reuse the series poster before the separator.
+    fn apply_artwork(&self) {
+        if !matches!(self.history.current(), Place::Home | Place::Media(_)) {
+            return;
+        }
+        for (row, band) in self.bands.iter().enumerate() {
+            let Band::Part(Part::Row(part)) = band else {
+                continue;
+            };
+            for (column, item) in part.items.iter().enumerate() {
+                let Some((_, file)) = self.artwork.lookup(&item.title) else {
+                    continue;
+                };
+                if let Some(tile) = self.element(&draw::item_id(Position { row, column })) {
+                    let _ = tile
+                        .style()
+                        .set_property("--cover", &format!("url(\"{file}\")"));
+                    let _ = tile.class_list().add_1("illustrated");
+                }
+            }
+        }
     }
 
     /// Marks the element in focus and slides its band and the page so it is
@@ -227,6 +255,7 @@ impl App {
                 .map_or(Act::Nothing, |(_, place)| Act::Go(place)),
             Some(Band::Part(Part::Row(row))) => {
                 match row.items.get(at.column).map(|item| &item.leads) {
+                    Some(Leads::Group(group)) => Act::Go(Place::Group(group.clone())),
                     Some(Leads::Place(target)) => Act::Go(Place::Screen(target.clone())),
                     Some(Leads::Media(target)) => Act::Go(Place::Media(target.clone())),
                     Some(Leads::Playback(control)) => Act::Playback(control.clone()),
@@ -274,6 +303,12 @@ fn show() {
             let _ = root.class_list().remove_1("playing");
         }
         let target = match app.history.current().clone() {
+            Place::Group(group) => {
+                app.title = group.title.clone();
+                app.put(vec![Band::Part(Part::Row(group))], true, true);
+                app.say("Return goes back.");
+                return None;
+            }
             Place::Diagnosis => {
                 app.title = "Diagnosis".to_owned();
                 app.put(app.check_bands(), true, true);
@@ -491,8 +526,14 @@ async fn load(shown: u32, server: String, target: Target, credential: Option<Str
         }
         let bands = match answer {
             Ok(screen) => {
-                let page = Page::from_screen(&screen);
-                if *app.history.current() != Place::Home {
+                let mut page = Page::from_screen(&screen);
+                if *app.history.current() == Place::Home {
+                    for part in &mut page.parts {
+                        if let Part::Row(row) = part {
+                            app.artwork.group(row);
+                        }
+                    }
+                } else {
                     app.title = page.title;
                 }
                 if page.parts.is_empty() {
@@ -1047,9 +1088,15 @@ fn start() {
     key_down.forget();
     ON_FRAME.with(|slot| *slot.borrow_mut() = Some(Closure::new(on_frame)));
 
+    let artwork = document
+        .get_element_by_id("tv-artwork")
+        .and_then(|element| element.text_content())
+        .map(|data| Artwork::read(&data))
+        .unwrap_or_default();
     APP.with(|app| {
         *app.borrow_mut() = Some(App {
             document,
+            artwork,
             settings,
             history,
             title: String::new(),

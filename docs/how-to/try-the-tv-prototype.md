@@ -114,6 +114,31 @@ the page, and its manifest may reach those origins only. They are yours:
 the package is not for sharing. Every option but `--module` can be left
 out; the diagnosis page then reads "not asked" for that check.
 
+### Add private library banners and covers
+
+Copy `crates/paapeos-tv/app` to a private directory outside the checkout.
+Put landscape images for libraries and portrait covers for titles beside
+`index.html`. In that copy, insert a JSON object before the closing
+`</head>` tag. Each key is a title as the server displays it.
+
+```html
+<script type="application/json" id="tv-artwork">
+{"Films":"films.jpg","Example series":"series.webp","Example film":"film.jpg"}
+</script>
+```
+
+Use flat filenames of up to 150 ASCII letters, digits, dots, hyphens and
+underscores with a lowercase .jpg, .jpeg, .png or .webp extension. When
+generating this JSON, escape every less-than sign as `\u003c` before
+inserting it in HTML. Pass the private directory to `tv pack --app`.
+Every file in it can end up in the package. Keep artwork, titles and
+the resulting package private. Never include service credentials.
+
+An exact title wins. An episode can also use the series title before
+the first ` · ` separator. On Home, select a cover with a count to see
+all the original entries and their individual details. Unmatched titles
+remain readable as text. The artwork is a snapshot. Repack to change it.
+
 ## Sign and install
 
 A television installs a package only when it is signed by an author

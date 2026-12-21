@@ -51,7 +51,7 @@ pub enum Part {
 }
 
 /// A row of things to focus.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
     /// Its heading; empty for none.
     pub title: String,
@@ -77,7 +77,7 @@ pub enum Shape {
 }
 
 /// One thing that takes focus.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Item {
     /// What it is.
     pub title: String,
@@ -104,6 +104,8 @@ pub enum Leads {
     Address(String),
     /// A place in the media catalogue.
     Media(crate::media::Target),
+    /// The original entries behind a single cover on the home screen.
+    Group(Row),
     /// A control on the player.
     Playback(crate::media::Control),
     /// Nowhere: it is only read.
@@ -293,7 +295,9 @@ fn line(labels: &[&str], cells: &[Cell]) -> Item {
         }
         let text = cell_text(cell);
         item.lines.push(match labels.get(index) {
-            Some(label) if !label.is_empty() => format!("{label}: {text}"),
+            Some(label) if !label.is_empty() && !text.starts_with(&format!("{label} ")) => {
+                format!("{label}: {text}")
+            }
             _ => text,
         });
     }
