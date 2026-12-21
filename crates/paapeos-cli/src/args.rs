@@ -494,6 +494,9 @@ pub enum TvCommand {
         /// `https://paapeos.example.org`.
         #[arg(long, value_name = "URL")]
         server: Option<String>,
+        /// One PEM root for this Tizen package's HTTPS server. Requires the TLS worker.
+        #[arg(long, value_name = "FILE", requires = "server")]
+        ca_certificate: Option<PathBuf>,
         /// A media address the diagnosis page asks the player to open.
         #[arg(long, value_name = "URL")]
         probe_media: Option<String>,

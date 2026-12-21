@@ -34,6 +34,28 @@ need a token or a session, and the use case checks the role and audits.
 Whether the caller may carry out an action (the `operator` role) is decided
 by the action itself, which records the refusal.
 
+### Native media playback
+
+The media catalogue requires a signed-in media reader (`viewer` or
+`operator`). `GET /api/v1/media/catalog` lists the configured direct-play
+sources and their libraries. `GET /api/v1/media/catalog/{source}/{library}`
+returns `items` with opaque ids and titles, and `next_offset` if another
+page is available. It accepts `offset` and `limit` (at most 100).
+
+To open an item, an approved device sends `POST
+/api/v1/media/catalog/{source}/play` with `{"library":"…","item":"…"}` and
+its device bearer credential. The answer contains a relative `path`, a
+`cookie` of the form `paapeos_media=…`, and `expires_in` in seconds. Pass that
+cookie to the native player over HTTPS. The stream path accepts a single
+byte range, including suffix and open-ended ranges, and returns `206` or
+`416` as appropriate. Its route is public at the ordinary API guard so
+that a native player does not need the device bearer credential; only the
+separate playback cookie grants access to that one stream. The cookie
+expires after at most four hours, and stops authorizing bytes when the
+device session ends or another playback is started by the same device.
+The source's credentials stay on the server. The initial implementation
+supports direct play of supported movie and episode files from Plex.
+
 A **member** (the role below `viewer`, ADR 22) reaches only the routes the
 catalog opens to members (`"members": true` in `GET /api/v1/routes`); every
 other route answers a member `403`, whatever its access, so a new route is
@@ -171,6 +193,10 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/overview` | api | read | Overall health and the list of what needs attention |
 | `GET` | `/api/v1/apps` | api | read | Apps with URL, source and health |
 | `GET` | `/api/v1/media` | api | read | Media servers: libraries and current playback |
+| `GET` | `/api/v1/media/catalog` | api | act | Libraries available for direct playback |
+| `GET` | `/api/v1/media/catalog/{source}/{library}` | api | act | A page of playable media |
+| `POST` | `/api/v1/media/catalog/{source}/play` | api | act | Open a direct-play stream with a device-scoped authorization |
+| `GET` | `/api/v1/media/stream/{id}` | api | public | Media bytes; requires the stream-specific authorization cookie |
 | `GET` | `/api/v1/code` | api | read | Code hosts and their repositories |
 | `GET` | `/api/v1/agents` | api | read | Agents with workload and health |
 | `GET` | `/api/v1/infra/topology` | api | read | Resources, layers, observed health, connections and sources |

@@ -4,8 +4,8 @@
 
 use crate::controllers::{
     actions, api, apps, catalog, comms, contract, credentials, device, files, games, home, install,
-    mcp, messages, network, pages, personal, pool, projects, security, session, settings_pages,
-    sso, study, system, topology, updates, workloads,
+    mcp, media_catalog, messages, network, pages, personal, pool, projects, security, session,
+    settings_pages, sso, study, system, topology, updates, workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -1233,6 +1233,10 @@ fn core_catalog() -> Vec<Route> {
             "Media servers: libraries and current playback",
             || get(api::api_media),
         ),
+        route("GET", "/api/v1/media/catalog", Api, "Libraries available for direct playback", || get(media_catalog::catalog)).with(Access::Act),
+        route("GET", "/api/v1/media/catalog/{source}/{library}", Api, "A page of playable media", || get(media_catalog::items)).with(Access::Act),
+        route("POST", "/api/v1/media/catalog/{source}/play", Api, "Open a direct-play stream with a device-scoped authorization", || post(media_catalog::play)).with(Access::Act),
+        route("GET", "/api/v1/media/stream/{id}", Api, "Media bytes; requires the stream-specific authorization cookie", || get(media_catalog::stream)).with(Access::Public),
         route(
             "GET",
             "/api/v1/code",

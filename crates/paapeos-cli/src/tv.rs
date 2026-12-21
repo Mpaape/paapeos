@@ -40,6 +40,8 @@ pub struct Pack {
     pub module: PathBuf,
     /// The paapeOS server the television asks.
     pub server: Option<String>,
+    /// An optional operator-supplied PEM root for the Tizen TLS worker.
+    pub ca_certificate: Option<PathBuf>,
     /// A media address the diagnosis page asks the player to open.
     pub probe_media: Option<String>,
     /// The id of another application the diagnosis page tries to open.
@@ -81,6 +83,17 @@ pub enum PackError {
 /// [`PackError`] when a directory cannot be read, a needed file is missing,
 /// a name does not fit, or a setting is refused.
 pub fn files(pack: &Pack) -> Result<BTreeMap<String, Vec<u8>>, PackError> {
+    package_files(pack, true)
+}
+
+fn package_files(pack: &Pack, tizen: bool) -> Result<BTreeMap<String, Vec<u8>>, PackError> {
+    let use_worker = tizen
+        && (pack.ca_certificate.is_some()
+            || (pack.module.join("paapeos_tv_tls.js").is_file()
+                && pack
+                    .server
+                    .as_deref()
+                    .is_some_and(|server| server.starts_with("https://"))));
     let mut files = BTreeMap::new();
     for (name, bytes) in read_dir(&pack.app)? {
         files.insert(name, bytes);
@@ -88,6 +101,17 @@ pub fn files(pack: &Pack) -> Result<BTreeMap<String, Vec<u8>>, PackError> {
     // From the module's directory, only what a television loads.
     let mut module = 0;
     for (name, bytes) in read_dir(&pack.module)? {
+        if name.starts_with("paapeos_tv_tls") {
+            if use_worker
+                && matches!(
+                    name.as_str(),
+                    "paapeos_tv_tls.js" | "paapeos_tv_tls_bg.wasm"
+                )
+            {
+                files.insert(name, bytes);
+            }
+            continue;
+        }
         if name.ends_with(".wasm") || name.ends_with(".js") {
             module += usize::from(name.ends_with(".wasm"));
             files.insert(name, bytes);
@@ -108,6 +132,16 @@ pub fn files(pack: &Pack) -> Result<BTreeMap<String, Vec<u8>>, PackError> {
     }
 
     let page = text(&mut files, PAGE)?;
+    let page = if use_worker {
+        configure_worker(
+            &mut files,
+            page,
+            pack.ca_certificate.as_deref(),
+            pack.server.as_deref(),
+        )?
+    } else {
+        page
+    };
     let page = filled(
         page,
         "paapeos-server",
@@ -206,15 +240,19 @@ pub struct AndroidPack {
 ///
 /// As [`files`], and for an application id or a version that does not fit.
 pub fn android_files(pack: &AndroidPack) -> Result<BTreeMap<String, Vec<u8>>, PackError> {
-    let base = files(&Pack {
-        app: pack.app.clone(),
-        module: pack.module.clone(),
-        server: pack.server.clone(),
-        probe_media: pack.probe_media.clone(),
-        probe_app: pack.probe_app.clone(),
-        package: None,
-        version: pack.version.clone(),
-    })?;
+    let base = package_files(
+        &Pack {
+            app: pack.app.clone(),
+            module: pack.module.clone(),
+            server: pack.server.clone(),
+            ca_certificate: None,
+            probe_media: pack.probe_media.clone(),
+            probe_app: pack.probe_app.clone(),
+            package: None,
+            version: pack.version.clone(),
+        },
+        false,
+    )?;
     if let Some(media) = &pack.probe_media {
         origin(media)?;
     }
@@ -727,6 +765,78 @@ fn filled(page: String, name: &str, value: Option<String>) -> Result<String, Pac
     )
 }
 
+fn read_root(path: &Path) -> Result<String, PackError> {
+    let bad_pem =
+        || PackError::Setting("expected exactly one PEM CA certificate without keys".into());
+    let input = std::fs::read_to_string(path).map_err(|e| PackError::Read(path.into(), e))?;
+    let ca = input.trim();
+    if ca.len() > 65536
+        || !ca.starts_with("-----BEGIN CERTIFICATE-----")
+        || !ca.ends_with("-----END CERTIFICATE-----")
+    {
+        return Err(bad_pem());
+    }
+    let (rest, pem) = x509_parser::pem::parse_x509_pem(ca.as_bytes()).map_err(|_| bad_pem())?;
+    let (trailing, cert) =
+        x509_parser::parse_x509_certificate(&pem.contents).map_err(|_| bad_pem())?;
+    if !rest.is_empty() || !trailing.is_empty() || pem.label != "CERTIFICATE" || !cert.is_ca() {
+        return Err(bad_pem());
+    }
+    Ok(ca.to_owned())
+}
+
+/// Put trust material only in the separately signed worker script. The page
+/// can request a path but cannot replace the origin or the trust anchor.
+fn configure_worker(
+    files: &mut BTreeMap<String, Vec<u8>>,
+    page: String,
+    path: Option<&Path>,
+    server: Option<&str>,
+) -> Result<String, PackError> {
+    let bad_origin = || PackError::Setting("--ca-certificate needs an HTTPS server origin".into());
+    let origin = server.ok_or_else(bad_origin)?.trim_end_matches('/');
+    let url = reqwest::Url::parse(origin).map_err(|_| bad_origin())?;
+    if url.scheme() != "https"
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || origin
+            .bytes()
+            .any(|b| !b.is_ascii_graphic() || matches!(b, b'\\' | b'@'))
+        || origin
+            .strip_prefix("https://")
+            .is_none_or(|host| host.contains('/'))
+    {
+        return Err(bad_origin());
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(bad_origin)?
+        .trim_matches(['[', ']']);
+    let port = url.port_or_known_default().ok_or_else(bad_origin)?;
+    let ca = path.map(read_root).transpose()?;
+    const SCRIPT: &str = "paapeos_tv_tls.js";
+    let mut code = text(files, SCRIPT)?;
+    if !files.contains_key("paapeos_tv_tls_bg.wasm") {
+        return Err(PackError::Missing(
+            "paapeos_tv_tls_bg.wasm".into(),
+            "build the TLS worker first",
+        ));
+    }
+    let config = serde_json::json!({"origin":origin,"host":host,"port":port,"ca":ca});
+    code.push_str(&format!("\nconst serverSettings = {config};\n"));
+    code.push_str(include_str!("../../paapeos-tv-tls/worker.js"));
+    files.insert(SCRIPT.to_owned(), code.into_bytes());
+    replaced(
+        page,
+        PAGE,
+        "</head>",
+        r#"<meta name="paapeos-tls-worker" content="true"></head>"#,
+    )
+}
+
 /// Text made safe inside an attribute of HTML or XML.
 fn attribute(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -961,6 +1071,7 @@ pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
         module,
         out: file,
         server,
+        ca_certificate,
         probe_media,
         probe_app,
         package_id,
@@ -972,6 +1083,7 @@ pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
         app: app.clone(),
         module: module.clone(),
         server: server.clone(),
+        ca_certificate: ca_certificate.clone(),
         probe_media: probe_media.clone(),
         probe_app: probe_app.clone(),
         package: package_id.clone(),
@@ -1050,6 +1162,57 @@ mod tests {
             version: "1.2.3".to_owned(),
             ..Pack::default()
         }
+    }
+
+    #[test]
+    fn private_root_is_explicit_signed_and_scoped_to_https() {
+        let mut p = lab("worker");
+        let ca = p.module.join("root.pem");
+        let mut params = rcgen::CertificateParams::default();
+        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let key = rcgen::KeyPair::generate().unwrap();
+        let root = params.self_signed(&key).unwrap().pem();
+        std::fs::write(&ca, &root).unwrap();
+        p.ca_certificate = Some(ca.clone());
+        p.server = Some("https://example.org:8443".into());
+        assert!(files(&p).is_err());
+        for name in ["paapeos_tv_tls.js", "paapeos_tv_tls_bg.wasm"] {
+            std::fs::write(p.module.join(name), "worker").unwrap();
+        }
+        let data = files(&p).unwrap();
+        let worker = std::str::from_utf8(&data["paapeos_tv_tls.js"]).unwrap();
+        assert!(worker.contains("BEGIN CERTIFICATE"));
+        assert!(worker.contains(r#""port":8443"#));
+        assert!(std::str::from_utf8(&data[PAGE])
+            .unwrap()
+            .contains("paapeos-tls-worker"));
+        for bad in [
+            "http://example.org",
+            "https://user@example.org",
+            "https://example.org/path",
+        ] {
+            p.server = Some(bad.into());
+            assert!(files(&p).is_err());
+        }
+        p.server = Some("https://example.org".into());
+        for bad in [
+            format!("{root}{}", key.serialize_pem()),
+            format!("{root}{root}"),
+            "junk".to_owned(),
+        ] {
+            std::fs::write(&ca, bad).unwrap();
+            assert!(files(&p).is_err());
+        }
+        p.ca_certificate = None;
+        let public = files(&p).unwrap();
+        let worker = std::str::from_utf8(&public["paapeos_tv_tls.js"]).unwrap();
+        assert!(worker.contains(r#""ca":null"#));
+        assert!(!worker.contains("BEGIN CERTIFICATE"));
+        p.server = None;
+        assert!(!files(&p)
+            .unwrap()
+            .keys()
+            .any(|k| k.starts_with("paapeos_tv_tls")));
     }
 
     #[test]

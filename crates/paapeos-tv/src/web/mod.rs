@@ -6,12 +6,14 @@
 //! [`crate::page`] and [`crate::draw`].
 
 mod js;
+mod media;
 mod net;
 mod probe;
 
 use crate::diagnosis::{Check, Frames, Probe};
 use crate::draw::{self, Band};
 use crate::focus::{Focus, Key, Outcome, Position};
+use crate::media::{Control, Target as MediaTarget};
 use crate::nav::{Back, History};
 use crate::page::{module_place, Leads, Page, Part};
 use crate::settings::Settings;
@@ -50,6 +52,7 @@ enum Place {
     SignIn,
     /// The diagnosis page.
     Diagnosis,
+    Media(MediaTarget),
 }
 
 /// What `show` asks the server next.
@@ -58,14 +61,16 @@ enum Ask {
     Load(u32, String, Target, Option<String>),
     /// A sign-in code to ask for and then poll.
     SignIn(u32, String),
+    Media(u32, String, MediaTarget, Option<String>),
 }
 
 /// The application's own menu, on the home screen.
-fn menu() -> [(&'static str, Place); 3] {
+fn menu() -> [(&'static str, Place); 4] {
     [
         ("Overview", Place::Screen(module_place(Module::Overview))),
         ("Apps", Place::Screen(module_place(Module::Apps))),
         ("Diagnosis", Place::Diagnosis),
+        ("Media", Place::Media(MediaTarget::Catalog)),
     ]
 }
 
@@ -118,6 +123,7 @@ enum Act {
     Say(String),
     Run(Probe),
     Retry,
+    Playback(Control),
     Nothing,
 }
 
@@ -222,6 +228,8 @@ impl App {
             Some(Band::Part(Part::Row(row))) => {
                 match row.items.get(at.column).map(|item| &item.leads) {
                     Some(Leads::Place(target)) => Act::Go(Place::Screen(target.clone())),
+                    Some(Leads::Media(target)) => Act::Go(Place::Media(target.clone())),
+                    Some(Leads::Playback(control)) => Act::Playback(control.clone()),
                     Some(Leads::Address(address)) => {
                         if let Some(bridge) = js::android_bridge() {
                             let _ = js::call(&bridge, "openUrl", &[address.clone().into()]);
@@ -236,10 +244,10 @@ impl App {
                 }
             }
             Some(Band::Check(check)) => Act::Run(check.probe),
-            // On the sign-in screen the centre key asks for a new code:
-            // the screen people see while waiting, and when the wait ended
-            // without a credential, both restart the asking.
-            Some(Band::Message { .. }) if *self.history.current() == Place::SignIn => Act::Retry,
+            // A live or queued request already has a polling task.
+            Some(Band::Message { wrong: true, .. }) if *self.history.current() == Place::SignIn => {
+                Act::Retry
+            }
             _ => Act::Nothing,
         }
     }
@@ -262,6 +270,9 @@ fn message(title: &str, text: &str, detail: Option<String>, wrong: bool) -> Band
 fn show() {
     let ask = with(|app| {
         app.shown += 1;
+        if let Some(root) = app.document.document_element() {
+            let _ = root.class_list().remove_1("playing");
+        }
         let target = match app.history.current().clone() {
             Place::Diagnosis => {
                 app.title = "Diagnosis".to_owned();
@@ -294,6 +305,35 @@ fn show() {
                 )];
                 app.put(bands, true, false);
                 return Some(Ask::SignIn(app.shown, server));
+            }
+            Place::Media(target) => {
+                app.title = match &target {
+                    MediaTarget::Catalog => "Media".into(),
+                    MediaTarget::Library { title, .. } | MediaTarget::Film { title, .. } => {
+                        title.clone()
+                    }
+                };
+                let Some(server) = app.settings.server.clone() else {
+                    app.put(
+                        vec![message("Media", "No server is set.", None, true)],
+                        true,
+                        true,
+                    );
+                    return None;
+                };
+                let label = if matches!(target, MediaTarget::Film { .. }) {
+                    "Preparing playback?"
+                } else {
+                    "Reading media?"
+                };
+                app.put(vec![message("Media", label, None, false)], true, false);
+                app.say("Return goes back.");
+                return Some(Ask::Media(
+                    app.shown,
+                    server,
+                    target,
+                    app.settings.credential.clone(),
+                ));
             }
             Place::Home => {
                 app.title = "Home".to_owned();
@@ -340,7 +380,69 @@ fn show() {
             spawn_local(load(shown, server, target, credential))
         }
         Some(Ask::SignIn(shown, server)) => spawn_local(signin(shown, server)),
+        Some(Ask::Media(shown, server, target, credential)) => {
+            spawn_local(load_media(shown, server, target, credential))
+        }
         None => {}
+    }
+}
+
+async fn load_media(shown: u32, server: String, target: MediaTarget, credential: Option<String>) {
+    let film = matches!(&target, MediaTarget::Film { .. });
+    let answer = if film {
+        match media::ticket(&server, &target, credential.as_deref()).await {
+            Ok(ticket) if with(|app| app.shown == shown).unwrap_or(false) => {
+                with(|app| {
+                    if let Some(root) = app.document.document_element() {
+                        let _ = root.class_list().add_1("playing");
+                    }
+                });
+                media::start(&server, ticket, shown)
+                    .await
+                    .map_err(net::Failure::Unreadable)
+            }
+            Ok(_) => return,
+            Err(failure) => Err(failure),
+        }
+    } else {
+        media::browse(&server, &target, credential.as_deref()).await
+    };
+    let sign_in = with(|app| {
+        if app.shown != shown {
+            return false;
+        }
+        if matches!(answer, Err(net::Failure::Status(401, _))) {
+            app.settings.credential = None;
+            forget_credential(&server);
+            app.history.open(Place::SignIn, Position::default());
+            return true;
+        }
+        let bands = match answer {
+            Ok(bands) if bands.is_empty() => {
+                vec![message("Media", "No media is available here.", None, false)]
+            }
+            Ok(bands) => {
+                if film {
+                    if let Some(root) = app.document.document_element() {
+                        let _ = root.class_list().add_1("playing");
+                    }
+                    app.say("The centre key uses the selected control. Return stops playback.");
+                }
+                bands
+            }
+            Err(failure) => {
+                if let Some(root) = app.document.document_element() {
+                    let _ = root.class_list().remove_1("playing");
+                }
+                let (text, detail) = failure.words();
+                vec![message("Media", &text, detail, true)]
+            }
+        };
+        app.put(bands, true, true);
+        false
+    });
+    if sign_in == Some(true) {
+        show();
     }
 }
 
@@ -488,6 +590,41 @@ fn signin_failed(shown: u32, title: &str, text: &str, detail: Option<String>) {
     });
 }
 
+/// Persist a pending device grant just like the resulting session, scoped to
+/// its issuing server. Reloads must not allocate another slot in the queue.
+fn pending(server: &str) -> Option<DeviceAuthorization> {
+    let storage = web_sys::window()?.local_storage().ok()??;
+    let key = format!("paapeos-tv-pending:{server}");
+    let data = storage.get_item(&key).ok()??;
+    let (end, mut grant): (u64, DeviceAuthorization) = serde_json::from_str(&data).ok()?;
+    let remaining = end.saturating_sub(js_sys::Date::now() as u64);
+    if remaining == 0 {
+        let _ = storage.remove_item(&key);
+        return None;
+    }
+    grant.expires_in = grant.expires_in.min(remaining.div_ceil(1000));
+    Some(grant)
+}
+
+fn save_pending(server: &str, grant: Option<&DeviceAuthorization>) {
+    let key = format!("paapeos-tv-pending:{server}");
+    let Some(storage) = web_sys::window()
+        .and_then(|w| w.local_storage().ok())
+        .flatten()
+    else {
+        return;
+    };
+    if let Some(grant) = grant {
+        let end =
+            (js_sys::Date::now() as u64).saturating_add(grant.expires_in.saturating_mul(1000));
+        if let Ok(value) = serde_json::to_string(&(end, grant)) {
+            let _ = storage.set_item(&key, &value);
+        }
+    } else {
+        let _ = storage.remove_item(&key);
+    }
+}
+
 /// Asks for a sign-in code, shows it, and polls until a person approves it
 /// (ADR 12): then the credential is kept and the place that asked for
 /// sign-in is shown again with it.
@@ -496,36 +633,66 @@ async fn signin(shown: u32, server: String) {
         "client_id=paapeos-tv&device_name={}",
         form_escape("paapeOS television Tizen")
     );
-    let authorization: DeviceAuthorization = match net::text(
-        "POST",
-        &format!("{server}/api/v1/device/code"),
-        Some(&asked),
-        None,
-        Some("application/x-www-form-urlencoded"),
-    )
-    .await
-    {
-        Ok((status, body)) if (200..300).contains(&status) => match serde_json::from_str(&body) {
-            Ok(authorization) => authorization,
-            Err(problem) => {
-                signin_failed(
-                    shown,
-                    "Sign-in code unreadable",
-                    "The server's answer is not a code this build reads.",
-                    Some(problem.to_string()),
-                );
-                return;
-            }
-        },
-        Ok((status, body)) => {
-            let (text, detail) = net::Failure::Status(status, body).words();
-            signin_failed(shown, "No sign-in code", &text, detail);
+    let authorization: DeviceAuthorization = loop {
+        if !still_signing_in(shown) {
             return;
         }
-        Err(failure) => {
-            let (text, detail) = failure.words();
-            signin_failed(shown, "No sign-in code", &text, detail);
-            return;
+        if let Some(grant) = pending(&server) {
+            break grant;
+        }
+        match net::text(
+            "POST",
+            &format!("{server}/api/v1/device/code"),
+            Some(&asked),
+            None,
+            Some("application/x-www-form-urlencoded"),
+        )
+        .await
+        {
+            Ok((status, body)) if (200..300).contains(&status) => match serde_json::from_str(&body)
+            {
+                Ok(authorization) => {
+                    save_pending(&server, Some(&authorization));
+                    break authorization;
+                }
+                Err(problem) => {
+                    signin_failed(
+                        shown,
+                        "Sign-in code unreadable",
+                        "The server's answer is not a code this build reads.",
+                        Some(problem.to_string()),
+                    );
+                    return;
+                }
+            },
+            Ok((429, _)) => {
+                with(|app| {
+                    if app.shown == shown {
+                        app.put(
+                            vec![message(
+                                "Waiting for a sign-in slot",
+                                "The server is busy with other approval requests.",
+                                Some("This TV will try again in one minute.".into()),
+                                false,
+                            )],
+                            true,
+                            true,
+                        );
+                        app.say("Return goes back.");
+                    }
+                });
+                js::sleep(60_000).await;
+            }
+            Ok((status, body)) => {
+                let (text, detail) = net::Failure::Status(status, body).words();
+                signin_failed(shown, "No sign-in code", &text, detail);
+                return;
+            }
+            Err(failure) => {
+                let (text, detail) = failure.words();
+                signin_failed(shown, "No sign-in code", &text, detail);
+                return;
+            }
         }
     };
     let showing = with(|app| {
@@ -547,7 +714,7 @@ async fn signin(shown: u32, server: String) {
             true,
             true,
         );
-        app.say("Waiting for approval. The centre key asks for a new code. Return goes back.");
+        app.say("Waiting for approval. Return goes back.");
         true
     });
     if showing != Some(true) {
@@ -558,6 +725,7 @@ async fn signin(shown: u32, server: String) {
     let mut waited = 0_u64;
     loop {
         if waited >= authorization.expires_in {
+            save_pending(&server, None);
             signin_failed(
                 shown,
                 "The code expired",
@@ -589,6 +757,7 @@ async fn signin(shown: u32, server: String) {
         )
         .await
         {
+            _ if !still_signing_in(shown) => return,
             Ok((status, body)) if (200..300).contains(&status) => {
                 match serde_json::from_str::<DeviceCredential>(&body) {
                     Ok(credential) => {
@@ -596,6 +765,7 @@ async fn signin(shown: u32, server: String) {
                             if app.shown != shown || *app.history.current() != Place::SignIn {
                                 return false;
                             }
+                            save_pending(&server, None);
                             keep_credential(&server, &credential.access_token);
                             app.settings.credential = Some(credential.access_token);
                             match app.history.back() {
@@ -631,6 +801,7 @@ async fn signin(shown: u32, server: String) {
                         interval = interval.saturating_add(SLOW_DOWN_SECS);
                     }
                     DeviceRefusal::AccessDenied => {
+                        save_pending(&server, None);
                         signin_failed(
                             shown,
                             "Denied",
@@ -640,6 +811,7 @@ async fn signin(shown: u32, server: String) {
                         return;
                     }
                     DeviceRefusal::ExpiredToken => {
+                        save_pending(&server, None);
                         signin_failed(
                             shown,
                             "The code expired",
@@ -649,6 +821,7 @@ async fn signin(shown: u32, server: String) {
                         return;
                     }
                     other => {
+                        save_pending(&server, None);
                         signin_failed(
                             shown,
                             "Sign-in refused",
@@ -746,6 +919,11 @@ fn on_key(event: &KeyboardEvent) {
                 with(|app| app.say(&text));
             }
             Some(Act::Run(probe)) => run(probe),
+            Some(Act::Playback(control)) => {
+                if let Err(why) = media::control(control) {
+                    with(|app| app.say(&why));
+                }
+            }
             Some(Act::Retry) => show(),
             Some(Act::Nothing) | None => {}
         },
@@ -755,6 +933,16 @@ fn on_key(event: &KeyboardEvent) {
 }
 
 fn back() {
+    if with(|app| {
+        matches!(
+            app.history.current(),
+            Place::Media(MediaTarget::Film { .. })
+        )
+    })
+    .unwrap_or(false)
+    {
+        media::stop();
+    }
     let leave = with(|app| match app.history.back() {
         Back::Returned(position) => {
             app.restore = Some(position);

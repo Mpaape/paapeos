@@ -37,6 +37,7 @@ pub mod files;
 pub mod games;
 pub mod home;
 pub mod household;
+pub mod media_catalog;
 pub mod messages;
 pub mod network;
 pub mod people;

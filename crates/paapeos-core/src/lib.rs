@@ -12,6 +12,7 @@ pub mod files;
 pub mod games;
 pub mod home;
 pub mod identity;
+pub mod media_catalog;
 pub mod messages;
 pub mod model;
 pub mod network;

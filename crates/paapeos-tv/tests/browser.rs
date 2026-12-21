@@ -58,18 +58,34 @@ fn answer(mut stream: TcpStream, dist: &Path) {
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
-    let (status, kind, body) = match std::fs::read(dist.join(name)) {
-        Ok(body) if plain => {
-            let kind = match name.rsplit('.').next() {
-                Some("html") => "text/html; charset=utf-8",
-                Some("js") => "text/javascript",
-                Some("css") => "text/css",
-                Some("wasm") => "application/wasm",
-                _ => "application/octet-stream",
-            };
-            ("200 OK", kind, body)
+    let media = match path {
+        "/api/v1/media/catalog" => Some(
+            r#"{"sources":[{"id":"source-a","name":"Media source","libraries":[{"id":"library-a","title":"Films","kind":"movie"}]}]}"#,
+        ),
+        "/api/v1/media/catalog/source-a/library-a?offset=0&limit=30" => {
+            Some(r#"{"items":[{"id":"film-a","title":"First film"}],"next_offset":30}"#)
         }
-        _ => ("404 Not Found", "text/plain", b"not here".to_vec()),
+        "/api/v1/media/catalog/source-a/library-a?offset=30&limit=30" => {
+            Some(r#"{"items":[{"id":"film-b","title":"Second film"}],"next_offset":null}"#)
+        }
+        _ => None,
+    };
+    let (status, kind, body) = if let Some(body) = media {
+        ("200 OK", "application/json", body.as_bytes().to_vec())
+    } else {
+        match std::fs::read(dist.join(name)) {
+            Ok(body) if plain => {
+                let kind = match name.rsplit('.').next() {
+                    Some("html") => "text/html; charset=utf-8",
+                    Some("js") => "text/javascript",
+                    Some("css") => "text/css",
+                    Some("wasm") => "application/wasm",
+                    _ => "application/octet-stream",
+                };
+                ("200 OK", kind, body)
+            }
+            _ => ("404 Not Found", "text/plain", b"not here".to_vec()),
+        }
     };
     let _ = write!(
         stream,
@@ -426,4 +442,33 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
         document.contains("The server answered 404.")
     });
     assert!(!refused.contains(r#"class="band row""#), "{refused}");
+
+    // A fixture catalogue is shown through the same navigation path as a
+    // real server: source library, page of films, and a subsequent page.
+    for _ in 0..3 {
+        browser.press(39);
+    }
+    browser.wait_for("the Media tab", focused("item-0-3"));
+    browser.press(13);
+    browser.wait_for("the catalogue", |document| {
+        document.contains("Media source") && document.contains("Films")
+    });
+    browser.press(13);
+    browser.wait_for("the first library page", |document| {
+        document.contains("First film") && document.contains("Next page")
+    });
+    browser.press(39);
+    browser.wait_for("the next page control", focused("item-0-1"));
+    browser.press(13);
+    browser.wait_for("the second library page", |document| {
+        document.contains("Second film") && !document.contains("Next page")
+    });
+    browser.press(13);
+    browser.wait_for("TLS is required for playback", |document| {
+        document.contains("An HTTPS server is required for playback.")
+    });
+    browser.press(10009);
+    browser.wait_for("the film list again", |document| {
+        document.contains("Second film")
+    });
 }

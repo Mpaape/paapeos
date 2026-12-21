@@ -1,6 +1,9 @@
-//! Asking the paapeOS server, with the browser's own `fetch`.
+//! Asking the paapeOS server by browser fetch or a dedicated TLS worker.
+
+mod playback;
 
 use super::js;
+pub(super) use playback::{playback_stream, uses_tls_worker, PlaybackStream};
 use serde::de::DeserializeOwned;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
@@ -8,6 +11,42 @@ use web_sys::{Request, RequestInit, RequestMode, Response};
 
 /// How long an answer is waited for.
 pub(super) const PATIENCE_MS: i32 = 12_000;
+
+/// A disposable worker keeps synchronous socket calls off the UI thread.
+/// Terminate on timeout as well as on success, including cancellation.
+async fn private_request(data: String) -> Result<(u16, String), Failure> {
+    struct Exchange(web_sys::Worker);
+    impl Drop for Exchange {
+        fn drop(&mut self) {
+            self.0.terminate();
+        }
+    }
+    let exchange = Exchange(
+        web_sys::Worker::new("paapeos_tv_tls.js")
+            .map_err(|e| Failure::NoAnswer(js::describe(&e)))?,
+    );
+    let work = js::answered(|ok, fail| {
+        exchange.0.set_onmessage(Some(ok));
+        exchange.0.set_onerror(Some(fail));
+        exchange
+            .0
+            .post_message(&JsValue::from_str(&data))
+            .map_err(|e| js::describe(&e))
+    });
+    let event = js::within(PATIENCE_MS, work)
+        .await
+        .ok_or_else(|| Failure::NoAnswer("TLS worker timed out".into()))?
+        .map_err(Failure::NoAnswer)?;
+    let data =
+        js::text(&event, "data").ok_or_else(|| Failure::Unreadable("empty worker reply".into()))?;
+    let (status, text) = serde_json::from_str(&data)
+        .map_err(|_| Failure::Unreadable("invalid worker reply".into()))?;
+    if status == 0 {
+        Err(Failure::NoAnswer(text))
+    } else {
+        Ok((status, text))
+    }
+}
 
 /// Why a request gave nothing to show.
 pub(super) enum Failure {
@@ -60,6 +99,15 @@ pub(super) async fn text(
     content_type: Option<&str>,
 ) -> Result<(u16, String), Failure> {
     let unsent = |error: JsValue| Failure::NoAnswer(js::describe(&error));
+    if uses_tls_worker() {
+        return private_request(
+            serde_json::json!({
+                "method":method, "url":url, "token":token, "body":body, "content_type":content_type
+            })
+            .to_string(),
+        )
+        .await;
+    }
     let init = RequestInit::new();
     init.set_method(method);
     if let Some(body) = body {

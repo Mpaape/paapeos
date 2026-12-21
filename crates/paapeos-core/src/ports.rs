@@ -385,6 +385,53 @@ pub trait MediaProvider: Send + Sync {
     ///
     /// As [`MediaProvider::libraries`].
     async fn playing(&self) -> ProviderResult<Vec<Playback>>;
+
+    /// Source id if the provider supports direct playback.
+    fn catalog_id(&self) -> Option<&str> {
+        None
+    }
+
+    /// Libraries available for direct playback.
+    ///
+    /// # Errors
+    ///
+    /// A provider error if browsing is unavailable.
+    async fn catalog_libraries(&self) -> ProviderResult<Vec<crate::media_catalog::CatalogLibrary>> {
+        Err(ProviderError::Unsupported(
+            "media catalogue unavailable".into(),
+        ))
+    }
+
+    /// A page of playable items in the given library.
+    ///
+    /// # Errors
+    ///
+    /// A provider error if the library is unavailable or cannot be browsed.
+    async fn catalog_items(
+        &self,
+        _library: &str,
+        _offset: usize,
+        _limit: usize,
+    ) -> ProviderResult<crate::media_catalog::CatalogPage> {
+        Err(ProviderError::Unsupported(
+            "media catalogue unavailable".into(),
+        ))
+    }
+
+    /// Resolve an item from a particular library to a direct-play object.
+    ///
+    /// # Errors
+    ///
+    /// A provider error if the source cannot serve the selected item.
+    async fn open_media(
+        &self,
+        _library: &str,
+        _item: &str,
+    ) -> ProviderResult<crate::media_catalog::MediaContent> {
+        Err(ProviderError::Unsupported(
+            "media playback unavailable".into(),
+        ))
+    }
 }
 
 /// A download client or a media manager's queue.

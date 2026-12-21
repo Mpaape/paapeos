@@ -165,6 +165,17 @@ pub(super) async fn server(settings: &Settings) -> Check {
         }
         Err(failure) => {
             let mut details = vec![server.clone()];
+            if net::uses_tls_worker() {
+                if let net::Failure::NoAnswer(why) = &failure {
+                    details.push(shortened(why, 160));
+                }
+                return check(
+                    Probe::Server,
+                    State::Failed,
+                    "TV HTTPS request failed",
+                    details,
+                );
+            }
             let value = if net::reaches(&url).await {
                 details.push(if scheme == "https" {
                     "It is reachable and its certificate is accepted, but it sends no \
