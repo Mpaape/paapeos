@@ -214,7 +214,16 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
             r#"<article class="item {shape}" id="{}">"#,
             item_id(Position { row, column })
         );
-        item_html(out, item);
+        if matches!(item.leads, crate::page::Leads::Nowhere)
+            && part.shape == Shape::Poster
+            && item.subtitle.is_none()
+            && item.eyebrow.is_none()
+            && !item.lines.is_empty()
+        {
+            tag(out, "h3", "", &item.title);
+        } else {
+            item_html(out, item);
+        }
         out.push_str("</article>");
     }
     out.push_str("</div></section>");

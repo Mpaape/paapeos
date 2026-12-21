@@ -350,10 +350,20 @@ pub(crate) async fn theme_stylesheet(
         .into_response()
 }
 
-/// `GET /shell/wallpapers/{file}`: a built-in wallpaper, as SVG.
+/// A built-in wallpaper, served only by its exact name.
 pub(crate) async fn wallpaper(State(state): State<Shared>, Path(file): Path<String>) -> Response {
     if !enabled(&state) {
         return StatusCode::NOT_FOUND.into_response();
+    }
+    if file == "night-city.png" {
+        return (
+            [
+                (header::CONTENT_TYPE, "image/png"),
+                (header::CACHE_CONTROL, "public, max-age=86400"),
+            ],
+            include_bytes!("../../../paapeos-tv/app/night-city.png").as_slice(),
+        )
+            .into_response();
     }
     match wallpapers::from_file(&file) {
         Some((name, dark)) => (

@@ -1302,6 +1302,7 @@ mod tests {
             [
                 "config.xml",
                 "index.html",
+                "night-city.png",
                 "paapeos_tv.js",
                 "paapeos_tv_bg.wasm",
                 "tv-bootstrap.js",
@@ -1375,6 +1376,7 @@ mod tests {
             [
                 "AndroidManifest.xml",
                 "assets/index.html",
+                "assets/night-city.png",
                 "assets/paapeos_tv.js",
                 "assets/paapeos_tv_bg.wasm",
                 "assets/tv-bootstrap.js",

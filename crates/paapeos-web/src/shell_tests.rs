@@ -228,7 +228,7 @@ async fn each_person_keeps_their_own_preferences() {
     .await;
     assert_eq!(css.status, StatusCode::OK);
     assert!(css.body.contains("--acc:#ff2f92;"), "{}", css.body);
-    assert!(css.body.contains("/shell/wallpapers/city-dark.svg"));
+    assert!(css.body.contains("/shell/wallpapers/night-city.png"));
     assert!(!css.body.contains('<'));
 }
 
@@ -479,8 +479,11 @@ async fn a_theme_is_checked_with_its_accent_and_fixed_on_request() {
 }
 
 #[tokio::test]
-async fn wallpapers_are_svg_and_only_the_known_ones() {
+async fn only_known_wallpapers_are_served() {
     let lab = shell_lab(true, true);
+    let city = call(&lab, "GET", "/shell/wallpapers/night-city.png", &[], "").await;
+    assert_eq!(city.status, StatusCode::OK);
+    assert_eq!(city.headers[header::CONTENT_TYPE], "image/png");
     let answer = call(&lab, "GET", "/shell/wallpapers/horizon-dark.svg", &[], "").await;
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(answer.headers[header::CONTENT_TYPE], "image/svg+xml");

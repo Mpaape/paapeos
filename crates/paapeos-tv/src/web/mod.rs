@@ -10,6 +10,7 @@ mod media;
 mod net;
 mod probe;
 
+use crate::artwork::Artwork;
 use crate::diagnosis::{Check, Frames, Probe};
 use crate::draw::{self, Band};
 use crate::focus::{Focus, Key, Outcome, Position};
@@ -45,6 +46,8 @@ const SLOW_DOWN_SECS: u64 = 5;
 enum Place {
     /// The menu, and what the household watches.
     Home,
+    Group(crate::page::Row),
+    Details(crate::page::Item),
     /// A place of the server, sent back to it as a screen carried it.
     Screen(Target),
     /// Signing in by approval from another device (ADR 12): the code is
@@ -76,6 +79,7 @@ fn menu() -> [(&'static str, Place); 4] {
 
 struct App {
     document: Document,
+    artwork: Artwork,
     settings: Settings,
     history: History<Place>,
     title: String,
@@ -172,6 +176,7 @@ impl App {
         if let Some(bands) = self.element("bands") {
             bands.set_inner_html(&draw::html(&self.bands));
         }
+        self.apply_artwork();
         if let Some(title) = self.element("title") {
             title.set_text_content(Some(&self.title));
         }
@@ -180,6 +185,38 @@ impl App {
         }
         self.focused = None;
         self.show_focus();
+    }
+
+    /// Match local art to the media title, independently of row order or
+    /// provider. Episodes may reuse the series poster before the separator.
+    fn apply_artwork(&self) {
+        if !matches!(
+            self.history.current(),
+            Place::Home
+                | Place::Media(_)
+                | Place::Group(crate::page::Row {
+                    shape: crate::page::Shape::Poster,
+                    ..
+                })
+        ) {
+            return;
+        }
+        for (row, band) in self.bands.iter().enumerate() {
+            let Band::Part(Part::Row(part)) = band else {
+                continue;
+            };
+            for (column, item) in part.items.iter().enumerate() {
+                let Some((_, file)) = self.artwork.lookup(&item.title) else {
+                    continue;
+                };
+                if let Some(tile) = self.element(&draw::item_id(Position { row, column })) {
+                    let _ = tile
+                        .style()
+                        .set_property("--cover", &format!("url(\"{file}\")"));
+                    let _ = tile.class_list().add_1("illustrated");
+                }
+            }
+        }
     }
 
     /// Marks the element in focus and slides its band and the page so it is
@@ -227,6 +264,7 @@ impl App {
                 .map_or(Act::Nothing, |(_, place)| Act::Go(place)),
             Some(Band::Part(Part::Row(row))) => {
                 match row.items.get(at.column).map(|item| &item.leads) {
+                    Some(Leads::Group(group)) => Act::Go(Place::Group(group.clone())),
                     Some(Leads::Place(target)) => Act::Go(Place::Screen(target.clone())),
                     Some(Leads::Media(target)) => Act::Go(Place::Media(target.clone())),
                     Some(Leads::Playback(control)) => Act::Playback(control.clone()),
@@ -240,7 +278,8 @@ impl App {
                             ))
                         }
                     }
-                    _ => Act::Nothing,
+                    Some(Leads::Nowhere) => Act::Go(Place::Details(row.items[at.column].clone())),
+                    None => Act::Nothing,
                 }
             }
             Some(Band::Check(check)) => Act::Run(check.probe),
@@ -274,6 +313,48 @@ fn show() {
             let _ = root.class_list().remove_1("playing");
         }
         let target = match app.history.current().clone() {
+            Place::Details(item) => {
+                app.title = item.title.clone();
+                let mut details = item.lines;
+                details.extend(item.subtitle);
+                details.extend(item.status.map(|(_, label)| label));
+                details.extend(item.footer);
+                let text = details.join("  \u{b7}  ");
+                app.put(
+                    vec![message(&item.title, &text, item.eyebrow, false)],
+                    true,
+                    true,
+                );
+                app.say("Return goes back.");
+                return None;
+            }
+            Place::Group(group) => {
+                app.title = group.title.clone();
+                let rows = if group.shape == crate::page::Shape::Poster {
+                    group
+                        .items
+                        .chunks(7)
+                        .enumerate()
+                        .map(|(i, items)| {
+                            Band::Part(Part::Row(crate::page::Row {
+                                title: if i == 0 {
+                                    group.title.clone()
+                                } else {
+                                    String::new()
+                                },
+                                note: if i == 0 { group.note.clone() } else { None },
+                                items: items.to_vec(),
+                                shape: group.shape,
+                            }))
+                        })
+                        .collect()
+                } else {
+                    vec![Band::Part(Part::Row(group))]
+                };
+                app.put(rows, true, true);
+                app.say("Return goes back.");
+                return None;
+            }
             Place::Diagnosis => {
                 app.title = "Diagnosis".to_owned();
                 app.put(app.check_bands(), true, true);
@@ -491,8 +572,21 @@ async fn load(shown: u32, server: String, target: Target, credential: Option<Str
         }
         let bands = match answer {
             Ok(screen) => {
-                let page = Page::from_screen(&screen);
-                if *app.history.current() != Place::Home {
+                let mut page = Page::from_screen(&screen);
+                if *app.history.current() == Place::Home {
+                    for part in &mut page.parts {
+                        if let Part::Row(row) = part {
+                            app.artwork.group(row);
+                            if row.shape == crate::page::Shape::Poster {
+                                if let Some(data) =
+                                    app.element("tv-libraries").and_then(|e| e.text_content())
+                                {
+                                    crate::artwork::attach_libraries(&data, row);
+                                }
+                            }
+                        }
+                    }
+                } else {
                     app.title = page.title;
                 }
                 if page.parts.is_empty() {
@@ -910,25 +1004,58 @@ fn on_key(event: &KeyboardEvent) {
         Some(Outcome::Moved(_)) => {
             with(App::show_focus);
         }
-        Some(Outcome::Open(at)) => match with(|app| app.act(at)) {
-            Some(Act::Go(place)) => {
-                with(|app| app.history.open(place, at));
-                show();
-            }
-            Some(Act::Say(text)) => {
-                with(|app| app.say(&text));
-            }
-            Some(Act::Run(probe)) => run(probe),
-            Some(Act::Playback(control)) => {
-                if let Err(why) = media::control(control) {
-                    with(|app| app.say(&why));
-                }
-            }
-            Some(Act::Retry) => show(),
-            Some(Act::Nothing) | None => {}
-        },
+        Some(Outcome::Open(at)) => activate(at),
         Some(Outcome::Back) => back(),
         Some(Outcome::Stayed | Outcome::Ignored) | None => {}
+    }
+}
+
+fn activate(at: Position) {
+    match with(|app| app.act(at)) {
+        Some(Act::Go(place)) => {
+            with(|app| app.history.open(place, at));
+            show();
+        }
+        Some(Act::Say(text)) => {
+            with(|app| app.say(&text));
+        }
+        Some(Act::Run(probe)) => run(probe),
+        Some(Act::Playback(control)) => {
+            if let Err(why) = media::control(control) {
+                with(|app| app.say(&why));
+            }
+        }
+        Some(Act::Retry) => show(),
+        Some(Act::Nothing) | None => {}
+    }
+}
+
+fn on_click(event: web_sys::Event) {
+    let Some(tile) = event
+        .target()
+        .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        .and_then(|element| element.closest(".item").ok().flatten())
+    else {
+        return;
+    };
+    let id = tile.id();
+    let Some((row, column)) = id
+        .strip_prefix("item-")
+        .and_then(|tail| tail.split_once('-'))
+    else {
+        return;
+    };
+    let (Ok(row), Ok(column)) = (row.parse(), column.parse()) else {
+        return;
+    };
+    let at = Position { row, column };
+    if with(|app| {
+        app.focus.restore(at);
+        app.show_focus();
+        app.focus.position() == Some(at)
+    }) == Some(true)
+    {
+        activate(at);
     }
 }
 
@@ -1045,11 +1172,20 @@ fn start() {
     let _ = document.add_event_listener_with_callback("keydown", key_down.as_ref().unchecked_ref());
     // The listener lives as long as the page.
     key_down.forget();
+    let click = Closure::<dyn FnMut(web_sys::Event)>::new(on_click);
+    let _ = document.add_event_listener_with_callback("click", click.as_ref().unchecked_ref());
+    click.forget();
     ON_FRAME.with(|slot| *slot.borrow_mut() = Some(Closure::new(on_frame)));
 
+    let artwork = document
+        .get_element_by_id("tv-artwork")
+        .and_then(|element| element.text_content())
+        .map(|data| Artwork::read(&data))
+        .unwrap_or_default();
     APP.with(|app| {
         *app.borrow_mut() = Some(App {
             document,
+            artwork,
             settings,
             history,
             title: String::new(),

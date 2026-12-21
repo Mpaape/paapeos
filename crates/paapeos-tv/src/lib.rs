@@ -17,6 +17,8 @@
 //! Nothing is made up: the rows come from the server's API, and without a
 //! server the screen says so.
 
+#[cfg(any(test, target_arch = "wasm32"))]
+mod artwork;
 pub mod diagnosis;
 pub mod draw;
 pub mod focus;

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Cyberpunk shell and TV share a new night city wallpaper. TV tiles respond to clicks and the remote, and can open private read-only library listings.
+- TV packages can include private library banners and title covers. Home groups repeated entries under one cover and keeps each episode and its details accessible with the remote.
 - The Android shell signs in with a server address or device invitation, shows the device approval code without blocking its UI, stores the per-server credential in Android Keystore, and opens `/shell` through its private loopback bridge. Links to declared services are checked against the authenticated service registry and opened in a separate, credential-free Activity. Launch and shared links are read from Android intents.
 
 ### Security

@@ -3,10 +3,10 @@
 :root {
   font-size: calc(100vw / 96);
   --ink: #f7f8ff;
-  --dim: #b3bdd3;
-  --ground: #080c16;
+  --dim: #b1c6d6;
+  --ground: #070a12;
   --raised: #192236;
-  --accent: #94f4e1;
+  --accent: #61f8ec;
   --up: #73edbf;
   --degraded: #ffc87e;
   --down: #ff9b9b;
@@ -17,42 +17,45 @@ html, body { height: 100%; overflow: hidden; background: var(--ground); color: v
 body {
   font: 1.4rem/1.3 "SamsungOne", system-ui, "Noto Sans", Arial, sans-serif;
   background:
-    radial-gradient(ellipse at 6% -15%, #164254 0, transparent 52%),
-    radial-gradient(ellipse at 94% 4%, #282448 0, transparent 53%),
-    linear-gradient(155deg, #101928, var(--ground) 75%);
+    linear-gradient(180deg, #06091790, #070a12fa 64%),
+    url("night-city.png") center top / cover no-repeat;
   display: flex;
   flex-direction: column;
-  padding: 2.3rem 4.8rem 1.6rem;
+  padding: 1.25rem 4.8rem 1.15rem;
 }
-#top { display: flex; align-items: center; gap: 1.4rem; height: 3.8rem; flex: none; }
-#top b { display: flex; align-items: center; font-size: 2.1rem; letter-spacing: -0.055em; }
-#top b::before {
-  content: "";
-  width: 2.4rem;
-  height: 2.4rem;
-  margin-right: 0.7rem;
-  border-radius: 0.75rem;
+body:has(.menu) {
   background:
-    radial-gradient(circle at 50% 50%, #103344 18%, transparent 20%),
-    conic-gradient(from 220deg, #61d9ff, #98ffdc, #9bafff, #61d9ff);
-  box-shadow: 0 0.45rem 1.5rem #52d7da24;
-  transform: rotate(-12deg);
+    linear-gradient(180deg, #02091720 0%, transparent 19%, #070a1233 33%, #070a12e6 66%, #070a12 92%),
+    linear-gradient(90deg, #030a15a0 0%, transparent 68%),
+    url("night-city.png") center top / cover no-repeat;
 }
-#title { padding-left: 1.4rem; border-left: 0.1rem solid #ffffff36; font-size: 1.55rem; color: #e0e7f5; }
-#where { margin-left: auto; font-size: 1.2rem; color: var(--dim); max-width: 44%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#top { display: flex; align-items: center; gap: 1.4rem; height: 3.1rem; flex: none; }
+#top b { font-size: 1.75rem; font-weight: 750; letter-spacing: -0.045em; }
+#top b::before { content: ""; display: inline-block; width: 1.3rem; height: 1.22rem; margin-right: 0.65rem;
+  transform: skew(-25deg); background: linear-gradient(90deg, #ff3865 38%, transparent 38% 56%, var(--accent) 56%); }
+#title, #where { font: 600 1.07rem/1.35 "Consolas", monospace; color: #e6f9ff; text-shadow: 0 1px 4px black; }
+#where { margin-left: auto; max-width: 44%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: #05101fbb; padding: 0.32rem 0.86rem; border-left: 0.18rem solid var(--accent); }
+#title { color: var(--accent); letter-spacing: 0.15em; text-transform: uppercase; }
+body:has(.menu) #top b { font-size: 0; }
+body:has(.menu) #top b::before { margin: 0; }
+body:has(.menu) #title { margin-left: -0.55rem; }
 #view { flex: 1; overflow: hidden; position: relative; margin: 0 -4.8rem; padding: 0 4.8rem; }
 #bands { position: relative; transition: transform 0.18s ease-out; will-change: transform; }
 #hint { flex: none; min-height: 1.65rem; font-size: 1.2rem; color: var(--dim); padding-top: 0.3rem; }
 #hint:empty { min-height: 0; }
 .band { padding: 0.65rem 0; }
-.band h2 { font-size: 1.65rem; line-height: 1.22; font-weight: 650; letter-spacing: -0.025em; }
-.band .note { font-size: 1.2rem; color: var(--dim); margin-top: 0.2rem; }
+.band h2 { font-size: 1.38rem; line-height: 1.22; font-weight: 700; letter-spacing: -0.025em; }
+.band .note { font-size: 1.2rem; color: var(--dim); margin-left: 1.1rem; }
+.row h2::before { content: ""; display: inline-block; width: 0.32rem; height: 1.05rem; transform: skew(-16deg); margin-right: 0.6rem; background: #ff3865; }
+.row h2, .row .note { display: inline; }
 .track { position: relative; display: flex; align-items: stretch; gap: 1.2rem; padding: 0.85rem 0; transition: transform 0.18s ease-out; }
 .item {
+  cursor: pointer;
   flex: none;
   position: relative;
   background: linear-gradient(135deg, #202d44, #161e30);
-  border-radius: 1.1rem;
+  border-radius: 0.12rem;
   padding: 1.15rem 1.35rem;
   outline: 0.2rem solid transparent;
   outline-offset: 0.18rem;
@@ -65,10 +68,24 @@ body {
 .item p { font-size: 1.2rem; line-height: 1.35; color: var(--dim); margin-top: 0.26rem; }
 .item .eyebrow, .headline .eyebrow { text-transform: uppercase; letter-spacing: 0.1em; }
 .item .status { font-weight: 700; }
-.menu { padding: 0.35rem 0 0.25rem; }
+.menu { padding: 1.15rem 0 0.85rem; }
+.menu::before {
+  content: "paapeOS";
+  display: block;
+  font: italic 900 6.2rem/1.02 "Arial Black", "SamsungOne", Arial, sans-serif;
+  letter-spacing: -0.42rem;
+  color: #f1fbff;
+  text-shadow: -0.12rem 0.08rem #00d7e0, 0.13rem -0.05rem #fe245e;
+  margin: 0 0 2.62rem -0.14rem;
+  width: max-content;
+  transform: scaleX(1.08);
+  transform-origin: left;
+}
 .menu .track { gap: 0.35rem; }
-.tab { font-size: 1.45rem; font-weight: 600; padding: 0.65rem 1.65rem; border-radius: 2.5rem; color: #dce6f8; background: #ffffff0d; }
-.tab.focus { background: #eafdfb; color: #092131; outline-color: transparent; box-shadow: 0 0.35rem 1.4rem #6afcd526; transform: none; }
+.tab { font-size: 1.3rem; font-weight: 650; padding: 0.6rem 1.45rem; color: #e3faff; background: #071121e6;
+  border-radius: 0; transform: skew(-9deg); }
+.tab.focus { background: var(--accent); color: #05131d; outline-color: transparent;
+  box-shadow: 0.22rem 0.22rem #ff2e65; transform: skew(-9deg); }
 .panel, .alert, .line { width: 20.7rem; min-height: 9.5rem; }
 .alert { border-left: 0.35rem solid var(--degraded); }
 .line:not(.focus) h3, .poster:not(.focus) h3 {
@@ -81,72 +98,80 @@ body {
 .line { padding: 1rem 1.15rem; }
 .line h3 { margin-bottom: 0.35rem; }
 .line p { margin-top: 0.16rem; }
-.row { padding-bottom: 0.2rem; }
+.row { padding: 0.4rem 0 0; }
 .row .track { align-items: flex-start; }
 .row .line { min-height: 11rem; }
 .row .panel { min-height: 10rem; }
 .line .subtitle { color: #99dedc; }
 
-/* Local artwork for libraries without covers. Three horizons share a
-   dark foreground so titles remain legible even without image assets. */
+/* The library banner and portrait shelves share the same local art index.
+   Use a quiet text tile if this title has no packaged artwork. */
 .poster {
   width: 28rem;
-  min-height: 14.1rem;
-  padding: 1.45rem 1.65rem;
+  min-height: 10.55rem;
+  padding: 0.95rem 1.2rem;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  isolation: isolate;
-  --ridge: #30294c;
-  --horizon: #121124;
-  background:
-    radial-gradient(circle at 75% 33%, #fff2dc 0 12%, transparent 12.4%),
-    radial-gradient(ellipse at 76% 45%, #f5a5bd, transparent 50%),
-    linear-gradient(150deg, #463476, #91589b 46%, #fa9b8c 75%);
+  background: #202438;
 }
-.poster::before, .poster::after {
-  content: "";
+.poster.illustrated {
+  background:
+    linear-gradient(0deg, #080b15f5 0%, #080b1590 26%, transparent 70%),
+    var(--cover) center 38% / cover no-repeat;
+}
+.poster h3 { font-size: 2.1rem; letter-spacing: -0.035em; text-shadow: 0 0.1rem 0.5rem #0008; }
+.poster p { color: #eef1ff; }
+.poster .eyebrow {
   position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: linear-gradient(150deg, transparent, var(--ridge) 68%);
-  clip-path: polygon(0 24%, 15% 39%, 23% 35%, 44% 52%, 57% 41%, 64% 45%, 83% 31%, 100% 47%, 100% 100%, 0 100%);
+  top: 1rem;
+  left: 1.2rem;
+  padding: 0.2rem 0.55rem;
+  background: #0e1021df;
+  color: #dce4ff;
+  font: 600 1rem/1.4 monospace;
 }
-.poster::after {
-  background: linear-gradient(170deg, var(--ridge) 15%, var(--horizon) 78%);
-  clip-path: polygon(0 36%, 13% 45%, 31% 49%, 38% 53%, 55% 58%, 73% 51%, 91% 43%, 100% 35%, 100% 100%, 0 100%);
+.poster.focus { transform: translateY(-0.12rem) scale(1.01); }
+
+/* Portrait art is never cropped into a landscape. Focusing a title
+   reveals its metadata while the row stays within the TV safe area. */
+.line.illustrated, .poster.illustrated:not(:has(.eyebrow)):not(:has(.subtitle)) {
+  width: 11.3rem;
+  flex: none;
+  min-height: 16.95rem;
+  padding: 0;
+  background: var(--cover) center top / 100% auto no-repeat, var(--raised);
 }
-.poster:nth-child(3n+2) {
-  --horizon: #23141b;
-  --ridge: #9f3e28;
-  background:
-    radial-gradient(circle at 69% 39%, #fff1bb 0 15%, transparent 15.4%),
-    linear-gradient(145deg, #9c3439 0, #f57945 42%, #ffcd75 78%);
+.line.illustrated { padding-top: 16.95rem; }
+.line.illustrated h3, .poster.illustrated:not(:has(.eyebrow)):not(:has(.subtitle)) h3 {
+  padding: 0 0.55rem;
+  margin: 0.45rem 0;
+  font-size: 1.14rem;
+  line-height: 1.25;
 }
-.poster:nth-child(3n+2)::before {
-  background: linear-gradient(158deg, #85313e, #e47739 67%, #ffd26b);
-  clip-path: ellipse(78% 66% at 88% 100%);
+.line.illustrated:not(.focus), .poster.illustrated:not(:has(.eyebrow)):not(:has(.subtitle)) {
+  min-height: 20.7rem;
+  background-color: #171a2a;
 }
-.poster:nth-child(3n+2)::after {
-  background: linear-gradient(165deg, #b74729 8%, #421e22 51%, #1a0e1b 90%);
-  clip-path: ellipse(104% 69% at 5% 98%);
+.poster.illustrated:not(:has(.eyebrow)):not(:has(.subtitle)) {
+  padding-top: 16.95rem;
+  justify-content: flex-start;
 }
-.poster:nth-child(3n) {
-  --ridge: #145573;
-  --horizon: #071a2f;
-  background:
-    radial-gradient(ellipse at 25% -30%, #6af6d096, transparent 54%),
-    linear-gradient(115deg, #103763, #357d9f 43%, #8cf6dc 64%, #2d8aa0 82%, #194574);
+.poster.illustrated:not(.focus) .eyebrow { display: none; }
+.line.illustrated p { padding: 0 0.7rem; font-size: 1.12rem; }
+.line.illustrated:not(.focus) p:not(.eyebrow) { display: none; }
+.line.illustrated .eyebrow {
+  position: absolute;
+  right: 0.55rem;
+  top: 0.45rem;
+  padding: 0.15rem 0.5rem;
+  background: #10111bea;
+  color: var(--ink);
+  font: 600 1rem/1.4 monospace;
+  border-radius: 0.2rem;
 }
-.poster:nth-child(3n)::before {
-  background: linear-gradient(132deg, #0d3658 30%, #68b9c7 62%, #145173 62%);
-  clip-path: polygon(0 65%, 29% 27%, 43% 47%, 54% 35%, 59% 39%, 74% 13%, 78% 21%, 80% 20%, 100% 49%, 100% 100%, 0 100%);
-}
-.poster:nth-child(3n)::after { clip-path: polygon(0 29%, 24% 47%, 37% 57%, 51% 59%, 75% 51%, 100% 30%, 100% 100%, 0 100%); }
-.poster h3 { font-size: 2.05rem; letter-spacing: -0.035em; text-shadow: 0 0.1rem 0.5rem #0006; }
-.poster p { color: #edf2ff; }
-.poster .eyebrow { position: absolute; top: 1rem; left: 1.3rem; margin: 0; padding: 0.25rem 0.7rem; background: #080f2480; border-radius: 1.5rem; font-size: 1.05rem; font-weight: 650; }
-.poster.focus { outline-color: white; transform: translateY(-0.22rem) scale(1.015); }
+.line.illustrated.focus { padding-bottom: 0.6rem; background-color: #171a2a; }
+.line.illustrated.focus h3 { color: var(--accent); }
 .up, .item p.up { color: var(--up); }
 .degraded, .item p.degraded { color: var(--degraded); }
 .down, .item p.down { color: var(--down); }
@@ -159,7 +184,17 @@ body {
 .notice .detail { font-size: 1.2rem; color: var(--dim); margin-top: 0.4rem; overflow-wrap: anywhere; }
 .notice pre { font: 1.2rem/1.3 ui-monospace, monospace; background: var(--raised); padding: 0.8rem; border-radius: 0.4rem; margin-top: 0.6rem; white-space: pre-wrap; }
 .notice.failed .text { color: var(--down); }
-.menu + .notice.empty { display: flex; align-items: baseline; gap: 1.2rem; padding: 0.3rem 0 1.1rem; }
+.menu + .notice.empty:not(:has(.detail)) {
+  position: absolute;
+  top: 8.2rem;
+  left: 0;
+  max-width: 37rem;
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  padding: 0;
+}
+.menu + .notice.empty h2 { font-size: 1.2rem; color: var(--accent); }
 .menu + .notice.empty .text { color: var(--dim); font-size: 1.3rem; }
 .notice:first-child { margin: 4rem auto 0; padding: 3rem; background: #101c30cf; border-radius: 1.6rem; text-align: center; }
 .notice:first-child h2 { font-size: 3rem; margin-bottom: 1rem; color: var(--accent); }
@@ -197,5 +232,4 @@ html.playing #top { display: none; }
 html.playing #view { margin-top: 69.444vh; background: var(--ground); }
 html.playing #hint { background: var(--ground); }
 html.playing .poster { min-height: 4.4rem; width: 18rem; padding: 1rem; background: var(--raised); }
-html.playing .poster::before, html.playing .poster::after { display: none; }
 html.playing .poster h3 { font-size: 1.4rem; }

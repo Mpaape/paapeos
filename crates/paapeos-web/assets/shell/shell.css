@@ -444,3 +444,53 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 /* A heading, a window's headline or a window takes the focus so a screen
    reader starts there; none of them is a control, so no ring is drawn. */
 #os [tabindex="-1"]:focus{outline:none}
+
+/* Night city */
+#os[data-motion="glitch"] #bar {
+  background: rgb(var(--surf)/.88);
+  font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+  box-shadow: inset 0 -1px color-mix(in srgb,var(--acc) 35%,transparent);
+}
+#os[data-motion="glitch"] #b-brand { color: var(--acc-hi); }
+#os[data-motion="glitch"].desktop #appname:empty::after {
+  content: "paapeOS";
+  color: var(--on-wall);
+  font-weight: 750;
+  letter-spacing: -.04em;
+}
+#os[data-motion="glitch"] #dock {
+  border-radius: 5px;
+  background: rgb(var(--surf)/.92);
+  box-shadow: inset 0 2px var(--acc-hi),0 10px 30px #0008;
+}
+#os[data-motion="glitch"] .ic.sys {
+  background: color-mix(in srgb, var(--g1,var(--acc-hi)) 14%, rgb(var(--surf)));
+  border-radius: 4px;
+  box-shadow: inset 0 -2px var(--g1,var(--acc-hi));
+}
+#os[data-motion="glitch"] .ic.sys:is(.g-launcher,.g-search) { background: var(--on-wall); }
+#os[data-motion="glitch"] .ic.sys::after { display: none; }
+#os[data-motion="glitch"] .ic.sys svg .b { fill: var(--g1,var(--acc-hi)); }
+#os[data-motion="glitch"] .ic.sys svg .a { fill: var(--g1,var(--acc-hi)); opacity: .5; }
+#os[data-motion="glitch"] .ic.sys svg .k { stroke: var(--g1,var(--acc-hi)); }
+#os[data-motion="glitch"] .di:is(:hover,:focus-visible,[aria-expanded=true]) .ic.sys {
+  background: color-mix(in srgb, var(--g1,var(--acc-hi)) 38%, rgb(var(--surf)));
+}
+#os[data-motion="glitch"] #hint, #os[data-motion="glitch"] .hi .nm {
+  background: rgb(var(--surf)/.88);
+  padding: 4px 8px;
+  border-radius: 3px;
+  font-family: "Cascadia Code", Consolas, monospace;
+}
+#os[data-motion="glitch"].desktop #wall::before {
+  content: "paapeOS";
+  position: absolute;
+  left: 7%;
+  top: 18%;
+  font: italic 900 7.5vw/1 "Arial Black", Arial, sans-serif;
+  color: var(--on-wall);
+  letter-spacing: -.07em;
+  text-shadow: -.02em .01em var(--acc-hi), .02em -.01em var(--acc);
+}
+#os[data-motion="glitch"].desktop:has(.hi:not([hidden])) #wall::before { display: none; }
+#os[data-motion="glitch"].mobile #wall { background-position: 84% top; }
