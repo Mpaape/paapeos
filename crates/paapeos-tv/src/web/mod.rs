@@ -244,10 +244,10 @@ impl App {
                 }
             }
             Some(Band::Check(check)) => Act::Run(check.probe),
-            // On the sign-in screen the centre key asks for a new code:
-            // the screen people see while waiting, and when the wait ended
-            // without a credential, both restart the asking.
-            Some(Band::Message { .. }) if *self.history.current() == Place::SignIn => Act::Retry,
+            // A live or queued request already has a polling task.
+            Some(Band::Message { wrong: true, .. }) if *self.history.current() == Place::SignIn => {
+                Act::Retry
+            }
             _ => Act::Nothing,
         }
     }
@@ -590,6 +590,41 @@ fn signin_failed(shown: u32, title: &str, text: &str, detail: Option<String>) {
     });
 }
 
+/// Persist a pending device grant just like the resulting session, scoped to
+/// its issuing server. Reloads must not allocate another slot in the queue.
+fn pending(server: &str) -> Option<DeviceAuthorization> {
+    let storage = web_sys::window()?.local_storage().ok()??;
+    let key = format!("paapeos-tv-pending:{server}");
+    let data = storage.get_item(&key).ok()??;
+    let (end, mut grant): (u64, DeviceAuthorization) = serde_json::from_str(&data).ok()?;
+    let remaining = end.saturating_sub(js_sys::Date::now() as u64);
+    if remaining == 0 {
+        let _ = storage.remove_item(&key);
+        return None;
+    }
+    grant.expires_in = grant.expires_in.min(remaining.div_ceil(1000));
+    Some(grant)
+}
+
+fn save_pending(server: &str, grant: Option<&DeviceAuthorization>) {
+    let key = format!("paapeos-tv-pending:{server}");
+    let Some(storage) = web_sys::window()
+        .and_then(|w| w.local_storage().ok())
+        .flatten()
+    else {
+        return;
+    };
+    if let Some(grant) = grant {
+        let end =
+            (js_sys::Date::now() as u64).saturating_add(grant.expires_in.saturating_mul(1000));
+        if let Ok(value) = serde_json::to_string(&(end, grant)) {
+            let _ = storage.set_item(&key, &value);
+        }
+    } else {
+        let _ = storage.remove_item(&key);
+    }
+}
+
 /// Asks for a sign-in code, shows it, and polls until a person approves it
 /// (ADR 12): then the credential is kept and the place that asked for
 /// sign-in is shown again with it.
@@ -598,36 +633,66 @@ async fn signin(shown: u32, server: String) {
         "client_id=paapeos-tv&device_name={}",
         form_escape("paapeOS television Tizen")
     );
-    let authorization: DeviceAuthorization = match net::text(
-        "POST",
-        &format!("{server}/api/v1/device/code"),
-        Some(&asked),
-        None,
-        Some("application/x-www-form-urlencoded"),
-    )
-    .await
-    {
-        Ok((status, body)) if (200..300).contains(&status) => match serde_json::from_str(&body) {
-            Ok(authorization) => authorization,
-            Err(problem) => {
-                signin_failed(
-                    shown,
-                    "Sign-in code unreadable",
-                    "The server's answer is not a code this build reads.",
-                    Some(problem.to_string()),
-                );
-                return;
-            }
-        },
-        Ok((status, body)) => {
-            let (text, detail) = net::Failure::Status(status, body).words();
-            signin_failed(shown, "No sign-in code", &text, detail);
+    let authorization: DeviceAuthorization = loop {
+        if !still_signing_in(shown) {
             return;
         }
-        Err(failure) => {
-            let (text, detail) = failure.words();
-            signin_failed(shown, "No sign-in code", &text, detail);
-            return;
+        if let Some(grant) = pending(&server) {
+            break grant;
+        }
+        match net::text(
+            "POST",
+            &format!("{server}/api/v1/device/code"),
+            Some(&asked),
+            None,
+            Some("application/x-www-form-urlencoded"),
+        )
+        .await
+        {
+            Ok((status, body)) if (200..300).contains(&status) => match serde_json::from_str(&body)
+            {
+                Ok(authorization) => {
+                    save_pending(&server, Some(&authorization));
+                    break authorization;
+                }
+                Err(problem) => {
+                    signin_failed(
+                        shown,
+                        "Sign-in code unreadable",
+                        "The server's answer is not a code this build reads.",
+                        Some(problem.to_string()),
+                    );
+                    return;
+                }
+            },
+            Ok((429, _)) => {
+                with(|app| {
+                    if app.shown == shown {
+                        app.put(
+                            vec![message(
+                                "Waiting for a sign-in slot",
+                                "The server is busy with other approval requests.",
+                                Some("This TV will try again in one minute.".into()),
+                                false,
+                            )],
+                            true,
+                            true,
+                        );
+                        app.say("Return goes back.");
+                    }
+                });
+                js::sleep(60_000).await;
+            }
+            Ok((status, body)) => {
+                let (text, detail) = net::Failure::Status(status, body).words();
+                signin_failed(shown, "No sign-in code", &text, detail);
+                return;
+            }
+            Err(failure) => {
+                let (text, detail) = failure.words();
+                signin_failed(shown, "No sign-in code", &text, detail);
+                return;
+            }
         }
     };
     let showing = with(|app| {
@@ -649,7 +714,7 @@ async fn signin(shown: u32, server: String) {
             true,
             true,
         );
-        app.say("Waiting for approval. The centre key asks for a new code. Return goes back.");
+        app.say("Waiting for approval. Return goes back.");
         true
     });
     if showing != Some(true) {
@@ -660,6 +725,7 @@ async fn signin(shown: u32, server: String) {
     let mut waited = 0_u64;
     loop {
         if waited >= authorization.expires_in {
+            save_pending(&server, None);
             signin_failed(
                 shown,
                 "The code expired",
@@ -691,6 +757,7 @@ async fn signin(shown: u32, server: String) {
         )
         .await
         {
+            _ if !still_signing_in(shown) => return,
             Ok((status, body)) if (200..300).contains(&status) => {
                 match serde_json::from_str::<DeviceCredential>(&body) {
                     Ok(credential) => {
@@ -698,6 +765,7 @@ async fn signin(shown: u32, server: String) {
                             if app.shown != shown || *app.history.current() != Place::SignIn {
                                 return false;
                             }
+                            save_pending(&server, None);
                             keep_credential(&server, &credential.access_token);
                             app.settings.credential = Some(credential.access_token);
                             match app.history.back() {
@@ -733,6 +801,7 @@ async fn signin(shown: u32, server: String) {
                         interval = interval.saturating_add(SLOW_DOWN_SECS);
                     }
                     DeviceRefusal::AccessDenied => {
+                        save_pending(&server, None);
                         signin_failed(
                             shown,
                             "Denied",
@@ -742,6 +811,7 @@ async fn signin(shown: u32, server: String) {
                         return;
                     }
                     DeviceRefusal::ExpiredToken => {
+                        save_pending(&server, None);
                         signin_failed(
                             shown,
                             "The code expired",
@@ -751,6 +821,7 @@ async fn signin(shown: u32, server: String) {
                         return;
                     }
                     other => {
+                        save_pending(&server, None);
                         signin_failed(
                             shown,
                             "Sign-in refused",
