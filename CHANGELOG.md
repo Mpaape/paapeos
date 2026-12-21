@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Android shell signs in with a server address or device invitation, shows the device approval code without blocking its UI, stores the per-server credential in Android Keystore, and opens `/shell` through its private loopback bridge. Links to declared services are checked against the authenticated service registry and opened in a separate, credential-free Activity. Launch and shared links are read from Android intents.
+
 ### Security
 
 - Linux and macOS installer and uninstaller lines begin with a space so bash and zsh can keep them out of the interactive history when their ignore-space setting is enabled. The enrolment page explains the token's history exposure and how to remove a saved entry ([#91](https://github.com/Mpaape/paapeos/issues/91)).
