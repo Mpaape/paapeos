@@ -3,10 +3,10 @@
 :root {
   font-size: calc(100vw / 96);
   --ink: #f7f8ff;
-  --dim: #a7b4d4;
-  --ground: #10111b;
+  --dim: #b1c6d6;
+  --ground: #070a12;
   --raised: #192236;
-  --accent: #9cc6ff;
+  --accent: #61f8ec;
   --up: #73edbf;
   --degraded: #ffc87e;
   --down: #ff9b9b;
@@ -16,31 +16,46 @@
 html, body { height: 100%; overflow: hidden; background: var(--ground); color: var(--ink); }
 body {
   font: 1.4rem/1.3 "SamsungOne", system-ui, "Noto Sans", Arial, sans-serif;
-  background: linear-gradient(140deg, #1a1b29 0%, #121421 55%, #10111b 100%);
+  background:
+    linear-gradient(180deg, #06091790, #070a12fa 64%),
+    url("night-city.png") center top / cover no-repeat;
   display: flex;
   flex-direction: column;
   padding: 1.25rem 4.8rem 1.15rem;
 }
-#top { display: flex; align-items: center; gap: 1.4rem; height: 3.8rem; flex: none; }
-#top b { font-size: 1.85rem; font-weight: 750; letter-spacing: -0.045em; }
-#top b::before { content: ">_"; color: var(--accent); font: bold 1.55rem monospace; margin-right: 0.75rem; }
-#title { font: 1.32rem monospace; color: #c0caf5; }
-#title::before { content: "/ "; color: #787eaa; }
-#where { margin-left: auto; font: 1.08rem monospace; color: var(--dim); max-width: 44%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body:has(.menu) {
+  background:
+    linear-gradient(180deg, #02091720 0%, transparent 19%, #070a1233 33%, #070a12e6 66%, #070a12 92%),
+    linear-gradient(90deg, #030a15a0 0%, transparent 68%),
+    url("night-city.png") center top / cover no-repeat;
+}
+#top { display: flex; align-items: center; gap: 1.4rem; height: 3.1rem; flex: none; }
+#top b { font-size: 1.75rem; font-weight: 750; letter-spacing: -0.045em; }
+#top b::before { content: ""; display: inline-block; width: 1.3rem; height: 1.22rem; margin-right: 0.65rem;
+  transform: skew(-25deg); background: linear-gradient(90deg, #ff3865 38%, transparent 38% 56%, var(--accent) 56%); }
+#title, #where { font: 600 1.07rem/1.35 "Consolas", monospace; color: #e6f9ff; text-shadow: 0 1px 4px black; }
+#where { margin-left: auto; max-width: 44%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: #05101fbb; padding: 0.32rem 0.86rem; border-left: 0.18rem solid var(--accent); }
+#title { color: var(--accent); letter-spacing: 0.15em; text-transform: uppercase; }
+body:has(.menu) #top b { font-size: 0; }
+body:has(.menu) #top b::before { margin: 0; }
+body:has(.menu) #title { margin-left: -0.55rem; }
 #view { flex: 1; overflow: hidden; position: relative; margin: 0 -4.8rem; padding: 0 4.8rem; }
 #bands { position: relative; transition: transform 0.18s ease-out; will-change: transform; }
 #hint { flex: none; min-height: 1.65rem; font-size: 1.2rem; color: var(--dim); padding-top: 0.3rem; }
 #hint:empty { min-height: 0; }
 .band { padding: 0.65rem 0; }
-.band h2 { font-size: 1.65rem; line-height: 1.22; font-weight: 650; letter-spacing: -0.025em; }
+.band h2 { font-size: 1.38rem; line-height: 1.22; font-weight: 700; letter-spacing: -0.025em; }
 .band .note { font-size: 1.2rem; color: var(--dim); margin-left: 1.1rem; }
+.row h2::before { content: ""; display: inline-block; width: 0.32rem; height: 1.05rem; transform: skew(-16deg); margin-right: 0.6rem; background: #ff3865; }
 .row h2, .row .note { display: inline; }
 .track { position: relative; display: flex; align-items: stretch; gap: 1.2rem; padding: 0.85rem 0; transition: transform 0.18s ease-out; }
 .item {
+  cursor: pointer;
   flex: none;
   position: relative;
   background: linear-gradient(135deg, #202d44, #161e30);
-  border-radius: 0.38rem;
+  border-radius: 0.12rem;
   padding: 1.15rem 1.35rem;
   outline: 0.2rem solid transparent;
   outline-offset: 0.18rem;
@@ -53,10 +68,24 @@ body {
 .item p { font-size: 1.2rem; line-height: 1.35; color: var(--dim); margin-top: 0.26rem; }
 .item .eyebrow, .headline .eyebrow { text-transform: uppercase; letter-spacing: 0.1em; }
 .item .status { font-weight: 700; }
-.menu { padding: 0.35rem 0 0.25rem; }
+.menu { padding: 1.15rem 0 0.85rem; }
+.menu::before {
+  content: "paapeOS";
+  display: block;
+  font: italic 900 6.2rem/1.02 "Arial Black", "SamsungOne", Arial, sans-serif;
+  letter-spacing: -0.42rem;
+  color: #f1fbff;
+  text-shadow: -0.12rem 0.08rem #00d7e0, 0.13rem -0.05rem #fe245e;
+  margin: 0 0 2.62rem -0.14rem;
+  width: max-content;
+  transform: scaleX(1.08);
+  transform-origin: left;
+}
 .menu .track { gap: 0.35rem; }
-.tab { font-size: 1.45rem; font-weight: 600; padding: 0.65rem 1.65rem; border-radius: 0.25rem; color: #dce6f8; background: #ffffff0d; }
-.tab.focus { background: var(--accent); color: #111328; outline-color: transparent; box-shadow: none; transform: none; }
+.tab { font-size: 1.3rem; font-weight: 650; padding: 0.6rem 1.45rem; color: #e3faff; background: #071121e6;
+  border-radius: 0; transform: skew(-9deg); }
+.tab.focus { background: var(--accent); color: #05131d; outline-color: transparent;
+  box-shadow: 0.22rem 0.22rem #ff2e65; transform: skew(-9deg); }
 .panel, .alert, .line { width: 20.7rem; min-height: 9.5rem; }
 .alert { border-left: 0.35rem solid var(--degraded); }
 .line:not(.focus) h3, .poster:not(.focus) h3 {
@@ -79,8 +108,8 @@ body {
    Use a quiet text tile if this title has no packaged artwork. */
 .poster {
   width: 28rem;
-  min-height: 12.9rem;
-  padding: 1.25rem 1.45rem;
+  min-height: 10.55rem;
+  padding: 0.95rem 1.2rem;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -157,15 +186,15 @@ body {
 .notice.failed .text { color: var(--down); }
 .menu + .notice.empty:not(:has(.detail)) {
   position: absolute;
-  top: 1.65rem;
-  right: 0;
+  top: 8.2rem;
+  left: 0;
   max-width: 37rem;
   display: flex;
   align-items: baseline;
   gap: 1rem;
   padding: 0;
 }
-.menu + .notice.empty h2 { font-size: 1.2rem; color: #b9a7f7; }
+.menu + .notice.empty h2 { font-size: 1.2rem; color: var(--accent); }
 .menu + .notice.empty .text { color: var(--dim); font-size: 1.3rem; }
 .notice:first-child { margin: 4rem auto 0; padding: 3rem; background: #101c30cf; border-radius: 1.6rem; text-align: center; }
 .notice:first-child h2 { font-size: 3rem; margin-bottom: 1rem; color: var(--accent); }

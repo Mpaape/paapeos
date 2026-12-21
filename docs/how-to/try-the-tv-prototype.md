@@ -139,6 +139,22 @@ the first ` · ` separator. On Home, select a cover with a count to see
 all the original entries and their individual details. Unmatched titles
 remain readable as text. The artwork is a snapshot. Repack to change it.
 
+If the server only lists library counts, you can also supply a private
+catalogue beside the cover index. A matching library with no destination
+opens its titles, seven per row. Select one to read its year and synopsis.
+The same click and centre key actions work in the browser and on TV.
+
+```html
+<script type="application/json" id="tv-libraries">
+{"Films":[{"title":"Example film","year":"2026","summary":"A short synopsis."}]}
+</script>
+```
+
+The package contains those titles and descriptions in clear text. Use
+the same escaping and privacy precautions as for the covers. Anyone with
+the package can read them. A snapshot cannot start a stream. Use the
+Media tab with a server that supports playback for that.
+
 ## Sign and install
 
 A television installs a package only when it is signed by an author

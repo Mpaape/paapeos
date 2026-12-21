@@ -5,6 +5,53 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(crate) struct Artwork(HashMap<String, String>);
 
+#[derive(serde::Deserialize)]
+struct Listing {
+    title: String,
+    #[serde(default)]
+    year: String,
+    #[serde(default)]
+    summary: String,
+}
+
+/// Private, read-only shelves for servers that only return library counts.
+/// Only a row delivered by the server can surface a matching library.
+pub(crate) fn attach_libraries(data: &str, row: &mut Row) {
+    if row.shape != Shape::Poster {
+        return;
+    }
+    let Ok(mut libraries) = serde_json::from_str::<HashMap<String, Vec<Listing>>>(data) else {
+        return;
+    };
+    for card in &mut row.items {
+        if card.leads != Leads::Nowhere {
+            continue;
+        }
+        let Some(list) = libraries
+            .remove(&card.title)
+            .filter(|list| !list.is_empty())
+        else {
+            continue;
+        };
+        card.leads = Leads::Group(Row {
+            title: card.title.clone(),
+            note: card.subtitle.clone(),
+            shape: Shape::Poster,
+            items: list
+                .into_iter()
+                .map(|item| Item {
+                    title: item.title,
+                    lines: [item.year, item.summary]
+                        .into_iter()
+                        .filter(|v| !v.is_empty())
+                        .collect(),
+                    ..Item::default()
+                })
+                .collect(),
+        });
+    }
+}
+
 impl Artwork {
     pub(crate) fn read(data: &str) -> Self {
         let mut files: HashMap<String, String> = serde_json::from_str(data).unwrap_or_default();
@@ -75,6 +122,35 @@ impl Artwork {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_shelves_fill_only_read_only_library_tiles() {
+        let mut row = Row {
+            title: "Libraries".into(),
+            note: None,
+            shape: Shape::Poster,
+            items: ["Films", "Shows"]
+                .into_iter()
+                .map(|title| Item {
+                    title: title.into(),
+                    ..Item::default()
+                })
+                .collect(),
+        };
+        row.items[1].leads = Leads::Media(crate::media::Target::Catalog);
+        attach_libraries(
+            r#"{"Films":[{"title":"Example","year":"2026"}],"Shows":[{"title":"Series"}]}"#,
+            &mut row,
+        );
+        let Leads::Group(group) = &row.items[0].leads else {
+            panic!("missing shelf")
+        };
+        assert_eq!(group.items[0].lines, ["2026"]);
+        assert_eq!(
+            row.items[1].leads,
+            Leads::Media(crate::media::Target::Catalog)
+        );
+    }
 
     #[test]
     fn cover_files_are_local_and_exact_matches_win() {

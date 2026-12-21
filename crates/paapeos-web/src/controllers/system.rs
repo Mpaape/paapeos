@@ -85,13 +85,14 @@ pub(crate) async fn asset(Path(name): Path<String>) -> Response {
 }
 
 /// A television page file from the explicitly configured `PAAPEOS_TV_ASSETS`
-/// directory. Only the four files the page loads are reachable here.
+/// directory. Only the files the page loads are reachable here.
 pub(crate) async fn tv_asset(Path(name): Path<String>) -> Response {
     use axum::http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE};
     use std::path::Path;
 
     let (file, kind) = match name.as_str() {
         "index.html" => ("index.html", "text/html; charset=utf-8"),
+        "night-city.png" => ("night-city.png", "image/png"),
         "tv.css" => ("tv.css", "text/css; charset=utf-8"),
         "paapeos_tv.js" => ("paapeos_tv.js", "text/javascript; charset=utf-8"),
         "paapeos_tv_bg.wasm" => ("paapeos_tv_bg.wasm", "application/wasm"),

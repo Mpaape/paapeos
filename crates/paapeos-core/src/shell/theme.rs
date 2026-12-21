@@ -936,6 +936,10 @@ fn variables(t: &Theme) -> Vec<(&'static str, String)> {
     out.push((
         "--wall",
         match &t.wallpaper {
+            Wallpaper::BuiltIn {
+                name: WallpaperName::City,
+                ..
+            } if dark => "url(\"/shell/wallpapers/night-city.png\")".to_owned(),
             Wallpaper::BuiltIn { name, .. } => {
                 format!(
                     "url(\"/shell/wallpapers/{}-{}.svg\")",

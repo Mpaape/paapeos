@@ -34,7 +34,9 @@ document and names the field. The core also measures, by the WCAG 2
 formula, whether the text of a theme can be read on everything it is drawn
 on, including the wallpaper, and offers to fix it with the least change.
 Cyberpunk and Tokyo Night share their colours with the terminal's themes of
-the same name.
+the same name. Cyberpunk uses the same night city illustration as the TV.
+The desktop and phone share the server's theme for the signed-in profile.
+Change it in Settings under Appearance.
 
 ## The home screen
 
