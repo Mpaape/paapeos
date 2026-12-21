@@ -193,8 +193,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/overview` | api | read | Overall health and the list of what needs attention |
 | `GET` | `/api/v1/apps` | api | read | Apps with URL, source and health |
 | `GET` | `/api/v1/media` | api | read | Media servers: libraries and current playback |
-| `GET` | `/api/v1/media/catalog` | api | read | Libraries available for direct playback |
-| `GET` | `/api/v1/media/catalog/{source}/{library}` | api | read | A page of playable media |
+| `GET` | `/api/v1/media/catalog` | api | act | Libraries available for direct playback |
+| `GET` | `/api/v1/media/catalog/{source}/{library}` | api | act | A page of playable media |
 | `POST` | `/api/v1/media/catalog/{source}/play` | api | act | Open a direct-play stream with a device-scoped authorization |
 | `GET` | `/api/v1/media/stream/{id}` | api | public | Media bytes; requires the stream-specific authorization cookie |
 | `GET` | `/api/v1/code` | api | read | Code hosts and their repositories |
