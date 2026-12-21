@@ -74,6 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Television screens have a high-contrast focus indicator, landscape artwork for libraries, and compact download cards with full titles on focus.
 - `paapeos settings ...` and `paapeos people ...` accept `--version N`, the settings version shown by the screen or `paapeos settings show` being changed ([#93](https://github.com/Mpaape/paapeos/issues/93)). With it, a later concurrent save is refused as a conflict; without it, the current version is read just before acting for convenience.
 - Enrolment tokens now expire after 15 minutes by default instead of one hour, limiting how long an unused installer line remains valid ([#91](https://github.com/Mpaape/paapeos/issues/91)).
 - Dependencies brought up to date: `dirs` 7, `maud` 0.28, `nix` 0.32, `toml` 1.2, `cap-std` 4, `base64` 0.23, `tracing` 0.1.45 and `tracing-subscriber` 0.3.24. `sysinfo` stays at 0.38, because every newer release needs Rust 1.95 and the minimum Rust is still 1.90.
