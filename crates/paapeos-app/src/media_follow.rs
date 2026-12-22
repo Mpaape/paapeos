@@ -381,7 +381,11 @@ mod tests {
             Some(20),
             Some("The download is stalled with no connections"),
         );
-        let found = one(Progress::Approved, Kind::Movie, &[stalled.clone()]);
+        let found = one(
+            Progress::Approved,
+            Kind::Movie,
+            std::slice::from_ref(&stalled),
+        );
         assert_eq!(found.state, Progress::Stuck);
         assert_eq!(found.reason, Some(Reason::Stalled));
         assert_eq!((found.percent, found.eta_secs), (Some(20), None));
