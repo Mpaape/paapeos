@@ -102,6 +102,14 @@ the CI checks, then:
 - builds the agent's MSI with the WiX Toolset 3.14
   (`packaging/windows/paapeos-agent.wxs`), installs it on Windows and removes
   it again;
+- builds the desktop client as `paapeos-desktop-X.Y.Z-<target>.tar.gz` for
+  `x86_64-unknown-linux-gnu` (on Ubuntu 22.04, for its older glibc) and
+  `x86_64`/`aarch64-apple-darwin`, and
+  `paapeos-desktop-X.Y.Z-x86_64-pc-windows-msvc.zip`; packs the Windows one
+  as an MSI too (`packaging/windows/build-desktop.sh`), then installs it,
+  starts it from the Start menu and removes it
+  (`packaging/windows/test-desktop.ps1`). Nothing here is signed by Microsoft
+  or Apple;
 - builds the Android client as `paapeos-android-X.Y.Z-arm64-v8a.apk` and
   `-x86_64.apk` (`packaging/android/build.sh`), and signs them in another job
   that builds nothing (`packaging/android/sign.sh`), with
@@ -116,8 +124,9 @@ the CI checks, then:
   packages and signs the indexes (`packaging/repo/build.sh`), as
   `paapeos-repositories-X.Y.Z.tar.gz`, in a job with no cargo and no cache;
   without it, says so in a notice and goes on;
-- writes the winget manifest of the MSI (`paapeOS.Agent*.yaml`) and the
-  Homebrew formulas (`paapeos.rb`, `paapeos-agent.rb`) with `paapeos-release`,
+- writes the winget manifests of the two MSIs (`paapeOS.Agent*.yaml`,
+  `paapeOS.Desktop*.yaml`) and the Homebrew formulas (`paapeos.rb`,
+  `paapeos-agent.rb`, `paapeos-desktop.rb`) with `paapeos-release`,
   from the sums of the files they name, in a job of its own with read
   access only, no signing token and no cache;
 - writes `SHA256SUMS` over every file and signs it in Rekor v1
@@ -133,6 +142,9 @@ the image is pushed, `id-token: write` only where something is signed,
 `contents: write` only where the release is created. How users check all of this is in
 [Verify a release](verify-a-release.md).
 
+To try the desktop client's installer before a release:
+`gh workflow run live.yml --ref <branch> -f only=desktop/msi`.
+
 6. **Check the release**: follow [Verify a release](verify-a-release.md)
    once, for the image and for `SHA256SUMS`.
 
@@ -147,9 +159,30 @@ the image is pushed, `id-token: write` only where something is signed,
 8. **Package managers, if you keep them**: the release's
    `paapeOS.Agent.yaml`, `paapeOS.Agent.installer.yaml` and
    `paapeOS.Agent.locale.en-US.yaml` go to a pull request on
-   `microsoft/winget-pkgs` under `manifests/p/paapeOS/Agent/X.Y.Z/`;
-   `paapeos.rb` and `paapeos-agent.rb` go to the `Formula/` directory of a
+   `microsoft/winget-pkgs` under `manifests/p/paapeOS/Agent/X.Y.Z/`, and the
+   three `paapeOS.Desktop*` files to another under
+   `manifests/p/paapeOS/Desktop/X.Y.Z/`; `paapeos.rb`, `paapeos-agent.rb` and
+   `paapeos-desktop.rb` go to the `Formula/` directory of a
    tap. The workflow writes them and never publishes them.
+
+## After each release: the Homebrew tap
+
+The repository is its own tap ([install](../reference/install.md)), and
+`Formula/` is what `brew` reads. `main` accepts only pull requests and Actions
+may not open them here, so copy the release's formulas by hand:
+
+```sh
+git switch -c chore/formulas-X.Y.Z origin/main
+gh release download vX.Y.Z --pattern '*.rb' --dir Formula --clobber
+git add Formula
+git commit -m "chore(release): Homebrew formulas of X.Y.Z"
+git push -u origin HEAD
+gh pr create --fill
+```
+
+The pull request is checked like any other. `gh workflow run live.yml --ref
+chore/formulas-X.Y.Z -f only=packages/tap` installs the formulas on macOS
+before you merge it.
 
 ## The key of the Android packages
 

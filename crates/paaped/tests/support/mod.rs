@@ -9,6 +9,7 @@
 //! - [`Scripted`]: a machine that speaks the protocol one call at a time,
 //!   with its own credential, for the races and crash points a real agent
 //!   passes too quickly to stop at.
+//! - [`house`]: the people of a house and what they ask the server.
 //! - [`Proxy`]: a TCP relay between an agent and the server that can be
 //!   cut and healed: a network partition.
 //! - [`task_program`]: what tasks run. It is this test binary itself, run by
@@ -17,6 +18,8 @@
 //!   while it runs, sleeps, prints and exits as its environment says.
 
 #![allow(dead_code)]
+
+pub mod house;
 
 use paapeos_agent::facts::Load;
 use paapeos_agent::setup::{self, JoinOptions, RunOptions};
@@ -108,6 +111,9 @@ pub struct LabOptions {
     pub extra: String,
     /// Give `[server] public_url` the lab's own address.
     pub public_url: bool,
+    /// Keep a day of history, with the health of every service sampled as
+    /// often as the server allows: every ten seconds.
+    pub history: bool,
 }
 
 /// A directory removed when dropped.
@@ -241,7 +247,7 @@ sha256 = "{viewer}"
 
 [state]
 path = {state}
-history_days = 0
+{history}
 
 [pool]
 enabled = true
@@ -269,6 +275,11 @@ max_disk_bytes = 1099511627776
                 format!("public_url = \"http://127.0.0.1:{port}\"")
             } else {
                 String::new()
+            },
+            history = if options.history {
+                "history_days = 1\nsample_seconds = 10"
+            } else {
+                "history_days = 0"
             },
             operator = paapeos_web::auth::hash_token(OPERATOR_TOKEN),
             viewer = paapeos_web::auth::hash_token(VIEWER_TOKEN),

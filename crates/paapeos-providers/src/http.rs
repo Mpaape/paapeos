@@ -278,7 +278,7 @@ pub(crate) fn status_error(provider: &str, status: u16) -> ProviderError {
 }
 
 /// A short reason, without the URL (which may carry credentials in its query).
-fn describe(error: &reqwest::Error) -> String {
+pub(crate) fn describe(error: &reqwest::Error) -> String {
     if error.is_timeout() {
         "timed out".to_string()
     } else if error.is_connect() {

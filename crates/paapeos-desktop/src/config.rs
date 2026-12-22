@@ -46,7 +46,7 @@ pub struct Options {
 }
 
 /// What `paapeos-desktop` can do besides opening paapeOS.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum Command {
     /// Add paapeOS to this system's menu (for the person running it).
     Install,
@@ -54,6 +54,12 @@ pub enum Command {
     Uninstall,
     /// Forget this device's credential for the server.
     SignOut,
+    /// Write the program's icon as a Windows icon file, for the installer.
+    #[command(hide = true)]
+    Icon {
+        /// Where to write it.
+        file: PathBuf,
+    },
 }
 
 /// What the program runs with.

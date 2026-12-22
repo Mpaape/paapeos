@@ -61,7 +61,7 @@ A program has what its person has: a device approved from their account always, 
 
 What a rule does **not** do:
 
-- **It does not close the product.** paapeOS does not stand in front of it. Whoever knows its address reaches it, and it decides by itself who gets in.
+- **It does not close the product.** paapeOS does not stand in front of it. Whoever knows its address reaches it, and it decides by itself who gets in. Some products have accounts of their own, some have one login for everyone, and some ask nobody to sign in; the column "Accounts" of [the adapters reference](../reference/adapters.md#summary), `/api/v1/adapters` and the service's page in Settings say which. For one that does not tell people apart, keep its address off the networks of whoever should not use it, or [put it behind your identity provider](../how-to/put-apps-behind-the-same-provider.md). A plain link, and a service of the `web` adapter, are an address and nothing more.
 - **It does not silence other services.** An alert, a health check, a workload, a container, a machine, a DNS record or an update may carry the name of a hidden service, because a service the reader does see says it. Hide that one too, or grant only some of its capabilities (`only`).
 - **It does not cut what the owner wrote**: the inventory, the links of `[topology]`, the names under `[network]` and the notes file are given whole to whoever reads the lab.
 - **It does not keep it from who administers the server.** Operators find every service in Settings and may change the rules, which is audited.
