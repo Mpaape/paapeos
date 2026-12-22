@@ -102,8 +102,8 @@ version() { dpkg-query -W -f '${Version}' "$1"; }
 offered() {
   sleep 9
   cli updates scan
-  cli updates list --json | jq -e --arg item "$item" '.scan.items[] |
-    select((.installed.item | tostring) == $item or .installed.item == $item) | .appliable'
+  cli updates list --json |
+    jq -e '.scan.items[] | select(.installed.item.kind == "packages" and .installed.item.name == "live") | .appliable'
 }
 live_until 90 "the machine's update" offered
 boot=$(cat /proc/sys/kernel/random/boot_id)
