@@ -40,7 +40,7 @@ const CREDENTIAL_KEY: &str = "paapeos-tv-credential";
 /// The device authorization grant of RFC 8628, as the server asks for it.
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
-/// Seconds more to wait between polls after each `slow_down` (RFC 8628 Â§3.5).
+/// Seconds more to wait between polls after each `slow_down` (RFC 8628 §3.5).
 const SLOW_DOWN_SECS: u64 = 5;
 
 /// A place of the application.
@@ -1169,7 +1169,7 @@ async fn signin(shown: u32, server: String) {
                 &authorization.user_code,
                 "Approve this television on a device where you are signed in.",
                 Some(format!(
-                    "{} Â· the code expires in {minutes} min",
+                    "{} · the code expires in {minutes} min",
                     authorization.verification_uri
                 )),
                 false,
