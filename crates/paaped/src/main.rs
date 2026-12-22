@@ -566,6 +566,7 @@ async fn serve(
         let adapters = paapeos_app::updates::Adapters {
             inventories,
             registry: built.registry,
+            indexes: None,
             contents: built.contents,
             advisories: built.advisories,
             signals: built.signals,
