@@ -41,6 +41,11 @@ The person has a second sign-in, in the library, and the address in the
 configuration must be one their browser reaches, or the links lead nowhere.
 Favourites are not per person until the port asks as each person.
 
+A magic packet is a broadcast of the local network: a server in a container
+or pod network does not reach the computer with it, and nothing says so. It
+needs host networking, a directed broadcast the router lets through, or a
+server on that network. A wait that was stopped leaves the packet sent.
+
 ## Alternatives
 
 - Running an emulator in paapeOS: a large surface to maintain, licences to
