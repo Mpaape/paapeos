@@ -69,8 +69,8 @@ pub enum BundleError {
 #[crate::async_trait]
 pub trait BundleStore: Send + Sync {
     /// Appends `bytes` at `offset` to the bundle `digest`, and answers its
-    /// size. A piece that ends where the bundle already ends is a resend
-    /// and changes nothing.
+    /// size. Of a piece sent again only what the bundle does not have yet
+    /// is added, often nothing.
     ///
     /// # Errors
     ///
