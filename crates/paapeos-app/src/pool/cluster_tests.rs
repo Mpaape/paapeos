@@ -97,6 +97,7 @@ fn node(name: &str, identity: &str) -> RunnerNode {
             disk_free_bytes: 100 << 30,
             usage: Vec::new(),
             interfaces: Vec::new(),
+            power: None,
         },
     }
 }
@@ -945,6 +946,7 @@ async fn the_agent_of_a_node_never_touches_what_the_server_runs() {
             disk_free_bytes: 0,
             usage: Vec::new(),
             interfaces: Vec::new(),
+            power: None,
         },
         held: Vec::new(),
     };

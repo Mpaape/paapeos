@@ -303,6 +303,18 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry(
         "GET",
+        "/device/invite",
+        "people invite",
+        Tui::Gap("show a single-use link and QR code on the terminal"),
+    ),
+    entry(
+        "POST",
+        "/device/invite",
+        "people invite",
+        Tui::Gap("show a single-use link and QR code on the terminal"),
+    ),
+    entry(
+        "GET",
         "/device",
         "--",
         Tui::Gap("a person approves in a browser, never a program"),
@@ -705,6 +717,18 @@ pub const ROUTES: &[Entry] = &[
     entry("POST", "/api/v1/home/actions", "home act", Tui::Module("home")),
     entry("GET", "/api/v1/games", "games", Tui::Module("games")),
     entry("GET", "/api/v1/games/ui", "games", Tui::Module("games")),
+    entry(
+        "GET",
+        "/api/v1/games/library",
+        "games",
+        Tui::Gap("the tab shows the games section; searching is the command"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/games/library/ui",
+        "games",
+        Tui::Gap("the tab shows the games section; searching is the command"),
+    ),
     entry("GET", "/api/v1/projects", "projects", Tui::Module("projects")),
     entry("GET", "/api/v1/projects/ui", "projects", Tui::Module("projects")),
     entry(

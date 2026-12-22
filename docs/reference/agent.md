@@ -38,6 +38,7 @@ enough.
 | `--label KEY=VALUE` | | none | A label the machine announces, repeatable. Every key goes under `self.` (`zone=attic` is `self.zone`), and a policy never trusts it; only an operator gives the labels a profile may require. A tool is announced the same way: `tool.cargo=1.100` is `self.tool.cargo`. |
 | `--max-tasks` | | one per processor | The most attempts it runs at once (1 to 1024). |
 | `--storage-group` | | none | The group of machines whose scratch space is the same storage, so its free space is counted once. |
+| `--phone` | | no | The machine is a phone: `[pool.power]` rules it, and only tasks of a profile whose `phones` allows it run there. It is kept in the state file. |
 | `--ca` | | none | A certificate authority (PEM file) to trust for the server, besides the usual ones. It is kept in the state file. |
 | `--identity` | | the system's | The machine's physical identity, any text (hashed), for systems whose own id is not unique, such as cloned virtual machines. |
 | `--gpu SPEC` | | none | A GPU the agent cannot detect (on Windows and macOS, or not NVIDIA's on Linux), repeatable: `id=0,name=TEXT,vendor=TEXT,memory=24GiB`; only `id` is required. It is kept in the state file and replaces a detected GPU of the same id. |
@@ -57,6 +58,19 @@ Heartbeats send the latest available load sample while the next sample is
 measured independently. After a partition, the first successful heartbeat
 wakes the work poll and pending reports, so a retry backoff does not delay
 them after the connection returns.
+
+A sample of a machine with a battery says its charge, whether it is on
+external power, the battery's temperature and whether the system slows the
+processors down for heat. Linux reads them from
+`/sys/class/power_supply` and `/sys/class/thermal`, leaving out the
+batteries of mice and other devices; the temperature is the battery's own,
+or that of a thermal zone named after it. Windows and macOS report nothing.
+What the server does with it is in `[pool.power]` of the
+[configuration](configuration.md#poolpower).
+
+`join --phone` (and `install --phone`, or `phone = true` in `state.toml`)
+says the machine is a phone: `[pool.power]` rules it, and only tasks of a
+profile whose `phones` allows it run there.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -97,7 +111,7 @@ upgrades the agent and restarts it.
 |---|---|---|
 | `--url` | | The server's address. Needed to join; an agent that joined needs neither it nor a token to upgrade. |
 | `--token` | `PAAPEOS_ENROLMENT_TOKEN` | The enrolment token. Prefer the variable. It is handed to the join through its environment only: never an argument, a unit or a file, and never printed. Given again on an agent that joined, it joins again. |
-| `--name`, `--label`, `--max-tasks`, `--storage-group`, `--ca`, `--identity`, `--gpu` | | As for `join`. `--ca` must be readable by the agent's account. |
+| `--name`, `--label`, `--max-tasks`, `--storage-group`, `--ca`, `--identity`, `--gpu`, `--phone` | | As for `join`. `--ca` must be readable by the agent's account. |
 | `--dry-run` | | Print the plan and change nothing (also without root). |
 
 What it does, per system (`--dir` is not used: the directory is the

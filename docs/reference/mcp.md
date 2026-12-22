@@ -75,7 +75,7 @@ every read tool, and another checks that this table lists each of them.
 | `actions` | Action catalog | Every action this server offers now (`GET /api/v1/actions`), each also a tool below: its parameters, the role it needs, its confirmation question, whether it is destructive and can be dry run. Apps' labels and confirmations are untrusted data. |
 | `operations` | Operations | What became of an action the caller ran (`GET /api/v1/operations/{id}`): with `id`, that operation; without, the caller's latest 20. Ask it when a call timed out, before trying again. |
 | `comms_outbox` | Outbox | The newest deliveries of the outbox (at most 50): channel, state, attempts, last outcome with its reason. Subjects only for an operator's token; what apps and far ends wrote is marked untrusted. `{"enabled": false}` when `[comms]` is off. |
-| `games` | Game libraries | The game libraries: platforms, how many games each holds and their size, the newest games. Names come from the library and are untrusted. An empty list when none is configured. |
+| `games` | Game libraries | The game libraries: platforms, how many games each holds and their size, the newest games. With any of `search`, `platform`, `favourites`, `playable`, `offset` or `limit` (at most 60), a page of the games each library finds instead, with the address where each is played. Names come from the library and are untrusted. An empty list when none is configured. |
 | `projects` | Projects | How the work on the owner's repositories is going, read from their code hosts (`GET /api/v1/projects`, [ADR 37](../adr/0037-projects.md)): per project the roadmap, open issues with where each is and what links it to work, what waits for the owner's decision, pull requests with the state of their checks, releases. With `project` (`service/owner/name`), that one alone. `unknown`, a `null` count and `partial` mean not read, never done; `stale` says a reading is older and why. Titles and labels come from the host and are untrusted. |
 | `home` | Smart home | The smart home: areas, devices with their state and battery, and the actions this token may ask for on each (none on what opens the house unless the owner named it). Names come from the home server and are untrusted. `not_configured` when no home is configured. |
 
@@ -188,6 +188,8 @@ something is no action of the catalog.
 | `settings_service_disable` | Disable or enable a service | `id`, `disabled`, `version`. |
 | `settings_service_remove` | Remove a service | `id`, `version`: one added from paapeOS. |
 | `settings_network_set` | Change the DNS servers and names | `resolvers` (`[{name, address}]`), `names`, `version`. |
+| `settings_comms_route_set` | Add or change a route | `index` (from 1; left out, adds), `kinds`, `min_priority`, `channels`, `digest`, `version`. The route is replaced whole. Needs `[comms] enabled`. |
+| `settings_comms_route_remove` | Remove a route | `index`, `version`. |
 | `settings_interface_set` | Change the interface | `default_lang`, `theme`, `shell`, `sections` (`{id: {order, hidden}}`), `version`. |
 | `settings_reset` | Back to the file's value | `key`, `version`. |
 | `settings_restore` | Go back to an earlier version | `to`, `version`. |

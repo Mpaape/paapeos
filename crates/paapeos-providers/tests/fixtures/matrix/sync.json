@@ -1,0 +1,216 @@
+{
+  "next_batch": "s34_3_0_1_1_1_1_5_0_1_1_1_1_1",
+  "account_data": {
+    "events": []
+  },
+  "device_one_time_keys_count": {
+    "signed_curve25519": 0
+  },
+  "device_unused_fallback_key_types": [],
+  "rooms": {
+    "join": {
+      "!2mpAWHZs-7JHeJTF_sklt7xWVh6uLLi1wvO3pHeY3pg": {
+        "timeline": {
+          "events": [
+            {
+              "content": {
+                "algorithm": "m.megolm.v1.aes-sha2",
+                "ciphertext": "AwgAEpAB",
+                "device_id": "LIVE",
+                "sender_key": "live",
+                "session_id": "live"
+              },
+              "event_id": "$TR3Q1FsRVnrTQrFN-uyFLb21j7-HCUy97XTBoqc-NNc",
+              "origin_server_ts": 1797963464255,
+              "sender": "@bo:example.org",
+              "type": "m.room.encrypted",
+              "unsigned": {
+                "age": 258,
+                "membership": "join"
+              }
+            }
+          ],
+          "prev_batch": "s34_3_0_1_1_1_1_5_0_1_1_1_1_1",
+          "limited": false
+        },
+        "state_after": {
+          "events": [
+            {
+              "content": {
+                "algorithm": "m.megolm.v1.aes-sha2"
+              },
+              "event_id": "$PVO5W6hJE9qTccw3X3DZoUKvaFezLjqFGSJ7PhIGLu4",
+              "origin_server_ts": 1797963464167,
+              "sender": "@bo:example.org",
+              "state_key": "",
+              "type": "m.room.encryption",
+              "unsigned": {
+                "age": 346
+              }
+            },
+            {
+              "content": {
+                "displayname": "bo",
+                "membership": "join"
+              },
+              "event_id": "$PO46B1SbRmp0w1lQFfhKw1iuVjco0sar2H6vNlGDJME",
+              "origin_server_ts": 1797963464144,
+              "sender": "@bo:example.org",
+              "state_key": "@bo:example.org",
+              "type": "m.room.member",
+              "unsigned": {
+                "age": 369
+              }
+            }
+          ]
+        },
+        "account_data": {
+          "events": []
+        },
+        "ephemeral": {
+          "events": []
+        },
+        "unread_notifications": {
+          "notification_count": 1,
+          "highlight_count": 0
+        },
+        "summary": {
+          "m.joined_member_count": 2,
+          "m.invited_member_count": 0,
+          "m.heroes": [
+            "@bo:example.org"
+          ]
+        }
+      },
+      "!T4gvNh650_JDu335AjWKz0UQwKc4R6DUtDRSQXZEQHA": {
+        "timeline": {
+          "events": [
+            {
+              "content": {
+                "body": "Before the change",
+                "msgtype": "m.text"
+              },
+              "event_id": "$Lm8VA0Kcsit-refsh2GpEzUIbdcACEN2SNgQbYXTwGQ",
+              "origin_server_ts": 1797963464027,
+              "sender": "@bo:example.org",
+              "type": "m.room.message",
+              "unsigned": {
+                "age": 486,
+                "membership": "join"
+              }
+            }
+          ],
+          "prev_batch": "s34_3_0_1_1_1_1_5_0_1_1_1_1_1",
+          "limited": true
+        },
+        "state_after": {
+          "events": [
+            {
+              "content": {
+                "algorithm": "m.megolm.v1.aes-sha2"
+              },
+              "event_id": "$o2smRs5rleEjrUVWDE7qsleWIGzh2hEr_ctNuGCkaBg",
+              "origin_server_ts": 1797963464084,
+              "sender": "@bo:example.org",
+              "state_key": "",
+              "type": "m.room.encryption",
+              "unsigned": {
+                "age": 429
+              }
+            },
+            {
+              "content": {
+                "name": "New name"
+              },
+              "event_id": "$Oifs-YqO8n6nBEuWBTVjbw432Qy58hYDiALEIqnUsHo",
+              "origin_server_ts": 1797963464056,
+              "sender": "@bo:example.org",
+              "state_key": "",
+              "type": "m.room.name",
+              "unsigned": {
+                "age": 457,
+                "prev_content": {
+                  "name": "Old name"
+                },
+                "prev_sender": "@bo:example.org",
+                "replaces_state": "$uj2F_gtMpdTITL0RuN9EmsknojvzIj2eJ2fjCw7Jyrk"
+              }
+            }
+          ]
+        },
+        "account_data": {
+          "events": []
+        },
+        "ephemeral": {
+          "events": []
+        },
+        "unread_notifications": {
+          "notification_count": 1,
+          "highlight_count": 0
+        },
+        "summary": {
+          "m.joined_member_count": 2,
+          "m.invited_member_count": 0
+        }
+      },
+      "!UBtTb9JaTJvJMQz6v4GeTb-UG_wjtB2JQmNupMaNS-8": {
+        "timeline": {
+          "events": [
+            {
+              "content": {
+                "body": "Ana, dinner at 8?",
+                "m.mentions": {
+                  "user_ids": [
+                    "@ana:example.org"
+                  ]
+                },
+                "msgtype": "m.text"
+              },
+              "event_id": "$McMvXjbi_OGTnsghd9T3nsdq-NYY69H20DiOWlE_66M",
+              "origin_server_ts": 1797963464430,
+              "sender": "@bo:example.org",
+              "type": "m.room.message",
+              "unsigned": {
+                "age": 83,
+                "membership": "join"
+              }
+            }
+          ],
+          "prev_batch": "s33_3_0_1_1_1_1_5_0_1_1_1_1_1",
+          "limited": true
+        },
+        "state_after": {
+          "events": [
+            {
+              "content": {
+                "name": "Family"
+              },
+              "event_id": "$0077GNzyOuHKx6O3safyWNmvRK5xUYoz-IEr6W2EbU8",
+              "origin_server_ts": 1797963464326,
+              "sender": "@bo:example.org",
+              "state_key": "",
+              "type": "m.room.name",
+              "unsigned": {
+                "age": 187
+              }
+            }
+          ]
+        },
+        "account_data": {
+          "events": []
+        },
+        "ephemeral": {
+          "events": []
+        },
+        "unread_notifications": {
+          "notification_count": 2,
+          "highlight_count": 1
+        },
+        "summary": {
+          "m.joined_member_count": 2,
+          "m.invited_member_count": 0
+        }
+      }
+    }
+  }
+}

@@ -11,8 +11,9 @@ use paapeos_core::api::pool::{
 use paapeos_core::model::Role;
 use paapeos_core::pool::{
     Arch, AttemptRef, AttemptState, Connectivity, EnvVar, Isolation, Joined, LogStream, Os,
-    Outcome, Priority, ProcessSpec, Profile, RefusalKind, Registration, RetryPolicy, RunnerKind,
-    Sample, StoreResult, Submission, Submitted, TaskQuery, TaskRequest, TaskSpec, TaskState,
+    Outcome, Power, Priority, ProcessSpec, Profile, RefusalKind, Registration, RetryPolicy,
+    RunnerKind, Sample, StoreResult, Submission, Submitted, TaskQuery, TaskRequest, TaskSpec,
+    TaskState,
 };
 use paapeos_core::ports::{MachineRegistry, ManualClock, ProviderResult, TaskStore};
 use paapeos_store::{MemoryStore, RedbStore};
@@ -227,6 +228,7 @@ impl Agent {
             disk_free_bytes: 100 << 30,
             usage: Vec::new(),
             interfaces: Vec::new(),
+            power: None,
         }
     }
 
@@ -794,6 +796,45 @@ async fn a_second_enrolment_of_the_same_machine_replaces_the_first() {
     assert_eq!(lab.state(id).await, TaskState::Uncertain);
     let late = first.report(pool, attempt, success()).await;
     assert_eq!(kind(late), PoolRefusalKind::OldIncarnation);
+}
+
+// ------------------------------------------------------------- the machine's power
+
+#[tokio::test]
+async fn an_impossible_power_report_is_refused_and_heat_is_remembered() {
+    let lab = lab();
+    let pool = &lab.pool;
+    let mut agent = Agent::enrol(pool, "phone").await;
+    for (percent, celsius, accepted, hot) in [
+        (101, 30, false, false),
+        (50, 900, false, false),
+        (50, 46, true, true),
+        // Still cooling: not 3 degrees under the limit yet.
+        (50, 43, true, true),
+        (50, 40, true, false),
+    ] {
+        let sample = Sample {
+            power: Some(Power {
+                battery_percent: Some(percent),
+                temperature_millicelsius: Some(celsius * 1000),
+                ..Power::default()
+            }),
+            ..agent.sample()
+        };
+        let request = HeartbeatRequest {
+            incarnation: agent.incarnation,
+            sample,
+            held: Vec::new(),
+        };
+        let answer = pool.heartbeat(agent.id, request).await;
+        if accepted {
+            answer.unwrap();
+        } else {
+            assert_eq!(kind(answer), PoolRefusalKind::Invalid);
+        }
+        let machine = pool.machine(agent.id).await.unwrap().machine;
+        assert_eq!(machine.resting.hot, hot, "{celsius}");
+    }
 }
 
 // ------------------------------------------------------------- the agent's clocks

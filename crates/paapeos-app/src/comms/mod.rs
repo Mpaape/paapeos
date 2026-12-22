@@ -43,12 +43,12 @@ use paapeos_core::api::comms::{
 };
 use paapeos_core::comms::{
     fixed_address, AddressKind, CommsSettings, Delivery, DeliveryId, DeliveryState, Message,
-    MessageKind, NewDelivery, NewMessage, OutboxQuery, Outcome, Priority, Reason, Recipient,
+    MessageKind, NewDelivery, NewMessage, OutboxQuery, Outcome, Priority, Reason, Recipient, Route,
 };
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
 use paapeos_core::ports::{AuditLog, Channel, Clock, OutboxStore, ProviderError};
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 use tokio::sync::Notify;
 
@@ -114,7 +114,8 @@ pub struct Comms {
     store: Arc<dyn OutboxStore>,
     audit: Arc<dyn AuditLog>,
     clock: Arc<dyn Clock>,
-    settings: CommsSettings,
+    /// Replaced whole when the routes change ([`Comms::set_routes`]).
+    settings: RwLock<Arc<CommsSettings>>,
     channels: BTreeMap<String, Arc<dyn Channel>>,
     wake: Notify,
     /// Every operator action is audited, refusals included, so each
@@ -153,7 +154,7 @@ impl Comms {
             store,
             audit,
             clock,
-            settings,
+            settings: RwLock::new(Arc::new(settings)),
             channels,
             wake: Notify::new(),
             throttle: crate::Throttle::default(),
@@ -161,10 +162,24 @@ impl Comms {
         })
     }
 
-    /// The `[comms]` settings.
+    /// The `[comms]` settings in force.
     #[must_use]
-    pub fn settings(&self) -> &CommsSettings {
-        &self.settings
+    pub fn settings(&self) -> Arc<CommsSettings> {
+        self.settings
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Routes messages published from now on by `routes` (ADR 30); those
+    /// already queued keep their channel. The caller has checked them against
+    /// the channels of the configuration.
+    pub fn set_routes(&self, routes: Vec<Route>) {
+        let mut settings = self
+            .settings
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        Arc::make_mut(&mut settings).routes = routes;
     }
 
     /// Waits until something may be due, or `period` passed.
@@ -176,12 +191,12 @@ impl Comms {
     fn address(&self, channel: &dyn Channel, recipient: &Recipient) -> Result<String, String> {
         match channel.address_kind() {
             AddressKind::Email => self
-                .settings
+                .settings()
                 .email_of(recipient)
                 .ok_or_else(|| format!("{recipient} has no e-mail address in [comms.users]")),
             AddressKind::Topic => match recipient {
                 Recipient::User(name) => self
-                    .settings
+                    .settings()
                     .user(name)
                     .and_then(|user| user.push_topic.clone())
                     .or_else(|| channel.default_address()),
@@ -213,12 +228,12 @@ impl Comms {
                 channel: channel.to_string(),
                 address,
                 state: DeliveryState::Batched,
-                due_at: self.settings.digest.next(now),
+                due_at: self.settings().digest.next(now),
                 last: None,
             };
         }
         let quiet = self
-            .settings
+            .settings()
             .quiet_hours
             .as_ref()
             .and_then(|quiet| quiet.until(now, message.kind, message.priority));
@@ -264,7 +279,7 @@ impl Comms {
                 source: source.to_string(),
                 created_at: now,
                 deliveries: planned,
-                dedup_since: now.saturating_sub(self.settings.dedup_seconds),
+                dedup_since: now.saturating_sub(self.settings().dedup_seconds),
             })
             .await
             .map_err(unavailable)?;
@@ -299,7 +314,7 @@ impl Comms {
         let now = self.clock.now_unix();
         let mut planned = Vec::new();
         let mut skipped = Vec::new();
-        for routed in self.settings.route(message.kind, message.priority) {
+        for routed in self.settings().route(message.kind, message.priority) {
             let Some(channel) = self.channels.get(&routed.channel) else {
                 continue;
             };

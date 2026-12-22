@@ -1,0 +1,318 @@
+//! The client's own pages, before the shell opens: the server's address,
+//! the code to approve and what went wrong, in the person's language. They
+//! follow the desktop client's pages, whose style and script they use, and
+//! talk back only through [`paapeos_desktop::page::Message`].
+//!
+//! Everything typed or sent by the server is written as text, never as
+//! markup.
+
+use crate::auth::FinishError;
+use crate::entry::Refusal;
+use paapeos_client::ClientError;
+use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_desktop::page::{escape, SCRIPT, STYLE};
+use paapeos_desktop::signin::SignInError;
+
+/// Why the address page is shown again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Problem {
+    /// What was typed cannot be used.
+    Refused(Refusal),
+    /// The server did not answer.
+    Unreachable {
+        /// The server's address.
+        url: String,
+        /// What the connection said.
+        reason: String,
+    },
+    /// The server answered something the client cannot go on with.
+    Server {
+        /// The server's address.
+        url: String,
+        /// What it said.
+        reason: String,
+    },
+    /// The server no longer accepts this device.
+    Revoked,
+    /// A person denied the sign-in.
+    Denied,
+    /// The code expired before it was approved.
+    Expired,
+    /// The credential could not be kept.
+    Vault {
+        /// What the system said.
+        reason: String,
+    },
+}
+
+impl Problem {
+    /// What to say about `error`, met while talking to `url`.
+    #[must_use]
+    pub fn client(url: &str, error: &ClientError) -> Problem {
+        let (url, reason) = (url.to_owned(), error.to_string());
+        match error {
+            ClientError::Unreachable(_) | ClientError::Timeout(_) => {
+                Problem::Unreachable { url, reason }
+            }
+            _ => Problem::Server { url, reason },
+        }
+    }
+
+    /// What to say about a sign-in at `url` that did not finish.
+    #[must_use]
+    pub fn finish(url: &str, error: &FinishError) -> Problem {
+        match error {
+            FinishError::Client(error) | FinishError::Approval(SignInError::Client(error)) => {
+                Problem::client(url, error)
+            }
+            FinishError::Approval(SignInError::Denied) => Problem::Denied,
+            FinishError::Approval(SignInError::Expired) => Problem::Expired,
+            FinishError::Approval(error) => Problem::Server {
+                url: url.to_owned(),
+                reason: error.to_string(),
+            },
+            FinishError::Vault(error) => Problem::Vault {
+                reason: error.to_string(),
+            },
+        }
+    }
+
+    fn text(&self, i18n: &I18n, lang: Lang) -> String {
+        let t = |key| i18n.t(lang, key).to_owned();
+        let at =
+            |key, url: &str, reason: &str| t(key).replace("{url}", url).replace("{reason}", reason);
+        match self {
+            Problem::Refused(Refusal::Address) => t("android.refused.address"),
+            Problem::Refused(Refusal::Insecure) => t("android.refused.https"),
+            Problem::Refused(Refusal::Ticket) => t("android.refused.ticket"),
+            Problem::Refused(Refusal::Invitation) => t("android.refused.invitation"),
+            Problem::Unreachable { url, reason } => at("desktop.unreachable", url, reason),
+            Problem::Server { url, reason } => at("android.problem.server", url, reason),
+            Problem::Revoked => t("android.revoked"),
+            Problem::Denied => t("desktop.denied"),
+            Problem::Expired => t("desktop.expired"),
+            Problem::Vault { reason } => t("android.problem.vault").replace("{reason}", reason),
+        }
+    }
+}
+
+/// A page of the client.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Screen {
+    /// Which server.
+    Address {
+        /// What is in the field.
+        value: String,
+        /// Why it is asked again, if it is.
+        problem: Option<Problem>,
+    },
+    /// Reaching the server.
+    Connecting {
+        /// The server's address.
+        url: String,
+    },
+    /// Waiting for a person to approve the code.
+    Approval {
+        /// The code.
+        user_code: String,
+        /// Where to approve it.
+        verification_uri: String,
+        /// Seconds until the code expires.
+        expires_in: u64,
+    },
+}
+
+/// The language of the system's locale tag, such as `pt-BR`; English when
+/// there is none or paapeOS does not speak it.
+#[must_use]
+pub fn language(tag: Option<&str>) -> Lang {
+    tag.and_then(Lang::parse).unwrap_or(Lang::En)
+}
+
+/// The page for `screen`, in `lang`.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_android::page::{render, Screen};
+/// use paapeos_core::presentation::i18n::{I18n, Lang};
+///
+/// let screen = Screen::Connecting { url: "https://paapeos.example.org/".into() };
+/// let html = render(&screen, &I18n::load()?, Lang::En);
+/// assert!(html.contains("Connecting to https://paapeos.example.org/"));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[must_use]
+pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
+    let t = |key: &str| escape(i18n.t(lang, key));
+    let change = || {
+        format!(
+            "<button class=\"plain\" data-send=\"change_address\">{}</button>",
+            t("desktop.problem.address")
+        )
+    };
+    let body = match screen {
+        Screen::Address { value, problem } => format!(
+            "<h1>{}</h1><p>{}</p>\
+             <form id=\"address\"><label for=\"url\">{}</label>\
+             <input id=\"url\" name=\"url\" type=\"text\" inputmode=\"url\" autocomplete=\"url\" \
+             autocapitalize=\"none\" spellcheck=\"false\" required value=\"{}\">{}\
+             <button type=\"submit\">{}</button></form>",
+            t("desktop.address.title"),
+            t("android.address.lead"),
+            t("desktop.address.label"),
+            escape(value),
+            problem
+                .as_ref()
+                .map(|problem| format!(
+                    "<p class=\"problem\" role=\"alert\">{}</p>",
+                    escape(&problem.text(i18n, lang))
+                ))
+                .unwrap_or_default(),
+            t("desktop.address.open"),
+        ),
+        Screen::Connecting { url } => format!(
+            "<p class=\"quiet\">{}</p>{}",
+            escape(&i18n.t(lang, "desktop.connecting").replace("{url}", url)),
+            change(),
+        ),
+        Screen::Approval {
+            user_code,
+            verification_uri,
+            expires_in,
+        } => {
+            let uri = escape(verification_uri);
+            // Only a web address is ever a link: never a script.
+            let place = if verification_uri.starts_with("https://")
+                || verification_uri.starts_with("http://")
+            {
+                format!("<a href=\"{uri}\">{uri}</a>")
+            } else {
+                uri
+            };
+            format!(
+                "<h1>{}</h1><p>{}<br>{place}</p><p class=\"code\">{}</p><p>{}</p>\
+                 <p class=\"quiet\">{}</p>{}",
+                t("desktop.signin.title"),
+                t("android.approve.lead"),
+                escape(user_code),
+                t("android.approve.check"),
+                escape(
+                    &i18n
+                        .t(lang, "desktop.signin.waiting")
+                        .replace("{minutes}", &expires_in.div_ceil(60).to_string())
+                ),
+                change(),
+            )
+        }
+    };
+    format!(
+        "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <title>paapeOS</title><style>{STYLE}a{{overflow-wrap:anywhere}}</style></head>\
+         <body><main>{body}</main><script>{SCRIPT}</script></body></html>",
+        lang.code()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn every_screen() -> Vec<Screen> {
+        let url = || "https://paapeos.example.org/".to_owned();
+        let reason = || "synthetic reason".to_owned();
+        let mut screens: Vec<Screen> = [
+            Problem::Refused(Refusal::Address),
+            Problem::Refused(Refusal::Insecure),
+            Problem::Refused(Refusal::Ticket),
+            Problem::Refused(Refusal::Invitation),
+            Problem::Unreachable {
+                url: url(),
+                reason: reason(),
+            },
+            Problem::Server {
+                url: url(),
+                reason: reason(),
+            },
+            Problem::Revoked,
+            Problem::Denied,
+            Problem::Expired,
+            Problem::Vault { reason: reason() },
+        ]
+        .into_iter()
+        .map(|problem| Screen::Address {
+            value: url(),
+            problem: Some(problem),
+        })
+        .collect();
+        screens.push(Screen::Connecting { url: url() });
+        screens.push(Screen::Approval {
+            user_code: "ABCD-EFGH".into(),
+            verification_uri: url(),
+            expires_in: 600,
+        });
+        screens
+    }
+
+    #[test]
+    fn every_text_of_every_page_is_there_in_three_languages() {
+        let i18n = I18n::load().unwrap();
+        for screen in every_screen() {
+            let pages = Lang::ALL.map(|lang| render(&screen, &i18n, lang));
+            for (page, lang) in pages.iter().zip(Lang::ALL) {
+                assert!(page.contains(&format!("lang=\"{}\"", lang.code())));
+                for missing in ["android.", "desktop.", "{url}", "{reason}", "{minutes}"] {
+                    // The example address holds none of these.
+                    assert!(!page.contains(missing), "{lang:?} {screen:?}: {missing}");
+                }
+            }
+            assert!(pages[0] != pages[1] && pages[0] != pages[2] && pages[1] != pages[2]);
+        }
+    }
+
+    #[test]
+    fn what_was_typed_or_sent_is_text_and_never_markup() {
+        let i18n = I18n::load().unwrap();
+        let hostile = "\"><script>alert(1)</script>".to_owned();
+        for screen in [
+            Screen::Address {
+                value: hostile.clone(),
+                problem: Some(Problem::Server {
+                    url: hostile.clone(),
+                    reason: hostile.clone(),
+                }),
+            },
+            Screen::Connecting {
+                url: hostile.clone(),
+            },
+            Screen::Approval {
+                user_code: hostile.clone(),
+                verification_uri: format!("https://example.org/{hostile}"),
+                expires_in: 60,
+            },
+        ] {
+            let page = render(&screen, &i18n, Lang::En);
+            assert!(!page.contains("<script>alert"), "{page}");
+            assert!(page.contains("&quot;&gt;&lt;script&gt;"));
+        }
+        let script = render(
+            &Screen::Approval {
+                user_code: "ABCD".into(),
+                verification_uri: "javascript:alert(1)".into(),
+                expires_in: 60,
+            },
+            &i18n,
+            Lang::En,
+        );
+        assert!(!script.contains("href="));
+    }
+
+    #[test]
+    fn the_systems_language_is_used_when_paapeos_speaks_it() {
+        assert_eq!(language(Some("pt-BR")), Lang::Pt);
+        assert_eq!(language(Some("es-419")), Lang::Es);
+        assert_eq!(language(Some("de-DE")), Lang::En);
+        assert_eq!(language(None), Lang::En);
+    }
+}

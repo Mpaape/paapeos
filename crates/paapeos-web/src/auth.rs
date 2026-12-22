@@ -38,7 +38,7 @@
 use paapeos_app::credentials::{CredentialError, Credentials, Issue};
 use paapeos_app::device_login::{
     self, AdmissionNotice, Admitted, Approver, Decision, DeviceAdmission, DeviceError,
-    DeviceLogins, DeviceRequest, NewInvitation, Poll, Redeemer, Waiting,
+    DeviceLogins, DeviceRequest, InvitedPerson, NewInvitation, Poll, Redeemer, Redeeming, Waiting,
 };
 use paapeos_app::sessions::{Checked, NewSession, Policy, Renewal, SessionError, Sessions};
 use paapeos_app::sso::{LogoutTarget, SignedIn, Sso};
@@ -46,7 +46,7 @@ use paapeos_core::credentials::{
     split_token, ActorKind, CredentialRecord, IssuedCredential, NewCredential, CREDENTIAL_PREFIX,
 };
 use paapeos_core::model::{time, AuditEvent, Principal, Role};
-use paapeos_core::people::{Asker, OwnGrant};
+use paapeos_core::people::{Asker, Own, OwnGrant};
 use paapeos_core::pool::MachineId;
 use paapeos_core::ports::{AuditLog, SessionStore, StateStore};
 use paapeos_core::roster::{Roster, PERSON_ORIGIN};
@@ -233,6 +233,22 @@ pub(crate) struct ProviderSession {
     pub remember: bool,
 }
 
+/// What the holder of a personal API token asks for a device they approve.
+pub(crate) struct Asked<'a> {
+    /// The role; the lesser of theirs and viewer when absent.
+    pub role: Option<Role>,
+    /// Whether a browser stays signed in.
+    pub remember: bool,
+    /// A program's name.
+    pub name: Option<&'a str>,
+    /// What a program reads of their own things (ADR 52).
+    pub reads: Vec<Own>,
+}
+
+/// Why a device let in for someone else is granted nothing to read.
+pub(crate) const NOT_ANOTHERS: &str =
+    "only your own program is granted what you own, never a device let in for someone else";
+
 /// Whom an approved device is for: a program's own name, or the person it
 /// is let in for when that is not the approver (ADR 22, 43).
 #[derive(Clone, Copy, Default)]
@@ -374,6 +390,9 @@ pub(crate) struct Resumed {
     /// Whether it was let in for a person (ADR 44): a program holding it
     /// is that person's own device, not a program acting for them.
     pub(crate) for_person: bool,
+    /// What a program approved from another device reads of its
+    /// approver's own things (ADR 52).
+    pub(crate) grant: Option<OwnGrant>,
     /// The digest of the secret the request presented.
     presented: SecretDigest,
 }
@@ -765,14 +784,20 @@ impl Auth {
     /// when they were removed from the roster, nor when the person of
     /// that name now is another one (ADR 44).
     fn still_owned(&self, record: &CredentialRecord) -> bool {
+        self.still_the_same(&record.owner, record.owner_generation)
+    }
+
+    /// Whether `owner`, who granted something at access generation `then`,
+    /// is still the same person with the same access.
+    fn still_the_same(&self, owner: &str, then: Option<u64>) -> bool {
         let Ok(roster) = self.roster.read() else {
             return false;
         };
-        let owner = paapeos_core::credentials::holder(&record.owner);
+        let owner = paapeos_core::credentials::holder(owner);
         if roster.removed(owner) {
             return false;
         }
-        match (record.owner_generation, roster.access_generation(owner)) {
+        match (then, roster.access_generation(owner)) {
             (Some(then), Some(now)) => then == now,
             (Some(_), None) => false,
             (None, None | Some(0)) => true,
@@ -973,6 +998,9 @@ impl Auth {
             principal: holder.clone(),
             origin: self.token_origin(token),
             origin_role: holder.role,
+            // A configured token is a person signing in as themselves.
+            by_person: true,
+            owner_generation: self.roster().access_generation(&holder.name),
             device: if from.is_empty() {
                 "API".to_string()
             } else {
@@ -997,10 +1025,14 @@ impl Auth {
         bearer: &str,
         from: &str,
         code: &str,
-        role: Option<Role>,
-        remember: bool,
-        name: Option<&str>,
+        asked: Asked<'_>,
     ) -> Result<(), DeviceLoginError> {
+        let Asked {
+            role,
+            remember,
+            name,
+            reads,
+        } = asked;
         let by = self.token_approver(bearer, from)?;
         let role = role.unwrap_or_else(|| by.principal.role.min(Role::Viewer));
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
@@ -1008,7 +1040,11 @@ impl Auth {
             .decide_named(
                 &by,
                 code,
-                Decision::Approve { role, remember },
+                Decision::Approve {
+                    role,
+                    remember,
+                    reads,
+                },
                 name,
                 time::now_unix(),
             )
@@ -1028,6 +1064,94 @@ impl Auth {
         role: Role,
     ) -> Result<(String, String, u64), DeviceLoginError> {
         let by = self.token_approver(bearer, from)?;
+        self.make_invitation(&by, device, role, None).await
+    }
+
+    /// The same for the person `name` of the roster (ADR 44), by the
+    /// operator whose own token is `bearer`: the device that redeems it
+    /// signs in as them.
+    pub(crate) async fn invite_person_with_token(
+        &self,
+        bearer: &str,
+        from: &str,
+        name: &str,
+    ) -> Result<(String, String, u64), DeviceLoginError> {
+        let by = self.token_approver(bearer, from)?;
+        self.invite_person(&by, name).await
+    }
+
+    /// The same for the browser session `session` of `principal`, which
+    /// needs the operator's own proof, as letting a device in does: the
+    /// token the session was opened with, `confirm`, typed again, or a fresh
+    /// sign-in at the provider.
+    pub(crate) async fn invite_person_with_session(
+        &self,
+        principal: &Principal,
+        session: &str,
+        confirm: &str,
+        name: &str,
+    ) -> Result<(String, String, u64), DeviceLoginError> {
+        let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
+        let sessions = self
+            .sessions
+            .as_ref()
+            .ok_or(DeviceLoginError::Unavailable)?;
+        let record = sessions
+            .session(session)
+            .await
+            .map_err(DeviceLoginError::Sessions)?
+            .ok_or(DeviceLoginError::Unavailable)?;
+        let now = time::now_unix();
+        if !self.confirmed(&record, confirm, now) {
+            devices
+                .count_failed_proof(principal, now)
+                .await
+                .map_err(DeviceLoginError::Refused)?;
+            return Err(DeviceLoginError::Refused(DeviceError::NotAllowed(
+                "to invite a device for someone, prove it is you".to_string(),
+            )));
+        }
+        let by = Approver {
+            session: Some(record.id),
+            principal: principal.clone(),
+            origin: record.origin,
+            origin_role: record.origin_role,
+            device: record.device,
+            by_person: record.kind == SessionKind::Browser,
+            owner_generation: self.roster().access_generation(&principal.name),
+        };
+        self.invite_person(&by, name).await
+    }
+
+    async fn invite_person(
+        &self,
+        by: &Approver,
+        name: &str,
+    ) -> Result<(String, String, u64), DeviceLoginError> {
+        let roster = self.roster();
+        let target = roster.get(name).ok_or_else(|| {
+            DeviceLoginError::Refused(DeviceError::NotAllowed(format!(
+                "\"{name}\" is not a person of this house"
+            )))
+        })?;
+        let person = InvitedPerson {
+            name: name.to_string(),
+            generation: target.access_generation,
+            identity_generation: target.generation,
+        };
+        // Their device names itself when it redeems; until then, theirs.
+        let device = name.to_string();
+        self.make_invitation(by, device, target.role, Some(person))
+            .await
+    }
+
+    async fn make_invitation(
+        &self,
+        by: &Approver,
+        device: String,
+        role: Role,
+        person: Option<InvitedPerson>,
+    ) -> Result<(String, String, u64), DeviceLoginError> {
         if !self.remembers() {
             return Err(DeviceLoginError::Unavailable);
         }
@@ -1036,12 +1160,13 @@ impl Auth {
         let id = random_hex::<4>().map_err(|_| DeviceLoginError::NoRandomness)?;
         let lifetime = devices
             .invite(
-                &by,
+                by,
                 NewInvitation {
                     id: id.clone(),
                     secret: SecretDigest(digest(&ticket)),
                     device,
                     role,
+                    person,
                 },
                 time::now_unix(),
             )
@@ -1055,6 +1180,24 @@ impl Auth {
         ticket.len() == 64 && ticket.bytes().all(|b| b.is_ascii_hexdigit())
     }
 
+    /// Whether `record`'s holder proved just now that it is them: the token
+    /// the session was opened with, typed again, or a sign-in at the
+    /// identity provider just now. A copy of the cookie alone is neither.
+    fn confirmed(&self, record: &SessionRecord, confirm: &str, now: u64) -> bool {
+        // A sign-in at the provider counts only when the person
+        // authenticated there again during it (not a provider session
+        // that was still open), less than five minutes ago, in this
+        // browser itself rather than one it approved.
+        self.token(confirm)
+            .is_some_and(|token| self.token_origin(token) == record.origin)
+            || (record.kind == SessionKind::Browser
+                && record.approved_from.is_none()
+                && self
+                    .sso
+                    .as_ref()
+                    .is_some_and(|sso| sso.fresh(&record.origin, now)))
+    }
+
     /// Spends the invitation `ticket` for `by` and opens its session.
     /// [`Collected::Invalid`] for a ticket that is not an invitation's
     /// shape; unknown, spent and expired ones are refused alike
@@ -1063,14 +1206,25 @@ impl Auth {
         &self,
         ticket: &str,
         by: &Redeemer,
+        notice: Option<&AdmissionNotice<'_>>,
     ) -> Result<Collected, DeviceLoginError> {
         if !Self::ticket_shape(ticket) {
             return Ok(Collected::Invalid);
         }
         let now = time::now_unix();
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
+        let roster = self.roster();
+        let standing = |name: &str| {
+            roster
+                .get(name)
+                .map(|person| (person.role, person.access_generation))
+        };
+        let check = Redeeming {
+            standing: &standing,
+            notice,
+        };
         let grant = devices
-            .redeem(&SecretDigest(digest(ticket)), by, now)
+            .redeem(&SecretDigest(digest(ticket)), by, &check, now)
             .await
             .map_err(DeviceLoginError::Refused)?;
         let (record, secret) = self
@@ -1093,8 +1247,12 @@ impl Auth {
             |id, secret| {
                 let mut principal = grant.principal;
                 // An invited native client gets its own audit identity, just
-                // like an unnamed program approved through a short code.
-                if grant.kind == SessionKind::Device && !principal.name.contains('/') {
+                // like an unnamed program approved through a short code. One
+                // invited for a person is that person's own (ADR 44).
+                if grant.kind == SessionKind::Device
+                    && !principal.name.contains('/')
+                    && !grant.origin.starts_with(PERSON_ORIGIN)
+                {
                     principal.name = format!("{}/program-{}", principal.name, &id[..8]);
                 }
                 NewSession {
@@ -1107,6 +1265,8 @@ impl Auth {
                     device: grant.device,
                     approved_from: Some(grant.approved_from),
                     approved_by: grant.approved_by,
+                    reads: grant.reads,
+                    owner_generation: grant.owner_generation,
                     remember: grant.remember,
                 }
             },
@@ -1232,13 +1392,25 @@ impl Auth {
             }
         };
         let csrf = self.csrf_for(&record.id)?;
+        // A program such a device approved (`ana/laptop`) has a person's
+        // origin too, but is a program all the same.
+        let for_person =
+            record.origin.starts_with(PERSON_ORIGIN) && !record.principal.name.contains('/');
+        let grant =
+            (kind == SessionKind::Device && !for_person && !record.reads.is_empty()).then(|| {
+                OwnGrant {
+                    person: paapeos_core::credentials::holder(&record.principal.name).to_string(),
+                    reads: record.reads,
+                }
+            });
         Some(Resumed {
             principal,
             id: record.id,
             csrf,
             kind,
             remember: record.remember,
-            for_person: record.origin.starts_with(PERSON_ORIGIN),
+            for_person,
+            grant,
             presented,
         })
     }
@@ -1264,6 +1436,16 @@ impl Auth {
     /// the same role (or the sign-in with the provider it came from is
     /// still trusted at `now`): the principal it gives now, or why not.
     fn still_valid(&self, record: &SessionRecord, now: u64) -> Result<Principal, String> {
+        // What a program was granted to read ends with the access its
+        // approver had then (ADR 52), however they signed in.
+        if !record.reads.is_empty()
+            && !self.still_the_same(&record.principal.name, record.owner_generation)
+        {
+            return Err(format!(
+                "the access of who let \"{}\" read their things changed: its session is ended",
+                record.principal.name
+            ));
+        }
         if record.origin.starts_with(SSO_ORIGIN) {
             // Signed in with the provider: valid while single sign-on is on,
             // with the same provider, client id and role mapping, for a
@@ -1633,8 +1815,18 @@ impl Auth {
             .ok_or(DeviceLoginError::Unavailable)?;
         // Let in for someone else (ADR 44): the device gets that person's
         // role, so the confirmation below is asked for that role.
-        let person = match (person.map(str::trim).filter(|p| !p.is_empty()), decision) {
-            (Some(name), Decision::Approve { remember, .. }) => {
+        let person = match (person.map(str::trim).filter(|p| !p.is_empty()), &decision) {
+            (
+                Some(name),
+                Decision::Approve {
+                    remember, reads, ..
+                },
+            ) => {
+                if !reads.is_empty() {
+                    return Err(DeviceLoginError::Refused(DeviceError::NotAllowed(
+                        NOT_ANOTHERS.to_string(),
+                    )));
+                }
                 let roster = self.roster();
                 let target = roster.get(name).ok_or_else(|| {
                     DeviceLoginError::Refused(DeviceError::NotAllowed(format!(
@@ -1648,7 +1840,7 @@ impl Auth {
                     },
                     target.access_generation,
                     target.generation,
-                    remember,
+                    *remember,
                 ))
             }
             _ => None,
@@ -1657,27 +1849,15 @@ impl Auth {
             (Some((person, _, _, remember)), Decision::Approve { .. }) => Decision::Approve {
                 role: person.role,
                 remember: *remember,
+                reads: Vec::new(),
             },
             (_, decision) => decision,
         };
-        if let Decision::Approve { role, .. } = decision {
-            // Either the token this session was opened with, typed again,
-            // or a sign-in at the identity provider just now: a copy of the
-            // cookie alone is not enough to hand out a role that may act.
-            let now = time::now_unix();
-            // A sign-in at the provider counts only when the person
-            // authenticated there again during it (not a provider session
-            // that was still open), less than five minutes ago, in this
-            // browser itself rather than one it approved.
-            let confirmed = self
-                .token(confirm)
-                .is_some_and(|token| self.token_origin(token) == record.origin)
-                || (record.kind == SessionKind::Browser
-                    && record.approved_from.is_none()
-                    && self
-                        .sso
-                        .as_ref()
-                        .is_some_and(|sso| sso.fresh(&record.origin, now)));
+        if let Decision::Approve { role, .. } = &decision {
+            let role = *role;
+            // A copy of the cookie alone is not enough to hand out a role
+            // that may act.
+            let confirmed = self.confirmed(&record, confirm, time::now_unix());
             // Letting a device in as someone else asks for it whatever
             // their role (ADR 44): whoever approves holds that device.
             if (role.may_act() || person.is_some()) && !confirmed {
@@ -1703,6 +1883,8 @@ impl Auth {
             origin: record.origin,
             origin_role: record.origin_role,
             device: record.device,
+            by_person: record.kind == SessionKind::Browser,
+            owner_generation: self.roster().access_generation(&principal.name),
         };
         if let Some((person, generation, identity_generation, remember)) = person {
             let notice = notice.ok_or(DeviceLoginError::Unavailable)?;
@@ -1842,6 +2024,8 @@ impl Auth {
                     // A device let in from Settings, with no session behind
                     // it, ends with nobody's session.
                     approved_by: grant.approved_by.clone(),
+                    reads: grant.reads.clone(),
+                    owner_generation: grant.owner_generation,
                     remember: grant.remember,
                 },
                 now,
@@ -2169,6 +2353,49 @@ mod tests {
         assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
         assert_eq!(parse_hash(&hash), Some(digest(&one)));
         assert_eq!(hash_token(&format!(" {one}\n")), hash, "spaces are trimmed");
+    }
+
+    #[test]
+    fn what_was_granted_ends_when_the_approvers_access_changes() {
+        let auth = with_store(&entry("phone", "operator", PHONE), &Arc::default());
+        let person = |access: u64| {
+            let raw = format!("[people.ana]\nrole = \"member\"\naccess_generation = {access}\n");
+            Roster::from_table(&toml::from_str(&raw).unwrap()).unwrap()
+        };
+        // Signed in with a provider, whose origin names no generation.
+        let mut record = SessionRecord {
+            id: "s1".to_string(),
+            principal: Principal {
+                name: "ana/laptop".to_string(),
+                role: Role::Member,
+            },
+            origin: format!("{SSO_ORIGIN}example"),
+            origin_role: Role::Member,
+            kind: SessionKind::Device,
+            device: String::new(),
+            approved_from: None,
+            approved_by: None,
+            reads: vec![Own::Messages],
+            owner_generation: Some(1),
+            remember: true,
+            created_at: 0,
+            last_used_at: 0,
+            expires_at: u64::MAX,
+            secrets: paapeos_core::session::SessionSecrets::new(SecretDigest([1; 32]), 0),
+            version: 1,
+        };
+        auth.set_roster(person(2));
+        let why = auth.still_valid(&record, 1).unwrap_err();
+        assert!(why.contains("access of who let"), "{why}");
+        // With the access it was granted under, only the sign-in is asked
+        // about; without a grant, the generation is not.
+        auth.set_roster(person(1));
+        let why = auth.still_valid(&record, 1).unwrap_err();
+        assert!(!why.contains("access of who let"), "{why}");
+        auth.set_roster(person(2));
+        record.reads.clear();
+        let why = auth.still_valid(&record, 1).unwrap_err();
+        assert!(!why.contains("access of who let"), "{why}");
     }
 
     #[test]

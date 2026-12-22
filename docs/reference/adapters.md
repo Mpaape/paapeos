@@ -340,22 +340,22 @@ Unread entries and feeds of a [Miniflux](https://miniflux.app/) feed reader, wri
 
 ## home-assistant
 
-A smart home through the [Home Assistant REST API](https://developers.home-assistant.io/docs/api/rest/) (read for Home Assistant 2026.12). `token_file` holds a long-lived access token (your profile in Home Assistant, Security, Long-lived access tokens). Shown in the section `home` ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), at `GET /api/v1/home` and with `paapeos home`.
+A smart home through the [Home Assistant REST API](https://developers.home-assistant.io/docs/api/rest/) (tried against Home Assistant 2026.12.3). `token_file` holds a long-lived access token (your profile in Home Assistant, Security, Long-lived access tokens) of an administrator: Home Assistant tells the areas to no one else, and with another person's token the devices show without them. Shown in the section `home` ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), at `GET /api/v1/home` and with `paapeos home`.
 
 | | |
 |---|---|
-| Reads | `GET /api/states` (every entity: state and attributes) and `POST /api/template`, a template that names each entity's area and device (`areas()`, `area_name`, `device_id`). When the template cannot be rendered the devices show without an area. |
-| Shows | Lights (with brightness), switches and `input_boolean`, fans, thermostats (measured and target temperature), covers, locks, alarm panels and scenes, by area; a battery from the entity's `battery_level` or from a battery sensor of the same device; at most 500 devices. |
+| Reads | `GET /api/states` (every entity: state and attributes) and `POST /api/template`, a template that names each entity's area and device (`areas()`, `area_name`, `device_id`). When the template cannot be rendered the devices show without an area; a token refused there is not used to ask for the areas again until it changes or paapeOS restarts, because Home Assistant counts each refusal as a failed sign-in. |
+| Shows | Lights (with brightness), switches and `input_boolean`, fans, thermostats (measured and target temperature), covers, locks, alarm panels and scenes, by area; a battery from the entity's `battery_level` or from a battery sensor of the same device, listed by itself when the device shows nothing else (a thermometer, a motion sensor); at most 500 devices. |
 | Opens the house | A lock, an alarm panel, and a cover whose `device_class` is not `awning`, `blind`, `curtain`, `damper`, `shade` or `shutter` (a door, gate, garage, window, or none) |
 | Acts | `POST /api/services/<domain>/<service>` with `entity_id`: `turn_on`, `turn_off`, `turn_on` with `brightness_pct`, `climate.set_temperature`, `cover.open_cover` and `close_cover`, `lock.lock` and `unlock`, `alarm_control_panel.alarm_arm_away` and `alarm_disarm`, `scene.turn_on`. Only what `[home] allow` names, for an operator, audited. |
 
 ## matrix
 
-One person's inbox on a Matrix homeserver, through the [Client-Server API](https://spec.matrix.org/v1.19/client-server-api/) (specification v1.19). `token_file` holds that person's access token (in Element: Settings, Help & About, Access token). `options.person` is the name of the person it belongs to, exactly as paapeOS knows them (an API token's `name`, or the name single sign-on gives): only a caller with that name ever reads it, operators included ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). One service per person; several are fine.
+One person's inbox on a Matrix homeserver, through the [Client-Server API](https://spec.matrix.org/v1.19/client-server-api/) (specification v1.19, tried against Synapse 1.167.1). `token_file` holds that person's access token (in Element: Settings, Help & About, Access token). `options.person` is the name of the person it belongs to, exactly as paapeOS knows them (an API token's `name`, or the name single sign-on gives): only a caller with that name ever reads it, operators included ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). One service per person; several are fine.
 
 | | |
 |---|---|
-| Reads | `GET /_matrix/client/v3/sync?timeout=0` with an inline filter (one timeline event per room; the state `m.room.name`, `m.room.canonical_alias` and `m.room.encryption`; no presence or account data), `GET /_matrix/client/v3/account/whoami`; one conversation with `GET /_matrix/client/v3/rooms/{roomId}/messages?dir=b&limit=50` and `GET .../state/m.room.encryption` and `.../state/m.room.name` (404 means none) |
+| Reads | `GET /_matrix/client/v3/sync` with `use_state_after=true`, a `timeout` under a second that differs in each request (Synapse answers the same request with the same answer for two minutes) and an inline filter (one timeline event per room; the state `m.room.name`, `m.room.canonical_alias` and `m.room.encryption`; no presence or account data), `GET /_matrix/client/v3/account/whoami`; one conversation with `GET /_matrix/client/v3/rooms/{roomId}/messages?dir=b&limit=50` and `GET .../state/m.room.encryption` and `.../state/m.room.name` (404 means none), and for a room without a name `.../state/m.room.canonical_alias` and `GET .../joined_members` |
 | Unread | `unread_notifications`: `notification_count`, and `highlight_count` for mentions |
 | Writes | `POST /_matrix/client/v3/rooms/{roomId}/read_markers` (`m.fully_read` and `m.read`), `PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/{txnId}` (`msgtype` `m.text`) |
 | Encryption | Not implemented. A room with `m.room.encryption` is listed as encrypted; none of its messages is shown and a reply to it is refused. `m.room.encrypted` events show as "Encrypted message". |
@@ -363,12 +363,14 @@ One person's inbox on a Matrix homeserver, through the [Client-Server API](https
 
 ## romm
 
-A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/) (read for RomM 5.5.2; each server also serves its own reference at `/api/docs`). `token_file` holds a client API token (`rmm_` and 64 hex characters, made in RomM under your profile's API tokens), with only the scopes `platforms.read` and `roms.read`. Shown in the section `games` ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), at `GET /api/v1/games` and with `paapeos games`.
+A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/) (read for RomM 5.5.2; each server also serves its own reference at `/api/docs`). `token_file` holds a client API token (`rmm_` and 64 hex characters, made in RomM under your profile's API tokens), with only the scopes `platforms.read` and `roms.read`. Shown in the section `games` ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), at `GET /api/v1/games`, searched at `GET /api/v1/games/library` and with `paapeos games`.
 
 | | |
 |---|---|
-| Reads | `GET /api/platforms` (each platform's `display_name`, `slug`, `rom_count`, `fs_size_bytes`) and `GET /api/roms?limit=10&order_by=created_at&order_dir=desc`, one page (`items`, `total`) of the newest games |
-| Shows | Platforms with at least one game, most first, with their size; how many games in all; the ten newest |
+| Reads | `GET /api/platforms` (each platform's `display_name`, `slug`, `rom_count`, `fs_size_bytes`) and `GET /api/roms?limit=10&order_by=created_at&order_dir=desc`, one page (`items`, `total`) of the newest games. A search is `GET /api/roms` by name with `search_term`, `platform_ids` (looked up by the platform's `slug`), `favorite`, `playable`, `limit` and `offset` ([ADR 50](../adr/0050-playing-games.md)) |
+| Shows | Platforms with at least one game, most first, with their size; how many games in all; the ten newest; a page of what a search finds |
+| Plays | Nothing: each title links to `<url>/rom/{id}`, whose Play button picks the player, so `url` must be an address the reader's browser reaches. RomM keeps the saves, for the RomM account that signs in there |
+| Favourites | Those of the account that owns the token |
 | Writes | Nothing |
 
 
@@ -532,4 +534,6 @@ Every adapter is tested against answers written from its product's documentation
 
 | Adapter | Product version | Date | How |
 |---|---|---|---|
+| `home-assistant` | 2026.12.3 | 2026-12-22 | [`house/home-assistant`](https://github.com/Mpaape/paapeos/blob/main/.github/live/house/home-assistant.sh): the `demo` integration; areas, devices and a battery; a light switched, dimmed and read back, a thermostat set, a scene run; a person who is not an administrator, a wrong token |
+| `matrix` | Synapse 1.167.1 | 2026-12-22 | [`house/matrix`](https://github.com/Mpaape/paapeos/blob/main/.github/live/house/matrix.sh): two people and three rooms; unread and mentions, a thread, a reply the other person receives, mark read, a renamed room; a reply to an encrypted room refused, a wrong token |
 | `miniflux` | 2.3.6 | 2026-12-22 | [`personal/miniflux`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/miniflux.sh): two feeds, three unread entries, a feed that fails to refresh, a wrong key |

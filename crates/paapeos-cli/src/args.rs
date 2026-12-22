@@ -9,6 +9,7 @@ use paapeos_core::model::Role as CoreRole;
 use paapeos_core::model::{Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{Arch, Input, MachineId, Os, TaskId};
 use paapeos_core::presentation::i18n::Lang;
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 /// paapeos: the state of a home lab, from a paapeOS server, in a terminal.
@@ -30,6 +31,69 @@ pub struct Cli {
     /// What to do.
     #[command(subcommand)]
     pub command: Command,
+}
+
+impl Cli {
+    /// Reads a command line.
+    ///
+    /// After `settings service`, `--url` and `--token-file` are the
+    /// service's. Every command also takes the server's under those names, so
+    /// they are read here as `--service-url` and `--service-token-file`:
+    /// taken for the server's, the operator's credential would be sent to
+    /// the service.
+    ///
+    /// # Errors
+    ///
+    /// When it is not a command line of `paapeos`; also for `--help` and
+    /// `--version`, as clap does.
+    pub fn read<I, T>(args: I) -> Result<Cli, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<OsString> + Clone,
+    {
+        let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+        let is_service = |read: &Result<Cli, clap::Error>| {
+            matches!(
+                read,
+                Ok(Cli {
+                    command: Command::Settings {
+                        command: Some(SettingsCommand::Service { .. }),
+                        ..
+                    },
+                    ..
+                })
+            )
+        };
+        let mut own = args.clone();
+        for arg in own
+            .iter_mut()
+            .skip_while(|arg| *arg != "settings")
+            .skip_while(|arg| *arg != "service")
+        {
+            let its = arg.to_str().and_then(|text| {
+                ["url", "token-file"].iter().find_map(|name| {
+                    let rest = text.strip_prefix("--")?.strip_prefix(name)?;
+                    (rest.is_empty() || rest.starts_with('='))
+                        .then(|| format!("--service-{name}{rest}"))
+                })
+            });
+            if let Some(its) = its {
+                *arg = its.into();
+            }
+        }
+        let as_service = Cli::try_parse_from(own);
+        if is_service(&as_service) {
+            return as_service;
+        }
+        // Another command, whose words may say `settings` and `service` too.
+        // An error in a `settings service` is told as that command's.
+        let plain = Cli::try_parse_from(args);
+        if is_service(&plain) {
+            as_service
+        } else {
+            plain
+        }
+    }
 }
 
 /// Options every command takes. Each also has an environment variable, and
@@ -315,8 +379,29 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<CommsCommand>,
     },
-    /// The game libraries: platforms, how many games, the newest ones.
-    Games,
+    /// The game libraries: platforms, how many games, the newest ones. With
+    /// a filter or a page, the games each library finds and where each is
+    /// played.
+    Games {
+        /// Text the libraries search their names for.
+        #[arg(long, value_name = "TEXT")]
+        search: Option<String>,
+        /// One platform, by its short name, such as `snes`.
+        #[arg(long, value_name = "SLUG")]
+        platform: Option<String>,
+        /// Only the favourites of the account the library is read with.
+        #[arg(long)]
+        favourites: bool,
+        /// Only what the library can play in a browser.
+        #[arg(long)]
+        playable: bool,
+        /// How many games to skip.
+        #[arg(long, value_name = "GAMES")]
+        offset: Option<usize>,
+        /// How many games to list, at most 60.
+        #[arg(long, value_name = "GAMES")]
+        limit: Option<usize>,
+    },
     /// How the work on your repositories is going (ADR 37): what waits
     /// for you, then one line per project. Read from the code hosts.
     Projects {
@@ -1354,12 +1439,13 @@ pub enum SettingsCommand {
     /// Every value that can be changed here, where it comes from (default,
     /// file, here), and the file's value.
     Show,
-    /// One part's screen: services, network, certificates, people,
-    /// interface or history; with an item, a service by id.
+    /// One part's screen: services, network, certificates, people, comms,
+    /// interface or history; with an item, a service by id or a route by
+    /// number.
     Open {
         /// The part.
         part: String,
-        /// A service's id.
+        /// A service's id, or a route's number.
         item: Option<String>,
     },
     /// The versions saved, newest first.
@@ -1374,13 +1460,14 @@ pub enum SettingsCommand {
         /// The name people read.
         #[arg(long)]
         name: Option<String>,
-        /// Where it answers.
-        #[arg(long)]
-        url: Option<String>,
-        /// The file holding its credential; give it again when --url
-        /// changes, or "" to send none.
+        /// Where it answers. After `service`, `--url` says the same.
+        #[arg(long, value_name = "URL")]
+        service_url: Option<String>,
+        /// The file holding its credential; give it again when its address
+        /// changes, or "" to send none. After `service`, `--token-file` says
+        /// the same.
         #[arg(long, value_name = "PATH")]
-        token_file: Option<String>,
+        service_token_file: Option<String>,
         /// Where it runs, in your words.
         #[arg(long)]
         runs_on: Option<String>,
@@ -1523,18 +1610,19 @@ pub enum PeopleCommand {
         #[arg(long, short = 'y')]
         yes: bool,
     },
-    /// Let in the device that shows CODE for a person, with your own
-    /// personal token as proof: it signs in as them, with their role.
+    /// Let a device in for a person, with your own personal token as proof:
+    /// it signs in as them, with their role. With CODE, the device that
+    /// shows it; without, prints a single-use link and QR code for theirs.
     Invite {
         /// Their name.
         name: String,
         /// The short code the new device shows, such as BCDF-GHJK.
-        code: String,
-        /// Keep a browser signed in across restarts.
-        #[arg(long)]
+        code: Option<String>,
+        /// Keep a browser signed in across restarts (a link always does).
+        #[arg(long, requires = "code")]
         remember: bool,
         /// Do not show what asks and ask before letting it in.
-        #[arg(long, short = 'y')]
+        #[arg(long, short = 'y', requires = "code")]
         yes: bool,
     },
     /// Sign one of a person's devices out, by its session id
@@ -1846,6 +1934,54 @@ pub enum CommsCommand {
         /// The delivery's number.
         id: u64,
         /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Which messages go to which channel (ADR 30). Alone, the routes.
+    Routes {
+        /// What to do; nothing to list the routes.
+        #[command(subcommand)]
+        command: Option<RoutesCommand>,
+        /// Expect this settings version from `settings show`; a later
+        /// version makes the server refuse the change as a conflict.
+        /// Without it, read the current version just before acting.
+        #[arg(long, global = true, value_name = "N")]
+        version: Option<u64>,
+    },
+}
+
+/// What `paapeos comms routes` does.
+#[derive(Debug, Clone, Subcommand)]
+#[command(disable_version_flag = true)]
+pub enum RoutesCommand {
+    /// Add a route, or replace one whole.
+    Set {
+        /// The route to replace, counted from 1; left out, one is added.
+        #[arg(long)]
+        index: Option<u64>,
+        /// A kind it takes (alert, notice, transactional or digest);
+        /// repeat for more, none for every kind.
+        #[arg(long = "kind", value_name = "KIND")]
+        kinds: Vec<String>,
+        /// The lowest priority it takes: low, normal, high or urgent; low
+        /// when left out.
+        #[arg(long)]
+        min_priority: Option<String>,
+        /// A channel of the configuration it sends to; repeat for more.
+        #[arg(long = "channel", value_name = "CHANNEL", required = true)]
+        channels: Vec<String>,
+        /// Collect into the next digest instead of sending at once.
+        #[arg(long)]
+        digest: bool,
+        /// Check everything, change nothing.
+        #[arg(long)]
+        test: bool,
+    },
+    /// Remove a route; the others keep their order.
+    Remove {
+        /// The route, counted from 1.
+        index: u64,
+        /// Do not ask for confirmation.
         #[arg(long, short = 'y')]
         yes: bool,
     },
@@ -2274,6 +2410,92 @@ mod tests {
         assert_eq!(cli.global.url.as_deref(), Some("https://x.example"));
         assert!(matches!(cli.command, Command::Infra));
         assert!(Cli::try_parse_from(["paapeos", "infra", "--lang", "de"]).is_err());
+    }
+
+    #[test]
+    fn the_address_of_a_service_is_never_the_servers() {
+        let read = |args: &[&str]| {
+            let cli = Cli::read(std::iter::once("paapeos").chain(args.iter().copied())).unwrap();
+            let Command::Settings {
+                command:
+                    Some(SettingsCommand::Service {
+                        service_url,
+                        service_token_file,
+                        ..
+                    }),
+                version,
+            } = cli.command
+            else {
+                panic!("not settings service");
+            };
+            (cli.global, service_url, service_token_file, version)
+        };
+        // As the reference documents it, with the server in the configuration.
+        let (server, url, file, _) = read(&[
+            "settings",
+            "service",
+            "films",
+            "--url",
+            "http://192.0.2.21:32400",
+            "--token-file=/srv/paapeos/films.token",
+            "--json",
+        ]);
+        assert_eq!((server.url, server.token_file), (None, None));
+        assert!(server.json);
+        assert_eq!(url.as_deref(), Some("http://192.0.2.21:32400"));
+        assert_eq!(file.as_deref(), Some("/srv/paapeos/films.token"));
+        // Both named: each keeps its own.
+        let (server, url, file, version) = read(&[
+            "--url",
+            "https://paapeos.homelab.example",
+            "--token-file",
+            "/home/ana/operator.token",
+            "settings",
+            "--version",
+            "7",
+            "service",
+            "wiki",
+            "--url",
+            "https://wiki.example.org",
+        ]);
+        assert_eq!(
+            server.url.as_deref(),
+            Some("https://paapeos.homelab.example")
+        );
+        assert_eq!(
+            server.token_file,
+            Some(PathBuf::from("/home/ana/operator.token"))
+        );
+        assert_eq!(url.as_deref(), Some("https://wiki.example.org"));
+        assert_eq!(file, None);
+        assert_eq!(version, Some(7));
+        // Only the server named: the service is not given its address, nor
+        // the file of the operator's credential.
+        let (server, url, file, _) = read(&[
+            "--url",
+            "https://paapeos.homelab.example",
+            "--token-file",
+            "/home/ana/operator.token",
+            "settings",
+            "service",
+            "wiki",
+            "--name",
+            "Wiki",
+        ]);
+        assert!(server.url.is_some() && server.token_file.is_some());
+        assert_eq!((url, file), (None, None));
+        // "" sends no credential, as its help says.
+        let (_, _, file, _) = read(&["settings", "service", "wiki", "--token-file", ""]);
+        assert_eq!(file.as_deref(), Some(""));
+        // Every other command reads its line as before.
+        let line = ["paapeos", "infra", "--url", "https://x.example"];
+        let cli = Cli::read(line).unwrap();
+        assert_eq!(cli.global.url.as_deref(), Some("https://x.example"));
+        assert!(Cli::read(["paapeos", "settings", "service"]).is_err());
+        let line =
+            "paapeos tasks run --profile small --url https://x.example -- settings service --url y";
+        let cli = Cli::read(line.split(' ')).unwrap();
+        assert_eq!(cli.global.url.as_deref(), Some("https://x.example"));
     }
 
     #[test]

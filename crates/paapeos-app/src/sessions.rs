@@ -32,6 +32,7 @@
 use crate::{ActionLimit, Admission, Throttle};
 use paapeos_core::credentials::holder;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
+use paapeos_core::people::Own;
 use paapeos_core::ports::{AuditLog, SessionStore};
 use paapeos_core::session::{
     GraceSecret, IssuedSecret, SecretDigest, SecretMatch, SessionKind, SessionRecord,
@@ -137,6 +138,12 @@ pub struct NewSession {
     /// did, or the origin of the API token that approved or invited it
     /// (see [`SessionRecord::approved_by`]).
     pub approved_by: Option<String>,
+    /// What a program reads of its approver's own things (see
+    /// [`SessionRecord::reads`]).
+    pub reads: Vec<Own>,
+    /// The approver's access generation, when they granted `reads` (see
+    /// [`SessionRecord::owner_generation`]).
+    pub owner_generation: Option<u64>,
     /// Whether they asked to stay signed in on this device; a program's
     /// credential always is. Ignored when sessions do not survive a
     /// restart.
@@ -165,6 +172,8 @@ impl NewSession {
             device,
             approved_from: None,
             approved_by: None,
+            reads: Vec::new(),
+            owner_generation: None,
             remember,
         }
     }
@@ -438,6 +447,8 @@ impl Sessions {
             device: new.device,
             approved_from: new.approved_from,
             approved_by: new.approved_by,
+            reads: new.reads,
+            owner_generation: new.owner_generation,
             remember: (new.remember || new.kind == SessionKind::Device) && self.persistent,
             created_at: now,
             last_used_at: now,
@@ -833,10 +844,11 @@ pub(crate) fn describe(record: &SessionRecord) -> String {
         _ => "session",
     };
     let device: String = record.device.chars().take(60).collect();
+    let reads = crate::credentials::reading(holder(&record.principal.name), &record.reads);
     if device.is_empty() {
-        format!("{what} {}", record.id)
+        format!("{what} {}{reads}", record.id)
     } else {
-        format!("{what} {} ({device})", record.id)
+        format!("{what} {} ({device}){reads}", record.id)
     }
 }
 
@@ -948,6 +960,8 @@ mod tests {
             device: String::new(),
             approved_from: None,
             approved_by: None,
+            reads: Vec::new(),
+            owner_generation: None,
             remember: false,
             created_at: 0,
             last_used_at,

@@ -112,7 +112,7 @@ impl Comms {
     ///
     /// [`CommsError::Unavailable`] when the outbox cannot be used.
     pub async fn prune(&self) -> Result<usize, CommsError> {
-        let Some(before) = self.settings.prune_before(self.clock.now_unix()) else {
+        let Some(before) = self.settings().prune_before(self.clock.now_unix()) else {
             return Ok(0);
         };
         self.store
@@ -154,7 +154,7 @@ impl Comms {
         let mut unreachable: BTreeSet<String> = BTreeSet::new();
         for delivery in pending {
             let done = if unreachable.contains(&delivery.channel) {
-                let until = now + self.settings.retry.base_seconds.max(1);
+                let until = now + self.settings().retry.base_seconds.max(1);
                 self.hold(
                     &delivery,
                     until,
@@ -299,7 +299,7 @@ impl Comms {
         };
         let message = &stored.message;
         if let Some(until) = self
-            .settings
+            .settings()
             .quiet_hours
             .as_ref()
             .and_then(|quiet| quiet.until(now, message.kind, message.priority))
@@ -308,7 +308,7 @@ impl Comms {
                 .hold(&delivery, until, "held through quiet hours")
                 .await;
         }
-        let limit = self.settings.rate_limit;
+        let limit = self.settings().rate_limit;
         if limit.per_recipient > 0 {
             let since = now.saturating_sub(limit.window_seconds);
             let sent = self
@@ -378,9 +378,9 @@ impl Comms {
                 reason: Reason::Interrupted,
                 ..
             } if !exactly_once => (DeliveryState::Uncertain, delivery.due_at, Done::Uncertain),
-            Outcome::Deferred { retry_after, .. } if attempts < self.settings.retry.attempts => {
+            Outcome::Deferred { retry_after, .. } if attempts < self.settings().retry.attempts => {
                 let wait = self
-                    .settings
+                    .settings()
                     .retry
                     .backoff(attempts, jitter_seed(delivery.id.0, attempts))
                     .max(retry_after.unwrap_or(0));

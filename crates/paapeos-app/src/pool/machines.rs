@@ -750,6 +750,12 @@ impl Pool {
                 "invalid interface addresses".to_string(),
             ));
         }
+        if request.sample.power.is_some_and(|power| !power.valid()) {
+            return Err(refused(
+                PoolRefusalKind::Invalid,
+                "invalid power report".to_string(),
+            ));
+        }
         if request.held.len() > most || request.sample.usage.len() > most {
             return Err(refused(
                 PoolRefusalKind::Invalid,
@@ -786,7 +792,12 @@ impl Pool {
                 Err(error) => return Err(refused(PoolRefusalKind::State, error.to_string())),
             };
             let was_ready = self.ready(&machine, now);
-            let mut changes = Changes::new().machine(beat.machine.clone(), machine.version);
+            let power = self.settings.power;
+            let mut heard = beat.machine.clone();
+            heard.resting = power.resting(heard.resting, heard.power().as_ref());
+            // Cooled down or plugged in again: the queue may fit now.
+            let rested = !power.reasons(&machine).is_empty() && power.reasons(&heard).is_empty();
+            let mut changes = Changes::new().machine(heard, machine.version);
             for renewed in &beat.renewed {
                 changes = changes.attempt(renewed.clone());
             }
@@ -809,7 +820,7 @@ impl Pool {
                 )
                 .await?;
             }
-            if !was_ready && self.ready(&beat.machine, now) {
+            if rested || (!was_ready && self.ready(&beat.machine, now)) {
                 // Back online, or reconciled after a restart: the queue may
                 // fit now. An identical heartbeat does not run the scheduler.
                 self.wants_schedule();

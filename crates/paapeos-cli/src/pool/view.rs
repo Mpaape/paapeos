@@ -17,7 +17,7 @@ use paapeos_core::model::time::rfc3339;
 use paapeos_core::model::Health;
 use paapeos_core::pool::{
     Attempt, AttemptState, Connectivity, EnvVar, Input, Limit, LogStream, Machine, MachineId,
-    Reason, Requirements, Resource, Score, Task, TaskSpec, TaskState, REDACTED,
+    Power, Reason, Requirements, Resource, Score, Task, TaskSpec, TaskState, REDACTED,
 };
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::Lang;
@@ -87,7 +87,8 @@ fn attempt_state(texts: &Texts, state: AttemptState) -> Cell {
 }
 
 /// Whether the server hears from a machine and whether it drains, as one
-/// state: online is `●`, stale or draining `▲`, offline `✖`.
+/// state: online is `●`, stale or draining `▲`, offline `✖`; followed by
+/// what the machine says of its power.
 #[must_use]
 pub fn machine_state(texts: &Texts, view: &MachineView) -> Status {
     let mut health = match view.connectivity {
@@ -96,14 +97,38 @@ pub fn machine_state(texts: &Texts, view: &MachineView) -> Status {
         Connectivity::Offline => Health::Down,
         _ => Health::Unknown,
     };
-    let mut label = texts.t(&format!("cli.connectivity.{}", view.connectivity.slug()));
+    let mut parts = vec![texts.t(&format!("cli.connectivity.{}", view.connectivity.slug()))];
     if view.machine.drain {
         if health == Health::Up {
             health = Health::Degraded;
         }
-        label = format!("{label} · {}", texts.t("cli.pool.draining"));
+        parts.push(texts.t("cli.pool.draining"));
     }
-    Status { health, label }
+    if view.machine.phone {
+        parts.push(texts.t("cli.pool.phone"));
+    }
+    if let Some(power) = view.machine.power() {
+        if let Some(percent) = power.battery_percent {
+            parts.push(texts.fill("cli.pool.battery", &[("percent", &percent.to_string())]));
+        }
+        if let Some(charging) = power.charging {
+            parts.push(texts.t(if charging {
+                "cli.pool.plugged"
+            } else {
+                "cli.pool.unplugged"
+            }));
+        }
+        if let Some(millicelsius) = power.temperature_millicelsius {
+            parts.push(format!("{} °C", Power::celsius(millicelsius)));
+        }
+        if power.throttled {
+            parts.push(texts.t("cli.pool.reason.throttled"));
+        }
+    }
+    Status {
+        health,
+        label: parts.join(" · "),
+    }
 }
 
 /// Whether a machine takes new work now: online and not draining.
@@ -683,6 +708,17 @@ pub fn reason(texts: &Texts, reason: &Reason) -> String {
             "cli.pool.reason.arch",
             &[("wanted", wanted.slug()), ("has", has.slug())],
         ),
+        Reason::LowBattery { percent, min } => texts.fill(
+            "cli.pool.reason.low_battery",
+            &[("percent", &percent.to_string()), ("min", &min.to_string())],
+        ),
+        Reason::Hot {
+            millicelsius: Some(millicelsius),
+        } => texts.fill(
+            "cli.pool.reason.hot",
+            &[("degrees", &Power::celsius(*millicelsius).to_string())],
+        ),
+        Reason::Hot { .. } => texts.t("cli.pool.reason.throttled"),
         Reason::Os { wanted, has } => texts.fill(
             "cli.pool.reason.os",
             &[("wanted", wanted.slug()), ("has", has.slug())],

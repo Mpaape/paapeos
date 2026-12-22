@@ -126,12 +126,14 @@ impl Pool {
         // answer heartbeats.
         let reconciled_since = self.reconciled_since;
         let clocks = *timing;
+        let power = self.settings.power;
         let (machines, tasks, decided) = tokio::task::spawn_blocking(move || {
             let view = PoolView {
                 machines: &machines,
                 holdings: &holdings,
                 now,
                 timing: &clocks,
+                power: &power,
                 reconciled_since,
             };
             let decided = plan(&tasks, &view);

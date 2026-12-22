@@ -9,9 +9,10 @@ use crate::text::{clean, clean_document};
 use crate::{CliError, Texts};
 use clap::CommandFactory;
 use paapeos_client::{Client, ClientConfig, ClientError, DevicePoll, RestartOutcome, ToolInfo};
+use paapeos_core::games::{GameQuery, PAGE};
 use paapeos_core::model::{AuditOutcome, Health, Module};
 use paapeos_core::presentation::ui::{Block, Cell, Column, Tone};
-use paapeos_core::session::{DeviceRefusal, SessionKind};
+use paapeos_core::session::{DeviceInvitation, DeviceRefusal, SessionKind};
 use paapeos_core::Section;
 use serde_json::{json, Value};
 use std::io::{IsTerminal, Write};
@@ -60,7 +61,7 @@ where
     I: IntoIterator<Item = T>,
     T: Into<std::ffi::OsString> + Clone,
 {
-    let cli = match <Cli as clap::Parser>::try_parse_from(args) {
+    let cli = match Cli::read(args) {
         Ok(cli) => cli,
         Err(error) => error.exit(),
     };
@@ -232,19 +233,7 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
         Command::Sessions { action } => match action.as_ref().unwrap_or(&SessionsAction::List) {
             SessionsAction::Invite { role, name } => {
                 let invitation = client.invite_device(name, *role).await?;
-                if ctx.json {
-                    ctx.json_value(&json!(invitation))
-                } else {
-                    let heading = ctx.texts.fill(
-                        "cli.devices.invited",
-                        &[
-                            ("id", &clean(&invitation.id)),
-                            ("seconds", &invitation.expires_in.to_string()),
-                        ],
-                    );
-                    let qr = invitation_qr(&invitation.url, ctx.paint.color)?;
-                    ctx.write(&format!("{heading}\n{}\n{qr}", clean(&invitation.url)))
-                }
+                show_invitation(&invitation, "cli.devices.invited", name, &mut ctx)
             }
             SessionsAction::Approve {
                 code,
@@ -318,7 +307,25 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             crate::comms::run_screen_command(&client, command, fields, &mut ctx).await
         }
         Command::Comms { command } => crate::comms::run(&client, command.as_ref(), &mut ctx).await,
-        Command::Games => crate::games::run(&client, &mut ctx).await,
+        Command::Games {
+            search,
+            platform,
+            favourites,
+            playable,
+            offset,
+            limit,
+        } => {
+            let query = GameQuery {
+                search: search.clone(),
+                platform: platform.clone(),
+                favourites: *favourites,
+                playable: *playable,
+                offset: offset.unwrap_or(0),
+                // `--offset 0` asks for the first page, not for the overview.
+                limit: limit.or(offset.map(|_| PAGE)),
+            };
+            crate::games::run(&client, &query, &mut ctx).await
+        }
         Command::Projects { command } => {
             crate::projects::run(&client, command.as_ref(), &mut ctx).await
         }
@@ -1303,6 +1310,29 @@ pub(crate) fn describe_asking(
     )
 }
 
+/// An invitation just made: what the text `heading` says of it, its link
+/// and its QR code; `name` is whom or what it is for.
+pub(crate) fn show_invitation(
+    invitation: &DeviceInvitation,
+    heading: &str,
+    name: &str,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    if ctx.json {
+        return ctx.json_value(&json!(invitation));
+    }
+    let heading = ctx.texts.fill(
+        heading,
+        &[
+            ("id", &clean(&invitation.id)),
+            ("name", &clean(name)),
+            ("seconds", &invitation.expires_in.to_string()),
+        ],
+    );
+    let qr = invitation_qr(&invitation.url, ctx.paint.color)?;
+    ctx.write(&format!("{heading}\n{}\n{qr}", clean(&invitation.url)))
+}
+
 /// Each character encodes two rows of modules, with a four-module
 /// quiet zone. Keep the background light on a dark terminal.
 fn invitation_qr(link: &str, color: bool) -> Result<String, CliError> {
@@ -1361,6 +1391,19 @@ async fn sessions(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
             }
             if !tags.is_empty() {
                 device = format!("{device} ({})", tags.join(", "));
+            }
+            // What of their own a program's approver let it read (ADR 52).
+            if !session.reads.is_empty() {
+                let what: Vec<String> = session
+                    .reads
+                    .iter()
+                    .map(|own| ctx.t(&format!("own.{}", own.slug())))
+                    .collect();
+                let reads = ctx
+                    .t("sessions.reads")
+                    .replace("{person}", paapeos_core::credentials::holder(&session.name))
+                    .replace("{what}", &what.join(", "));
+                device = format!("{device} · {reads}");
             }
             vec![
                 Cell::code(&session.id),
