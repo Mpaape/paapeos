@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A machine of the pool with a battery reports its charge, whether it is plugged in, the battery's temperature and whether heat slows it down (Linux); the Pool screen and `paapeos pool` show them beside the machine's state ([issue 70](https://github.com/Mpaape/paapeos/issues/70)).
+- Phones in the pool: `paapeos-agent join --phone` says a machine is one. `[pool.power]` gives it no new task while it is unplugged, hot, low on charge or silent about its power, and a profile's `phones` (`never` by default, `allowed`, `only`) says whether its tasks may run there. `apply_to = "battery"` applies the same rules to laptops.
+
 ### Changed
 
 - The TV home menu keeps Library, Request a title and Apps in front. Open More for Activity, System and Diagnosis. Return restores the previous selection at each level.

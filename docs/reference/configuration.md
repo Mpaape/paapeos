@@ -229,6 +229,22 @@ without that, no script is served and the page says why.
 | `repository` | string | the project's | `owner/name` of the repository whose release workflow must have signed. |
 | `version` | string | this server's | The version of the agent the scripts install. |
 
+### `[pool.power]`
+
+When a machine's battery or heat keeps new tasks away from it; what it
+already runs goes on. By default only phones (machines whose agent joined
+with `--phone`) are ruled, so a laptop that takes work today still does.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `apply_to` | `"phones"`, `"battery"` | `"phones"` | `battery` also rules every other machine that reports a battery, laptops included. |
+| `on_battery` | `"refuse"`, `"allow"` | `"refuse"` | Whether a machine that is not plugged in takes new tasks. |
+| `min_battery_percent` | integer, 0 to 100 | `20` | Under this charge it takes none, plugged in or not, and again only from 5 points above it. |
+| `max_temperature_celsius` | integer, 20 to 100 | `45` | From this battery temperature it takes none, and again only 3 degrees under it. A machine the system slows down for heat counts as hot. |
+
+A phone that says nothing about its power takes no new task, with the
+reason `power_unknown`.
+
 ### `[pool.profiles.<name>]`
 
 Every task names a profile and gets only what it allows. A profile without
@@ -248,6 +264,7 @@ Every task names a profile and gets only what it allows. A profile without
 | `secrets` | list of strings | `[]` | Secrets its tasks may refer to, by name. |
 | `isolation` | `"required"`, `"best_effort"` | the task's | `required` makes every task need its limits enforced by the runner. |
 | `network` | boolean | allowed | `false` forbids its tasks the network: they run only on a runner that cuts it (the container runner), whatever their isolation, and wait with the reason `isolation` where there is none. |
+| `phones` | `"never"`, `"allowed"`, `"only"` | `"never"` | Whether its tasks may run on phones. With `max_cpu_millis`, `max_memory_bytes` and `max_timeout_seconds`, a profile that says `allowed` gives phones only small tasks. |
 
 ### `[pool.kubernetes]`
 

@@ -58,6 +58,19 @@ measured independently. After a partition, the first successful heartbeat
 wakes the work poll and pending reports, so a retry backoff does not delay
 them after the connection returns.
 
+A sample of a machine with a battery says its charge, whether it is on
+external power, the battery's temperature and whether the system slows the
+processors down for heat. Linux reads them from
+`/sys/class/power_supply` and `/sys/class/thermal`, leaving out the
+batteries of mice and other devices; the temperature is the battery's own,
+or that of a thermal zone named after it. Windows and macOS report nothing.
+What the server does with it is in `[pool.power]` of the
+[configuration](configuration.md#poolpower).
+
+`join --phone` (and `install --phone`, or `phone = true` in `state.toml`)
+says the machine is a phone: `[pool.power]` rules it, and only tasks of a
+profile whose `phones` allows it run there.
+
 | Option | Default | Meaning |
 |---|---|---|
 | `--grace-seconds` | `10` | How long an attempt asked to stop (cancelled, or the agent stopping) has before it is killed. |
