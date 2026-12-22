@@ -2621,6 +2621,8 @@
 "cli.trust.none_recorded" = "paapeos trust installed nothing on this machine: nothing to remove."
 "security.unknown.declarations_unreadable" = "The declarations could not be read, so what is declared is not known."
 "cli.security.cut_off" = "Loses access:"
+"cli.security.several_sources" = "Routes of several sources lead to it ({sources}): changing one proxy would leave the others as they are."
+"cli.security.proxy_not_supported" = "paapeOS cannot change who the proxy of {route} lets in."
 
 # Files (ADR 36)
 "files.title" = "Files"

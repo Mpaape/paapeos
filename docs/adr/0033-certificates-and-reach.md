@@ -1,6 +1,8 @@
 # 33. Certificates the house trusts, and services that stay in the house
 
-Date: 2026-12-17. Status: proposed.
+Date: 2026-12-17. Status: proposed, amended by
+[ADR 55](0055-certificates-and-proxies-outside-a-cluster.md): an ACME
+client of paapeOS's own, and proxies outside a cluster.
 
 ## Context
 
