@@ -69,6 +69,10 @@ pub enum Capability {
     Messages,
     /// A game library: platforms and games.
     Games,
+    /// Computers that stream games (ADR 50): off, free or busy, and woken
+    /// up.
+    #[serde(rename = "gaming-computers")]
+    GamingComputers,
     /// Projects on a code host (ADR 37): milestones, issues, pull requests
     /// with their checks, and releases of the repositories the owner named.
     Projects,
@@ -105,7 +109,7 @@ impl Capability {
     /// Every capability that feeds a built-in module or a section of the
     /// system, in the order the API lists them. The personal ones are in
     /// [`Capability::PERSONAL`].
-    pub const ALL: [Capability; 29] = [
+    pub const ALL: [Capability; 30] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -125,6 +129,7 @@ impl Capability {
         Capability::Home,
         Capability::Messages,
         Capability::Games,
+        Capability::GamingComputers,
         Capability::Projects,
         Capability::Photos,
         Capability::Images,
@@ -173,6 +178,7 @@ impl Capability {
             Capability::Home => "home",
             Capability::Messages => "messages",
             Capability::Games => "games",
+            Capability::GamingComputers => "gaming-computers",
             Capability::Projects => "projects",
             Capability::Photos => "photos",
             Capability::Images => "images",
@@ -222,7 +228,10 @@ impl Capability {
             }
             // A declared section shows it (ADR 26); its screen, as every
             // declared section's, is under the apps.
-            Capability::Home | Capability::Messages | Capability::Games => &[Module::Apps],
+            Capability::Home
+            | Capability::Messages
+            | Capability::Games
+            | Capability::GamingComputers => &[Module::Apps],
             // A declared section shows it too (ADR 37).
             Capability::Projects => &[Module::Apps],
             // The Studio's section shows it (ADR 29); its screen, as every

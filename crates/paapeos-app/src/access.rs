@@ -43,6 +43,7 @@ fn has_readers_of_its_own(capability: Capability) -> bool {
             capability,
             Capability::Home
                 | Capability::Games
+                | Capability::GamingComputers
                 | Capability::Projects
                 | Capability::Messages
                 | Capability::Photos
@@ -244,6 +245,7 @@ impl Visible {
             home: sourced.one(all.home.as_ref(), C::Home),
             inboxes: sourced.read(&all.inboxes, C::Messages),
             games: sourced.read(&all.games, C::Games),
+            gaming: sourced.read(&all.gaming, C::GamingComputers),
             projects: sourced.read(&all.projects, C::Projects),
             photos: sourced.by(&all.photos, C::Photos, |one| &one.service),
             images: sourced.by(&all.images, C::Images, |one| &one.service),
@@ -474,6 +476,7 @@ impl Service {
             throttle: root.throttle.clone(),
             operations: root.operations.clone(),
             follow: root.follow,
+            wakes: root.wakes.clone(),
             apps: root.apps.as_ref().map(|apps| {
                 if visible.rules_apps() {
                     Arc::new(apps.viewed(visible))

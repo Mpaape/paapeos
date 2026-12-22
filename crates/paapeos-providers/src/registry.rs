@@ -31,6 +31,7 @@ use crate::qbittorrent::{Login, QBittorrent};
 use crate::romm::Romm;
 use crate::seerr::Seerr;
 use crate::speedtest_tracker::SpeedTestTracker;
+use crate::sunshine::{Sunshine, SunshineOptions};
 use crate::vaultwarden::Vaultwarden;
 use crate::wger::Wger;
 use paapeos_core::config::ServiceEntry;
@@ -115,6 +116,8 @@ pub struct Plug {
     pub inbox: Option<Arc<dyn paapeos_core::messages::InboxProvider>>,
     /// A game library.
     pub games: Option<Arc<dyn paapeos_core::games::GameLibrary>>,
+    /// A computer that streams games (ADR 50).
+    pub gaming: Option<Arc<dyn paapeos_core::gaming::GamingComputer>>,
     /// Projects on a code host (ADR 37).
     pub projects: Option<Arc<dyn paapeos_core::projects::ProjectSource>>,
     /// One person's photo library (ADR 29).
@@ -167,6 +170,7 @@ impl Plug {
             (Capability::Home, self.home.is_some()),
             (Capability::Messages, self.inbox.is_some()),
             (Capability::Games, self.games.is_some()),
+            (Capability::GamingComputers, self.gaming.is_some()),
             (Capability::Projects, self.projects.is_some()),
             (Capability::Photos, self.photos.is_some()),
             (Capability::Images, self.images.is_some()),
@@ -468,6 +472,16 @@ pub const ADAPTERS: &[Adapter] = &[
         token: TokenUse::Required,
         accounts: Accounts::Own,
         build: romm,
+    },
+    Adapter {
+        name: "sunshine",
+        summary: "A gaming computer that streams with Sunshine: off, free or busy, and woken up over the network",
+        capabilities: &[Capability::GamingComputers],
+        needs_url: true,
+        options: &["mac", "broadcast", "apps", "wake_seconds"],
+        token: TokenUse::None,
+        accounts: Accounts::Shared,
+        build: sunshine,
     },
     Adapter {
         name: "immich",
@@ -1286,6 +1300,37 @@ fn tailscale(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn sunshine(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let text = |key| entry.string(key).map_err(|error| error.to_string());
+    let wake_seconds = match entry.options.get("wake_seconds") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_integer()
+                .and_then(|seconds| u64::try_from(seconds).ok())
+                .ok_or("options.wake_seconds must be a whole number")?,
+        ),
+    };
+    let options = SunshineOptions {
+        mac: text("mac")?,
+        broadcast: text("broadcast")?,
+        apps: entry
+            .strings("apps")
+            .map_err(|error| error.to_string())?
+            .unwrap_or_default(),
+        wake_seconds,
+    };
+    Ok(Plug {
+        gaming: Some(Arc::new(Sunshine::new(
+            cx.client.clone(),
+            url(entry),
+            entry.display_name(),
+            options,
+        )?)),
+        ..Plug::default()
+    })
+}
+
 fn romm(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
         games: Some(Arc::new(Romm::new(
@@ -1590,6 +1635,7 @@ fn plug_in(providers: &mut Providers, source: &str, plug: Plug) -> Result<(), St
     sourced(&mut providers.news, source, plug.news);
     sourced(&mut providers.inboxes, source, plug.inbox);
     sourced(&mut providers.games, source, plug.games);
+    sourced(&mut providers.gaming, source, plug.gaming);
     sourced(&mut providers.projects, source, plug.projects);
     providers.photos.extend(plug.photos);
     providers.images.extend(plug.images);
@@ -1711,11 +1757,12 @@ mod tests {
             "home-assistant",
             "matrix",
             "romm",
+            "sunshine",
         ]
         .iter()
         .map(|adapter| {
             let token = match *adapter {
-                "vaultwarden" => "",
+                "vaultwarden" | "sunshine" => "",
                 _ => "token_file = \"/run/k\"\n",
             };
             let person = match *adapter {
@@ -1750,6 +1797,7 @@ mod tests {
         assert_eq!(p.home.map(|h| h.source).as_deref(), Some("home-assistant"));
         assert_eq!(ids(&p.inboxes), ["matrix"]);
         assert_eq!(ids(&p.games), ["romm"]);
+        assert_eq!(ids(&p.gaming), ["sunshine"]);
     }
 
     #[test]

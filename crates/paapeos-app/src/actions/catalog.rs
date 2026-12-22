@@ -50,6 +50,10 @@ pub const STUDIO_VIDEO: &str = "studio_video_submit";
 pub const STUDIO_BUILD: &str = "studio_build";
 /// Act on a device of the smart home.
 pub const HOME_ACT: &str = "home_act";
+/// Wakes a gaming computer and waits for its streaming service (ADR 50).
+pub const GAMING_WAKE: &str = "gaming_wake";
+/// Stops waiting for a gaming computer (ADR 50).
+pub const GAMING_WAKE_CANCEL: &str = "gaming_wake_cancel";
 /// Mark a conversation of the caller's inbox read.
 pub const MESSAGES_READ: &str = "messages_read";
 /// Reply in a conversation of the caller's inbox.
@@ -817,6 +821,25 @@ pub fn native() -> Vec<ActionSpec> {
                 HOME_ACT,
                 "Act on a smart-home device",
                 "Turn a device on or off, dim a light, set a thermostat or run a scene. Only devices the owner allowed in [home] allow; what opens the house (locks, alarms, doors, garage doors, windows) only by its exact id there, and with confirm: true, only when the owner asked for exactly that. Use it only when the owner asked. Audited and limited.",
+            )
+        }
+        .spec(),
+        Native {
+            follows: true,
+            params: vec![text("computer", 64, "The computer's [[services]] id, as GET /api/v1/games/computers lists it")],
+            ..Native::operator(
+                GAMING_WAKE,
+                "Wake a gaming computer",
+                "Send the wake-up packet to a gaming computer and wait for its streaming service. The operation succeeds when it answers and fails when the computer's wait ends. It starts no game and no stream. One wait per computer. Audited and limited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![text("computer", 64, "The computer's [[services]] id, as GET /api/v1/games/computers lists it")],
+            ..Native::operator(
+                GAMING_WAKE_CANCEL,
+                "Stop waiting for a computer",
+                "End the wait of a wake-up: its operation fails as cancelled. A wake-up packet already sent cannot be withdrawn, so the computer may still start. Audited.",
             )
         }
         .spec(),
