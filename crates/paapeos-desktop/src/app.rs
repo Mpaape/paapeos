@@ -11,16 +11,18 @@ use paapeos_desktop::links::{
     decide, in_service, Ask, Declared, DeclaredApp, Destination, Pace, Step,
 };
 use paapeos_desktop::page::{
-    message_from, native_navigation, render, take_native_navigation, Message, Screen, OWN_PAGE,
+    message_from, native_navigation, render, take_native_navigation, Message, Play, Screen,
+    OWN_PAGE,
 };
 use paapeos_desktop::place::{Area, Placement};
 use paapeos_desktop::profile;
 use paapeos_desktop::proxy::{admit, local_origin, Answer, Incoming, Proxy, SCHEME, SHELL_WEBVIEW};
 use paapeos_desktop::signin::{self, Credential, SignInError, Start};
+use paapeos_desktop::stream::{self, Next, Places};
 use paapeos_desktop::vault::{Keeper, Kept, SystemVault};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tao::dpi::{LogicalPosition, LogicalSize};
@@ -38,6 +40,11 @@ const PAGE_TIMEOUT: Duration = Duration::from_secs(30);
 /// How many windows and browser tabs may open in ten seconds: more than a
 /// person clicks, fewer than a page that opens them in a loop.
 const OPENINGS: usize = 5;
+
+/// How often a computer being woken is asked about again, and for how long:
+/// a little more than the longest wait the server allows.
+const PLAY_EVERY: Duration = Duration::from_secs(3);
+const PLAY_LONGEST: Duration = Duration::from_secs(16 * 60);
 
 /// What the program's tasks and handlers ask the window's loop to do.
 #[derive(Debug)]
@@ -64,6 +71,9 @@ enum UserEvent {
     FromService(Destination),
     /// A service's logo, found for its window.
     Logo(WindowId, Vec<u8>),
+    /// What became of reading a computer to play on, for the page of this
+    /// number.
+    Play(u64, Next),
 }
 
 /// Each shell webview has its own credential-bearing proxy slot. A retired
@@ -157,6 +167,11 @@ struct App {
     /// a service cannot use up the shell's.
     pace: Pace,
     service_pace: Pace,
+    /// The number of the page now shown: a computer read for an earlier one
+    /// starts nothing.
+    page: Arc<AtomicU64>,
+    /// What the person last asked to play: the computer and the app's place.
+    play: Option<(String, usize)>,
 }
 
 /// Opens paapeOS. Returns only when it cannot start; the window's loop
@@ -282,6 +297,8 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
         checking: Arc::new(AtomicBool::new(false)),
         pace: Pace::new(OPENINGS, Duration::from_secs(10)),
         service_pace: Pace::new(OPENINGS, Duration::from_secs(10)),
+        page: Arc::default(),
+        play: None,
     };
     match app.url.clone() {
         Some(url) => app.connect(url),
@@ -476,6 +493,7 @@ fn respond(answer: &Answer) -> http::Response<Vec<u8>> {
 
 impl App {
     fn show(&mut self, screen: Screen) {
+        self.page.fetch_add(1, Ordering::SeqCst);
         self.shared.own_loaded.store(false, Ordering::SeqCst);
         self.shared.own_page.store(true, Ordering::SeqCst);
         self.window.set_title("paapeOS");
@@ -619,6 +637,11 @@ impl App {
                     app.window.set_window_icon(Some(logo));
                 }
             }
+            UserEvent::Play(page, next) => {
+                if page == self.page.load(Ordering::SeqCst) {
+                    self.on_play(next);
+                }
+            }
         }
     }
 
@@ -679,6 +702,8 @@ impl App {
                     self.open_shell(Some(credential));
                 }
             }
+            Message::Back => self.load_shell(),
+            Message::PlayAgain => self.play(),
         }
     }
 
@@ -687,6 +712,13 @@ impl App {
             return;
         };
         proxy.set_credential(credential.as_ref().map(|c| c.expose().to_string()));
+        self.load_shell();
+        self.read_declared(credential);
+    }
+
+    /// Draws the shell in the main window, in place of a program's page.
+    fn load_shell(&mut self) {
+        self.page.fetch_add(1, Ordering::SeqCst);
         self.shared.own_page.store(false, Ordering::SeqCst);
         *write(&self.shared.native_pending) = None;
         self.shared.own_loaded.store(false, Ordering::SeqCst);
@@ -694,7 +726,90 @@ impl App {
         if let Err(error) = self.webview.load_url(&address) {
             eprintln!("paapeos-desktop: cannot open the shell: {error}");
         }
-        self.read_declared(credential);
+    }
+
+    /// Reads the computer to play on with the program's own credential, and
+    /// while it is being woken asks again, until it can be played or cannot.
+    fn play(&mut self) {
+        let (Some((computer, app)), Some(proxy)) = (self.play.clone(), self.shared.proxy()) else {
+            return;
+        };
+        self.show(Screen::Play {
+            computer: String::new(),
+            state: Play::Waiting,
+        });
+        let number = self.page.load(Ordering::SeqCst);
+        let page = self.page.clone();
+        let shared = self.shared.clone();
+        let unread = self.text("desktop.play.unread");
+        self.runtime.spawn(async move {
+            let started = std::time::Instant::now();
+            let mut waiting = None;
+            // Leaving the page ends the wait.
+            while page.load(Ordering::SeqCst) == number {
+                let answer = proxy
+                    .forward(Incoming {
+                        method: "GET".into(),
+                        path: "/api/v1/games/computers".into(),
+                        headers: Vec::new(),
+                        body: Vec::new(),
+                    })
+                    .await;
+                if answer.revoked {
+                    shared.send(UserEvent::Revoked);
+                }
+                let next = match serde_json::from_slice(&answer.body) {
+                    Ok(view) if answer.status == 200 => stream::next(&view, &computer, app),
+                    // One answer lost in a wait does not end it.
+                    _ => waiting
+                        .clone()
+                        .unwrap_or_else(|| Next::Failed(unread.clone())),
+                };
+                if matches!(next, Next::Wait { .. }) && started.elapsed() < PLAY_LONGEST {
+                    waiting = Some(next);
+                    tokio::time::sleep(PLAY_EVERY).await;
+                    continue;
+                }
+                shared.send(UserEvent::Play(number, next));
+                return;
+            }
+        });
+    }
+
+    /// Shows how far playing got, and starts the program when it can.
+    fn on_play(&mut self, next: Next) {
+        let (computer, state) = match next {
+            // A wait that ran out of time: it is still off.
+            Next::Wait { computer } | Next::Off { computer } => (computer, Play::Off),
+            Next::Failed(message) => (String::new(), Play::Failed { message }),
+            Next::Other { computer, program } => (
+                computer,
+                Play::Failed {
+                    message: self
+                        .text("desktop.play.other")
+                        .replace("{program}", &program),
+                },
+            ),
+            Next::Start {
+                computer,
+                host,
+                app,
+            } => {
+                let program = stream::PROGRAM.to_string();
+                let state = match stream::launch(&Places::here(), &host, &app) {
+                    Ok(()) => Play::Started { program },
+                    Err(stream::LaunchError::Missing) => Play::Missing { program },
+                    Err(error) => Play::Failed {
+                        message: self
+                            .text("desktop.play.cannot")
+                            .replace("{program}", &program)
+                            .replace("{reason}", &error.to_string()),
+                    },
+                };
+                (computer, state)
+            }
+        };
+        self.show(Screen::Play { computer, state });
     }
 
     /// Reads what the server declares, for the links of the shell.
@@ -740,6 +855,12 @@ impl App {
             Destination::Browser(url) => {
                 if self.may_open(from_service) {
                     outside::open(&url);
+                }
+            }
+            Destination::Play { computer, app } => {
+                if self.may_open(from_service) {
+                    self.play = Some((computer, app));
+                    self.play();
                 }
             }
             Destination::Refused => {}

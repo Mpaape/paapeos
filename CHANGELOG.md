@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The desktop client starts Moonlight: choosing an app of a gaming computer
+  runs it on this computer, once the server shows the computer answers, and
+  says so when Moonlight is not found. Pairing is still done inside Moonlight
+  ([how to](docs/how-to/run-the-desktop-client.md#play-on-a-gaming-computer), #108).
+- Gaming computers in the Games section: paapeOS shows whether a computer
+  that streams with Sunshine is off, free or busy, wakes it over the network,
+  waits until it answers (or gives up, or stops waiting when you say so) and
+  names the program to open to play. It neither streams nor pairs. New
+  adapter `sunshine`, actions `gaming_wake` and `gaming_wake_cancel`, the MCP
+  tool `gaming_computers` and `paapeos games computers`. A magic packet does
+  not leave a container or pod network: see the adapter reference (#108).
+- Configuration keys for updates of apps and programs: `[updates.sources] index` will switch on reading the project's index, `[[updates.indexes]]` will name indexes somebody else publishes (not signed), `[updates] index_hours` will say how often they are looked at and `[updates.limits] file_mib` how large a downloaded file may be. They are checked now; nothing reads an index yet ([#115](https://github.com/Mpaape/paapeos/issues/115)).
+- The server has what it needs to read an index over HTTP, though nothing asks it to yet: the project's is believed only when the signed checksums of its release list it, and `[pool.install] releases` can name a mirror of it. A downloaded file is kept only when its size and SHA-256 are the ones listed ([#115](https://github.com/Mpaape/paapeos/issues/115), [the update index](docs/reference/update-index.md#what-a-reader-checks)).
+- The format of the update index, one JSON file that says which apps and programs exist, at which version and with which files, is described in [the update index](docs/reference/update-index.md) ([ADR 59](docs/adr/0059-updates-of-apps-and-programs.md)).
+- **Say that video links open in NewPipe** ([#109](https://github.com/Mpaape/paapeos/issues/109)): a `[[services]]` entry with `adapter = "newpipe"`, with no address, lists the new capability `video-links` for clients to read. paapeOS only hands links over and never extracts or plays them ([ADR 54](docs/adr/0054-video-links.md)). This is the server's half: no client hands a link over yet.
+- **Members use what a rule grants them** ([#111](https://github.com/Mpaape/paapeos/issues/111)): a member sees the services and apps an `[access]` rule names for them, on the home screen and over `GET /api/v1/services` and `/api/v1/apps`, browses and plays the media servers they may read, and searches for titles; with `operate` on the request service they ask for one. Their television offers only the pages they may open. Without a rule a member still sees none of it ([how to](docs/how-to/open-the-household-to-its-people.md)).
 - **The repository is a Homebrew tap** ([#75](https://github.com/Mpaape/paapeos/issues/75)): `brew tap mpaape/paapeos https://github.com/Mpaape/paapeos`, `brew trust mpaape/paapeos`, then `brew install mpaape/paapeos/paapeos` or `paapeos-agent`, on macOS and Linux. The [install page](docs/reference/install.md) lists every way in, and what is still missing.
 - **Each person has their own services and apps, and shares the rest** ([#111](https://github.com/Mpaape/paapeos/issues/111), [ADR 49](docs/adr/0049-access-to-services.md)). A rule says who may discover, open, read or operate one service, one installed app or one link: private to a person, shared with some, or the household's. Without a rule nothing changes.
   - In Settings, **What they may use** on a person's page and **Who may use it** on a service's; also `paapeos people access`, the action `access_set` and `[access]` in the file. A change is tried first, audited and undone from History. The rules are shown only to an operator person.
