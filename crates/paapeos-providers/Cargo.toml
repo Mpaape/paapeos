@@ -31,17 +31,14 @@ webpki-roots = "1"
 # Reads certificates: an authority's name constraints, the names a service
 # presents (ADR 33). Without its `verify` feature: rustls checks.
 x509-parser = { version = "0.18", default-features = false }
-# The release's checksums are signed with Sigstore (ADR 43): the Fulcio
-# chain is P-384, the signing key and the Rekor log's key P-256. RustCrypto,
-# as the single sign-on's signatures.
-p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
-p384 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 async-trait.workspace = true
 # Reading image layers for their package databases (updates, ADR 34).
 flate2.workspace = true
 tar.workspace = true
 futures.workspace = true
 paapeos-core.workspace = true
+# The check of a release's signature (ADR 43), shared with the agent.
+paapeos-provenance.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
