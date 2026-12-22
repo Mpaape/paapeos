@@ -54,7 +54,7 @@ pub(crate) async fn search(
             StatusCode::BAD_REQUEST,
             "enter a title of up to 120 characters",
         ),
-        Err(_) => error(StatusCode::FORBIDDEN, "media reader required"),
+        Err(_) => error(StatusCode::FORBIDDEN, "sign in first"),
     }
 }
 

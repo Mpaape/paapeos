@@ -1,6 +1,6 @@
 use super::*;
 use paapeos_core::apps::{AppRecord, AppState, Grants, InstalledApp, LocalId, Manifest, Severity};
-use paapeos_core::model::Health;
+use paapeos_core::model::{Health, Principal, Role};
 use paapeos_core::ports::ManualClock;
 use paapeos_store::MemoryStore;
 use std::time::Duration;
@@ -373,4 +373,161 @@ async fn a_cursor_past_the_end_of_the_log_hears_what_comes_next() {
         page.events.iter().map(|e| e.seq).collect::<Vec<_>>(),
         [1, 2, 3]
     );
+}
+
+fn down(subject: &str) -> EventKind {
+    EventKind::HealthChanged {
+        subject: subject.into(),
+        from: Health::Up,
+        to: Health::Down,
+    }
+}
+
+fn ran(actor: &str) -> EventKind {
+    EventKind::ActionRan {
+        action: "workload.restart".into(),
+        target: "cluster/web/diary".into(),
+        actor: actor.into(),
+        outcome: paapeos_core::model::AuditOutcome::Succeeded,
+    }
+}
+
+fn who(name: &str, role: Role) -> Principal {
+    Principal {
+        name: name.into(),
+        role,
+    }
+}
+
+/// A centre for a house of `ana` and `bo`, who read, and `ops`.
+async fn house(store: &Arc<MemoryStore>, bus: &Arc<Bus>, rules: &str) -> Notifier {
+    let people = [
+        ("ana", Role::Viewer),
+        ("bo", Role::Viewer),
+        ("ops", Role::Operator),
+        ("kid", Role::Member),
+    ];
+    let roster = Roster::of_tokens(people.map(|(name, role)| (name.to_string(), role)));
+    let notifier = Notifier::new(bus.clone(), store.clone(), Some(store.clone()))
+        .with_roster(Arc::new(RwLock::new(roster)));
+    notifier.set_access(toml::from_str(rules).unwrap());
+    notifier
+}
+
+const DIARY: &str = "[services.diary.people]\nana = \"discover\"\n";
+
+#[tokio::test]
+async fn only_who_is_granted_a_service_is_told_of_its_health() {
+    let store = Arc::new(MemoryStore::default());
+    let bus = bus(&store, 1000, 4).await;
+    let notifier = house(&store, &bus, DIARY).await;
+    // `guest` signs in with the identity provider: no roster names them.
+    // `ana#7` is what is left of an `ana` who is no longer that person.
+    let everyone = ["ana", "bo", "ops", "kid", "guest", "ana#7"];
+    for name in everyone {
+        notifier.subscribe(name, vec![Topic::Health]).await.unwrap();
+    }
+    bus.publish(down("diary")).await.unwrap();
+    bus.publish(down("wiki")).await.unwrap();
+    notifier.catch_up().await.unwrap();
+    for (name, told) in [
+        ("ana", vec![2, 1]),
+        ("bo", vec![2]),
+        ("ops", vec![2]),
+        // A member reads no service without a rule that names them.
+        ("kid", vec![]),
+        ("guest", vec![2]),
+        ("ana#7", vec![2]),
+    ] {
+        assert_eq!(unread_ids(&notifier, name).await, told, "{name}");
+    }
+    // The household is not enough for who is not known to be of it; their
+    // own name is.
+    notifier.set_access(
+        toml::from_str(
+            "[services.diary]\nhousehold = \"read\"\n[services.wiki.people]\nguest = \"read\"\n",
+        )
+        .unwrap(),
+    );
+    bus.publish(down("diary")).await.unwrap();
+    bus.publish(down("wiki")).await.unwrap();
+    notifier.catch_up().await.unwrap();
+    assert_eq!(unread_ids(&notifier, "kid").await, [3]);
+    assert_eq!(unread_ids(&notifier, "guest").await, [4, 2]);
+    assert_eq!(unread_ids(&notifier, "ana#7").await, [2]);
+}
+
+#[tokio::test]
+async fn an_action_is_told_to_its_actor_and_to_who_has_nothing_hidden() {
+    let store = Arc::new(MemoryStore::default());
+    let bus = bus(&store, 1000, 4).await;
+    let notifier = house(&store, &bus, "").await;
+    for name in ["ana", "bo", "ops", "guest"] {
+        notifier
+            .subscribe(name, vec![Topic::Actions])
+            .await
+            .unwrap();
+    }
+    // Without rules, everyone who asked for it.
+    bus.publish(ran("bo")).await.unwrap();
+    notifier.catch_up().await.unwrap();
+    notifier.set_access(toml::from_str("[services.diary.people]\nana = \"operate\"\n").unwrap());
+    bus.publish(ran("ana")).await.unwrap();
+    bus.publish(ran("bo")).await.unwrap();
+    notifier.catch_up().await.unwrap();
+    assert_eq!(unread_ids(&notifier, "ana").await, [3, 2, 1]);
+    assert_eq!(unread_ids(&notifier, "bo").await, [3, 1]);
+    assert_eq!(unread_ids(&notifier, "ops").await, [1]);
+    assert_eq!(unread_ids(&notifier, "guest").await, [1]);
+}
+
+#[tokio::test]
+async fn what_was_delivered_or_logged_is_read_by_the_rules_of_now() {
+    let store = Arc::new(MemoryStore::default());
+    let bus = bus(&store, 1000, 4).await;
+    let notifier = house(&store, &bus, "").await;
+    store
+        .put_app(installed(true, AppState::Enabled), None)
+        .await
+        .unwrap();
+    let finance = Topic::App(AppId::new("finance").unwrap());
+    notifier
+        .subscribe("bo", vec![Topic::Health, finance])
+        .await
+        .unwrap();
+    for event in [
+        down("diary"),
+        down("app:finance"),
+        app_event("bill_due"),
+        down("wiki"),
+    ] {
+        bus.publish(event).await.unwrap();
+    }
+    notifier.catch_up().await.unwrap();
+    let bo = who("bo", Role::Viewer);
+    let bo = Subject::person(&bo);
+    let read = |rules: &'static str| {
+        let (notifier, bo) = (&notifier, &bo);
+        async move {
+            notifier.set_access(toml::from_str(rules).unwrap());
+            let (list, unread) = notifier.list_for(bo, "bo", false, 10).await.unwrap();
+            let mut ids: Vec<u64> = list.iter().map(|one| one.id).collect();
+            ids.reverse();
+            assert_eq!(unread, ids.len() as u64);
+            let page = notifier.read(bo, 0, 10).await.unwrap();
+            assert_eq!(page.next, 4, "a page moves past what it leaves out");
+            assert_eq!(page.events.iter().map(|e| e.seq).collect::<Vec<_>>(), ids);
+            ids
+        }
+    };
+    assert_eq!(read("").await, [1, 2, 3, 4]);
+    assert_eq!(read(DIARY).await, [2, 3, 4]);
+    // Knowing an app is there is not reading what it says.
+    assert_eq!(
+        read("[apps.finance]\nhousehold = \"discover\"\n").await,
+        [1, 2, 4]
+    );
+    assert_eq!(read("[apps.finance]\n").await, [1, 4]);
+    let (one, unread) = notifier.list_for(&bo, "bo", true, 1).await.unwrap();
+    assert_eq!((one.len(), unread), (1, 2));
 }

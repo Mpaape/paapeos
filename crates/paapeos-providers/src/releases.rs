@@ -9,16 +9,8 @@
 
 use paapeos_core::pool::{CheckedRelease, ReleaseError, Releases};
 use paapeos_provenance::workflow_identity;
-pub use paapeos_provenance::{check, sigstore};
+pub use paapeos_provenance::{check, own_repository, sigstore};
 use std::time::Duration;
-
-/// The repository this build comes from, as `owner/name`.
-#[must_use]
-pub fn own_repository() -> &'static str {
-    env!("CARGO_PKG_REPOSITORY")
-        .trim_start_matches("https://github.com/")
-        .trim_end_matches('/')
-}
 
 /// Where the release files are: `source` without its last `/`, else the
 /// releases of `repository`.
