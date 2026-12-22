@@ -975,7 +975,8 @@ For a program, `"reads": ["messages"]` lets it read those of your own things:
 `messages`, `photos`, `study` or `files`, nothing when absent
 ([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)). The grant reads
 for the token's holder, never for a name in the request, and is audited with
-the approval. With `messages` the program may also mark read and reply. A
+the approval. With `messages` the program may also mark read and reply, and
+with `study` make, review and remove decks and cards. A
 kind of your own that does not exist, a grant to a browser and a grant with
 `person` are refused with 403.
 

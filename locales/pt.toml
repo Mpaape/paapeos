@@ -818,7 +818,7 @@
 "device.role" = "Papel concedido"
 "device.role_hint" = "No máximo o seu próprio papel. Um leitor lê; um operador lê e age."
 "device.reads" = "O que ele pode ler do que é seu"
-"device.reads_hint" = "Nada, a não ser o que você marcar. O programa lê como você leria, das suas próprias contas, até você revogar o aparelho ou o seu próprio acesso mudar. Com Mensagens ele também pode responder em seu nome."
+"device.reads_hint" = "Nada, a não ser o que você marcar. O programa lê como você leria, das suas próprias contas, até você revogar o aparelho ou o seu próprio acesso mudar. Com Mensagens ele também pode responder em seu nome; com Baralhos de estudo, também adicionar, responder e remover baralhos e cartões."
 "device.for_person" = "Este dispositivo entra para {person}, com o papel dessa pessoa: entra como ela, não como você."
 "device.admitted_subject" = "Um dispositivo entrou como você"
 "device.admitted_text" = "{by} deixou um dispositivo entrar como você: {device}, de {from}, em {when}. Se você não pediu, encerre-o em Sessões (/sessions) e avise um operador."

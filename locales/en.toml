@@ -818,7 +818,7 @@
 "device.role" = "Role to grant"
 "device.role_hint" = "At most your own role. A viewer reads; an operator reads and acts."
 "device.reads" = "What it may read of yours"
-"device.reads_hint" = "Nothing unless you tick it. The program reads it as you would, from your own accounts, until you revoke the device or your own access changes. With Messages it can also reply as you."
+"device.reads_hint" = "Nothing unless you tick it. The program reads it as you would, from your own accounts, until you revoke the device or your own access changes. With Messages it can also reply as you; with Study decks, also add, answer and remove decks and cards."
 "device.for_person" = "This device is let in for {person}, with their role: it signs in as them, not as you."
 "device.admitted_subject" = "A device was let in as you"
 "device.admitted_text" = "{by} let a device in as you: {device}, from {from}, at {when}. If you did not ask for it, end it under Sessions (/sessions) and tell an operator."
