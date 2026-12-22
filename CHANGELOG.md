@@ -55,6 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The button **Sign this device in** on the page of an invitation works in a browser again. The page asked browsers to send no referrer, which also made them hide where the button's request came from, so the server refused it as coming from another site.
+- On Windows, stopping a task, or its end, now ends every process it started, also one whose parent had already exited, which before kept running. The agent holds each task in a job object, so its tasks also end if the agent itself crashes ([issue 48](https://github.com/Mpaape/paapeos/issues/48)).
 - The History page of Settings no longer names the people of the house to viewers and programs, as the API already did not.
 - The `wger` adapter asks a server older than wger 2.7 for its newest workouts too. Such a server ignored the order it was asked for, so with more than 20 workouts the oldest 20 were shown.
 - A program approved by a device that was let in for a person is treated as a program, no longer as that person.

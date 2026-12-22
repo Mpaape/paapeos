@@ -85,8 +85,7 @@ Not promises; the order the work makes sense in. What has shipped is in
    need a virtual machine or an account
    ([what was tried](reference/adapters.md#tried-against-live-products)).
 2. **The pool, further.** Sending input bundles from the server, files a
-   task keeps after it ends, more runners (virtual machines), and Windows
-   job objects for the process runner.
+   task keeps after it ends, and more runners (virtual machines).
 3. **Certificates and reach, further.** An ACME client of paapeOS's own
    for houses without a certificate controller; observing Caddy, Traefik
    and tunnel daemons outside a cluster; applying a reach to a reverse
