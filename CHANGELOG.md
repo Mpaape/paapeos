@@ -39,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (Rust API):** `Game` says its platform's short name, whether it is a favourite or playable when that was asked, its page and whether it has a cover; `romm::parse_roms` takes the server's address.
 - The TV home menu keeps Library, Request a title and Apps in front. Open More for Activity, System and Diagnosis. Return restores the previous selection at each level.
 - **Breaking (Rust API):** `Credentials::list` and `Credentials::revoke` of `paapeos-app` also take what proves a person's credentials are theirs, and `CredentialError` has the variant `OwnFull`.
+- Security reports every service behind a reverse proxy that a firewall forwards a port to. **Houses that forward a port to their proxy will see new findings**: those services were reachable from the internet before, and nothing said so. Declare the ones meant to be public; a proxy that lets only the house in is not counted ([ADR 55](docs/adr/0055-certificates-and-proxies-outside-a-cluster.md), [#49](https://github.com/Mpaape/paapeos/issues/49)).
+- Security links a route to a service by the address and port it sends to, not only by its public name.
+- A reach is applied and undone by the source that reported the route, after a restart too. A service with routes of several sources is refused (`several_sources`).
+- **Breaking (Rust API):** `Route` of `paapeos_core::exposure::reach` has `backends`.
 - `paapeos tv pack-android` gives a pre-release a lower version code than its release, and refuses a version it cannot number: minor or patch above 99, or a pre-release other than `alpha`, `beta` and `rc`.
 
 ### Fixed

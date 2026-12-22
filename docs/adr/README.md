@@ -40,7 +40,7 @@ a new status.
 | [30](0030-settings.md) | Settings: a checked overlay over the file, applied live | 2026-12-17 | Proposed |
 | [31](0031-household-people.md) | The household reaches its own things: whose data a section shows | 2026-12-17 | Proposed, amended by 49 and 52 |
 | [32](0032-outbox-and-section-buttons.md) | The outbox as a screen, its retention, and buttons where a section asked for a command | 2026-12-17 | Proposed |
-| [33](0033-certificates-and-reach.md) | Certificates the house trusts, and services that stay in the house | 2026-12-17 | Proposed |
+| [33](0033-certificates-and-reach.md) | Certificates the house trusts, and services that stay in the house | 2026-12-17 | Proposed, amended by 55 |
 | [34](0034-updates.md) | Updates: what is installed, what is newer, what is vulnerable, fixed by policy | 2026-12-17 | Proposed |
 | [36](0036-files.md) | Files: each person's folders and the shared ones, read only, through a neutral port | 2026-12-17 | Proposed |
 | [37](0037-projects.md) | Projects: progress read from where the work already lives | 2026-12-17 | Proposed |
@@ -60,6 +60,7 @@ a new status.
 | [51](0051-phones-as-machines.md) | Phones as machines: the agent built for Android, under a terminal app | 2026-12-22 | Proposed |
 | [52](0052-what-a-program-of-ones-own-reads.md) | What a program of one's own reads | 2026-12-22 | Proposed |
 | [53](0053-agent-upgrades.md) | An agent upgrades itself through a small root helper | 2026-12-22 | Proposed |
+| [55](0055-certificates-and-proxies-outside-a-cluster.md) | Certificates paapeOS obtains itself, and proxies outside a cluster | 2026-12-22 | Proposed |
 
 ## Writing a new record
 

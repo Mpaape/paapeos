@@ -355,6 +355,35 @@ mod reading {
     }
 
     #[test]
+    fn an_ingress_says_where_it_sends() {
+        let sends = |port: serde_json::Value, services: &[serde_json::Value]| {
+            let mut wiki = ingress("wiki", "nginx", json!({}));
+            wiki["spec"]["rules"][0]["http"]["paths"][0]["backend"]["service"]["port"] = port;
+            parse_published(&[wiki], services).routes[0]
+                .backends
+                .clone()
+        };
+        let service = json!({"metadata": {"namespace": "media", "name": "wiki"},
+            "spec": {"type": "LoadBalancer", "clusterIP": "198.51.100.7",
+                "ports": [{"name": "web", "port": 3000}]},
+            "status": {"loadBalancer": {"ingress": [{"ip": "192.0.2.41"}, {"ip": "2001:db8::41"}]}}});
+        let all = [
+            "192.0.2.41:3000",
+            "198.51.100.7:3000",
+            "[2001:db8::41]:3000",
+            "wiki.media.svc.cluster.local:3000",
+            "wiki.media.svc:3000",
+            "wiki.media:3000",
+        ];
+        let services = [service];
+        assert_eq!(sends(json!({"number": 3000}), &services), all);
+        assert_eq!(sends(json!({"name": "web"}), &services), all);
+        // A port nobody names is not guessed.
+        assert!(sends(json!({"name": "web"}), &[]).is_empty());
+        assert!(sends(json!(null), &services).is_empty());
+    }
+
+    #[test]
     fn cert_manager_issuers_and_certificates_are_read() {
         let issuers = parse_issuers(&[
             json!({"metadata": {"name": "house"}, "spec": {"ca": {"secretName": "house-ca"}},
