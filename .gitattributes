@@ -6,3 +6,5 @@ deploy/install/install.sh text eol=lf
 deploy/install/install.ps1 text eol=lf
 # A signed file is checked byte for byte.
 crates/paapeos-providers/src/releases/fixtures/* -text
+# Run by bash on every runner, Windows ones too.
+.github/live/** text eol=lf
