@@ -1675,6 +1675,22 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/api/v1/games/library",
+            Api,
+            "A page of the games each library finds: ?search=, platform=, favourites=, playable=, offset=, limit= (at most 60) (ADR 50)",
+            || get(games::library),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/games/library/ui",
+            Api,
+            "What a search of the game libraries found as a screen of generic blocks, each title a link to the game's page",
+            || get(games::library_ui),
+        )
+        .for_members(),
+        route(
+            "GET",
             "/api/v1/projects",
             Api,
             "The projects: each repository's roadmap, open issues with where they are, pull requests with their checks, releases, and what waits for the owner (ADR 37)",

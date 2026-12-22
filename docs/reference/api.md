@@ -353,6 +353,10 @@ The game libraries, read only ([ADR 26](../adr/0026-smart-home-actions-and-priva
 |---|---|---|---|---|
 | `GET` | `/api/v1/games` | api | read | The game libraries: platforms, how many games each holds and their size, the newest games (ADR 26) |
 | `GET` | `/api/v1/games/ui` | api | read | The game libraries as a screen of generic blocks, translated |
+| `GET` | `/api/v1/games/library` | api | read | A page of the games each library finds: `?search=`, `platform=`, `favourites=`, `playable=`, `offset=`, `limit=` (at most 60) ([ADR 50](../adr/0050-playing-games.md)) |
+| `GET` | `/api/v1/games/library/ui` | api | read | What a search of the game libraries found as a screen of generic blocks, each title a link to the game's page |
+
+The parameters of `/api/v1/games/library` all hold together. `search` is text the library searches its names for; `platform` is a platform's short name, such as `snes`; `favourites=true` keeps the favourites of the account that owns the library's token, and `playable=true` what the library can play in a browser. A page holds 30 games unless `limit` says otherwise, and never more than 60; `next_offset` is the `offset` of the following one. A text with control characters or longer than 100 characters answers `422`, an unknown parameter `400`. Each game carries `url`, its page in the library, where it is played; `favourite` and `playable` are `null` when the library was not asked about them.
 
 ### Files
 

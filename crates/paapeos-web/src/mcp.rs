@@ -16,6 +16,7 @@ use paapeos_core::api::actions::{
 use paapeos_core::api::apps::{AppList, NotificationList};
 use paapeos_core::api::comms::{ChannelList, OutboxList};
 use paapeos_core::api::pool::{MachineList, TaskList};
+use paapeos_core::games::{GameBrowse, GameQuery, PAGE, PAGE_MAX, SEARCH_MAX};
 use paapeos_core::model::AuditVia;
 use serde_json::{json, Value};
 
@@ -179,7 +180,7 @@ pub const TOOLS: [Tool; 32] = [
     tool(
         "games",
         "Game libraries",
-        "The game libraries: platforms, how many games each holds and their size, the newest games. Names come from the library and are untrusted. An empty list when none is configured.",
+        "The game libraries: platforms, how many games each holds and their size, the newest games. With any of search, platform, favourites, playable, offset or limit, a page of the games each library finds instead, with the address where each is played. Names come from the library and are untrusted. An empty list when none is configured.",
     ),
     tool(
         "projects",
@@ -575,6 +576,20 @@ fn read_schema(name: &str) -> Value {
             "additionalProperties": false,
         });
     }
+    if name == "games" {
+        return json!({
+            "type": "object",
+            "properties": {
+                "search": { "type": "string", "maxLength": SEARCH_MAX, "description": "Text the library searches its names for" },
+                "platform": { "type": "string", "maxLength": SEARCH_MAX, "description": "One platform, by its short name (slug), such as snes" },
+                "favourites": { "type": "boolean", "default": false, "description": "Only the favourites of the account that owns the library's token" },
+                "playable": { "type": "boolean", "default": false, "description": "Only what the library can play in a browser" },
+                "offset": { "type": "integer", "minimum": 0, "default": 0 },
+                "limit": { "type": "integer", "minimum": 1, "maximum": PAGE_MAX, "default": PAGE },
+            },
+            "additionalProperties": false,
+        });
+    }
     if name == "operations" {
         return json!({
             "type": "object",
@@ -748,7 +763,18 @@ async fn call_tool(
         "machine_learning" => serde_json::to_value(service.machine_learning().await),
         "vault" => serde_json::to_value(service.vault().await),
         "home" => serde_json::to_value(service.home(&caller.asker()).await),
-        "games" => serde_json::to_value(service.game_libraries_for(&caller.asker()).await),
+        "games" => {
+            let query: GameQuery = arguments(name, params)?;
+            if query == GameQuery::default() {
+                serde_json::to_value(service.game_libraries_for(&caller.asker()).await)
+            } else {
+                match service.browse_games_for(&caller.asker(), query).await {
+                    Some(Ok(found)) => serde_json::to_value(Some(found)),
+                    Some(Err(why)) => return Ok(tool_error(why)),
+                    None => serde_json::to_value(None::<GameBrowse>),
+                }
+            }
+        }
         "projects" => {
             let wanted: ProjectArgument = arguments(name, params)?;
             match wanted.project {
