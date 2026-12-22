@@ -3,7 +3,7 @@
 //! each newer version of an app or a program (ADR 59, 5).
 
 use super::Updates;
-use paapeos_core::comms::{Message, MessageKind, Priority, Recipient};
+use paapeos_core::comms::{Message, MessageKind, Priority, Recipient, DEDUP_KEY_MAX};
 use paapeos_core::model::time;
 use paapeos_core::updates::index::Fit;
 use paapeos_core::updates::policy::{When, Why};
@@ -18,6 +18,21 @@ const DAY: u64 = 86_400;
 
 /// How many alerts, and how many announced versions, are remembered.
 const REMEMBERED: usize = 1000;
+
+/// `key` as the communications layer takes one: a character it refuses, such
+/// as the space between an item and an advisory, becomes `_`, and of a key
+/// that is too long the end is kept: it is what tells two apart.
+fn dedup_key(key: &str) -> String {
+    let extra = key.chars().count().saturating_sub(DEDUP_KEY_MAX);
+    key.chars()
+        .skip(extra)
+        .map(|c| match c {
+            '.' | '-' | ':' | '/' | '@' => c,
+            c if c.is_ascii_alphanumeric() => c,
+            _ => '_',
+        })
+        .collect()
+}
 
 impl Updates {
     async fn send(
@@ -39,7 +54,7 @@ impl Updates {
                 subject: subject.chars().take(150).collect(),
                 text: text.chars().take(16_000).collect(),
                 html: None,
-                dedup_key: Some(key.chars().take(200).collect()),
+                dedup_key: Some(dedup_key(key)),
             };
             if let Err(error) = comms.publish(SOURCE, message).await {
                 tracing::warn!(%error, "[updates]: a message could not be queued");

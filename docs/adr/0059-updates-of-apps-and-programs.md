@@ -65,12 +65,24 @@ what is newer comes from an index, and postponing, skipping, pinning, the
 journal of runs and the recovery are those of ADR 34. Neither is updated
 without a person unless a rule or a person says so. An entry whose server
 range does not include this server is held back with its reason, and what is
-installed stays as it is.
+installed stays as it is. That comes before anybody's choice, and it is asked
+again when a run starts, so an update asked for by a person is refused too.
+
+They are written `app:apps/<index>/<app id>` (`hand` for an app installed by
+hand) and `program:programs/<index>/<key>`, and what a run applies is the
+entry exactly: key, version and the digest of its files. An updater may say
+that its items do not settle; the run then ends at the first healthy read.
+The checks of the lab's health hold these runs as they hold an image's.
+
+The server's own item takes its newer version from the project's index too,
+when `[updates] self_image` is not set. Its range is not asked: it is about
+other programs, and the server cannot be too old for itself.
 
 ### 4. An item only follows the index it came from
 
 An installed app or program remembers the index it came from, its id and its
-address, and only that index offers it a newer version. An app installed by
+address, and only that index offers it a newer version: with another address under the
+same id nothing is offered, and the item says why. An app installed by
 hand is never taken over by an entry that happens to have its key, and
 nothing new is installed by itself. Installing from an index, and the server
 beginning to keep a program, are an operator's confirmed actions.
@@ -79,9 +91,13 @@ beginning to keep a program, are an operator's confirmed actions.
 
 An index is looked at only when the operator turned it on or named it. The
 server looks every twelve hours (`[updates] index_hours`), a failed look
-counting as one, and at once when a person asks. A newer version is announced
-once per item and version through communications; a skipped version is not,
-and a later one is.
+counting as one, and at once when a person asks. The look goes with the scan,
+so `scan_hours` above `index_hours` makes it rarer. An index read from another
+address starts again, and one no longer named is forgotten. Why a look failed
+is told only to operators.
+
+A newer version is announced once per item and version through
+communications; a skipped version is not, and a later one is.
 
 ### 6. Programs are kept by the server for the house's devices
 
