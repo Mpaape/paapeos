@@ -832,6 +832,11 @@ pub enum PoolCommand {
         /// cluster node gets an agent): only that machine may use it.
         #[arg(long, value_name = "ID")]
         machine: Option<MachineId>,
+        /// For a phone: show a QR code of the page that gives the line to
+        /// paste in its terminal app. Give a longer --ttl when the app is
+        /// not installed yet.
+        #[arg(long)]
+        phone: bool,
     },
     /// Drain a machine: it finishes what it runs and takes nothing new
     /// (operator; audited).
@@ -2506,6 +2511,7 @@ mod tests {
                     note,
                     server,
                     machine,
+                    phone: false,
                 }),
         } = cli.command
         else {

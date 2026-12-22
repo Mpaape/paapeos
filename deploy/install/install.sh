@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs the paapeOS agent as a service of this machine (Linux or macOS),
-# or removes it and everything it made. A paapeOS server serves this file at
+# or in the terminal app Termux of an Android phone, or removes it and everything it made. A paapeOS server serves this file at
 # /install, with the block below filled in from a release whose signature it
 # checked; the enrolment page gives the line that checks this file and runs
 # it. What it does and why: docs/adr/0043-installers.md.
@@ -33,8 +33,16 @@ for arg in "$@"; do
 	esac
 done
 
+# Android says it is Linux to uname -s. There the agent is Termux's own,
+# without root: sudo is not asked for.
+android=''
+if [ "$(uname -o 2>/dev/null)" = Android ]; then
+	android=yes
+	[ -n "${PREFIX:-}" ] || fail "on Android this works only in a Termux session (PREFIX is not set); nothing was changed"
+fi
+
 # Root, through sudo when needed; the token goes through the environment.
-if [ "$(id -u)" != 0 ] && [ -z "$dry_run" ]; then
+if [ -z "$android" ] && [ "$(id -u)" != 0 ] && [ -z "$dry_run" ]; then
 	command -v sudo >/dev/null 2>&1 || fail "run this as root: sudo is not here"
 	exec sudo --preserve-env=PAAPEOS_ENROLMENT_TOKEN sh "$0" "$@"
 fi
@@ -57,7 +65,7 @@ while [ $# -gt 0 ]; do
 		;;
 	--dry-run) shift ;;
 	-h | --help)
-		sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+		sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
 		exit 0
 		;;
 	--)
@@ -75,8 +83,9 @@ fi
 case $(uname -s) in
 Linux) system=unknown-linux-musl ;;
 Darwin) system=apple-darwin ;;
-*) fail "this script knows Linux and macOS, not $(uname -s); nothing was changed" ;;
+*) fail "this script knows Linux, macOS and Android, not $(uname -s); nothing was changed" ;;
 esac
+[ -z "$android" ] || system=linux-android
 machine=$(uname -m)
 # A shell translated by Rosetta says x86_64 on Apple silicon.
 if [ "$system" = apple-darwin ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ]; then
@@ -138,9 +147,24 @@ tar -xzf "$work/$archive" -C "$work"
 agent=$work/$name/paapeos-agent
 [ -x "$agent" ] || fail "$archive holds no paapeos-agent"
 
+# On Android the boot script names the agent's own file, so it has to stay:
+# in Termux's programs, not in the directory removed at the end.
+kept=''
+if [ -n "$android" ]; then
+	kept=$PREFIX/bin/paapeos-agent
+fi
 if [ "$action" = uninstall ]; then
 	"$agent" uninstall --purge $dry_run
+	if [ -n "$kept" ] && [ -z "$dry_run" ]; then
+		rm -f "$kept"
+	fi
 	exit
+fi
+if [ -n "$kept" ] && [ -z "$dry_run" ]; then
+	# Renamed into place: an agent that runs keeps the file it has.
+	cp "$agent" "$kept.new"
+	mv -f "$kept.new" "$kept"
+	agent=$kept
 fi
 if [ -n "$url" ]; then
 	"$agent" install --url "$url" $dry_run "$@"

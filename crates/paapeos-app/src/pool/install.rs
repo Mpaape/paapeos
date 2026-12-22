@@ -130,7 +130,11 @@ fn agent_archives<'a>(release: &'a CheckedRelease, suffixes: &'a [&str]) -> Vec<
 fn unix_block(release: &CheckedRelease) -> String {
     let sums = agent_archives(
         release,
-        &["-unknown-linux-musl.tar.gz", "-apple-darwin.tar.gz"],
+        &[
+            "-unknown-linux-musl.tar.gz",
+            "-apple-darwin.tar.gz",
+            "-linux-android.tar.gz",
+        ],
     );
     format!(
         "release_version={}\nrelease_source={}\nrelease_sums={}\n",
@@ -169,19 +173,24 @@ pub enum System {
     MacOs,
     /// Windows, in a `PowerShell` run as administrator.
     Windows,
+    /// Android, in the terminal app Termux, without root.
+    Android,
 }
 
 impl System {
-    /// Every system, in the order a page lists them.
+    /// The systems of computers, in the order the enrolment page lists
+    /// them. A phone gets a QR code of its own page instead.
     pub const ALL: [System; 3] = [System::Linux, System::MacOs, System::Windows];
 
-    /// A short name for keys and anchors: `linux`, `macos`, `windows`.
+    /// A short name for keys and anchors: `linux`, `macos`, `windows`,
+    /// `android`.
     #[must_use]
     pub fn slug(self) -> &'static str {
         match self {
             System::Linux => "linux",
             System::MacOs => "macos",
             System::Windows => "windows",
+            System::Android => "android",
         }
     }
 }
@@ -222,11 +231,11 @@ pub enum Action<'a> {
 pub fn line(system: System, server: &str, scripts: &Scripts, action: Action<'_>) -> String {
     let server = server.trim_end_matches('/');
     match system {
-        System::Linux | System::MacOs => {
-            let check = if system == System::Linux {
-                "sha256sum -c"
-            } else {
+        System::Linux | System::MacOs | System::Android => {
+            let check = if system == System::MacOs {
                 "shasum -a 256 -c"
+            } else {
+                "sha256sum -c"
             };
             let proto = if server.starts_with("https://") {
                 " --proto '=https'"
@@ -374,6 +383,7 @@ mod tests {
                 sum("paapeos-agent-1.2.3-x86_64-unknown-linux-musl.tar.gz", 'a'),
                 sum("paapeos-agent-1.2.3-aarch64-apple-darwin.tar.gz", 'b'),
                 sum("paapeos-agent-1.2.3-x86_64-pc-windows-msvc.zip", 'c'),
+                sum("paapeos-agent-1.2.3-aarch64-linux-android.tar.gz", 'f'),
                 sum("paapeos-1.2.3-x86_64-unknown-linux-musl.tar.gz", 'd'),
                 sum("paaped-amd64", 'e'),
             ],
@@ -425,7 +435,18 @@ mod tests {
             Action::Install { token: "<token>" },
         )
         .replace(&scripts.unix.sha256, "<sha256>");
-        assert!(include_str!("../../../../docs/reference/install.md").contains(&install));
+        let reference = include_str!("../../../../docs/reference/install.md");
+        assert!(reference.contains(&install));
+        // A phone's line is the Linux one, and the page says so.
+        let android = line(
+            System::Android,
+            "https://paapeos.example.org",
+            &scripts,
+            Action::Install { token: "<token>" },
+        )
+        .replace(&scripts.unix.sha256, "<sha256>");
+        assert_eq!(android, install);
+        assert!(reference.contains("Android (Termux): the Linux line."));
         let ci = include_str!("../../../../.github/workflows/ci.yml");
         assert!(ci.contains("line=\" f=\\$(mktemp)"));
         assert!(ci.contains("uninstall=\" f=\\$(mktemp)"));
@@ -477,9 +498,10 @@ mod tests {
         assert!(unix.contains("release_version='1.2.3'\n"));
         assert!(unix.contains("release_source='https://mirror.example.org/paapeos'\n"));
         assert!(unix.contains(&format!(
-            "release_sums='{}  paapeos-agent-1.2.3-x86_64-unknown-linux-musl.tar.gz\n{}  paapeos-agent-1.2.3-aarch64-apple-darwin.tar.gz'\n",
+            "release_sums='{}  paapeos-agent-1.2.3-x86_64-unknown-linux-musl.tar.gz\n{}  paapeos-agent-1.2.3-aarch64-apple-darwin.tar.gz\n{}  paapeos-agent-1.2.3-aarch64-linux-android.tar.gz'\n",
             "a".repeat(64),
-            "b".repeat(64)
+            "b".repeat(64),
+            "f".repeat(64)
         )));
         assert!(!unix.contains(&"c".repeat(64)) && !unix.contains(&"d".repeat(64)));
         let windows = &scripts.windows.body;
@@ -530,6 +552,100 @@ mod tests {
         // where neither shell expands it.
         assert_eq!(sh_quote("~rc.1"), "'~rc.1'");
         assert_eq!(ps_quote("~rc.1"), "'~rc.1'");
+    }
+
+    /// The script as a server serves it, run under a `uname` that says
+    /// Android, with a `curl` that hands it a made-up release.
+    #[cfg(unix)]
+    #[test]
+    fn on_android_the_script_asks_for_no_root_and_keeps_the_agent() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::path::Path;
+        use std::process::Command;
+
+        fn program(path: &Path, text: &str) {
+            std::fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let root = std::env::temp_dir().join(format!("paapeos-android-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (bin, prefix) = (root.join("bin"), root.join("usr"));
+        let name = "paapeos-agent-1.2.3-aarch64-linux-android";
+        for dir in [&bin, &prefix.join("bin"), &root.join(name)] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let calls = root.join("calls");
+        program(
+            &root.join(name).join("paapeos-agent"),
+            &format!(
+                "echo \"$0 $*\" >>{}",
+                sh_quote(&calls.display().to_string())
+            ),
+        );
+        let archive = root.join(format!("{name}.tar.gz"));
+        assert!(Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&root)
+            .arg(name)
+            .status()
+            .unwrap()
+            .success());
+        program(
+            &bin.join("uname"),
+            "case $1 in -o) echo Android ;; -s) echo Linux ;; -m) echo aarch64 ;; esac",
+        );
+        // `curl --proto P -fsSL -o FILE URL`
+        program(
+            &bin.join("curl"),
+            &format!("cp {} \"$5\"", sh_quote(&archive.display().to_string())),
+        );
+        program(&bin.join("sudo"), "exit 9");
+        let sha256 = Sha256::digest(std::fs::read(&archive).unwrap())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let scripts = Scripts::new(CheckedRelease {
+            version: "1.2.3".into(),
+            source: "https://mirror.example.org/paapeos".into(),
+            signer: String::new(),
+            sums: vec![FileSum {
+                name: format!("{name}.tar.gz"),
+                sha256,
+            }],
+        });
+        let script = root.join("install.sh");
+        std::fs::write(&script, &scripts.unix.body).unwrap();
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let run = |args: &[&str]| {
+            let status = Command::new("sh")
+                .arg(&script)
+                .args(args)
+                .env("PATH", &path)
+                .env("PREFIX", &prefix)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{args:?}: {status}");
+        };
+        let kept = prefix.join("bin/paapeos-agent");
+
+        run(&["--url", "https://paapeos.example.org"]);
+        assert!(kept.exists(), "the boot script names this file");
+        assert_eq!(
+            std::fs::read_to_string(&calls).unwrap(),
+            format!(
+                "{} install --url https://paapeos.example.org\n",
+                kept.display()
+            )
+        );
+        run(&["--uninstall"]);
+        assert!(!kept.exists());
+        assert!(std::fs::read_to_string(&calls)
+            .unwrap()
+            .ends_with("uninstall --purge\n"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

@@ -33,6 +33,7 @@ crate documentation.
 - [Trust the house](how-to/trust-the-house.md): certificates without warnings, an authority limited to the house, trusting it on each device
 - [Keep services in the house](how-to/keep-services-in-the-house.md): what reaches each service, opening one on purpose, applying a reach
 - [Enrol a machine in the pool](how-to/enroll-a-machine.md) on Linux, macOS and Windows
+- [Use a phone as a machine](how-to/use-a-phone-as-a-machine.md): an Android phone, enrolled from a QR code, and how to look after it
 - [Run a task on the pool](how-to/run-a-task.md)
 - [Build Rust code with the pool](how-to/build-with-the-pool.md), with a shared compiler cache
 - [Use Kubernetes nodes as machines of the pool](how-to/use-kubernetes-nodes-as-machines.md)

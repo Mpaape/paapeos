@@ -709,6 +709,14 @@ fn core_catalog() -> Vec<Route> {
         ),
         route(
             "GET",
+            "/pool/phone",
+            Page,
+            "The page a phone's enrolment code opens (its token in the fragment): the same for everyone, with the line for the terminal app; spends and reveals nothing",
+            || get(pages::pool_phone),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
             "/pool/tasks/new",
             Page,
             "Form that submits a task to the pool (operators)",

@@ -16,6 +16,7 @@ pub mod parity;
 pub mod people;
 pub mod pool;
 pub mod projects;
+mod qr;
 pub mod render;
 pub mod security;
 pub mod settings;
