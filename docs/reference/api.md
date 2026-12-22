@@ -136,6 +136,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/services` | page | read | The service map: every registered service, what it feeds and whether it answers |
 | `GET` | `/pool` | page | read | The machine pool: its machines, the capacity they offer now and the newest tasks |
 | `GET` | `/pool/enrol` | page | read | Form that creates a single-use enrolment token for a machine (operators) |
+| `GET` | `/pool/phone` | page | public | The page a phone's enrolment code opens (its token in the fragment): the same for everyone, with the line for the terminal app; spends and reveals nothing |
 | `GET` | `/pool/tasks/new` | page | read | Form that submits a task to the pool (operators) |
 | `GET` | `/studio/{part}` | page | read | One part of the Studio (photos, images, videos, games), with its details (ADR 29) |
 | `GET` | `/settings` | page | act | Settings: services, network, certificates, people, communications, interface and history, changed here over the configuration file (ADR 30) |

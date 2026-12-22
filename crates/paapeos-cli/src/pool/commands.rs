@@ -42,13 +42,14 @@ pub(crate) async fn pool(
             note,
             server,
             machine,
+            phone,
         } => {
             let request = CreateEnrolment {
                 ttl_seconds: *ttl,
                 note: note.clone(),
                 machine: *machine,
             };
-            enroll(client, &request, server.as_deref(), settings, ctx).await
+            enroll(client, &request, server.as_deref(), *phone, settings, ctx).await
         }
         PoolCommand::Drain { id } => drain(client, *id, true, ctx).await,
         PoolCommand::Resume { id } => drain(client, *id, false, ctx).await,
@@ -235,6 +236,7 @@ async fn enroll(
     client: &Client,
     request: &CreateEnrolment,
     server: Option<&str>,
+    phone: bool,
     settings: &Settings,
     ctx: &mut Ctx<'_>,
 ) -> Result<(), CliError> {
@@ -254,6 +256,7 @@ async fn enroll(
             "token": created.token,
             "expires_at": created.expires_at,
             "join": command,
+            "phone": created.phone_link(&server),
         }));
     }
     let expires = paapeos_core::presentation::format::timestamp(&created.expires_at);
@@ -264,11 +267,17 @@ async fn enroll(
                 .fill("cli.pool.enrolled", &[("expires", &expires)]),
         ),
         Line::blank(),
-        Line::of(ctx.t("cli.pool.paste"), Role::Plain),
-        Line::blank(),
-        Line::of(format!("    {}", clean(&command)), Role::Code),
-        Line::blank(),
     ];
+    if phone {
+        let link = created.phone_link(&server);
+        lines.push(Line::of(ctx.t("cli.pool.scan"), Role::Plain));
+        lines.push(Line::of(format!("    {}", clean(&link)), Role::Code));
+    } else {
+        lines.push(Line::of(ctx.t("cli.pool.paste"), Role::Plain));
+        lines.push(Line::blank());
+        lines.push(Line::of(format!("    {}", clean(&command)), Role::Code));
+    }
+    lines.push(Line::blank());
     if server.starts_with("http://") {
         lines.push(Line::of(
             format!("▲ {}", ctx.t("cli.pool.plain_http")),
@@ -280,6 +289,11 @@ async fn enroll(
             format!("▲ {}", ctx.t("cli.pool.needs_ca")),
             Role::Warn,
         ));
+    }
+    if phone {
+        ctx.lines(&lines)?;
+        let qr = crate::qr::terminal(&created.phone_link(&server), ctx.paint.color)?;
+        return ctx.write(&qr);
     }
     lines.push(Line::of(ctx.t("cli.pool.as_service"), Role::Muted));
     ctx.lines(&lines)

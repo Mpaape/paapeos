@@ -286,7 +286,7 @@ async fn announce_deprecation(
 /// errors. An answer that sets its own cache rule (the stylesheet, icons)
 /// keeps it; everything else is never stored.
 async fn secure_headers(request: Request, next: Next) -> Response {
-    let referrer = if request.uri().path() == "/device/enrol" {
+    let referrer = if matches!(request.uri().path(), "/device/enrol" | "/pool/phone") {
         "no-referrer"
     } else {
         "same-origin"

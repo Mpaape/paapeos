@@ -114,6 +114,29 @@ pub struct EnrolmentCreated {
     pub expires_at: String,
 }
 
+impl EnrolmentCreated {
+    /// The address of the page that enrols a phone with this token, for a
+    /// server reached at `server`. The token is in the fragment, which a
+    /// browser never sends: it reaches no log.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let created = paapeos_core::api::pool::EnrolmentCreated {
+    ///     token: "paapeos_enrol_x".into(),
+    ///     expires_at: String::new(),
+    /// };
+    /// assert_eq!(
+    ///     created.phone_link("https://paapeos.example.org/"),
+    ///     "https://paapeos.example.org/pool/phone#paapeos_enrol_x"
+    /// );
+    /// ```
+    #[must_use]
+    pub fn phone_link(&self, server: &str) -> String {
+        format!("{}/pool/phone#{}", server.trim_end_matches('/'), self.token)
+    }
+}
+
 impl std::fmt::Debug for EnrolmentCreated {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EnrolmentCreated")
