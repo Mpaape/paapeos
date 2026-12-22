@@ -109,7 +109,12 @@ apps and links are enforced on every page, route, MCP tool and action, and in
 events, notifications and the audit log. A rule already takes
 the actions on a service away from an operator it does not grant `operate`; it
 does not give them yet to a person whose role does not act, because each action
-still asks for its own role besides. What a rule cannot cut is in the
+still asks for its own role besides. Asking for titles is the first that a rule
+gives: it is open to whom a rule grants `operate` on the request service, a
+member included. A member reaches the services, the apps, the media catalogue
+and the requests through their view, on those routes, the shell and their
+television, and finds there nothing that no rule grants. What a rule cannot cut
+is in the
 [security model](../explanation/security.md).
 
 ## Consequences
