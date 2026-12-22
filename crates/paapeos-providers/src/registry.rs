@@ -17,6 +17,7 @@ use crate::gatus::Gatus;
 use crate::home_assistant::HomeAssistant;
 use crate::http::{self, HttpSettings};
 use crate::immich::Immich;
+use crate::jellyfin::Jellyfin;
 use crate::kavita::Kavita;
 use crate::kubernetes::{Kubernetes, KubernetesSettings};
 use crate::matrix::Matrix;
@@ -324,6 +325,16 @@ pub const ADAPTERS: &[Adapter] = &[
         token: TokenUse::Required,
         accounts: Accounts::Own,
         build: plex,
+    },
+    Adapter {
+        name: "jellyfin",
+        summary: "Libraries and current playback of a Jellyfin server",
+        capabilities: &[Capability::Media],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        accounts: Accounts::Own,
+        build: jellyfin,
     },
     Adapter {
         name: "sonarr",
@@ -828,6 +839,19 @@ fn plex(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             )
             .with_catalog_id(&entry.id),
         )),
+        ..Plug::default()
+    })
+}
+
+fn jellyfin(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let token_file = required_token(entry)?;
+    Ok(Plug {
+        media: Some(Arc::new(Jellyfin::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            token_file,
+        ))),
         ..Plug::default()
     })
 }
@@ -1677,6 +1701,7 @@ mod tests {
             "vaultwarden",
             "forgejo",
             "plex",
+            "jellyfin",
             "sonarr",
             "seerr",
             "prowlarr",
@@ -1714,7 +1739,7 @@ mod tests {
         assert_eq!(ids(&p.models), ["openai"]);
         assert_eq!(p.vault.map(|v| v.source).as_deref(), Some("vaultwarden"));
         assert_eq!(ids(&p.code), ["forgejo"]);
-        assert_eq!(ids(&p.media), ["plex"]);
+        assert_eq!(ids(&p.media), ["plex", "jellyfin"]);
         assert_eq!(ids(&p.downloads), ["sonarr"]);
         assert_eq!(ids(&p.wanted), ["sonarr"]);
         assert_eq!(ids(&p.requests), ["seerr"]);

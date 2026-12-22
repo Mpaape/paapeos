@@ -22,6 +22,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `forgejo` | code, projects | required | optional, `Authorization: token` | `repositories`, `decision_label` | own |
 | `github` | projects | optional (`https://api.github.com`) | optional, `Authorization: Bearer` | `repositories` (required), `decision_label` | own |
 | `plex` | media | required | **required**, `X-Plex-Token` | – | own |
+| `jellyfin` | media | required | **required**, `Authorization: MediaBrowser Token` (an API key) | – | own |
 | `sonarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
 | `radarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
 | `qbittorrent` | downloads | required | optional, the password (needs `username`) | `username` | shared |
@@ -238,6 +239,16 @@ Projects on [GitHub](https://docs.github.com/en/rest), through its REST API (ver
 |---|---|
 | Reads | `GET /library/sections`, `GET /library/sections/{key}/all` (count only) and `GET /status/sessions` |
 | `token_file` | **Required.** The Plex token, sent as `X-Plex-Token` |
+
+## jellyfin
+
+| | |
+|---|---|
+| Reads | `GET /Library/VirtualFolders`; for each library `GET /Items?parentId=<id>&recursive=true&includeItemTypes=<type>&limit=0&enableTotalRecordCount=true` (count only); and `GET /Sessions`, of which the sessions with something playing are shown |
+| `token_file` | **Required.** An API key (Dashboard → API Keys), sent only as `Authorization: MediaBrowser Token="<key>"`. The older `X-Emby-Token` and `api_key` are off by default since Jellyfin 12.0 and are not used |
+| Counted | Films, series, albums, music videos, videos and photos, collections or books, by the kind of the library; films and series in a mixed one. A count that fails, or a library of another kind, shows no number |
+| Playing | Not from paapeOS: there is no direct play from Jellyfin |
+| Not confirmed | Written from the API description of Jellyfin 12.4.0 and not yet run against a server, so that an API key may count items without naming a user is still to be confirmed |
 
 ## sonarr, radarr
 
@@ -562,5 +573,6 @@ Not tried, and why:
 | Adapter | Why |
 |---|---|
 | `opnsense` | OPNsense is a firewall on FreeBSD with no container image: it needs a virtual machine or a device of its own |
+| `jellyfin` | Not run against a server yet; the parsers follow the API description of 12.4.0 |
 | `plex` | A Plex server answers only once an account at plex.tv has claimed it |
 | `tailscale` | It reads the API of a commercial service, which needs an account there |

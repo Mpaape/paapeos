@@ -380,6 +380,7 @@
 "adapter.hangar" = "Modelos de um hub Hangar, com quanto de cada um está realmente gravado, e sua fila de downloads"
 "adapter.forgejo" = "Repositórios de um servidor Forgejo ou Gitea, e os projetos dos que options.repositories indica"
 "adapter.plex" = "Bibliotecas e reprodução atual de um servidor Plex"
+"adapter.jellyfin" = "Bibliotecas e reprodução atual de um servidor Jellyfin"
 "adapter.web" = "Qualquer serviço com endereço: é mapeado e verificado, nada é lido dele"
 "infra.actions" = "Ações"
 "action.restart" = "Reiniciar"
