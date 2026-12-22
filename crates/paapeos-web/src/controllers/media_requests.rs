@@ -13,7 +13,7 @@ use paapeos_core::ports::ProviderError;
 use serde::Deserialize;
 use serde_json::json;
 
-fn error(status: StatusCode, message: &str) -> Response {
+pub(super) fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"error":message}))).into_response()
 }
 
@@ -24,7 +24,7 @@ pub(crate) struct Search {
 
 /// Only a bearer credential of an approved device yields a session id.
 /// No id is ever taken from a request parameter or a browser cookie.
-async fn device<'a>(state: &Shared, caller: &'a Caller) -> Option<&'a str> {
+pub(super) async fn device<'a>(state: &Shared, caller: &'a Caller) -> Option<&'a str> {
     let id = caller
         .session
         .as_deref()
@@ -79,15 +79,20 @@ pub(crate) async fn submit(
             Json(json!({"id":selection.id,"state":status})),
         )
             .into_response(),
-        Err(RequestError::Forbidden) => error(StatusCode::FORBIDDEN, "requests not granted"),
-        Err(RequestError::Invalid) => {
-            error(StatusCode::BAD_REQUEST, "invalid or unconfirmed selection")
-        }
-        Err(RequestError::Missing) => error(StatusCode::NOT_FOUND, "unknown request source"),
-        Err(RequestError::Upstream) => {
+        Err(why) => refused(why),
+    }
+}
+
+/// The answer to a request that was not submitted.
+pub(super) fn refused(why: RequestError) -> Response {
+    match why {
+        RequestError::Forbidden => error(StatusCode::FORBIDDEN, "requests not granted"),
+        RequestError::Invalid => error(StatusCode::BAD_REQUEST, "invalid or unconfirmed selection"),
+        RequestError::Missing => error(StatusCode::NOT_FOUND, "unknown request source"),
+        RequestError::Upstream => {
             error(StatusCode::BAD_GATEWAY, "request not confirmed by provider")
         }
-        Err(RequestError::Action(ActionError::TooMany { retry_after })) => {
+        RequestError::Action(ActionError::TooMany { retry_after }) => {
             let mut response = error(StatusCode::TOO_MANY_REQUESTS, "request limit exceeded");
             response.headers_mut().insert(
                 header::RETRY_AFTER,
@@ -95,7 +100,7 @@ pub(crate) async fn submit(
             );
             response
         }
-        Err(RequestError::Action(_)) => {
+        RequestError::Action(_) => {
             error(StatusCode::SERVICE_UNAVAILABLE, "request audit unavailable")
         }
     }

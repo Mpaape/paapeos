@@ -70,6 +70,40 @@ selected `id` and `kind` with `confirm: true`. For a series, explicitly
 confirm all seasons with `all_seasons: true`. Submission is audited and
 rate limited. A new device session needs its own authorization.
 
+### Subtitles
+
+Whoever browses media reads which subtitles a title has with
+`GET /api/v1/media/subtitles`. A film is `?kind=film` with one id or more of
+`tmdb`, `tvdb` and `imdb` (`tt…`); an episode is `?kind=episode` with the ids
+**of its series**, `season` and `episode`. Send every id you know: a manager
+looks titles up by the ones it lists, and says so in `error` when none of
+them was sent.
+
+```json
+{"sources":[{"id":"subs","name":"Subtitles","known":true,
+  "has":[{"code":"en","name":"English","forced":false,"hi":false}],
+  "missing":[{"code":"pt","name":"Portuguese","forced":false,"hi":false}],
+  "asks":[{"code":"pt","state":"searching"}],
+  "can_ask":true,"error":null}]}
+```
+
+`known` is `false` when the manager does not have the title. `missing` holds
+only the languages the manager's own profile wants for it; another language is
+added there. `forced` subtitles translate only what is spoken in another
+language, and `hi` ones are written for people who do not hear well.
+
+`POST /api/v1/media/subtitles/{source}` takes the same fields as JSON, with
+`language` (a `code` of the lists: two letters, or three) and `confirm: true`,
+and answers `202` with `{"state":"searching"}`. The manager takes the best
+subtitle it finds; choosing among its results is not offered. How it ended is
+read in `asks`: `found`, `not_found` or `failed`, kept in memory for an hour,
+the newest 64, and gone when the server restarts. A search is waited for at
+most two minutes. Asking again while it goes on starts no other search and
+records nothing. Who may ask is who may
+[request media](#media-requests), with `operate` on the subtitle manager; each
+ask and its end are audited as `media.subtitle`, by ids and never by title, and
+rate limited with the caller's other actions.
+
 ### Member access
 
 A **member** (the role below `viewer`, ADR 22) reaches only the routes the
@@ -103,9 +137,11 @@ use case: a person's own, never anyone else's. And what a rule of access
 grants them is read through `GET /api/v1/services`, `GET /api/v1/apps`, the
 media catalogue (`GET /api/v1/media/catalog`,
 `GET /api/v1/media/catalog/{source}/{library}` and
-`POST /api/v1/media/catalog/{source}/play`) and the media requests
+`POST /api/v1/media/catalog/{source}/play`), the media requests
 (`GET /api/v1/media/requests/search` and
-`POST /api/v1/media/requests/{source}`): a member is answered from a
+`POST /api/v1/media/requests/{source}`) and the subtitles
+(`GET /api/v1/media/subtitles` and
+`POST /api/v1/media/subtitles/{source}`): a member is answered from a
 [view](../adr/0049-access-to-services.md) that holds nothing else, so without
 a rule each answers as if nothing were configured. A test walks the whole catalog as a member
 (`crates/paapeos-web/src/audience_tests.rs`). A machine's credential
@@ -229,6 +265,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/media/catalog/{source}/{library}` | api | act | A page of playable media |
 | `POST` | `/api/v1/media/catalog/{source}/play` | api | act | Open a direct-play stream with a device-scoped authorization |
 | `GET` | `/api/v1/media/stream/{id}` | api | public | Media bytes; requires the stream-specific authorization cookie |
+| `GET` | `/api/v1/media/subtitles` | api | act | The subtitles a film or an episode has, misses and was asked for |
+| `POST` | `/api/v1/media/subtitles/{source}` | api | act | Ask a subtitle manager for one subtitle |
 | `GET` | `/api/v1/code` | api | read | Code hosts and their repositories |
 | `GET` | `/api/v1/agents` | api | read | Agents with workload and health |
 | `GET` | `/api/v1/infra/topology` | api | read | Resources, layers, observed health, connections and sources |

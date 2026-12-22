@@ -271,6 +271,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/media/catalog/{source}/{library}` | — | Gap | the television catalogue and native media decoder |
 | `POST` | `/api/v1/media/catalog/{source}/play` | — | Gap | the television catalogue and native media decoder |
 | `GET` | `/api/v1/media/stream/{id}` | — | Gap | the television catalogue and native media decoder |
+| `GET` | `/api/v1/media/subtitles` | — | Gap | the television page of a title |
+| `POST` | `/api/v1/media/subtitles/{source}` | — | Gap | the television page of a title |
 | `GET` | `/tv/` | — | Gap | optional television application, when configured |
 | `GET` | `/tv/{file}` | — | Gap | optional television assets, when configured |
 | `GET` | `/shell` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |

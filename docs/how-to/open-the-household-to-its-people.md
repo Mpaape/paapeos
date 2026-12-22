@@ -128,7 +128,8 @@ household = "open"
 ```
 
 `read` lists and plays a media server, and searches a request service;
-`operate` on a request service also lets her ask for a title. With `open`
+`operate` on a request service also lets her ask for a title, and on a
+subtitle manager for a subtitle. With `open`
 she has a tile that leads to the product, which still decides by itself who
 gets in; with `discover`, a tile with its name and state that opens nothing.
 On the home screen a tile joins the member's section whose id or name is the

@@ -4,8 +4,9 @@
 
 use crate::controllers::{
     actions, api, apps, catalog, comms, contract, credentials, device, files, games, gaming, home,
-    install, mcp, media_catalog, media_requests, messages, network, pages, personal, pool,
-    projects, security, session, settings_pages, sso, study, system, topology, updates, workloads,
+    install, mcp, media_catalog, media_requests, media_subtitles, messages, network, pages,
+    personal, pool, projects, security, session, settings_pages, sso, study, system, topology,
+    updates, workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -1270,6 +1271,8 @@ fn core_catalog() -> Vec<Route> {
         route("GET", "/api/v1/media/catalog/{source}/{library}", Api, "A page of playable media", || get(media_catalog::items)).with(Access::Act).for_members(),
         route("POST", "/api/v1/media/catalog/{source}/play", Api, "Open a direct-play stream with a device-scoped authorization", || post(media_catalog::play)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/stream/{id}", Api, "Media bytes; requires the stream-specific authorization cookie", || get(media_catalog::stream)).with(Access::Public),
+        route("GET", "/api/v1/media/subtitles", Api, "The subtitles a film or an episode has, misses and was asked for", || get(media_subtitles::list)).with(Access::Act).for_members(),
+        route("POST", "/api/v1/media/subtitles/{source}", Api, "Ask a subtitle manager for one subtitle", || post(media_subtitles::ask)).with(Access::Act).for_members(),
         route(
             "GET",
             "/api/v1/code",

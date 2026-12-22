@@ -23,7 +23,7 @@ const LINK: &str = include_str!("../../paapeos-core/src/apps/manifest/fixtures/l
 
 /// Every route a member may call. Opening a route to members means adding
 /// it here, on purpose, with its use case cut to their audience.
-const FOR_MEMBERS: [(&str, &str); 94] = [
+const FOR_MEMBERS: [(&str, &str); 96] = [
     // The projects' pages (ADR 37): the use case shows them to a member
     // only through their declared section.
     ("GET", "/projects"),
@@ -66,6 +66,8 @@ const FOR_MEMBERS: [(&str, &str); 94] = [
     ("GET", "/api/v1/media/catalog"),
     ("GET", "/api/v1/media/catalog/{source}/{library}"),
     ("POST", "/api/v1/media/catalog/{source}/play"),
+    ("GET", "/api/v1/media/subtitles"),
+    ("POST", "/api/v1/media/subtitles/{source}"),
     ("GET", "/api/v1/services"),
     ("GET", "/api/v1/ui/{module}"),
     ("GET", "/api/v1/sections"),
@@ -392,6 +394,9 @@ async fn what_a_member_reaches_is_cut_to_their_audience() {
     let (status, found) = call(&lab, "GET", search, MEMBER, None).await;
     assert_eq!(status, StatusCode::OK, "{found}");
     assert_eq!(found, json!({ "sources": [], "can_request": false }));
+    let subtitles = "/api/v1/media/subtitles?kind=film&tmdb=603";
+    let (status, found) = call(&lab, "GET", subtitles, MEMBER, None).await;
+    assert_eq!((status, found), (StatusCode::OK, json!({ "sources": [] })));
     for path in ["/api/v1/services", "/api/v1/apps"] {
         let (_, viewed) = call(&lab, "GET", path, VIEWER, None).await;
         assert!(viewed.to_string().contains("wiki"), "{path}: {viewed}");

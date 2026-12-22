@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Ask for a subtitle** ([#121](https://github.com/Mpaape/paapeos/issues/121)): `GET /api/v1/media/subtitles` says which subtitles a film or an episode has and which are missing, and `POST /api/v1/media/subtitles/{source}` asks the subtitle manager (Bazarr) to search for one. The answer comes at once, and the same list tells later whether one was found. An operator may ask, and whom a rule grants `operate` on the manager; each ask is audited. This is the server's half: no screen shows it yet, and it has not been run against a real search ([how it works](docs/reference/api.md#subtitles)).
 - Gaming computers in the Games section: paapeOS shows whether a computer
   that streams with Sunshine is off, free or busy, wakes it over the network,
   waits until it answers (or gives up, or stops waiting when you say so) and
