@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The `wger` adapter asks a server older than wger 2.7 for its newest workouts too. Such a server ignored the order it was asked for, so with more than 20 workouts the oldest 20 were shown.
 - A program approved by a device that was let in for a person is treated as a program, no longer as that person.
 - Settings no longer offers to make an already shared folder or library one person's, which was always refused: it now offers to share it with them.
 - Buttons of the visual shell that run a command now work in the desktop and Android clients, which sign in with their own credential; before, they asked for a browser session. A browser session still sends its CSRF token ([#71](https://github.com/Mpaape/paapeos/issues/71), [#72](https://github.com/Mpaape/paapeos/issues/72)).

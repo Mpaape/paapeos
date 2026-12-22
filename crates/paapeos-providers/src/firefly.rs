@@ -6,7 +6,8 @@
 //! <https://api-docs.firefly-iii.org/> and in
 //! <https://github.com/firefly-iii/api-docs>): `GET /api/v1/accounts` with
 //! `type=asset`, paged with `page` and `limit` and `meta.pagination`. Every
-//! amount is a string (`format: amount`), read as an exact decimal.
+//! amount is a string (`format: amount`), read as an exact decimal. Tried
+//! against Firefly III 6.7.23 (`.github/live/personal/firefly-iii.sh`).
 //!
 //! The data is sensitive (ADR 25): no amount, name or answer body ever
 //! reaches an error, and nothing is logged here.
