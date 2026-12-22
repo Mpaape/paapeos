@@ -574,7 +574,7 @@ A preset:
 | `container` | | `mp4` (with `+faststart`), `mkv` or `webm` (VP9 or AV1, Opus or no audio). Not for a thumbnail. |
 | `cpu_millis`, `memory_mb`, `disk_mb`, `gpus`, `timeout_minutes` | `2000`, `2048`, `10240`, `0`, `120` | What the task asks the scheduler for. |
 
-A job's source is a bundle of the pool (a tar archive by its SHA-256, which the agent finds in its bundle directory or a shared mount) and a file in it; the file is unpacked under `/work/in` and the result written to `/work/out`, kept as the task's artifact.
+A job's source is a bundle of the pool (a tar archive by its SHA-256, which the agent finds in its bundle directory or a shared mount, or downloads from the server) and a file in it; the file is unpacked under `/work/in` and the result written to `/work/out`, kept as the task's artifact.
 
 ### `[studio.games]`, `[[studio.games.engines]]` and `[[studio.games.projects]]`
 
