@@ -181,7 +181,13 @@ Confirming a series requests every season. The server checks availability
 again before submission and audits the action. The phone and desktop use
 the visual shell, which keeps groups, search and pinned apps separate.
 
-An operator may grant only this write to a viewer device. Set
+A person whom a [rule of access](../reference/configuration.md#access) grants
+`operate` on the request service asks from their own television, a member
+too, with nothing else to set. A member's television offers the library, the
+title search and the diagnosis, and shows only what a rule grants them.
+
+The older way still works: an operator may grant only this write to a viewer
+device. Set
 `PAAPEOS_MEDIA_REQUEST_SESSIONS` on the server to a comma-separated list of
 approved device session IDs, then restart the server. Identify the device
 in the sessions list. Never enter access tokens here. The default grants

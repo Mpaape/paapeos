@@ -10,6 +10,7 @@ use crate::context::Detail;
 use crate::{routes, AppState};
 use paapeos_app::actions::{CallError, Called};
 use paapeos_app::audit::AuditContext;
+use paapeos_core::access::Subject;
 use paapeos_core::api::actions::{
     ActionList, ActionSource, ActionSpec, CallRequest, ErrorBody, ErrorKind, OperationState,
 };
@@ -842,7 +843,7 @@ async fn call_tool(
             .filter(|section| crate::controllers::personal::seen_by(section, caller))
             .collect::<Vec<_>>() })),
         "installed_apps" => match service.installed_apps() {
-            Some(apps) => match apps.list().await {
+            Some(apps) => match apps.list(caller.principal.as_ref()).await {
                 Ok(list) => serde_json::to_value(AppList {
                     enabled: apps.enabled(),
                     apps: list,
@@ -860,10 +861,11 @@ async fn call_tool(
             match service.notifier() {
                 Some(notifier) => {
                     let bus = notifier.bus();
+                    let reader = caller.subject().unwrap_or_else(Subject::nobody);
                     let after = page
                         .after
                         .unwrap_or_else(|| bus.last().saturating_sub(limit as u64));
-                    match bus.read(after, limit).await {
+                    match notifier.read(&reader, after, limit).await {
                         Ok(page) => serde_json::to_value(page),
                         Err(error) => return Ok(tool_error(&error.to_string())),
                     }
@@ -1035,7 +1037,9 @@ async fn notifications(
         ));
     };
     let owner = paapeos_core::roster::state_key(&principal.name, caller.generation);
-    Ok(match notifier.list(&owner, unread.unread, 50).await {
+    let reader = caller.subject().unwrap_or_else(Subject::nobody);
+    let listed = notifier.list_for(&reader, &owner, unread.unread, 50).await;
+    Ok(match listed {
         Ok((notifications, unread)) => structured(
             &marked(
                 serde_json::to_value(NotificationList {

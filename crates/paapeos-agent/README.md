@@ -175,6 +175,10 @@ operators may do it. On the machine:
 
 `paapeos-agent install` installs it as a service of the system (systemd or
 `OpenRC` on Linux, launchd on macOS, a Windows service) and joins the pool;
-`paapeos-agent uninstall` removes it. See
+`paapeos-agent uninstall` removes it. With `install --upgrades patch` (Linux
+with systemd) it upgrades itself when the server asks: the agent only writes
+a request, and `paapeos-agent upgrade`, run as root by systemd, checks the
+release's signature and the owner's limit
+([ADR 53](../../docs/adr/0053-agent-upgrades.md)). See
 [deploy/agent](../../deploy/agent/README.md) and the
 [`paapeos-service`](../paapeos-service/README.md) crate.

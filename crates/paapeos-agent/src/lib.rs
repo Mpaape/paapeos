@@ -15,6 +15,7 @@ pub mod secrets;
 pub mod setup;
 pub mod state;
 pub mod status;
+pub mod upgrade;
 
 pub use agent::{Agent, AgentError, Backoff};
 pub use state::{AgentPaths, State};

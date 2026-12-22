@@ -1163,3 +1163,48 @@ async fn a_message_published_after_the_routes_change_takes_the_new_channel() {
     assert_eq!(after.deliveries.len(), 1);
     assert_eq!(channel(after.deliveries[0]).await, "centre");
 }
+
+#[tokio::test]
+async fn an_event_about_a_service_with_a_rule_goes_only_to_who_it_names() {
+    let store = Arc::new(MemoryStore::default());
+    let mut rules = settings();
+    rules.events = vec![paapeos_core::comms::EventRule {
+        topics: vec![Topic::Health],
+        kind: MessageKind::Alert,
+        priority: Priority::High,
+        to: vec!["ana".into(), "bo".into(), "ops@example.org".into()],
+    }];
+    let clock = Arc::new(ManualClock::new(NOW));
+    let lab = lab_with(store.clone(), rules, clock.clone(), Arc::default());
+    let bus = Arc::new(Bus::new(store.clone(), clock, 1000, 8).await.unwrap());
+    let people = ["ana", "bo"].map(|name| (name.to_string(), Role::Viewer));
+    let roster = paapeos_core::roster::Roster::of_tokens(people);
+    let readers = Arc::new(crate::events::Readers::new(
+        Some(Arc::new(std::sync::RwLock::new(roster))),
+        None,
+    ));
+    let relay = EventRelay::new(lab.comms.clone(), bus.clone(), store.clone(), None)
+        .with_readers(readers.clone());
+    relay.catch_up().await.unwrap();
+    let sent = |readers: &crate::events::Readers, rules: &str| {
+        readers.set_access(toml::from_str(rules).unwrap());
+        let (bus, relay) = (&bus, &relay);
+        async move {
+            bus.publish(EventKind::HealthChanged {
+                subject: "diary".into(),
+                from: Health::Up,
+                to: Health::Down,
+            })
+            .await
+            .unwrap();
+            relay.catch_up().await.unwrap()
+        }
+    };
+    let everyone = sent(&readers, "").await;
+    assert!(everyone >= 2, "{everyone}");
+    let ana = "[services.diary.people]\nana = \"read\"\n";
+    assert_eq!(sent(&readers, ana).await, 1);
+    assert_eq!(sent(&readers, "[services.diary]\n").await, 0);
+    let newest = lab.comms.outbox(Some(&operator()), None, None, 10).await;
+    assert_eq!(newest.unwrap().entries.len(), everyone + 1);
+}
