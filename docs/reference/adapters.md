@@ -38,6 +38,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `home-assistant` | home | required | **required**, `Authorization: Bearer` (a long-lived access token) | – | own |
 | `matrix` | messages | required (the homeserver) | **required**, `Authorization: Bearer` (the person's access token) | `person` (required) | own |
 | `romm` | games | required | **required**, `Authorization: Bearer` (a client API token) | – | own |
+| `sunshine` | gaming-computers | required | refused | `mac`, `broadcast`, `apps`, `wake_seconds` | shared |
 | `immich` | photos | required | **required**, `x-api-key` (the person's own API key) | `person` (required) | own |
 | `comfyui` | images | required | refused (ComfyUI has none) | – | none |
 | `folder` | files | none | refused | `path` (required), `person` or `readers` | shared |
@@ -54,7 +55,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 "Accounts" says whether the product itself tells people apart, from its own documentation and as it comes. A rule of `[access]` decides who sees the service in paapeOS; it never closes the service's own address:
 
 - `own`: the product has accounts of its own, so people can sign in separately there. In `wg-easy`, accounts created through a provider are all administrators.
-- `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers), or no address of its own at all (`folder`, `certificate-files`, and `newpipe`, an application on a person's device). paapeOS reads it with one credential, or nothing at all, and shows only what is granted.
+- `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers), or one that answers who asks without a sign-in (`sunshine`, whose streaming clients are paired one by one with the computer, not with a person), or no address of its own at all (`folder`, `certificate-files`, and `newpipe`, an application on a person's device). paapeOS reads it with one credential, or nothing at all, and shows only what is granted.
 - `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus, Bazarr and Traefik's API can be told to ask for a login; ComfyUI has none; whoever reaches a Docker Engine controls its machine.
 - `unknown`: not known. `openai`, `hf-hub` and `web` talk to several products, which differ; for `hangar` it could not be confirmed.
 
@@ -415,6 +416,24 @@ A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/)
 | Writes | Nothing |
 
 
+## sunshine
+
+A gaming computer that streams with [Sunshine](https://docs.lizardbyte.dev/projects/sunshine/), played on a person's device with [Moonlight](https://moonlight-stream.org) ([ADR 50](../adr/0050-playing-games.md)). One `[[services]]` entry is one computer; `url` is where its Sunshine answers over plain HTTP (`http://tower.example.org:47989`). paapeOS says whether it is off, free or busy, wakes it, waits and hands over: it neither streams nor pairs, and pairing is done in Moonlight, once per device.
+
+| | |
+|---|---|
+| Reads | `GET /serverinfo`, XML without sign-in: `state` (`SUNSHINE_SERVER_FREE` or `SUNSHINE_SERVER_BUSY`), `hostname` and `uniqueid`. A computer that does not answer in 2 seconds, or refuses the connection, is **off**, which also means asleep or out of reach. Set `health_path = "/serverinfo"` so the services' health asks the same |
+| `options.mac` | The network card's address (`aa:bb:cc:dd:ee:ff`): over plain HTTP Sunshine answers zeros, so it is configured. Without it the computer cannot be woken |
+| `options.broadcast` | Where the magic packet goes, an IPv4 address with or without a port: `255.255.255.255:9` without it |
+| `options.apps` | The apps to offer, named as in Sunshine. Its app list needs the computer's administrator password, so it is not read |
+| `options.wake_seconds` | How long a wake-up is waited for, 1 to 900 (180 without it) |
+| Writes | Nothing to Sunshine. Waking sends a magic packet (action `gaming_wake`), with the role operator or for a person a rule of `[access]` lets act on the computer; audited. `gaming_wake_cancel` ends the wait; a packet already sent cannot be withdrawn |
+| Never shows | Whether a device is paired: without a client certificate Sunshine cannot say |
+
+**A magic packet does not leave a container or pod network.** It is a broadcast of the local network: from a container with its own network, or from a pod, it never reaches the computer, and nothing answers to say so. Run paapeOS with host networking, give `options.broadcast` a directed broadcast (`192.0.2.255`) that your router lets through, or run the server on the computer's own network. The computer's firmware and network card must also have Wake-on-LAN turned on.
+
+Who sees the computers is who sees the section `games`: viewers and operators, and members its declared section admits.
+
 ## immich
 
 One person's photo library on an Immich server, read only, written from Immich's [OpenAPI specification](https://api.immich.app/) at version 3.4.3 and tried against 4.0.1. `token_file` holds **that person's own** API key (Account settings, API keys) with the permissions `user.read`, `asset.read`, `asset.view`, `asset.statistics` and `album.read`, sent as `x-api-key`. `options.person` is the name of the person it belongs to, exactly as paapeOS knows them (an API token's `name`, or the name single sign-on gives): only a caller with that name ever sees it, operators included ([ADR 29](../adr/0029-studio.md)). One service per person; several are fine.
@@ -609,5 +628,6 @@ Not tried, and why:
 |---|---|
 | `opnsense` | OPNsense is a firewall on FreeBSD with no container image: it needs a virtual machine or a device of its own |
 | `jellyfin` | Not run against a server yet; the parsers follow the API description of 12.4.0 |
+| `sunshine` | It needs a computer with a graphics card to stream and one that sleeps to wake; its answer is read as its source writes it |
 | `plex` | A Plex server answers only once an account at plex.tv has claimed it |
 | `tailscale` | It reads the API of a commercial service, which needs an account there |

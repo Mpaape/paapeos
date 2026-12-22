@@ -509,6 +509,8 @@ paapeos games --search zelda --platform snes
 paapeos games --playable --offset 30
 ```
 
+`paapeos games computers` lists the gaming computers instead: off (nothing answers), free or busy, and the apps declared on each; `--json` prints `GET /api/v1/games/computers`. To wake one, or to stop waiting for it, run the action: `paapeos actions run gaming_wake computer=tower --wait` and `paapeos actions run gaming_wake_cancel computer=tower`. Stopping the wait does not withdraw a wake-up packet already sent.
+
 ### `paapeos projects [list|show]`
 
 How the work on your repositories is going ([ADR 37](../adr/0037-projects.md), [reference](projects.md)), read from the code hosts; nothing is changed there.

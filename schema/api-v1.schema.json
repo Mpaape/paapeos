@@ -567,6 +567,11 @@
           "type": "string"
         },
         {
+          "const": "gaming-computers",
+          "description": "Computers that stream games (ADR 50): off, free or busy, and woken\nup.",
+          "type": "string"
+        },
+        {
           "const": "projects",
           "description": "Projects on a code host (ADR 37): milestones, issues, pull requests\nwith their checks, and releases of the repositories the owner named.",
           "type": "string"
@@ -609,6 +614,11 @@
         {
           "const": "routes",
           "description": "The routes a reverse proxy or a tunnel publishes (ADR 33).",
+          "type": "string"
+        },
+        {
+          "const": "video-links",
+          "description": "Video links are handed to a video application on the person's device\n(ADR 54). The server reads nothing for it: that the service is listed\nis the whole of it.",
           "type": "string"
         },
         {

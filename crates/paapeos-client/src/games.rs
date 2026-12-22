@@ -1,7 +1,9 @@
-//! The game libraries (`/api/v1/games...`, ADR 26, ADR 50).
+//! The game libraries and the gaming computers (`/api/v1/games...`, ADR 26,
+//! ADR 50).
 
 use crate::{Client, ClientError};
 use paapeos_core::games::{GameBrowse, GameQuery, GamesView};
+use paapeos_core::gaming::ComputersView;
 use paapeos_core::presentation::ui::Screen;
 
 impl Client {
@@ -21,6 +23,24 @@ impl Client {
     /// Any [`ClientError`].
     pub async fn games_screen(&self) -> Result<Screen, ClientError> {
         self.get("api/v1/games/ui").await
+    }
+
+    /// `GET /api/v1/games/computers`: every gaming computer.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn gaming_computers(&self) -> Result<ComputersView, ClientError> {
+        self.get("api/v1/games/computers").await
+    }
+
+    /// `GET /api/v1/games/computers/ui`: the computers as a screen.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn gaming_computers_screen(&self) -> Result<Screen, ClientError> {
+        self.get("api/v1/games/computers/ui").await
     }
 
     /// `GET /api/v1/games/library`: the page of games each library finds.

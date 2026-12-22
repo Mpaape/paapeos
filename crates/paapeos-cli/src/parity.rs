@@ -170,6 +170,12 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry("GET", "/updates", "updates", Tui::Module("updates")),
     entry("GET", "/updates/items/{*item}", "updates show", Tui::Gap(UPDATES_ITEM)),
+    entry(
+        "GET",
+        "/games/computers/{id}/play",
+        "games computers",
+        Tui::Gap("the page says what to open on the device that shows it"),
+    ),
     entry("GET", "/projects", "projects", Tui::Module("projects")),
     entry(
         "GET",
@@ -724,6 +730,18 @@ pub const ROUTES: &[Entry] = &[
     entry("POST", "/api/v1/home/actions", "home act", Tui::Module("home")),
     entry("GET", "/api/v1/games", "games", Tui::Module("games")),
     entry("GET", "/api/v1/games/ui", "games", Tui::Module("games")),
+    entry(
+        "GET",
+        "/api/v1/games/computers",
+        "games computers",
+        Tui::Module("games"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/games/computers/ui",
+        "games computers",
+        Tui::Module("games"),
+    ),
     entry(
         "GET",
         "/api/v1/games/library",

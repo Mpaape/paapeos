@@ -699,6 +699,21 @@ machine_labels = { trust = "builds" }
 # order = 17
 # names = { en = "Games", es = "Juegos", pt = "Jogos" }
 
+# Gaming computers (ADR 50), shown in the section games: off, free or busy,
+# woken and waited for. Played with Moonlight, paired there once. The magic
+# packet does not leave a container or pod network: use host networking or a
+# directed broadcast the router lets through.
+# [[services]]
+# id = "tower"
+# adapter = "sunshine"
+# url = "http://192.0.2.40:47989"
+# health_path = "/serverinfo"
+# [services.options]
+# mac = "02:00:5e:10:00:01"      # without it, the computer cannot be woken
+# broadcast = "192.0.2.255"      # 255.255.255.255:9 without it
+# apps = ["Desktop", "Steam"]    # as Sunshine names them
+# wake_seconds = 180             # how long a wake-up is waited for
+
 # Projects (ADR 37): how the work on your repositories is going, read from
 # the code host and never stored. A public GitHub repository needs no token;
 # a token is read-only. An open issue with the label needs-decision shows as

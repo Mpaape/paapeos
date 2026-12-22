@@ -1,4 +1,5 @@
-//! `paapeos games`: the game libraries (ADR 26, ADR 50).
+//! `paapeos games`: the game libraries and the gaming computers (ADR 26,
+//! ADR 50).
 
 use crate::commands::Ctx;
 use crate::render;
@@ -25,5 +26,15 @@ pub(crate) async fn run(
         return ctx.json_value(&serde_json::to_value(view).unwrap_or_default());
     }
     let screen = client.games_screen().await?;
+    ctx.lines(&render::screen(&screen))
+}
+
+/// Runs `paapeos games computers`.
+pub(crate) async fn computers(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    if ctx.json {
+        let view = client.gaming_computers().await?;
+        return ctx.json_value(&serde_json::to_value(view).unwrap_or_default());
+    }
+    let screen = client.gaming_computers_screen().await?;
     ctx.lines(&render::screen(&screen))
 }

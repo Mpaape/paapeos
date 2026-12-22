@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Gaming computers in the Games section: paapeOS shows whether a computer
+  that streams with Sunshine is off, free or busy, wakes it over the network,
+  waits until it answers (or gives up, or stops waiting when you say so) and
+  names the program to open to play. It neither streams nor pairs. New
+  adapter `sunshine`, actions `gaming_wake` and `gaming_wake_cancel`, the MCP
+  tool `gaming_computers` and `paapeos games computers`. A magic packet does
+  not leave a container or pod network: see the adapter reference (#108).
+- Configuration keys for updates of apps and programs: `[updates.sources] index` will switch on reading the project's index, `[[updates.indexes]]` will name indexes somebody else publishes (not signed), `[updates] index_hours` will say how often they are looked at and `[updates.limits] file_mib` how large a downloaded file may be. They are checked now; nothing reads an index yet ([#115](https://github.com/Mpaape/paapeos/issues/115)).
+- The server has what it needs to read an index over HTTP, though nothing asks it to yet: the project's is believed only when the signed checksums of its release list it, and `[pool.install] releases` can name a mirror of it. A downloaded file is kept only when its size and SHA-256 are the ones listed ([#115](https://github.com/Mpaape/paapeos/issues/115), [the update index](docs/reference/update-index.md#what-a-reader-checks)).
+- The format of the update index, one JSON file that says which apps and programs exist, at which version and with which files, is described in [the update index](docs/reference/update-index.md) ([ADR 59](docs/adr/0059-updates-of-apps-and-programs.md)).
 - **Say that video links open in NewPipe** ([#109](https://github.com/Mpaape/paapeos/issues/109)): a `[[services]]` entry with `adapter = "newpipe"`, with no address, lists the new capability `video-links` for clients to read. paapeOS only hands links over and never extracts or plays them ([ADR 54](docs/adr/0054-video-links.md)). This is the server's half: no client hands a link over yet.
 - A machine's pending security updates are reported: its agent asks apt or apk, without root, when it starts working, when its packages change and once a day, and the machine's item shows them without restarting the agent ([issue 53](https://github.com/Mpaape/paapeos/issues/53)). The answer is only as new as the machine's package lists, which the agent does not refresh; a machine whose package manager cannot answer says so. Update the server too: an older one gets no pending updates.
 - **Each release publishes the update index** ([#115](https://github.com/Mpaape/paapeos/issues/115)): `index.json` lists each program of the release and each example app with its own version and files, and the app manifests are published beside it. The signed `SHA256SUMS` covers it, and a release that would lower a version or change what a version already published fails ([what it lists](docs/reference/update-index.md#the-projects-index), [check it](docs/how-to/verify-a-release.md#check-the-update-index)).
