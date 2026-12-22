@@ -22,7 +22,14 @@ for bad in index signature; do
   fi
   cat /tmp/log
   # Refused for what was changed, not for a server that did not answer.
-  grep -Eiq 'checksum|mismatch|bad (pgp |gpg )?signature|signature' /tmp/log
-  ! rpm -q paapeos > /dev/null
+  case $bad in
+    index) why="checksum doesn't match" ;;
+    signature) why='Bad (PGP|GPG) signature' ;;
+  esac
+  grep -Eq "$why" /tmp/log
+  if rpm -q paapeos > /dev/null; then
+    echo "installed from a changed $bad" >&2
+    exit 1
+  fi
 done
 echo "ok: $(. /etc/os-release && echo "$PRETTY_NAME")"

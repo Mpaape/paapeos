@@ -29,7 +29,12 @@ for bad in index signature; do
   fi
   grep -E '^(E|W|Err):|^  ' /tmp/log
   # Refused for what was changed, not for a server that did not answer.
-  grep -Eiq 'unexpected size|hash sum mismatch|BADSIG|bad signature|invalid|sqv' /tmp/log
+  case $bad in
+    index) why='unexpected size|hash sum mismatch' ;;
+    # gpgv says the first, the sqv of newer systems the second.
+    signature) why='BADSIG|manipulated' ;;
+  esac
+  grep -Eq "$why" /tmp/log
   # shellcheck disable=SC2086
   if apt-get $only install -y -qq paapeos > /dev/null 2>&1; then
     echo "installed from a changed $bad" >&2
