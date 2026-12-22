@@ -842,6 +842,8 @@
 "device.enrol_lead" = "Você abriu um convite. Nada aconteceu ainda: entre só se este for o dispositivo para o qual ele foi feito. Ele vale uma vez."
 "device.enrol_missing" = "Nenhum convite foi encontrado neste endereço, ou este navegador não executa scripts. Abra o link inteiro que você recebeu, como está, em um navegador com JavaScript."
 "device.enrol_button" = "Entrar com este dispositivo"
+"device.enrol_app" = "Abrir no aplicativo paapeOS"
+"device.enrol_app_note" = "Requer o aplicativo instalado neste telefone. Ele pergunta de novo antes de entrar."
 "device.enrol_gone" = "Este convite não é válido: já foi usado, expirou ou o servidor reiniciou. Peça um novo."
 "device.enrol_signed_in" = "Este navegador já está conectado. Saia antes de usar um convite."
 "device.invite_title" = "Convidar um dispositivo"

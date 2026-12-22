@@ -842,6 +842,8 @@
 "device.enrol_lead" = "You opened an invitation. Nothing has happened yet: sign in only if this is the device it was made for. It works once."
 "device.enrol_missing" = "No invitation was found in this address, or this browser runs no scripts. Open the whole link you were given, as it is, in a browser with JavaScript."
 "device.enrol_button" = "Sign this device in"
+"device.enrol_app" = "Open in the paapeOS application"
+"device.enrol_app_note" = "This needs the application installed on this phone. It asks again before signing in."
 "device.enrol_gone" = "This invitation is not valid: it was already used, it expired, or the server restarted. Ask for a new one."
 "device.enrol_signed_in" = "This browser is already signed in. Sign out before using an invitation."
 "device.invite_title" = "Invite a device"

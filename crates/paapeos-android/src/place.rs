@@ -1,15 +1,20 @@
 //! The server's address, remembered between runs in a file of the
 //! application's private directory, beside the vault's records. It holds no
-//! secret: the credential stays in the vault.
+//! secret: the credential stays in the vault. Beside it, the digest of the
+//! last invitation this device used up: Android hands the address that
+//! opened the application over again when it recreates it.
 
 use crate::entry;
 use paapeos_client::Url;
+use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{Error, ErrorKind, Read, Write};
 use std::path::Path;
 
 /// The file's name.
 const FILE: &str = "server";
+/// The file of the last used invitation's digest.
+const USED: &str = "invitation";
 /// The longest address [`entry::parse`] accepts.
 const MAX_BYTES: usize = 8192;
 
@@ -49,6 +54,21 @@ pub fn save(directory: &Path, server: &Url) -> std::io::Result<()> {
         return Err(Error::new(ErrorKind::InvalidInput, "not a server address"));
     }
     replace(directory, FILE, server.as_str().as_bytes())
+}
+
+/// Remembers that this device used up the invitation of `ticket`.
+///
+/// # Errors
+///
+/// A file that cannot be written.
+pub fn used(directory: &Path, ticket: &str) -> std::io::Result<()> {
+    replace(directory, USED, &Sha256::digest(ticket))
+}
+
+/// Whether `ticket` is the last invitation this device used up.
+#[must_use]
+pub fn was_used(directory: &Path, ticket: &str) -> bool {
+    fs::read(directory.join(USED)).is_ok_and(|kept| kept[..] == Sha256::digest(ticket)[..])
 }
 
 /// Writes the file `name` in `directory`, replacing it as a whole.
@@ -109,6 +129,20 @@ mod tests {
             assert_eq!(load(&scratch.0), Some(server));
         }
         assert!(!scratch.0.join("server.new").exists());
+    }
+
+    #[test]
+    fn only_the_invitation_used_last_is_known_as_used() {
+        let scratch = Scratch::new("used");
+        assert!(!was_used(&scratch.0, "synthetic"));
+        used(&scratch.0, "synthetic").unwrap();
+        assert!(was_used(&scratch.0, "synthetic"));
+        assert!(!was_used(&scratch.0, "another"));
+        let kept = fs::read(scratch.0.join(USED)).unwrap();
+        assert!(!kept.windows(9).any(|part| part == b"synthetic"));
+        used(&scratch.0, "another").unwrap();
+        assert!(was_used(&scratch.0, "another"));
+        assert!(!was_used(&scratch.0, "synthetic"));
     }
 
     #[test]

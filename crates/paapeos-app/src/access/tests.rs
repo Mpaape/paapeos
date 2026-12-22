@@ -230,6 +230,11 @@ async fn a_link_has_its_own_rule() {
     assert_eq!(names(apps(&ana).await), ["Wiki", "Alarm page"]);
     let bo = view(&house, &who("bo", Role::Viewer));
     assert_eq!(names(apps(&bo).await), ["Alarm page"]);
+    // What is left keeps the order it was declared in, ruled or not.
+    let house = lab("[services.cluster]\n[links.the-arcade]\nhousehold = \"open\"\n");
+    let bo = view(&house, &who("bo", Role::Viewer));
+    let all = ["Wiki", "Alarm page", "The arcade"];
+    assert_eq!(names(apps(&bo).await), all);
 }
 
 #[tokio::test]

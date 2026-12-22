@@ -23,6 +23,18 @@ pub enum Key {
     Enter,
     /// The return key: go back one place.
     Back,
+    /// The one key that pauses a film and goes on with it.
+    PlayPause,
+    /// Go on with a film.
+    Play,
+    /// Pause a film.
+    Pause,
+    /// Leave a film.
+    Stop,
+    /// Go back in a film.
+    Rewind,
+    /// Go on in a film.
+    Forward,
     /// Any other key; ignored.
     Other,
 }
@@ -33,7 +45,8 @@ impl Key {
     /// The arrows and Enter have the codes every browser uses; `10009` is
     /// the return key of a Tizen remote and `4` the back key an Android
     /// remote sends. Escape and Backspace go back too, so the application
-    /// is driven from a keyboard on a desk.
+    /// is driven from a keyboard on a desk. The keys of a player have the
+    /// codes of a Tizen remote and those of a keyboard with media keys.
     ///
     /// # Examples
     ///
@@ -53,6 +66,12 @@ impl Key {
             40 => Key::Down,
             13 => Key::Enter,
             10009 | 4 | 27 | 8 => Key::Back,
+            10252 | 179 => Key::PlayPause,
+            415 => Key::Play,
+            19 => Key::Pause,
+            413 | 178 => Key::Stop,
+            412 | 177 => Key::Rewind,
+            417 | 176 => Key::Forward,
             _ => Key::Other,
         }
     }
@@ -178,7 +197,15 @@ impl Focus {
                 self.row((here.row + 1..self.lengths.len()).find(|&row| self.lengths[row] > 0))
             }
             Key::Left | Key::Right => Outcome::Stayed,
-            Key::Back | Key::Other => Outcome::Ignored,
+            // Those of a player mean something only over a film.
+            Key::Back
+            | Key::PlayPause
+            | Key::Play
+            | Key::Pause
+            | Key::Stop
+            | Key::Rewind
+            | Key::Forward
+            | Key::Other => Outcome::Ignored,
         }
     }
 
@@ -228,6 +255,18 @@ mod tests {
         assert_eq!(Key::from_code(39), Key::Right);
         assert_eq!(Key::from_code(40), Key::Down);
         assert_eq!(Key::from_code(13), Key::Enter);
+        for (code, key) in [
+            (10252, Key::PlayPause),
+            (415, Key::Play),
+            (19, Key::Pause),
+            (413, Key::Stop),
+            (412, Key::Rewind),
+            (417, Key::Forward),
+        ] {
+            assert_eq!(Key::from_code(code), key);
+            let mut focus = Focus::new(&[2]);
+            assert_eq!(focus.press(key), Outcome::Ignored);
+        }
         for back in [10009, 4, 27, 8] {
             assert_eq!(Key::from_code(back), Key::Back);
         }

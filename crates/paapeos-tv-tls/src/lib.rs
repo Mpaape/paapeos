@@ -5,6 +5,9 @@
 mod worker;
 
 #[cfg(any(target_arch = "wasm32", test))]
+mod film;
+
+#[cfg(any(target_arch = "wasm32", test))]
 mod http;
 
 #[cfg(any(target_arch = "wasm32", test))]
