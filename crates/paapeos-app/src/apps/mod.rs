@@ -35,7 +35,7 @@ use paapeos_core::api::apps::{
 };
 use paapeos_core::apps::{
     is_web_url, ActionDeclaration, AppId, AppRecord, AppState, Entry, Grants, Installation,
-    InstalledApp, Level, LocalId, Manifest, ManifestError, ParamKind, Placement, Version,
+    InstalledApp, Level, LocalId, Manifest, ManifestError, Origin, ParamKind, Placement, Version,
 };
 use paapeos_core::config::AppPlatform;
 use paapeos_core::events::EventKind;
@@ -177,6 +177,31 @@ pub struct Apps {
 type WidgetKey = (AppId, LocalId, String);
 /// Widgets' answers, each with when it expires.
 type Answers = HashMap<WidgetKey, (Instant, Vec<Block>)>;
+
+/// An app to install from an index (ADR 59). Its manifest was checked
+/// against the index's entry; nothing is granted to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexedInstall {
+    /// The manifest the index lists.
+    pub manifest: Manifest,
+    /// The entry it is from.
+    pub origin: Origin,
+    /// The address of an `http` app.
+    pub endpoint: Option<String>,
+    /// For a `native` app: the id of the `[[services]]` entry it talks to.
+    pub service: Option<String>,
+    /// Install it disabled.
+    pub disabled: bool,
+}
+
+/// What an operator, or an index, says of an app besides its manifest.
+struct Placed {
+    grants: Grants,
+    endpoint: Option<String>,
+    service: Option<String>,
+    disabled: bool,
+    origin: Option<Origin>,
+}
 
 /// A refusal written to the audit log.
 struct Refusal {
@@ -320,6 +345,11 @@ impl Apps {
                 ))
             }
         }
+        self.may_act(actor, action, target).await
+    }
+
+    /// The role, for every operator action.
+    async fn may_act(&self, actor: &Principal, action: &str, target: &str) -> Result<(), AppError> {
         if !actor.role.may_act() {
             return Err(self
                 .refuse(
@@ -336,6 +366,31 @@ impl Apps {
                 .await);
         }
         Ok(())
+    }
+
+    /// Refuses, recorded, while apps may not be installed here.
+    async fn platform_on(
+        &self,
+        actor: &Principal,
+        action: &str,
+        target: &str,
+    ) -> Result<(), AppError> {
+        if self.settings.platform.enabled {
+            return Ok(());
+        }
+        Err(self
+            .refuse(
+                actor,
+                Refusal {
+                    action: action.to_string(),
+                    target: target.to_string(),
+                    refusal: AppRefusal::new(
+                        AppRefusalKind::Off,
+                        "installing apps is off: set [app_platform] enabled = true",
+                    ),
+                },
+            )
+            .await)
     }
 
     /// Writes `requested`; nothing may change when it cannot be written.
@@ -716,17 +771,7 @@ impl Apps {
             target: target.clone(),
             refusal,
         };
-        if !self.settings.platform.enabled {
-            return Err(self
-                .refuse(
-                    actor,
-                    refused(AppRefusal::new(
-                        AppRefusalKind::Off,
-                        "installing apps is off: set [app_platform] enabled = true",
-                    )),
-                )
-                .await);
-        }
+        self.platform_on(actor, actions::INSTALL, &target).await?;
         let endpoint = match request
             .endpoint
             .as_deref()
@@ -739,13 +784,114 @@ impl Apps {
         let manifest = match self
             .manifest_of(endpoint.as_deref(), request.manifest.as_deref())
             .await
-            .and_then(|manifest| {
-                self.admissible(&manifest, &request.grants, request.service.as_deref())
-                    .map(|()| manifest)
-            }) {
+        {
             Ok(manifest) => manifest,
             Err(refusal) => return Err(self.refuse(actor, refused(refusal)).await),
         };
+        let placed = Placed {
+            grants: request.grants,
+            endpoint,
+            service: request.service,
+            disabled: request.disabled,
+            origin: None,
+        };
+        self.place(actor, target, manifest, placed).await
+    }
+
+    /// Installs an app whose manifest an index lists (ADR 59), as
+    /// [`install`](Apps::install) does, granting it nothing: an operator
+    /// grants afterwards. An `http` app must answer at its `endpoint` as the
+    /// same app; the manifest kept is the index's.
+    ///
+    /// # Errors
+    ///
+    /// As [`install`](Apps::install).
+    pub async fn install_indexed(
+        &self,
+        actor: &Principal,
+        request: IndexedInstall,
+    ) -> Result<Installed, AppError> {
+        let id = &request.manifest.app.id;
+        let target = format!("{id} from the index {}", request.origin.index);
+        self.admit(actor, actions::INSTALL, &target).await?;
+        self.platform_on(actor, actions::INSTALL, &target).await?;
+        let endpoint = match self
+            .endpoint_of(&request.manifest, request.endpoint.as_deref())
+            .await
+        {
+            Ok(endpoint) => endpoint,
+            Err(refusal) => {
+                let refusal = Refusal {
+                    action: actions::INSTALL.to_string(),
+                    target,
+                    refusal,
+                };
+                return Err(self.refuse(actor, refusal).await);
+            }
+        };
+        let placed = Placed {
+            grants: Grants::default(),
+            endpoint,
+            service: request.service,
+            disabled: request.disabled,
+            origin: Some(request.origin),
+        };
+        self.place(actor, target, request.manifest, placed).await
+    }
+
+    /// Where the app of a `manifest` an index lists is served: an allowed
+    /// address that answers as that app for `http`, nowhere for the others.
+    async fn endpoint_of(
+        &self,
+        manifest: &Manifest,
+        endpoint: Option<&str>,
+    ) -> Result<Option<String>, AppRefusal> {
+        let field = |message: String| AppRefusal {
+            kind: AppRefusalKind::Invalid,
+            message,
+            field: Some("endpoint".into()),
+        };
+        let id = &manifest.app.id;
+        match (&manifest.entry, endpoint) {
+            (Entry::Http { .. }, Some(endpoint)) => {
+                let endpoint = self.endpoint(endpoint)?;
+                let served = self.fetch_manifest(&endpoint).await?;
+                if served.app.id != *id {
+                    return Err(field(format!(
+                        "the app at that address is {}, not {id}",
+                        served.app.id
+                    )));
+                }
+                Ok(Some(endpoint))
+            }
+            (Entry::Http { .. }, None) => Err(field(format!(
+                "{id} is served over HTTP: give the address it runs at (endpoint)"
+            ))),
+            (_, Some(_)) => Err(field(format!(
+                "{id} is not served over HTTP: it has no address (endpoint)"
+            ))),
+            (_, None) => Ok(None),
+        }
+    }
+
+    /// What every install does once it has a manifest; `asked` names it in
+    /// the audit log until the manifest is admitted.
+    async fn place(
+        &self,
+        actor: &Principal,
+        asked: String,
+        manifest: Manifest,
+        placed: Placed,
+    ) -> Result<Installed, AppError> {
+        if let Err(refusal) = self.admissible(&manifest, &placed.grants, placed.service.as_deref())
+        {
+            let refusal = Refusal {
+                action: actions::INSTALL.to_string(),
+                target: asked,
+                refusal,
+            };
+            return Err(self.refuse(actor, refusal).await);
+        }
         let id = manifest.app.id.clone();
         let target = format!("{id} {}", manifest.app.version);
         if self.store.app(&id).await.map_err(unavailable)?.is_some() {
@@ -757,7 +903,11 @@ impl Apps {
                         target,
                         refusal: AppRefusal {
                             kind: AppRefusalKind::Conflict,
-                            message: format!("an app with the id \"{id}\" is installed already: update it instead"),
+                            message: if placed.origin.is_none() {
+                                format!("an app with the id \"{id}\" is installed already: update it instead")
+                            } else {
+                                format!("an app with the id \"{id}\" is installed already: update it if it came from this index, or remove it first")
+                            },
                             field: Some("app.id".into()),
                         },
                     },
@@ -770,21 +920,21 @@ impl Apps {
         let record = AppRecord {
             app: InstalledApp {
                 manifest,
-                state: if request.disabled {
+                state: if placed.disabled {
                     AppState::Disabled
                 } else {
                     AppState::Enabled
                 },
-                grants: request.grants,
-                endpoint,
-                service: request.service,
+                grants: placed.grants,
+                endpoint: placed.endpoint,
+                service: placed.service,
                 installed_by: actor.name.clone(),
                 installed_at: now,
                 updated_at: now,
                 revision: 1,
                 health: None,
                 events_cursor: None,
-                origin: None,
+                origin: placed.origin,
             },
             secret,
         };
@@ -873,17 +1023,7 @@ impl Apps {
                 return self.regrant(actor, current, grants).await;
             }
         }
-        if !self.settings.platform.enabled {
-            return Err(self
-                .refuse(
-                    actor,
-                    refused(AppRefusal::new(
-                        AppRefusalKind::Off,
-                        "installing apps is off: set [app_platform] enabled = true",
-                    )),
-                )
-                .await);
-        }
+        self.platform_on(actor, actions::UPDATE, &target).await?;
         let old = &current.app;
         let manifest = match self
             .manifest_of(old.endpoint.as_deref(), request.manifest.as_deref())
@@ -892,6 +1032,69 @@ impl Apps {
             Ok(manifest) => manifest,
             Err(refusal) => return Err(self.refuse(actor, refused(refusal)).await),
         };
+        self.replace(actor, current, manifest, request.grants, None)
+            .await
+    }
+
+    /// Updates an app to a manifest of the index it came from (ADR 59), as
+    /// [`update`](Apps::update) does, keeping what was granted and is still
+    /// asked for. The caller is the updates engine, which makes one change
+    /// at a time: it is not counted against anybody's limit.
+    ///
+    /// # Errors
+    ///
+    /// As [`update`](Apps::update), and [`AppRefusalKind::Conflict`] for an
+    /// app that did not come from that index at that address.
+    pub async fn update_indexed(
+        &self,
+        actor: &Principal,
+        id: &str,
+        manifest: Manifest,
+        origin: Origin,
+    ) -> Result<InstalledApp, AppError> {
+        let target = clean_to(id, 64);
+        self.may_act(actor, actions::UPDATE, &target).await?;
+        self.platform_on(actor, actions::UPDATE, &target).await?;
+        let refusal = match self.record(id).await {
+            Ok(current) => {
+                let came = current.app.origin.as_ref();
+                if came.is_some_and(|o| o.index == origin.index && o.address == origin.address) {
+                    return self
+                        .replace(actor, current, manifest, None, Some(origin))
+                        .await;
+                }
+                AppRefusal::new(
+                    AppRefusalKind::Conflict,
+                    format!(
+                        "{id} did not come from the index {}, so it does not update it",
+                        origin.index
+                    ),
+                )
+            }
+            Err(AppError::Refused(refusal)) => refusal,
+            Err(error) => return Err(error),
+        };
+        let refusal = Refusal {
+            action: actions::UPDATE.to_string(),
+            target,
+            refusal,
+        };
+        Err(self.refuse(actor, refusal).await)
+    }
+
+    /// What every update does once it has a manifest. Without `grants` the
+    /// app keeps what the new manifest still asks for, and without an
+    /// `origin` the one it has.
+    async fn replace(
+        &self,
+        actor: &Principal,
+        current: AppRecord,
+        manifest: Manifest,
+        asked: Option<Grants>,
+        origin: Option<Origin>,
+    ) -> Result<InstalledApp, AppError> {
+        let old = &current.app;
+        let id = old.id();
         let from = old.manifest.app.version.clone();
         let to = manifest.app.version.clone();
         let check = if manifest.app.id != old.manifest.app.id {
@@ -920,7 +1123,7 @@ impl Apps {
                 message: format!("the manifest changed but its version is still {to}: a new manifest needs a new version"),
                 field: Some("app.version".into()),
             })
-        } else if to == from && request.grants.as_ref().is_none_or(|g| *g == old.grants) {
+        } else if to == from && asked.as_ref().is_none_or(|g| *g == old.grants) {
             Err(AppRefusal::new(
                 AppRefusalKind::Conflict,
                 format!("{id} {to} is installed already, with these grants"),
@@ -928,20 +1131,25 @@ impl Apps {
         } else {
             Ok(())
         };
-        let grants = request
-            .grants
-            .clone()
-            .unwrap_or_else(|| old.grants.kept_for(&old.manifest, &manifest));
+        let grants = asked.unwrap_or_else(|| old.grants.kept_for(&old.manifest, &manifest));
         if let Err(refusal) =
             check.and_then(|()| self.admissible(&manifest, &grants, old.service.as_deref()))
         {
-            return Err(self.refuse(actor, refused(refusal)).await);
+            let refusal = Refusal {
+                action: actions::UPDATE.to_string(),
+                target: id.to_string(),
+                refusal,
+            };
+            return Err(self.refuse(actor, refusal).await);
         }
         let target = format!("{id} {from} -> {to}");
         self.requested(actor, actions::UPDATE, &target).await?;
         let mut record = current.clone();
         record.app.manifest = manifest;
         record.app.grants = grants;
+        if origin.is_some() {
+            record.app.origin = origin;
+        }
         record.app.updated_at = self.clock.now_unix();
         record.app.revision += 1;
         let written = self
