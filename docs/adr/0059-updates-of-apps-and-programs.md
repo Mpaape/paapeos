@@ -1,0 +1,139 @@
+# 59. Updates of apps and programs: an index, and items of the updates engine
+
+Date: 2026-12-22. Status: proposed.
+
+## Context
+
+paapeOS is several programs (the server, the command, the agent, the desktop
+and phone clients) and the apps a person installs (ADR 13). Each should have
+its own version, its own notice and its own decision, and a compiled file to
+install: updating one must not mean updating the rest
+([#115](https://github.com/Mpaape/paapeos/issues/115)).
+
+The engine of [ADR 34](0034-updates.md) already looks, postpones, skips a
+version, pins, notifies, applies, puts back and keeps the history, but only
+knows images and machines' packages. Releases already carry `SHA256SUMS`,
+signed by the release workflow and checked offline
+([ADR 43](0043-installers.md)). Nobody is told that an app has a newer
+version, and no release carries a signed Android package.
+
+The premises of ADR 34 hold: nothing mocked, no outbound call the operator
+did not turn on, and a failed change leaves what was there.
+
+## Decision
+
+### 1. The index: one JSON file
+
+What exists, at which version and with which files is one JSON file on any
+static host: [the update index](../reference/update-index.md), format 1, at
+most 1 MiB. One file is read whole, checked whole and compared whole with the
+one read before; it needs no service of its own, and a release can carry it
+and sum it like any other file.
+
+Each entry has a key, a kind (`program` or `app`), a version of its own, the
+server versions it works with and, per platform, a file with its size and
+SHA-256. A publisher may remove an entry and may not lower a version, nor
+publish other files under the same one. One function says so
+(`Index::successor`), and both the publishing tool and the server apply it.
+
+Unknown keys are ignored and another format number is refused. An unknown
+kind is refused; a platform nobody knows yet is read and never chosen, so
+that a program built for a new platform does not stop an older server from
+reading the index that says the server itself is old.
+
+### 2. Trust
+
+The project's index (`id = "paapeos"`) is a file of each release, listed in
+`SHA256SUMS`, which the release workflow signs. A server reads the index,
+takes the release it names, checks that release's signature as ADR 43 does,
+and accepts the index only if its SHA-256 is the one the signed sums list. A
+mirror of the releases needs no trust of its own.
+
+Somebody else's index has no signature. It is read over HTTPS, every file it
+lists has a size and a SHA-256 that must hold, and every screen that shows it
+says it is not signed. It can take no other index's id, and `paapeos` is
+refused there.
+
+A read that lowers a version or changes a published one is refused, and the
+last accepted read is kept. That is also what stops an older index, though
+genuinely signed, from being served again to a server that saw a newer one.
+
+### 3. Apps and programs are items of the engine of ADR 34
+
+There is no second engine. Two kinds of item are added, `app` and `program`;
+what is newer comes from an index, and postponing, skipping, pinning, the
+journal of runs and the recovery are those of ADR 34. Neither is updated
+without a person unless a rule or a person says so. An entry whose server
+range does not include this server is held back with its reason, and what is
+installed stays as it is.
+
+### 4. An item only follows the index it came from
+
+An installed app or program remembers the index it came from, its id and its
+address, and only that index offers it a newer version. An app installed by
+hand is never taken over by an entry that happens to have its key, and
+nothing new is installed by itself. Installing from an index, and the server
+beginning to keep a program, are an operator's confirmed actions.
+
+### 5. Looking and telling
+
+An index is looked at only when the operator turned it on or named it. The
+server looks every twelve hours (`[updates] index_hours`), a failed look
+counting as one, and at once when a person asks. A newer version is announced
+once per item and version through communications; a skipped version is not,
+and a later one is.
+
+### 6. Programs are kept by the server for the house's devices
+
+When an operator asks, the server downloads a program's files, checks size
+and SHA-256, keeps them and offers them to signed-in devices. A phone then
+needs no route to the internet: it asks only its server, checks the file
+again, and opens the system's installer, which checks the signature.
+
+### 7. The signing key and the version code
+
+Android installs an update only over an application signed with the same key.
+The release workflow signs the packages with a key kept in the repository's
+secrets, in a job that runs neither cargo nor Gradle. Without the key a
+release has no Android package and says why; it never carries one signed
+with a debug or throwaway key.
+
+The version code is derived from the version, so it only grows:
+`major * 1 000 000 + minor * 10 000 + patch * 100 + stage`, where the stage
+is 99 for a release, `N` for `alpha.N`, `30 + N` for `beta.N` and `60 + N`
+for `rc.N`.
+
+### 8. Left for later
+
+Releasing one program alone (the index already carries unchanged entries
+over), the Android TV package in releases, the desktop and television clients
+saying that a newer version exists, signatures for other people's indexes,
+and whatever only a real phone can show.
+
+## Consequences
+
+- A person sees one list, with one set of decisions, for everything that can
+  be updated.
+- The index is a second public format to keep: what is in format 1 may only
+  grow.
+- Whoever adds somebody else's index trusts its server and its owner. The
+  screens say so; paapeOS cannot do more without their key.
+- A server that keeps a program needs `[state] path` and the disk for it.
+- The signing key cannot be lost or replaced without every phone installing
+  again.
+
+## Alternatives
+
+- **A second engine for apps and programs.** It would repeat the journal, the
+  recovery, the choices and the notices, and a person would have two places
+  to decide the same thing.
+- **A file per app, or a registry service.** More to fetch, to sign and to
+  keep consistent, or a service to run, for a list of a few dozen entries.
+- **The phone asking the release host itself.** It needs the internet, and it
+  would be a second reader of the index, with its own trust.
+- **semver 1.0.28.** The tree has `apps::Version`.
+- **sigstore 0.16.0.** The tree already verifies a release offline
+  (ADR 43).
+- **self_update 1.4.0.** It covers neither Android nor this trust.
+- **apk-info 1.1.1.** It needs Rust 1.95 and the minimum is 1.90; the phone
+  asks the system about a package.

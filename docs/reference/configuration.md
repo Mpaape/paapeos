@@ -447,6 +447,7 @@ Updates ([ADR 34](../adr/0034-updates.md), [reference](updates.md)). Off by defa
 | `settle_seconds` | integer | `120` | Seconds it must then stay healthy, with no container of the new version restarting, 0 to 3600. |
 | `notify` | list of strings | `[]` | Users of `[comms]` who get the monthly summary and the alerts. |
 | `self_image` | string | none | The image paapeOS is published as, to tell a newer server version. |
+| `index_hours` | integer | `12` | Hours between two looks at the indexes of apps and programs, at least 1. |
 
 ### `[updates.sources]`
 
@@ -457,7 +458,17 @@ Updates ([ADR 34](../adr/0034-updates.md), [reference](updates.md)). Off by defa
 | `osv` | boolean | `false` | Send package names and versions to OSV.dev for advisories. |
 | `kev` | boolean | `false` | Download CISA's catalogue of known exploited vulnerabilities, once a day. |
 | `epss` | boolean | `false` | Send CVE ids to FIRST's EPSS for their exploit prediction. |
+| `index` | boolean | `false` | Read the project's [index of apps and programs](update-index.md), from the release source. |
 | `osv_url`, `kev_url`, `epss_url` | string | the public services | Another address (a mirror). |
+
+### `[[updates.indexes]]`
+
+An [index of apps and programs](update-index.md) that somebody else publishes. Nothing signs it: what it lists is trusted only for its address and the SHA-256 of each file.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `id` | slug | required | The id the index's file says, unique, never `paapeos`. |
+| `address` | string | required | Where the file is: `https://`, or `http://` to this computer, with no credentials. |
 
 ### `[updates.window]` and `[updates.nights]`
 
@@ -514,6 +525,7 @@ Items declared in a git repository: a change is proposed there as a branch and a
 | `registries.allow_http` | boolean | `false` | Plain HTTP, for a registry on the lab's own network. |
 | `limits.layer_mib` | integer | `512` | The largest layer read. |
 | `limits.image_mib` | integer | `2048` | The largest image read. |
+| `limits.file_mib` | integer | `512` | The largest file of an index downloaded. |
 
 ## `[studio]`
 
