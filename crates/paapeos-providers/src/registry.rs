@@ -45,7 +45,7 @@ use paapeos_core::ports::{
     ReadingProvider, RequestProvider, Sourced, SpeedTestProvider, SubtitleProvider, VaultProvider,
     VolumeProvider, WantedProvider, WorkloadControl, WorkloadDiagnostics,
 };
-use paapeos_core::service::{modules_of, AdapterInfo, Capability, ServiceInfo, TokenUse};
+use paapeos_core::service::{modules_of, Accounts, AdapterInfo, Capability, ServiceInfo, TokenUse};
 use reqwest::Client;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -196,6 +196,9 @@ pub struct Adapter {
     pub options: &'static [&'static str],
     /// Whether it reads `token_file`: a token it would ignore is refused.
     pub token: TokenUse,
+    /// Whether the product itself tells people apart, as its own documentation
+    /// says; [`Accounts::Unknown`] when that could not be confirmed.
+    pub accounts: Accounts,
     build: fn(&ServiceEntry, &Build<'_>) -> Result<Plug, String>,
 }
 
@@ -208,6 +211,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::Optional,
+        accounts: Accounts::None,
         build: prometheus,
     },
     Adapter {
@@ -217,6 +221,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &["filter", "ignore"],
         token: TokenUse::Optional,
+        accounts: Accounts::None,
         build: alertmanager,
     },
     Adapter {
@@ -226,6 +231,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::Optional,
+        accounts: Accounts::None,
         build: gatus,
     },
     Adapter {
@@ -235,6 +241,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: false,
         options: &["ca_file", "discover_ingresses", "longhorn"],
         token: TokenUse::Optional,
+        accounts: Accounts::Own,
         build: kubernetes,
     },
     Adapter {
@@ -244,6 +251,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::Optional,
+        accounts: Accounts::None,
         build: docker,
     },
     Adapter {
@@ -253,6 +261,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::None,
+        accounts: Accounts::Own,
         build: vaultwarden,
     },
     Adapter {
@@ -262,6 +271,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::Optional,
+        accounts: Accounts::Unknown,
         build: openai,
     },
     Adapter {
@@ -271,6 +281,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: false,
         options: &["author"],
         token: TokenUse::Optional,
+        accounts: Accounts::Unknown,
         build: hub,
     },
     Adapter {
@@ -281,6 +292,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::Optional,
+        accounts: Accounts::Unknown,
         build: hangar,
     },
     Adapter {
@@ -290,6 +302,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &["repositories", "decision_label"],
         token: TokenUse::Optional,
+        accounts: Accounts::Own,
         build: forgejo,
     },
     Adapter {
@@ -299,6 +312,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: false,
         options: &["repositories", "decision_label"],
         token: TokenUse::Optional,
+        accounts: Accounts::Own,
         build: github,
     },
     Adapter {
@@ -308,6 +322,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::Required,
+        accounts: Accounts::Own,
         build: plex,
     },
     Adapter {
@@ -317,6 +332,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::Required,
+        accounts: Accounts::Shared,
         build: sonarr,
     },
     Adapter {
@@ -326,6 +342,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::Required,
+        accounts: Accounts::Shared,
         build: radarr,
     },
     Adapter {
@@ -335,6 +352,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &["username"],
         token: TokenUse::Optional,
+        accounts: Accounts::Shared,
         build: qbittorrent,
     },
     Adapter {
@@ -344,6 +362,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::Required,
+        accounts: Accounts::Own,
         build: seerr,
     },
     Adapter {
@@ -353,6 +372,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::Required,
+        accounts: Accounts::Shared,
         build: prowlarr,
     },
     Adapter {
@@ -362,6 +382,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::Required,
+        accounts: Accounts::None,
         build: bazarr,
     },
     Adapter {
@@ -371,6 +392,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::Required,
+        accounts: Accounts::Own,
         build: speedtest_tracker,
     },
     Adapter {
@@ -380,6 +402,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::Required,
+        accounts: Accounts::Own,
         build: firefly,
     },
     Adapter {
@@ -389,6 +412,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::Required,
+        accounts: Accounts::Own,
         build: wger,
     },
     Adapter {
@@ -398,6 +422,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::Required,
+        accounts: Accounts::Own,
         build: kavita,
     },
     Adapter {
@@ -407,6 +432,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::Required,
+        accounts: Accounts::Own,
         build: miniflux,
     },
     Adapter {
@@ -416,6 +442,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::Required,
+        accounts: Accounts::Own,
         build: home_assistant,
     },
     Adapter {
@@ -425,6 +452,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &["person"],
         token: TokenUse::Required,
+        accounts: Accounts::Own,
         build: matrix,
     },
     Adapter {
@@ -434,6 +462,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::Required,
+        accounts: Accounts::Own,
         build: romm,
     },
     Adapter {
@@ -443,6 +472,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &["person"],
         token: TokenUse::Required,
+        accounts: Accounts::Own,
         build: immich,
     },
     Adapter {
@@ -452,6 +482,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: false,
         options: &["path", "person", "readers"],
         token: TokenUse::None,
+        accounts: Accounts::Shared,
         build: folder,
     },
     Adapter {
@@ -461,6 +492,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &["user", "domain", "encryption", "person", "readers"],
         token: TokenUse::Required,
+        accounts: Accounts::Own,
         build: smb,
     },
     Adapter {
@@ -470,6 +502,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::None,
+        accounts: Accounts::None,
         build: comfyui,
     },
     Adapter {
@@ -479,6 +512,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &["username"],
         token: TokenUse::Optional,
+        accounts: Accounts::Shared,
         build: adguard_home,
     },
     Adapter {
@@ -488,6 +522,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::Optional,
+        accounts: Accounts::Shared,
         build: pihole,
     },
     Adapter {
@@ -497,6 +532,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &["user", "public_url"],
         token: TokenUse::Required,
+        accounts: Accounts::Own,
         build: headscale,
     },
     Adapter {
@@ -506,6 +542,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &["username", "endpoint"],
         token: TokenUse::Required,
+        accounts: Accounts::Own,
         build: wg_easy,
     },
     Adapter {
@@ -515,6 +552,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: false,
         options: &["tailnet", "oauth_client_id"],
         token: TokenUse::Required,
+        accounts: Accounts::Own,
         build: tailscale,
     },
     Adapter {
@@ -524,6 +562,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &["outside"],
         token: TokenUse::Required,
+        accounts: Accounts::Own,
         build: opnsense,
     },
     Adapter {
@@ -533,6 +572,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: false,
         options: &["ca_file", "authority_file", "authority_config_map"],
         token: TokenUse::Optional,
+        accounts: Accounts::Own,
         build: cert_manager,
     },
     Adapter {
@@ -542,6 +582,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: false,
         options: &["authority_file", "issued_dir"],
         token: TokenUse::None,
+        accounts: Accounts::Shared,
         build: certificate_files,
     },
     Adapter {
@@ -551,6 +592,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &[],
         token: TokenUse::None,
+        accounts: Accounts::Unknown,
         build: web,
     },
 ];
@@ -1329,6 +1371,7 @@ pub fn adapters() -> Vec<AdapterInfo> {
             needs_url: adapter.needs_url,
             options: adapter.options.iter().map(|key| key.to_string()).collect(),
             token: adapter.token,
+            accounts: adapter.accounts,
         })
         .collect()
 }
@@ -1556,6 +1599,37 @@ mod tests {
         assert!(Capability::Media.many());
         assert!(Capability::Machines.many() && Capability::Cluster.many());
         assert!(!Capability::Vault.many());
+    }
+
+    #[test]
+    fn the_reference_table_says_the_accounts_of_every_adapter() {
+        let page = include_str!("../../../docs/reference/adapters.md");
+        let summary = page
+            .split("\n## ")
+            .find(|section| section.starts_with("Summary"))
+            .expect("a summary");
+        let mut lines = summary.lines().filter(|line| line.starts_with('|'));
+        let cells = |line: &str| -> Vec<String> {
+            let inner = line.trim_matches('|').split('|');
+            inner.map(|cell| cell.trim().to_string()).collect()
+        };
+        let heads = cells(lines.next().expect("a heading"));
+        let at = heads.iter().position(|head| head == "Accounts");
+        let at = at.expect("a column Accounts");
+        let mut documented: Vec<(String, String)> = lines
+            .skip(1)
+            .map(|line| {
+                let row = cells(line);
+                (row[0].trim_matches('`').to_string(), row[at].clone())
+            })
+            .collect();
+        let mut shipped: Vec<(String, String)> = ADAPTERS
+            .iter()
+            .map(|adapter| (adapter.name.into(), adapter.accounts.slug().into()))
+            .collect();
+        documented.sort_unstable();
+        shipped.sort_unstable();
+        assert_eq!(documented, shipped);
     }
 
     #[test]
