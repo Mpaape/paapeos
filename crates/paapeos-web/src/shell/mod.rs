@@ -440,7 +440,10 @@ pub(crate) async fn shell_page(
     let in_time = |future| tokio::time::timeout(deadline, future);
     let installed = async {
         match state.service.installed_apps() {
-            Some(apps) if apps.enabled() => apps.list().await.unwrap_or_default(),
+            Some(apps) if apps.enabled() => apps
+                .list(caller.principal.as_ref())
+                .await
+                .unwrap_or_default(),
             _ => Vec::new(),
         }
     };
