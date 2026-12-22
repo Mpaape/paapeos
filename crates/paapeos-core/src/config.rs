@@ -274,7 +274,7 @@ impl Actions {
 }
 
 /// One `[[apps]]` entry: a web app that is not discovered.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppEntry {
     /// Its name.
