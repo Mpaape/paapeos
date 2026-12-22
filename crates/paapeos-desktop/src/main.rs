@@ -30,11 +30,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let done = match options.command {
+    let done = match &options.command {
         None => app::run(&options, settings),
         Some(Command::Install) => install_entry(),
         Some(Command::Uninstall) => uninstall_entry(),
         Some(Command::SignOut) => sign_out(&settings),
+        Some(Command::Icon { file }) => std::fs::write(file, install::windows_icon())
+            .map_err(|error| format!("{}: {error}", file.display())),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,

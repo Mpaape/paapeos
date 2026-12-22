@@ -17,7 +17,64 @@ shell = true
 and, unless the server is in open mode, a device already signed in with a
 browser to approve this one ([sign in on a new device](sign-in-on-a-new-device.md)).
 
-## Build it
+## Download and install it
+
+Each release carries the program for four systems. Take the file from the
+[release page](https://github.com/Mpaape/paapeos/releases) and check it
+against the signed `SHA256SUMS` first ([verify a
+release](verify-a-release.md)): the files are **not signed by Microsoft or
+Apple**, so your system warns about them, and that check is what tells you
+the file is the project's.
+
+| System | File |
+|---|---|
+| Windows 10 and 11, x86-64 | `paapeos-desktop-X.Y.Z-x86_64.msi`, or the program alone in `paapeos-desktop-X.Y.Z-x86_64-pc-windows-msvc.zip` |
+| macOS on Apple silicon | `paapeos-desktop-X.Y.Z-aarch64-apple-darwin.tar.gz` |
+| macOS on Intel | `paapeos-desktop-X.Y.Z-x86_64-apple-darwin.tar.gz` |
+| Linux, x86-64, glibc 2.35 or newer (Debian 12, Ubuntu 22.04 and later) | `paapeos-desktop-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz` |
+
+**Windows.** Open the `.msi` and accept the administrator's question. If
+SmartScreen says it protected your computer, choose **More info**, then
+**Run anyway**. The program goes in `C:\Program Files\paapeOS Desktop` and
+**paapeOS** appears in the Start menu of everyone on the computer; there is
+no `paapeos-desktop install` to run. Without questions, from an
+administrator's terminal:
+
+```powershell
+msiexec /i paapeos-desktop-X.Y.Z-x86_64.msi /qn
+```
+
+A newer `.msi` replaces the older one. Remove it under **Settings**,
+**Apps**; [sign the device out](#sign-this-device-out) first, since the
+package does not remove what the program kept for you.
+
+**macOS.** Unpack the archive, move the program where it will stay, let it
+through Gatekeeper (macOS refuses a downloaded program Apple did not
+notarise) and add it to your applications:
+
+```sh
+tar -xzf paapeos-desktop-X.Y.Z-aarch64-apple-darwin.tar.gz
+mkdir -p ~/.local/bin
+mv paapeos-desktop-X.Y.Z-aarch64-apple-darwin/paapeos-desktop ~/.local/bin/
+xattr -d com.apple.quarantine ~/.local/bin/paapeos-desktop   # "No such xattr" is fine
+~/.local/bin/paapeos-desktop install
+```
+
+**Linux.** Install the system's webview, WebKitGTK 4.1, which brings GTK 3
+with it, then unpack the program and add it to your menu. There is no Debian
+or RPM package of it.
+
+```sh
+sudo apt install libwebkit2gtk-4.1-0      # Debian, Ubuntu
+sudo dnf install webkit2gtk4.1            # Fedora
+sudo pacman -S webkit2gtk-4.1             # Arch
+tar -xzf paapeos-desktop-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz
+mkdir -p ~/.local/bin
+mv paapeos-desktop-X.Y.Z-x86_64-unknown-linux-gnu/paapeos-desktop ~/.local/bin/
+~/.local/bin/paapeos-desktop install
+```
+
+## Or build it
 
 The window uses the webview the system already has, so the program stays
 small. Building it on Linux needs the development files of WebKitGTK 4.1
@@ -36,6 +93,8 @@ distribution installs or packages; Windows needs the WebView2 runtime,
 present on Windows 10 and 11; macOS needs nothing.
 
 ## Add it to the menu
+
+The Windows installer has done this already. Otherwise:
 
 ```sh
 paapeos-desktop install
@@ -114,7 +173,9 @@ Sign-out is available through the command line.
 paapeos-desktop sign-out
 ```
 
-revokes the credential on the server and forgets it here. Revoking it
+revokes the credential on the server and forgets it here. On Windows the
+program has no console and prints nothing there; add `| Out-Host` in
+PowerShell to read what it says. Revoking it
 under **Devices** from another device works too: the window asks to be
 approved again the next time it talks to the server.
 
@@ -154,3 +215,12 @@ The screen was the hosted runner's, not a physical monitor. The program was
 built unoptimised, the server was on the same machine over `http`, and its
 address was already in the configuration file: typing it on the first run,
 Windows 10 and 11 and a Mac with Apple silicon were not part of these runs.
+
+The same day, on the same kind of runner, the Windows installer was
+installed, the program opened its window from the Start menu's shortcut, and
+removing the package left nothing of it (`.github/live/desktop/msi.sh`). The
+Linux program was started only as far as `--version`, on Debian 12 and 13,
+Ubuntu 24.04 and Fedora 43 with the webview package named above, and so was
+the macOS one for Intel; the one for Apple silicon was built and not started.
+SmartScreen's and Gatekeeper's warnings were not seen: a runner does not show
+them.

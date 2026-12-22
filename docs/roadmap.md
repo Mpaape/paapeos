@@ -98,11 +98,8 @@ Not promises; the order the work makes sense in. What has shipped is in
    things (only operators issue credentials today).
 6. **Native clients** (Android) in Rust, on top of
    `/api/v1/` and the block contract; the desktop and Android TV ones are
-   in place. Next
-   for it: the shell's buttons that run commands, which still ask for a
-   browser session; the shell's preferences of the person who approved it
-   rather than its own, packages per system that wrap the same binary, and
-   notifications of the system.
+   in place. Next for the desktop: the shell's preferences of the person who
+   approved it rather than its own, and notifications of the system.
 7. **paapeOS on Samsung TVs** (Tizen). One app installed
    once, from which the household opens everything it watches:
    - **Its own media plays inside the app.** Libraries, what is being
