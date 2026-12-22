@@ -751,6 +751,12 @@ pub const ROUTES: &[Entry] = &[
         "games",
         Tui::Gap("the tab shows the games section; searching is the command"),
     ),
+    entry(
+        "GET",
+        "/api/v1/games/{service}/{id}/cover",
+        "--",
+        Tui::Gap("a terminal draws no images; the games screens of a browser do"),
+    ),
     entry("GET", "/api/v1/projects", "projects", Tui::Module("projects")),
     entry("GET", "/api/v1/projects/ui", "projects", Tui::Module("projects")),
     entry(

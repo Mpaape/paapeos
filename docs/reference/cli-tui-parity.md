@@ -192,6 +192,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/games/computers/ui` | `paapeos games computers` | TUI | tab **games** |
 | `GET` | `/api/v1/games/library` | `paapeos games` | Gap | the tab shows the games section; searching is the command |
 | `GET` | `/api/v1/games/library/ui` | `paapeos games` | Gap | the tab shows the games section; searching is the command |
+| `GET` | `/api/v1/games/{service}/{id}/cover` | — | Gap | a terminal draws no images; the games screens of a browser do |
 | `GET` | `/api/v1/files` | `paapeos files` | TUI | tab **files** |
 | `GET` | `/api/v1/files/ui` | `paapeos files` | TUI | tab **files** |
 | `GET` | `/api/v1/files/search` | `paapeos files find` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |

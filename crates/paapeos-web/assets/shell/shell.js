@@ -612,8 +612,16 @@
     t.append(body);
     return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, h('div', { class: 'tw', tabindex: '0', role: 'region', 'aria-label': b.title || '' }, t));
   }
+  /* a card's picture: only a path on this server, and gone if it does not load */
+  function cardImage(path) {
+    if (typeof path !== 'string' || !/^\/(?!\/)[^\\\u0000-\u001f\u007f]*$/.test(path)) return null;
+    const img = h('img', { class: 'ci', src: path, alt: '', loading: 'lazy', decoding: 'async' });
+    img.addEventListener('error', () => img.remove());
+    return img;
+  }
   function card(c, ctx) {
     const kids = [
+      cardImage(c.image),
       c.eyebrow ? h('span', { class: 'eb' }, c.eyebrow) : null,
       h('strong', { class: 'ct' }, c.title),
       c.subtitle ? h('span', { class: 'cs' }, c.subtitle) : null,
