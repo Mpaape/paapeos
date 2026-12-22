@@ -88,6 +88,9 @@ const FILES: &str = "the files tab shows your roots; paapeos files ls opens a fo
 
 /// Why writing decks and cards is a command only.
 const STUDY: &str = "the interface opens, reviews and deletes a deck, but has no text box; paapeos study new, add and delete-card";
+/// Why the programs kept for devices are a command only.
+const PROGRAMS: &str =
+    "the Updates tab lists the programs kept; paapeos updates programs gives each file's address, for a device to download";
 /// Why acting on updates is a command only.
 const UPDATES: &str =
     "the Updates tab shows what is available and when; paapeos updates acts, and any action runs with paapeos actions run";
@@ -741,6 +744,9 @@ pub const ROUTES: &[Entry] = &[
         "projects show",
         Tui::Gap(PROJECT),
     ),
+    entry("GET", "/api/v1/updates/programs", "updates programs", Tui::Gap(PROGRAMS)),
+    entry("GET", "/api/v1/updates/programs/{key}", "updates programs", Tui::Gap(PROGRAMS)),
+    entry("GET", "/api/v1/updates/programs/{key}/files/{platform}", "updates programs", Tui::Gap(PROGRAMS)),
     entry("GET", "/api/v1/updates", "updates list", Tui::Module("updates")),
     entry("GET", "/api/v1/updates/ui", "updates", Tui::Module("updates")),
     entry("GET", "/api/v1/updates/runs", "updates runs", Tui::Gap(UPDATES)),

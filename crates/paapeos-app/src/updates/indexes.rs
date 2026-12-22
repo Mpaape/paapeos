@@ -18,7 +18,7 @@ use std::sync::Arc;
 /// Where what a look found is kept, by the index's id.
 pub(super) const LOOKS_PREFIX: &str = "updates.index/";
 /// The entry of the project's index that is the server itself.
-const SERVER_KEY: &str = "server";
+pub(crate) const SERVER_KEY: &str = "server";
 
 /// An index a person added on a screen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +65,13 @@ pub struct Offered {
     pub entry: Entry,
     /// Whether it works with this server.
     pub fit: Fit,
+}
+
+impl Offered {
+    /// Whether it is the server itself, which the project's index lists too.
+    pub(super) fn is_server(&self) -> bool {
+        self.index == PROJECT && self.entry.key == SERVER_KEY
+    }
 }
 
 /// Reads what the looks at the indexes found, from the state store alone:

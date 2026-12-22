@@ -198,6 +198,9 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/projects` | `paapeos projects` | TUI | tab **projects** |
 | `GET` | `/api/v1/projects/ui` | `paapeos projects` | TUI | tab **projects** |
 | `GET` | `/api/v1/projects/{service}/{owner}/{name}` | `paapeos projects show` | Gap | the tab lists the projects; paapeos projects show opens one |
+| `GET` | `/api/v1/updates/programs` | `paapeos updates programs` | Gap | the Updates tab lists the programs kept; paapeos updates programs gives each file's address, for a device to download |
+| `GET` | `/api/v1/updates/programs/{key}` | `paapeos updates programs` | Gap | the Updates tab lists the programs kept; paapeos updates programs gives each file's address, for a device to download |
+| `GET` | `/api/v1/updates/programs/{key}/files/{platform}` | `paapeos updates programs` | Gap | the Updates tab lists the programs kept; paapeos updates programs gives each file's address, for a device to download |
 | `GET` | `/api/v1/updates` | `paapeos updates list` | TUI | tab **updates** |
 | `GET` | `/api/v1/updates/ui` | `paapeos updates` | TUI | tab **updates** |
 | `GET` | `/api/v1/updates/runs` | `paapeos updates runs` | Gap | the Updates tab shows what is available and when; paapeos updates acts, and any action runs with paapeos actions run |

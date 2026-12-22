@@ -135,6 +135,51 @@ pub(crate) async fn run(
                 .collect();
             ctx.lines(&lines)
         }
+        Some(Cli::Programs) => {
+            let offers = client.offers().await?;
+            if ctx.json {
+                return ctx.json_value(&serde_json::to_value(&offers).unwrap_or_default());
+            }
+            if offers.programs.is_empty() {
+                return ctx.lines(&[Line::of(ctx.t("cli.updates.no_programs"), Role::Muted)]);
+            }
+            let mut lines = Vec::new();
+            for offer in &offers.programs {
+                lines.push(Line::of(
+                    format!(
+                        "{}  {}  {}  ({})",
+                        offer.key,
+                        offer.version,
+                        clean(&offer.name),
+                        offer.index
+                    ),
+                    Role::Plain,
+                ));
+                for file in &offer.files {
+                    lines.push(Line::of(
+                        format!("  {}  {}  {}", file.platform, file.size, clean(&file.url)),
+                        Role::Muted,
+                    ));
+                }
+            }
+            ctx.lines(&lines)
+        }
+        Some(Cli::Keep { index, key }) => {
+            act(
+                client,
+                ctx,
+                "updates_keep",
+                json!({"index": index, "key": key}),
+            )
+            .await
+        }
+        Some(Cli::Forget { key, yes }) => {
+            if confirm(&format!("Stop keeping {key}, and remove its files?"), *yes)? {
+                act(client, ctx, "updates_forget", json!({"key": key})).await
+            } else {
+                Ok(())
+            }
+        }
         Some(Cli::Scan) => act(client, ctx, "updates_scan", json!({})).await,
         Some(Cli::Apply { item, yes }) => {
             if confirm(&format!("Update {item} now?"), *yes)? {

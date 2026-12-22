@@ -1191,6 +1191,24 @@ pub enum UpdatesCommand {
         #[arg(long)]
         item: Option<String>,
     },
+    /// The programs the server keeps for the house's devices.
+    Programs,
+    /// Keep a program of an index for the house's devices: the server
+    /// downloads it, checks it and offers it to them.
+    Keep {
+        /// The index's id, such as `paapeos` for the project's.
+        index: String,
+        /// The program's key in it, such as `android`.
+        key: String,
+    },
+    /// Stop keeping a program, and remove its files from the server.
+    Forget {
+        /// The program's key.
+        key: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
     /// Look for updates and vulnerabilities now.
     Scan,
     /// Update one item now; it is checked after and put back when worse.

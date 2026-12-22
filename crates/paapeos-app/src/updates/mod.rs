@@ -10,6 +10,8 @@
 //!   it found, for whoever installs from them. [`Updates::index_add`] and
 //!   [`Updates::install`] add an index and install an app of one, and
 //!   [`AppUpdater`] updates it.
+//! - [`Programs`] are what an operator asked the server to keep for the
+//!   house's devices, updated as items of their own.
 //! - [`Updates::tick`] is called every few seconds by the server: it scans
 //!   when one is due and, while `[updates] apply` is on and nothing stopped
 //!   it, applies what is due in the quiet night or the monthly window.
@@ -23,13 +25,16 @@ mod indexes;
 mod install;
 mod lab;
 mod notify;
+mod programs;
 mod scan;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use indexes::SERVER_KEY;
 pub use indexes::{Looked, Looks, Offered};
 pub use install::{AppUpdater, IndexInstall};
 pub use lab::{AppsInventory, PoolPackages, ProvidersLab, ServerInventory};
+pub use programs::{Kept, KeptFile, KeptPrograms, KeptVersion, ProgramUpdater, Programs};
 
 use crate::comms::Comms;
 use crate::{ActionLimit, Admission, Throttle};
@@ -75,6 +80,10 @@ pub mod actions {
     pub const INDEX_REMOVE: &str = "updates.index.remove";
     /// An app installed from an index.
     pub const INSTALL: &str = "updates.install";
+    /// A program kept for the house's devices.
+    pub const KEEP: &str = "updates.keep";
+    /// A kept program forgotten.
+    pub const FORGET: &str = "updates.forget";
     /// One step of a run: `updates.run.<state>`.
     pub const RUN: &str = "updates.run";
 }
@@ -166,6 +175,8 @@ pub struct Updates {
     look_lock: tokio::sync::Mutex<()>,
     /// What the looks found, for this server's version.
     looks: Looks,
+    /// The programs kept for the house's devices.
+    programs: Option<Arc<Programs>>,
     /// The run going on now.
     running: std::sync::Mutex<Option<Run>>,
     /// How often a change's health is looked at.
@@ -201,6 +212,7 @@ impl Updates {
             settings,
             adapters,
             looks: Looks::unversioned(state.clone()),
+            programs: None,
             state,
             audit,
             clock,

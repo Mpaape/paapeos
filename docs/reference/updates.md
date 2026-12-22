@@ -51,6 +51,33 @@ A machine's package report is kept under a key of its own in the state
 store, written only when it changed and only while `[updates]` is on; it is
 never part of the machine's record or of `GET /api/v1/pool/machines`.
 
+## Programs kept for devices
+
+An operator chooses a program of an index (`updates_keep`), and the server
+keeps it for the house's devices
+([how to](../how-to/offer-programs-to-devices.md)). There is one per key,
+from one index; to take it from another, forget it first. An entry of kind
+`app`, the server itself, and one whose range leaves this server out are
+refused.
+
+- **Where**: the record is in the state store, the files in
+  `<[state] path>.programs/<key>/<version>/`. Without `[state] path`, keeping
+  is refused. The version offered and the one before are kept.
+- **A version** is offered only once every file is there with the size and
+  the SHA-256 the index lists; the record is written last. After a failure
+  the old version is still the one offered. At start, before unfinished runs
+  are looked at, the server removes unfinished downloads and what no record
+  names.
+- **Names**: each file keeps the last name of its address, which must be a
+  plain name, and no other file's in the entry.
+- **Update and restore** are runs of its item. A version still on the disk is
+  offered again without a download; any other must be the one its own index,
+  at the same address, lists now.
+- **Health**: ready when the files are there with their sizes. When they are
+  gone, `updates_keep` downloads the version its index lists now.
+- **Who reads**: any signed-in device, members included. Operators keep and
+  forget.
+
 ## Versions
 
 `track` (per item, from `[[updates.rules]]` or a person's choice):
@@ -228,7 +255,7 @@ itself is not healthy.
 
 | Action | When |
 |---|---|
-| `updates.scan`, `updates.apply`, `updates.restore`, `updates.postpone`, `updates.skip`, `updates.pin`, `updates.auto`, `updates.schedule`, `updates.resume`, `updates.index.add`, `updates.index.remove`, `updates.install` | an operator's action: refused once, else `requested` then its result |
+| `updates.scan`, `updates.apply`, `updates.restore`, `updates.postpone`, `updates.skip`, `updates.pin`, `updates.auto`, `updates.schedule`, `updates.resume`, `updates.index.add`, `updates.index.remove`, `updates.install`, `updates.keep`, `updates.forget` | an operator's action: refused once, else `requested` then its result |
 | `app.install`, `app.update` | the app itself, when it comes from an index: by the operator who installs it, and by `updates` for a run |
 | `updates.run.<state>` | every step of a run; the actor is the person who asked, or `updates` for the window and the nights |
 
@@ -244,8 +271,11 @@ itself is not healthy.
 | `GET /api/v1/updates` | `Overview`: `enabled`, `apply`, `stopped`, `window` and `night` (start, end), `scan` (`at`, `items`, `sources`), `running`, `indexes` (each index looked at: `id`, `name`, `address`, `trust`, `looked_at`, `error`, `added`, and its `entries`, each with `fit` and the `item` and version `installed` from it) |
 | `GET /api/v1/updates/ui` | the same as a screen |
 | `GET /api/v1/updates/runs?item=&limit=` | runs, newest first |
+| `GET /api/v1/updates/programs` | `Offers`: `programs`, each an `Offer`: `key`, `name`, `index`, `version`, `page` and `files` (`platform`, `name`, `url` on this server, `size`, `sha256`); none while updates are off |
+| `GET /api/v1/updates/programs/{key}` | one `Offer`; `404` when it is not kept |
+| `GET /api/v1/updates/programs/{key}/files/{platform}` | the file, as a download; `404` when the program is not kept or has no such platform, `503` when it is not whole on the disk |
 | `POST /api/v1/ui/open` with `{"kind": "updates_item", "item": "..."}` | one item as a screen |
-| `POST /api/v1/actions/updates_*` | the actions: `updates_scan`, `updates_apply`, `updates_postpone`, `updates_skip`, `updates_pin`, `updates_restore`, `updates_auto`, `updates_schedule`, `updates_resume`, `updates_index_add`, `updates_index_remove`, `updates_install` |
+| `POST /api/v1/actions/updates_*` | the actions: `updates_scan`, `updates_apply`, `updates_postpone`, `updates_skip`, `updates_pin`, `updates_restore`, `updates_auto`, `updates_schedule`, `updates_resume`, `updates_index_add`, `updates_index_remove`, `updates_install`, `updates_keep`, `updates_forget` |
 
 MCP: the read tool `updates` and one tool per action. Command line:
 [`paapeos updates`](cli.md).
