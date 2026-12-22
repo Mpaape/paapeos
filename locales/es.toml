@@ -2006,7 +2006,7 @@
 
 # Updates (ADR 34)
 "updates.programs.title" = "Programas para tus dispositivos"
-"updates.programs.note" = "Los guarda este servidor: abre esta página en el teléfono o el ordenador y elige su archivo. El sistema comprueba la firma al instalarlo."
+"updates.programs.note" = "Los guarda este servidor: abre esta página en el teléfono o el ordenador y elige su archivo. Android comprueba su firma al instalarlo."
 "updates.programs.no_directory" = "Para guardar programas para tus dispositivos, define [state] path: se guardan a su lado"
 "updates.programs.none" = "Ningún índice lista un programa que se pueda guardar"
 "updates.programs.available" = "Programas que se pueden guardar"

@@ -2006,7 +2006,7 @@
 
 # Updates (ADR 34)
 "updates.programs.title" = "Programs for your devices"
-"updates.programs.note" = "Kept by this server: open this page on the phone or the computer and choose its file. The system checks the signature when it installs it."
+"updates.programs.note" = "Kept by this server: open this page on the phone or the computer and choose its file. Android checks its signature when it installs it."
 "updates.programs.no_directory" = "To keep programs for your devices, set [state] path: they are kept beside it"
 "updates.programs.none" = "No index lists a program that could be kept"
 "updates.programs.available" = "Programs that could be kept"

@@ -110,6 +110,20 @@ and SHA-256, keeps them and offers them to signed-in devices. A phone then
 needs no route to the internet: it asks only its server, checks the file
 again, and opens the system's installer, which checks the signature.
 
+There is one program per key, from one index. Its record, in the state
+store, is what is offered; the files are beside the state file, in
+`<[state] path>.programs/<key>/<version>/`. A version is downloaded into a
+directory of its own, moved into place once every file is checked, and then
+recorded in one write, so a server stopped at any moment still offers a
+whole version; what no record names is removed at the next start. The record
+also holds the version before, with its files, so that a run can be undone,
+or a person can return to it, without asking the index.
+
+What is kept is for every signed-in device, members included, and has no
+audience: it is what the index's publisher offers to anybody. A key and a
+platform in a request are looked up in the record and never become part of
+a path.
+
 ### 7. The signing key and the version code
 
 Android installs an update only over an application signed with the same key.
