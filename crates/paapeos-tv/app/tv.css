@@ -290,6 +290,7 @@ html.handover #view { top: 0; padding: 15rem 4.8rem 0; }
 html.handover #bands { margin-top: 2rem; }
 html.handover .row .item.panel { width: auto; min-width: 12rem; max-width: 24rem; min-height: 0; padding: .9rem 2.2rem;
   border-radius: 2.4rem; background: rgba(134,164,208,.27); text-align: center; }
+html.handover .row .item.panel.focus { background: #fff; }
 @media (prefers-reduced-motion: reduce) {
   #handover li.doing svg { animation: none; }
 }
