@@ -2,7 +2,7 @@
 //! started, as its variables say, and its adapter built the way the server
 //! builds it, from an entry of the configuration file.
 //!
-//! The contract is in `.github/live/README.md`.
+//! The contract is in `CONTRIBUTING.md`, "Live tests".
 
 // Each `live_<target>.rs` is a program of its own and uses a part of this.
 #![allow(dead_code)]
@@ -12,7 +12,6 @@ use paapeos_core::ports::Providers;
 use paapeos_providers::http::HttpSettings;
 use paapeos_providers::registry;
 use std::future::Future;
-use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// A product started for this run.
@@ -47,38 +46,25 @@ fn var(name: &str) -> Option<String> {
 }
 
 impl Product {
-    /// What the script exported as `name`.
+    /// What the script exported as `PAAPEOS_LIVE_<PRODUCT>_<name>`.
     pub fn var(&self, name: &str) -> String {
         let name = format!("{}_{name}", self.prefix);
         var(&name).unwrap_or_else(|| panic!("the script did not export {name}"))
     }
 
     /// The file with the product's token.
-    pub fn token_file(&self) -> PathBuf {
-        PathBuf::from(self.var("TOKEN_FILE"))
+    pub fn token_file(&self) -> String {
+        self.var("TOKEN_FILE")
     }
+}
 
-    /// The providers of one `[[services]]` entry for this product, with
-    /// `more` as further lines of it.
-    pub fn build(&self, adapter: &str, token_file: Option<&Path>, more: &str) -> Providers {
-        let text = |value: &str| toml::Value::String(value.to_string()).to_string();
-        let token = token_file.map_or(String::new(), |path| {
-            format!(
-                "token_file = {}\n",
-                text(path.to_str().expect("a UTF-8 path"))
-            )
-        });
-        let raw = format!(
-            "[[services]]\nid = \"live\"\nadapter = {}\nurl = {}\n{token}{more}\n",
-            text(adapter),
-            text(&self.url),
-        );
-        let config = Config::from_toml(&raw).expect("a valid entry");
-        let (providers, services) =
-            registry::build(&config.services, &HttpSettings::default()).expect("it builds");
-        assert_eq!(services[0].adapter, adapter);
-        providers
-    }
+/// The providers of a configuration file, so the adapter's row in the
+/// registry, its options and its token are tested with it.
+pub fn providers(toml: &str) -> Providers {
+    let config = Config::from_toml(toml).expect("a valid file");
+    let (providers, _) =
+        registry::build(&config.services, &HttpSettings::default()).expect("it builds");
+    providers
 }
 
 /// Asks until there is an answer, for what a product does in its own time.

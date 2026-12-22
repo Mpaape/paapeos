@@ -1,5 +1,6 @@
-# Shared by the scripts of .github/live (see README.md there). Source it first:
-#   . "$(dirname "$0")/../_lib.sh"
+# Shared by the scripts of .github/live. Source it first:
+#   . "$(dirname "$0")/../_lib/common.sh"
+# What a script owes is in CONTRIBUTING.md, "Live tests".
 # shellcheck shell=bash
 set -euo pipefail
 
@@ -15,10 +16,10 @@ live_die() {
 }
 
 # live_image <repository> <tag@sha256:digest> [moving tag, default latest]
-# The image to run: the pinned one, or the moving tag when LIVE_LATEST=true.
+# The image to run: the pinned one, or the moving tag when LIVE_LATEST=1.
 live_image() {
   case "$2" in *@sha256:*) ;; *) live_die "$1:$2 is not pinned by digest" ;; esac
-  if [ "${LIVE_LATEST:-false}" = true ]; then echo "$1:${3:-latest}"; else echo "$1:$2"; fi
+  if [ "${LIVE_LATEST:-}" = 1 ]; then echo "$1:${3:-latest}"; else echo "$1:$2"; fi
 }
 
 # live_mask <value>: the workflow's log never shows it.

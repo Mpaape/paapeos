@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Miniflux with its PostgreSQL, two feeds served next to it, and an API key.
 # One of the feeds is taken away afterwards, so it fails to refresh.
-. "$(dirname "$0")/../_lib.sh"
+. "$(dirname "$0")/../_lib/common.sh"
 
 url=http://127.0.0.1:18080
 password=$(live_secret admin-password)

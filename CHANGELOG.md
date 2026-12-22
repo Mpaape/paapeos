@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- Adapters are tried against the real products, every week and on demand, in a workflow of their own (`live.yml`). Miniflux is the first. Adding a product is one script and one test: see [`.github/live`](.github/live/README.md) ([#46](https://github.com/Mpaape/paapeos/issues/46)).
-
 ### Changed
 
 - The TV home menu keeps Library, Request a title and Apps in front. Open More for Activity, System and Diagnosis. Return restores the previous selection at each level.
