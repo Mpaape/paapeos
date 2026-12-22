@@ -166,7 +166,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/device/invite` | page | act | Invite a person's device by QR code (`for`, operators): what it does and the form that asks for the operator's proof; makes nothing |
 | `POST` | `/device/invite` | page | act | Make a single-use invitation for a person of the roster (person, csrf, the operator's token or a fresh provider sign-in) and show its link and QR code once; audited |
 | `GET` | `/device` | page | act | Approve a device (code; `for`, an operator letting it in for a person of the roster, ADR 44): shows what asks to sign in; changes nothing |
-| `POST` | `/device` | page | act | Approve or deny a device (code, role, decision, csrf; token to grant operator, remember for a browser, name for a program; person to let it in for someone else, with their role); audited |
+| `POST` | `/device` | page | act | Approve or deny a device (code, role, decision, csrf; token to grant operator, remember for a browser, name for a program and reads_messages, reads_photos, reads_study, reads_files for what it reads of one's own; person to let it in for someone else, with their role); audited |
 | `POST` | `/actions/restart` | page | act | Restart button of the Infra page (source, scope, kind, name, csrf); audited |
 | `POST` | `/actions/command` | page | act | Any command or form of a screen (csrf, command as JSON, the form's fields); the use case checks the role and audits |
 
@@ -184,7 +184,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the caller's name, role and kind |
 | `POST` | `/api/v1/device/invite` | api | act | Create a single-use device invitation with a personal operator token: of one's own ({name, role}), or of a person of the roster ({person}, ADR 44) |
 | `POST` | `/api/v1/device/enrol` | api | public | Redeem a single-use invitation for a native device credential |
-| `POST` | `/api/v1/device/approve` | api | act | Approve a short code with a personal API token; with `person`, an operator lets it in for that person of the roster (ADR 44) |
+| `POST` | `/api/v1/device/approve` | api | act | Approve a short code with a personal API token; `reads` grants a program one's own things (ADR 52); with `person`, an operator lets it in for that person of the roster (ADR 44) |
 | `POST` | `/api/v1/device/lookup` | api | act | What waits with a short code (kind, name, address, when), to see before approving it, with a personal API token ({code}) |
 | `POST` | `/api/v1/device/code` | api | public | Ask to sign in from another device (RFC 8628, form: device_name): device code, user code, approval link, QR code |
 | `POST` | `/api/v1/device/token` | api | public | Collect an approved device's credential (RFC 8628, form: grant_type, device_code); errors as RFC 6749 |
@@ -923,12 +923,12 @@ The sessions the caller may see: every one for an operator; for a viewer, those 
 { "persistent": true,
   "sessions": { "state": "ready", "data": [
     { "id": "4f1c…", "name": "phone", "role": "operator", "kind": "browser",
-      "device": "Firefox · Android", "approved_from": null, "remember": true,
+      "device": "Firefox · Android", "approved_from": null, "reads": [], "remember": true,
       "created_at": "2026-12-14T18:00:00Z", "last_used_at": "2026-12-15T08:10:00Z",
       "expires_at": "2027-01-14T08:10:00Z", "current": false } ] } }
 ```
 
-`kind` is `browser` or `device` (a program's credential); `approved_from` names the device that approved it, when another device did. `expires_at` is when it ends unless it is used again.
+`kind` is `browser` or `device` (a program's credential); `approved_from` names the device that approved it, when another device did; `reads` lists what a program's approver let it read of their own things. `expires_at` is when it ends unless it is used again.
 
 ### `DELETE /api/v1/sessions/{id}`
 
@@ -974,6 +974,15 @@ a fresh sign-in with the provider, and shows its QR code.
 Send a personal bearer token and JSON `{"code":"BCDF-GHJK","role":"viewer"}`.
 A successful response is `{"approved":true}`. See [client sign-in](../how-to/build-a-client-app.md#3-sign-in-without-typing-a-token)
 for options. A missing, expired or already decided code returns 404.
+
+For a program, `"reads": ["messages"]` lets it read those of your own things:
+`messages`, `photos`, `study` or `files`, nothing when absent
+([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)). The grant reads
+for the token's holder, never for a name in the request, and is audited with
+the approval. With `messages` the program may also mark read and reply, and
+with `study` make, review and remove decks and cards. A
+kind of your own that does not exist, a grant to a browser and a grant with
+`person` are refused with 403.
 
 With `{"code":"BCDF-GHJK","person":"ana","remember":false}` an operator lets
 the device in for `ana`, a person of the roster ([ADR 44](../adr/0044-people-in-settings.md)):
