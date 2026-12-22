@@ -433,9 +433,8 @@ impl Apps {
             .collect())
     }
 
-    /// Every installed app whose actions no rule keeps from this caller.
-    /// Who may ask for each is said besides, by its role and audience.
-    pub(crate) async fn operable(&self) -> Result<Vec<InstalledApp>, AppError> {
+    /// Every installed app, whoever may see it: for who sets the rules.
+    pub(crate) async fn every(&self) -> Result<Vec<InstalledApp>, AppError> {
         Ok(self
             .store
             .apps()
@@ -443,6 +442,16 @@ impl Apps {
             .map_err(unavailable)?
             .into_iter()
             .map(|record| record.app)
+            .collect())
+    }
+
+    /// Every installed app whose actions no rule keeps from this caller.
+    /// Who may ask for each is said besides, by its role and audience.
+    pub(crate) async fn operable(&self) -> Result<Vec<InstalledApp>, AppError> {
+        Ok(self
+            .every()
+            .await?
+            .into_iter()
             .filter(|app| {
                 self.visible
                     .app(app.id().as_str())

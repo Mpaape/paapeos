@@ -1451,3 +1451,34 @@ async fn a_rule_replaces_the_audience_of_an_app() {
     assert_eq!(granted.list(Some(&kid)).await.unwrap().len(), 1);
     assert!(granted.detail("wiki", Some(&kid)).await.is_ok());
 }
+
+/// Whoever sets the rules finds the app a rule hides from them, and may give
+/// it back.
+#[tokio::test]
+async fn an_app_hidden_from_who_sets_the_rules_is_still_one_to_rule() {
+    let w = world().await;
+    let request = InstallRequest {
+        manifest: Some(LINK.into()),
+        ..InstallRequest::default()
+    };
+    w.apps.install(&operator(), request).await.unwrap();
+    let rules = "[apps.wiki.people]\nana = \"operate\"\n";
+    let hidden = ruled(&w, rules, &operator());
+    assert!(hidden.list(Some(&operator())).await.unwrap().is_empty());
+    let service = crate::Service::new(
+        crate::Providers::default(),
+        Vec::new(),
+        Duration::from_millis(200),
+    )
+    .with_apps(Arc::new(hidden));
+    let current = paapeos_core::settings::Version {
+        version: 0,
+        at: 0,
+        by: String::new(),
+        keys: Vec::new(),
+        overlay: Default::default(),
+    };
+    let none = toml::Table::new();
+    let things = service.things(&none, &none, &current).await.unwrap();
+    assert!(things.iter().any(|thing| thing.key() == "access.apps.wiki"));
+}
