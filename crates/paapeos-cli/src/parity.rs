@@ -854,6 +854,30 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap(ACTS_ON_THE_POOL),
     ),
     entry(
+        "PUT",
+        "/api/v1/pool/bundles/{digest}",
+        "pool bundles add",
+        Tui::Gap(ACTS_ON_THE_POOL),
+    ),
+    entry(
+        "GET",
+        "/api/v1/pool/bundles",
+        "pool bundles",
+        Tui::Gap("a list to read while adding or removing one, with paapeos pool bundles"),
+    ),
+    entry(
+        "DELETE",
+        "/api/v1/pool/bundles/{digest}",
+        "pool bundles remove",
+        Tui::Gap(ACTS_ON_THE_POOL),
+    ),
+    entry(
+        "GET",
+        "/api/v1/pool/attempts/bundles/{digest}",
+        "--",
+        Tui::Gap(AGENT),
+    ),
+    entry(
         "POST",
         "/api/v1/pool/join",
         "--",

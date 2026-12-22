@@ -399,7 +399,7 @@ paapeos login --url https://paapeos.homelab.example --token-cmd "pass show homel
 
 Removes `token`, `token_file` and `token_cmd` from the configuration file, and keeps everything else. When the file holds a credential this device got by being approved from another one (`paapeos_device_â€¦`), `logout` first revokes it on the server (`DELETE /api/v1/sessions/{id}`), so a copy of the file stops working too. If the server cannot be reached, the file is cleaned all the same and a warning names the session to revoke with `paapeos devices revoke` or on the Devices page; `--json` gives it as `warning`. A new `paapeos login` that replaces such a credential revokes it the same way.
 
-### `paapeos pool [machines|show|enroll|drain|resume|label|remove]`
+### `paapeos pool [machines|show|enroll|drain|resume|label|remove|bundles]`
 
 The machine pool: machines of any architecture and system that joined to run tasks. The pool is off unless the server's configuration turns it on (`[pool] enabled = true`); while it is off, the reads say so and every other command exits with code 6. Reading needs a viewer token; everything else needs an operator token, and the server audits it. A first walk through: [add a machine to the pool](../tutorials/add-a-machine-to-the-pool.md); the program the machines run: [`paapeos-agent`](agent.md); the routes these commands call: [machine pool API](pool-api.md).
 
@@ -416,6 +416,7 @@ The machine pool: machines of any architecture and system that joined to run tas
 - `paapeos pool drain <id>`: the machine finishes what it runs and takes nothing new. `paapeos pool resume <id>` lets it take work again. Both print the machine; `--json` its view.
 - `paapeos pool label <id> KEY=VALUE... KEY-...`: sets or removes operator labels; the others stay. The server refuses `self.*` keys, which only the machine sets.
 - `paapeos pool remove <id> [--yes]`: removes the machine and revokes its credential. What it had reserved goes back to the queue, since it never ran; what it was running becomes uncertain and follows its lease, after which a task whose policy is `never` waits for an operator. The machine may join again with a new token. Asks `[y/N]` first, like `restart`; `--json` prints the machine and the attempts left uncertain.
+- `paapeos pool bundles`: the input bundles the server keeps, the tar archives a task names with `--bundle`, with their size and whether one is half sent. `--json`: `/api/v1/pool/bundles`. `paapeos pool bundles add <file>` sends one in pieces and prints its digest; run it again to go on after an interruption. `paapeos pool bundles remove sha256:<hex> [--yes]` (`rm`) removes one that no unfinished task names, asking `[y/N]` first. The server's limits are `[pool] bundle_bytes`, `bundles_total_bytes` and `bundle_days` ([configuration](configuration.md)). The agent does not fetch bundles from the server yet.
 
 ### `paapeos tasks [list|run|show|logs|artifacts|cancel|retry]`
 

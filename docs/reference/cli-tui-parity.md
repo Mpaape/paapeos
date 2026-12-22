@@ -247,6 +247,10 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/tasks/{id}/artifacts/{generation}/{*name}` | `paapeos tasks artifacts` | Gap | a file to save, with paapeos tasks artifacts ID GENERATION/NAME |
 | `POST` | `/api/v1/tasks/{id}/cancel` | `paapeos tasks cancel` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
 | `POST` | `/api/v1/tasks/{id}/retry` | `paapeos tasks retry` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
+| `PUT` | `/api/v1/pool/bundles/{digest}` | `paapeos pool bundles add` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
+| `GET` | `/api/v1/pool/bundles` | `paapeos pool bundles` | Gap | a list to read while adding or removing one, with paapeos pool bundles |
+| `DELETE` | `/api/v1/pool/bundles/{digest}` | `paapeos pool bundles remove` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
+| `GET` | `/api/v1/pool/attempts/bundles/{digest}` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
 | `POST` | `/api/v1/pool/join` | — (`paapeos-agent join`) | Gap | on the new machine, with a token from `paapeos pool enroll` |
 | `POST` | `/api/v1/pool/session` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
 | `POST` | `/api/v1/pool/heartbeat` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
