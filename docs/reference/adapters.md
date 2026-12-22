@@ -13,6 +13,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `gatus` | checks | required | optional, bearer | – | none |
 | `kubernetes` | cluster, volumes, routes | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `discover_ingresses`, `longhorn` | own |
 | `docker` | cluster (read only) | required | optional, bearer | – | none |
+| `proxmox` | cluster (read only), machines | required | **required**, `Authorization: PVEAPIToken=` | `ca_file`, `machines` | own |
 | `cert-manager` | certificates | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `authority_file`, `authority_config_map` | own |
 | `certificate-files` | certificates | – | refused | `authority_file` (required), `issued_dir` | shared |
 | `vaultwarden` | vault | required | refused | – | own |
@@ -164,6 +165,34 @@ The Engine API listens on a Unix socket; expose it read-only over HTTP with a so
 id = "nas"
 adapter = "docker"
 url = "http://192.0.2.20:2375"   # a read-only socket proxy on the storage box
+```
+
+## proxmox
+
+| | |
+|---|---|
+| Reads | The Proxmox VE API under `/api2/json`: `GET /cluster/resources` (one call for nodes, guests and machines), `/version` and, for a diagnosis, `/nodes/{node}/{qemu,lxc}/{vmid}/status/current` and `/nodes/{node}/tasks?vmid=&limit=50` |
+| Provides | `cluster` (its nodes, its virtual machines and containers as workloads) and their diagnosis, never a restart or any other change; `machines` (each node with its processor, memory and root disk) |
+| Needs | `url` (port 8006) and `token_file` |
+| Token | **Required**: an API token, sent as `Authorization: PVEAPIToken=` followed by what the file holds, `user@realm!name=secret` |
+| `ca_file` | The certificate authority of the cluster (PEM), trusted besides the public ones: on a node, `/etc/pve/pve-root-ca.pem`. The certificate must name the host `url` says |
+| `machines` | `true` by default. `false` when the nodes are already read from another source of machines, such as `prometheus`, so none is listed twice |
+
+Read-only: its workloads declare only `diagnose`. Give the token the role `PVEAuditor` on `/`; a token made with privilege separation needs that permission for itself, not only its user. The API leaves out what a token may not read without saying so, so an answer that lists no node is an error that names the role, never an empty lab. A token that may read only part of the cluster shows only that part.
+
+A QEMU guest is a `virtual_machine` and an LXC container a `unit`; its scope is its node, so a guest that moves changes its reference. Its name is the guest's, or its number (`vmid`) when the name has other characters than letters, digits, `-`, `_` and `.`, is only digits, or another guest of the node has it too. A running guest is 1 of 1; a stopped one is wanted by no one (0 of 0) unless high availability wants it `started`; a paused one, or one whose node is offline, is 0 of 1. Templates are left out. A diagnosis says when a guest has not started because its latest start task failed, with the error of the task, and lists the guest's tasks as its events. Proxmox keeps no log of a guest, so there is none to read.
+
+The shapes of the answers come from the product's documentation: this adapter has **not** been tried against a Proxmox server.
+
+```toml
+[[services]]
+id = "hypervisor"
+adapter = "proxmox"
+url = "https://pve.example.org:8006"
+token_file = "/etc/paapeos/secrets/proxmox-token"
+[services.options]
+ca_file = "/etc/paapeos/pve-root-ca.pem"
+# machines = false   # when Prometheus already reads the nodes
 ```
 
 ## vaultwarden

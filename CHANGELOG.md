@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A Proxmox VE cluster, read only** ([#50](https://github.com/Mpaape/paapeos/issues/50)): the adapter `proxmox` shows its nodes as machines and its virtual machines and containers as workloads, each with its state and a diagnosis that says why the latest start failed. It needs an API token with the role `PVEAuditor`, restarts nothing, and has not been tried against a real server yet.
 - **The repository is a Homebrew tap** ([#75](https://github.com/Mpaape/paapeos/issues/75)): `brew tap mpaape/paapeos https://github.com/Mpaape/paapeos`, `brew trust mpaape/paapeos`, then `brew install mpaape/paapeos/paapeos` or `paapeos-agent`, on macOS and Linux. The [install page](docs/reference/install.md) lists every way in, and what is still missing.
 - **Each person has their own services and apps, and shares the rest** ([#111](https://github.com/Mpaape/paapeos/issues/111), [ADR 49](docs/adr/0049-access-to-services.md)). A rule says who may discover, open, read or operate one service, one installed app or one link: private to a person, shared with some, or the household's. Without a rule nothing changes.
   - In Settings, **What they may use** on a person's page and **Who may use it** on a service's; also `paapeos people access`, the action `access_set` and `[access]` in the file. A change is tried first, audited and undone from History. The rules are shown only to an operator person.
