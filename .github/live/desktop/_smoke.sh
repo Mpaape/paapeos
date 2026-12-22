@@ -47,8 +47,9 @@ start, = struct.unpack_from("<I", data, 10)
 width, height = struct.unpack_from("<ii", data, 18)
 size = struct.unpack_from("<H", data, 28)[0] // 8
 row = (width * size + 3) // 4 * 4
-print(len({data[start + y * row + x * size:][:3]
-           for y in range(0, abs(height), 2) for x in range(0, width, 2)}))
+print(len({data[at:at + 3]
+           for y in range(0, abs(height), 2)
+           for at in range(start + y * row, start + y * row + width * size, 2 * size)}))
 PY
 }
 
