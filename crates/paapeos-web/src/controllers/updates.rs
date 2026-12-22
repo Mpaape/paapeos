@@ -28,8 +28,12 @@ fn refusal(refused: Refusal) -> Response {
 }
 
 /// `GET /api/v1/updates`: where updates stand, with the last scan.
-pub(crate) async fn overview(State(state): State<Shared>) -> Response {
-    match state.service.updates_overview().await {
+pub(crate) async fn overview(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    let caller = caller.principal.as_ref();
+    match state.service.updates_overview(caller).await {
         Ok(overview) => Json(overview).into_response(),
         Err(refused) => refusal(refused),
     }

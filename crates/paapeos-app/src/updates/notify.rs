@@ -1,17 +1,23 @@
-//! Telling people: one monthly summary, and an alert only for an exploited
-//! advisory that could not be fixed alone (ADR 34, 8).
+//! Telling people: one monthly summary, an alert only for an exploited
+//! advisory that could not be fixed alone (ADR 34, 8), and one notice for
+//! each newer version of an app or a program (ADR 59, 5).
 
 use super::Updates;
 use paapeos_core::comms::{Message, MessageKind, Priority, Recipient};
 use paapeos_core::model::time;
+use paapeos_core::updates::index::Fit;
 use paapeos_core::updates::policy::{When, Why};
 use paapeos_core::updates::run::{Run, RunState};
 use paapeos_core::updates::slots;
-use paapeos_core::updates::view::Scan;
+use paapeos_core::updates::view::{ItemStatus, Scan};
+use paapeos_core::updates::Installed;
 
 /// The source name messages are published under.
 const SOURCE: &str = "updates";
 const DAY: u64 = 86_400;
+
+/// How many alerts, and how many announced versions, are remembered.
+const REMEMBERED: usize = 1000;
 
 impl Updates {
     async fn send(
@@ -65,7 +71,7 @@ impl Updates {
                             false
                         } else {
                             meta.alerted.push(key.clone());
-                            let extra = meta.alerted.len().saturating_sub(1000);
+                            let extra = meta.alerted.len().saturating_sub(REMEMBERED);
                             meta.alerted.drain(..extra);
                             true
                         }
@@ -99,6 +105,84 @@ impl Updates {
                 .await;
             }
         }
+    }
+
+    /// A notice for each app and program an index offers a newer version of,
+    /// once per item and version, unless that version is skipped.
+    pub(super) async fn announce(&self, scan: &Scan) {
+        if self.comms.is_none() || self.settings.notify.is_empty() {
+            return;
+        }
+        let offered: Vec<(String, String, String)> = scan
+            .items
+            .iter()
+            .filter_map(|status| {
+                let (subject, text) = self.notice(status)?;
+                let version = &status.candidate.as_ref()?.version;
+                let key = format!("{} {version}", status.installed.item);
+                (!status.prefs.skipped.contains(version)).then_some((key, subject, text))
+            })
+            .collect();
+        if offered.is_empty() {
+            return;
+        }
+        let Ok(fresh) = self
+            .change_meta(|meta| {
+                let mut fresh = offered;
+                fresh.retain(|(key, ..)| !meta.announced.contains(key));
+                meta.announced
+                    .extend(fresh.iter().map(|(key, ..)| key.clone()));
+                let extra = meta.announced.len().saturating_sub(REMEMBERED);
+                meta.announced.drain(..extra);
+                fresh
+            })
+            .await
+        else {
+            return;
+        };
+        for (key, subject, text) in fresh {
+            self.send(
+                MessageKind::Notice,
+                Priority::Normal,
+                &subject,
+                &text,
+                &format!("updates:new:{key}"),
+            )
+            .await;
+        }
+    }
+
+    /// The subject and the text of the notice of an app's or a program's
+    /// newer version.
+    fn notice(&self, status: &ItemStatus) -> Option<(String, String)> {
+        let candidate = status.candidate.as_ref()?;
+        let (what, version) = match &status.installed.installed {
+            Installed::App { version, .. } => ("app", version),
+            Installed::Program { version, .. } => ("program", version),
+            _ => return None,
+        };
+        let (index, _) = status.installed.installed.origin()?;
+        let name = &status.installed.item.name;
+        let mut text = format!(
+            "The {what} {name} ({}) can go from {version} to {}, from the index {index}.\n",
+            status.installed.item, candidate.version
+        );
+        let held = candidate.server.as_ref().and_then(|range| {
+            let bound = match status.fit {
+                Fit::Fits => return None,
+                Fit::ServerTooOld => format!("it needs {} or newer", range.min),
+                Fit::ServerTooNew => format!("it needs one older than {}", range.before.as_ref()?),
+            };
+            let server = self.looks.server()?;
+            Some(format!(
+                "It is held back: this server is paapeOS {server}, and {bound}.\n"
+            ))
+        });
+        text.push_str(held.as_deref().unwrap_or("Open Updates to decide.\n"));
+        Some((
+            format!("New version of {name}: {}", candidate.version),
+            text,
+        ))
     }
 
     /// An alert when a run had to put the previous version back, or could

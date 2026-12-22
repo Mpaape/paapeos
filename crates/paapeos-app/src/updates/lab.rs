@@ -1,8 +1,10 @@
 //! Whether the lab is ready for an update, from the providers that exist:
 //! no critical alert firing, and every other workload of the item's scope
-//! rolled out. paapeOS's own parts: the server and its agents.
+//! rolled out. paapeOS's own parts, the machines' packages and the installed
+//! apps, as items.
 
 use super::{refused, LabHealth};
+use crate::apps::Apps;
 use paapeos_core::access::Level;
 use paapeos_core::model::{AuditOutcome, Principal};
 use paapeos_core::ports::{ProviderResult, Providers};
@@ -142,16 +144,29 @@ impl crate::Service {
         overview
     }
 
-    /// Where updates stand; off when `[updates]` is.
+    /// Where updates stand; off when `[updates]` is. Why an index could not
+    /// be read may name an address inside the network, so only a `caller`
+    /// who may act is told.
     ///
     /// # Errors
     ///
     /// When the state store cannot be read.
-    pub async fn updates_overview(&self) -> Result<Overview, Refusal> {
-        match self.updates() {
-            Some(updates) => Ok(self.cut_overview(updates.overview().await?)),
-            None => Ok(Overview::default()),
+    pub async fn updates_overview(&self, caller: Option<&Principal>) -> Result<Overview, Refusal> {
+        let Some(updates) = self.updates() else {
+            return Ok(Overview::default());
+        };
+        let mut overview = self.cut_overview(updates.overview().await?);
+        if !caller.is_some_and(|caller| caller.role.may_act()) {
+            let sources = overview.scan.iter_mut().flat_map(|scan| &mut scan.sources);
+            let reasons = sources
+                .filter(|source| source.name.starts_with("index:"))
+                .map(|source| &mut source.detail)
+                .chain(overview.indexes.iter_mut().map(|index| &mut index.error));
+            for reason in reasons.flatten() {
+                *reason = "it could not be read: an operator sees why".to_string();
+            }
         }
+        Ok(overview)
     }
 
     /// The runs this caller may see, newest first, at most `limit`; only
@@ -219,7 +234,7 @@ impl crate::Service {
         &self,
         tx: &crate::screens::Texts<'_>,
     ) -> paapeos_core::presentation::ui::Screen {
-        crate::screens::updates::updates(tx, &self.updates_overview().await)
+        crate::screens::updates::updates(tx, &self.updates_overview(tx.caller).await)
     }
 
     /// One item of updates as a screen; `None` when `item` is no item
@@ -295,5 +310,56 @@ impl Inventory for PoolPackages {
             });
         }
         Ok(items)
+    }
+}
+
+/// The apps an operator installed: one item per app, named by the index it
+/// came from, or `hand`.
+pub struct AppsInventory {
+    apps: std::sync::Arc<Apps>,
+}
+
+impl AppsInventory {
+    /// Over `apps`.
+    #[must_use]
+    pub fn new(apps: std::sync::Arc<Apps>) -> AppsInventory {
+        AppsInventory { apps }
+    }
+}
+
+#[paapeos_core::async_trait]
+impl Inventory for AppsInventory {
+    async fn installed(&self) -> ProviderResult<Vec<InstalledItem>> {
+        let apps = self.apps.list().await.map_err(|error| {
+            paapeos_core::ports::ProviderError::Unreachable(format!("the apps: {error}"))
+        })?;
+        Ok(apps
+            .into_iter()
+            .map(|app| {
+                let id = app.id().as_str();
+                let version = app.manifest.app.version.to_string();
+                let from = app.origin.as_ref();
+                InstalledItem {
+                    item: ItemRef::new(
+                        ItemKind::App,
+                        "apps",
+                        from.map_or("hand", |origin| origin.index.as_str()),
+                        id,
+                        None,
+                    ),
+                    installed: Installed::App {
+                        exact: match from {
+                            Some(origin) => format!("{id}:{version}@sha256:{}", origin.digest),
+                            None => format!("{id}:{version}"),
+                        },
+                        version,
+                        index: from.map(|origin| origin.index.clone()),
+                        address: from.map(|origin| origin.address.clone()),
+                    },
+                    traits: paapeos_core::updates::Traits::default(),
+                    health: None,
+                }
+            })
+            .collect())
     }
 }

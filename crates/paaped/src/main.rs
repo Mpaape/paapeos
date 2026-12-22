@@ -560,6 +560,12 @@ async fn serve(
                 Arc::new(paapeos_app::updates::PoolPackages::new(pool.clone())),
             ));
         }
+        if apps.enabled() {
+            inventories.push((
+                "apps".to_string(),
+                Arc::new(paapeos_app::updates::AppsInventory::new(apps.clone())),
+            ));
+        }
         let adapters = paapeos_app::updates::Adapters {
             inventories,
             registry: built.registry,
@@ -584,7 +590,8 @@ async fn serve(
             stores.state.clone(),
             tagged_audit.clone(),
             Arc::new(SystemClock),
-        );
+        )
+        .with_version(env!("CARGO_PKG_VERSION"));
         if let Some(comms) = &comms_built {
             updates = updates.with_comms(comms.clone());
         }

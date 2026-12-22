@@ -907,7 +907,7 @@ async fn call_tool(
                 next: None,
             }),
         },
-        "updates" => match service.updates_overview().await {
+        "updates" => match service.updates_overview(caller.principal.as_ref()).await {
             Ok(overview) => serde_json::to_value(overview),
             Err(error) => return Ok(tool_error(&error.to_string())),
         },

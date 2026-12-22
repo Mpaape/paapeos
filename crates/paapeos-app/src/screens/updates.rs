@@ -7,6 +7,7 @@ use paapeos_core::model::{time, Health, Module};
 use paapeos_core::presentation::ui::{
     Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
 };
+use paapeos_core::updates::index::Fit;
 use paapeos_core::updates::policy::When;
 use paapeos_core::updates::run::{Run, RunState};
 use paapeos_core::updates::view::{ItemStatus, Overview, Refusal};
@@ -49,7 +50,9 @@ pub fn current(status: &ItemStatus) -> String {
             report.os.version_id,
             report.packages.len()
         ),
-        Installed::Paapeos { version } => version.clone(),
+        Installed::Paapeos { version }
+        | Installed::App { version, .. }
+        | Installed::Program { version, .. } => version.clone(),
     }
 }
 
@@ -64,6 +67,22 @@ fn when_text(tx: &Texts<'_>, status: &ItemStatus) -> String {
         (When::Manual, _) => tx.t("updates.when.manual"),
         (When::Held, _) => tx.t("updates.when.held"),
         _ => tx.t("updates.when.up_to_date"),
+    }
+}
+
+/// Why the decision is what it is; when this server's version holds the
+/// newer one back, with the version of paapeOS it asks for.
+fn why_text(tx: &Texts<'_>, status: &ItemStatus) -> String {
+    let text = tx.t(&format!("updates.why.{}", status.decision.why.as_str()));
+    let range = status.candidate.as_ref().and_then(|c| c.server.as_ref());
+    let bound = range.and_then(|range| match status.fit {
+        Fit::Fits => None,
+        Fit::ServerTooOld => Some(&range.min),
+        Fit::ServerTooNew => range.before.as_ref(),
+    });
+    match bound {
+        Some(version) => text.replace("{version}", &version.to_string()),
+        None => text,
     }
 }
 
@@ -82,38 +101,44 @@ fn coverage_text(tx: &Texts<'_>, coverage: &Coverage) -> String {
     }
 }
 
-fn open(status: &ItemStatus) -> Cell {
+fn open(tx: &Texts<'_>, status: &ItemStatus) -> Cell {
+    let item = &status.installed.item;
+    let part = item.part.as_ref().map(|p| format!(" ({p})"));
     Cell::Open {
-        text: format!(
-            "{}/{}{}",
-            status.installed.item.scope,
-            status.installed.item.name,
-            status
-                .installed
-                .item
-                .part
-                .as_ref()
-                .map(|p| format!(" ({p})"))
-                .unwrap_or_default()
-        ),
+        text: if item.kind.is_indexed() {
+            let kind = tx.t(&format!("updates.kind.{}", item.kind.as_str()));
+            format!("{} · {kind}", item.name)
+        } else {
+            format!("{}/{}{}", item.scope, item.name, part.unwrap_or_default())
+        },
         target: Target::UpdatesItem {
-            item: status.installed.item.to_string(),
+            item: item.to_string(),
         },
     }
 }
 
-/// The sentence at the top.
-fn headline(tx: &Texts<'_>, overview: &Overview, pending: &[&ItemStatus]) -> (String, Health) {
+/// The sentence at the top: what can be updated, then how many newer
+/// versions this server's own version holds back.
+fn headline(
+    tx: &Texts<'_>,
+    overview: &Overview,
+    pending: &[&ItemStatus],
+    held: u64,
+) -> (String, Health) {
     if let Some(stopped) = &overview.stopped {
         return (
             tx.t("updates.headline.stopped").replace("{why}", stopped),
             Health::Down,
         );
     }
-    let Some(scan) = &overview.scan else {
+    if overview.scan.is_none() {
         return (tx.t("updates.headline.not_scanned"), Health::Unknown);
+    }
+    let held = (held > 0).then(|| tx.count("updates.sentence.held", held));
+    let and_held = |text: String| match &held {
+        Some(held) => format!("{text} · {held}"),
+        None => text,
     };
-    let _ = scan;
     let automatic: Vec<&&ItemStatus> = pending
         .iter()
         .filter(|s| matches!(s.decision.when, When::Tonight | When::Window))
@@ -131,15 +156,18 @@ fn headline(tx: &Texts<'_>, overview: &Overview, pending: &[&ItemStatus]) -> (St
         if !overview.apply {
             text = format!("{text} {}", tx.t("updates.headline.read_only"));
         }
-        return (text, Health::Degraded);
+        return (and_held(text), Health::Degraded);
     }
     if manual > 0 {
         return (
-            tx.count("updates.headline.need_you", manual),
+            and_held(tx.count("updates.headline.need_you", manual)),
             Health::Degraded,
         );
     }
-    (tx.t("updates.headline.up_to_date"), Health::Up)
+    (
+        held.unwrap_or_else(|| tx.t("updates.headline.up_to_date")),
+        Health::Up,
+    )
 }
 
 /// The blocks of the updates screen, without the screen around them.
@@ -172,12 +200,12 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
         .as_ref()
         .map(|s| s.items.iter().collect())
         .unwrap_or_default();
-    let pending: Vec<&ItemStatus> = items
+    let (pending, held): (Vec<&ItemStatus>, Vec<&ItemStatus>) = items
         .iter()
         .copied()
         .filter(|s| s.candidate.is_some() && s.decision.when != When::UpToDate)
-        .collect();
-    let (headline, health) = headline(tx, overview, &pending);
+        .partition(|s| s.fit == Fit::Fits);
+    let (headline, health) = headline(tx, overview, &pending, held.len() as u64);
     let known: usize = items.iter().map(|s| s.advisories.len()).sum();
     let unchecked = items.iter().filter(|s| !s.coverage.checked()).count();
     let mut blocks = vec![Block::Hero {
@@ -237,7 +265,7 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
             .map(|status| {
                 let candidate = status.candidate.as_ref();
                 let mut row = vec![
-                    open(status),
+                    open(tx, status),
                     Cell::code(current(status)),
                     Cell::code(candidate.map_or(String::new(), |c| c.version.clone())),
                     if status.decision.urgent {
@@ -276,6 +304,30 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
             rows,
         });
     }
+    if !held.is_empty() {
+        blocks.push(Block::Table {
+            title: tx.t("updates.held"),
+            note: Some(tx.t("updates.held_note")),
+            columns: vec![
+                Column::text(tx.t("updates.col.item")),
+                Column::text(tx.t("updates.col.now")),
+                Column::text(tx.t("updates.col.next")),
+                Column::text(tx.t("updates.col.why")),
+            ],
+            rows: held
+                .iter()
+                .map(|status| {
+                    let candidate = status.candidate.as_ref();
+                    vec![
+                        open(tx, status),
+                        Cell::code(current(status)),
+                        Cell::code(candidate.map_or(String::new(), |c| c.version.clone())),
+                        Cell::text(why_text(tx, status)),
+                    ]
+                })
+                .collect(),
+        });
+    }
     blocks.push(Block::Table {
         title: tx.t("updates.all"),
         note: Some(tx.t("updates.all_note")),
@@ -289,7 +341,7 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
             .iter()
             .map(|status| {
                 vec![
-                    open(status),
+                    open(tx, status),
                     Cell::code(current(status)),
                     match (status.coverage.checked(), worst(status)) {
                         (true, None) => Cell::Status {
@@ -485,7 +537,7 @@ pub fn item(
         facts: vec![
             Fact {
                 value: when_text(tx, status),
-                label: tx.t(&format!("updates.why.{}", status.decision.why.as_str())),
+                label: why_text(tx, status),
             },
             Fact {
                 value: status.advisories.len().to_string(),
@@ -624,7 +676,7 @@ pub fn item(
     if may_act(tx) {
         let target = json!({"item": name});
         let mut actions = Vec::new();
-        if apply && status.appliable && candidate.is_some() {
+        if apply && status.appliable && candidate.is_some() && status.fit == Fit::Fits {
             actions.push((
                 tx.t("updates.action.update"),
                 call("updates_apply", target.clone())
