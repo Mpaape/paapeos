@@ -41,9 +41,9 @@ call() { # <method> <path> [curl arguments]
 }
 json() { call "$1" "$2" -H 'Content-Type: application/json' --data "$3"; }
 
-# Open to anyone until there is an administrator.
-curl --fail-with-body --silent --show-error -o /dev/null "$url/api/users" -H 'Content-Type: application/json' \
-  --data "{\"username\":\"admin\",\"email\":\"admin@example.org\",\"password\":\"$password\",\"role\":\"admin\"}"
+# Open to anyone until there is an administrator. The credentials are of nobody
+# yet; without any, the request would need the cookie of RomM's own page.
+json POST /api/users "{\"username\":\"admin\",\"email\":\"admin@example.org\",\"password\":\"$password\",\"role\":\"admin\"}" > /dev/null
 token=$(json POST /api/client-tokens '{"name":"paapeos","scopes":["platforms.read","roms.read"]}' | jq -r .raw_token)
 live_keep token "$token"
 
