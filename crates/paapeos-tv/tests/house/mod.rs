@@ -88,7 +88,7 @@ fn series() -> Vec<Value> {
     moons["pictures"] = json!(["poster", "backdrop"]);
     moons["summary"] = json!(
         "A mapmaker goes back to the village she grew up in and finds, on the wall of the \
-         house, the map of a sea that is no longer there."
+         house, the map of a sea that is gone."
     );
     vec![
         moons,

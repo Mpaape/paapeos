@@ -25,22 +25,32 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// Serves the files of `dist`, with the answers of the media routes: the flat
-/// catalogue an older server has, or those of a whole [`house`]. Any other
-/// path is `404`.
-fn serve(dist: PathBuf, whole: bool) -> u16 {
+/// What the server answers about media, beside the files of the application.
+#[derive(Clone, Copy, PartialEq)]
+enum Media {
+    /// The flat catalogue an older server has.
+    Flat,
+    /// The same, to somebody who reads no screen of the house.
+    FlatForMember,
+    /// All of a [`house`], with its shelves and its pictures.
+    House,
+}
+
+/// Serves the files of `dist` and the answers about media. Any other path
+/// is `404`.
+fn serve(dist: PathBuf, media: Media) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let port = listener.local_addr().expect("an address").port();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let dist = dist.clone();
-            std::thread::spawn(move || answer(stream, &dist, whole));
+            std::thread::spawn(move || answer(stream, &dist, media));
         }
     });
     port
 }
 
-fn answer(mut stream: TcpStream, dist: &Path, whole: bool) {
+fn answer(mut stream: TcpStream, dist: &Path, media: Media) {
     // The whole request is read before answering: closing a connection
     // with unread bytes resets it.
     let mut reader = BufReader::new(&stream);
@@ -63,7 +73,10 @@ fn answer(mut stream: TcpStream, dist: &Path, whole: bool) {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
     let media = match path {
-        _ if whole => house::answer(path),
+        _ if media == Media::House => house::answer(path),
+        "/api/v1/whoami" if media == Media::FlatForMember => {
+            Some(r#"{"signed_in":true,"name":"kid","role":"member"}"#.to_owned())
+        }
         "/api/v1/media/catalog" => Some(
             r#"{"sources":[{"id":"source-a","name":"Media source","libraries":[{"id":"library-a","title":"Films","kind":"movie"}]}]}"#
                 .to_owned(),
@@ -287,9 +300,9 @@ impl Browser {
             .to_owned()
     }
 
-    /// The page's document as it is now.
+    /// The page's document as it is now, without the bytes of its pictures.
     fn document(&mut self) -> String {
-        self.evaluate("document.documentElement.outerHTML")
+        self.evaluate("document.documentElement.outerHTML.replace(/base64,[A-Za-z0-9+/=]*/g, '')")
     }
 
     /// Presses a key and waits until this thing, alone, has focus and is
@@ -444,7 +457,7 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
         !glue.contains("externref"),
         "the module was built with reference types"
     );
-    let port = serve(PathBuf::from(dist), false);
+    let port = serve(PathBuf::from(&dist), Media::Flat);
     let page = format!("http://127.0.0.1:{port}/index.html");
     let mut browser = Browser::start(&chromium, "plain");
 
@@ -487,6 +500,7 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     browser.go(RIGHT, "item-2-1");
     browser.go(RIGHT, "item-2-2");
     browser.go(RIGHT, "item-2-3");
+    browser.shot("tv-more.png");
     browser.press(ENTER);
     browser.wait_for("the diagnosis page", |document| {
         document.contains(r#"<span id="title">Diagnosis</span>"#)
@@ -500,7 +514,7 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     browser.wait_for("the home screen again", |document| {
         document.contains(r#"<span id="title">Home</span>"#)
     });
-    browser.on("item-0-0");
+    browser.on("item-0-3");
 
     // The diagnosis page: what a browser has is measured, and what only a
     // television has is said to be absent, not failed. What answers at the
@@ -524,6 +538,7 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     assert_eq!(state(&diagnosis, "Server"), "FAILED");
     assert!(diagnosis.contains("answered 404 over http"), "{diagnosis}");
     browser.on("item-2-0");
+    browser.shot("tv-diagnosis.png");
 
     // A server that answers, but not with a screen: the home screen says
     // what came back instead of showing rows.
@@ -532,6 +547,7 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
         document.contains("The server answered 404.")
     });
     assert!(!refused.contains(r#"class="band row""#), "{refused}");
+    browser.shot("tv-refused.png");
 
     // A server without the shelves of a television has its flat catalogue
     // shown as before: source library, page of films, and the page after.
@@ -554,6 +570,7 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     browser.wait_for("details before playback", |document| {
         document.contains("Play") && document.contains("Second film")
     });
+    browser.shot("tv-words.png");
     // A film that cannot play here leaves the person on its details, with
     // the reason: there is no page of failure to come back from.
     browser.press(ENTER);
@@ -568,6 +585,20 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     browser.wait_for("the film list again", |document| {
         document.contains("Second film") && !document.contains("Play</h3>")
     });
+
+    // Who reads no screen of the house has a home from the same catalogue:
+    // that of before the shelves, under the bar of places.
+    let port = serve(PathBuf::from(dist), Media::FlatForMember);
+    browser.open(&format!(
+        "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
+    ));
+    let home = browser.wait_for("the home from the flat catalogue", |document| {
+        document.contains("Media source") && document.contains("First film")
+    });
+    assert!(home.contains("Library</div>"), "{home}");
+    browser.on("item-1-0");
+    browser.go(DOWN, "item-2-0");
+    browser.shot("tv-flat.png");
 }
 
 /// How many pictures of the server are on the page, and that none of them
@@ -582,12 +613,22 @@ fn pictures(browser: &mut Browser) -> usize {
         .expect("a number")
 }
 
+/// Waits for the reason a film did not play, which stays when the place it
+/// was chosen from has been asked again.
+fn refused_and_said(browser: &mut Browser) {
+    let said = |document: &str| document.contains("An HTTPS server is required for playback.");
+    browser.wait_for("why the film did not play", said);
+    std::thread::sleep(Duration::from_millis(500));
+    let still = browser.document();
+    assert!(said(&still), "{still}");
+}
+
 #[test]
 fn a_house_is_walked_with_the_remote_alone() {
     let Some((dist, chromium)) = tools() else {
         return;
     };
-    let port = serve(PathBuf::from(dist), true);
+    let port = serve(PathBuf::from(dist), Media::House);
     let mut browser = Browser::start(&chromium, "house");
     browser.open(&format!(
         "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
@@ -654,6 +695,7 @@ fn a_house_is_walked_with_the_remote_alone() {
     ] {
         assert!(series.contains(words), "{words}: {series}");
     }
+    browser.shot("tv-series.png");
     browser.go(DOWN, "item-2-1");
     // Another season, and back to the second.
     browser.go(LEFT, "item-2-0");
@@ -685,9 +727,7 @@ fn a_house_is_walked_with_the_remote_alone() {
     // An episode is watched, which this page over plain HTTP cannot do: the
     // person is still on the series, and focus on the episode.
     browser.press(ENTER);
-    browser.wait_for("TLS is required for playback", |document| {
-        document.contains("An HTTPS server is required for playback.")
-    });
+    refused_and_said(&mut browser);
     browser.on("item-3-4");
     browser.go(LEFT, "item-3-3");
     browser.press(RETURN);
@@ -697,7 +737,7 @@ fn a_house_is_walked_with_the_remote_alone() {
     browser.on("item-3-0");
 
     // A library, from the bar, and its next page.
-    for row in ["item-2-4", "item-1-1", "item-0-0", "item-0-1", "item-0-2"] {
+    for row in ["item-2-0", "item-1-0", "item-0-0", "item-0-1", "item-0-2"] {
         let key = if row.starts_with("item-0-") && row != "item-0-0" {
             RIGHT
         } else {
@@ -714,6 +754,9 @@ fn a_house_is_walked_with_the_remote_alone() {
     );
     browser.on("item-2-0");
     browser.shot("tv-library.png");
+    browser.press(ENTER);
+    refused_and_said(&mut browser);
+    browser.on("item-2-0");
     browser.go(RIGHT, "item-2-1");
     browser.go(RIGHT, "item-2-2");
     browser.press(ENTER);
@@ -729,7 +772,22 @@ fn a_house_is_walked_with_the_remote_alone() {
     browser.wait_for("the home from the bar", |document| {
         document.contains("Continue watching")
     });
-    browser.on("item-1-1");
+    browser.on("item-1-0");
+    // The search writes in its field at once, and Return leaves it.
+    browser.go(UP, "item-0-0");
+    for column in 1..4 {
+        browser.go(RIGHT, &format!("item-0-{column}"));
+    }
+    browser.press(ENTER);
+    eventually("the field of the search", || {
+        (browser.evaluate("document.activeElement.id") == "request-query").then_some(())
+    });
+    browser.shot("tv-search.png");
+    browser.press(RETURN);
+    browser.wait_for("the home from the search", |document| {
+        document.contains("Continue watching")
+    });
+    browser.on("item-1-0");
     browser.press(RETURN);
     browser.wait_for("the way out", |document| {
         document.contains("Press return again to leave paapeOS.")
