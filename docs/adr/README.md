@@ -48,7 +48,7 @@ a new status.
 | [39](0039-topology.md) | One lab graph with sourced relationships and five views | 2026-12-17 | Proposed |
 | [40](0040-device-enrolment.md) | A single-use invitation for the first device | 2026-12-18 | Proposed |
 | [41](0041-android-client.md) | The Android client: the visual shell in the system's webview | 2026-12-19 | Proposed |
-| [42](0042-desktop-client.md) | The desktop client: the system's webview, the shell through a local scheme, the credential in the system's vault | 2026-12-18 | Proposed |
+| [42](0042-desktop-client.md) | The desktop client: the system's webview, the shell through a local scheme, the credential in the system's vault | 2026-12-18 | Accepted |
 | [43](0043-installers.md) | Installers: one checked line per system, and packages that only wrap the binaries | 2026-12-18 | Proposed |
 | [44](0044-people-in-settings.md) | People, their sign-in and their devices, set from Settings | 2026-12-18 | Accepted, amended by 49 |
 | [45](0045-networking.md) | Networking: declared probes, throughput and speed tests | 2026-12-19 | Proposed |
