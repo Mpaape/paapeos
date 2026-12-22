@@ -145,8 +145,13 @@ fn without_a_rule_nothing_is_cut_for_who_reads_the_lab() {
     assert!(house.visible_to(&Subject::nobody()).is_whole());
     // A rule that gives somebody everything cuts nothing for them.
     let ruled = lab("[services.alarm]\npeople = { ana = \"operate\" }\n");
-    let ana = who("ana", Role::Viewer);
+    let ana = who("ana", Role::Operator);
     assert!(ruled.visible_to(&Subject::person(&ana)).is_whole());
+    // To a viewer it gives more than their role: that is not lost.
+    let ana = view(&ruled, &who("ana", Role::Viewer));
+    assert!(ana.granted_to_act("alarm", Capability::Alerts));
+    assert!(!ana.granted_to_act("cluster", Capability::Alerts));
+    assert!(!ruled.granted_to_act("alarm", Capability::Alerts));
     assert!(!ruled.visible_to(&Subject::nobody()).is_whole());
 }
 

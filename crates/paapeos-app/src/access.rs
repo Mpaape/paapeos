@@ -60,7 +60,8 @@ pub struct Visible {
 impl Visible {
     fn new(policy: &AccessPolicy, subject: &Subject, services: &[ServiceInfo]) -> Visible {
         // No resource has an empty id, so no rule: what the role alone gives.
-        let ruled_only = policy.grant(subject, &Resource::Service("")).is_none();
+        let by_role = policy.level(subject, &Resource::Service(""));
+        let ruled_only = by_role.is_none();
         let mut out = Visible {
             ruled_only,
             ..Visible::default()
@@ -84,7 +85,9 @@ impl Visible {
                 .unwrap_or_else(|| Grant::whole(Level::None));
             grant.only.sort_unstable_by_key(|one| one.slug());
             grant.only.dedup();
-            if ruled_only || grant != Grant::whole(Level::Operate) {
+            // Kept also when it is more than the role gives: a use case may
+            // ask what a rule gave (`granted_to_act`).
+            if by_role != Some(Level::Operate) || grant != Grant::whole(Level::Operate) {
                 out.services.insert(id.clone(), grant);
             }
         }
@@ -454,6 +457,18 @@ impl Service {
         self.view
             .as_ref()
             .is_none_or(|view| view.visible.allows(id, capability, level))
+    }
+
+    /// Whether a rule itself grants this caller the actions of `capability`
+    /// on the service `id`: for an action open also to whom the role does
+    /// not let act. `false` without a rule, where [`grants`](Self::grants)
+    /// says `true` because nothing is cut.
+    #[must_use]
+    pub fn granted_to_act(&self, id: &str, capability: Capability) -> bool {
+        self.view
+            .as_ref()
+            .and_then(|view| view.visible.services.get(id))
+            .is_some_and(|grant| grant.allows(Level::Operate, Some(capability)))
     }
 
     /// Whether the actions of `capability` on the service `id` are granted.

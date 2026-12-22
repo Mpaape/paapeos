@@ -376,8 +376,14 @@ async fn without_a_rule_the_same_state_is_served_and_equal_grants_share_a_view()
     assert_eq!(ana.config.apps.len(), 1);
     // A program has what its person has: a client always, an agent where
     // the rule says so; one of nobody, nothing.
-    let client = from("phone/tv", Role::Viewer, ActorKind::Client, Some("phone"));
-    assert!(Arc::ptr_eq(&views.state_for(&client), &whole));
+    let client = |role| from("phone/tv", role, ActorKind::Client, Some("phone"));
+    assert!(Arc::ptr_eq(
+        &views.state_for(&client(Role::Operator)),
+        &whole
+    ));
+    let reads = views.state_for(&client(Role::Viewer));
+    let all = whole.service.registry().len();
+    assert_eq!(reads.service.registry().len(), all);
     for owner in [Some("phone"), None] {
         let agent = from("bot", Role::Operator, ActorKind::Agent, owner);
         assert!(Arc::ptr_eq(&views.state_for(&agent), &ana));

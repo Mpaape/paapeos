@@ -919,13 +919,15 @@ A grant is one of these words, each including the ones before it, or
 
 - A rule **replaces** the role for what it names, for operators too. What it
   does not grant is not granted; an empty table grants nobody anything.
-- `operate` makes nobody an operator: an action still asks for the role it
-  always asked for. Operators read every service in Settings, which they
-  administer, also those a rule hides from them everywhere else.
+- For now `operate` gives nobody more than their role: an action still asks for
+  the role it always asked for besides. An operator who is granted less does not
+  act on that service.
+- Operators read every service in Settings, which they administer, also those a
+  rule hides from them everywhere else.
 - A program approved for a person (a television, a telephone) gets what that
-  person gets, within the role it was let in with; so does an agent or an app
-  where `agents = true`. A machine, and a reader who did not sign in, get
-  nothing of what has a rule.
+  person gets; so does an agent or an app where `agents = true`. One that was
+  let in as a viewer reads and never acts, whatever its person was granted. A
+  machine, and a reader who did not sign in, get nothing of what has a rule.
 - Somebody who signs in with the identity provider and is not in `[people]`
   gets, of what has a rule, only what it names for them or for the household.
 - A rule does not widen what belongs to one person: `options.person`,

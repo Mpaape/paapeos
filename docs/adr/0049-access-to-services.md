@@ -57,8 +57,10 @@ would be forgotten in one.
 6. **Programs act for a person.** A client a person uses (a television or a
    telephone approved from their account, such as `ana/tv`) has that person's
    level. An agent or an app has its owner's level only where the rule says
-   `agents = true`. A program with nobody behind it, a machine, and a reader
-   who did not sign in get nothing of a resource that has a rule.
+   `agents = true`. The role a program was let in with is a ceiling: a viewer
+   reads and never acts, because that is what its approval said. A program with
+   nobody behind it, a machine, and a reader who did not sign in get nothing of
+   a resource that has a rule.
 
 7. **A rule never widens what is one person's.** Whose inbox, photos or
    folders a service holds is still said by `options.person` and
@@ -83,17 +85,14 @@ would be forgotten in one.
     product, which decides by itself who gets in. The documentation and the
     screens say so and never call a link protected.
 
-12. **`operate` lets act, within the role.** A rule takes the actions on its
-    service away from an operator it does not grant `operate`. It does not give
-    them to somebody whose role may not act: an action asks for its own role
-    besides, so a rule alone never makes an operator. A use case may later
-    accept the grant alone for one action, on purpose.
-
 This record is carried out in steps, meant for one release. Services and links
 are enforced on every page, route, MCP tool and action. Rules of installed apps
 are read and checked only, which the server says at start and in `--check`; the
-event log, notifications and the audit log are not cut yet. What a rule cannot
-cut is in the [security model](../explanation/security.md).
+event log, notifications and the audit log are not cut yet. A rule already takes
+the actions on a service away from an operator it does not grant `operate`; it
+does not give them yet to a person whose role does not act, because each action
+still asks for its own role besides. What a rule cannot cut is in the
+[security model](../explanation/security.md).
 
 ## Consequences
 
@@ -107,9 +106,13 @@ cut is in the [security model](../explanation/security.md).
   apps are kept in the state, not in the configuration.
 - A link's rule is tied to its name. Renaming the link leaves its rule behind,
   and the warning says so.
-- A television let in as a viewer stays a viewer where its person's grant is
-  `operate`. Somebody who wants an agent that reads nothing of a service with a
-  rule leaves `agents` out.
+- A member may be granted `operate` on one service without becoming an
+  operator of the house.
+- A rule replaces the role of a person, not that of a program. A viewer who
+  was granted `operate` on a service acts on it when signed in themselves; a
+  device or an agent let in as a viewer only reads it. For a program that
+  acts, let it in with a role that may, or make the person a member: a
+  member's devices have what the member has.
 - Each view keeps what it read for itself for a few seconds, so services are
   asked once for each different set of grants. Their health is asked once for
   all.

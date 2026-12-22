@@ -10,20 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The configuration takes rules that say who may discover, open, read or operate one service, one installed app or one link: private to a person, shared with some, or the household's (`[access]`, [ADR 49](docs/adr/0049-access-to-services.md)). Rules of installed apps are read and checked, and not enforced yet; `paaped --check` says so. Without a rule nothing changes ([#111](https://github.com/Mpaape/paapeos/issues/111)).
+- **Choose what a program reads when you approve it** ([#51](https://github.com/Mpaape/paapeos/issues/51)): approving a program from another device, you may tick which of your own messages, photos, study decks and files it reads (`reads` in the API). Nothing is ticked by default, only you grant what is yours, and the Devices list and the audit log show it ([ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)).
 - Communications routes can be added, replaced and removed without a restart, with the actions `settings_comms_route_set` and `settings_comms_route_remove`. Channels, their credentials, users and quiet hours stay in the configuration file.
 - A machine of the pool with a battery reports its charge, whether it is plugged in, the battery's temperature and whether heat slows it down (Linux); the Pool screen and `paapeos pool` show them beside the machine's state ([issue 70](https://github.com/Mpaape/paapeos/issues/70)).
 - Phones in the pool: `paapeos-agent join --phone` says a machine is one. `[pool.power]` gives it no new task while it is unplugged, hot, low on charge or silent about its power, and a profile's `phones` (`never` by default, `allowed`, `only`) says whether its tasks may run there. `apply_to = "battery"` applies the same rules to laptops.
-- **Choose what a program reads when you approve it** ([#51](https://github.com/Mpaape/paapeos/issues/51)): approving a program from another device, you may tick which of your own messages, photos, study decks and files it reads (`reads` in the API). Nothing is ticked by default, only you grant what is yours, and the Devices list and the audit log show it ([ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)).
 - **Invite a person's first device with a QR code** ([#74](https://github.com/Mpaape/paapeos/issues/74)): from a person's page in Settings, or with `paapeos people invite <name>`, an operator gets a link and QR code that signs the new device in as that person. It works once, for ten minutes, asks for the operator's own proof, and the person is told.
-
-### Security
-
-- **A person sees and operates only what an `[access]` rule grants them**, on every page, route, MCP tool and action, and in the context for agents ([#111](https://github.com/Mpaape/paapeos/issues/111)): a hidden service answers as one that does not exist, its data, its address and its apps are left out, and a change of the rules applies from the next request. An operator still finds it in Settings. A rule cannot hide what another service says (an alert, a workload), nor close the product's own address ([the security model](docs/explanation/security.md#what-a-rule-of-access-cuts-and-what-it-cannot)).
-
-### Fixed
-
-- A program approved by a device that was let in for a person is treated as a program, no longer as that person.
-- Settings no longer offers to make an already shared folder or library one person's, which was always refused: it now offers to share it with them.
 
 ### Changed
 
@@ -34,7 +25,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A program approved by a device that was let in for a person is treated as a program, no longer as that person.
+- Settings no longer offers to make an already shared folder or library one person's, which was always refused: it now offers to share it with them.
 - Buttons of the visual shell that run a command now work in the desktop and Android clients, which sign in with their own credential; before, they asked for a browser session. A browser session still sends its CSRF token ([#71](https://github.com/Mpaape/paapeos/issues/71), [#72](https://github.com/Mpaape/paapeos/issues/72)).
+- The house and a person's messages were tried against a real Home Assistant and a real Matrix server (Synapse), and repaired ([#46](https://github.com/Mpaape/paapeos/issues/46)):
+  - Messages show what is new at once. Synapse repeated its first answer for up to two minutes, so a conversation just read stayed unread and a new message did not appear.
+  - A room renamed since its last message shows its new name, and an open conversation without a name is called after the people in it, as in the list, instead of by its id.
+  - The house is read with the Home Assistant token of someone who is not an administrator, without the areas; before, it failed as if the token were wrong.
+  - The battery of a device that shows nothing else, such as a thermometer or a motion sensor, is listed.
+  - A Home Assistant scene that never ran is no longer said to be unavailable.
+- **The Android client remembers its server, notices a revoked device and speaks the person's language** ([#72](https://github.com/Mpaape/paapeos/issues/72)): the next start goes straight to the server instead of asking for the address again; a device ended in the server's device list forgets its credential and returns to the form with the reason, while a network failure keeps it; the connection pages, which were in Portuguese only, follow the system's language (English, Spanish or Portuguese).
+
+### Security
+
+- **A person sees and operates only what an `[access]` rule grants them**, on every page, route, MCP tool and action, and in the context for agents ([#111](https://github.com/Mpaape/paapeos/issues/111)): a hidden service answers as one that does not exist, its data, its address and its apps are left out, and a change of the rules applies from the next request. An operator still finds it in Settings. Installed apps, events, notifications and the audit log still follow the role and the audience alone. A rule cannot hide what another service says (an alert, a workload), nor close the product's own address ([the security model](docs/explanation/security.md#what-a-rule-of-access-cuts-and-what-it-cannot)).
 
 ## [0.13.0] - 2026-12-21
 
