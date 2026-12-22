@@ -1,16 +1,16 @@
 # paapeOS
 
-One panel for a homelab: apps, infrastructure, storage, network, monitoring, media, code, models, AI agents and the password vault, in one place, for people, terminals and AI agents.
+paapeOS is a self-hosted, modular platform for applications, services and infrastructure. Its portal brings everyday tools and environment management together, with access tailored to each person.
 
 [Português](README.pt-BR.md) · [Español](README.es.md)
 
-paapeOS does not replace the tools you already run. It reads them (Prometheus, Alertmanager, Gatus, Kubernetes, Longhorn, Vaultwarden, Forgejo, Plex, Sonarr, Radarr, qBittorrent, Seerr, any OpenAI-compatible model server, Hugging Face-compatible hubs) and shows one coherent picture.
+A service can use an existing application, your own implementation or both. For example, you can keep a media library in Plex and build your own way to browse it. Start with a link, connect an adapter or integrate an independent app through a [manifest](docs/reference/app-manifest.md).
 
 - **Nothing is made up.** Every number comes from a service. A module whose service is missing says "not configured"; one whose service fails shows the error.
 - **Agnostic.** Nothing about any particular network is in the code. Everything lives in one configuration file, and every service is optional.
-- **Reads first, acts only when allowed.** It never reads secrets. Every action (a rolling restart of a workload, and the machine pool's tasks and machines) needs an operator token, is off until you turn it on, and every attempt is recorded in an audit log.
+- **Permissions limit actions.** Administrative operations such as restarting workloads require an operator and are audited. A device can receive a narrower permission, such as requesting a title.
 - **One static binary**, written in Rust. Its own small embedded database (audit log, health history), no external one. Server-rendered pages that install on a phone as an app, with no framework and a single small service worker.
-- **Every front end draws the same screens**: the web pages, the `paapeos` command line and terminal interface, and any other client of the JSON API.
+- **Clients share a JSON API.** The portal, terminal, phone and TV can each present the functions that fit the device and the signed-in person.
 - **English, Spanish and Portuguese**, chosen from the browser or with one click.
 
 ## Modules
