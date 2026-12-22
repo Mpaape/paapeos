@@ -4,8 +4,9 @@
 
 use crate::controllers::{
     actions, api, apps, catalog, comms, contract, credentials, device, files, games, gaming, home,
-    install, mcp, media_catalog, media_requests, messages, network, pages, personal, pool,
-    projects, security, session, settings_pages, sso, study, system, topology, updates, workloads,
+    install, mcp, media_catalog, media_requests, media_watch, messages, network, pages, personal,
+    pool, projects, security, session, settings_pages, sso, study, system, topology, updates,
+    workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -1270,6 +1271,9 @@ fn core_catalog() -> Vec<Route> {
         route("GET", "/api/v1/media/catalog", Api, "Libraries available for direct playback", || get(media_catalog::catalog)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/catalog/{source}/{library}", Api, "A page of playable media", || get(media_catalog::items)).with(Access::Act).for_members(),
         route("POST", "/api/v1/media/catalog/{source}/play", Api, "Open a direct-play stream with a device-scoped authorization", || post(media_catalog::play)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/players", Api, "The devices that can play for each media source, and its applications", || get(media_watch::players)).with(Access::Act).for_members(),
+        route("POST", "/api/v1/media/catalog/{source}/watch", Api, "Play a title in the media server's own application, on this device or another", || post(media_watch::watch)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/watch/{id}", Api, "Where a title asked for with watch stands, for whoever asked", || get(media_watch::status)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/stream/{id}", Api, "Media bytes; requires the stream-specific authorization cookie", || get(media_catalog::stream)).with(Access::Public),
         route(
             "GET",

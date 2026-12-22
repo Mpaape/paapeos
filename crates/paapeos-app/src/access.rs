@@ -460,6 +460,8 @@ impl Service {
             access: root.access.clone(),
             audit_log: root.audit_log.clone(),
             media_request_sessions: root.media_request_sessions.clone(),
+            watches: root.watches.clone(),
+            watch_wait: root.watch_wait,
             opens: root.opens.clone(),
             health_history: root.health_history.clone(),
             retention: root.retention,

@@ -8,6 +8,20 @@
     android:versionCode="__VERSION_CODE__" android:versionName="__VERSION_NAME__">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.software.leanback" android:required="true" />
+    <!-- From Android 11 an application sees another only when it asks to:
+         these are those a launcher shows, so that the bridge can tell
+         whether the media server's application is installed and open it.
+         No product is named. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
     <application
         android:label="paapeOS"
         android:allowBackup="false"

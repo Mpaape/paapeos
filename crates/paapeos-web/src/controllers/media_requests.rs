@@ -13,8 +13,17 @@ use paapeos_core::ports::ProviderError;
 use serde::Deserialize;
 use serde_json::json;
 
-fn error(status: StatusCode, message: &str) -> Response {
+pub(super) fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"error":message}))).into_response()
+}
+
+pub(super) fn too_many(retry_after: std::time::Duration) -> Response {
+    let mut response = error(StatusCode::TOO_MANY_REQUESTS, "request limit exceeded");
+    response.headers_mut().insert(
+        header::RETRY_AFTER,
+        axum::http::HeaderValue::from(retry_after.as_secs().max(1)),
+    );
+    response
 }
 
 #[derive(Deserialize)]
@@ -24,7 +33,7 @@ pub(crate) struct Search {
 
 /// Only a bearer credential of an approved device yields a session id.
 /// No id is ever taken from a request parameter or a browser cookie.
-async fn device<'a>(state: &Shared, caller: &'a Caller) -> Option<&'a str> {
+pub(super) async fn device<'a>(state: &Shared, caller: &'a Caller) -> Option<&'a str> {
     let id = caller
         .session
         .as_deref()
@@ -104,14 +113,7 @@ pub(crate) async fn submit(
         Err(RequestError::Upstream) => {
             error(StatusCode::BAD_GATEWAY, "request not confirmed by provider")
         }
-        Err(RequestError::Action(ActionError::TooMany { retry_after })) => {
-            let mut response = error(StatusCode::TOO_MANY_REQUESTS, "request limit exceeded");
-            response.headers_mut().insert(
-                header::RETRY_AFTER,
-                axum::http::HeaderValue::from(retry_after.as_secs().max(1)),
-            );
-            response
-        }
+        Err(RequestError::Action(ActionError::TooMany { retry_after })) => too_many(retry_after),
         Err(RequestError::Action(_)) => {
             error(StatusCode::SERVICE_UNAVAILABLE, "request audit unavailable")
         }
