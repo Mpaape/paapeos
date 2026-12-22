@@ -373,6 +373,7 @@
 "adapter.prometheus" = "Máquinas y sistemas de archivos, a partir de las métricas de node_exporter en Prometheus"
 "adapter.alertmanager" = "Alertas activas en Alertmanager"
 "adapter.gatus" = "Comprobaciones de salud de Gatus"
+"adapter.truenas" = "Máquina, pools, discos y alertas de un TrueNAS"
 "adapter.kubernetes" = "Nodos, cargas de trabajo y aplicaciones expuestas de un clúster Kubernetes; volúmenes de Longhorn"
 "adapter.vaultwarden" = "Estado de una bóveda Vaultwarden o compatible con Bitwarden; nunca secretos"
 "adapter.openai" = "Modelos de un servidor compatible con OpenAI (Ollama, llama.cpp, vLLM, mistral.rs)"

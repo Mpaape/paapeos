@@ -43,6 +43,7 @@ pub mod romm;
 pub mod seerr;
 pub mod smb;
 pub mod speedtest_tracker;
+pub mod truenas;
 pub mod updates;
 pub mod vaultwarden;
 pub mod wger;

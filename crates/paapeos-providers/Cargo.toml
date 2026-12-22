@@ -26,6 +26,8 @@ base64 = "0.23"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+# The `truenas` adapter: JSON-RPC on a WebSocket, over our own TLS stream.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 url = "2"
 webpki-roots = "1"
 # Reads certificates: an authority's name constraints, the names a service
