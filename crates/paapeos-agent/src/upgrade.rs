@@ -122,6 +122,9 @@ pub struct Helper<'a> {
     /// The system a release's archive is for, such as
     /// `x86_64-unknown-linux-musl`.
     pub target: String,
+    /// How long the downloads may take in all. Less than the agent waits
+    /// without work, so that no work is cut by an upgrade that comes late.
+    pub download: Duration,
     /// How long the new agent has to reach its server.
     pub patience: Duration,
     /// Runs a program's `install`.
@@ -172,7 +175,14 @@ impl Helper<'_> {
     /// Fetches `version` into `work`, installs it, and goes back when it
     /// does not work.
     async fn replace(&self, version: &str, work: &Path) -> Result<(), UpgradeError> {
-        let new = self.fetch(version, work).await?;
+        let new = tokio::time::timeout(self.download, self.fetch(version, work))
+            .await
+            .map_err(|_| {
+                refused(format!(
+                    "{version} was not downloaded in {} seconds",
+                    self.download.as_secs()
+                ))
+            })??;
         let old = work.join("before");
         std::fs::copy(&self.program, &old).map_err(|error| {
             refused(format!(

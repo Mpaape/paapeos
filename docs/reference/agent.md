@@ -199,7 +199,8 @@ installed by a Debian or RPM package is upgraded with the package.
    `paapeos-agent-upgrade.service` as root. It refuses a version that is not
    newer, is a pre-release or is beyond the limit; downloads `SHA256SUMS` and
    its signature, which must be this project's release workflow for that
-   version; and compares the archive with its sum.
+   version; and compares the archive with its sum. Downloads that take more
+   than eight minutes in all are given up.
 3. It runs the new program's `install`, and waits five minutes for the server
    to answer the new agent. If that does not happen, the version before is
    installed again.

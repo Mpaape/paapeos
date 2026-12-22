@@ -70,6 +70,8 @@ struct Machine {
     dir: TempDir,
     /// What each `install` was run with: the text of the program.
     installs: Mutex<Vec<String>>,
+    /// How long a download may take.
+    download: Duration,
 }
 
 impl Machine {
@@ -82,6 +84,7 @@ impl Machine {
         Machine {
             dir,
             installs: Mutex::new(Vec::new()),
+            download: Duration::from_secs(30),
         }
     }
 
@@ -127,6 +130,7 @@ impl Machine {
             repository: REPOSITORY.into(),
             trust: trust.clone(),
             target: TARGET.into(),
+            download: self.download,
             patience: Duration::from_millis(700),
             install,
         }
@@ -231,6 +235,23 @@ async fn an_older_version_or_one_beyond_the_limit_is_refused_before_any_download
         machine.ask(version);
         machine.refuses(within, from, what).await;
     }
+}
+
+/// The agent takes work again after a while: an upgrade that came later
+/// would cut it.
+#[tokio::test]
+async fn a_download_that_takes_too_long_is_given_up() {
+    let mut machine = Machine::new("upgrade-slow");
+    machine.download = Duration::from_millis(300);
+    // It takes the connection and never answers.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let source = format!("http://{}", silent.local_addr().unwrap());
+    let trust = Trust::public_good();
+    machine.ask("1.2.4");
+    let from = (source.as_str(), &trust);
+    machine
+        .refuses(UpgradeMode::Any, from, "was not downloaded in")
+        .await;
 }
 
 #[tokio::test]

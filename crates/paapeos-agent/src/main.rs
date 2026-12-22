@@ -559,6 +559,7 @@ fn upgrade(args: &UpgradeArgs) -> i32 {
         repository: repository.to_string(),
         trust: paapeos_provenance::sigstore::Trust::public_good(),
         target: format!("{}-unknown-linux-musl", std::env::consts::ARCH),
+        download: Duration::from_secs(480),
         patience: Duration::from_secs(300),
         install: &|program| install_with(program, &keep),
     };

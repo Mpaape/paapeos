@@ -32,7 +32,9 @@ request, started by a systemd path unit that watches for the file. It:
    pre-release, or is beyond the limit;
 3. downloads `SHA256SUMS` and its Sigstore bundle, and verifies them with
    `paapeos-provenance` for this project's release workflow and that tag;
-4. downloads the archive for this machine and compares its SHA-256;
+4. downloads the archive for this machine and compares its SHA-256, and gives
+   up after eight minutes in all: the agent takes work again after ten, and an
+   upgrade that came later would cut it;
 5. unpacks the one program in a directory only root can enter, and keeps a
    copy of the installed one beside it;
 6. runs the new program's `install`, whose plan replaces the service and
