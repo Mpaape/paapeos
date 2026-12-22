@@ -2,8 +2,8 @@
 
 use super::{json_of, off, read, Ran, Refused};
 use crate::actions::catalog::{
-    UPDATES_APPLY, UPDATES_AUTO, UPDATES_PIN, UPDATES_POSTPONE, UPDATES_RESTORE, UPDATES_RESUME,
-    UPDATES_SCAN, UPDATES_SCHEDULE, UPDATES_SKIP,
+    UPDATES_APPLY, UPDATES_AUTO, UPDATES_FORGET, UPDATES_KEEP, UPDATES_PIN, UPDATES_POSTPONE,
+    UPDATES_RESTORE, UPDATES_RESUME, UPDATES_SCAN, UPDATES_SCHEDULE, UPDATES_SKIP,
 };
 use crate::Service;
 use paapeos_core::api::actions::{ErrorBody, ErrorKind};
@@ -67,6 +67,19 @@ struct ScheduleArguments {
     night_end: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeepArguments {
+    index: String,
+    key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ForgetArguments {
+    key: String,
+}
+
 impl Service {
     /// The item `text` names, when `actor` may do `id` to it.
     async fn updated_item(
@@ -101,6 +114,23 @@ impl Service {
             return Err(off("[updates] enabled", "updates").into());
         };
         let result: Value = match id {
+            UPDATES_KEEP => {
+                let args: KeepArguments = read(&arguments)?;
+                json_of(
+                    &updates
+                        .keep(actor, &args.index, &args.key)
+                        .await
+                        .map_err(updates_error)?,
+                )
+            }
+            UPDATES_FORGET => {
+                let args: ForgetArguments = read(&arguments)?;
+                updates
+                    .forget(actor, &args.key)
+                    .await
+                    .map_err(updates_error)?;
+                serde_json::json!({"key": args.key})
+            }
             UPDATES_SCAN => {
                 let scan = self.cut_scan(updates.scan_now(actor).await.map_err(updates_error)?);
                 serde_json::json!({"at": scan.at, "items": scan.items.len(), "sources": scan.sources})

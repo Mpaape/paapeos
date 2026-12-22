@@ -67,6 +67,13 @@ pub struct Offered {
     pub fit: Fit,
 }
 
+impl Offered {
+    /// Whether it is the server itself, which the project's index lists too.
+    pub(super) fn is_server(&self) -> bool {
+        self.index == PROJECT && self.entry.key == SERVER_KEY
+    }
+}
+
 /// Reads what the looks at the indexes found, from the state store alone:
 /// what installs apps and keeps programs shares it with the engine, and
 /// asks no index itself.

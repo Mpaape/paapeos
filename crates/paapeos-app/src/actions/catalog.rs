@@ -66,6 +66,10 @@ pub const STUDY_DELETE_DECK: &str = "study_delete_deck";
 pub const STUDY_DELETE_CARD: &str = "study_delete_card";
 /// Mark the caller's notifications read.
 pub const NOTIFICATIONS_READ: &str = "notifications_read";
+/// Keep a program of an index for the house's devices (ADR 59).
+pub const UPDATES_KEEP: &str = "updates_keep";
+/// Stop keeping a program.
+pub const UPDATES_FORGET: &str = "updates_forget";
 /// Look for updates and vulnerabilities now (ADR 34).
 pub const UPDATES_SCAN: &str = "updates_scan";
 /// Update one item now.
@@ -894,6 +898,29 @@ pub fn native() -> Vec<ActionSpec> {
                 NOTIFICATIONS_READ,
                 "Mark notifications read",
                 "Mark one of the caller's notifications read, or every one. Acts only on the caller's own list.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("index", 64, "The index's id, as GET /api/v1/updates lists it"),
+                text("key", 64, "The program's key in that index, such as android"),
+            ],
+            ..Native::operator(
+                UPDATES_KEEP,
+                "Keep a program for the house's devices",
+                "Download a program an index lists, check the size and the SHA-256 of each file, and offer it from this server to every signed-in device. From then on it is an item of updates with its own version. Needs [state] path. It may take minutes. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            confirm: Some("Stop keeping {key}? Its files are removed from the server; devices that installed it keep it, and are offered nothing newer."),
+            params: vec![text("key", 64, "The program's key, as GET /api/v1/updates/programs lists it")],
+            ..Native::operator(
+                UPDATES_FORGET,
+                "Stop keeping a program",
+                "Stop offering a program to the house's devices and remove its files from the server. Devices that installed it keep it. Audited.",
             )
         }
         .spec(),
