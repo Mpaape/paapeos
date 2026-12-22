@@ -2577,6 +2577,16 @@ async fn only_an_operator_s_own_proof_invites_a_device_for_someone() {
         assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
         assert!(!refused.body.contains("/device/enrol#"));
     }
+    // Each refusal says who asked, the program by its own name.
+    let audit = store.recent(50).await.unwrap();
+    let refused: Vec<&str> = audit
+        .iter()
+        .filter(|e| e.action == "device.admit" && e.target == "ana")
+        .map(|e| e.actor.as_str())
+        .collect();
+    assert_eq!(refused.len(), 2, "{refused:?}");
+    assert!(refused.iter().any(|actor| actor.starts_with("phone/")));
+    assert!(refused.contains(&"tv"), "{refused:?}");
     // Nobody by that name, and a request that says both.
     let nobody = invite(OPERATOR.into(), serde_json::json!({ "person": "zoe" })).await;
     assert_eq!(nobody.status, StatusCode::FORBIDDEN, "{}", nobody.body);

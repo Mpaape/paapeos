@@ -238,7 +238,11 @@ fn invitation_base(state: &Shared, headers: &HeaderMap) -> Result<String, &'stat
 /// a single-use link for one device. The ticket goes in the link's
 /// fragment (`/device/enrol#<ticket>`), which a browser keeps to itself:
 /// it reaches no server, proxy log or `Referer`.
-pub(crate) async fn api_invite(State(state): State<Shared>, request: Request) -> Response {
+pub(crate) async fn api_invite(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    request: Request,
+) -> Response {
     let (from, _) = origin_of(&state, &request);
     let headers = request.headers().clone();
     let Some(token) = crate::bearer_token(&headers) else {
@@ -288,17 +292,9 @@ pub(crate) async fn api_invite(State(state): State<Shared>, request: Request) ->
                 .invite_person_with_token(&token, &from, person)
                 .await;
             if let Err(error) = &made {
-                let actor = state.auth.verify(&token);
-                state
-                    .auth
-                    .admit_refused(
-                        actor
-                            .as_ref()
-                            .map_or("unknown", |principal| principal.name.as_str()),
-                        person,
-                        error,
-                    )
-                    .await;
+                let actor = caller.principal.as_ref();
+                let actor = actor.map_or("unknown", |principal| principal.name.as_str());
+                state.auth.admit_refused(actor, person, error).await;
             }
             made
         }
