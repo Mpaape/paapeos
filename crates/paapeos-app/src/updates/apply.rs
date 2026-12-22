@@ -238,10 +238,7 @@ impl Updates {
         why: String,
     ) -> Result<(), Refusal> {
         if !updater.can_restore() {
-            let why = match self.finish(updater, run).await {
-                Some(note) => format!("{why}: {note}"),
-                None => why,
-            };
+            let why = noted(why, self.finish(updater, run).await);
             self.end(run, RunState::Failed, why).await?;
             return self.stop(run).await;
         }
@@ -497,11 +494,11 @@ impl Updates {
             // Where nothing can be put back, a refused change is one that was
             // never asked for.
             if same(&run.from) || !updater.can_restore() {
-                self.finish(updater.as_ref(), &run).await;
+                let note = self.finish(updater.as_ref(), &run).await;
                 self.end(
                     &mut run,
                     RunState::Failed,
-                    format!("the change was refused: {error}"),
+                    noted(format!("the change was refused: {error}"), note),
                 )
                 .await?;
                 return Ok(run);
@@ -773,13 +770,9 @@ impl Updates {
         match next {
             None => Ok(()),
             Some(Recovery::Abandon) => {
-                self.finish(updater.as_ref(), &run).await;
-                self.end(
-                    &mut run,
-                    RunState::Failed,
-                    "the server stopped before the change was made",
-                )
-                .await
+                let note = self.finish(updater.as_ref(), &run).await;
+                let why = "the server stopped before the change was made".to_string();
+                self.end(&mut run, RunState::Failed, noted(why, note)).await
             }
             Some(Recovery::Verify) => self.verify(updater.as_ref(), &mut run).await,
             Some(Recovery::Restore) => {
@@ -866,6 +859,14 @@ impl Updates {
             }
         }
         drop(guard);
+    }
+}
+
+/// `why`, with what a person should know besides.
+fn noted(why: String, note: Option<String>) -> String {
+    match note {
+        Some(note) => format!("{why}: {note}"),
+        None => why,
     }
 }
 

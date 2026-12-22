@@ -114,11 +114,15 @@ impl PackageReport {
     /// assert_eq!(report.runs(), "package lists more than a day old");
     /// report.lists_refreshed_at = 90_000;
     /// assert_eq!(report.runs(), NOTHING_WAITS);
+    /// report.pending_unknown = true;
+    /// assert_ne!(report.runs(), NOTHING_WAITS);
     /// ```
     #[must_use]
     pub fn runs(&self) -> &'static str {
         if self.waiting() > 0 {
             "security updates waiting"
+        } else if self.pending_unknown {
+            "what waits is not known"
         } else if self.at.saturating_sub(self.lists_refreshed_at) > LISTS_FRESH {
             "package lists more than a day old"
         } else {

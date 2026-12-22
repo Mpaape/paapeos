@@ -262,7 +262,7 @@ lists do not show, to `no security updates waiting`.
 | Step | What happens |
 |---|---|
 | `applying` | the machine is drained, unless an operator already had; its attempts have an hour to end, or the run ends `failed` with nothing changed and the next items go on; then its agent is asked |
-| `verifying` | the machine's helper ends well, the machine is online, it reported its packages afterwards and no security update is pending; all of it within an hour and `health_minutes`, and still so after `settle_seconds` |
+| `verifying` | the machine's helper ends well, the machine is online, it reported its packages afterwards and no security update is pending (a package manager that cannot say what waits is a run that went wrong); all of it within an hour and `health_minutes`, and still so after `settle_seconds` |
 | `succeeded` | the detail says when the machine needs a restart: paapeOS does not restart it |
 | `failed` | the detail says why. **Nothing is put back**: a package manager cannot. Updates stop until `resume`, and an alert goes out |
 

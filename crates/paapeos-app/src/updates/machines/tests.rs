@@ -85,6 +85,12 @@ impl Lab {
     }
 
     fn server(&self, patience: Duration) -> Server {
+        self.server_with(|pool| {
+            Arc::new(MachineUpdater::new(pool).with_patience(Duration::from_millis(5), patience))
+        })
+    }
+
+    fn server_with(&self, updater: impl FnOnce(Arc<Pool>) -> Arc<dyn Updater>) -> Server {
         let mut settings = PoolSettings {
             enabled: true,
             ..PoolSettings::default()
@@ -102,8 +108,6 @@ impl Lab {
         )
         .with_package_reports(self.store.clone());
         let pool = Arc::new(pool);
-        let updater =
-            MachineUpdater::new(pool.clone()).with_patience(Duration::from_millis(5), patience);
         let updates = Updates::new(
             UpdatesSettings {
                 enabled: true,
@@ -112,7 +116,7 @@ impl Lab {
             },
             Adapters {
                 inventories: vec![("pool".into(), Arc::new(PoolPackages::new(pool.clone())))],
-                updaters: vec![Arc::new(updater)],
+                updaters: vec![updater(pool.clone())],
                 ..Adapters::default()
             },
             self.store.clone(),
@@ -322,9 +326,22 @@ async fn a_machine_that_did_not_opt_in_waits_for_a_person() {
 #[tokio::test]
 async fn a_bad_run_ends_failed_and_nothing_claims_to_put_it_back() {
     // What the helper says, what still waits after it, and what is told.
+    let unknown = PackageReport {
+        pending_unknown: true,
+        ..packages(0)
+    };
     for (state, left, told) in [
-        (MaintenanceState::Failed, 2, "no space left"),
-        (MaintenanceState::Done, 1, "security updates still wait: 1"),
+        (MaintenanceState::Failed, packages(2), "no space left"),
+        (
+            MaintenanceState::Done,
+            packages(1),
+            "security updates still wait: 1",
+        ),
+        (
+            MaintenanceState::Done,
+            unknown,
+            "the package manager could not say what still waits",
+        ),
     ] {
         let lab = Lab::new();
         let server = lab.server(PATIENT);
@@ -334,7 +351,7 @@ async fn a_bad_run_ends_failed_and_nothing_claims_to_put_it_back() {
         let run = nas_agent.asked(&server).await;
         let detail = (state == MaintenanceState::Failed).then_some("no space left");
         let said = Some((run.as_str(), state, detail));
-        nas_agent.say(&server, Some(packages(left)), said).await;
+        nas_agent.say(&server, Some(left), said).await;
         let run = ended(&server).await;
         assert_eq!(run.state, RunState::Failed, "{run:?}");
         let detail = run.detail.unwrap();
@@ -346,7 +363,11 @@ async fn a_bad_run_ends_failed_and_nothing_claims_to_put_it_back() {
         server.updates.resume(&operator()).await.unwrap();
         server.updates.scan().await.unwrap();
         let status = server.updates.item(&nas()).await.unwrap();
-        assert_eq!(status.decision.when, When::Window, "it is not skipped");
+        if status.candidate.is_some() {
+            assert_eq!(status.decision.when, When::Window, "it is not skipped");
+        } else {
+            assert!(status.newer_error.is_some(), "{status:?}");
+        }
         let audit = paapeos_core::ports::AuditLog::recent(&*lab.store, 1000)
             .await
             .unwrap();
@@ -456,6 +477,49 @@ async fn the_drain_of_an_operator_stays() {
     nas_agent.say(&server, Some(packages(0)), done).await;
     assert_eq!(ended(&server).await.state, RunState::Succeeded);
     assert!(nas_agent.drained(&server).await);
+}
+
+/// Refuses every change, and cannot let go of the machine.
+struct Stuck(MachineUpdater);
+
+#[paapeos_core::async_trait]
+impl Updater for Stuck {
+    fn handles(&self, item: &ItemRef) -> bool {
+        self.0.handles(item)
+    }
+    async fn current(&self, item: &ItemRef) -> ProviderResult<String> {
+        self.0.current(item).await
+    }
+    async fn apply(&self, _: &ItemRef, _: &str) -> ProviderResult<()> {
+        Err(ProviderError::Invalid("no".into()))
+    }
+    async fn health(&self, item: &ItemRef) -> ProviderResult<ItemHealth> {
+        self.0.health(item).await
+    }
+    fn can_restore(&self) -> bool {
+        false
+    }
+    async fn finish(&self, _: &ItemRef) -> ProviderResult<Option<String>> {
+        Err(ProviderError::Unreachable("the store is away".into()))
+    }
+}
+
+#[tokio::test]
+async fn a_drain_that_could_not_be_lifted_is_told() {
+    let lab = Lab::new();
+    let server = lab.server_with(|pool| Arc::new(Stuck(MachineUpdater::new(pool))));
+    let mut nas_agent = Nas::join(&server).await;
+    nas_agent.say(&server, Some(packages(1)), None).await;
+    apply(&server).await.unwrap();
+    until(&server, RunState::Applying).await;
+    // It is tried again for the minutes a change's health has.
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    lab.clock.advance(11 * 60);
+    let run = ended(&server).await;
+    assert_eq!(run.state, RunState::Failed);
+    let detail = run.detail.unwrap();
+    assert!(detail.contains("the change was refused"), "{detail}");
+    assert!(detail.contains("what it held is still held"), "{detail}");
 }
 
 /// Runs `work` as one server that then stops dead, with what it had going.

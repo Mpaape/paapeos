@@ -20,9 +20,17 @@ fn unreachable(error: PoolError) -> ProviderError {
     ProviderError::Unreachable(format!("the pool: {error}"))
 }
 
-/// How many security updates `report` still has pending.
-fn pending(report: Option<&PackageReport>) -> usize {
-    report.map_or(0, |r| r.pending.iter().filter(|p| p.security).count())
+/// What `report` still says against a run that ended: security updates
+/// pending, or nobody knows. Nothing when nothing waits.
+fn left(report: Option<&PackageReport>) -> Option<String> {
+    let report = report?;
+    match report.pending.iter().filter(|p| p.security).count() {
+        0 if report.pending_unknown => {
+            Some("the package manager could not say what still waits".into())
+        }
+        0 => None,
+        waiting => Some(format!("security updates still wait: {waiting}")),
+    }
 }
 
 /// Installs the security updates of machines whose administrator allows it.
@@ -113,7 +121,7 @@ impl Updater for MachineUpdater {
             Some(ask) => match ask.state {
                 MaintenanceState::Failed => (false, true),
                 MaintenanceState::Done if ask.reported => {
-                    let left = pending(self.pool.package_report(id).await.as_ref()) > 0;
+                    let left = left(self.pool.package_report(id).await.as_ref()).is_some();
                     (!left, left)
                 }
                 _ => (false, false),
@@ -152,7 +160,7 @@ impl Updater for MachineUpdater {
             return Ok(None);
         };
         let report = self.pool.package_report(id).await;
-        let left = pending(report.as_ref());
+        let left = left(report.as_ref());
         let note = match ask.state {
             _ if !ask.asked => None,
             MaintenanceState::Failed => Some(
@@ -162,9 +170,7 @@ impl Updater for MachineUpdater {
             MaintenanceState::Done if !ask.reported => {
                 Some("it has not reported its packages since".into())
             }
-            MaintenanceState::Done if left > 0 => {
-                Some(format!("security updates still wait: {left}"))
-            }
+            MaintenanceState::Done if left.is_some() => left,
             MaintenanceState::Done => report
                 .is_some_and(|report| report.reboot_required)
                 .then(|| "restart the machine to finish: paapeOS does not restart it".into()),
