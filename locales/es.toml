@@ -2674,3 +2674,7 @@
 "android.refused.invitation" = "Esto no es una invitación de dispositivo."
 "android.problem.server" = "No se pudo usar el servidor en {url}: {reason}"
 "android.problem.vault" = "Este dispositivo no pudo guardar el inicio de sesión: {reason}"
+"android.link.list" = "No se han podido leer los servicios del servidor: {reason}"
+"android.link.undeclared" = "El servidor no declara ese servicio con una dirección que se pueda usar."
+"android.link.open" = "Ninguna aplicación de este dispositivo abre este enlace."
+"android.link.screen" = "No se ha podido abrir el servicio: {reason}"
