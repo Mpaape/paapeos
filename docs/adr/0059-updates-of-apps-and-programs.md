@@ -91,6 +91,23 @@ hand is never taken over by an entry that happens to have its key, and
 nothing new is installed by itself. Installing from an index, and the server
 beginning to keep a program, are an operator's confirmed actions.
 
+An operator adds somebody else's index by its address, without a restart. It
+is read at once and kept only if it checks, and its id may be neither
+`paapeos`, nor `hand`, nor one another index here has. Removing it leaves
+what came from it installed and without offers.
+
+An app's manifest is the index's, also for an app served over HTTP, which
+must answer at the address the operator gives as the same app. It is used
+only when its bytes have the listed sum and it is the app and the version the
+entry says; then it passes every check of an install by hand. Nothing is
+granted at an install, and an update keeps only the grants the new manifest
+still asks for.
+
+The engine does not put an app back to an earlier version: the index lists
+one version, and an app that had moved its own data on would not be the one
+it was. An update replaces the manifest at once or not at all, so there is no
+half-made change to undo. Every manifest is kept for a person to reinstall.
+
 ### 5. Looking and telling
 
 An index is looked at only when the operator turned it on or named it. The

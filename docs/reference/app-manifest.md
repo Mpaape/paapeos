@@ -224,6 +224,13 @@ At most 32.
 - Every manifest an app was installed or updated with is kept, with its
   revision and time (`GET /api/v1/apps/installed/{id}`).
 
+An app installed from [an index](../how-to/install-apps-from-an-index.md) has
+an `origin` in its record, which is not part of the manifest: the `index`'s
+id, the `address` it was read from and the `digest` of
+[the entry's files](update-index.md#a-newer-index). Only that index, at that
+address, offers it newer versions. An app installed by hand has none, and no
+index updates it.
+
 ## The app protocol (`paapeos-app/1`)
 
 What an `http` app serves, relative to the address the operator installed it
