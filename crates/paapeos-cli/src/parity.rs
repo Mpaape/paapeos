@@ -904,6 +904,8 @@ pub const ROUTES: &[Entry] = &[
         "--",
         Tui::Gap("the web interface's files"),
     ),
+    entry("GET", "/api/v1/media/requests/search", "--", Tui::Gap("the television request screen")),
+    entry("POST", "/api/v1/media/requests/{source}", "--", Tui::Gap("the television request screen")),
     entry("GET", "/api/v1/media/catalog", "--", Tui::Gap("the television catalogue and native media decoder")),
     entry("GET", "/api/v1/media/catalog/{source}/{library}", "--", Tui::Gap("the television catalogue and native media decoder")),
     entry("POST", "/api/v1/media/catalog/{source}/play", "--", Tui::Gap("the television catalogue and native media decoder")),
