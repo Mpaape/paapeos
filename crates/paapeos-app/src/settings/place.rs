@@ -333,8 +333,15 @@ impl Service {
                             let roster = Roster::from_table(basis.merged).unwrap_or_default();
                             let thing = Thing::service(item, row.entry.display_name());
                             let capabilities = adapter.map_or(&[][..], |a| &a.capabilities);
-                            let access =
-                                screens::who_may_use(tx, basis, &roster, &thing, capabilities);
+                            let accounts = adapter.map(|a| a.accounts).unwrap_or_default();
+                            let access = screens::who_may_use(
+                                tx,
+                                basis,
+                                &roster,
+                                &thing,
+                                capabilities,
+                                accounts,
+                            );
                             // After what it is, before what changes it.
                             let details = tx.t("settings.details");
                             let at = screen

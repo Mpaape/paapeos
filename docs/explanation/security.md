@@ -52,6 +52,10 @@ Even in open mode, actions need an operator token.
 - Members: a member reaches only the routes the catalog opens to members; every other route answers `403`, so a new route is closed to them until opened on purpose, and a test walks the whole catalog as a member. The use cases then show a member only the sections and apps whose audience is `member`; an audience never lets anyone act who could not.
 - Every form that changes something carries a per-session CSRF token and is refused from another `Origin`. The JSON action endpoint accepts a browser session only with its CSRF token in `X-CSRF-Token`; the MCP action tool accepts bearer tokens only.
 
+### What a rule does not close
+
+A rule of `[access]` ([ADR 49](../adr/0049-access-to-services.md)) decides who sees a service, an app or a link **in paapeOS**. It does not close the service's own address: somebody who knows it can still go there, and the service itself decides who gets in. Some products have accounts of their own, some have one login for everyone, and some ask nobody to sign in; the column "Accounts" of [the adapters reference](../reference/adapters.md#summary), `/api/v1/adapters` and the service's page in Settings say which. For one that does not tell people apart, keep its address off the networks of whoever should not use it, or [put it behind your identity provider](../how-to/put-apps-behind-the-same-provider.md). A plain link, and a service of the `web` adapter, are an address and nothing more.
+
 ### Actions
 
 - There is one action on workloads: a rolling restart. It needs the `operator` role, a scope allowed for that source in `[actions.allowed_scopes]` (empty by default, so off; the older `restart_namespaces` still applies to every source), a source whose adapter can restart (the Docker adapter cannot), and for Kubernetes a role that grants `patch` in that namespace, which the shipped manifests do not.

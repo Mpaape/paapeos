@@ -562,6 +562,7 @@ fn installation_check(text: &str, core: &str) -> Result<(), ManifestError> {
         needs_url: true,
         options: Vec::new(),
         token: Default::default(),
+        accounts: Default::default(),
     }];
     let core: Version = core.parse().unwrap();
     manifest.check_against(Installation {
