@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Buttons of the visual shell that run a command now work in the desktop and Android clients, which sign in with their own credential; before, they asked for a browser session. A browser session still sends its CSRF token ([#71](https://github.com/Mpaape/paapeos/issues/71), [#72](https://github.com/Mpaape/paapeos/issues/72)).
 
+- Games, photos and image generation were tried against a real RomM, Immich and ComfyUI, and two defects repaired ([#46](https://github.com/Mpaape/paapeos/issues/46)):
+  - A person's newest photos, and what a search finds, no longer come short or empty when a partner who shares their Immich timeline has newer ones.
+  - An image job of ComfyUI that ends in the moment it is asked for is no longer said not to exist, nor listed twice.
+
 ## [0.13.0] - 2026-12-21
 
 ### Added

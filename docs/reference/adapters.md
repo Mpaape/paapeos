@@ -363,7 +363,7 @@ One person's inbox on a Matrix homeserver, through the [Client-Server API](https
 
 ## romm
 
-A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/) (read for RomM 5.5.2; each server also serves its own reference at `/api/docs`). `token_file` holds a client API token (`rmm_` and 64 hex characters, made in RomM under your profile's API tokens), with only the scopes `platforms.read` and `roms.read`. Shown in the section `games` ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), at `GET /api/v1/games`, searched at `GET /api/v1/games/library` and with `paapeos games`.
+A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/) (read for and tried against RomM 5.5.2; each server also serves its own reference at `/api/docs`). `token_file` holds a client API token (`rmm_` and 64 hex characters, made in RomM under your profile's API tokens), with only the scopes `platforms.read` and `roms.read`. Shown in the section `games` ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), at `GET /api/v1/games`, searched at `GET /api/v1/games/library` and with `paapeos games`.
 
 | | |
 |---|---|
@@ -376,12 +376,12 @@ A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/)
 
 ## immich
 
-One person's photo library on an Immich server, read only, written from Immich's [OpenAPI specification](https://api.immich.app/) at version 3.4.3. `token_file` holds **that person's own** API key (Account settings, API keys) with the permissions `user.read`, `asset.read`, `asset.view`, `asset.statistics` and `album.read`, sent as `x-api-key`. `options.person` is the name of the person it belongs to, exactly as paapeOS knows them (an API token's `name`, or the name single sign-on gives): only a caller with that name ever sees it, operators included ([ADR 29](../adr/0029-studio.md)). One service per person; several are fine.
+One person's photo library on an Immich server, read only, written from Immich's [OpenAPI specification](https://api.immich.app/) at version 3.4.3 and tried against 4.0.1. `token_file` holds **that person's own** API key (Account settings, API keys) with the permissions `user.read`, `asset.read`, `asset.view`, `asset.statistics` and `album.read`, sent as `x-api-key`. `options.person` is the name of the person it belongs to, exactly as paapeOS knows them (an API token's `name`, or the name single sign-on gives): only a caller with that name ever sees it, operators included ([ADR 29](../adr/0029-studio.md)). One service per person; several are fine.
 
 | | |
 |---|---|
 | Reads | `GET /api/users/me` (the key's own user id, once), `GET /api/assets/statistics?isTrashed=false`, `POST /api/search/metadata` (newest first, `visibility: timeline`, `withExif: false`, `withPeople: false`), `GET /api/albums?isOwned=true`, `POST /api/search/smart` (or, when the server answers that smart search is off, `POST /api/search/metadata` by `originalFileName`), `GET /api/assets/{id}` and `GET /api/assets/{id}/thumbnail?size=thumbnail` |
-| Keeps | Only what the key's own user owns (`ownerId`): a partner's photos and shared albums are dropped, and a thumbnail is served only of the person's own asset |
+| Keeps | Only what the key's own user owns (`ownerId`): a partner's photos and shared albums are dropped (a search reads on, at most ten pages, until it has enough of the person's own), and a thumbnail is served only of the person's own asset |
 | Leaves out | Places (EXIF location), faces and people: never asked for, never read |
 | Thumbnails | Through the server (`GET /api/v1/studio/photos/{service}/{id}/thumbnail`), at most 2 MiB, only `image/*` types, `Cache-Control: private` and `Cross-Origin-Resource-Policy: same-origin` |
 | Logs | Nothing; an error names `immich` and the HTTP status, never a value |
@@ -426,7 +426,7 @@ reads it.
 
 ## comfyui
 
-An image generator on a ComfyUI server, written from its server routes ([docs.comfy.org](https://docs.comfy.org/development/comfyui-server/comms_routes) and `server.py` of release 0.49.2). It runs the workflows of [`[studio.images]`](configuration.md#studioimagesworkflows) ([ADR 29](../adr/0029-studio.md)). **ComfyUI has no authentication of its own**: keep it on a network only paapeOS reaches.
+An image generator on a ComfyUI server, written from its server routes ([docs.comfy.org](https://docs.comfy.org/development/comfyui-server/comms_routes) and `server.py` of release 0.49.2) and tried against 0.49.3. It runs the workflows of [`[studio.images]`](configuration.md#studioimagesworkflows) ([ADR 29](../adr/0029-studio.md)). **ComfyUI has no authentication of its own**: keep it on a network only paapeOS reaches.
 
 | | |
 |---|---|
@@ -534,4 +534,7 @@ Every adapter is tested against answers written from its product's documentation
 
 | Adapter | Product version | Date | How |
 |---|---|---|---|
+| `comfyui` | 0.49.3 | 2026-12-22 | [`studio/comfyui`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/comfyui.sh): built from its tag, on a processor alone; a job that saves an image, one that fails, one of another program, a workflow it refuses. No model was run |
+| `immich` | 4.0.1 | 2026-12-22 | [`studio/immich`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/immich.sh): two photos, an album, a partner's newer photo and shared album that stay out, a thumbnail, and the search by file name with machine learning off. Smart search and videos were not |
 | `miniflux` | 2.3.6 | 2026-12-22 | [`personal/miniflux`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/miniflux.sh): two feeds, three unread entries, a feed that fails to refresh, a wrong key |
+| `romm` | 5.5.2 | 2026-12-22 | [`studio/romm`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/romm.sh): two versions of a homebrew game and a file for Windows, without metadata providers; search, platform, pages, favourites and what a browser plays. Covers were not |
