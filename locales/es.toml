@@ -1144,7 +1144,7 @@
 "cli.pool.attempt_output" = "── intento {generation} ──"
 "cli.pool.output" = "Salida"
 "cli.pool.no_output" = "Ninguna salida todavía."
-"cli.pool.scan" = "Escanea este código con el teléfono, o abre allí la dirección. Da la línea que se pega en la aplicación de terminal."
+"cli.pool.scan" = "Escanee este código con el teléfono, o abra allí la dirección. Da la línea que se pega en la aplicación de terminal."
 "cli.pool.enrolled" = "Token de inscripción creado. Sirve una sola vez y vence {expires}."
 "cli.pool.paste" = "En la máquina nueva, con paapeos-agent instalado, ejecute:"
 "cli.pool.plain_http" = "La dirección es HTTP sin cifrar: el token y la credencial de la máquina cruzarían la red en claro. Use HTTPS fuera de una red de confianza."
