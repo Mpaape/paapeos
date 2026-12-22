@@ -176,9 +176,66 @@ pub fn sound(language: Option<&str>, channels: Option<u32>, otherwise: &str) -> 
     }
 }
 
+/// The words of a subtitle: line breaks as such, and none of the marks a
+/// file or the player leaves in them (`<i>`, `{\\an8}`, a closing NUL).
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_tv::player::words;
+///
+/// assert_eq!(words("<i>First,\r<br>second</i>\r\0"), "First,\nsecond");
+/// ```
+#[must_use]
+pub fn words(text: &str) -> String {
+    let text = text
+        .replace("<br/>", "\n")
+        .replace("<br>", "\n")
+        .replace("\\N", "\n");
+    let mut out = String::new();
+    let mut inside = None;
+    for letter in text.chars() {
+        match (inside, letter) {
+            (Some(end), _) if letter == end => inside = None,
+            (Some(_), _) => {}
+            (None, '<') => inside = Some('>'),
+            (None, '{') => inside = Some('}'),
+            (None, '\r' | '\0') => {}
+            (None, _) => out.push(letter),
+        }
+    }
+    out.trim().to_owned()
+}
+
+/// How long a subtitle stays, in milliseconds: as long as the player says,
+/// or long enough to read it when it does not.
+#[must_use]
+pub fn reading_ms(said: Option<f64>, words: &str) -> i32 {
+    match said {
+        Some(ms) if ms.is_finite() && ms >= 1.0 => ms.min(60_000.0) as i32,
+        _ => i32::try_from(words.chars().count())
+            .unwrap_or(i32::MAX)
+            .saturating_mul(70)
+            .clamp(1_500, 7_000),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_subtitle_is_clean_and_stays_long_enough_to_read() {
+        assert_eq!(
+            words("- Oh.\r<br>- Abbiamo una foto!\r\0"),
+            "- Oh.\n- Abbiamo una foto!"
+        );
+        assert_eq!(words("{\\an8}Up <i>here</i>"), "Up here");
+        assert_eq!(words("\r\0"), "");
+        assert_eq!(reading_ms(Some(2_300.0), "x"), 2_300);
+        assert_eq!(reading_ms(Some(0.0), "Oh."), 1_500);
+        assert_eq!(reading_ms(None, &"a".repeat(50)), 3_500);
+    }
 
     const ARROWS: [Key; 4] = [Key::Up, Key::Down, Key::Left, Key::Right];
 

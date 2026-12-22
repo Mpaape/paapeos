@@ -267,13 +267,17 @@ fn listen(player: &JsValue, shown: u32) -> Result<(), String> {
                 serial.set(next);
                 next
             });
-            let text = text.as_string().unwrap_or_default();
+            let text = player::words(&text.as_string().unwrap_or_default());
             super::with(|app| {
                 if let Some(element) = app.element("subtitle") {
                     element.set_text_content(Some(&text));
                 }
             });
-            let duration = duration.as_f64().unwrap_or(0.0).clamp(0.0, 60_000.0) as i32;
+            // The player says how long as a number or as text.
+            let said = duration
+                .as_f64()
+                .or_else(|| duration.as_string()?.trim().parse().ok());
+            let duration = player::reading_ms(said, &text);
             spawn_local(async move {
                 js::sleep(duration).await;
                 if SUBTITLE_SERIAL.with(|current| current.get()) == serial {
