@@ -1,9 +1,11 @@
 use super::*;
 use crate::pool::availability;
-use crate::pool::testing::{machine, online, task, timing, view, with_gpus, Cases, NOW};
+use crate::pool::testing::{
+    machine, online, registration, task, timing, view, with_gpus, Cases, NOW,
+};
 use crate::pool::{
     Allocatable, ContainerSpec, Enforcement, GpuRequest, Isolation, NetworkAccess, OnBattery,
-    PhoneUse, Platform, Power, PowerScope, PowerSettings, Priority, Runner, TaskSpec,
+    Origin, PhoneUse, Platform, Power, PowerScope, PowerSettings, Priority, Runner, TaskSpec,
 };
 
 const GIB: u64 = 1 << 30;
@@ -1216,6 +1218,32 @@ fn a_phone_that_is_unplugged_hot_or_silent_takes_nothing_new() {
     };
     let decision = schedule(&for_phones(1), &gone);
     assert_eq!(reasons_of(&decision, 2), [Reason::Offline]);
+}
+
+/// A Linux program does not run on Android: a task that names no system
+/// goes there only when its profile allows phones.
+#[test]
+fn a_task_that_names_no_system_needs_its_profile_to_reach_android() {
+    let timing = timing();
+    let mut registration = registration(1);
+    registration.os = Os::Android;
+    let mut android = online(Machine::new(MachineId(1), registration, Origin::Agent, NOW));
+    android.sample.as_mut().unwrap().power = power(80, true, 30);
+    let machines = [android];
+    let pool = view(&machines, &[], &timing);
+    let mut any = task(1, 1000, GIB);
+    any.requirements.os = None;
+    assert_eq!(reasons_of(&schedule(&any, &pool), 1), [Reason::Phone]);
+    any.requirements.phones = PhoneUse::Allowed;
+    assert_eq!(placed(&schedule(&any, &pool)), MachineId(1));
+    any.requirements.os = Some(Os::Linux);
+    assert_eq!(
+        reasons_of(&schedule(&any, &pool), 1),
+        [Reason::Os {
+            wanted: Os::Linux,
+            has: Os::Android,
+        }]
+    );
 }
 
 #[test]
