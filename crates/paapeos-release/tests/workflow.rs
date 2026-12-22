@@ -118,3 +118,46 @@ fn each_file_is_summed_once() {
         assert!(line.contains("| sort -u | xargs sha256sum"), "{line}");
     }
 }
+
+#[test]
+fn the_job_with_the_android_key_builds_nothing() {
+    let holding: Vec<(String, String)> = jobs(WORKFLOW)
+        .into_iter()
+        .map(|(id, body)| (id, code(&body)))
+        .filter(|(_, body)| body.contains("ANDROID_KEYSTORE"))
+        .collect();
+    assert_eq!(holding.len(), 1, "one job holds the key");
+    for (id, body) in holding {
+        for forbidden in [
+            "cargo ",
+            "gradle",
+            "setup-rust",
+            "rust-cache",
+            "actions/cache",
+            "id-token",
+            "packaging/android/build.sh",
+        ] {
+            assert!(
+                !body.contains(forbidden),
+                "the job {id} holds the Android key and has {forbidden:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unsigned_android_package_is_never_published() {
+    let jobs = jobs(WORKFLOW);
+    let job = |name: &str| {
+        let (_, body) = jobs.iter().find(|(id, _)| id == name).expect(name);
+        code(body)
+    };
+    // `publish` downloads `release-*` and nothing else.
+    let artifact = "name: android-unsigned";
+    assert!(job("android").contains(artifact));
+    assert!(!job("android").contains("name: release-"));
+    assert!(job("android-sign").contains(artifact));
+    let publish = job("publish");
+    assert!(publish.contains("pattern: release-*"));
+    assert!(!publish.contains("unsigned"));
+}
