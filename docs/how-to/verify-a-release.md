@@ -6,7 +6,7 @@ as CI. It publishes these things you can check before you run them:
 
 | What | How it is protected |
 |---|---|
-| Release files (`paaped-*`, `paapeos-*.tar.gz`/`.zip` and `paapeos-agent-*.tar.gz`/`.zip`, `paapeos-desktop-*.tar.gz`/`.zip`, the `.deb` and `.rpm` packages, `paapeos-agent-*.msi` and `paapeos-desktop-*.msi`, `paapeos-android-*.apk`, `paapeos-image-*.tar`, the signed package indexes `paapeos-repositories-*.tar.gz`, the winget manifests `paapeOS.*.yaml`, the Homebrew formulas `*.rb`, `config.example.toml`) | listed in `SHA256SUMS`, which is signed with [cosign](https://docs.sigstore.dev) (`SHA256SUMS.sigstore.json`) |
+| Release files (`paaped-*`, `paapeos-*.tar.gz`/`.zip` and `paapeos-agent-*.tar.gz`/`.zip`, `paapeos-desktop-*.tar.gz`/`.zip`, the `.deb` and `.rpm` packages, `paapeos-agent-*.msi` and `paapeos-desktop-*.msi`, `paapeos-android-*.apk`, `paapeos-image-*.tar`, the signed package indexes `paapeos-repositories-*.tar.gz`, the winget manifests `paapeOS.*.yaml`, the Homebrew formulas `*.rb`, the update index `index.json` and the app manifests `app-*.toml`, `config.example.toml`) | listed in `SHA256SUMS`, which is signed with [cosign](https://docs.sigstore.dev) (`SHA256SUMS.sigstore.json`) |
 | Android packages (`paapeos-android-*.apk`) | listed in `SHA256SUMS`, and signed with the project's own key, which Android checks at every update |
 | Container image `ghcr.io/<owner>/paapeos:X.Y.Z` (owner in lower case) | signed with cosign, with an SBOM (SPDX) and SLSA build provenance attached |
 | Release notes | the version's section of `CHANGELOG.md` and the image digest |
@@ -73,6 +73,16 @@ check the program. The signed `SHA256SUMS` above is what proves them.
 A paapeOS server does steps 2 and 3 itself before it serves the one-line
 installers (`/install`, `/install.ps1`): see
 [installing on each system](../reference/install.md).
+
+## Check the update index
+
+[`index.json`](../reference/update-index.md#the-projects-index) says in
+`release` which tag published it. Check it, with that release's
+`SHA256SUMS`, as above: `sha256sum --check --ignore-missing SHA256SUMS`
+must say `index.json: OK`. A paapeOS server accepts the project's index only
+then. The addresses of its files point at the release that published each
+one, which for an app or program that did not change is an earlier release,
+with its own `SHA256SUMS`.
 
 ## Check an Android package
 

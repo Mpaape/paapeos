@@ -744,8 +744,12 @@ impl Pool {
     pub async fn heartbeat(
         &self,
         caller: MachineId,
-        request: HeartbeatRequest,
+        mut request: HeartbeatRequest,
     ) -> Result<HeartbeatResponse, PoolError> {
+        if let Some(report) = &request.packages {
+            paapeos_core::pool::validate_packages(report)
+                .map_err(|error| refused(PoolRefusalKind::Invalid, error.to_string()))?;
+        }
         let most = limits::TASKS_PER_MACHINE_MAX as usize;
         let interfaces = &request.sample.interfaces;
         if interfaces.len() > paapeos_core::pool::InterfaceAddress::LIMIT
@@ -831,6 +835,7 @@ impl Pool {
                 // fit now. An identical heartbeat does not run the scheduler.
                 self.wants_schedule();
             }
+            self.keep_packages(caller, request.packages.take()).await;
             return Ok(HeartbeatResponse {
                 renewed: beat
                     .renewed
@@ -842,6 +847,7 @@ impl Pool {
                 sample_ignored: beat.ignored_sample.is_some(),
                 timing: self.agent_timing(),
                 upgrade: self.ask_upgrade(&beat.machine, now),
+                wants_packages: self.packages.is_some(),
             });
         }
         Err(conflict())

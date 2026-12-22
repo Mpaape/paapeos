@@ -1,0 +1,136 @@
+[
+  {
+    "status": "enabled",
+    "usedBy": [
+      "admin@file",
+      "api@internal"
+    ],
+    "name": "api@internal",
+    "provider": "internal"
+  },
+  {
+    "status": "enabled",
+    "usedBy": [
+      "dashboard@internal"
+    ],
+    "name": "dashboard@internal",
+    "provider": "internal"
+  },
+  {
+    "weighted": {
+      "services": [
+        {
+          "name": "left",
+          "weight": 1
+        },
+        {
+          "name": "right",
+          "weight": 1
+        }
+      ]
+    },
+    "status": "enabled",
+    "usedBy": [
+      "half@file"
+    ],
+    "name": "half@file",
+    "provider": "file",
+    "type": "weighted"
+  },
+  {
+    "loadBalancer": {
+      "servers": [
+        {
+          "url": "http://192.0.2.23:3000"
+        }
+      ],
+      "strategy": "wrr",
+      "passHostHeader": true,
+      "responseForwarding": {
+        "flushInterval": "100ms"
+      }
+    },
+    "status": "enabled",
+    "name": "left@file",
+    "provider": "file",
+    "type": "loadbalancer",
+    "serverStatus": {
+      "http://192.0.2.23:3000": "UP"
+    }
+  },
+  {
+    "status": "enabled",
+    "name": "noop@internal",
+    "provider": "internal"
+  },
+  {
+    "loadBalancer": {
+      "servers": [
+        {
+          "url": "http://192.0.2.22"
+        }
+      ],
+      "strategy": "wrr",
+      "passHostHeader": true,
+      "responseForwarding": {
+        "flushInterval": "100ms"
+      }
+    },
+    "status": "enabled",
+    "usedBy": [
+      "photos@file",
+      "websecure-photos@file"
+    ],
+    "name": "photos@file",
+    "provider": "file",
+    "type": "loadbalancer",
+    "serverStatus": {
+      "http://192.0.2.22": "UP"
+    }
+  },
+  {
+    "loadBalancer": {
+      "servers": [
+        {
+          "url": "http://localhost:3000"
+        }
+      ],
+      "strategy": "wrr",
+      "passHostHeader": true,
+      "responseForwarding": {
+        "flushInterval": "100ms"
+      }
+    },
+    "status": "enabled",
+    "name": "right@file",
+    "provider": "file",
+    "type": "loadbalancer",
+    "serverStatus": {
+      "http://localhost:3000": "UP"
+    }
+  },
+  {
+    "loadBalancer": {
+      "servers": [
+        {
+          "url": "http://192.0.2.21:80"
+        }
+      ],
+      "strategy": "wrr",
+      "passHostHeader": true,
+      "responseForwarding": {
+        "flushInterval": "100ms"
+      }
+    },
+    "status": "enabled",
+    "usedBy": [
+      "wiki@file"
+    ],
+    "name": "wiki@file",
+    "provider": "file",
+    "type": "loadbalancer",
+    "serverStatus": {
+      "http://192.0.2.21:80": "UP"
+    }
+  }
+]

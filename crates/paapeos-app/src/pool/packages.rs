@@ -1,4 +1,4 @@
-//! The package reports machines' agents send when they start (ADR 34),
+//! The package reports machines' agents send (ADR 34),
 //! kept apart from the machines' records: a machine's record is written on
 //! every heartbeat and listed by the API, a report can hold thousands of
 //! packages. A report is written only when what it says changed.
