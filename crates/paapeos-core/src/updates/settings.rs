@@ -1,8 +1,10 @@
 //! `[updates]`: the configuration of updates (ADR 34). Off by default;
 //! read-only until `apply` is on; every outbound source off until named.
 
+use super::index::{is_index_address, PROJECT};
 use super::version::Track;
 use super::ItemRef;
+use crate::sections::is_slug;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -43,6 +45,11 @@ pub struct UpdatesSettings {
     pub nights: Nights,
     /// Which outbound sources may be called.
     pub sources: Sources,
+    /// Indexes of apps and programs that somebody else publishes (ADR 59).
+    /// Nothing signs them.
+    pub indexes: Vec<IndexEntry>,
+    /// Hours between two looks at the indexes.
+    pub index_hours: u64,
     /// Registries that need a token, or speak plain HTTP.
     pub registries: Vec<RegistryEntry>,
     /// Rules per item pattern, the first that matches wins.
@@ -73,6 +80,8 @@ impl Default for UpdatesSettings {
             window: Window::default(),
             nights: Nights::default(),
             sources: Sources::default(),
+            indexes: Vec::new(),
+            index_hours: 12,
             registries: Vec::new(),
             rules: Vec::new(),
             managed: Vec::new(),
@@ -208,6 +217,9 @@ pub struct Sources {
     pub kev: bool,
     /// Ask FIRST's EPSS for the exploit prediction of each CVE.
     pub epss: bool,
+    /// Read the project's index of apps and programs, from the release
+    /// source.
+    pub index: bool,
     /// The OSV API.
     pub osv_url: String,
     /// The KEV feed.
@@ -224,6 +236,7 @@ impl Default for Sources {
             osv: false,
             kev: false,
             epss: false,
+            index: false,
             osv_url: "https://api.osv.dev".to_string(),
             kev_url: "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json".to_string(),
             epss_url: "https://api.first.org/data/v1/epss".to_string(),
@@ -235,8 +248,19 @@ impl Sources {
     /// Whether any outbound source is on.
     #[must_use]
     pub fn any(&self) -> bool {
-        self.registries || self.image_contents || self.osv || self.kev || self.epss
+        self.registries || self.image_contents || self.osv || self.kev || self.epss || self.index
     }
+}
+
+/// `[[updates.indexes]]`: an index of apps and programs that somebody else
+/// publishes.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct IndexEntry {
+    /// The index's own id, as its file says it.
+    pub id: String,
+    /// Where its file is: `https://`, or `http://` to this computer.
+    pub address: String,
 }
 
 /// `[[updates.registries]]`: one registry that needs more than anonymous
@@ -320,6 +344,8 @@ pub struct Limits {
     pub layer_mib: u64,
     /// The largest image read, in MiB.
     pub image_mib: u64,
+    /// The largest file of an index downloaded, in MiB.
+    pub file_mib: u64,
 }
 
 impl Default for Limits {
@@ -327,6 +353,7 @@ impl Default for Limits {
         Limits {
             layer_mib: 512,
             image_mib: 2048,
+            file_mib: 512,
         }
     }
 }
@@ -372,6 +399,27 @@ impl UpdatesSettings {
         }
         if self.settle_seconds > 3600 {
             return Err("[updates] settle_seconds must be 0 to 3600".to_string());
+        }
+        if self.index_hours == 0 {
+            return Err("[updates] index_hours must be at least 1".to_string());
+        }
+        let mut indexes = std::collections::BTreeSet::new();
+        for index in &self.indexes {
+            if !is_slug(&index.id) || index.id == PROJECT {
+                return Err(format!(
+                    "[[updates.indexes]] id \"{}\" must be a slug other than {PROJECT}, which is the project's",
+                    index.id
+                ));
+            }
+            if !indexes.insert(index.id.as_str()) {
+                return Err(format!("[[updates.indexes]] id \"{}\" repeats", index.id));
+            }
+            if !is_index_address(&index.address) {
+                return Err(format!(
+                    "[[updates.indexes]] {}: the address must be https:// (http:// only to this computer), without credentials",
+                    index.id
+                ));
+            }
         }
         if self.apply && !self.enabled {
             return Err("[updates] apply needs enabled = true".to_string());
@@ -503,6 +551,38 @@ mod tests {
         )
         .is_err());
         assert!(read("unknown = 1\n").is_err());
+    }
+
+    #[test]
+    fn indexes_are_named_once_and_read_safely() {
+        let index = |id: &str, address: &str| {
+            format!("[[indexes]]\nid = \"{id}\"\naddress = \"{address}\"\n")
+        };
+        let https = "https://example.org/index.json";
+        let settings = read(&format!(
+            "index_hours = 1\n[sources]\nindex = true\n{}{}[limits]\nfile_mib = 64\n",
+            index("home", https),
+            index("lab", "http://127.0.0.1:8080/index.json"),
+        ))
+        .unwrap();
+        assert!(settings.sources.any());
+        assert_eq!(settings.indexes.len(), 2);
+        assert_eq!(settings.limits.file_mib, 64);
+        let defaults = UpdatesSettings::default();
+        assert!(!defaults.sources.index);
+        assert_eq!((defaults.index_hours, defaults.limits.file_mib), (12, 512));
+
+        for bad in [
+            index("paapeos", https),
+            index("Not A Slug", https),
+            index("home", "http://192.0.2.10/index.json"),
+            index("home", "https://user:secret@example.org/index.json"),
+            index("home", "index.json"),
+            index("home", https) + &index("home", https),
+            "index_hours = 0\n".to_string(),
+        ] {
+            assert!(read(&bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

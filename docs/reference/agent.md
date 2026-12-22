@@ -114,6 +114,8 @@ upgrades the agent and restarts it.
 | `--url` | | The server's address. Needed to join; an agent that joined needs neither it nor a token to upgrade. |
 | `--token` | `PAAPEOS_ENROLMENT_TOKEN` | The enrolment token. Prefer the variable. It is handed to the join through its environment only: never an argument, a unit or a file, and never printed. Given again on an agent that joined, it joins again. |
 | `--name`, `--label`, `--max-tasks`, `--storage-group`, `--ca`, `--identity`, `--gpu`, `--phone` | | As for `join`. `--ca` must be readable by the agent's account. |
+| `--upgrades` | | How far the agent may upgrade itself when the server asks for it: `off`, `patch` (newer patches of the minor version it runs), `minor` (anything newer of its major version) or `any`. `off` on a first install; when not given, the choice stays as it was. Linux with systemd only ([Upgrades](#upgrades)). |
+| `--upgrades-from` | | With `--upgrades`: where upgrades are downloaded from, one directory per version (`URL/v1.2.3/`), such as a mirror for machines without internet access. It must serve the project's own signed files. The project's releases when not given. |
 | `--dry-run` | | Print the plan and change nothing (also without root). |
 
 What it does, per system (`--dir` is not used: the directory is the
@@ -143,11 +145,14 @@ installs `paapeos-agent.service`; when a directory it would write in can be
 written by a user other than root (or the one who ran `sudo`); on a fresh
 Windows install when the data directory already exists (remove it
 deliberately rather than adopting its unknown owner and files); and when the
-machine has not joined and no `--url` and token are given.
+machine has not joined and no `--url` and token are given. `--upgrades`
+other than `off` is also refused with OpenRC, launchd and the Windows
+service control manager, on Android, and for an agent a package installed.
 
 ### `uninstall`
 
-Stops and removes the service and its binary, as root or administrator.
+Stops and removes the service, its upgrade units and its binary, as root or
+administrator.
 The directory (with the machine's credential) and the account stay, for a
 later `install`; `--purge` deletes them too, only those of this agent, after
 printing the plan. The machine stays in the pool until an operator removes
@@ -162,9 +167,56 @@ Hidden: what the Windows service control manager runs. A stop request
 gives what runs its grace period, as SIGTERM does on Unix. The log is
 `agent.log` in its directory, from the last start.
 
+### `upgrade`
+
+Hidden: what `paapeos-agent-upgrade.service` runs, as root, when the agent
+asked for an upgrade. `--within off|patch|minor|any` is the limit and
+`--from URL` the mirror; `install` writes both into the unit.
+
 ### `man`
 
 `paapeos-agent man <dir>` writes the agent's manual pages into a directory.
+
+## Upgrades
+
+The server may ask the agents to run a newer version
+([`[pool.upgrade]`](configuration.md#poolupgrade)). A machine does it only if
+its owner said so on the machine, and no further than that
+([ADR 53](../adr/0053-agent-upgrades.md)):
+
+```sh
+sudo paapeos-agent install --upgrades patch
+```
+
+This works on Linux with systemd. Elsewhere `--upgrades` is refused, and an
+agent is upgraded by running `install` with the new program. An agent
+installed by a Debian or RPM package is upgraded with the package.
+
+1. The agent takes no more work, lets what runs end, and writes the version
+   into `upgrade.request`. If the server stops naming it meanwhile, the agent
+   goes back to work.
+2. `paapeos-agent-upgrade.path` sees the file and starts
+   `paapeos-agent-upgrade.service` as root. It refuses a version that is not
+   newer, is a pre-release or is beyond the limit; downloads `SHA256SUMS` and
+   its signature, which must be this project's release workflow for that
+   version; and compares the archive with its sum. Downloads that take more
+   than eight minutes in all are given up.
+3. It runs the new program's `install`, and waits five minutes for the server
+   to answer the new agent. If that does not happen, the version before is
+   installed again.
+
+An agent that was refused or put back returns to work and does not ask for
+the same version again for twelve hours.
+
+| To | Run |
+|---|---|
+| see what the last upgrade did, or which check failed | `journalctl -u paapeos-agent-upgrade` |
+| see the limit | `systemctl cat paapeos-agent-upgrade.service` |
+| turn it off | `sudo paapeos-agent install --upgrades off` |
+| watch again after more than ten requests in an hour | `sudo systemctl reset-failed 'paapeos-agent-upgrade.*' && sudo systemctl restart paapeos-agent-upgrade.path` |
+
+A mirror over HTTPS needs a certificate of a public authority; one with a
+private authority can serve plain HTTP, since the signature is what counts.
 
 ## Exit codes
 
@@ -173,7 +225,7 @@ gives what runs its grace period, as SIGTERM does on Unix. The log is
 | `0` | It stopped as asked. |
 | `1` | An error; the message says which. For `install` and `uninstall`: a step failed; what that run did was undone, and the message says what was left. |
 | `3` | The server refuses the machine's credential: it was removed, or joined again from elsewhere. Restarting does not help; a new enrolment does. A service manager should not restart it on this code. |
-| `4` | `install` or `uninstall` refused before changing anything (see [`install`](#install)). |
+| `4` | `install`, `uninstall` or `upgrade` refused before changing anything (see [`install`](#install)). |
 | `130` | A second signal stopped it at once. |
 
 ## Files
@@ -192,6 +244,8 @@ The directory is `--dir`, else:
 | `status.json` | What `run` is doing, for `status`. |
 | `agent.log` | The log of an agent that Windows' service manager or the script of Termux:Boot started, from its last start. |
 | `run.lock` | Held while `run` works. |
+| `upgrade.request` | The version the agent asks root's helper for; the helper deletes it at once. |
+| `upgrade.asked` | The version it last asked for. |
 | `work/` | One scratch directory per attempt, removed when it ends, and all of them when `run` starts. |
 | `secrets/` | One file per secret a task may name: `secrets/<name>`, its value with a trailing line break dropped. On Unix a file others can read is refused. |
 | `bundles/` | Input bundles, `sha256-<64 hex>.tar`. |
@@ -243,7 +297,7 @@ one the task encodes or transforms, gets through.
 
 | Runner | Offered when | Enforces | Notes |
 |---|---|---|---|
-| `process` | always | time | The program runs directly, never through a shell. On Unix it leads its own process group, and stopping it stops every process in it. On Windows the agent stops it by terminating it and every descendant it finds; there is no grace period for the task, and a process whose parent already exited is not found. |
+| `process` | always | time | The program runs directly, never through a shell. On Unix it leads its own process group, and stopping it stops every process in it. On Windows it and everything it starts are held in a job object, and stopping it terminates the job, also the processes whose parent already exited; there is no grace period for the task. The job ends with the agent: if the agent crashes or is ended, its tasks end with it. |
 | `container` | `podman` or `docker` is on the `PATH`, answers, and runs Linux containers; never on Android | processor, memory, time, network | It announces the system and architecture its containers run on, as the engine's `info` says (`linux/arm64` on a Mac with Apple silicon, for instance), and the scheduler compares a task's `--os` and `--arch` with those, not with the machine's; an engine whose `info` does not say is taken to run the machine's own. An engine set to Windows containers is not offered. The scratch directory is mounted at `/work`; `--cpus` and `--memory` from the task's requirements; `--network none` when it must have no network; the GPUs it holds. Variables reach it through an environment file only the agent's user can read, beside the scratch directory and removed with the attempt: never through the engine command's own environment (which runs on the machine, outside the container) nor its command line. A value with a line break is refused. Disk is not limited. |
 
 A task whose isolation is `required` is refused (`limit_unavailable`) on a
@@ -333,6 +387,6 @@ again with the phone, or by hand.
 |---|---|---|
 | Linux (`x86_64`, `aarch64`) | CI on every push; the end-to-end tests of `crates/paaped/tests` run a real agent | rootless Podman preferred for containers |
 | macOS (`x86_64`, `aarch64`) | CI builds and runs the agent's tests | no GPU detection; launchd notes in [deploy/agent](../../deploy/agent/README.md) |
-| Windows (`x86_64`) | CI builds and runs the agent's tests | no process group: see the `process` runner; Task Scheduler notes in [deploy/agent](../../deploy/agent/README.md) |
+| Windows (`x86_64`) | CI builds and runs the agent's tests | a job object holds each task: see the `process` runner; Task Scheduler notes in [deploy/agent](../../deploy/agent/README.md) |
 | Android 7 and later (`aarch64`) | CI builds it, and `x86_64` too, and runs none of it: no telephone has tried it yet | in Termux; see [Android](#android) |
 | FreeBSD and others | not built by CI | builds from source where its dependencies do |

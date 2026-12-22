@@ -6,7 +6,7 @@ as CI. It publishes these things you can check before you run them:
 
 | What | How it is protected |
 |---|---|
-| Release files (`paaped-*`, `paapeos-*.tar.gz`/`.zip` and `paapeos-agent-*.tar.gz`/`.zip`, the `.deb` and `.rpm` packages, `paapeos-agent-*.msi`, `paapeos-android-*.apk`, `paapeos-image-*.tar`, the signed package indexes `paapeos-repositories-*.tar.gz`, the winget manifest `paapeOS.Agent*.yaml`, the Homebrew formulas `*.rb`, `config.example.toml`) | listed in `SHA256SUMS`, which is signed with [cosign](https://docs.sigstore.dev) (`SHA256SUMS.sigstore.json`) |
+| Release files (`paaped-*`, `paapeos-*.tar.gz`/`.zip` and `paapeos-agent-*.tar.gz`/`.zip`, `paapeos-desktop-*.tar.gz`/`.zip`, the `.deb` and `.rpm` packages, `paapeos-agent-*.msi` and `paapeos-desktop-*.msi`, `paapeos-android-*.apk`, `paapeos-image-*.tar`, the signed package indexes `paapeos-repositories-*.tar.gz`, the winget manifests `paapeOS.*.yaml`, the Homebrew formulas `*.rb`, `config.example.toml`) | listed in `SHA256SUMS`, which is signed with [cosign](https://docs.sigstore.dev) (`SHA256SUMS.sigstore.json`) |
 | Android packages (`paapeos-android-*.apk`) | listed in `SHA256SUMS`, and signed with the project's own key, which Android checks at every update |
 | Container image `ghcr.io/<owner>/paapeos:X.Y.Z` (owner in lower case) | signed with cosign, with an SBOM (SPDX) and SLSA build provenance attached |
 | Release notes | the version's section of `CHANGELOG.md` and the image digest |
@@ -65,6 +65,10 @@ ISSUER="https://token.actions.githubusercontent.com"
 
    On Windows, compare `Get-FileHash paapeos-X.Y.Z-x86_64-pc-windows-msvc.zip`
    with its line in `SHA256SUMS`.
+
+The programs and the `.msi` files carry no signature of Microsoft's or
+Apple's kind: Windows says the publisher is unknown and macOS that it cannot
+check the program. The signed `SHA256SUMS` above is what proves them.
 
 A paapeOS server does steps 2 and 3 itself before it serves the one-line
 installers (`/install`, `/install.ps1`): see

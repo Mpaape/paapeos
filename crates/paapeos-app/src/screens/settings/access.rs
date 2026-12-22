@@ -7,13 +7,16 @@ use paapeos_core::access::{link_slug, AccessPolicy, Grant, Level, Resource, Rule
 use paapeos_core::model::{Audience, Module, Principal};
 use paapeos_core::presentation::ui::{Block, Cell, Choice, Column, Field, FieldKind, Screen};
 use paapeos_core::roster::{Person, Roster};
-use paapeos_core::service::Capability;
+use paapeos_core::service::{Accounts, Capability};
 use paapeos_core::settings::{access_key, rule_in, SettingsPart};
 use serde_json::{json, Value};
 
 /// What starts the item of the People part that shows only what a person
 /// may use; the rest is their name.
 pub const ACCESS_ITEM: &str = "access:";
+
+/// What a rule of paapeOS does not do: keep anybody out of the service.
+const HONEST: &str = "settings.access.honest";
 
 /// Something of the house a rule can be about.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,7 +165,8 @@ fn how_far(tx: &Texts<'_>, given: Level, capabilities: &[Capability]) -> Vec<Fie
 }
 
 /// Who may use `thing`: everyone who lives here, the household and the
-/// agents, what each gets, and what changes it.
+/// agents, what each gets, and what changes it; and whether the service
+/// itself tells people apart.
 #[must_use]
 pub fn who_may_use(
     tx: &Texts<'_>,
@@ -170,6 +174,7 @@ pub fn who_may_use(
     roster: &Roster,
     thing: &Thing,
     capabilities: &[Capability],
+    accounts: Accounts,
 ) -> Vec<Block> {
     let may = may_change(tx, basis);
     let version = basis.current.version;
@@ -253,17 +258,14 @@ pub fn who_may_use(
             ),
         ]);
     }
-    let mut blocks = vec![table(
-        tx,
-        "settings.access.who",
-        if rule.is_some() {
-            "settings.access.ruled_note"
-        } else {
-            "settings.access.unruled_note"
-        },
-        may,
-        rows,
-    )];
+    let ruled = if rule.is_some() {
+        "settings.access.ruled_note"
+    } else {
+        "settings.access.unruled_note"
+    };
+    let door = format!("settings.accounts.{}", accounts.slug());
+    let notes = [ruled, HONEST, &door];
+    let mut blocks = vec![table(tx, "settings.access.who", &notes, may, rows)];
     if may {
         let mut fields = vec![Field {
             required: true,
@@ -300,7 +302,7 @@ pub fn who_may_use(
     blocks
 }
 
-fn table(tx: &Texts<'_>, title: &str, note: &str, may: bool, rows: Vec<Vec<Cell>>) -> Block {
+fn table(tx: &Texts<'_>, title: &str, notes: &[&str], may: bool, rows: Vec<Vec<Cell>>) -> Block {
     let mut columns = vec![
         Column::text(tx.t("settings.name")),
         Column::text(tx.t("settings.access.may")),
@@ -310,7 +312,13 @@ fn table(tx: &Texts<'_>, title: &str, note: &str, may: bool, rows: Vec<Vec<Cell>
     }
     Block::Table {
         title: tx.t(title),
-        note: Some(format!("{} {}", tx.t(note), tx.t("settings.access.honest"))),
+        note: Some(
+            notes
+                .iter()
+                .map(|note| tx.t(note))
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
         columns,
         rows,
     }
@@ -345,7 +353,7 @@ pub fn may_use(tx: &Texts<'_>, basis: &Basis<'_>, person: &Person, things: &[Thi
     let mut blocks = vec![table(
         tx,
         "settings.access.what",
-        "settings.access.what_note",
+        &["settings.access.what_note", HONEST],
         may,
         rows,
     )];
@@ -482,7 +490,14 @@ household = { may = "read", only = ["media"] }
         let of = |id: &'static str| {
             shown(Role::Operator, |tx, basis, roster| {
                 let both = [Capability::Media, Capability::Requests];
-                who_may_use(tx, basis, roster, &Thing::service(id, id), &both)
+                who_may_use(
+                    tx,
+                    basis,
+                    roster,
+                    &Thing::service(id, id),
+                    &both,
+                    Accounts::Own,
+                )
             })
         };
         let diary = of("diary");
@@ -492,5 +507,29 @@ household = { may = "read", only = ["media"] }
         let wiki = of("wiki");
         assert!(wiki.contains("by their role"), "{wiki}");
         assert!(wiki.contains("media, requests"), "{wiki}");
+    }
+
+    #[test]
+    fn a_service_says_that_it_decides_who_gets_in_and_whether_it_tells_people_apart() {
+        for (accounts, words) in [
+            (Accounts::Own, "has accounts of its own"),
+            (Accounts::Shared, "does not tell people apart"),
+            (Accounts::None, "asks nobody to sign in"),
+            (Accounts::Unknown, "does not know whether"),
+        ] {
+            // Who only looks reads it too.
+            for role in [Role::Operator, Role::Viewer] {
+                let text = shown(role, |tx, basis, roster| {
+                    let films = Thing::service("films", "Films");
+                    who_may_use(tx, basis, roster, &films, &[], accounts)
+                });
+                assert!(text.contains(words), "{words}: {text}");
+                assert!(
+                    text.contains("the service itself decides who gets in"),
+                    "{text}"
+                );
+                assert!(!text.to_lowercase().contains("protected"), "{text}");
+            }
+        }
     }
 }

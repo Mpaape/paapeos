@@ -16,8 +16,9 @@ use crate::diagnosis::{Check, Frames, Probe};
 use crate::draw::{self, Band};
 use crate::focus::{Focus, Key, Outcome, Position};
 use crate::media::{Control, Target as MediaTarget};
-use crate::nav::{Back, History};
+use crate::nav::{Account, Back, Entry, History, Whoami};
 use crate::page::{module_place, Leads, Page, Part};
+use crate::player::{Controls, Press};
 use crate::settings::Settings;
 use paapeos_core::model::Module;
 use paapeos_core::presentation::ui::{Screen, Target};
@@ -86,30 +87,36 @@ fn tr(en: &'static str, pt: &'static str) -> &'static str {
     }
 }
 
-/// The same entries drive rendering and remote control activation.
-fn menu(place: &Place) -> Vec<(&'static str, Place)> {
-    match place {
-        Place::Home => vec![
-            (
-                tr("Library", "Biblioteca"),
-                Place::Media(MediaTarget::Catalog),
-            ),
-            (tr("Request a title", "Pedir título"), Place::Search),
-            ("Apps", Place::Screen(module_place(Module::Apps))),
-            (tr("More", "Mais"), Place::More),
-        ],
-        Place::More => vec![
-            (
-                tr("Activity", "Atividade"),
-                Place::Screen(module_place(Module::Media)),
-            ),
-            (
-                tr("System", "Sistema"),
-                Place::Screen(module_place(Module::Overview)),
-            ),
-            (tr("Diagnosis", "Diagnóstico"), Place::Diagnosis),
-        ],
+/// The same entries drive rendering and remote control activation: those
+/// the signed-in account may open.
+fn menu(place: &Place, account: &Account) -> Vec<(&'static str, Place)> {
+    let entries = match place {
+        Place::Home => account.home(),
+        Place::More => account.more(),
         _ => Vec::new(),
+    };
+    entries.into_iter().map(offer).collect()
+}
+
+/// What a menu entry says, and where it leads.
+fn offer(entry: Entry) -> (&'static str, Place) {
+    match entry {
+        Entry::Library => (
+            tr("Library", "Biblioteca"),
+            Place::Media(MediaTarget::Catalog),
+        ),
+        Entry::Request => (tr("Request a title", "Pedir título"), Place::Search),
+        Entry::Apps => ("Apps", Place::Screen(module_place(Module::Apps))),
+        Entry::More => (tr("More", "Mais"), Place::More),
+        Entry::Activity => (
+            tr("Activity", "Atividade"),
+            Place::Screen(module_place(Module::Media)),
+        ),
+        Entry::System => (
+            tr("System", "Sistema"),
+            Place::Screen(module_place(Module::Overview)),
+        ),
+        Entry::Diagnosis => (tr("Diagnosis", "Diagnóstico"), Place::Diagnosis),
     }
 }
 
@@ -117,6 +124,8 @@ struct App {
     document: Document,
     artwork: Artwork,
     settings: Settings,
+    /// What the signed-in account may open, as far as the server said.
+    account: Account,
     history: History<Place>,
     title: String,
     query: String,
@@ -135,7 +144,23 @@ struct App {
     sampling: bool,
     /// The return key was pressed once at the first place.
     leaving: bool,
+    /// The place `shown` counts is on its way: the screen still holds the
+    /// one before it, which takes no key but return.
+    waiting: bool,
+    /// The number of the place whose rows are on the screen.
+    drawn: u32,
+    /// The screen shows what the server said earlier, while it is asked
+    /// again.
+    recalled: bool,
+    /// What the server last said of the places somebody may return to, with
+    /// their titles.
+    kept: Vec<(Place, String, Vec<Band>)>,
+    /// What is over the film, while one plays.
+    controls: Controls,
 }
+
+/// How many places are remembered: more than anybody goes deep.
+const KEPT: usize = 12;
 
 /// What the browser calls before it draws a frame, with the time.
 type FrameCallback = Closure<dyn FnMut(f64)>;
@@ -182,10 +207,102 @@ impl App {
         }
     }
 
+    /// Marks one of the sounds or subtitles as the one in use.
+    fn choose(&self, at: Position) {
+        let Some(Band::Part(Part::Row(row))) = self.bands.get(at.row) else {
+            return;
+        };
+        for column in 0..row.items.len() {
+            if let Some(item) = self.element(&draw::item_id(Position { column, ..at })) {
+                let _ = item
+                    .class_list()
+                    .toggle_with_force("chosen", column == at.column);
+            }
+        }
+    }
+
+    /// Puts a class on the page, or takes it off.
+    fn mark(&self, class: &str, on: bool) {
+        if let Some(root) = self.document.document_element() {
+            let _ = root.class_list().toggle_with_force(class, on);
+        }
+    }
+
+    /// Leaves on the screen what is there until the next place has come,
+    /// and says that it is coming. Only the first screen, which has nothing
+    /// before it, is drawn with the words alone.
+    fn wait(&mut self, text: &str) {
+        self.recalled = false;
+        if self.drawn == 0 {
+            let bands = self.framed(vec![message("", text, None, false)]);
+            self.put(bands, true, false);
+        } else {
+            self.waiting = true;
+            self.say(text);
+        }
+        self.mark("busy", true);
+    }
+
+    /// Draws a place as the server last described it, when it has been here
+    /// before. It is asked again all the same.
+    fn recall(&mut self) -> bool {
+        let known = self
+            .kept
+            .iter()
+            .find(|(place, ..)| place == self.history.current())
+            .cloned();
+        let Some((_, title, bands)) = known else {
+            return false;
+        };
+        self.title = title;
+        self.put(bands, true, true);
+        self.recalled = true;
+        true
+    }
+
+    /// Draws what the server sent for the current place. Rows that are
+    /// already on the screen stay as they are, focus included.
+    fn arrived(&mut self, bands: Vec<Band>) {
+        self.mark("busy", false);
+        self.waiting = false;
+        self.recalled = false;
+        let here = self.drawn == self.shown;
+        if !here || bands != self.bands || self.restore.is_some() {
+            self.put(bands, !here, true);
+        }
+        let wrong = |band: &Band| matches!(band, Band::Message { wrong: true, .. });
+        let place = self.history.current().clone();
+        if matches!(place, Place::Home | Place::Screen(_) | Place::Media(_))
+            && !matches!(place, Place::Media(MediaTarget::Film { .. }))
+            && !self.bands.iter().any(wrong)
+        {
+            self.kept.retain(|(kept, ..)| *kept != place);
+            self.kept
+                .push((place, self.title.clone(), self.bands.clone()));
+            if self.kept.len() > KEPT {
+                self.kept.remove(0);
+            }
+        }
+    }
+
+    /// The server could not be asked again: what it said before stays, and
+    /// the last line says so. `false` when there is nothing to keep.
+    fn stays(&mut self) -> bool {
+        if !std::mem::take(&mut self.recalled) {
+            return false;
+        }
+        self.mark("busy", false);
+        self.say(tr(
+            "The server did not answer. This is what it said before.",
+            "O servidor não respondeu. Isto é o que ele disse antes.",
+        ));
+        true
+    }
+
     /// Prepend a menu only on the home screen and its More page.
     fn framed(&self, bands: Vec<Band>) -> Vec<Band> {
         let mut framed = Vec::new();
-        let entries = menu(self.history.current());
+        let entries = menu(self.history.current(), &self.account);
         if !entries.is_empty() {
             framed.push(Band::Menu(
                 entries.iter().map(|(name, _)| (*name).to_owned()).collect(),
@@ -200,6 +317,8 @@ impl App {
     fn put(&mut self, bands: Vec<Band>, fresh: bool, arrived: bool) {
         let lengths = draw::lengths(&bands);
         self.bands = bands;
+        self.drawn = self.shown;
+        self.waiting = false;
         self.focus = if fresh || self.restore.is_some() {
             Focus::new(&lengths)
         } else {
@@ -302,6 +421,15 @@ impl App {
         };
         let _ = item.class_list().add_1("focus");
         self.focused = Some(id);
+        if matches!(
+            self.history.current(),
+            Place::Media(MediaTarget::Film { .. })
+        ) {
+            // Over a film nothing slides: what there is to choose shows
+            // while focus is in it.
+            self.mark("choosing", at.row > 0);
+            return;
+        }
 
         let margin = view.client_width() / 20;
         if let Some(track) = self.element(&draw::track_id(at.row)) {
@@ -321,7 +449,7 @@ impl App {
 
     fn act(&self, at: Position) -> Act {
         match self.bands.get(at.row) {
-            Some(Band::Menu(_)) => menu(self.history.current())
+            Some(Band::Menu(_)) => menu(self.history.current(), &self.account)
                 .into_iter()
                 .nth(at.column)
                 .map_or(Act::Nothing, |(_, place)| Act::Go(place)),
@@ -380,8 +508,10 @@ fn message(title: &str, text: &str, detail: Option<String>, wrong: bool) -> Band
 fn show() {
     let ask = with(|app| {
         app.shown += 1;
-        if let Some(root) = app.document.document_element() {
-            let _ = root.class_list().remove_1("playing");
+        app.waiting = false;
+        app.recalled = false;
+        for class in ["playing", "quiet", "paused", "choosing", "busy"] {
+            app.mark(class, false);
         }
         let target = match app.history.current().clone() {
             Place::More => {
@@ -410,11 +540,7 @@ fn show() {
                     );
                     return None;
                 };
-                app.put(
-                    vec![message("Seerr", tr("Searching…", "Buscando…"), None, false)],
-                    true,
-                    false,
-                );
+                app.wait(tr("Searching…", "Buscando…"));
                 return Some(Ask::Search(
                     app.shown,
                     server,
@@ -503,13 +629,13 @@ fn show() {
                     );
                     return None;
                 };
-                let label = if matches!(target, MediaTarget::Film { .. }) {
-                    tr("Preparing playback…", "Preparando reprodução…")
+                if matches!(target, MediaTarget::Film { .. }) {
+                    app.wait(tr("Getting the film ready…", "Preparando o filme…"));
+                } else if app.recall() {
+                    app.say(tr("Return goes back.", "Voltar para a tela anterior"));
                 } else {
-                    tr("Loading library…", "Abrindo biblioteca…")
-                };
-                app.put(vec![message("Media", label, None, false)], true, false);
-                app.say(tr("Return goes back.", "Voltar para a tela anterior"));
+                    app.wait(tr("Opening the library…", "Abrindo a biblioteca…"));
+                }
                 return Some(Ask::Media(
                     app.shown,
                     server,
@@ -542,13 +668,9 @@ fn show() {
             app.put(bands, true, true);
             return None;
         };
-        let bands = app.framed(vec![message(
-            "",
-            "Asking the server\u{2026}",
-            Some(server.clone()),
-            false,
-        )]);
-        app.put(bands, true, false);
+        if !app.recall() {
+            app.wait(tr("Asking the server…", "Consultando o servidor…"));
+        }
         Some(Ask::Load(
             app.shown,
             server,
@@ -573,57 +695,142 @@ fn show() {
 }
 
 async fn load_media(shown: u32, server: String, target: MediaTarget, credential: Option<String>) {
-    let film = matches!(&target, MediaTarget::Film { .. });
-    let answer = if film {
-        match media::ticket(&server, &target, credential.as_deref()).await {
-            Ok(ticket) if with(|app| app.shown == shown).unwrap_or(false) => {
-                with(|app| {
-                    if let Some(root) = app.document.document_element() {
-                        let _ = root.class_list().add_1("playing");
-                    }
-                });
-                media::start(&server, ticket, shown)
-                    .await
-                    .map_err(net::Failure::Unreadable)
-            }
-            Ok(_) => return,
+    if let MediaTarget::Film { title, .. } = &target {
+        let title = title.clone();
+        let answer = match media::ticket(&server, &target, credential.as_deref()).await {
+            Ok(ticket) => media::start(&server, ticket, shown)
+                .await
+                .map_err(net::Failure::Unreadable),
             Err(failure) => Err(failure),
-        }
-    } else {
-        media::browse(&server, &target, credential.as_deref()).await
-    };
+        };
+        open_film(shown, &server, &title, answer);
+        return;
+    }
+    let answer = media::browse(&server, &target, credential.as_deref()).await;
     let sign_in = with(|app| {
         if app.shown != shown {
             return false;
         }
-        if matches!(answer, Err(net::Failure::Status(401, _))) {
-            app.settings.credential = None;
-            forget_credential(&server);
-            app.history.open(Place::SignIn, Position::default());
-            return true;
-        }
         let bands = match answer {
-            Ok(bands) if bands.is_empty() => {
-                vec![message("Media", "No media is available here.", None, false)]
-            }
-            Ok(bands) => {
-                if film {
-                    if let Some(root) = app.document.document_element() {
-                        let _ = root.class_list().add_1("playing");
-                    }
-                    app.say("The centre key uses the selected control. Return stops playback.");
-                }
-                bands
+            Ok(bands) if bands.is_empty() => vec![message(
+                tr("Library", "Biblioteca"),
+                tr("No media is available here.", "Nenhuma mídia disponível."),
+                None,
+                false,
+            )],
+            Ok(bands) => bands,
+            Err(net::Failure::Status(401, _)) => {
+                sign_out(app, &server);
+                return true;
             }
             Err(failure) => {
-                if let Some(root) = app.document.document_element() {
-                    let _ = root.class_list().remove_1("playing");
+                if matches!(failure, net::Failure::Status(403, _)) {
+                    app.account.refuse(Entry::Library);
+                } else if app.stays() {
+                    return false;
                 }
                 let (text, detail) = failure.words();
-                vec![message("Media", &text, detail, true)]
+                vec![message(tr("Library", "Biblioteca"), &text, detail, true)]
             }
         };
-        app.put(bands, true, true);
+        app.arrived(bands);
+        app.say(tr("Return goes back.", "Voltar para a tela anterior"));
+        false
+    });
+    if sign_in == Some(true) {
+        show();
+    }
+}
+
+/// Shows a film that began, with its controls over it, or goes back to the
+/// page it was chosen from and says there why it did not.
+fn open_film(shown: u32, server: &str, title: &str, answer: Result<Vec<Band>, net::Failure>) {
+    enum Next {
+        Nothing,
+        Play,
+        SignIn,
+        Refused(String),
+    }
+    let next = with(|app| {
+        if app.shown != shown {
+            return Next::Nothing;
+        }
+        match answer {
+            Ok(bands) => {
+                app.controls = Controls::shown(now());
+                app.mark("playing", true);
+                if let Some(element) = app.element("film-title") {
+                    element.set_text_content(Some(title));
+                }
+                app.restore = Some(media::PAUSE);
+                app.arrived(bands);
+                app.say("");
+                Next::Play
+            }
+            Err(net::Failure::Status(401, _)) => {
+                sign_out(app, server);
+                Next::SignIn
+            }
+            // Why the film cannot play here, in its own words.
+            Err(net::Failure::Unreadable(why)) => Next::Refused(why),
+            Err(failure) => Next::Refused(failure.words().0),
+        }
+    });
+    match next {
+        Some(Next::Play) => {
+            media::mark_current();
+            media::follow(shown);
+        }
+        Some(Next::SignIn) => show(),
+        Some(Next::Refused(why)) => {
+            back();
+            with(|app| app.say(&why));
+        }
+        Some(Next::Nothing) | None => {}
+    }
+}
+
+/// Forgets a credential the server no longer accepts, with what was known of
+/// its account, and goes to the code screen.
+fn sign_out(app: &mut App, server: &str) {
+    app.settings.credential = None;
+    app.account = Account::default();
+    app.kept.clear();
+    forget_credential(server);
+    app.history.open(Place::SignIn, Position::default());
+}
+
+/// The home screen of who reads no screen of the house: the catalogue of
+/// what they are given.
+async fn catalogue_home(shown: u32, server: String, credential: Option<String>) {
+    let answer = media::home(&server, credential.as_deref()).await;
+    let sign_in = with(|app| {
+        if app.shown != shown {
+            return false;
+        }
+        let bands = match answer {
+            Ok(bands) if bands.is_empty() => vec![message(
+                "Media",
+                tr("No media is available here.", "Nenhuma mídia disponível."),
+                None,
+                false,
+            )],
+            Ok(bands) => bands,
+            Err(net::Failure::Status(401, _)) => {
+                sign_out(app, &server);
+                return true;
+            }
+            Err(failure) => {
+                if app.stays() {
+                    return false;
+                }
+                let (text, detail) = failure.words();
+                vec![message(tr("Library", "Biblioteca"), &text, detail, true)]
+            }
+        };
+        let bands = app.framed(bands);
+        app.arrived(bands);
+        app.say("");
         false
     });
     if sign_in == Some(true) {
@@ -632,6 +839,28 @@ async fn load_media(shown: u32, server: String, target: MediaTarget, credential:
 }
 
 async fn load(shown: u32, server: String, target: Target, credential: Option<String>) {
+    let home =
+        with(|app| app.shown == shown && *app.history.current() == Place::Home).unwrap_or(false);
+    if home {
+        // Who is signed in says which pages there are.
+        let who = net::json::<Whoami>(
+            "GET",
+            &format!("{server}/api/v1/whoami"),
+            None,
+            credential.as_deref(),
+        )
+        .await;
+        let catalogue_only = with(|app| {
+            if let Ok(who) = who {
+                app.account.signed_in_as(who.role);
+            }
+            !app.account.may_open(Entry::Activity)
+        });
+        if catalogue_only == Some(true) {
+            catalogue_home(shown, server, credential).await;
+            return;
+        }
+    }
     let answer = match &target {
         // A module's own screen has an address of its own, read with GET.
         Target::Module { module } => match serde_json::to_value(module) {
@@ -659,14 +888,14 @@ async fn load(shown: u32, server: String, target: Target, credential: Option<Str
             Err(problem) => Err(net::Failure::Unreadable(problem.to_string())),
         },
     };
-    let home =
-        with(|app| app.shown == shown && *app.history.current() == Place::Home).unwrap_or(false);
     let live = if home && answer.is_ok() {
-        media::home(&server, credential.as_deref()).await
+        media::home(&server, credential.as_deref())
+            .await
+            .unwrap_or_default()
     } else {
         Vec::new()
     };
-    let sign_in = with(|app| {
+    let again = with(|app| {
         if app.shown != shown {
             return false;
         }
@@ -675,11 +904,18 @@ async fn load(shown: u32, server: String, target: Target, credential: Option<Str
         if matches!(answer, Err(net::Failure::Status(401, _)))
             && *app.history.current() != Place::SignIn
         {
-            app.settings.credential = None;
-            forget_credential(&server);
-            app.history
-                .open(Place::SignIn, crate::focus::Position::default());
+            sign_out(app, &server);
             return true;
+        }
+        // Not shown to this account: its menus offer it no more, and the
+        // home screen is drawn from the catalogue instead.
+        if let (Err(net::Failure::Status(403, _)), Target::Module { module }) = (&answer, &target) {
+            if let Some(entry) = Entry::of_module(*module) {
+                app.account.refuse(entry);
+                if home {
+                    return true;
+                }
+            }
         }
         let bands = match answer {
             Ok(screen) => {
@@ -693,7 +929,8 @@ async fn load(shown: u32, server: String, target: Target, credential: Option<Str
                 ) {
                     if home && !live.is_empty() {
                         let bands = app.framed(live);
-                        app.put(bands, false, true);
+                        app.arrived(bands);
+                        app.say("");
                         return false;
                     }
                     for part in &mut page.parts {
@@ -717,7 +954,10 @@ async fn load(shown: u32, server: String, target: Target, credential: Option<Str
                 if page.parts.is_empty() {
                     vec![message(
                         &screen.title,
-                        "The server sent nothing this prototype draws.",
+                        tr(
+                            "The server sent nothing this application draws.",
+                            "O servidor não enviou nada que este aplicativo mostre.",
+                        ),
                         None,
                         false,
                     )]
@@ -726,15 +966,19 @@ async fn load(shown: u32, server: String, target: Target, credential: Option<Str
                 }
             }
             Err(failure) => {
+                if app.stays() {
+                    return false;
+                }
                 let (text, detail) = failure.words();
                 vec![message(&server, &text, detail, true)]
             }
         };
         let bands = app.framed(bands);
-        app.put(bands, false, true);
+        app.arrived(bands);
+        app.say("");
         false
     });
-    if sign_in == Some(true) {
+    if again == Some(true) {
         show();
     }
 }
@@ -987,6 +1231,7 @@ async fn signin(shown: u32, server: String) {
                             save_pending(&server, None);
                             keep_credential(&server, &credential.access_token);
                             app.settings.credential = Some(credential.access_token);
+                            app.account = Account::default();
                             match app.history.back() {
                                 Back::Returned(position) => {
                                     app.restore = Some(position);
@@ -1112,6 +1357,24 @@ fn run(probe: Probe) {
     }
 }
 
+/// A television gives a page the keys of a player only when it asks for
+/// them, and one that has none, or refuses, leaves the arrows and the centre
+/// key, which do the same.
+fn ask_for_the_players_keys() {
+    if let Some(remote) = js::global(&["tizen", "tvinputdevice"]) {
+        for key in [
+            "MediaPlayPause",
+            "MediaPlay",
+            "MediaPause",
+            "MediaStop",
+            "MediaRewind",
+            "MediaFastForward",
+        ] {
+            let _ = js::call(&remote, "registerKey", &[key.into()]);
+        }
+    }
+}
+
 fn on_key(event: &KeyboardEvent) {
     if event
         .target()
@@ -1145,6 +1408,21 @@ fn on_key(event: &KeyboardEvent) {
     }
     event.prevent_default();
     sample();
+    if with(|app| {
+        matches!(
+            app.history.current(),
+            Place::Media(MediaTarget::Film { .. })
+        ) && !app.waiting
+    })
+    .unwrap_or(false)
+    {
+        on_film_key(key);
+        return;
+    }
+    // The next screen is on its way: only return makes sense meanwhile.
+    if key != Key::Back && with(|app| app.waiting).unwrap_or(false) {
+        return;
+    }
     let outcome = with(|app| {
         if key != Key::Back {
             app.leaving = false;
@@ -1161,7 +1439,51 @@ fn on_key(event: &KeyboardEvent) {
     }
 }
 
+/// The remote over a film: what [`Controls`] says of the key.
+fn on_film_key(key: Key) {
+    let paused = media::paused();
+    let press = with(|app| app.controls.press(key, now(), paused)).unwrap_or(Press::Nothing);
+    let done = match press {
+        Press::Nothing => return,
+        Press::Leave => {
+            back();
+            return;
+        }
+        Press::Controls => {
+            match with(|app| app.focus.press(key)) {
+                Some(Outcome::Moved(_)) => {
+                    with(App::show_focus);
+                }
+                Some(Outcome::Open(at)) => activate(at),
+                _ => {}
+            }
+            Ok(())
+        }
+        Press::Hide => {
+            // The next time they come, the first control is in focus.
+            with(|app| {
+                app.focus = Focus::new(&draw::lengths(&app.bands));
+                app.focus.restore(media::PAUSE);
+                app.show_focus();
+            });
+            Ok(())
+        }
+        Press::Show => Ok(()),
+        Press::Toggle => media::control(Control::Toggle),
+        Press::Pause => media::control(Control::Pause),
+        Press::Resume => media::control(Control::Resume),
+        Press::Jump(by) => media::control(Control::Jump(by)),
+    };
+    if let Err(why) = done {
+        with(|app| app.say(&why));
+    }
+    media::tell();
+}
+
 fn activate(at: Position) {
+    if with(|app| app.waiting).unwrap_or(false) {
+        return;
+    }
     match with(|app| app.act(at)) {
         Some(Act::Go(place)) => {
             with(|app| app.history.open(place, at));
@@ -1171,9 +1493,25 @@ fn activate(at: Position) {
             with(|app| app.say(&text));
         }
         Some(Act::Run(probe)) => run(probe),
+        Some(Act::Playback(Control::Choose)) => {
+            with(|app| {
+                app.focus.press(Key::Down);
+                app.show_focus();
+            });
+        }
         Some(Act::Playback(control)) => {
-            if let Err(why) = media::control(control) {
-                with(|app| app.say(&why));
+            let choice = matches!(
+                control,
+                Control::Audio(_) | Control::Subtitle(_) | Control::NoSubtitles
+            );
+            match media::control(control) {
+                Ok(()) if choice => {
+                    with(|app| app.choose(at));
+                }
+                Ok(()) => {}
+                Err(why) => {
+                    with(|app| app.say(&why));
+                }
             }
         }
         Some(Act::Back) => back(),
@@ -1341,6 +1679,7 @@ fn start() {
             document,
             artwork,
             settings,
+            account: Account::default(),
             history,
             title: String::new(),
             query: String::new(),
@@ -1355,8 +1694,14 @@ fn start() {
             sample_until: 0.0,
             sampling: false,
             leaving: false,
+            waiting: false,
+            drawn: 0,
+            recalled: false,
+            kept: Vec::new(),
+            controls: Controls::default(),
         });
     });
+    ask_for_the_players_keys();
     show();
     report(probe::load(running_ms, now()));
     report(Frames::default().check());

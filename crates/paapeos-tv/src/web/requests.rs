@@ -1,5 +1,6 @@
 //! TV title search, film details and explicit acquisition confirmation.
 use super::{message, net, show, tr, with, App, Band, Leads, MediaTarget, Part, Place, Position};
+use crate::nav::Entry;
 use crate::page::{Item, Page, Row, Shape};
 use serde::Deserialize;
 use wasm_bindgen::JsCast;
@@ -275,6 +276,9 @@ pub(super) async fn search(shown: u32, server: String, query: String, token: Opt
         if app.shown != shown {
             return;
         }
+        if matches!(reply, Err(net::Failure::Status(403, _))) {
+            app.account.refuse(Entry::Request);
+        }
         let bands = match reply {
             Ok(data) => results(data),
             Err(net::Failure::Status(404, _)) => vec![message(
@@ -292,7 +296,7 @@ pub(super) async fn search(shown: u32, server: String, query: String, token: Opt
             "Select a result to see its details.",
             "Selecione um título para ver os detalhes.",
         ));
-        app.put(bands, true, true);
+        app.arrived(bands);
     });
 }
 

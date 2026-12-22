@@ -582,6 +582,7 @@ Acrescente a entrada em `ADAPTERS`, antes de `web` (edição 5):
         needs_url: true,
         options: &[],
         token: TokenUse::Required,
+        accounts: Accounts::Own,
         build: rss_reader,
     },
 ```
@@ -594,6 +595,7 @@ Acrescente a entrada em `ADAPTERS`, antes de `web` (edição 5):
 | `needs_url` | `true` | `build` recusa um serviço sem `url`. |
 | `options` | `&[]` | Chaves aceitas em `[services.options]`. Qualquer outra chave é erro. |
 | `token` | `TokenUse::Required` | `build` recusa um serviço sem `token_file`. `None` recusa um serviço com ele; `Optional` aceita os dois. |
+| `accounts` | `Accounts::Own` | Se o produto distingue as pessoas, segundo a documentação dele; `Unknown` quando não der para confirmar. A tabela de referência diz o mesmo; um teste compara as duas. |
 | `build` | `rss_reader` | A função abaixo. |
 
 Acrescente a função de build, ao lado de `seerr` (edição 6):

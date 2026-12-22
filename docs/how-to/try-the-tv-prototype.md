@@ -159,7 +159,10 @@ Media tab with a server that supports playback for that.
 ## Browse, play and request a title
 
 Open Library and select a film or episode. Check the title, synopsis and
-duration, then choose Play. Return stops playback, and a second Return
+duration, then choose Play. Over the film, the centre key pauses and shows
+the controls: the time, back and forward, and the sound and subtitles by
+name; left and right jump, and the remote's play, pause, back and forward
+keys work as well. Return hides the controls, then stops playback, and
 restores the selected title. Open **More → Activity** for queues and request status.
 The server reads the original file in ranges. Decoding happens on the
 device, with no server transcoding. On Tizen the native player handles
@@ -181,7 +184,13 @@ Confirming a series requests every season. The server checks availability
 again before submission and audits the action. The phone and desktop use
 the visual shell, which keeps groups, search and pinned apps separate.
 
-An operator may grant only this write to a viewer device. Set
+A person whom a [rule of access](../reference/configuration.md#access) grants
+`operate` on the request service asks from their own television, a member
+too, with nothing else to set. A member's television offers the library, the
+title search and the diagnosis, and shows only what a rule grants them.
+
+The older way still works: an operator may grant only this write to a viewer
+device. Set
 `PAAPEOS_MEDIA_REQUEST_SESSIONS` on the server to a comma-separated list of
 approved device session IDs, then restart the server. Identify the device
 in the sessions list. Never enter access tokens here. The default grants

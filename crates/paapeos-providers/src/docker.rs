@@ -10,7 +10,7 @@
 //!
 //! Calls: `GET /info`, `/containers/json?all=1`, `/containers/{name}/json`,
 //! `/containers/{name}/logs` and `/events` (bounded by `since` and
-//! `until`, so the stream ends).
+//! `until`, so the stream ends). Tried against Docker Engine 29.10.2.
 
 use crate::http::{bytes_upto, json, text, HttpSettings};
 use async_trait::async_trait;
@@ -34,6 +34,23 @@ const PROJECT_LABEL: &str = "com.docker.compose.project";
 pub const NO_PROJECT: &str = "_";
 /// How far back the events of a diagnosis go.
 const EVENT_WINDOW: u64 = 60 * 60;
+/// The events of a container's life. The Engine also tells every command
+/// run in it, so three for each health check: they would crowd out these.
+const LIFE_EVENTS: [&str; 13] = [
+    "create",
+    "start",
+    "restart",
+    "stop",
+    "kill",
+    "die",
+    "oom",
+    "pause",
+    "unpause",
+    "rename",
+    "update",
+    "destroy",
+    "health_status",
+];
 /// Most bytes of the event stream read.
 const EVENT_BYTES: usize = 256 * 1024;
 /// What this adapter can do to a container: read, never change.
@@ -447,7 +464,12 @@ impl WorkloadDiagnostics for Docker {
         let container = self.container(workload).await?;
         let id = text(&container, "/Id").unwrap_or_else(|| workload.name.clone());
         let now = time::now_unix();
-        let filters = serde_json::json!({ "container": [id] }).to_string();
+        let filters = serde_json::json!({
+            "type": ["container"],
+            "container": [id],
+            "event": LIFE_EVENTS,
+        })
+        .to_string();
         let request = self.request("/events").await?.query(&[
             ("since", now.saturating_sub(EVENT_WINDOW).to_string()),
             ("until", now.to_string()),

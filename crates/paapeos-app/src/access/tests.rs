@@ -230,6 +230,11 @@ async fn a_link_has_its_own_rule() {
     assert_eq!(names(apps(&ana).await), ["Wiki", "Alarm page"]);
     let bo = view(&house, &who("bo", Role::Viewer));
     assert_eq!(names(apps(&bo).await), ["Alarm page"]);
+    // What is left keeps the order it was declared in, ruled or not.
+    let house = lab("[services.cluster]\n[links.the-arcade]\nhousehold = \"open\"\n");
+    let bo = view(&house, &who("bo", Role::Viewer));
+    let all = ["Wiki", "Alarm page", "The arcade"];
+    assert_eq!(names(apps(&bo).await), all);
 }
 
 #[tokio::test]
@@ -323,4 +328,57 @@ fn the_settings_name_no_hidden_service_but_to_who_administers_them() {
     assert!(!shown
         .administered_by(&viewer)
         .names_setting("services.alarm"));
+}
+
+#[tokio::test]
+async fn who_has_something_hidden_reads_only_their_own_audit() {
+    use paapeos_core::model::AuditOutcome;
+    use paapeos_core::ports::AuditLog;
+    let store = Arc::new(paapeos_store::MemoryStore::default());
+    for actor in ["ana", "ops"] {
+        let event = AuditEvent {
+            id: String::new(),
+            at: "2026-12-17T10:00:00Z".into(),
+            actor: actor.into(),
+            action: "workload.restart".into(),
+            target: "cluster/web/alarm".into(),
+            outcome: AuditOutcome::Succeeded,
+            via: None,
+            reason: None,
+            operation: None,
+        };
+        store.record(event).await.unwrap();
+    }
+    let audited = |rules: &str| {
+        let service = Arc::into_inner(lab(rules)).unwrap();
+        Arc::new(service.with_audit(store.clone()))
+    };
+    let read = |service: Arc<Service>, name: &'static str, role, actor: Option<&str>| {
+        let filter = AuditFilter {
+            actor: actor.map(str::to_string),
+            ..AuditFilter::default()
+        };
+        async move {
+            let who = who(name, role);
+            let view = view(&service, &who);
+            match view.audit_for(&Asker::person(who), &filter, 10).await {
+                Section::Ready(events) => events.into_iter().map(|one| one.actor).collect(),
+                _ => vec!["not ready".to_string()],
+            }
+        }
+    };
+    let hidden = audited("[services.alarm.people]\nops = \"operate\"\n");
+    assert_eq!(
+        read(hidden.clone(), "ana", Role::Viewer, None).await,
+        ["ana"]
+    );
+    assert!(read(hidden.clone(), "ana", Role::Viewer, Some("ops"))
+        .await
+        .is_empty());
+    assert_eq!(read(hidden, "ops", Role::Operator, None).await.len(), 2);
+    // Granted more than a viewer has: nothing is hidden from them. An
+    // operator administers also what they do not see.
+    let more = audited("[services.alarm.people]\nana = \"operate\"\n");
+    assert_eq!(read(more.clone(), "ana", Role::Viewer, None).await.len(), 2);
+    assert_eq!(read(more, "ops", Role::Operator, None).await.len(), 2);
 }

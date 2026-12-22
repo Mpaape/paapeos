@@ -110,10 +110,8 @@ below treats that network as trusted.
   and takes the first to say so: the monotonic clock stops while the
   machine sleeps, so a woken laptop would otherwise run on past a lease the
   server already expired. When a lease runs out without renewal, the agent
-  kills the attempt's whole process group (on Windows, which has no process
-  group to signal, every descendant process it can find; a job object,
-  which would hold them all, is still to come) and reports `fenced`, never
-  success.
+  kills the attempt's whole process group (on Windows the job object that
+  holds everything the task started) and reports `fenced`, never success.
   The server waits for the lease and a margin before anything runs again
   (ADR 9).
 - Before running an attempt, the agent checks every input against its
@@ -155,6 +153,13 @@ below treats that network as trusted.
 - The web layer must refuse the `machine` role in `[[auth.tokens]]` and
   keep machine credentials out of browser sessions; this record makes that
   a rule.
+
+## Amendment: the answer to a heartbeat may ask for an upgrade
+
+The answer may name an agent version. An agent whose machine opted in
+finishes what it holds, takes no new work meanwhile, and asks a root helper
+of that machine for it ([ADR 53](0053-agent-upgrades.md)). Any other agent
+ignores it.
 
 ## Alternatives
 

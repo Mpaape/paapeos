@@ -718,3 +718,89 @@ async fn a_short_process_runs_on_windows() {
     assert!(matches!(ended, Ended::Exited { success: true, .. }));
     assert!(drain(&log).0.contains("hello"));
 }
+
+/// What the job object of a task holds, tried with PowerShell, which can
+/// say the id of what it starts.
+#[cfg(windows)]
+mod windows_tree {
+    use super::*;
+
+    const POWERSHELL: [&str; 4] = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"];
+
+    /// Starts a process that would outlive the test, its id written to `file`.
+    fn linger(file: &str) -> String {
+        format!(
+            "$p = Start-Process -PassThru -NoNewWindow ping.exe \
+             -ArgumentList '-n','120','127.0.0.1'\n\
+             Set-Content {file} $p.Id\n"
+        )
+    }
+
+    async fn run(scratch: &Path, script: &str, timeout: Duration) -> Ended {
+        std::fs::write(scratch.join("leader.ps1"), script).unwrap();
+        let mut spec = ProcessSpec::new("powershell");
+        spec.args = POWERSHELL
+            .iter()
+            .chain(&["leader.ps1"])
+            .map(|arg| (*arg).to_string())
+            .collect();
+        let prepared = ProcessExecutor::default()
+            .prepare(&job(scratch, TaskSpec::Process(spec)))
+            .unwrap();
+        let (_tx, rx) = control();
+        supervise(
+            &prepared,
+            rx,
+            log(1 << 20, &[]),
+            timeout,
+            Duration::from_secs(1),
+            |_| {},
+        )
+        .await
+    }
+
+    /// The process whose id `file` holds, once it was written whole.
+    fn pid(scratch: &Path, file: &str) -> Option<u32> {
+        let written = std::fs::read_to_string(scratch.join(file)).ok()?;
+        written.trim().parse().ok()
+    }
+
+    #[tokio::test]
+    async fn a_leader_that_exits_ends_the_attempt_and_takes_its_orphan() {
+        let dir = TempDir::new("orphan");
+        let begun = Instant::now();
+        let ended = run(&dir.0, &linger("child"), Duration::from_secs(90)).await;
+        assert!(
+            matches!(ended, Ended::Exited { success: true, .. }),
+            "{ended:?}"
+        );
+        assert!(begun.elapsed() < Duration::from_secs(60));
+        assert!(!tree::alive(pid(&dir.0, "child").expect("the child's id")));
+    }
+
+    #[tokio::test]
+    async fn a_timeout_kills_the_tree_also_below_a_parent_that_exited() {
+        let dir = TempDir::new("job-timeout");
+        std::fs::write(dir.0.join("middle.ps1"), linger("orphan")).unwrap();
+        let args = POWERSHELL.map(|arg| format!("'{arg}'")).join(",");
+        let script = format!(
+            "{}$m = Start-Process -PassThru -NoNewWindow powershell.exe \
+             -ArgumentList {args},'middle.ps1'\n\
+             $m.WaitForExit()\n\
+             Start-Sleep 120\n",
+            linger("child")
+        );
+        // Two PowerShells start before the tree is whole. A busy computer may
+        // need longer for that than the time limit: then it gets more.
+        for timeout in [30, 90, 240].map(Duration::from_secs) {
+            let ended = run(&dir.0, &script, timeout).await;
+            assert_eq!(ended, Ended::TimedOut(timeout));
+            if let (Some(child), Some(orphan)) = (pid(&dir.0, "child"), pid(&dir.0, "orphan")) {
+                assert!(!tree::alive(child));
+                assert!(!tree::alive(orphan));
+                return;
+            }
+        }
+        panic!("the processes under the leader never started");
+    }
+}

@@ -1,6 +1,6 @@
 use super::*;
 use crate::facts::{AccountTool, DirFacts, Facts};
-use crate::layout::{ConfigFile, Description, Layout, Manager, Os, System};
+use crate::layout::{ConfigFile, Description, Layout, Manager, Os, System, UpgradeUnits};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -16,6 +16,10 @@ fn agent() -> Description {
         openrc_script: UNIT,
         launchd_plist: PLIST,
         systemd_dynamic_user: false,
+        upgrade: Some(UpgradeUnits {
+            path: "PathExists=/var/lib/demo-agent/upgrade.request\n",
+            service: "ExecStart=/usr/local/bin/demo-agent upgrade --within patch\n",
+        }),
         config: None,
         marker: Some("state.toml"),
         stop_timeout: Duration::from_secs(60),
@@ -36,6 +40,7 @@ fn server() -> Description {
         program: "demod",
         systemd_unit: "ExecStart=/usr/local/bin/demod --config /etc/demo/config.toml\n",
         systemd_dynamic_user: true,
+        upgrade: None,
         config: Some(ConfigFile {
             dir: "demo",
             contents: |layout| format!("state = {:?}\n", layout.data.join("state.redb")),
@@ -81,6 +86,7 @@ fn fresh(os: Os) -> Facts {
         taken_ids: vec![200, 201, 205],
         binary_exists: false,
         unit_exists: false,
+        upgrade_exists: false,
         running: false,
         vendor_unit: None,
         data_exists: false,
@@ -127,7 +133,21 @@ fn plan_for(
     setup: Option<&Setup>,
 ) -> Result<Plan, Refusal> {
     let layout = Layout::new(description, system, None);
-    install(description, system, &layout, facts, setup)
+    install(description, system, &layout, facts, setup, &Upgrades::Keep)
+}
+
+fn upgrades_for(
+    description: &Description,
+    system: &System,
+    facts: &Facts,
+    upgrades: &Upgrades,
+) -> Result<Plan, Refusal> {
+    let layout = Layout::new(description, system, None);
+    install(description, system, &layout, facts, None, upgrades)
+}
+
+fn within(limit: &str) -> Upgrades {
+    Upgrades::On(vec!["--within".into(), limit.into()])
 }
 
 fn commands(plan: &Plan) -> Vec<String> {
@@ -197,6 +217,140 @@ fn systemd_installs_an_account_its_directory_the_binary_and_the_unit() {
         plan.after_undo,
         [vec!["systemctl".to_string(), "daemon-reload".into()]]
     );
+}
+
+#[test]
+fn opting_in_to_upgrades_writes_roots_units_and_watches_before_the_agent_starts() {
+    let description = agent();
+    let system = system(Os::Linux, Some(Manager::Systemd));
+    let plan = upgrades_for(&description, &system, &fresh(Os::Linux), &within("minor")).unwrap();
+    for (path, contents) in [
+        (
+            "/etc/systemd/system/demo-agent-upgrade.path",
+            "PathExists=/var/lib/demo-agent/upgrade.request\n",
+        ),
+        (
+            "/etc/systemd/system/demo-agent-upgrade.service",
+            "ExecStart=/usr/local/bin/demo-agent upgrade --within minor\n",
+        ),
+    ] {
+        assert!(
+            plan.steps.contains(&Step::File {
+                path: PathBuf::from(path),
+                contents: contents.into(),
+                mode: 0o644,
+                owner: Owner::Root,
+            }),
+            "{path} in\n{plan}"
+        );
+    }
+    assert_eq!(
+        commands(&plan)[1..],
+        [
+            "systemctl daemon-reload",
+            "systemctl enable demo-agent-upgrade.path",
+            "systemctl restart demo-agent-upgrade.path",
+            "systemctl enable demo-agent",
+            "systemctl restart demo-agent",
+        ]
+    );
+    assert!(plan.steps.contains(&Step::Command {
+        argv: argv(&["systemctl", "restart", "demo-agent-upgrade.path"]),
+        undo: Some(argv(&["systemctl", "stop", "demo-agent-upgrade.path"])),
+        may_fail: false,
+    }));
+    // The upgrade a helper runs never touches the one-shot it runs in, and
+    // its undo leaves the watch as it was.
+    let there = Facts {
+        upgrade_exists: true,
+        ..installed(Os::Linux)
+    };
+    let plan = upgrades_for(&description, &system, &there, &within("minor")).unwrap();
+    assert!(!commands(&plan)
+        .iter()
+        .any(|c| c.contains("upgrade.service")));
+    assert!(plan.steps.contains(&Step::Command {
+        argv: argv(&["systemctl", "restart", "demo-agent-upgrade.path"]),
+        undo: None,
+        may_fail: false,
+    }));
+}
+
+#[test]
+fn upgrades_stay_as_they_were_until_they_are_turned_off() {
+    let description = agent();
+    let system = system(Os::Linux, Some(Manager::Systemd));
+    let there = Facts {
+        upgrade_exists: true,
+        ..installed(Os::Linux)
+    };
+    let touches = |plan: &Plan| plan.to_string().contains("demo-agent-upgrade");
+    let kept = upgrades_for(&description, &system, &there, &Upgrades::Keep).unwrap();
+    assert!(!touches(&kept), "{kept}");
+    // Not there: nothing to remove.
+    let never = upgrades_for(&description, &system, &installed(Os::Linux), &Upgrades::Off).unwrap();
+    assert!(!touches(&never), "{never}");
+    let off = upgrades_for(&description, &system, &there, &Upgrades::Off).unwrap();
+    let removes = |plan: &Plan| {
+        let stopped = position(plan, |s| {
+            matches!(s, Step::Command { argv, .. }
+                if argv.join(" ") == "systemctl disable --now demo-agent-upgrade.path")
+        });
+        for unit in ["path", "service"] {
+            let path = PathBuf::from(format!("/etc/systemd/system/demo-agent-upgrade.{unit}"));
+            let removed = position(
+                plan,
+                |s| matches!(s, Step::Remove { path: gone } if *gone == path),
+            );
+            let reload = position(
+                plan,
+                |s| matches!(s, Step::Command { argv, .. } if argv[1] == "daemon-reload"),
+            );
+            assert!(stopped < removed && removed < reload, "{plan}");
+        }
+    };
+    removes(&off);
+    // Uninstalling removes them too, and --purge the helper's directory.
+    let layout = Layout::new(&description, &system, None);
+    let state = Step::Purge {
+        path: PathBuf::from("/var/lib/demo-agent-upgrade"),
+    };
+    for purge in [false, true] {
+        let plan = uninstall(&description, &system, &layout, &there, purge).unwrap();
+        removes(&plan);
+        assert_eq!(plan.steps.contains(&state), purge, "{plan}");
+    }
+}
+
+#[test]
+fn upgrades_are_refused_where_nothing_would_do_them() {
+    let description = agent();
+    for (os, manager, said) in [
+        (Os::Linux, Manager::OpenRc, "OpenRC"),
+        (Os::MacOs, Manager::Launchd, "launchd"),
+        (Os::Windows, Manager::WindowsScm, "Windows service control"),
+    ] {
+        let system = system(os, Some(manager));
+        let refusal =
+            upgrades_for(&description, &system, &fresh(os), &within("patch")).unwrap_err();
+        let message = refusal.to_string();
+        assert!(message.contains("only with systemd"), "{message}");
+        assert!(message.contains(said), "{message}");
+        assert!(message.contains("nothing was changed"), "{message}");
+        // Off and left out are what they already are.
+        for upgrades in [Upgrades::Off, Upgrades::Keep] {
+            assert!(upgrades_for(&description, &system, &fresh(os), &upgrades).is_ok());
+        }
+    }
+    // A package's agent is upgraded by the package's repository.
+    let facts = Facts {
+        vendor_unit: Some(PathBuf::from("/usr/lib/systemd/system/demo-agent.service")),
+        ..fresh(Os::Linux)
+    };
+    let system = system(Os::Linux, Some(Manager::Systemd));
+    let refusal = upgrades_for(&description, &system, &facts, &within("patch")).unwrap_err();
+    assert!(matches!(refusal, Refusal::PackageOwns(_)), "{refusal:?}");
+    assert!(refusal.to_string().contains("repository"), "{refusal}");
 }
 
 #[test]
@@ -271,7 +425,15 @@ fn a_configuration_elsewhere_is_named_in_the_unit() {
     let description = server();
     let system = system(Os::Linux, Some(Manager::Systemd));
     let layout = Layout::new(&description, &system, Some(Path::new("/srv/demo.toml")));
-    let plan = install(&description, &system, &layout, &fresh(Os::Linux), None).unwrap();
+    let plan = install(
+        &description,
+        &system,
+        &layout,
+        &fresh(Os::Linux),
+        None,
+        &Upgrades::Off,
+    )
+    .unwrap();
     let unit = plan
         .steps
         .iter()

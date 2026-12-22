@@ -7,7 +7,7 @@
 //!
 //! [`Service::viewed`]: paapeos_app::Service::viewed
 
-use crate::auth::{AuthMode, Caller};
+use crate::auth::Caller;
 use crate::controllers::apps::AppSecret;
 use crate::{routes_over, AppState, Shared};
 use axum::extract::Request;
@@ -15,7 +15,6 @@ use axum::response::{IntoResponse, Response};
 use axum::Router;
 use paapeos_app::access::Visible;
 use paapeos_core::access::Subject;
-use paapeos_core::credentials::ActorKind;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
@@ -38,20 +37,7 @@ fn subject<'a>(request: &'a Request, caller: &'a Caller) -> Option<Subject<'a>> 
         // An app acts for nobody here: what a rule names is not its to read.
         return Some(Subject::nobody());
     }
-    if caller.machine.is_some() {
-        return None;
-    }
-    match &caller.principal {
-        None => (caller.mode == AuthMode::Open).then(Subject::nobody),
-        Some(principal) => Some(match caller.kind {
-            Some(ActorKind::Person) => Subject::person(principal),
-            kind => Subject::program(
-                principal,
-                kind.unwrap_or(ActorKind::Unknown),
-                caller.owner.as_deref(),
-            ),
-        }),
-    }
+    caller.subject()
 }
 
 impl Views {

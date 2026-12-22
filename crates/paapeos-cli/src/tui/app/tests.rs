@@ -423,3 +423,201 @@ fn a_call_runs_at_once_or_after_a_yes_when_it_asks() {
     let effects = app.update(key(KeyCode::Char('y')));
     assert!(matches!(effects.as_slice(), [Effect::Call(call)] if call.label == "Unlock"));
 }
+
+const DECK: Target = Target::StudyDeck { deck: 3 };
+
+fn chat(conversation: &str) -> Target {
+    Target::Conversation {
+        inbox: "chat".into(),
+        conversation: conversation.into(),
+    }
+}
+
+fn front() -> Target {
+    Target::StudyReview {
+        deck: 3,
+        card: None,
+    }
+}
+
+fn answer(card: u64) -> Target {
+    Target::StudyReview {
+        deck: 3,
+        card: Some(card),
+    }
+}
+
+fn table(rows: Vec<Vec<Cell>>) -> Screen {
+    Screen {
+        module: Module::Apps,
+        title: "Place".into(),
+        blocks: vec![Block::Table {
+            title: String::new(),
+            note: None,
+            columns: vec![Column::text("Name"), Column::text("")],
+            rows,
+        }],
+    }
+}
+
+fn link(text: &str, target: Target) -> Vec<Cell> {
+    vec![Cell::Open {
+        text: text.into(),
+        target,
+    }]
+}
+
+/// The interface on a tab whose list leads to these places.
+fn list_app(place: Place, rows: Vec<Vec<Cell>>) -> App {
+    let mut app = App::new(
+        Texts::new(Lang::En),
+        "https://lab.example".into(),
+        Tab::Place(place),
+    );
+    app.start();
+    app.update(Msg::Place(place, Ok(table(rows))));
+    app.focus = Focus::Panel;
+    app
+}
+
+#[test]
+fn enter_on_a_conversation_opens_it_and_escape_returns_with_the_cursor() {
+    let mut app = list_app(
+        Place::Messages,
+        vec![link("Ana", chat("a")), link("Bia", chat("!b:example.org"))],
+    );
+    highlight(&mut app, "Bia");
+    let at = app.cursor;
+    assert_eq!(
+        app.equivalent_command(),
+        "paapeos messages show chat '!b:example.org'"
+    );
+    let effects = app.update(key(KeyCode::Enter));
+    assert_eq!(effects, vec![Effect::Load(View::Opened(0))]);
+    assert_eq!(
+        app.opened_target(View::Opened(0)),
+        Some(chat("!b:example.org"))
+    );
+    app.update(Msg::Opened(
+        0,
+        chat("!b:example.org"),
+        Ok(table(vec![vec![Cell::text("hi \x1b[31m there")]])),
+    ));
+    assert!(app.visible().iter().all(|l| !l.plain().contains('\x1b')));
+    assert_eq!(
+        app.equivalent_command(),
+        "paapeos messages show chat '!b:example.org'"
+    );
+    assert_eq!(
+        app.update(key(KeyCode::Char('r'))),
+        vec![Effect::Load(View::Opened(0))]
+    );
+    app.update(key(KeyCode::Esc));
+    assert_eq!(app.view(), View::Place(Place::Messages));
+    assert_eq!(app.cursor, at);
+    assert!(app.opened.is_empty());
+}
+
+#[test]
+fn a_review_goes_from_card_to_card() {
+    let mut app = list_app(Place::Study, vec![link("Verbs", DECK)]);
+    highlight(&mut app, "Verbs");
+    app.update(key(KeyCode::Enter));
+    assert_eq!(app.equivalent_command(), "paapeos study cards 3");
+    app.update(Msg::Opened(
+        0,
+        DECK,
+        Ok(table(vec![link("Start", front())])),
+    ));
+    highlight(&mut app, "Start");
+    app.update(key(KeyCode::Enter));
+    app.update(Msg::Opened(
+        1,
+        front(),
+        Ok(table(vec![link("Show", answer(7))])),
+    ));
+    // The highlight is already on the way to the answer.
+    assert_eq!(app.equivalent_command(), "paapeos study review 3");
+    app.update(key(KeyCode::Enter));
+    // An answer longer than a column is read whole before it is graded.
+    let long = format!("{}end", "a word ".repeat(10));
+    let grade = |label: &str| Cell::Command {
+        label: label.into(),
+        command: Command::call("study_review", serde_json::json!({ "card": 7 })).then(front()),
+    };
+    app.update(Msg::Opened(
+        1,
+        answer(7),
+        Ok(table(vec![vec![
+            Cell::text(&long),
+            grade("Again"),
+            grade("Good"),
+        ]])),
+    ));
+    assert!(app.visible().iter().any(|line| line.plain() == long));
+    // Each grade has a line of its own.
+    highlight(&mut app, "Good");
+    let effects = app.update(key(KeyCode::Enter));
+    let [Effect::Call(call)] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(call.label, "Good");
+    let effects = app.update(Msg::Called(call.clone(), Ok(None)));
+    assert_eq!(effects, vec![Effect::Load(View::Opened(1))]);
+    assert_eq!(app.opened_target(View::Opened(1)), Some(front()));
+    assert_eq!(app.opened.len(), 2);
+    assert!(app.page().is_none(), "the old answer is gone");
+    // Back is the deck, not the cards already graded.
+    app.update(key(KeyCode::Esc));
+    assert_eq!(app.view(), View::Opened(0));
+    // A call answered after the person left does not bring the review back.
+    let effects = app.update(Msg::Called(call.clone(), Ok(None)));
+    assert_eq!(app.view(), View::Opened(0));
+    assert!(effects.is_empty(), "{effects:?}");
+}
+
+#[test]
+fn a_late_answer_for_a_place_left_is_ignored() {
+    let mut app = list_app(
+        Place::Messages,
+        vec![link("Ana", chat("a")), link("Bia", chat("b"))],
+    );
+    highlight(&mut app, "Ana");
+    app.update(key(KeyCode::Enter));
+    app.update(key(KeyCode::Esc));
+    app.update(Msg::Opened(0, chat("a"), Err("late".into())));
+    assert!(app.status.is_none());
+    assert!(!app.pages.contains_key(&View::Opened(0)));
+    highlight(&mut app, "Bia");
+    app.update(key(KeyCode::Enter));
+    app.update(Msg::Opened(0, chat("a"), Ok(table(vec![link("x", DECK)]))));
+    assert!(app.page().is_none());
+    assert!(app.loading.contains(&View::Opened(0)));
+}
+
+#[test]
+fn a_deck_deleted_from_its_own_screen_goes_back_to_the_list() {
+    let mut app = list_app(Place::Study, vec![link("Verbs", DECK)]);
+    highlight(&mut app, "Verbs");
+    app.update(key(KeyCode::Enter));
+    let delete = Cell::Command {
+        label: "Delete".into(),
+        command: Command::call("study_delete_deck", serde_json::json!({ "deck": 3 }))
+            .confirmed("Delete Verbs?"),
+    };
+    app.update(Msg::Opened(0, DECK, Ok(table(vec![vec![delete]]))));
+    highlight(&mut app, "Delete");
+    app.update(key(KeyCode::Enter));
+    let effects = app.update(key(KeyCode::Char('y')));
+    let [Effect::Call(call)] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    // Refused, the deck is still there.
+    app.update(Msg::Called(call.clone(), Err("no".into())));
+    assert_eq!(app.view(), View::Opened(0));
+    // Done, it is not: the server answers with a sentence and no place.
+    let effects = app.update(Msg::Called(call.clone(), Ok(Some("Deleted".into()))));
+    assert_eq!(effects, vec![Effect::Load(View::Place(Place::Study))]);
+    assert_eq!(app.view(), View::Place(Place::Study));
+    assert!(app.opened.is_empty());
+}

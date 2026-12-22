@@ -84,6 +84,17 @@ pub struct ConfigFile {
     pub contents: fn(&Layout) -> String,
 }
 
+/// The units of a service that upgrades itself through a helper of root
+/// (systemd): `<name>-upgrade.path` and `<name>-upgrade.service`.
+#[derive(Clone, Copy, Debug)]
+pub struct UpgradeUnits {
+    /// The path unit, as in `deploy/`.
+    pub path: &'static str,
+    /// The one-shot service, as in `deploy/`. The installer puts the
+    /// owner's arguments after `upgrade` in its `ExecStart=`.
+    pub service: &'static str,
+}
+
 /// A service, as the binary that installs itself describes it.
 #[derive(Clone, Copy, Debug)]
 pub struct Description {
@@ -104,6 +115,8 @@ pub struct Description {
     /// The systemd unit runs it as a dynamic user (`DynamicUser=yes`): no
     /// account is created there, and systemd makes its state directory.
     pub systemd_dynamic_user: bool,
+    /// Its upgrade units, if it can upgrade itself.
+    pub upgrade: Option<UpgradeUnits>,
     /// Its configuration file, if it has one.
     pub config: Option<ConfigFile>,
     /// A file in its data directory whose presence means it was set up
@@ -117,6 +130,60 @@ pub struct Description {
     /// What a person runs to start it by hand where no service manager is
     /// known, for the refusal.
     pub by_hand: fn(&Layout) -> String,
+}
+
+/// Where the upgrade units of a service are ([`UpgradeUnits`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpgradeLayout {
+    /// The path unit.
+    pub path: PathBuf,
+    /// The one-shot service.
+    pub service: PathBuf,
+    /// The directory only root enters, where the helper works.
+    pub state: PathBuf,
+}
+
+impl UpgradeLayout {
+    /// The arguments the installed helper runs with after `upgrade`, which
+    /// anyone may read and only root writes; `None` when it is not there.
+    #[must_use]
+    pub fn installed(&self) -> Option<Vec<String>> {
+        upgrade_args(&std::fs::read_to_string(&self.service).ok()?)
+    }
+}
+
+/// The unit `template` with `args` after `upgrade` in its `ExecStart=`.
+pub(crate) fn with_upgrade_args(template: &str, args: &[String]) -> String {
+    let mut text = String::with_capacity(template.len());
+    for line in template.lines() {
+        match line.split_once(" upgrade") {
+            Some((command, _)) if line.starts_with("ExecStart=") => {
+                text.push_str(command);
+                text.push_str(" upgrade");
+                for arg in args {
+                    text.push(' ');
+                    // systemd expands %.
+                    text.push_str(&arg.replace('%', "%%"));
+                }
+            }
+            _ => text.push_str(line),
+        }
+        text.push('\n');
+    }
+    text
+}
+
+/// What [`with_upgrade_args`] wrote.
+fn upgrade_args(unit: &str) -> Option<Vec<String>> {
+    let (_, args) = unit
+        .lines()
+        .find(|line| line.starts_with("ExecStart="))?
+        .split_once(" upgrade")?;
+    Some(
+        args.split_whitespace()
+            .map(|arg| arg.replace("%%", "%"))
+            .collect(),
+    )
 }
 
 /// Where a service's files are on one system.
@@ -141,6 +208,8 @@ pub struct Layout {
     /// The other paths a systemd dynamic user's state has
     /// (`/var/lib/private/<name>`), removed on purge.
     pub extra_state: Vec<PathBuf>,
+    /// Its upgrade units, where the service has them and systemd runs.
+    pub upgrade: Option<UpgradeLayout>,
 }
 
 impl Layout {
@@ -156,6 +225,14 @@ impl Layout {
             Os::Linux => {
                 let dynamic =
                     description.systemd_dynamic_user && system.manager == Some(Manager::Systemd);
+                let upgrade = description
+                    .upgrade
+                    .filter(|_| system.manager == Some(Manager::Systemd))
+                    .map(|_| UpgradeLayout {
+                        path: at(&format!("/etc/systemd/system/{name}-upgrade.path")),
+                        service: at(&format!("/etc/systemd/system/{name}-upgrade.service")),
+                        state: at(&format!("/var/lib/{name}-upgrade")),
+                    });
                 Layout {
                     binary: at(&format!("/usr/local/bin/{program}")),
                     data: at(&format!("/var/lib/{name}")),
@@ -176,6 +253,7 @@ impl Layout {
                     } else {
                         Vec::new()
                     },
+                    upgrade,
                 }
             }
             Os::MacOs => {
@@ -197,6 +275,7 @@ impl Layout {
                     unit: Some(at(&format!("/Library/LaunchDaemons/{name}.plist"))),
                     account: Some(format!("_{name}")),
                     extra_state: Vec::new(),
+                    upgrade: None,
                 }
             }
             Os::Windows => {
@@ -214,6 +293,7 @@ impl Layout {
                     unit: None,
                     account: Some(format!("NT SERVICE\\{name}")),
                     extra_state: Vec::new(),
+                    upgrade: None,
                 }
             }
         }
@@ -243,5 +323,28 @@ impl Layout {
         swap(&default.data, &self.data);
         swap(&default.binary, &self.binary);
         text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_helpers_arguments_are_written_and_read_back() {
+        let args: Vec<String> = ["--within", "minor", "--from", "https://example.org/a%20b"]
+            .map(String::from)
+            .to_vec();
+        let unit = with_upgrade_args(
+            "# upgrade\n[Service]\nExecStart=/bin/demo upgrade --within patch\nUMask=0077\n",
+            &args,
+        );
+        assert_eq!(
+            unit,
+            "# upgrade\n[Service]\nExecStart=/bin/demo upgrade --within minor --from \
+             https://example.org/a%%20b\nUMask=0077\n"
+        );
+        assert_eq!(upgrade_args(&unit), Some(args));
+        assert_eq!(upgrade_args("ExecStart=/bin/demo run\n"), None);
     }
 }
