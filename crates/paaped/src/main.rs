@@ -959,6 +959,17 @@ fn config_warnings(
             ));
         }
     }
+    if !config.access.is_empty() {
+        warnings.push(
+            "[access] is read and checked, but not enforced yet: everyone still sees what their role shows"
+                .to_string(),
+        );
+    }
+    for key in config.access.unmatched(&config.services, &config.apps) {
+        warnings.push(format!(
+            "[{key}] names nothing of this configuration: check how it is written"
+        ));
+    }
     warnings
 }
 
@@ -1073,6 +1084,19 @@ mod tests {
         )
         .unwrap();
         assert!(config_warnings(&clean, &services).is_empty());
+    }
+
+    #[test]
+    fn check_warns_about_rules_of_access() {
+        let config = Config::from_toml(
+            "[[apps]]\nname = \"Wiki\"\nurl = \"https://wiki.example.org\"\n\
+             [access.links.wiki]\n[access.services.diray]\n",
+        )
+        .unwrap();
+        let warnings = config_warnings(&config, &[]);
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings[0].contains("not enforced yet"));
+        assert!(warnings[1].contains("[access.services.diray]"));
     }
 
     #[test]
