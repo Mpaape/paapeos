@@ -523,6 +523,15 @@ impl Service {
             .is_none_or(|view| view.visible.allows(id, capability, level))
     }
 
+    /// Whether no rule keeps this caller from getting as far as `level` with
+    /// the installed app `id`. Without a rule its audience decides besides.
+    pub(crate) fn grants_app(&self, id: &str, level: Level) -> bool {
+        self.view
+            .as_ref()
+            .and_then(|view| view.visible.app(id))
+            .is_none_or(|granted| granted >= level)
+    }
+
     /// Whether a rule itself grants this caller the actions of `capability`
     /// on the service `id`: for an action open also to whom the role does
     /// not let act. `false` without a rule, where [`grants`](Self::grants)

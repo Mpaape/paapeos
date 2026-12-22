@@ -1,6 +1,7 @@
 //! Scanning: what is installed, what is newer, what is vulnerable.
 
-use super::{Updates, SCAN_KEY};
+use super::{indexes, Looked, Updates, SCAN_KEY};
+use paapeos_core::updates::index::Fit;
 use paapeos_core::updates::packages::PackageReport;
 use paapeos_core::updates::policy::{Candidate, Decision, When, Why};
 use paapeos_core::updates::ports::PackageQuery;
@@ -24,7 +25,7 @@ const ADVISORIES_MAX: usize = 500;
 /// The longest outside text kept.
 const TEXT_MAX: usize = 300;
 
-fn clean(text: &str) -> String {
+pub(super) fn clean(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .take(TEXT_MAX)
@@ -44,6 +45,7 @@ struct Pass {
     digests: BTreeMap<(String, String), Result<String, String>>,
     contents: BTreeMap<String, Result<PackageReport, Coverage>>,
     outcomes: BTreeMap<String, SourceOutcome>,
+    looks: BTreeMap<String, Looked>,
 }
 
 impl Pass {
@@ -129,6 +131,7 @@ impl Updates {
                         version: format!("{tag}@{}", short(digest)),
                         target: image.pinned(Some(&tag), digest).to_string(),
                         beyond: None,
+                        server: None,
                     }
                 }
                 Some(digest) if digest != latest => Candidate {
@@ -136,6 +139,7 @@ impl Updates {
                     version: format!("{tag}@{}", short(&latest)),
                     target: image.pinned(Some(&tag), &latest).to_string(),
                     beyond: None,
+                    server: None,
                 },
                 _ => return Ok(None),
             }));
@@ -149,6 +153,7 @@ impl Updates {
                 version: newer.clone(),
                 target: image.pinned(Some(&newer), &digest).to_string(),
                 beyond: beyond.filter(|b| *b != newer),
+                server: None,
             }));
         }
         // No newer tag the track follows: the same tag, rebuilt?
@@ -159,6 +164,7 @@ impl Updates {
                 version: format!("{tag}@{}", short(&latest)),
                 target: image.pinned(Some(&tag), &latest).to_string(),
                 beyond,
+                server: None,
             }),
             _ => beyond.map(|b| Candidate {
                 // Only beyond the track: told, never applied.
@@ -166,6 +172,7 @@ impl Updates {
                 version: b.clone(),
                 target: String::new(),
                 beyond: Some(b),
+                server: None,
             }),
         }
         .filter(|c| !c.target.is_empty()))
@@ -344,6 +351,7 @@ impl Updates {
         let mut status = ItemStatus {
             installed: installed.clone(),
             candidate: None,
+            fit: Fit::Fits,
             advisories: Vec::new(),
             fixes: Vec::new(),
             coverage: Coverage::NotChecked,
@@ -428,6 +436,7 @@ impl Updates {
                         version: format!("{} fixed versions", fixable.len()),
                         target: String::new(),
                         beyond: None,
+                        server: None,
                     });
                     status.fixes = fixable;
                 } else if !pending.is_empty() {
@@ -436,6 +445,7 @@ impl Updates {
                         version: format!("{} security updates", pending.len()),
                         target: String::new(),
                         beyond: None,
+                        server: None,
                     });
                     status.fixes = status
                         .advisories
@@ -465,12 +475,28 @@ impl Updates {
                                             version: newer.clone(),
                                             target: String::new(),
                                             beyond: None,
+                                            server: None,
                                         }
                                     });
                             }
                             Err(reason) => status.newer_error = Some(clean(&reason)),
                         }
                     }
+                } else {
+                    match indexes::server_offer(&pass.looks, version, track) {
+                        Ok(candidate) => status.candidate = candidate,
+                        Err(reason) => status.newer_error = Some(clean(&reason)),
+                    }
+                }
+            }
+            Installed::App { version, .. } | Installed::Program { version, .. } => {
+                status.coverage = Coverage::Unsupported {
+                    reason: "nothing this build reads lists what an app or a program is made of"
+                        .to_string(),
+                };
+                match indexes::offer(&pass.looks, &installed, version, track) {
+                    Ok(candidate) => status.candidate = candidate,
+                    Err(reason) => status.newer_error = Some(clean(&reason)),
                 }
             }
         }
@@ -481,19 +507,36 @@ impl Updates {
         status
     }
 
-    /// Scans everything now, and keeps the result.
+    /// Scans everything now, and keeps the result. An index is looked at
+    /// only when its look is [due](Updates::look).
     ///
     /// # Errors
     ///
     /// When updates are off, or the state store cannot be written.
     pub async fn scan(&self) -> Result<Scan, Refusal> {
+        self.scan_all(false).await
+    }
+
+    /// Scans; looks at every index when `force`d.
+    pub(super) async fn scan_all(&self, force: bool) -> Result<Scan, Refusal> {
         if !self.settings.enabled {
             return Err(super::refused(
                 paapeos_core::updates::view::RefusalKind::Disabled,
                 "updates are off: turn on [updates] enabled",
             ));
         }
-        let mut pass = Pass::default();
+        let mut pass = Pass {
+            looks: self.look(force).await?,
+            ..Pass::default()
+        };
+        let looked: Vec<_> = pass
+            .looks
+            .iter()
+            .map(|(id, looked)| (format!("index:{id}"), looked.error.clone()))
+            .collect();
+        for (name, error) in looked {
+            pass.note(&name, error.map_or(Ok(()), Err));
+        }
         let mut installed = Vec::new();
         for (name, inventory) in &self.adapters.inventories {
             let label = format!("inventory:{name}");
@@ -540,6 +583,7 @@ impl Updates {
             self.forget_contents(&used).await;
         }
         self.alert_exploited(&scan).await;
+        self.announce(&scan).await;
         Ok(scan)
     }
 

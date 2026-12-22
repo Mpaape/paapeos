@@ -3,6 +3,7 @@
 
 use super::{actions, refused, Updates, ACTOR, RUN_PREFIX};
 use paapeos_core::model::{AuditOutcome, Principal};
+use paapeos_core::updates::index::Fit;
 use paapeos_core::updates::policy::When;
 use paapeos_core::updates::run::{recover, Recovery, Run, RunState, Trigger};
 use paapeos_core::updates::slots;
@@ -159,6 +160,7 @@ impl Updates {
     ) -> Result<(), String> {
         // Healthy once is not enough: it must stay so for the settling time,
         // with no container of the new version restarting.
+        // What says it does not settle is done at its first healthy read.
         let mut settling: Option<(tokio::time::Instant, u64)> = None;
         loop {
             tokio::time::sleep(self.poll).await;
@@ -166,6 +168,7 @@ impl Updates {
                 Ok(health) if health.failing => {
                     return Err("an instance of the new version cannot start".to_string())
                 }
+                Ok(health) if health.no_worse_than(before) && !updater.settles() => return Ok(()),
                 Ok(health) if health.no_worse_than(before) => match settling {
                     None => settling = Some((tokio::time::Instant::now(), health.restarts)),
                     Some((_, restarts)) if health.restarts > restarts => {
@@ -553,7 +556,19 @@ impl Updates {
                 "nothing here can apply this update: it is shown for a person to do",
             ));
         }
+        // Asked again now: the server may be another version since the scan.
+        if self.looks.fits(Some(candidate)) != Fit::Fits {
+            return Err(refused(
+                RefusalKind::Conflict,
+                format!(
+                    "{} {} does not work with this version of paapeOS",
+                    status.installed.item, candidate.version
+                ),
+            ));
+        }
         let (from, restore) = match &status.installed.installed {
+            paapeos_core::updates::Installed::App { exact, .. }
+            | paapeos_core::updates::Installed::Program { exact, .. } => (exact.clone(), None),
             paapeos_core::updates::Installed::Image { image, running } => (
                 image.to_string(),
                 // An unpinned tag may have moved since: what ran is the tag
@@ -563,7 +578,13 @@ impl Updates {
                     _ => None,
                 },
             ),
-            _ => return Err(refused(RefusalKind::Conflict, "only images are applied")),
+            paapeos_core::updates::Installed::Packages(_)
+            | paapeos_core::updates::Installed::Paapeos { .. } => {
+                return Err(refused(
+                    RefusalKind::Conflict,
+                    "only images, apps and programs are applied",
+                ))
+            }
         };
         self.new_run(
             status,
