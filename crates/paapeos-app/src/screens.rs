@@ -305,9 +305,10 @@ fn apps_block(tx: &Texts, title: String, data: &Section<Vec<App>>) -> Block {
                 .map(|app| Card {
                     title: display_name(app).to_string(),
                     eyebrow: (!app.category.is_empty()).then(|| app.category.clone()),
-                    subtitle: Some(host_of(&app.url).to_string()),
+                    // Someone may know an app is there and not where (ADR 49).
+                    subtitle: (!app.url.is_empty()).then(|| host_of(&app.url).to_string()),
                     status: Some(tx.status(app.health)),
-                    url: Some(app.url.clone()),
+                    url: (!app.url.is_empty()).then(|| app.url.clone()),
                     ..Card::default()
                 })
                 .collect(),

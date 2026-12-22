@@ -4,6 +4,7 @@
 
 use super::*;
 use paapeos_core::ports::StateStore;
+use paapeos_core::roster::Roster;
 
 const MEMBER: &str = "paapeos_member-token-0123456789abcdef";
 
@@ -13,23 +14,36 @@ fn with_credentials<S>(store: &Arc<S>, raw: &str) -> Router
 where
     S: SessionStore + AuditLog + StateStore + 'static,
 {
+    with_credentials_and_people(store, raw).0
+}
+
+fn with_credentials_and_people<S>(
+    store: &Arc<S>,
+    raw: &str,
+) -> (Router, Arc<std::sync::RwLock<Roster>>)
+where
+    S: SessionStore + AuditLog + StateStore + 'static,
+{
     let settings: auth::AuthSettings = toml::from_str(raw).unwrap();
     let audit = paapeos_app::audit::stamped(store.clone());
     let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
         .with_audit(audit.clone());
-    router(AppState {
+    let auth = Auth::from_settings(&settings)
+        .unwrap()
+        .with_sessions(store.clone(), audit.clone(), true)
+        .with_credentials(store.clone(), audit);
+    let people = auth.roster_handle();
+    let server = router(AppState {
         service: Arc::new(service),
         adapters: Vec::new(),
         config: Config::default(),
         server: ServerSettings::default(),
-        auth: Auth::from_settings(&settings)
-            .unwrap()
-            .with_sessions(store.clone(), audit.clone(), true)
-            .with_credentials(store.clone(), audit),
+        auth,
         i18n: I18n::load().unwrap(),
         sections: paapeos_core::sections::SectionCatalog::default(),
         version: "test",
-    })
+    });
+    (server, people)
 }
 
 fn three_tokens() -> String {
@@ -226,8 +240,12 @@ async fn a_role_is_never_raised_by_issuing_a_credential() {
         assert_eq!(answer.status, status, "{}", answer.body);
     };
 
-    // A viewer and a member issue nothing, not even below their role.
-    for (who, role) in [(VIEWER, "viewer"), (VIEWER, "member"), (MEMBER, "member")] {
+    // Nobody issues above their own role.
+    for (who, role) in [
+        (VIEWER, "operator"),
+        (MEMBER, "viewer"),
+        (MEMBER, "operator"),
+    ] {
         let body = format!(r#"{{"name":"x","kind":"agent","role":"{role}"}}"#);
         refused(
             &issue(&server, &bearer(who), &body).await,
@@ -368,4 +386,262 @@ async fn the_programs_page_issues_a_token_once_and_revokes_it() {
     )
     .await;
     assert_eq!(forged.status, StatusCode::FORBIDDEN);
+}
+
+/// The names of the credentials `token` is shown.
+async fn listed(server: &Router, token: &str) -> Vec<String> {
+    let list = call(
+        server,
+        "GET",
+        "/api/v1/credentials",
+        &[("authorization", &bearer(token))],
+        "",
+    )
+    .await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+    let mut names: Vec<String> = list.json()["credentials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|credential| credential["name"].as_str().unwrap().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+async fn revoke(server: &Router, by: &str, id: &str) -> StatusCode {
+    call(
+        server,
+        "DELETE",
+        &format!("/api/v1/credentials/{id}"),
+        &[("authorization", by)],
+        "",
+    )
+    .await
+    .status
+}
+
+async fn mcp(server: &Router, by: &str, method: &str, params: &str) -> String {
+    let body = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{params}}}"#);
+    let answer = call(
+        server,
+        "POST",
+        "/mcp",
+        &[
+            ("authorization", by),
+            ("content-type", "application/json"),
+            ("accept", "application/json, text/event-stream"),
+        ],
+        &body,
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    answer.body
+}
+
+fn made(answer: &Answer) -> (String, String) {
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.body);
+    (
+        bearer(answer.json()["token"].as_str().unwrap()),
+        answer.json()["credential"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string(),
+    )
+}
+
+#[tokio::test]
+async fn a_member_manages_the_programs_of_their_own_and_no_others() {
+    let store = Arc::new(MemoryStore::default());
+    let (server, people) = with_credentials_and_people(&store, &three_tokens());
+    let operator = bearer(OPERATOR);
+    let member = bearer(MEMBER);
+    let (lab, lab_id) = made(&issue(&server, &operator, r#"{"name":"lab","kind":"agent"}"#).await);
+
+    let answer = issue(
+        &server,
+        &member,
+        r#"{"name":"helper","kind":"agent","role":"member","reads":["messages"]}"#,
+    )
+    .await;
+    let (helper, helper_id) = made(&answer);
+    assert_eq!(answer.json()["credential"]["owner"], "kid");
+    assert_eq!(answer.json()["credential"]["reads"][0], "messages");
+    for body in [
+        r#"{"name":"m","kind":"machine","role":"member"}"#,
+        r#"{"name":"a","kind":"app","role":"member"}"#,
+        r#"{"name":"v","kind":"agent","role":"viewer"}"#,
+    ] {
+        let refused = issue(&server, &member, body).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    }
+
+    // Theirs and only theirs: another's is as if it were not there.
+    assert_eq!(listed(&server, MEMBER).await, ["helper"]);
+    assert_eq!(listed(&server, VIEWER).await, Vec::<String>::new());
+    assert_eq!(listed(&server, OPERATOR).await, ["helper", "lab"]);
+    assert_eq!(
+        revoke(&server, &member, &lab_id).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        revoke(&server, &bearer(VIEWER), &helper_id).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(whoami(&server, ("authorization", &lab)).await.status, 200);
+
+    // A program issues, sees and revokes nothing, not even beside itself.
+    let by_program = issue(
+        &server,
+        &helper,
+        r#"{"name":"child","kind":"agent","role":"member"}"#,
+    )
+    .await;
+    assert_eq!(by_program.status, StatusCode::FORBIDDEN);
+    let seen = call(
+        &server,
+        "GET",
+        "/api/v1/credentials",
+        &[("authorization", &helper)],
+        "",
+    )
+    .await;
+    assert_eq!(seen.status, StatusCode::FORBIDDEN, "{}", seen.body);
+    assert_eq!(
+        revoke(&server, &helper, &helper_id).await,
+        StatusCode::FORBIDDEN
+    );
+
+    // Over MCP the program has the sections and what it was granted.
+    let tools = mcp(&server, &helper, "tools/list", "{}").await;
+    for name in ["sections", "messages", "messages_thread"] {
+        assert!(
+            tools.contains(&format!("\"name\":\"{name}\"")),
+            "{name}: {tools}"
+        );
+    }
+    for name in [
+        "study",
+        "study_due",
+        "studio_photos",
+        "files_list",
+        "credentials_list",
+        "credential_create",
+    ] {
+        assert!(
+            !tools.contains(&format!("\"name\":\"{name}\"")),
+            "{name}: {tools}"
+        );
+    }
+    let refused = mcp(&server, &helper, "tools/call", r#"{"name":"study"}"#).await;
+    assert!(refused.contains("not shown to a member"), "{refused}");
+    // Over MCP, credentials stay an operator's, a person's own included.
+    let by_viewer = mcp(
+        &server,
+        &bearer(VIEWER),
+        "tools/call",
+        r#"{"name":"credential_create","arguments":{"name":"w","kind":"agent"}}"#,
+    )
+    .await;
+    assert!(by_viewer.contains("only an operator"), "{by_viewer}");
+
+    // Eight at most; revoking one of theirs makes room.
+    for n in 2..=paapeos_app::credentials::MAX_OWN_CREDENTIALS {
+        let body = format!(r#"{{"name":"own-{n}","kind":"client","role":"member"}}"#);
+        made(&issue(&server, &member, &body).await);
+    }
+    let one_more = r#"{"name":"one-more","kind":"agent","role":"member"}"#;
+    let full = issue(&server, &member, one_more).await;
+    assert_eq!(full.status, StatusCode::CONFLICT, "{}", full.body);
+    assert_eq!(revoke(&server, &member, &helper_id).await, StatusCode::OK);
+    assert_eq!(
+        whoami(&server, ("authorization", &helper)).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    let (again, _) = made(&issue(&server, &member, one_more).await);
+
+    // Taken out of the roster, their programs end.
+    assert_eq!(whoami(&server, ("authorization", &again)).await.status, 200);
+    *people.write().unwrap() = Roster::of_tokens([("phone".to_string(), Role::Operator)]);
+    assert_eq!(
+        whoami(&server, ("authorization", &again)).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn a_members_programs_page_offers_only_what_they_may_issue() {
+    let store = Arc::new(MemoryStore::default());
+    let server = with_credentials(&store, &three_tokens());
+    let (_, lab_id) = made(
+        &issue(
+            &server,
+            &bearer(OPERATOR),
+            r#"{"name":"lab","kind":"agent"}"#,
+        )
+        .await,
+    );
+    let (kid, _) = sign_in(&server, MEMBER, PHONE, false).await;
+    let page = call(&server, "GET", "/credentials", &[("cookie", &kid)], "").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    for offered in [
+        "value=\"member\"",
+        "value=\"agent\"",
+        "value=\"client\"",
+        "name=\"reads_messages\"",
+        "name=\"reads_photos\"",
+        "name=\"reads_study\"",
+        "name=\"reads_files\"",
+        "href=\"/credentials\"",
+    ] {
+        assert!(page.body.contains(offered), "{offered}: {}", page.body);
+    }
+    for kept in [
+        "value=\"viewer\"",
+        "value=\"operator\"",
+        "value=\"machine\"",
+        "value=\"app\"",
+        ">lab ",
+    ] {
+        assert!(!page.body.contains(kept), "{kept}: {}", page.body);
+    }
+    let csrf = csrf_in(&page.body);
+    let issued = call(
+        &server,
+        "POST",
+        "/credentials",
+        &[("cookie", &kid), FORM],
+        &format!(
+            "name=reader&kind=agent&role=member&expires_in_days=&reads_study=on&reads_files=on&csrf={csrf}"
+        ),
+    )
+    .await;
+    assert_eq!(issued.status, StatusCode::CREATED, "{}", issued.body);
+    assert!(issued.body.contains("paapeos_cred_"), "{}", issued.body);
+    let list = call(
+        &server,
+        "GET",
+        "/api/v1/credentials",
+        &[("authorization", &bearer(MEMBER))],
+        "",
+    )
+    .await;
+    let reads = list.json()["credentials"][0]["reads"].clone();
+    assert_eq!(
+        reads,
+        serde_json::json!(["study", "files"]),
+        "{}",
+        list.body
+    );
+    // A forged id revokes nothing of another's.
+    let revoked = call(
+        &server,
+        "POST",
+        "/credentials/revoke",
+        &[("cookie", &kid), FORM],
+        &format!("id={lab_id}&csrf={csrf}"),
+    )
+    .await;
+    assert_eq!(revoked.status, StatusCode::SEE_OTHER, "{}", revoked.body);
+    assert_eq!(listed(&server, OPERATOR).await, ["lab", "reader"]);
 }

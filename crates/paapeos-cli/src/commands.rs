@@ -1329,35 +1329,8 @@ pub(crate) fn show_invitation(
             ("seconds", &invitation.expires_in.to_string()),
         ],
     );
-    let qr = invitation_qr(&invitation.url, ctx.paint.color)?;
+    let qr = crate::qr::terminal(&invitation.url, ctx.paint.color)?;
     ctx.write(&format!("{heading}\n{}\n{qr}", clean(&invitation.url)))
-}
-
-/// Each character encodes two rows of modules, with a four-module
-/// quiet zone. Keep the background light on a dark terminal.
-fn invitation_qr(link: &str, color: bool) -> Result<String, CliError> {
-    use qrcodegen::{QrCode, QrCodeEcc};
-    let code = QrCode::encode_text(link, QrCodeEcc::Medium)
-        .map_err(|_| CliError::NotDone("invitation too long for a QR code".into()))?;
-    let mut rows = String::new();
-    for y in (-4..code.size() + 4).step_by(2) {
-        if color {
-            rows.push_str("\x1b[97;40m");
-        }
-        for x in -4..code.size() + 4 {
-            rows.push(match (code.get_module(x, y), code.get_module(x, y + 1)) {
-                (true, true) => ' ',
-                (false, false) => '█',
-                (false, true) => '▀',
-                (true, false) => '▄',
-            });
-        }
-        if color {
-            rows.push_str("\x1b[0m");
-        }
-        rows.push('\n');
-    }
-    Ok(rows)
 }
 
 /// `paapeos devices list`.

@@ -769,7 +769,8 @@ pub enum ShellCommand {
 #[derive(Debug, Clone, Subcommand)]
 pub enum AgentsCommand {
     /// Issue a credential for a program, with a name of its own in the
-    /// audit log; prints its token once. Operators only; audited.
+    /// audit log; prints its token once. Audited. An operator issues any; anyone
+    /// else, at most eight, to an agent or a client of their own.
     New {
         /// The program's name: letters, digits, - _ .
         name: String,
@@ -791,7 +792,8 @@ pub enum AgentsCommand {
         reason: Option<String>,
     },
     /// Every credential of a program: name, kind, role, who issued it,
-    /// when it ends. Never a token. Operators only.
+    /// when it ends. Never a token. Only your own, unless you are an
+    /// operator.
     #[command(visible_alias = "ls")]
     List,
     /// Revoke a credential: its next request is refused. Audited.
@@ -909,6 +911,11 @@ pub enum PoolCommand {
         /// cluster node gets an agent): only that machine may use it.
         #[arg(long, value_name = "ID")]
         machine: Option<MachineId>,
+        /// For a phone: show a QR code of the page that gives the line to
+        /// paste in its terminal app. Give a longer --ttl when the app is
+        /// not installed yet.
+        #[arg(long)]
+        phone: bool,
     },
     /// Drain a machine: it finishes what it runs and takes nothing new
     /// (operator; audited).
@@ -2707,6 +2714,7 @@ mod tests {
                     note,
                     server,
                     machine,
+                    phone: false,
                 }),
         } = cli.command
         else {

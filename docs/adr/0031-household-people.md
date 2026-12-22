@@ -89,7 +89,8 @@ Three questions had no written answer:
    with a confirmation (ADR 26).
 
 7. **MCP is unchanged for members**: it lists and calls only `sections` for
-   them (ADR 22). An agent reaches a person's things through its own
+   them (ADR 22), and for their programs also the reads they granted
+   ([ADR 52](0052-what-a-program-of-ones-own-reads.md)). An agent reaches a person's things through its own
    credential and that person's grant, never through a member's token used
    by a program.
 
@@ -105,8 +106,9 @@ Three questions had no written answer:
 - A person's own token handed to a program gives the program everything
   the person is. The documentation says to issue the program a credential
   instead.
-- A credential's grant reads for whoever issued it; since only operators
-  issue credentials, a member cannot yet give an agent their messages.
+- A credential's grant reads for whoever issued it. A member issues
+  credentials for programs of their own, and so gives an agent their messages
+  ([ADR 52](0052-what-a-program-of-ones-own-reads.md)).
 - Declaring `home` or `games` for members is a deliberate step, as every
   audience is (ADR 22).
 
