@@ -419,6 +419,45 @@ async fn pihole_with_a_wrong_password_is_unauthorized() {
     assert_eq!(fake.paths(), vec!["POST /api/auth"]);
 }
 
+/// Pi-hole 2026.12.0 counts the passwords it is checking within a second and
+/// answers 429 to the fourth, right or wrong.
+#[tokio::test]
+async fn pihole_read_five_ways_at_once_signs_in_one_at_a_time() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CHECKING: AtomicUsize = AtomicUsize::new(0);
+    async fn sign_in() -> Response {
+        let checking = CHECKING.fetch_add(1, Ordering::SeqCst) + 1;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        CHECKING.fetch_sub(1, Ordering::SeqCst);
+        if checking > 3 {
+            return StatusCode::TOO_MANY_REQUESTS.into_response();
+        }
+        axum::Json(json!({"session": {"valid": true, "sid": "sid-1"}})).into_response()
+    }
+    let (_, fake) = serve(pihole_answer, &[]).await;
+    let app = axum::Router::new()
+        .route("/api/auth", axum::routing::post(sign_in).delete(handle))
+        .fallback(handle)
+        .with_state(fake);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let file = password_file("pihole-at-once", "app-password");
+    let filter = PiHole::new(reqwest::Client::new(), &url, Some(file));
+    let (status, top, records, rules, leases) = tokio::join!(
+        filter.status(),
+        filter.top_blocked(10),
+        filter.records(),
+        filter.rules(),
+        filter.leases()
+    );
+    assert!(status.is_ok(), "{status:?}");
+    assert!(top.is_ok(), "{top:?}");
+    assert!(records.is_ok(), "{records:?}");
+    assert!(rules.is_ok(), "{rules:?}");
+    assert!(leases.is_ok(), "{leases:?}");
+}
+
 #[test]
 fn pihole_queries_say_what_was_blocked() {
     let body = json!({"queries": [
