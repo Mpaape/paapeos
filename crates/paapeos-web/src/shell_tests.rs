@@ -270,6 +270,60 @@ async fn wrong_preferences_are_refused_whole_and_nothing_changes() {
     assert_eq!(answer.json()["theme"], "auto");
 }
 
+#[tokio::test]
+async fn only_a_person_with_a_bearer_credential_is_marked_as_needing_no_token() {
+    const MARK: &str = "<meta name=\"paapeos-bearer\" content=\"true\">";
+    let lab = shell_lab(true, false);
+    for token in [OPERATOR, VIEWER, MEMBER] {
+        let page = call(
+            &lab,
+            "GET",
+            "/shell",
+            &[("authorization", &bearer(token))],
+            "",
+        )
+        .await;
+        assert!(page.body.contains(MARK), "{}", page.body);
+        assert!(!page.body.contains(token));
+        assert!(!page.body.contains("name=\"csrf-token\""));
+    }
+    let signed = call(
+        &lab,
+        "POST",
+        "/login",
+        &[("content-type", "application/x-www-form-urlencoded")],
+        &format!("token={OPERATOR}&next=%2F"),
+    )
+    .await;
+    let cookie = signed
+        .headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with(auth::SESSION_COOKIE))
+        .and_then(|v| v.split(';').next())
+        .unwrap()
+        .to_string();
+    let page = call(&lab, "GET", "/shell", &[("cookie", &cookie)], "").await;
+    assert!(page.body.contains("name=\"csrf-token\""), "{}", page.body);
+    assert!(!page.body.contains("paapeos-bearer"));
+    // The session's own command still needs its token.
+    let refused = call(
+        &lab,
+        "POST",
+        "/api/v1/commands",
+        &[("cookie", &cookie), ("content-type", "application/json")],
+        "{}",
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+
+    let nobody = shell_lab(true, true);
+    let page = call(&nobody, "GET", "/shell", &[], "").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(!page.body.contains("paapeos-bearer"));
+}
+
 fn csrf_in(page: &str) -> String {
     let marker = "name=\"csrf\" value=\"";
     let start = page.find(marker).expect("a form with a CSRF token") + marker.len();

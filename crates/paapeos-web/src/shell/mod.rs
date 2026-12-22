@@ -18,7 +18,7 @@ pub(crate) mod icons;
 pub(crate) mod page;
 pub(crate) mod wallpapers;
 
-use crate::auth::Caller;
+use crate::auth::{Caller, Via};
 use crate::Shared;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -513,6 +513,7 @@ pub(crate) async fn shell_page(
         attention,
         theme: &theme,
         csrf: caller.csrf.as_deref(),
+        bearer: caller.via == Via::Token && caller.is_person(),
         kept,
         centre: caller.is_person() && state.service.notifier().is_some(),
         lab,
