@@ -36,6 +36,9 @@ pub(crate) enum Open {
     Settings,
     /// The lab's topology, in a window.
     Topology,
+    /// Nothing: a member is told of a service and its state, with no address
+    /// to open (ADR 49).
+    Nothing,
 }
 
 /// One app of the shell.
@@ -112,9 +115,10 @@ pub(crate) struct Sources<'a> {
     pub lang: &'a str,
     /// The sections.
     pub sections: &'a SectionCatalog,
-    /// The service registry, with health.
+    /// The services the caller is served, with health: for a member, those a
+    /// rule of access grants them (ADR 49).
     pub services: &'a [ServiceStatus],
-    /// The web apps, when known.
+    /// The web apps, when known, cut the same way.
     pub apps: &'a [App],
     /// The installed apps.
     pub installed: &'a [InstalledApp],
@@ -122,9 +126,9 @@ pub(crate) struct Sources<'a> {
     pub topology_name: &'a str,
     /// The names of the shell's own apps: Services and Settings.
     pub own_names: (&'a str, &'a str),
-    /// Who looks (ADR 22): sections and apps outside their audience are
-    /// not drawn; the registry and the web apps are the lab's machinery,
-    /// for viewers and operators.
+    /// Who looks (ADR 22): sections and installed apps outside their
+    /// audience are not drawn, and the topology and the Services explorer
+    /// are for viewers and operators.
     pub caller: Option<&'a Principal>,
 }
 
@@ -272,14 +276,16 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             items: Vec::new(),
         });
     }
-    // The services of the registry: the real apps, with their logos.
+    // The services of the registry: the real apps, with their logos. A
+    // member's tile joins no group they are not shown.
+    let reachable = |id: &String| lab || shown(id);
     let mut urls: Vec<String> = Vec::new();
-    for status in src.services.iter().filter(|_| lab) {
+    for status in src.services {
         let info = &status.service;
         let section = info
             .modules
             .iter()
-            .find_map(|m| group_of_module(src.sections, *m))
+            .find_map(|m| group_of_module(src.sections, *m).filter(reachable))
             // One that feeds no module goes where its category says.
             .or_else(|| {
                 let url = info.url.as_deref()?.trim_end_matches('/');
@@ -287,14 +293,15 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
                     .apps
                     .iter()
                     .find(|app| app.url.trim_end_matches('/') == url)?;
-                section_of_category(src.sections, &app.category)
+                section_of_category(src.sections, &app.category).filter(reachable)
             });
         let open = match &info.url {
             Some(url) if url.starts_with("http://") || url.starts_with("https://") => {
                 urls.push(url.trim_end_matches('/').to_string());
                 Open::Url(url.clone())
             }
-            _ => Open::Service(info.id.clone()),
+            _ if lab => Open::Service(info.id.clone()),
+            _ => Open::Nothing,
         };
         items.push(Item {
             key: format!("svc:{}", slug(&info.id)),
@@ -307,7 +314,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         });
     }
     // Web apps the registry does not already show.
-    for app in src.apps.iter().filter(|_| lab) {
+    for app in src.apps {
         let url = app.url.trim_end_matches('/');
         if urls.iter().any(|known| known == url)
             || !(app.url.starts_with("http://") || app.url.starts_with("https://"))
@@ -318,7 +325,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         if key == "web:" || items.iter().any(|i| i.key == key) {
             continue;
         }
-        let section = section_of_category(src.sections, &app.category);
+        let section = section_of_category(src.sections, &app.category).filter(reachable);
         items.push(Item {
             key,
             name: short_name(&app.name).to_string(),
@@ -608,6 +615,59 @@ mod tests {
         assert_eq!(plex.open, Open::Url("https://plex.example.org".into()));
         let prom = built.items.iter().find(|i| i.key == "svc:prom").unwrap();
         assert_eq!(prom.open, Open::Service("prom".into()));
+    }
+
+    #[test]
+    fn a_member_has_a_tile_for_each_service_they_are_served() {
+        let sections = SectionCatalog::new(vec![toml::from_str(
+            "id = \"family\"\nicon = \"games\"\norder = 35\naudience = \"member\"\nnames = { en = \"Family\", es = \"Familia\", pt = \"Família\" }\n",
+        )
+        .unwrap()])
+        .unwrap();
+        let kid = Principal {
+            name: "kid".into(),
+            role: paapeos_core::model::Role::Member,
+        };
+        let services = [
+            service(
+                "plex",
+                "plex",
+                Module::Media,
+                Some("https://plex.example.org"),
+            ),
+            service("prom", "prometheus", Module::Monitoring, None),
+        ];
+        let apps = [App {
+            name: "Plex".into(),
+            url: "https://plex.example.org/".into(),
+            category: "family".into(),
+            source: AppSource::Declared,
+            health: Health::Up,
+        }];
+        let built = build(
+            &Sources {
+                lang: "en",
+                sections: &sections,
+                services: &services,
+                apps: &apps,
+                installed: &[],
+                topology_name: "Topology",
+                own_names: ("Services", "Settings"),
+                caller: Some(&kid),
+            },
+            &Arrangement::default(),
+        );
+        let keys: Vec<&str> = built.items.iter().map(|item| item.key.as_str()).collect();
+        assert_eq!(keys, ["s:family", "svc:plex", "svc:prom", "sys:settings"]);
+        // Media is no section of theirs: the tile goes by its category.
+        assert_eq!(built.items[1].section.as_deref(), Some("family"));
+        assert_eq!(
+            built.items[1].open,
+            Open::Url("https://plex.example.org".into())
+        );
+        // No address to open, and the Services explorer is not theirs.
+        assert_eq!(built.items[2].open, Open::Nothing);
+        assert_eq!(built.items[2].section, None);
     }
 
     #[test]
