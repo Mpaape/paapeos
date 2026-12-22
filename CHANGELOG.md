@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A [guide to playing games](docs/how-to/play-games.md): hosting RomM and keeping each person's saves, registering a gaming computer, pairing and the wake-up network rule, what was tried and what a person still has to see (#108).
 - The desktop client starts Moonlight: choosing an app of a gaming computer
   runs it on this computer, once the server shows the computer answers, and
   says so when Moonlight is not found. Pairing is still done inside Moonlight

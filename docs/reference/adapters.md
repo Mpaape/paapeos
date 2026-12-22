@@ -373,6 +373,8 @@ One person's inbox on a Matrix homeserver, through the [Client-Server API](https
 
 ## romm
 
+[Play games](../how-to/play-games.md) says how to host it, keep each person's saves and back it up.
+
 A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/) (read for and tried against RomM 5.5.2; each server also serves its own reference at `/api/docs`). `token_file` holds a client API token (`rmm_` and 64 hex characters, made in RomM under your profile's API tokens), with only the scopes `platforms.read` and `roms.read`. Shown in the section `games` ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), at `GET /api/v1/games`, searched at `GET /api/v1/games/library` and with `paapeos games`.
 
 | | |
@@ -386,6 +388,8 @@ A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/)
 
 
 ## sunshine
+
+[Play games](../how-to/play-games.md) says how to register a computer, pair a device and wake it.
 
 A gaming computer that streams with [Sunshine](https://docs.lizardbyte.dev/projects/sunshine/), played on a person's device with [Moonlight](https://moonlight-stream.org) ([ADR 50](../adr/0050-playing-games.md)). One `[[services]]` entry is one computer; `url` is where its Sunshine answers over plain HTTP (`http://tower.example.org:47989`). paapeOS says whether it is off, free or busy, wakes it, waits and hands over: it neither streams nor pairs, and pairing is done in Moonlight, once per device.
 
