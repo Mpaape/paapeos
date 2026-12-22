@@ -12,7 +12,9 @@ trap 'rm -rf "$work"' EXIT
 curl -fsSL --retry 3 -o "$work/wix.zip" \
   https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip
 echo "6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31  $work/wix.zip" | sha256sum -c -
-unzip -q "$work/wix.zip" -d "$work/wix"
+# Windows' own tar reads zip files; Git Bash may have no unzip.
+mkdir "$work/wix"
+"$(cygpath -S)/tar.exe" -xf "$work/wix.zip" -C "$work/wix"
 
 cp "$exe" "$work/paapeos-desktop.exe"
 "$work/paapeos-desktop.exe" icon "$work/paapeos.ico"

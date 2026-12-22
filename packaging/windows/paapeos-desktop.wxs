@@ -33,7 +33,7 @@
         <!-- Windows Installer wants a value of the person's registry as the
              key of a component that holds a shortcut (ICE43). -->
         <Component Id="StartMenu" Guid="2C459C84-7975-44CB-A425-14460208085A" Win64="yes">
-          <Shortcut Id="StartMenuShortcut" Name="paapeOS" Target="[#DesktopExe]"
+          <Shortcut Id="StartMenuShortcut" Name="paapeOS" Target="[INSTALLDIR]paapeos-desktop.exe"
                     WorkingDirectory="INSTALLDIR" Icon="paapeos.ico"/>
           <RegistryValue Root="HKCU" Key="Software\paapeOS\Desktop" Name="StartMenu" Type="integer" Value="1" KeyPath="yes"/>
         </Component>
