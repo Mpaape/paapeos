@@ -17,10 +17,15 @@ player. See [how to try it](../../docs/how-to/try-the-tv-prototype.md).
 
 ## Playing household media
 
-Choose Media on the television's home screen. After signing in, choose a
-source, library and film. This first direct-play slice uses Samsung AVPlay;
+Choose Library on the television's home screen. After signing in, choose a
+source, library and film. On a television the media server's own application
+plays it (`src/watch.rs`, ADR 62): the server is asked first, the
+application is then opened by the identifier the server gives, and what
+happened is asked when paapeOS comes back to the front. The player inside
+paapeOS is the fallback, for where there is no such application, and the
+screen says why. That player is a direct-play slice on Samsung AVPlay;
 the server must offer the media catalogue and an HTTPS stream. The TV passes
 the stream's short-lived cookie to AVPlay rather than sending the device
 credential to the player. Use the arrows and centre key to pause/resume or
 select native audio and subtitle tracks. Return stops the film and goes back
-to the library. The Android TV host does not yet support catalogue playback.
+to the title. The Android TV host does not yet support catalogue playback.
