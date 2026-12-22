@@ -2,7 +2,7 @@
 //! and per app of the project, each with its own version.
 //!
 //! Everything here is pure: the caller reads the release's files, the app
-//! manifests and the previous index, and writes what [`write`] gives back.
+//! manifests and the previous index, and writes what [`write()`] gives back.
 //! The format and its rules are those of [`paapeos_core::updates::index`].
 //!
 //! [ADR 59]: https://github.com/Mpaape/paapeos/blob/main/docs/adr/0059-updates-of-apps-and-programs.md
