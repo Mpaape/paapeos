@@ -266,7 +266,7 @@ the values the server knows of, on a best-effort basis.
 | `not_reconciled` | | it has not reported since the server started |
 | `draining` | | an operator drains it |
 | `on_battery` | `percent` | it is not plugged in, and `[pool.power]` refuses that |
-| `low_battery` | `percent`, `min` | its charge is under `min_battery_percent`, or has not risen far enough above it again |
+| `low_battery` | `percent`, `min` | its charge is under `min_battery_percent`, or has not risen far enough above it again; `min` is the charge from which it takes work again |
 | `hot` | `millicelsius` | it is at `max_temperature_celsius` or more, still cooling, or slowed down by heat |
 | `power_unknown` | | a phone that does not say whether it is plugged in |
 | `phone` | | a phone, and the task's profile leaves phones out |

@@ -92,7 +92,7 @@ impl PowerSettings {
         if let Some(percent) = power.battery_percent.filter(|_| resting.low) {
             reasons.push(Reason::LowBattery {
                 percent,
-                min: self.min_battery_percent,
+                min: self.enough_battery_percent(),
             });
         }
         if resting.hot {
@@ -129,7 +129,8 @@ pub enum Reason {
     LowBattery {
         /// The charge left.
         percent: u8,
-        /// The least `[pool.power]` asks for.
+        /// The charge from which it takes work again: the margin above
+        /// `min_battery_percent`.
         min: u8,
     },
     /// It is too hot, still cooling, or slowed down by the heat.

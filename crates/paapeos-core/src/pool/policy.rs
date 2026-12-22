@@ -296,17 +296,25 @@ impl PowerSettings {
             return Resting::default();
         };
         let max = i32::from(self.max_temperature_celsius);
-        let least = self.min_battery_percent;
         Resting {
             hot: power.throttled
                 || power.temperature_millicelsius.is_some_and(|t| {
                     t >= max * 1000 || (before.hot && t > (max - COOLING_MARGIN) * 1000)
                 }),
             low: power.battery_percent.is_some_and(|percent| {
-                percent < least
-                    || (before.low && percent < least.saturating_add(CHARGE_MARGIN).min(100))
+                percent < self.min_battery_percent
+                    || (before.low && percent < self.enough_battery_percent())
             }),
         }
+    }
+
+    /// The charge from which a machine that fell under
+    /// `min_battery_percent` takes work again.
+    #[must_use]
+    pub fn enough_battery_percent(&self) -> u8 {
+        self.min_battery_percent
+            .saturating_add(CHARGE_MARGIN)
+            .min(100)
     }
 }
 

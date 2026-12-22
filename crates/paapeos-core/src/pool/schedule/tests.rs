@@ -1190,10 +1190,23 @@ fn a_phone_that_is_unplugged_hot_or_silent_takes_nothing_new() {
         reasons_of(&decision, 5),
         [Reason::LowBattery {
             percent: 10,
-            min: 20
+            min: 25
         }]
     );
     assert_eq!(reasons_of(&decision, 6), [Reason::PowerUnknown]);
+
+    // Over the least but not by the margin yet, it says the charge it
+    // really takes work from.
+    let mut charging = vec![phone(1, power(22, true, 30))];
+    charging[0].resting.low = true;
+    let decision = schedule(&for_phones(1), &view(&charging, &[], &timing));
+    assert_eq!(
+        reasons_of(&decision, 1),
+        [Reason::LowBattery {
+            percent: 22,
+            min: 25
+        }]
+    );
 
     // A machine that stopped reporting says why it is left out, not what
     // its battery read back then.
