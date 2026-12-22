@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Invite a person's first device with a QR code** ([#74](https://github.com/Mpaape/paapeos/issues/74)): from a person's page in Settings, or with `paapeos people invite <name>`, an operator gets a link and QR code that signs the new device in as that person. It works once, for ten minutes, asks for the operator's own proof, and the person is told.
+
+### Fixed
+
+- Settings no longer offers to make an already shared folder or library one person's, which was always refused: it now offers to share it with them.
+
 ### Changed
 
 - The TV home menu keeps Library, Request a title and Apps in front. Open More for Activity, System and Diagnosis. Return restores the previous selection at each level.

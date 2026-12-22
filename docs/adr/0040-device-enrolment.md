@@ -55,6 +55,25 @@ before approving, unless told `--yes`.
 An operator grant requires the operator's own credential. A delegated
 session cannot stand in for this proof.
 
+### An invitation for a person (amended for ADR 44)
+
+An operator may name a person of the roster instead of a label and a role,
+from `/device/invite?for=<name>` in a browser, or with
+`{"person": "<name>"}` and their own token on `POST /api/v1/device/invite`
+(`paapeos people invite <name>`). The page asks for the operator's own proof,
+the token typed again or a fresh sign-in with the provider, as `/device?for=`
+does, and then shows the link and its QR code once, in an answer no cache
+keeps. The ticket, the fragment, the ten minutes and the single use are the
+same. What differs is the grant: the link **acts as that person for whoever
+opens it first**. Its session is bound to their place in the roster, not to
+the operator's credential, so it survives the operator signing out. At
+redemption the person must still be in the roster with the same role, or the
+invitation is spent unused; and they are told in their own notification
+centre before the device is let in: a notice that cannot be stored refuses
+the redemption and keeps the invitation. A program that redeems it is the
+person themselves, not a program of theirs. Single use, the ten minutes, the
+operator's proof, the audit record and the notice are the safeguards.
+
 ## Consequences
 
 A restart discards unused tickets. Remembered devices survive, so
