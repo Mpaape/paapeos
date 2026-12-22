@@ -1,5 +1,6 @@
 //! The native actions of the catalog, and the apps' granted ones.
 
+use paapeos_core::access::Level;
 use paapeos_core::api::actions::{ActionParam, ActionSource, ActionSpec};
 use paapeos_core::apps::{InstalledApp, ParamKind};
 use paapeos_core::model::Role;
@@ -113,9 +114,17 @@ pub const PEOPLE_SET: &str = "people_set";
 pub const PEOPLE_REMOVE: &str = "people_remove";
 /// Link a person to an account of a service, or unlink them.
 pub const PEOPLE_LINK: &str = "people_link";
+/// Say who may use a service, an installed app or a link (ADR 49).
+pub const ACCESS_SET: &str = "access_set";
 /// The people actions that are changes of settings: checked, dry-run,
 /// audited and undone as every other (ADR 44).
-pub const PEOPLE_SETTINGS: [&str; 4] = [PEOPLE_ADD, PEOPLE_SET, PEOPLE_REMOVE, PEOPLE_LINK];
+pub const PEOPLE_SETTINGS: [&str; 5] = [
+    PEOPLE_ADD,
+    PEOPLE_SET,
+    PEOPLE_REMOVE,
+    PEOPLE_LINK,
+    ACCESS_SET,
+];
 
 /// Whether `id` is an action of settings (ADR 30, 43).
 #[must_use]
@@ -280,6 +289,7 @@ fn settings() -> Vec<ActionSpec> {
                 optional_text("category", 64, "When set, it is also an app, in this group"),
                 optional_text("health_path", 512, "The path asked to learn whether it answers"),
                 object("options", json!({ "type": "object" }), "The adapter's own options, whole").optional(),
+                optional_text("private_to", 64, "For a new service, the person who alone may use it until access_set lets others; left out, whoever adds it. A program must give it"),
                 version(),
             ],
             ..Native::operator(
@@ -436,6 +446,26 @@ fn settings() -> Vec<ActionSpec> {
                 version(),
             ],
             ..Native::operator(PEOPLE_LINK, "Link a person to an account", "Link a person to their own folders, photos or inbox, or to one shared with them, or unlink them.")
+        }
+        .spec(),
+        Native {
+            dry_run: true,
+            params: vec![
+                choice("kind", &["service", "app", "link"], "What it is about: a service, an installed app, or a link of the configuration"),
+                text("id", 120, "The service's or the app's id, or the link's name"),
+                optional_text("person", 120, "The person's name; or give household"),
+                ActionParam::new("household", ParamKind::Boolean, "true: everyone who signs in as a person, instead of one person").optional(),
+                choice("may", &Level::ALL.map(Level::slug), "How far they get, each including the ones before it: discover (know it is there), open (its address), read (what it holds), operate (its actions); none takes it away").optional(),
+                object(
+                    "only",
+                    json!({ "type": ["array", "string"], "items": { "type": "string" } }),
+                    "For a service, the only capabilities they get: a list, or one per line; \"all\" for every one. Left out, those they have stay",
+                )
+                .optional(),
+                ActionParam::new("agents", ParamKind::Boolean, "Whether agents and apps get what the person behind them is granted").optional(),
+                version(),
+            ],
+            ..Native::operator(ACCESS_SET, "Say who may use something", "Grant one person, or the household, a service, an installed app or a link, or take it away. The first change of something without a rule starts from what each person's role gives them now. paapeOS shows or hides the entry; the service itself decides who gets in at its own address.")
         }
         .spec(),
         Native {

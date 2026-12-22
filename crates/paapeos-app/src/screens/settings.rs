@@ -15,13 +15,17 @@ use paapeos_core::presentation::ui::{
     Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
 };
 use paapeos_core::service::{AdapterInfo, Capability, TokenUse};
-use paapeos_core::settings::{credential_files, view, Origin, Overlay, SettingsPart, Version};
+use paapeos_core::settings::{
+    credential_files, names_people, view, Origin, Overlay, SettingsPart, Version,
+};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
+mod access;
 mod comms;
 mod people;
 
+pub use access::{access, who_may_use, Thing, ACCESS_ITEM};
 pub use comms::{comms, comms_route};
 pub use people::{people, person, People};
 
@@ -120,6 +124,13 @@ fn origin_text(tx: &Texts<'_>, basis: &Basis<'_>, key: &str) -> String {
 /// Who may change settings here: an operator, when changes are taken.
 fn may_change(tx: &Texts<'_>, basis: &Basis<'_>) -> bool {
     basis.enabled && tx.caller.is_some_and(|caller| caller.role.may_act())
+}
+
+/// Whether the caller reads the roster and who may use what: an operator
+/// person, never a viewer or a program (ADR 44).
+#[must_use]
+pub fn reads_roster(tx: &Texts<'_>) -> bool {
+    tx.asker.is_person() && tx.caller.is_some_and(|caller| caller.role.may_act())
 }
 
 /// What every part starts with: why the overlay is not applied, or that
@@ -1012,6 +1023,7 @@ pub fn interface(
 pub fn history(tx: &Texts<'_>, basis: &Basis<'_>, versions: &[Version]) -> Screen {
     let mut blocks = header(tx, basis);
     let may = may_change(tx, basis);
+    let roster = reads_roster(tx);
     if versions.is_empty() {
         blocks.push(tx.note(
             tx.t("settings.part.history"),
@@ -1044,7 +1056,12 @@ pub fn history(tx: &Texts<'_>, basis: &Basis<'_>, versions: &[Version]) -> Scree
                         Cell::text(time::rfc3339(version.at)),
                         Cell::text(version.by.clone()),
                         Cell::Tags {
-                            tags: version.keys.clone(),
+                            tags: version
+                                .keys
+                                .iter()
+                                .filter(|key| roster || !names_people(key))
+                                .cloned()
+                                .collect(),
                         },
                     ];
                     if may {

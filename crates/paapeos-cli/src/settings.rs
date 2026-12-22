@@ -62,6 +62,7 @@ pub(crate) async fn run(
             category,
             health_path,
             options,
+            private_to,
             test,
         } => {
             let mut fields = Map::new();
@@ -74,6 +75,7 @@ pub(crate) async fn run(
                 ("runs_on", runs_on),
                 ("category", category),
                 ("health_path", health_path),
+                ("private_to", private_to),
             ] {
                 if let Some(value) = value {
                     fields.insert(key.into(), json!(value));
