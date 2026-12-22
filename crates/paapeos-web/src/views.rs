@@ -12,6 +12,7 @@ use maud::{html, Html, DOCTYPE};
 use paapeos_app::device_login::Waiting as WaitingDevice;
 use paapeos_core::model::Module;
 use paapeos_core::model::{time, Principal, Role};
+use paapeos_core::people::Own;
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use paapeos_core::presentation::ui::Block;
@@ -503,6 +504,18 @@ pub(crate) fn signed_out_sso(cx: &Ctx, provider: &str, url: &str) -> Html {
     bare(cx, title, body)
 }
 
+/// "Reads ana's Messages, Photos": what a program approved from a device
+/// was granted (ADR 52).
+fn reads_of(cx: &Ctx, name: &str, reads: &[Own]) -> String {
+    let what: Vec<String> = reads
+        .iter()
+        .map(|own| cx.t(&format!("own.{}", own.slug())).to_string())
+        .collect();
+    cx.t("sessions.reads")
+        .replace("{person}", paapeos_core::credentials::holder(name))
+        .replace("{what}", &what.join(", "))
+}
+
 /// The Devices page: the sessions the caller may see, with a button to
 /// sign out of this one and to revoke each other one.
 pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
@@ -552,6 +565,9 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
                                             }
                                             @if let Some(from) = &session.approved_from {
                                                 span class="sub" { (cx.t("sessions.approved_from").replace("{device}", if from.is_empty() { cx.t("sessions.unknown_device") } else { from })) }
+                                            }
+                                            @if !session.reads.is_empty() {
+                                                span class="sub" { (reads_of(cx, &session.name, &session.reads)) }
                                             }
                                         }
                                         td data-label=(cx.t("sessions.who")) {
@@ -977,6 +993,16 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Html {
                                 label for="program" { (cx.t("device.program_name")) }
                                 input id="program" name="name" type="text" maxlength="64" pattern="[A-Za-z0-9._-]{1,64}" autocomplete="off" aria-describedby="program-hint";
                                 p id="program-hint" class="hint" { (cx.t("device.program_name_hint").replace("{approver}", &approver.name)) }
+                                fieldset aria-describedby="reads-hint" {
+                                    legend { (cx.t("device.reads")) }
+                                    @for own in Own::ALL {
+                                        div class="remember" {
+                                            input id=(format!("reads-{}", own.slug())) name=(format!("reads_{}", own.slug())) type="checkbox" value="on";
+                                            label for=(format!("reads-{}", own.slug())) { (cx.t(&format!("own.{}", own.slug()))) }
+                                        }
+                                    }
+                                    p id="reads-hint" class="hint" { (cx.t("device.reads_hint")) }
+                                }
                             }
                             @if person.as_ref().map_or(approver.role, |p| p.role).may_act() {
                                 (proof_field(cx, provider.as_ref(), "device.confirm_token", "device.confirm_token_hint"))

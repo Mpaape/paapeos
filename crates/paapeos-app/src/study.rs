@@ -539,6 +539,9 @@ mod tests {
             reads: vec![Own::Study],
         }));
         assert_eq!(service.study(&granted).await.unwrap().decks[0].deck, deck);
+        // The grant covers changing them too, as the approval page says.
+        service.delete_deck(&granted, deck.id).await.unwrap();
+        assert!(service.study(&member).await.unwrap().decks.is_empty());
     }
 
     #[tokio::test]

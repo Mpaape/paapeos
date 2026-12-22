@@ -1,7 +1,7 @@
-//! The game libraries (`/api/v1/games...`, ADR 26).
+//! The game libraries (`/api/v1/games...`, ADR 26, ADR 50).
 
 use crate::{Client, ClientError};
-use paapeos_core::games::GamesView;
+use paapeos_core::games::{GameBrowse, GameQuery, GamesView};
 use paapeos_core::presentation::ui::Screen;
 
 impl Client {
@@ -21,5 +21,75 @@ impl Client {
     /// Any [`ClientError`].
     pub async fn games_screen(&self) -> Result<Screen, ClientError> {
         self.get("api/v1/games/ui").await
+    }
+
+    /// `GET /api/v1/games/library`: the page of games each library finds.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn games_library(&self, query: &GameQuery) -> Result<GameBrowse, ClientError> {
+        self.get(&format!("api/v1/games/library{}", query_string(query)))
+            .await
+    }
+
+    /// `GET /api/v1/games/library/ui`: what a search found, as a screen.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn games_library_screen(&self, query: &GameQuery) -> Result<Screen, ClientError> {
+        self.get(&format!("api/v1/games/library/ui{}", query_string(query)))
+            .await
+    }
+}
+
+/// `query` as the parameters of a path, `?` included; nothing for the plain
+/// first page.
+fn query_string(query: &GameQuery) -> String {
+    let mut pairs = Vec::new();
+    if let Some(search) = &query.search {
+        pairs.push(format!("search={}", crate::apps::encode(search)));
+    }
+    if let Some(platform) = &query.platform {
+        pairs.push(format!("platform={}", crate::apps::encode(platform)));
+    }
+    if query.favourites {
+        pairs.push("favourites=true".to_string());
+    }
+    if query.playable {
+        pairs.push("playable=true".to_string());
+    }
+    if query.offset > 0 {
+        pairs.push(format!("offset={}", query.offset));
+    }
+    if let Some(limit) = query.limit {
+        pairs.push(format!("limit={limit}"));
+    }
+    if pairs.is_empty() {
+        return String::new();
+    }
+    format!("?{}", pairs.join("&"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_search_becomes_a_query_string() {
+        assert_eq!(query_string(&GameQuery::default()), "");
+        let query = GameQuery {
+            search: Some("ratchet & clank".into()),
+            platform: Some("ps2".into()),
+            favourites: true,
+            playable: true,
+            offset: 30,
+            limit: Some(5),
+        };
+        assert_eq!(
+            query_string(&query),
+            "?search=ratchet%20%26%20clank&platform=ps2&favourites=true&playable=true&offset=30&limit=5"
+        );
     }
 }
