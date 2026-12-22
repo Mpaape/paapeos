@@ -344,13 +344,10 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             words: vec![app.category.clone(), app.name.clone()],
         });
     }
-    // Installed apps, in the section their manifest names.
+    // Installed apps the caller sees, in the section their manifest names.
     for installed in src.installed {
         let info = &installed.manifest.app;
-        if installed.state != AppState::Enabled
-            || !info.audience.admits(src.caller)
-            || !shown(info.section.as_str())
-        {
+        if installed.state != AppState::Enabled || !shown(info.section.as_str()) {
             continue;
         }
         let section = src

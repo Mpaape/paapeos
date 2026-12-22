@@ -107,7 +107,9 @@ says.
 
 To **upgrade**, run `install` again with the new binary; no token is needed
 once the machine joined. The service restarts, giving what runs its grace
-period.
+period. On Linux with systemd the agent can also upgrade itself when the
+server asks for it: add `--upgrades patch` (or `minor`, or `any`) to
+`install` ([Upgrades](../reference/agent.md#upgrades)).
 
 The units come from [`deploy/agent`](../../deploy/agent/README.md). The
 systemd unit lets tasks write only in the agent's directory and their own

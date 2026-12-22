@@ -1,12 +1,14 @@
 //! The adapters of updates (ADR 34): container registries, OSV.dev, CISA's
 //! known exploited catalogue, EPSS, the images of Kubernetes clusters and
 //! their change, change requests in Forgejo or Gitea, and the packages
-//! inside image layers.
+//! inside image layers. [`index`] reads the indexes of apps and programs
+//! (ADR 59).
 //!
 //! [`build`] makes them from the configuration: only what `[updates]` turns
 //! on, so nothing is called that the operator did not name.
 
 pub mod forge;
+pub mod index;
 pub mod kubernetes;
 pub mod layers;
 pub mod oci;

@@ -81,9 +81,9 @@ Not promises; the order the work makes sense in. What has shipped is in
 
 ## Next
 
-1. **Try every new adapter against live products.** Those of 0.10 were
-   written from the products' API documentation and tested against fake
-   servers.
+1. **Try `opnsense`, `plex` and `tailscale` against live products.** They
+   need a virtual machine or an account
+   ([what was tried](reference/adapters.md#tried-against-live-products)).
 2. **The pool, further.** Sending input bundles from the server, files a
    task keeps after it ends, more runners (virtual machines), and Windows
    job objects for the process runner.
@@ -95,15 +95,11 @@ Not promises; the order the work makes sense in. What has shipped is in
    node lists without Kubernetes, Proxmox and libvirt (virtual machines),
    Jellyfin (media), TrueNAS.
 5. **The household, further.** A member giving their own agent their own
-   things (only operators issue credentials today), and the terminal
-   interface opening a conversation and a deck.
+   things (only operators issue credentials today).
 6. **Native clients** (Android) in Rust, on top of
    `/api/v1/` and the block contract; the desktop and Android TV ones are
-   in place. Next
-   for it: the shell's buttons that run commands, which still ask for a
-   browser session; the shell's preferences of the person who approved it
-   rather than its own, packages per system that wrap the same binary, and
-   notifications of the system.
+   in place. Next for the desktop: the shell's preferences of the person who
+   approved it rather than its own, and notifications of the system.
 7. **paapeOS on Samsung TVs** (Tizen). One app installed
    once, from which the household opens everything it watches:
    - **Its own media plays inside the app.** Libraries, what is being

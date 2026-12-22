@@ -161,10 +161,10 @@ publishes its release without them, and the notes say so.
 
 ### Left for later
 
-- The agent upgrading itself when the server is upgraded.
+- The agent upgrading itself when the server is upgraded (done for systemd:
+  [ADR 53](0053-agent-upgrades.md)).
 - Packages for televisions.
 - A signed macOS package (it needs a paid Apple developer account).
-- An MSI of the desktop application, once there is one.
 - The install scripts as files of each release. A copy that carries no
   checked sums refuses to run, and the release workflow would have to fill
   one in from its own `SHA256SUMS`; until then only the server serves them.
@@ -193,7 +193,24 @@ link what the server runs. `[pool.upgrade]` makes the heartbeat's answer name
 the installers' version to machines that run an older one, inside a night
 window and a few at a time, and only after the server checked that release.
 The name is a request, not proof: an agent that upgrades itself has to check
-the release's signature before it runs anything from it.
+the release's signature before it runs anything from it. How it does is
+[ADR 53](0053-agent-upgrades.md).
+
+## Amendment: the desktop client
+
+A release also carries `paapeos-desktop` ([ADR 42](0042-desktop-client.md)):
+archives for Linux (x86-64), macOS (both processors) and Windows (x86-64), an
+MSI, a winget manifest and a Homebrew formula for macOS. Its window is the
+system's webview, so the Linux build cannot be static: it is made on Ubuntu
+22.04 and needs glibc 2.35 and WebKitGTK 4.1.
+
+- The MSI is a package apart from the agent's, in a directory of its own: a
+  computer in the pool and one that shows the shell are different choices.
+  Its shortcut is in everyone's Start menu, and the C runtime is linked in.
+- No Debian or RPM package: `paapeos-desktop install` makes the menu entry
+  from the archive, for the person alone.
+- Neither Windows' nor macOS's certificate is bought. The systems warn, and
+  the signed `SHA256SUMS` is what proves the files, as for every other form.
 
 ## Alternatives
 

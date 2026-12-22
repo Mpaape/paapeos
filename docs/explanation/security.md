@@ -55,17 +55,19 @@ Even in open mode, actions need an operator token.
 
 ### What a rule of access cuts, and what it cannot
 
-With rules under [`[access]`](../reference/configuration.md#access), each request is answered from a view of the server cut to its caller, chosen once, before any route: the providers, the registry, the apps and the agents the caller is not granted are not in it. A route or a tool added later is cut without knowing about it. A hidden id answers as one that does not exist, and actions need `operate` besides the role they always needed. Rules change with the settings: a saved change applies from the next request, and a stream of media that is running ends.
+With rules under [`[access]`](../reference/configuration.md#access), each request is answered from a view of the server cut to its caller, chosen once, before any route: the providers, the registry, the apps, the installed apps and the agents the caller is not granted are not in it. A route or a tool added later is cut without knowing about it. A hidden id answers as one that does not exist, and actions need `operate` besides the role they always needed. Rules change with the settings: a saved change applies from the next request, and a stream of media that is running ends.
 
 A program has what its person has: a device approved from their account always, an agent or an app they issued a credential for where the rule says `agents = true`. A program of nobody, an installed app reading with its own secret and a reader of an open server get nothing of what has a rule.
 
 What a rule does **not** do:
 
-- **It does not close the product.** paapeOS does not stand in front of it. Whoever knows its address reaches it, and it decides by itself who gets in.
+- **It does not close the product.** paapeOS does not stand in front of it. Whoever knows its address reaches it, and it decides by itself who gets in. Some products have accounts of their own, some have one login for everyone, and some ask nobody to sign in; the column "Accounts" of [the adapters reference](../reference/adapters.md#summary), `/api/v1/adapters` and the service's page in Settings say which. For one that does not tell people apart, keep its address off the networks of whoever should not use it, or [put it behind your identity provider](../how-to/put-apps-behind-the-same-provider.md). A plain link, and a service of the `web` adapter, are an address and nothing more.
 - **It does not silence other services.** An alert, a health check, a workload, a container, a machine, a DNS record or an update may carry the name of a hidden service, because a service the reader does see says it. Hide that one too, or grant only some of its capabilities (`only`).
 - **It does not cut what the owner wrote**: the inventory, the links of `[topology]`, the names under `[network]` and the notes file are given whole to whoever reads the lab.
 - **It does not keep it from who administers the server.** Operators find every service in Settings and may change the rules, which is audited.
-- Not yet: installed apps, the event log, notifications and the audit log follow the role and the audience alone.
+- **It does not call back what was sent.** A message already delivered to a channel, the copy of it in the notification centre included, stays. A notification of an event is left out once a rule hides what it is about.
+
+Events are checked one by one against the rules in force when they are told: the log, a stream that was already open, a notification when it is delivered and again when it is read, and the messages of `[[comms.events]]`. An audited action names what it acted on in free text, so whoever has anything hidden from them reads, in the events and in the audit log, only the actions they carried out; an operator who administers the server reads the whole audit log. Subscribers who sign in with the identity provider are not in `[people]`, so what has a rule is notified to them only when the rule names them.
 
 ### Actions
 

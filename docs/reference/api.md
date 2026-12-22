@@ -844,7 +844,9 @@ What each device asked one filter for: `{"queries": [{"at", "client", "name", "b
 
 ### `GET /api/v1/audit?limit=100`
 
-The audit log, newest first, as a section of events (at most 1000). Each attempt appears twice: `requested`, written before anything changes, then its result. Refusals appear once.
+The audit log, newest first, as a section of events (at most 1000). Each attempt appears twice: `requested`, written before anything changes, then its result. Refusals appear once. A caller from whom a rule of
+[`[access]`](configuration.md#access) hides anything reads only their own
+actions, unless they are an operator.
 
 Filters, each optional, all of them applied: `actor` (exactly, such as
 `phone/hermes`), `action` (exactly, such as `credential.create`), `target`
@@ -1145,7 +1147,9 @@ version, or a changed manifest under the same version, is refused.
 
 **Events** (`GET /api/v1/events`) come in pages of `{events, next,
 missed}`: ask again with `after=<next>`. `missed` counts the events the
-log's retention dropped before they could be read. The stream
+log's retention dropped before they could be read. Events about what a rule of
+[`[access]`](configuration.md#access) hides from the caller are left out, so a
+page may be empty and still move `next`. The stream
 (`GET /api/v1/events/stream`) sends each event as a server-sent event whose
 `id` is its sequence number and whose `event` is its kind; a client that
 reconnects with `Last-Event-ID` misses nothing the log still keeps, and a

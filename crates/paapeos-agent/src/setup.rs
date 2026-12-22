@@ -33,7 +33,7 @@ use anyhow::Context as _;
 use paapeos_client::{Client, ClientConfig, ClientError};
 use paapeos_core::api::pool::JoinRequest;
 use paapeos_core::model::time::now_unix;
-use paapeos_core::pool::validate_name;
+use paapeos_core::pool::{validate_name, UpgradeMode};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -123,11 +123,14 @@ pub struct RunOptions {
     /// What the agent announces as free: measured, unless the machine
     /// shares its host with others that must not count as its load.
     pub load: crate::facts::Load,
+    /// How far the owner lets the agent ask for upgrades (ADR 53): what the
+    /// installed root helper takes.
+    pub upgrades: UpgradeMode,
 }
 
 impl Default for RunOptions {
     /// Ten seconds of grace, Podman or else Docker, the agent's own bundle
-    /// directory and the default output buffer.
+    /// directory, the default output buffer and no upgrades.
     fn default() -> RunOptions {
         RunOptions {
             grace: Duration::from_secs(10),
@@ -135,6 +138,7 @@ impl Default for RunOptions {
             bundles: None,
             log_buffer_bytes: crate::logs::PENDING_DEFAULT_BYTES,
             load: crate::facts::Load::Measured,
+            upgrades: UpgradeMode::Off,
         }
     }
 }
@@ -346,6 +350,7 @@ pub async fn agent(
         log_buffer_bytes: options.log_buffer_bytes,
         hidden: vec![state.credential.clone()],
         load: options.load,
+        upgrades: options.upgrades,
     })
 }
 

@@ -104,7 +104,7 @@ pub fn decide(address: &str, view: View<'_>, listing: Option<&Listing>) -> Step 
         };
     };
     if let Ok(url) = Url::parse(address.trim()) {
-        if url.origin() == local.origin() {
+        if is_shell(&url, local) {
             return match url.path().strip_prefix("/service/") {
                 Some(rest) => named(
                     rest.split('/').next().unwrap_or_default(),
@@ -122,6 +122,14 @@ pub fn decide(address: &str, view: View<'_>, listing: Option<&Listing>) -> Step 
         Destination::Browser(url) if listing.is_none() && url.scheme() != "mailto" => Step::Ask,
         other => step(other, local),
     }
+}
+
+/// Whether the page at `address` is one of the shell drawn from `local`. The
+/// client's own pages have no address there, so this tells the two apart when
+/// Android's Back returns from one to the other.
+#[must_use]
+pub fn is_shell(address: &Url, local: &Url) -> bool {
+    address.origin() == local.origin()
 }
 
 /// Whether the screen of `app` may show `address` itself: the desktop's rule
@@ -377,6 +385,24 @@ mod tests {
         }
         for bad in ["", "a%20b", "x.y", &"a".repeat(129)] {
             assert_eq!(at(bad), Step::Refuse, "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_a_page_of_its_private_origin_is_the_shells() {
+        let local = url(LOCAL);
+        for page in ["shell", "sessions?x=1", "service/grafana"] {
+            assert!(is_shell(&url(&format!("{LOCAL}{page}")), &local), "{page}");
+        }
+        for page in [
+            // What Android calls a page of the client's own.
+            "about:blank",
+            "data:text/html,x",
+            SERVER,
+            "http://other.localhost:45678/shell",
+            "http://0123456789abcdef.localhost:45679/shell",
+        ] {
+            assert!(!is_shell(&url(page), &local), "{page}");
         }
     }
 

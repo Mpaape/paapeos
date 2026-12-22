@@ -44,7 +44,7 @@ read from them.
 ## Adding a kind of service (a new adapter)
 
 1. A new file in `crates/paapeos-providers/src/` that implements a port from `paapeos-core::ports`. Keep parsing in pure functions and test it without a network.
-2. One entry in `ADAPTERS` in `registry.rs`: name, summary, capabilities, options, whether it reads `token_file` (`TokenUse`) and the function that builds it. A test builds every adapter and checks it delivers only the capabilities it declares.
+2. One entry in `ADAPTERS` in `registry.rs`: name, summary, capabilities, options, whether it reads `token_file` (`TokenUse`), whether the product tells people apart (`Accounts`) and the function that builds it. A test builds every adapter and checks it delivers only the capabilities it declares.
 3. A line with its description in each file of `locales/` (`adapter.<name>`).
 4. Its options and the endpoints it calls in [the adapter reference](../reference/adapters.md), and test fixtures of its answers in `crates/paapeos-providers/tests/fixtures/<adapter>/`.
 

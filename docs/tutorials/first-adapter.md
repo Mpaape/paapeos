@@ -146,6 +146,7 @@ Adapter {
     needs_url: true,
     options: &[],
     token: TokenUse::Optional,
+    accounts: Accounts::Unknown,
     build: pinger,
 },
 ```

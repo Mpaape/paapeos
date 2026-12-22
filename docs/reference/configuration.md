@@ -226,8 +226,8 @@ without that, no script is served and the page says why.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `enabled` | boolean | `true` | Whether the scripts are served and the enrolment page shows the lines (with `[pool] enabled`). |
-| `releases` | string | the project's releases on GitHub | Where the release files are, one directory per version (`v0.12.0/`): a mirror for a network without internet access. `http://` is allowed for a mirror; the signature is checked either way. No `user:password@`: the address is written into the public scripts. |
-| `repository` | string | the project's | `owner/name` of the repository whose release workflow must have signed. |
+| `releases` | string | the project's releases on GitHub | Where the release files are, one directory per version (`v0.12.0/`): a mirror for a network without internet access. The project's [index of apps and programs](update-index.md#where-the-projects-index-is-and-a-mirror-of-it) and its files are read from there too, whether or not `enabled` is on. `http://` is allowed for a mirror; the signature is checked either way. No `user:password@`: the address is written into the public scripts. |
+| `repository` | string | the project's | `owner/name` of the repository whose release workflow must have signed, the project's index included. |
 | `version` | string | this server's | The version of the agent the scripts install. |
 
 ### `[pool.power]`
@@ -253,7 +253,9 @@ Which newer agent version the server asks the machines to run, and when
 install (`[pool.install] version`), so a `mode` other than `"off"` needs
 `[pool.install] enabled = true`. It is named only after the release passed the
 signature check, never an older one and never a pre-release. The server only
-asks: agents of this release do not upgrade themselves yet.
+asks: a machine upgrades its agent if its owner allowed it there, with
+[`paapeos-agent install --upgrades`](agent.md#upgrades), and no further than
+that allows.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
@@ -428,7 +430,7 @@ One channel. `<name>` is 1 to 64 letters, digits and `- _ .`. Every table has `a
 | `topics` | list of strings | required | `health`, `actions`, `apps`, `tasks` or `app:<id>`. |
 | `kind` | string | `"notice"` | The messages' kind. |
 | `priority` | string | `"normal"` | Their priority. |
-| `to` | list of strings | required | User names, or e-mail addresses (with `@`). |
+| `to` | list of strings | required | User names, or e-mail addresses (with `@`). An event about something with a rule of [`[access]`](#access) goes only to the users it is granted to, never to an address. |
 
 How to: [send your first message](../tutorials/send-your-first-message.md), [set up e-mail, push and webhooks](../how-to/set-up-communications.md).
 
@@ -445,6 +447,7 @@ Updates ([ADR 34](../adr/0034-updates.md), [reference](updates.md)). Off by defa
 | `settle_seconds` | integer | `120` | Seconds it must then stay healthy, with no container of the new version restarting, 0 to 3600. |
 | `notify` | list of strings | `[]` | Users of `[comms]` who get the monthly summary and the alerts. |
 | `self_image` | string | none | The image paapeOS is published as, to tell a newer server version. |
+| `index_hours` | integer | `12` | Hours between two looks at the indexes of apps and programs, at least 1. |
 
 ### `[updates.sources]`
 
@@ -455,7 +458,17 @@ Updates ([ADR 34](../adr/0034-updates.md), [reference](updates.md)). Off by defa
 | `osv` | boolean | `false` | Send package names and versions to OSV.dev for advisories. |
 | `kev` | boolean | `false` | Download CISA's catalogue of known exploited vulnerabilities, once a day. |
 | `epss` | boolean | `false` | Send CVE ids to FIRST's EPSS for their exploit prediction. |
+| `index` | boolean | `false` | Read the project's [index of apps and programs](update-index.md), from the release source (`[pool.install] releases` and `repository`). |
 | `osv_url`, `kev_url`, `epss_url` | string | the public services | Another address (a mirror). |
+
+### `[[updates.indexes]]`
+
+An [index of apps and programs](update-index.md) that somebody else publishes. Nothing signs it: what it lists is trusted only for its address and the SHA-256 of each file.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `id` | slug | required | The id the index's file says, unique, never `paapeos`. |
+| `address` | string | required | Where the file is: `https://`, or `http://` to this computer, with no credentials. |
 
 ### `[updates.window]` and `[updates.nights]`
 
@@ -512,6 +525,7 @@ Items declared in a git repository: a change is proposed there as a branch and a
 | `registries.allow_http` | boolean | `false` | Plain HTTP, for a registry on the lab's own network. |
 | `limits.layer_mib` | integer | `512` | The largest layer read. |
 | `limits.image_mib` | integer | `2048` | The largest image read. |
+| `limits.file_mib` | integer | `512` | The largest file of an index downloaded. |
 
 ## `[studio]`
 
@@ -889,9 +903,10 @@ Who reaches one service, one installed app or one link
 decides, so a viewer reads every service, an operator operates them and a
 member sees none.
 
-The server enforces the rules of services and links on every page, route, MCP
-tool and action: what somebody is not granted does not exist for them. Rules of
-installed apps are read and checked, and not enforced yet; `--check` says so.
+The server enforces the rules on every page, route, MCP tool and action: what
+somebody is not granted does not exist for them. Events, notifications and the
+messages of [`[[comms.events]]`](#commsevents) follow them too
+([how](../how-to/follow-events-and-notifications.md#what-the-rules-of-access-leave-out)).
 What a rule cannot hide is in the
 [security model](../explanation/security.md#what-a-rule-of-access-cuts-and-what-it-cannot).
 
@@ -910,7 +925,7 @@ household = "open"
 | Table | What it is about |
 |---|---|
 | `access.services.<id>` | The `[[services]]` entry with that id, also where it is listed among the apps. |
-| `access.apps.<id>` | The installed app with that id. |
+| `access.apps.<id>` | The installed app with that id. Its rule replaces the audience of its manifest and its section. |
 | `access.links.<slug>` | The `[[apps]]` entry whose name gives that slug: the name in lowercase, with a hyphen for each run of anything but letters and digits. |
 
 Each table takes:

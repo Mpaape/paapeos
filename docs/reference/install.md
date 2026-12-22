@@ -120,6 +120,16 @@ it as root to sign in, for example with
 systemd gives the service its own credential copy; the root-only file is not
 readable by other local users.
 
+## The desktop client
+
+What to check first, and the warnings to expect, are in
+[the how-to](../how-to/run-the-desktop-client.md#download-and-install-it).
+
+| System | What to run | What it installs | How to remove it |
+|---|---|---|---|
+| Windows 10 or 11, x86-64 | `msiexec /i paapeos-desktop-<version>-x86_64.msi`, or open it | the program in `C:\Program Files\paapeOS Desktop`, and **paapeOS** in everyone's Start menu | *Apps and features*, or `msiexec /x paapeos-desktop-<version>-x86_64.msi` |
+| macOS, or Linux on x86-64 with glibc 2.35 and WebKitGTK 4.1 | `paapeos-desktop install`, from the release's `paapeos-desktop-<version>-<target>.tar.gz` | **paapeOS** in your own applications or menu | `paapeos-desktop uninstall`, then delete the program |
+
 ## The Android client
 
 | System | What to run | What it installs | How to remove it |
@@ -130,10 +140,9 @@ readable by other local users.
 
 Planned separately (ADR 43), and not done by this release:
 
-- an agent that upgrades itself when the server is upgraded;
+- an agent that upgrades itself on macOS, Windows or OpenRC; with systemd it
+  does, where its owner allows it ([Upgrades](agent.md#upgrades));
 - a signed macOS package (`.pkg`);
-- an MSI of the desktop application (there is none yet; only the agent has
-  one);
 - the install scripts as files of a release: only a paapeOS server serves
   them, filled in from a release it checked;
 - a published Homebrew tap and a winget entry: the release carries the

@@ -608,6 +608,7 @@ person = "ana"
             needs_url: false,
             options: vec!["path".into(), "person".into(), "readers".into()],
             token: TokenUse::None,
+            accounts: Default::default(),
         }];
         run(&Texts {
             i18n: &i18n,
