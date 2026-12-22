@@ -260,6 +260,78 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  desktop:
+    # The desktop client (ADR 42), whose window is the system's own webview:
+    # no static musl build on Linux, but one on an older glibc (2.35), for
+    # the distributions that came after it. No Debian or RPM package.
+    name: paapeos-desktop ${{ matrix.target }}
+    needs: [meta, checks]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+          - target: aarch64-apple-darwin
+            os: macos-15-intel
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.meta.outputs.version }}
+      # The C runtime inside the program: a new Windows does not have it.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: ${{ matrix.target }}
+          cache-key: release-desktop-${{ matrix.target }}
+      - name: The system's webview (Linux)
+        if: runner.os == 'Linux'
+        run: bash .github/scripts/apt-install.sh libwebkit2gtk-4.1-dev libgtk-3-dev
+      - name: Build
+        shell: bash
+        run: cargo build --release --locked --target "$TARGET" -p paapeos-desktop --features window
+      - name: Package
+        shell: bash
+        run: |
+          name="paapeos-desktop-$VERSION-$TARGET"
+          mkdir -p "pkg/$name" dist
+          cp LICENSE "pkg/$name/"
+          cp crates/paapeos-desktop/README.md "pkg/$name/README.md"
+          if [[ "$TARGET" == *windows* ]]; then
+            cp "target/$TARGET/release/paapeos-desktop.exe" "pkg/$name/"
+            (cd pkg && 7z a -tzip "../dist/$name.zip" "$name")
+          else
+            cp "target/$TARGET/release/paapeos-desktop" "pkg/$name/"
+            tar -C pkg -czf "dist/$name.tar.gz" "$name"
+          fi
+      - name: Start it
+        # Not the arm64 one: it is built on an Intel Mac.
+        if: matrix.target != 'aarch64-apple-darwin'
+        shell: bash
+        run: '"target/$TARGET/release/paapeos-desktop" --version | grep -F "$VERSION"'
+      - name: The MSI
+        if: runner.os == 'Windows'
+        shell: bash
+        run: bash packaging/windows/build-desktop.sh "$VERSION" "target/$TARGET/release/paapeos-desktop.exe" "dist/paapeos-desktop-$VERSION-x86_64.msi"
+      - name: Install the MSI, start it, remove it
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: packaging/windows/test-desktop.ps1 "dist/paapeos-desktop-$env:VERSION-x86_64.msi" $env:VERSION
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-desktop-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
   debian:
     name: Debian packages
     # The binaries of the two jobs above, packed and not built again. The
@@ -462,13 +534,13 @@ jobs:
           if-no-files-found: error
 
   manifests:
-    # The winget manifest and the Homebrew formulas, written by a Rust tool
+    # The winget manifests and the Homebrew formulas, written by a Rust tool
     # of this repository from the sums of the files they install. Building
     # it runs third-party code (build scripts, procedural macros), so it
     # runs here, with read access only, no OpenID Connect token and no
     # cache, and hands over plain files; the job that signs runs no cargo.
     name: winget and Homebrew files
-    needs: [meta, server, cli, agent-android, debian, rpm, image]
+    needs: [meta, server, cli, agent-android, desktop, debian, rpm, image]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -510,7 +582,7 @@ jobs:
     # Signs and publishes: downloads, checksums, cosign and the upload, and
     # nothing that builds or restores a cache while it holds the token.
     name: GitHub release
-    needs: [meta, server, cli, agent-android, debian, rpm, repositories, image, manifests]
+    needs: [meta, server, cli, agent-android, desktop, debian, rpm, repositories, image, manifests]
     runs-on: ubuntu-latest
     permissions:
       contents: write   # create the release
