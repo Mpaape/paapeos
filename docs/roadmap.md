@@ -81,9 +81,9 @@ Not promises; the order the work makes sense in. What has shipped is in
 
 ## Next
 
-1. **Try every new adapter against live products.** Those of 0.10 were
-   written from the products' API documentation and tested against fake
-   servers.
+1. **Try `opnsense`, `plex` and `tailscale` against live products.** They
+   need a virtual machine or an account
+   ([what was tried](reference/adapters.md#tried-against-live-products)).
 2. **The pool, further.** Sending input bundles from the server, files a
    task keeps after it ends, more runners (virtual machines), and Windows
    job objects for the process runner.
