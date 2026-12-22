@@ -145,6 +145,8 @@ pub fn report_of(files: &Files) -> Result<PackageReport, Coverage> {
         pending: Vec::new(),
         reboot_required: false,
         at: 0,
+        lists_refreshed_at: 0,
+        pending_unknown: false,
     })
 }
 
