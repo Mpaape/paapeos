@@ -18,3 +18,21 @@ cargo run -p paapeos-release -- --release 0.12.0 --repository Owner/paapeos --su
 
 Every URL and checksum comes from the arguments and the sums file; a file
 the release lacks is an error, never a guess.
+
+## The update index
+
+A second program, `paapeos-index`, writes the release's `index.json`
+([ADR 59](../../docs/adr/0059-updates-of-apps-and-programs.md),
+[format](../../docs/reference/update-index.md)): one entry per program of the
+release and per app of the repository, and `app-<id>-<version>.toml` for each
+app whose version is new. It sizes and sums the files itself, and refuses to
+lower a version of the previous index or to publish other files under one.
+
+```sh
+cargo run -p paapeos-release --bin paapeos-index -- --release 0.14.0 --tag v0.14.0 \
+  --repository Owner/paapeos --dist dist --apps examples/widgets --apps examples/apps \
+  --previous previous/index.json --out manifests
+```
+
+`--previous` is the index of the release before, already checked against its
+signed `SHA256SUMS`; it is left out only for the first index.

@@ -1,5 +1,7 @@
 #![doc = include_str!("../README.md")]
 
+pub mod index;
+
 use paapeos_core::pool::{parse_sums, valid_version, FileSum};
 
 /// What a release is: its version, where its files are and their sums.

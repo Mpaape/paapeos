@@ -3497,6 +3497,8 @@ version = "0.13.0"
 dependencies = [
  "clap",
  "paapeos-core",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
