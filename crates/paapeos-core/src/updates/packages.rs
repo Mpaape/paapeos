@@ -145,6 +145,23 @@ fn clean(text: &str) -> String {
 /// ```
 #[must_use]
 pub fn parse_apt_simulation(text: &str) -> Vec<PendingPackage> {
+    apt_replacements(text)
+        .into_iter()
+        .map(|(_, package)| package)
+        .collect()
+}
+
+/// [`parse_apt_simulation`], each package with the name `apt-get` takes: with
+/// its architecture when that is not the system's.
+///
+/// ```
+/// use paapeos_core::updates::packages::apt_replacements;
+///
+/// let text = "Inst zlib1g:i386 [1:1.2-1] (1:1.2-2 Debian-Security:12/stable-security [i386])\n";
+/// assert_eq!(apt_replacements(text)[0].0, "zlib1g:i386");
+/// ```
+#[must_use]
+pub fn apt_replacements(text: &str) -> Vec<(String, PendingPackage)> {
     let pending = text.lines().filter_map(|line| {
         let (name, rest) = line.strip_prefix("Inst ")?.split_once(' ')?;
         // A new package has no installed version: it updates nothing.
@@ -157,12 +174,13 @@ pub fn parse_apt_simulation(text: &str) -> Vec<PendingPackage> {
         let security = origins
             .split(", ")
             .any(|origin| origin.starts_with("Debian-Security:") || origin.ends_with("-security"));
-        Some(PendingPackage {
+        let package = PendingPackage {
             name: clean(name.split(':').next().unwrap_or(name)),
             installed: clean(installed),
             candidate: clean(candidate),
             security,
-        })
+        };
+        Some((clean(name), package))
     });
     pending.take(MAX_PACKAGES).collect()
 }
