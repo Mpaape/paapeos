@@ -374,6 +374,8 @@
 "adapter.alertmanager" = "Alerts that are firing in Alertmanager"
 "adapter.gatus" = "Health checks from Gatus"
 "adapter.traefik" = "What a Traefik outside a cluster publishes, and applying a reach through its file provider"
+"adapter.uptime-kuma" = "Health checks from Uptime Kuma"
+"adapter.node-list" = "Machines from a plain list, without Kubernetes or Prometheus"
 "adapter.kubernetes" = "Nodes, workloads and exposed apps of a Kubernetes cluster; Longhorn volumes"
 "adapter.vaultwarden" = "Status of a Vaultwarden or Bitwarden-compatible vault; never secrets"
 "adapter.openai" = "Models of an OpenAI-compatible server (Ollama, llama.cpp, vLLM, mistral.rs)"
