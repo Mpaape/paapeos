@@ -1856,6 +1856,7 @@
 "credentials.unavailable" = "As credenciais não podem ser mostradas"
 "credentials.none" = "Nenhum programa tem credencial ainda."
 "credentials.never" = "nunca"
+"credentials.reads_hint" = "Nada, a não ser o que você marcar. O programa lê como você leria, das suas próprias contas, até a credencial ser revogada ou vencer, ou o seu próprio acesso mudar. Com Mensagens ele também pode responder em seu nome."
 "device.program_name" = "Nome do programa (opcional)"
 "device.program_name_hint" = "Age como {approver}/<nome>, um ator próprio no registro de auditoria. Letras, dígitos, - _ ."
 "audience.not_shown" = "Isto não é mostrado ao seu papel."
