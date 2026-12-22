@@ -2716,6 +2716,7 @@
 "cli.trust.none_recorded" = "paapeos trust no instaló nada en esta máquina: no hay nada que quitar."
 "security.unknown.declarations_unreadable" = "No se pudieron leer las declaraciones, así que no se sabe qué está declarado."
 "cli.security.cut_off" = "Pierde el acceso:"
+"cli.security.until_reload" = "Dura hasta que el proxy vuelva a cargar su propio archivo de configuración (una recarga o un reinicio). Entonces Seguridad muestra el servicio como está, y puedes aplicarlo otra vez."
 "cli.security.several_sources" = "Llevan a él rutas de varias fuentes ({sources}): cambiar un proxy dejaría los demás como están."
 "cli.security.proxy_not_supported" = "paapeOS no puede cambiar a quién deja entrar el proxy de {route}."
 

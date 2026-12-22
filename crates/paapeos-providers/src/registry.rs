@@ -635,6 +635,16 @@ pub const ADAPTERS: &[Adapter] = &[
         build: traefik,
     },
     Adapter {
+        name: "caddy",
+        summary: "What a Caddy publishes, and applying a reach through its admin API (ADR 55)",
+        capabilities: &[Capability::Routes],
+        needs_url: true,
+        options: &["addresses", "sees_clients", "username"],
+        token: TokenUse::Optional,
+        accounts: Accounts::None,
+        build: caddy,
+    },
+    Adapter {
         name: "web",
         summary: "Any service with an address: it is mapped and checked, nothing is read from it",
         capabilities: &[],
@@ -1256,8 +1266,17 @@ fn certificate_files(entry: &ServiceEntry, _: &Build<'_>) -> Result<Plug, String
     })
 }
 
-fn traefik(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
-    use crate::exposure::traefik::{front_address, Front, Login, Traefik};
+/// Where a proxy outside a cluster answers, and how to sign in to its API.
+fn proxy(
+    entry: &ServiceEntry,
+) -> Result<
+    (
+        crate::exposure::traefik::Front,
+        crate::exposure::traefik::Login,
+    ),
+    String,
+> {
+    use crate::exposure::traefik::{front_address, Front, Login};
     let addresses = entry
         .strings("addresses")
         .map_err(|e| e.to_string())?
@@ -1276,6 +1295,24 @@ fn traefik(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     if login.username.is_some() && login.token_file.is_none() {
         return Err("options.username needs a token_file with the password".into());
     }
+    Ok((front, login))
+}
+
+fn caddy(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let (front, login) = proxy(entry)?;
+    let client = cx.client.clone();
+    let proxy = crate::exposure::caddy::Caddy::new(client, url(entry), login, front);
+    let proxy = Arc::new(proxy);
+    Ok(Plug {
+        routes: Some(proxy.clone()),
+        enforcer: Some(proxy),
+        ..Plug::default()
+    })
+}
+
+fn traefik(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    use crate::exposure::traefik::Traefik;
+    let (front, login) = proxy(entry)?;
     let dir = entry
         .string("dynamic_dir")
         .map_err(|e| e.to_string())?
@@ -2067,6 +2104,28 @@ mod tests {
             ("dynamic_dir = \"dynamic\"", "absolute"),
             ("addresses = [\"proxy.example.org\"]", "options.addresses"),
             ("username = \"ana\"", "token_file"),
+        ] {
+            let error = proxy(wrong).err().expect(wrong);
+            assert!(error.contains(says), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_caddy_applies_a_reach_where_it_is_read() {
+        let proxy = |options: &str| {
+            built(&format!(
+                "[[services]]\nid = \"proxy\"\nadapter = \"caddy\"\nurl = \"http://127.0.0.1:2019\"\n[services.options]\n{options}\n"
+            ))
+        };
+        let (providers, services) =
+            proxy("addresses = [\"192.0.2.30:443\"]\nsees_clients = true").unwrap();
+        assert_eq!(services[0].capabilities, vec![Capability::Routes]);
+        assert_eq!(providers.routes[0].id, "proxy");
+        assert_eq!(providers.enforcers[0].id, "proxy", "the same source");
+        for (wrong, says) in [
+            ("addresses = [\"proxy.example.org\"]", "options.addresses"),
+            ("username = \"ana\"", "token_file"),
+            ("dynamic_dir = \"/etc/caddy\"", "dynamic_dir"),
         ] {
             let error = proxy(wrong).err().expect(wrong);
             assert!(error.contains(says), "{error}");
