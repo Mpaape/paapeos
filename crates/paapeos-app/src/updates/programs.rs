@@ -24,7 +24,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 /// Where what is kept is recorded, by the program's key.
 const KEPT_PREFIX: &str = "updates.kept/";
@@ -32,9 +31,6 @@ const KEPT_PREFIX: &str = "updates.kept/";
 const INCOMING: &str = ".incoming-";
 /// Who reports programs, in an [`ItemRef`].
 const SOURCE: &str = "programs";
-/// How long an answer waits for the scan that shows what it changed: less
-/// than a client waits, or it would report as failed what was done.
-const SHOWN_WITHIN: Duration = Duration::from_secs(3);
 /// Why nothing can be kept without a directory.
 const NO_DIRECTORY: &str =
     "this server has nowhere to keep programs: set [state] path, and they are kept beside it";
@@ -683,7 +679,7 @@ impl Updates {
                     this.keeper()?.keep(&index, &key).await
                 })
                 .await?;
-            this.show_the_programs().await;
+            this.show_the_change().await;
             Ok(kept.offer())
         });
         work.await
@@ -700,21 +696,8 @@ impl Updates {
             self.keeper()?.forget(key).await
         })
         .await?;
-        self.show_the_programs().await;
+        self.show_the_change().await;
         Ok(())
-    }
-
-    /// Scans, without looking at the indexes before their time, so that the
-    /// items are the programs kept now. A scan that takes long goes on after
-    /// the answer. The change stands if it fails: the next scan shows it.
-    async fn show_the_programs(self: &Arc<Self>) {
-        let this = self.clone();
-        let scan = tokio::spawn(async move {
-            if let Err(error) = this.scan().await {
-                tracing::warn!(%error, "[updates]: the scan after a change of programs failed");
-            }
-        });
-        let _ = tokio::time::timeout(SHOWN_WITHIN, scan).await;
     }
 }
 

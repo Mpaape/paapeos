@@ -25,7 +25,8 @@ use std::time::Duration;
 /// Most indexes a person may add.
 const ADDED_MAX: usize = 32;
 /// How long an answer waits for the scan that shows what it changed: less
-/// than a client waits, or an app's secret, answered once, would be lost.
+/// than a client waits, or it would report as failed what was done, and an
+/// app's secret, answered once, would be lost.
 const SHOWN_WITHIN: Duration = Duration::from_secs(3);
 
 /// Which app to install from which index.
@@ -146,7 +147,7 @@ impl Updates {
     /// what was just changed shows at once. A scan that takes long goes on
     /// after the answer. What was changed stands if it fails: the next scan
     /// shows it.
-    async fn show_the_change(self: &Arc<Self>) {
+    pub(super) async fn show_the_change(self: &Arc<Self>) {
         let this = self.clone();
         let scan = tokio::spawn(async move {
             if let Err(error) = this.scan_all(false).await {
