@@ -226,8 +226,8 @@ without that, no script is served and the page says why.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `enabled` | boolean | `true` | Whether the scripts are served and the enrolment page shows the lines (with `[pool] enabled`). |
-| `releases` | string | the project's releases on GitHub | Where the release files are, one directory per version (`v0.12.0/`): a mirror for a network without internet access. `http://` is allowed for a mirror; the signature is checked either way. No `user:password@`: the address is written into the public scripts. |
-| `repository` | string | the project's | `owner/name` of the repository whose release workflow must have signed. |
+| `releases` | string | the project's releases on GitHub | Where the release files are, one directory per version (`v0.12.0/`): a mirror for a network without internet access. The project's [index of apps and programs](update-index.md#where-the-projects-index-is-and-a-mirror-of-it) and its files are read from there too, whether or not `enabled` is on. `http://` is allowed for a mirror; the signature is checked either way. No `user:password@`: the address is written into the public scripts. |
+| `repository` | string | the project's | `owner/name` of the repository whose release workflow must have signed, the project's index included. |
 | `version` | string | this server's | The version of the agent the scripts install. |
 
 ### `[pool.power]`
@@ -456,7 +456,7 @@ Updates ([ADR 34](../adr/0034-updates.md), [reference](updates.md)). Off by defa
 | `osv` | boolean | `false` | Send package names and versions to OSV.dev for advisories. |
 | `kev` | boolean | `false` | Download CISA's catalogue of known exploited vulnerabilities, once a day. |
 | `epss` | boolean | `false` | Send CVE ids to FIRST's EPSS for their exploit prediction. |
-| `index` | boolean | `false` | Read the project's [index of apps and programs](update-index.md), from the release source. |
+| `index` | boolean | `false` | Read the project's [index of apps and programs](update-index.md), from the release source (`[pool.install] releases` and `repository`). |
 | `osv_url`, `kev_url`, `epss_url` | string | the public services | Another address (a mirror). |
 
 ### `[[updates.indexes]]`
