@@ -120,6 +120,7 @@ async fn join(pool: &Pool, name: &str) -> (MachineId, u64) {
                 power: None,
             },
             held: Vec::new(),
+            packages: None,
         },
     )
     .await

@@ -443,6 +443,7 @@ pub(crate) mod contract {
                 revision,
                 health: None,
                 events_cursor: None,
+                origin: None,
             },
             secret: "secret".to_string(),
         }

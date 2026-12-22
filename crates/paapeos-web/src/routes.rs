@@ -1887,6 +1887,30 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/api/v1/updates/programs",
+            Api,
+            "The programs this server keeps for the house's devices (ADR 59): each one's version, page and files",
+            || get(updates::programs),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/updates/programs/{key}",
+            Api,
+            "One program the server keeps; 404 when it keeps no such one",
+            || get(updates::program),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/updates/programs/{key}/files/{platform}",
+            Api,
+            "The file of a kept program for one platform, as a download; 404 when there is none",
+            || get(updates::program_file),
+        )
+        .for_members(),
+        route(
+            "GET",
             "/api/v1/updates",
             Api,
             "Updates (ADR 34): whether they are on, the next window and night, and the last scan: every item, what it could become, its advisories and the decision",

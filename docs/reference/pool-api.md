@@ -418,9 +418,26 @@ never started is abandoned, a running one becomes uncertain.
     "disk_free_bytes": 400000000000,
     "usage": [{"attempt": {"task": 7, "generation": 1}, "cpu_millis": 3900, "memory_bytes": 6000000000, "disk_bytes": 2000000000}]
   },
-  "held": [{"task": 7, "generation": 1, "machine": 3, "incarnation": 12}]
+  "held": [{"task": 7, "generation": 1, "machine": 3, "incarnation": 12}],
+  "packages": {
+    "os": {"id": "debian", "version_id": "12", "pretty": "Debian GNU/Linux 12 (bookworm)"},
+    "format": "dpkg",
+    "packages": [{"name": "libssl3", "version": "3.0.11-1~deb12u2", "source": "openssl"}],
+    "pending": [{"name": "libssl3", "installed": "3.0.11-1~deb12u2", "candidate": "3.0.15-1~deb12u1", "security": true}],
+    "reboot_required": false,
+    "at": 1767225600,
+    "lists_refreshed_at": 1767200000
+  }
 }
 ```
+
+`packages` is in a heartbeat only when the server's last answer said
+`wants_packages` (an older server refuses the field): the first time, when
+the package database changed, and once a day. It is bounded as the one of a
+registration (20 000 packages, 200 characters a text); a larger one refuses
+the heartbeat (`invalid`), and so does a body over 2 MiB (HTTP 413).
+`"pending_unknown": true` says that the package manager could not tell what
+waits, so an empty `pending` does not mean that nothing does.
 
 An updated agent can include `sample.interfaces`, an array of up to 64
 entries such as `{"name":"eth0","address":"192.0.2.10","prefix":24}`.
@@ -458,10 +475,13 @@ attempt the agent holds.
   "cancel": [],
   "sample_ignored": false,
   "timing": {"heartbeat_seconds": 10, "lease_seconds": 45, "poll_seconds": 25},
-  "upgrade": "1.2.4"
+  "upgrade": "1.2.4",
+  "wants_packages": true
 }
 ```
 
+- `wants_packages`: absent unless the server keeps package reports; the agent
+  may then send `packages`.
 - `upgrade`: absent unless `[pool.upgrade]` asks this machine to run that
   newer agent version now; its release passed the signature check. An agent
   that does not upgrade itself ignores it. A machine of the pool's lists has
