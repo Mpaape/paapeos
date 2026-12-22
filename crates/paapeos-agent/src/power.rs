@@ -1,15 +1,128 @@
 //! What the agent says about its machine's power and heat: the [`Power`] of
 //! each sample, from a [`PowerSource`]. Linux says it under `/sys`
-//! ([`Sysfs`]); elsewhere nothing is reported.
+//! ([`Sysfs`]). On Android an app may not read that, so under Termux it
+//! comes from a program of its Termux:API add-on ([`TermuxApi`]).
+//! Elsewhere nothing is reported.
 
 use paapeos_core::pool::Power;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 /// Somewhere the power and heat of a machine are read from.
 pub trait PowerSource: std::fmt::Debug + Send {
     /// What it says now; `None` for a machine without a battery, or when
     /// the source says nothing.
     fn read(&mut self) -> Option<Power>;
+}
+
+/// Where this system says its power.
+#[must_use]
+pub fn of_this_system() -> Box<dyn PowerSource> {
+    if cfg!(target_os = "android") {
+        Box::new(TermuxApi::default())
+    } else {
+        Box::new(Sysfs::default())
+    }
+}
+
+/// `termux-battery-status`, which asks Android through the Termux:API
+/// add-on. Android does not say through it whether heat slows the
+/// processors down.
+#[derive(Debug, Clone)]
+pub struct TermuxApi {
+    program: String,
+    args: Vec<String>,
+    wait: Duration,
+}
+
+impl Default for TermuxApi {
+    /// The program on the `PATH`, given five seconds: with its package but
+    /// without the add-on installed it waits for an answer that never
+    /// comes, and samples must go on.
+    fn default() -> TermuxApi {
+        TermuxApi {
+            program: "termux-battery-status".into(),
+            args: Vec::new(),
+            wait: Duration::from_secs(5),
+        }
+    }
+}
+
+impl PowerSource for TermuxApi {
+    fn read(&mut self) -> Option<Power> {
+        from_termux(&answer(&self.program, &self.args, self.wait)?)
+    }
+}
+
+/// What a program prints, or `None` when it fails or takes longer than
+/// `wait`: it is then killed, with every process it started.
+fn answer(program: &str, args: &[String], wait: Duration) -> Option<String> {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn().ok()?;
+    let until = Instant::now() + wait;
+    // The answer is a few hundred bytes, which the pipe holds meanwhile.
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                #[cfg(unix)]
+                crate::exec::tree::kill_group(child.id());
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    let mut text = String::new();
+    child.stdout.take()?.read_to_string(&mut text).ok()?;
+    status.success().then_some(text)
+}
+
+/// Reads the answer of `termux-battery-status`. Its numbers may come as
+/// text.
+fn from_termux(answer: &str) -> Option<Power> {
+    let value: serde_json::Value = serde_json::from_str(answer).ok()?;
+    let number = |key: &str| {
+        let field = value.get(key)?;
+        field
+            .as_f64()
+            .or_else(|| field.as_str()?.trim().parse().ok())
+            .filter(|number| number.is_finite())
+    };
+    let word = |key: &str| value.get(key).and_then(serde_json::Value::as_str);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped, or saturates
+    let mut power = Power {
+        battery_percent: number("percentage")
+            .map(|percent| percent.round().clamp(0.0, 100.0) as u8),
+        charging: match (word("plugged"), word("status")) {
+            (Some("UNPLUGGED"), _) => Some(false),
+            (Some(plugged), _) if plugged.starts_with("PLUGGED") => Some(true),
+            (_, Some("DISCHARGING")) => Some(false),
+            (_, Some("CHARGING" | "FULL")) => Some(true),
+            _ => None,
+        },
+        temperature_millicelsius: number("temperature")
+            .map(|degrees| (degrees * 1000.0).round() as i32),
+        throttled: false,
+    };
+    // An answer without either is an error of the add-on, not a battery.
+    if power.battery_percent.is_none() && power.charging.is_none() {
+        return None;
+    }
+    if !power.valid() {
+        power.temperature_millicelsius = None;
+    }
+    Some(power)
 }
 
 /// The files of `sys/class/power_supply` and `sys/class/thermal` under a
@@ -208,6 +321,97 @@ mod tests {
         tree.write("power_supply/battery/present", "0");
         let power = tree.read().unwrap();
         assert_eq!((power.battery_percent, power.charging), (None, Some(true)));
+    }
+
+    #[test]
+    fn the_answer_of_termux_api_is_read() {
+        let unplugged = r#"{
+          "present": true,
+          "technology": "Li-poly",
+          "health": "GOOD",
+          "plugged": "UNPLUGGED",
+          "status": "DISCHARGING",
+          "temperature": 29.299999237060547,
+          "voltage": 3893,
+          "current": -412,
+          "percentage": 58,
+          "level": 58,
+          "scale": 100
+        }"#;
+        assert_eq!(
+            from_termux(unplugged),
+            Some(Power {
+                battery_percent: Some(58),
+                charging: Some(false),
+                temperature_millicelsius: Some(29_300),
+                throttled: false,
+            })
+        );
+        // Numbers as text; full on a charger is on external power.
+        let full = r#"{"health": "GOOD", "percentage": "100", "plugged": "PLUGGED_AC",
+            "status": "FULL", "temperature": "46.5"}"#;
+        assert_eq!(
+            from_termux(full),
+            Some(Power {
+                battery_percent: Some(100),
+                charging: Some(true),
+                temperature_millicelsius: Some(46_500),
+                throttled: false,
+            })
+        );
+        // Without `plugged`, or with a word this build does not know, the
+        // status says it; nonsense from the sensor is left out.
+        let odd = r#"{"percentage": 12, "plugged": "DOCK?", "status": "DISCHARGING",
+            "temperature": 9000}"#;
+        let power = from_termux(odd).unwrap();
+        assert_eq!(power.charging, Some(false));
+        assert_eq!(power.temperature_millicelsius, None);
+        for not_a_battery in ["", "null", r#"{"error": "Termux:API is not installed"}"#] {
+            assert_eq!(from_termux(not_a_battery), None, "{not_a_battery}");
+        }
+    }
+
+    #[test]
+    fn a_phone_without_the_add_on_says_nothing() {
+        let mut missing = TermuxApi {
+            program: "paapeos-no-such-program".into(),
+            ..TermuxApi::default()
+        };
+        assert_eq!(missing.read(), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_add_on_that_does_not_answer_is_left_behind_with_what_it_started() {
+        let shell = |script: &str, wait| TermuxApi {
+            program: "sh".into(),
+            args: vec!["-c".into(), script.into()],
+            wait,
+        };
+        let long = Duration::from_secs(20);
+        let power = shell(r#"echo '{"percentage": "7"}'"#, long).read();
+        assert_eq!(power.unwrap().battery_percent, Some(7));
+        assert_eq!(
+            shell(r#"echo '{"percentage": 7}'; exit 1"#, long).read(),
+            None
+        );
+
+        let dir = TempDir::new("termux-api");
+        let pid = dir.0.join("pid");
+        let script = format!("sleep 60 & echo $! > '{}'; wait", pid.display());
+        let asked = Instant::now();
+        assert_eq!(shell(&script, Duration::from_secs(1)).read(), None);
+        assert!(asked.elapsed() < Duration::from_secs(20));
+        let pid = std::fs::read_to_string(pid)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        while crate::exec::tree::alive(pid) {
+            assert!(Instant::now() < until, "{pid} was left running");
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     #[test]
