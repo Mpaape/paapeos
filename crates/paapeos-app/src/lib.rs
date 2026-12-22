@@ -40,6 +40,7 @@ pub mod gaming;
 pub mod home;
 pub mod household;
 pub mod media_catalog;
+mod media_follow;
 pub mod media_requests;
 pub mod messages;
 pub mod network;
@@ -347,6 +348,8 @@ pub struct Service {
     actions: Actions,
     audit_log: Option<Arc<dyn AuditLog>>,
     media_request_sessions: Vec<String>,
+    /// What the catalogues said opens a title, for a while.
+    opens: Arc<media_follow::Opens>,
     health_history: Option<Arc<dyn HealthHistory>>,
     retention: Option<Duration>,
     declared_apps: Vec<AppEntry>,
@@ -502,6 +505,7 @@ impl Service {
             actions: Actions::default(),
             audit_log: None,
             media_request_sessions: Vec::new(),
+            opens: Arc::default(),
             health_history: None,
             retention: None,
             declared_apps,
