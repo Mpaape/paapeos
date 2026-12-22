@@ -10,4 +10,6 @@ pub mod update;
 pub mod vault;
 
 #[cfg(target_os = "android")]
+mod installer;
+#[cfg(target_os = "android")]
 mod runtime;
