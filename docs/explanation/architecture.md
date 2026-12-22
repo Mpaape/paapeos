@@ -165,6 +165,29 @@ light and a dark theme, system fonts and inline SVG icons; phones get a
 bottom tab bar and tables that become cards. See
 `crates/paapeos-web/assets/app.css` and [UI in blocks](ui-blocks.md).
 
+## Modular services
+
+A service can combine an existing project with a custom application.
+Its integration depends on the capabilities it exposes. For example, an
+existing library can own the books while a separate app keeps a reading
+log. Each owns its own records. A reader can replace the library behind a
+compatible adapter without changing the log or the layout of the portal.
+
+Choose the smallest integration that serves the person.
+
+- A link opens an existing interface. Its health check can tell the portal
+  whether it answers.
+- An adapter maps an existing API to a shared capability. A custom app can
+  also use the [app protocol](../adr/0014-app-protocol.md) to supply its
+  own screens, events and actions under explicit grants.
+- Hosting and managing the underlying service are separate operations.
+  Registering its manifest alone does not deploy a workload or back up its
+  data. Only offer management actions the environment actually supports.
+
+Clients use the same contracts and can offer different subsets. A TV can
+put playback first while a desktop also offers service administration.
+Access checks belong on the server regardless of which controls are shown.
+
 ## Apps and events
 
 Installed apps are use cases too (`paapeos_app::apps`): an operator

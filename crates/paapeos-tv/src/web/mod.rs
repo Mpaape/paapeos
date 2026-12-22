@@ -47,6 +47,7 @@ const SLOW_DOWN_SECS: u64 = 5;
 enum Place {
     /// The menu, and what the household watches.
     Home,
+    More,
     Search,
     Results(String),
     Group(crate::page::Row),
@@ -85,24 +86,31 @@ fn tr(en: &'static str, pt: &'static str) -> &'static str {
     }
 }
 
-fn menu() -> [(&'static str, Place); 6] {
-    [
-        (
-            tr("Library", "Biblioteca"),
-            Place::Media(MediaTarget::Catalog),
-        ),
-        (tr("Request a title", "Pedir título"), Place::Search),
-        ("Apps", Place::Screen(module_place(Module::Apps))),
-        (
-            tr("Activity", "Atividade"),
-            Place::Screen(module_place(Module::Media)),
-        ),
-        (
-            tr("System", "Sistema"),
-            Place::Screen(module_place(Module::Overview)),
-        ),
-        (tr("Diagnosis", "Diagnóstico"), Place::Diagnosis),
-    ]
+/// The same entries drive rendering and remote control activation.
+fn menu(place: &Place) -> Vec<(&'static str, Place)> {
+    match place {
+        Place::Home => vec![
+            (
+                tr("Library", "Biblioteca"),
+                Place::Media(MediaTarget::Catalog),
+            ),
+            (tr("Request a title", "Pedir título"), Place::Search),
+            ("Apps", Place::Screen(module_place(Module::Apps))),
+            (tr("More", "Mais"), Place::More),
+        ],
+        Place::More => vec![
+            (
+                tr("Activity", "Atividade"),
+                Place::Screen(module_place(Module::Media)),
+            ),
+            (
+                tr("System", "Sistema"),
+                Place::Screen(module_place(Module::Overview)),
+            ),
+            (tr("Diagnosis", "Diagnóstico"), Place::Diagnosis),
+        ],
+        _ => Vec::new(),
+    }
 }
 
 struct App {
@@ -174,12 +182,13 @@ impl App {
         }
     }
 
-    /// The bands of a place of the server: the menu above them at home.
+    /// Prepend a menu only on the home screen and its More page.
     fn framed(&self, bands: Vec<Band>) -> Vec<Band> {
         let mut framed = Vec::new();
-        if *self.history.current() == Place::Home {
+        let entries = menu(self.history.current());
+        if !entries.is_empty() {
             framed.push(Band::Menu(
-                menu().iter().map(|(name, _)| (*name).to_owned()).collect(),
+                entries.iter().map(|(name, _)| (*name).to_owned()).collect(),
             ));
         }
         framed.extend(bands);
@@ -312,7 +321,7 @@ impl App {
 
     fn act(&self, at: Position) -> Act {
         match self.bands.get(at.row) {
-            Some(Band::Menu(_)) => menu()
+            Some(Band::Menu(_)) => menu(self.history.current())
                 .into_iter()
                 .nth(at.column)
                 .map_or(Act::Nothing, |(_, place)| Act::Go(place)),
@@ -375,6 +384,13 @@ fn show() {
             let _ = root.class_list().remove_1("playing");
         }
         let target = match app.history.current().clone() {
+            Place::More => {
+                app.title = tr("More", "Mais").to_owned();
+                let bands = app.framed(Vec::new());
+                app.put(bands, true, true);
+                app.say(tr("Return goes back.", "Voltar para a tela anterior"));
+                return None;
+            }
             Place::Search => {
                 requests::input(app);
                 return None;
@@ -438,9 +454,12 @@ fn show() {
                 return None;
             }
             Place::Diagnosis => {
-                app.title = "Diagnosis".to_owned();
+                app.title = tr("Diagnosis", "Diagnóstico").to_owned();
                 app.put(app.check_bands(), true, true);
-                app.say("Up and down move. The centre key runs a check again. Return goes back.");
+                app.say(tr(
+                    "Up and down move. The centre key runs a check again. Return goes back.",
+                    "Use as setas para navegar, OK para repetir o teste e Voltar para sair.",
+                ));
                 return None;
             }
             Place::SignIn => {

@@ -1,16 +1,16 @@
 # paapeOS
 
-Un único panel para el homelab: aplicaciones, infraestructura, almacenamiento, red, monitoreo, medios, código, modelos, agentes de IA y la bóveda de contraseñas, en un solo lugar, para personas, terminales y agentes de IA.
+paapeOS es una plataforma modular de aplicaciones, servicios e infraestructura que puedes alojar en tu propio entorno. El portal reúne las herramientas de uso diario y la gestión del entorno, con acceso definido para cada persona.
 
 [English](README.md) · [Português](README.pt-BR.md)
 
-paapeOS no reemplaza las herramientas que ya usas. Las lee (Prometheus, Alertmanager, Gatus, Kubernetes, Longhorn, Vaultwarden, Forgejo, Plex, Sonarr, Radarr, qBittorrent, Seerr, cualquier servidor de modelos compatible con la API de OpenAI, hubs compatibles con Hugging Face) y muestra una imagen única.
+Un servicio puede usar una aplicación existente, una implementación propia o ambas. Por ejemplo, puedes mantener tu biblioteca multimedia en Plex y crear tu propia interfaz para explorarla. Empieza con un enlace, conecta un adaptador o integra una aplicación independiente mediante un [manifiesto](docs/reference/app-manifest.md).
 
 - **Nada es inventado.** Cada número viene de un servicio. Un módulo sin servicio dice "sin configurar"; si el servicio falla, se muestra el error.
 - **Agnóstico.** Nada de una red concreta está en el código. Todo vive en un archivo de configuración y cada servicio es opcional.
-- **Primero lee; actúa solo si se permite.** Nunca lee secretos. Cada acción (reiniciar una carga de trabajo, y las tareas y máquinas del pool de máquinas) necesita un token de operador, está apagada hasta que la enciendas y cada intento queda en un registro de auditoría.
+- **Los permisos limitan las acciones.** Las operaciones administrativas como reiniciar una carga de trabajo requieren un operador y quedan registradas en la auditoría. Un dispositivo puede recibir un permiso específico, como solicitar un título.
 - **Un binario estático**, escrito en Rust. Una pequeña base de datos embebida propia (auditoría, historial de salud), ninguna externa. Páginas generadas en el servidor que se instalan en el teléfono como app, sin framework y con un único service worker pequeño.
-- **Cada interfaz dibuja las mismas pantallas**: las páginas web, la línea de comandos e interfaz de terminal `paapeos`, y cualquier otro cliente de la API JSON.
+- **Los clientes comparten una API JSON.** El portal, la terminal, el teléfono y el televisor pueden presentar las funciones adecuadas para cada dispositivo y persona.
 - **Inglés, español y portugués**, elegidos por el navegador o con un clic.
 
 ## Módulos

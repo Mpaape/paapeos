@@ -159,7 +159,7 @@ Media tab with a server that supports playback for that.
 
 Open Library and select a film or episode. Check the title, synopsis and
 duration, then choose Play. Return stops playback, and a second Return
-restores the selected title. Activity holds the queues and request status.
+restores the selected title. Open **More → Activity** for queues and request status.
 The server reads the original file in ranges. Decoding happens on the
 device, with no server transcoding. On Tizen the native player handles
 tracks. In a browser, use the TV page on the same HTTPS origin as the
@@ -261,7 +261,7 @@ the last check opens the other application by intent.
 
 ## What to photograph
 
-Open **Diagnosis** from the home screen and move up and down a few times
+Open **More → Diagnosis** from the home screen and move up and down a few times
 first, so the frame counter has something to count. Each line is a check:
 
 | Check | What it answers |

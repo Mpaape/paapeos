@@ -392,15 +392,24 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
         "{home}"
     );
 
-    // The remote control: right reaches Diagnosis, the centre key
-    // opens it, down moves through its checks, return goes back to where
-    // focus was left.
+    // Home keeps playback, requests and apps within reach. Tools live
+    // one level deeper and Return restores focus at both levels.
+    assert!(home.contains(">More</div>"));
+    assert!(!home.contains(">Activity</div>"));
+    assert!(!home.contains(">System</div>"));
+    assert!(!home.contains(">Diagnosis</div>"));
     browser.press(39);
     browser.wait_for("focus on the second tab", focused("item-0-1"));
-    for _ in 0..4 {
-        browser.press(39);
-    }
-    browser.wait_for("focus on Diagnosis", focused("item-0-5"));
+    browser.press(39);
+    browser.press(39);
+    browser.wait_for("focus on More", focused("item-0-3"));
+    browser.press(13);
+    let more = browser.wait_for("the tools", |doc| doc.contains(">Diagnosis</div>"));
+    assert!(more.contains(">Activity</div>") && more.contains(">System</div>"));
+    assert!(focused("item-0-0")(&more));
+    browser.press(39);
+    browser.press(39);
+    browser.wait_for("focus on Diagnosis", focused("item-0-2"));
     browser.press(13);
     let opened = browser.wait_for("the diagnosis page", |document| {
         document.contains(r#"<span id="title">Diagnosis</span>"#)
@@ -409,10 +418,14 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     browser.press(40);
     browser.wait_for("focus on the second check", focused("item-1-0"));
     browser.press(10009);
+    browser.wait_for("focus back on Diagnosis", |doc| {
+        doc.contains(">Diagnosis</div>") && focused("item-0-2")(doc)
+    });
+    browser.press(10009);
     let back = browser.wait_for("the home screen again", |document| {
         document.contains(r#"<span id="title">Home</span>"#)
     });
-    assert!(focused("item-0-5")(&back), "{back}");
+    assert!(focused("item-0-3")(&back), "{back}");
 
     // The diagnosis page: what a browser has is measured, and what only a
     // television has is said to be absent, not failed. What answers at the
