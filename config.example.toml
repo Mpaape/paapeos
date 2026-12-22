@@ -116,6 +116,21 @@ id = "gatus"
 adapter = "gatus"
 url = "http://gatus.example.internal:8080"
 
+# Health checks from Uptime Kuma. The file holds an API key.
+# [[services]]
+# id = "uptime-kuma"
+# adapter = "uptime-kuma"
+# url = "http://uptime-kuma.example.internal:3001"
+# token_file = "/etc/paapeos/uptime-kuma-key"
+
+# Machines without Kubernetes or Prometheus: a node_exporter (http://) or a
+# port that only has to answer (tcp://). Do not list one Prometheus also reads.
+# [[services]]
+# id = "nodes"
+# adapter = "node-list"
+# [services.options]
+# nodes = ["nas=http://192.0.2.11:9100", "printer=tcp://192.0.2.20:631"]
+
 # Cluster nodes, workloads and apps exposed by Ingress. Read-only.
 # Inside a cluster no further setting is needed.
 [[services]]

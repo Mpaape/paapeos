@@ -11,6 +11,8 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `prometheus` | machines (also pools and disks), bandwidth | required | optional, sent as `Authorization: Bearer` | – | none |
 | `alertmanager` | alerts | required | optional, bearer | `filter`, `ignore` | none |
 | `gatus` | checks | required | optional, bearer | – | none |
+| `uptime-kuma` | checks | required | **required**, the password of HTTP Basic (an API key) | `username` | shared |
+| `node-list` | machines (also pools) | – | refused | `nodes` (required) | none |
 | `kubernetes` | cluster, volumes, routes | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `discover_ingresses`, `longhorn` | own |
 | `docker` | cluster (read only) | required | optional, bearer | – | none |
 | `cert-manager` | certificates | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `authority_file`, `authority_config_map` | own |
@@ -52,7 +54,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 
 - `own`: the product has accounts of its own, so people can sign in separately there. In `wg-easy`, accounts created through a provider are all administrators.
 - `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers), or no address of its own at all (`folder`, `certificate-files`). paapeOS reads it with one credential and shows only what is granted.
-- `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus and Bazarr can be told to ask for a login; ComfyUI has none; whoever reaches a Docker Engine controls its machine.
+- `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus, Bazarr and `node_exporter` can be told to ask for a login; ComfyUI has none; whoever reaches a Docker Engine controls its machine.
 - `unknown`: not known. `openai`, `hf-hub` and `web` talk to several products, which differ; for `hangar` it could not be confirmed.
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -93,6 +95,42 @@ A pool that is not `online` and a disk whose SMART check failed (down), or that 
 | | |
 |---|---|
 | Reads | `GET /api/v1/endpoints/statuses`; the newest result of each endpoint counts |
+
+## uptime-kuma
+
+The monitors of an Uptime Kuma, as health checks. It has no REST API: its Prometheus page is read.
+
+| | |
+|---|---|
+| Reads | `GET /metrics`: `monitor_status` and `monitor_response_time`, joined by `monitor_id` (before 2.0, by the monitor's name and type) |
+| `token_file` | An API key (Settings, API Keys), sent as the password of HTTP Basic with an empty user |
+| `username` | Default: empty. While no API key was ever created, Uptime Kuma takes the login instead: put the user here and its password in `token_file` |
+| Verdicts | `1` is healthy and `0` is not. A monitor that is pending (`2`) or under maintenance (`3`) has no verdict and is left out |
+| Uptime Kuma 3 | `/metrics` answers 404 until the Prometheus setting is switched on |
+
+The address a monitor watches (`monitor_url`) is never kept nor logged: it can hold credentials. A check has no group and no time of its last run, which the page does not give. Uptime Kuma limits how often the page may be asked (60 times a minute).
+
+## node-list
+
+Machines from a list in the configuration, for a house with no Kubernetes and no Prometheus.
+
+```toml
+[[services]]
+id = "nodes"
+adapter = "node-list"
+[services.options]
+nodes = ["nas=http://192.0.2.11:9100", "printer=tcp://192.0.2.20:631"]
+```
+
+| | |
+|---|---|
+| `nodes` | From 1 to 64 entries of the form `name=address`, each name and address once, with no user or password |
+| `http://`, `https://` | A `node_exporter`, read directly: `GET <address>/metrics` |
+| `tcp://host:port` | Only asked whether the port answers |
+| Machines | `node_uname_info`, `node_cpu_seconds_total`, `node_memory_MemTotal_bytes`, `node_memory_MemAvailable_bytes`, `node_filesystem_size_bytes`, `node_filesystem_avail_bytes` |
+| Pools | `node_zfs_zpool_state`, when the exporter has the ZFS collector |
+
+The machines are read together. One that does not answer, or answers with something that is not a `node_exporter`'s page, is shown as down; the others are not affected. Processor use is counted between two readings, so the first one after a start has none. No history is kept, and interface throughput and disk reports are read only through `prometheus`. A machine that is also read through Prometheus shows twice.
 
 ## kubernetes
 
