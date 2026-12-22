@@ -92,6 +92,7 @@ fn windows_gets_a_start_menu_shortcut_and_its_icon() {
     // An icon file (type 1) with one image, a PNG.
     assert_eq!(&contents[..6], &[0, 0, 1, 0, 1, 0]);
     assert_eq!(&contents[22..26], b"\x89PNG");
+    assert_eq!(contents, &windows_icon(), "the MSI's icon is the same");
     assert_eq!(plan.dirs, vec![root.join("AppData/paapeos-desktop")]);
 }
 

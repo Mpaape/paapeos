@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The paapeOS desktop client for Windows, as an MSI: paapeos-desktop.exe in
+  C:\Program Files\paapeOS Desktop, apart from the agent's directory, and a
+  shortcut in everyone's Start menu. What a person keeps (the server's
+  address, the window's place, the credential in the Credential Manager) is
+  not the package's, and stays when it is removed. Built by build-desktop.sh
+  with the WiX Toolset 3.14 and tried by test-desktop.ps1. ADR 42 and 43.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="paapeOS desktop" Language="1033" Version="$(var.Version)"
+           Manufacturer="paapeOS contributors" UpgradeCode="74AF1045-CED7-4CE3-8FA8-EE101E1CE49E">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64"
+             Description="paapeOS desktop client" Comments="https://github.com/Mpaape/paapeos"/>
+    <Media Id="1" Cabinet="desktop.cab" EmbedCab="yes"/>
+    <Icon Id="paapeos.ico" SourceFile="$(var.Binaries)/paapeos.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="paapeos.ico"/>
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Mpaape/paapeos"/>
+    <MajorUpgrade DowngradeErrorMessage="A newer paapeOS desktop is already installed."/>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="paapeOS Desktop">
+          <Component Id="Desktop" Guid="AF564D04-B7C4-457A-BB67-924C54864411" Win64="yes">
+            <File Id="DesktopExe" Name="paapeos-desktop.exe" Source="$(var.Binaries)/paapeos-desktop.exe" KeyPath="yes"/>
+          </Component>
+          <Component Id="License" Guid="031D1CD2-3F55-49B8-9C2D-C2178A215EB6" Win64="yes">
+            <File Id="LicenseTxt" Name="LICENSE.txt" Source="$(var.Root)/LICENSE" KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <!-- Windows Installer wants a value of the person's registry as the
+             key of a component that holds a shortcut (ICE43). -->
+        <Component Id="StartMenu" Guid="2C459C84-7975-44CB-A425-14460208085A" Win64="yes">
+          <Shortcut Id="StartMenuShortcut" Name="paapeOS" Target="[#DesktopExe]"
+                    WorkingDirectory="INSTALLDIR" Icon="paapeos.ico"/>
+          <RegistryValue Root="HKCU" Key="Software\paapeOS\Desktop" Name="StartMenu" Type="integer" Value="1" KeyPath="yes"/>
+        </Component>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Main" Level="1">
+      <ComponentRef Id="Desktop"/>
+      <ComponentRef Id="License"/>
+      <ComponentRef Id="StartMenu"/>
+    </Feature>
+  </Product>
+</Wix>
