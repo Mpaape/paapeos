@@ -68,7 +68,6 @@ fn draw(shown: u32, bands: Vec<Band>, came_at: Option<usize>) {
                 app.restore = Some(here);
             }
         }
-        app.arrived(bands);
-        app.say("");
+        app.landed(bands);
     });
 }

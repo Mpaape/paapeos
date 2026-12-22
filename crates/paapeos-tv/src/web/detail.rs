@@ -136,11 +136,10 @@ fn arrive(shown: u32, bands: Vec<Band>) {
             return;
         }
         let rows = app.bands.len();
-        app.arrived(bands);
+        app.landed(bands);
         for row in rows..app.bands.len() {
             app.enter(row);
         }
-        app.say("");
     });
 }
 

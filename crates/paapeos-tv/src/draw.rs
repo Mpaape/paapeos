@@ -340,7 +340,7 @@ fn hero_html(out: &mut String, row: usize, hero: &Hero) {
     );
     tag(out, "p", "eyebrow", &hero.eyebrow);
     tag(out, "h1", "", &hero.title);
-    tag(out, "p", "line", &hero.line);
+    tag(out, "p", "which", &hero.line);
     tag(out, "p", "facts", &hero.facts);
     tag(out, "p", "summary", &hero.summary);
     if let Some((percent, left)) = &hero.reached {
@@ -426,7 +426,13 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         );
         if part.shape.pictured() {
             art_html(out, at, item);
-            item_html(out, item);
+            // The way to more titles is not a title: its name is said once.
+            if !matches!(
+                item.leads,
+                Leads::Media(crate::media::Target::Library { .. })
+            ) {
+                item_html(out, item);
+            }
         } else if matches!(
             item.leads,
             crate::page::Leads::Media(crate::media::Target::Film { .. })

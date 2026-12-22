@@ -314,6 +314,17 @@ impl App {
         }
     }
 
+    /// The same, and the words of waiting go. Over a place that was on the
+    /// screen already nothing waited, and what is said there stays: why a
+    /// film just left did not play.
+    fn landed(&mut self, bands: Vec<Band>) {
+        let waited = !self.recalled;
+        self.arrived(bands);
+        if waited {
+            self.say("");
+        }
+    }
+
     /// The server could not be asked again: what it said before stays, and
     /// the last line says so. `false` when there is nothing to keep.
     fn stays(&mut self) -> bool {
@@ -576,7 +587,9 @@ impl App {
             let rows: Vec<HtmlElement> = (0..=at.row)
                 .filter_map(|row| self.element(&draw::band_id(row)))
                 .collect();
-            let tops: Vec<i32> = rows.iter().map(HtmlElement::offset_top).collect();
+            // The first row in sight stands a little under the bar.
+            let air = view.client_width() / 80;
+            let tops: Vec<i32> = rows.iter().map(|band| band.offset_top() - air).collect();
             let bottom = rows
                 .last()
                 .map_or(0, |band| band.offset_top() + band.offset_height());
@@ -688,7 +701,7 @@ fn show() {
                 app.title = tr("More", "Mais").to_owned();
                 let names = app.more().into_iter().map(|(name, _)| name.to_owned());
                 app.put(vec![Band::Menu(names.collect())], true, true);
-                app.say(tr("Return goes back.", "Voltar para a tela anterior"));
+                app.say("");
                 return None;
             }
             Place::Search => {
@@ -782,7 +795,7 @@ fn show() {
                 if matches!(target, MediaTarget::Film { .. }) {
                     app.wait(tr("Getting the film ready…", "Preparando o filme…"));
                 } else if app.recall() {
-                    app.say(tr("Return goes back.", "Voltar para a tela anterior"));
+                    app.say("");
                 } else {
                     app.wait(tr("Opening the library…", "Abrindo a biblioteca…"));
                 }
@@ -884,8 +897,7 @@ async fn load_media(shown: u32, server: String, target: MediaTarget, credential:
                 vec![message(tr("Library", "Biblioteca"), &text, detail, true)]
             }
         };
-        app.arrived(bands);
-        app.say(tr("Return goes back.", "Voltar para a tela anterior"));
+        app.landed(bands);
         false
     });
     if sign_in == Some(true) {
