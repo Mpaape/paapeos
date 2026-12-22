@@ -3468,6 +3468,7 @@ dependencies = [
  "cap-std",
  "flate2",
  "futures",
+ "paapeos-app",
  "paapeos-core",
  "paapeos-provenance",
  "rcgen",

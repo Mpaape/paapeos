@@ -760,6 +760,19 @@ impl Client {
             .await
     }
 
+    /// Issue a single-use invitation for the person `name` of the roster,
+    /// with the caller's personal operator token: the device that redeems it
+    /// signs in as them (ADR 44).
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ClientError`] if the request fails or is refused.
+    pub async fn invite_person(&self, name: &str) -> Result<DeviceInvitation, ClientError> {
+        let body = json!({ "person": name });
+        self.send_json(Method::POST, "api/v1/device/invite", Some(&body))
+            .await
+    }
+
     /// Exchange the ticket from an invitation for a native device bearer.
     ///
     /// # Errors

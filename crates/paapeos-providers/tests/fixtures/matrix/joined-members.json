@@ -1,0 +1,12 @@
+{
+  "joined": {
+    "@ana:example.org": {
+      "avatar_url": null,
+      "display_name": "ana"
+    },
+    "@bo:example.org": {
+      "avatar_url": null,
+      "display_name": "bo"
+    }
+  }
+}

@@ -28,35 +28,52 @@ impl fmt::Debug for Entry {
     }
 }
 
+/// Why an address or an invitation was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Refusal {
+    /// Not the address of a server.
+    #[error("invalid address")]
+    Address,
+    /// Plain HTTP to another machine.
+    #[error("use the server's HTTPS address")]
+    Insecure,
+    /// An invitation without a usable ticket.
+    #[error("this invitation has no valid ticket")]
+    Ticket,
+    /// A fragment on an address that is not an invitation.
+    #[error("this is not a device invitation")]
+    Invitation,
+}
+
 /// Parses a server address or a single-use invitation.
 ///
 /// # Errors
 /// An invalid or insecure address.
-pub fn parse(text: &str) -> Result<Entry, &'static str> {
+pub fn parse(text: &str) -> Result<Entry, Refusal> {
     let text = text.trim();
     if text.is_empty()
         || text.len() > 8192
         || text.chars().any(char::is_control)
         || text.contains('\\')
     {
-        return Err("invalid address");
+        return Err(Refusal::Address);
     }
     let full = if text.contains("://") {
         text.to_owned()
     } else {
         format!("https://{text}")
     };
-    let mut server = Url::parse(&full).map_err(|_| "invalid address")?;
+    let mut server = Url::parse(&full).map_err(|_| Refusal::Address)?;
     if !matches!(server.scheme(), "http" | "https")
         || server.host_str().is_none()
         || !server.username().is_empty()
         || server.password().is_some()
         || server.query().is_some()
     {
-        return Err("invalid address");
+        return Err(Refusal::Address);
     }
     if server.scheme() == "http" && !paapeos_desktop::config::is_loopback(&server) {
-        return Err("use the server's HTTPS address");
+        return Err(Refusal::Insecure);
     }
     let ticket = if let Some(base) = server.path().strip_suffix("/device/enrol") {
         let ticket = server
@@ -68,7 +85,7 @@ pub fn parse(text: &str) -> Result<Entry, &'static str> {
                         b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~')
                     })
             })
-            .ok_or("this invitation has no valid ticket")?
+            .ok_or(Refusal::Ticket)?
             .to_owned();
         let base = format!("{base}/");
         server.set_path(&base);
@@ -76,7 +93,7 @@ pub fn parse(text: &str) -> Result<Entry, &'static str> {
         Some(ticket)
     } else {
         if server.fragment().is_some() {
-            return Err("this is not a device invitation");
+            return Err(Refusal::Invitation);
         }
         if !server.path().ends_with('/') {
             let path = format!("{}/", server.path());
