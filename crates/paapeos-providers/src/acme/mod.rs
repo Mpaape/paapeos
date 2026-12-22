@@ -5,6 +5,7 @@
 //! This is the half of the ACME adapter that writes the record and sees it
 //! published; ordering the certificate is the other half.
 
+pub mod acme_dns;
 pub mod cloudflare;
 pub mod dns01;
 pub mod rfc2136;
