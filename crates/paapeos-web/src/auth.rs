@@ -281,6 +281,10 @@ pub struct Caller {
     /// What kind of caller it is, when known: a person, or the kind of
     /// program its credential was issued for (ADR 22).
     pub kind: Option<ActorKind>,
+    /// The person a program acts for: who approved it, or who issued its
+    /// credential. What it reaches of a service with a rule is what they
+    /// are granted (ADR 49). `None` for a person, who acts for themselves.
+    pub owner: Option<String>,
     /// What an issued credential was granted of its issuer's own things
     /// (ADR 31).
     pub grant: Option<OwnGrant>,
@@ -301,6 +305,7 @@ impl Caller {
             mode,
             machine: None,
             kind: None,
+            owner: None,
             grant: None,
             generation: 0,
         }
@@ -845,14 +850,14 @@ impl Auth {
         self.credentials.is_some()
     }
 
-    /// Who an issued credential's token is, at `now`, with its kind.
+    /// Who an issued credential's token is, at `now`.
     /// `Ok(None)` for a token that is no live credential; `Err` when the
     /// store cannot be read.
     pub(crate) async fn verify_credential(
         &self,
         token: &str,
         now: u64,
-    ) -> Result<Option<(Principal, ActorKind, Option<OwnGrant>)>, String> {
+    ) -> Result<Option<paapeos_app::credentials::Verified>, String> {
         let (Some(credentials), Some((id, secret))) = (&self.credentials, split_token(token))
         else {
             return Ok(None);
@@ -2596,6 +2601,7 @@ mod tests {
             mode: AuthMode::Token,
             machine: None,
             kind: None,
+            owner: None,
             grant: None,
             generation: 0,
         };
