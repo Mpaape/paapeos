@@ -1723,6 +1723,14 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/api/v1/games/{service}/{id}/cover",
+            Api,
+            "The cover the library holds of a game, through the server",
+            || get(games::cover),
+        )
+        .for_members(),
+        route(
+            "GET",
             "/api/v1/games/computers",
             Api,
             "The gaming computers: off, free or busy, the apps declared, whether one is being woken and whether the caller may wake it (ADR 50)",
@@ -1743,14 +1751,6 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "What to open on this device to play ?app=N of a gaming computer: it names the program, and no address or command (ADR 50)",
             || get(gaming::play),
-        )
-        .for_members(),
-        route(
-            "GET",
-            "/api/v1/games/{service}/{id}/cover",
-            Api,
-            "The cover the library holds of a game, through the server",
-            || get(games::cover),
         )
         .for_members(),
         route(

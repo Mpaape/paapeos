@@ -285,6 +285,18 @@ url = "https://vault.example.internal"
 # url = "http://192.0.2.54"
 # token_file = "/etc/paapeos/pihole-app-password"
 
+# A reverse proxy outside a cluster: what it publishes, compared with the
+# reach each service was declared. Keep its API on a closed network: as it
+# comes, it asks nobody to sign in. See docs/how-to/keep-services-in-the-house.md.
+# [[services]]
+# id = "proxy"
+# adapter = "traefik"                         # Traefik 3, its API
+# url = "http://192.0.2.30:8080"
+# [services.options]
+# addresses = ["192.0.2.30:443"]              # where it answers
+# sees_clients = true                         # nothing in front rewrites the client's address
+# dynamic_dir = "/etc/traefik/dynamic"        # lets paapeOS apply a reach there
+#
 # Ways into the lab from outside, side by side: their devices, who is
 # online, and why one cannot work from outside (a private address, CGNAT).
 # Letting a new device in needs [network] remote_access = true (off by

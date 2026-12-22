@@ -608,7 +608,7 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | Key | Type | Required | Meaning |
 |---|---|---|---|
 | `id` | string | yes | Short and unique: lowercase letters, digits and hyphens. Names the service in the API and in the health history. |
-| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `kubernetes`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `jellyfin`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `sunshine`, `newpipe`, `web`. |
+| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `kubernetes`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `jellyfin`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `traefik`, `sunshine`, `newpipe`, `web`. |
 | `name` | string | no | What people see; the id when not given. |
 | `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default. |
 | `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`vaultwarden`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
@@ -626,6 +626,10 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 | `kubernetes` | `ca_file` | path | in-cluster CA | Certificate authority of the API server. |
 | `kubernetes` | `discover_ingresses` | boolean | `true` | List Ingress hosts as apps. |
 | `kubernetes` | `longhorn` | boolean | `false` | Read Longhorn volumes for the Storage screen. |
+| `traefik` | `addresses` | list of strings | the IP in `url` | The addresses the proxy answers on, each an IP with or without a port. |
+| `traefik` | `sees_clients` | boolean | not known | Whether it sees each client's own address. Only `true` lets a reach be applied. |
+| `traefik` | `dynamic_dir` | absolute path | none | A directory its file provider watches, where a reach is applied. Without it paapeOS only reads. |
+| `traefik` | `username` | string | none | Sign in to the API with this user (HTTP Basic); `token_file` holds the password. |
 | `hf-hub` | `author` | string | none | Only this user's or organization's models. Required without `url`. |
 | `qbittorrent` | `username` | string | none | Log in with this user; `token_file` holds the password. |
 | `sunshine` | `mac` | string | none | The computer's hardware address, `aa:bb:cc:dd:ee:ff`; without it the computer cannot be woken. |
@@ -843,7 +847,7 @@ Certificates the house trusts, and who may reach each service ([ADR 33](../adr/0
 | `house_networks` | list of networks | `[]` | The house's networks (`192.0.2.0/24`). Inside them is the house; applying `house` lets only them in. Without any, no reach is applied. |
 | `vpn_networks` | list of networks | `[]` | The addresses the house's VPN gives devices (`100.64.0.0/10`), also let in for a service declared `vpn`. |
 | `allow_namespaces` | list of strings | `[]` | Namespaces let in to a service's pods, besides the ingress controller's and the service's own, when a reach is applied (a metrics scraper, a tunnel's connector). |
-| `apply` | boolean | `false` | Whether operators may apply a reach: write a cluster's network policy and an ingress's allow-list. Off by default; every apply is shown first, checked afterwards and undone by itself when something stops answering. Needs `[server] public_url`. |
+| `apply` | boolean | `false` | Whether operators may apply a reach: write a cluster's network policy and an ingress's allow-list, or a file for a proxy outside a cluster (`traefik`). Off by default; every apply is shown first, checked afterwards and undone by itself when something stops answering. Needs `[server] public_url`. |
 | `probe` | boolean | `true` | Whether each service's page is asked once, without credentials, to see whether it asks for sign-in, is an administration page, or asks for a password over plain `http`. |
 
 ## `[context]`
