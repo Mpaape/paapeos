@@ -491,29 +491,26 @@ impl Updates {
                     .as_ref()
                     .is_ok_and(|current| ImageRef::same(current, text))
             };
-            match () {
-                // Where nothing can be put back, a refused change is one
-                // that was never asked for.
-                () if same(&run.from) || !updater.can_restore() => {
-                    self.finish(updater.as_ref(), &run).await;
-                    self.end(
-                        &mut run,
-                        RunState::Failed,
-                        format!("the change was refused: {error}"),
-                    )
-                    .await?;
-                    return Ok(run);
-                }
-                () if same(&run.to) => {}
-                () => {
-                    self.restore(
-                        updater.as_ref(),
-                        &mut run,
-                        format!("the change failed: {error}"),
-                    )
-                    .await?;
-                    return Ok(run);
-                }
+            // Where nothing can be put back, a refused change is one that was
+            // never asked for.
+            if same(&run.from) || !updater.can_restore() {
+                self.finish(updater.as_ref(), &run).await;
+                self.end(
+                    &mut run,
+                    RunState::Failed,
+                    format!("the change was refused: {error}"),
+                )
+                .await?;
+                return Ok(run);
+            }
+            if !same(&run.to) {
+                self.restore(
+                    updater.as_ref(),
+                    &mut run,
+                    format!("the change failed: {error}"),
+                )
+                .await?;
+                return Ok(run);
             }
         }
         self.verify(updater.as_ref(), &mut run).await?;
