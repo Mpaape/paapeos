@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+pub mod acme;
 pub mod alertmanager;
 pub mod app_protocol;
 pub mod arr;
