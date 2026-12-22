@@ -784,6 +784,7 @@ impl Apps {
                 revision: 1,
                 health: None,
                 events_cursor: None,
+                origin: None,
             },
             secret,
         };

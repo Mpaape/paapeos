@@ -69,6 +69,30 @@ pub enum ChangeClass {
 }
 
 impl ChangeClass {
+    /// How big the change between two versions of an app or a program is,
+    /// by the first of their three numbers that differs.
+    ///
+    /// ```
+    /// use paapeos_core::updates::version::ChangeClass;
+    ///
+    /// let class = |a: &str, b: &str| {
+    ///     ChangeClass::between(&a.parse().unwrap(), &b.parse().unwrap())
+    /// };
+    /// assert_eq!(class("1.2.3", "2.0.0"), ChangeClass::Major);
+    /// assert_eq!(class("1.2.3", "1.3.0"), ChangeClass::Minor);
+    /// assert_eq!(class("1.3.0-rc.1", "1.3.0"), ChangeClass::Patch);
+    /// ```
+    #[must_use]
+    pub fn between(from: &crate::apps::Version, to: &crate::apps::Version) -> ChangeClass {
+        if from.major != to.major {
+            ChangeClass::Major
+        } else if from.minor != to.minor {
+            ChangeClass::Minor
+        } else {
+            ChangeClass::Patch
+        }
+    }
+
     /// Its name.
     #[must_use]
     pub fn as_str(self) -> &'static str {

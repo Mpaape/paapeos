@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Updates know installed apps, and programs the server keeps, as items of their own: each has its version, is offered newer ones only by the index it came from, and waits for a person unless a rule says otherwise. One that does not work with this server's version is held back, with the reason, and listed apart. The users of `[updates] notify` are told once per item and version. The adapter that reads indexes, and installing from them, come in later changes ([#115](https://github.com/Mpaape/paapeos/issues/115)).
 - Configuration keys for updates of apps and programs: `[updates.sources] index` will switch on reading the project's index, `[[updates.indexes]]` will name indexes somebody else publishes (not signed), `[updates] index_hours` will say how often they are looked at and `[updates.limits] file_mib` how large a downloaded file may be. They are checked now; nothing reads an index yet ([#115](https://github.com/Mpaape/paapeos/issues/115)).
 - The server has what it needs to read an index over HTTP, though nothing asks it to yet: the project's is believed only when the signed checksums of its release list it, and `[pool.install] releases` can name a mirror of it. A downloaded file is kept only when its size and SHA-256 are the ones listed ([#115](https://github.com/Mpaape/paapeos/issues/115), [the update index](docs/reference/update-index.md#what-a-reader-checks)).
 - The format of the update index, one JSON file that says which apps and programs exist, at which version and with which files, is described in [the update index](docs/reference/update-index.md) ([ADR 59](docs/adr/0059-updates-of-apps-and-programs.md)).
@@ -35,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `GET /api/v1/updates` and the `updates` MCP tool answer items of two more kinds, `app` and `program`, two more reasons, `server_too_old` and `server_too_new`, and `indexes`. A `paapeos` command or client older than the server cannot read an answer with an item of a new kind: update it with the server ([#115](https://github.com/Mpaape/paapeos/issues/115)).
+- **Breaking (Rust API):** `ItemKind`, `Installed` and `Why` have new variants; `Candidate`, `Facts`, `ItemStatus`, `Overview` and `InstalledApp` have new fields; and `Service::updates_overview` and `updates_runs` take who asks ([#115](https://github.com/Mpaape/paapeos/issues/115)).
 - The list of installed apps holds only those whose audience admits the caller, and members are no longer notified of the health of services they do not see.
 - **Breaking (Rust API):** `Apps::list` and `Apps::detail` take who asks.
 - The documents record what a real Samsung television showed: speed, direct playback, opening another application and HTTPS with a private authority ([ADR 38](docs/adr/0038-television-client-on-tizen.md)). How long a developer installation lasts is still open.
@@ -51,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The alert for a known exploited vulnerability that will not be fixed alone is sent; before, the communications layer refused it because of a space in its deduplication key, and only the server's log said so.
 - The History page of Settings no longer names the people of the house to viewers and programs, as the API already did not.
 - The `wger` adapter asks a server older than wger 2.7 for its newest workouts too. Such a server ignored the order it was asked for, so with more than 20 workouts the oldest 20 were shown.
 - A program approved by a device that was let in for a person is treated as a program, no longer as that person.

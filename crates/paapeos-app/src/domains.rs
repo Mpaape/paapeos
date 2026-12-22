@@ -38,7 +38,7 @@ impl Service {
             "study" => crate::screens::study::study_blocks(tx, &self.study(tx.asker).await),
             "files" => crate::screens::files::files_blocks(tx, &self.files(tx.asker).await),
             "updates" => {
-                crate::screens::updates::updates_blocks(tx, &self.updates_overview().await)
+                crate::screens::updates::updates_blocks(tx, &self.updates_overview(tx.caller).await)
             }
             "projects" => match self.projects_for(tx.asker).await {
                 Some(projects) => crate::screens::projects::projects_blocks(tx, &projects),
