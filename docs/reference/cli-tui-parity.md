@@ -263,6 +263,9 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/media/catalog` | — | Gap | the television catalogue and native media decoder |
 | `GET` | `/api/v1/media/catalog/{source}/{library}` | — | Gap | the television catalogue and native media decoder |
 | `POST` | `/api/v1/media/catalog/{source}/play` | — | Gap | the television catalogue and native media decoder |
+| `GET` | `/api/v1/media/players` | — | Gap | a device of the house that is about to play |
+| `POST` | `/api/v1/media/catalog/{source}/watch` | `paapeos call` | Gap | a device of the house that is about to play |
+| `GET` | `/api/v1/media/watch/{id}` | — | Gap | a device of the house that is about to play |
 | `GET` | `/api/v1/media/stream/{id}` | — | Gap | the television catalogue and native media decoder |
 | `GET` | `/tv/` | — | Gap | optional television application, when configured |
 | `GET` | `/tv/{file}` | — | Gap | optional television assets, when configured |

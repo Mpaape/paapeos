@@ -168,6 +168,7 @@ something is no action of the catalog.
 | `studio_video_submit` | Start a video job | `POST /api/v1/studio/videos`: `preset`, `source` (`bundle`, `file`), `start_ms`, `end_ms`, `at_ms`. A task of the pool: operators; audited. |
 | `studio_build` | Build a game project | `POST /api/v1/studio/games/{project}/builds`: `project`, `export`, `commit` (full id). A task of the pool: operators; audited. |
 | `home_act` | Act on a smart-home device | `POST /api/v1/home/actions`: `device`, `action`, `value`, `confirm`. Operators; only what `[home] allow` names; what opens the house also needs `confirm`; audited. |
+| `media_watch` | Watch on a player | `POST /api/v1/media/catalog/{source}/watch`, on another device: `source`, `item`, `player` (as `GET /api/v1/media/players` lists it), `resume`. Operators, or whom a rule grants `operate` on the source; looks for the player for 25 seconds; audited and limited. |
 | `messages_read` | Mark a conversation read | `POST /api/v1/messages/{inbox}/read`: `inbox`, `conversation`, `message`. Audited without content. |
 | `messages_reply` | Reply in a conversation | `POST /api/v1/messages/{inbox}/reply`: `inbox`, `conversation`, `text`. Refused when encrypted; audited without the text. |
 | `study_new_deck` | Make a study deck | `POST /api/v1/study/decks`: `name`. |
