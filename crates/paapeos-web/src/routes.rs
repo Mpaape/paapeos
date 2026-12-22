@@ -4,8 +4,8 @@
 
 use crate::controllers::{
     actions, api, apps, catalog, comms, contract, credentials, device, files, games, home, install,
-    mcp, media_catalog, media_requests, messages, network, pages, personal, pool, projects,
-    security, session, settings_pages, sso, study, system, topology, updates, workloads,
+    mcp, media_catalog, media_requests, media_titles, messages, network, pages, personal, pool,
+    projects, security, session, settings_pages, sso, study, system, topology, updates, workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -1267,6 +1267,11 @@ fn core_catalog() -> Vec<Route> {
         route("GET", "/api/v1/media/requests/search", Api, "Find films and series that may be requested", || get(media_requests::search)).with(Access::Act).for_members(),
         route("POST", "/api/v1/media/requests/{source}", Api, "Submit one confirmed media request", || post(media_requests::submit)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/catalog", Api, "Libraries available for direct playback", || get(media_catalog::catalog)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/home", Api, "The home screen of the media sources: continue watching, recently added and a shelf for each library", || get(media_titles::home)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/catalog/{source}/titles/{library}", Api, "A page of the films or series of a library", || get(media_titles::titles)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/catalog/{source}/title/{item}", Api, "A title with its seasons or episodes and the next to watch", || get(media_titles::title)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/catalog/{source}/picture/{item}", Api, "A picture of a title at a given width", || get(media_titles::picture)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/catalog/{source}/pictures", Api, "Up to 24 pictures of titles in one answer", || get(media_titles::pictures)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/catalog/{source}/{library}", Api, "A page of playable media", || get(media_catalog::items)).with(Access::Act).for_members(),
         route("POST", "/api/v1/media/catalog/{source}/play", Api, "Open a direct-play stream with a device-scoped authorization", || post(media_catalog::play)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/stream/{id}", Api, "Media bytes; requires the stream-specific authorization cookie", || get(media_catalog::stream)).with(Access::Public),
