@@ -296,6 +296,20 @@ pub fn person(
                     device.push_str(" · ");
                     device.push_str(&tx.t("sessions.approved_from").replace("{device}", from));
                 }
+                // What of their own a program of theirs reads (ADR 52).
+                if !session.reads.is_empty() {
+                    let what: Vec<String> = session
+                        .reads
+                        .iter()
+                        .map(|own| tx.t(&format!("own.{}", own.slug())).to_string())
+                        .collect();
+                    device.push_str(" · ");
+                    device.push_str(
+                        &tx.t("sessions.reads")
+                            .replace("{person}", &person.name)
+                            .replace("{what}", &what.join(", ")),
+                    );
+                }
                 let mut row = vec![
                     Cell::text(device),
                     Cell::text(role_text(tx, session.principal.role)),

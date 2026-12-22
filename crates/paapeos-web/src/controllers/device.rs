@@ -27,6 +27,7 @@ use paapeos_app::device_login::Redeemer;
 use paapeos_app::device_login::{AdmissionNotice, Decision, DeviceError};
 use paapeos_app::sessions::SessionError;
 use paapeos_core::model::{time, Principal, Role};
+use paapeos_core::people::Own;
 use paapeos_core::session::{
     DeviceAsking, DeviceAuthorization, DeviceRefusal, DeviceRefusalBody, SessionKind,
 };
@@ -597,6 +598,10 @@ pub(crate) struct Approval {
     /// signs in as them, with their role, and `role` and `name` are not
     /// read.
     person: Option<String>,
+    /// What a program reads of the approver's own things (ADR 52); nothing
+    /// when absent.
+    #[serde(default)]
+    reads: Vec<Own>,
 }
 
 /// `POST /api/v1/device/approve`: a person approves a waiting device with
@@ -613,18 +618,24 @@ pub(crate) async fn api_approve(State(state): State<Shared>, request: Request) -
     let decided = match form.person.as_deref().map(str::trim) {
         Some(person) if !person.is_empty() => {
             let notice = admission_notice(&state);
-            match state
-                .auth
-                .admit_with_token(
-                    &token,
-                    &from,
-                    person,
-                    &form.code,
-                    form.remember,
-                    notice.as_ref(),
-                )
-                .await
-            {
+            let admitted = if form.reads.is_empty() {
+                state
+                    .auth
+                    .admit_with_token(
+                        &token,
+                        &from,
+                        person,
+                        &form.code,
+                        form.remember,
+                        notice.as_ref(),
+                    )
+                    .await
+            } else {
+                Err(DeviceLoginError::Refused(DeviceError::NotAllowed(
+                    crate::auth::NOT_ANOTHERS.to_string(),
+                )))
+            };
+            match admitted {
                 Ok(_) => Ok(()),
                 Err(error) => {
                     let actor = state.auth.verify(&token).or(state
@@ -655,9 +666,12 @@ pub(crate) async fn api_approve(State(state): State<Shared>, request: Request) -
                     &token,
                     &from,
                     &form.code,
-                    form.role,
-                    form.remember,
-                    form.name.as_deref(),
+                    crate::auth::Asked {
+                        role: form.role,
+                        remember: form.remember,
+                        name: form.name.as_deref(),
+                        reads: form.reads,
+                    },
                 )
                 .await
         }
@@ -979,6 +993,35 @@ pub(crate) struct DecideForm {
     /// (ADR 44): the device gets their role.
     #[serde(default)]
     person: String,
+    /// Each present when ticked (programs only): what of the approver's own
+    /// things the program reads (ADR 52). One field each: a form repeats no
+    /// name.
+    #[serde(default)]
+    reads_messages: Option<String>,
+    #[serde(default)]
+    reads_photos: Option<String>,
+    #[serde(default)]
+    reads_study: Option<String>,
+    #[serde(default)]
+    reads_files: Option<String>,
+}
+
+impl DecideForm {
+    fn reads(&self) -> Vec<Own> {
+        Own::ALL
+            .into_iter()
+            .filter(|own| {
+                match own {
+                    Own::Messages => &self.reads_messages,
+                    Own::Photos => &self.reads_photos,
+                    Own::Study => &self.reads_study,
+                    Own::Files => &self.reads_files,
+                    Own::Unknown => &None,
+                }
+                .is_some()
+            })
+            .collect()
+    }
 }
 
 /// `GET /device`: the approval page. Shows what asks with the code given,
@@ -1073,14 +1116,17 @@ pub(crate) async fn decide(
         ("approve", "member") => Decision::Approve {
             role: Role::Member,
             remember,
+            reads: form.reads(),
         },
         ("approve", "viewer") => Decision::Approve {
             role: Role::Viewer,
             remember,
+            reads: form.reads(),
         },
         ("approve", "operator") => Decision::Approve {
             role: Role::Operator,
             remember,
+            reads: form.reads(),
         },
         _ => {
             return (
@@ -1090,6 +1136,7 @@ pub(crate) async fn decide(
                 .into_response()
         }
     };
+    let approving = matches!(decision, Decision::Approve { .. });
     let notice = admission_notice(&state);
     let decided = state
         .auth
@@ -1118,7 +1165,7 @@ pub(crate) async fn decide(
         Ok(_) => (
             StatusCode::OK,
             ApproveView::Done {
-                approved: matches!(decision, Decision::Approve { .. }),
+                approved: approving,
             },
         ),
         Err(DeviceLoginError::Refused(DeviceError::NotFound)) => (

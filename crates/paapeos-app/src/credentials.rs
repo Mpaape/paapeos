@@ -269,26 +269,11 @@ impl Credentials {
                 )))
             }
         };
-        let mut reads = request.reads.clone();
-        reads.sort_unstable();
-        reads.dedup();
-        if !reads.is_empty() {
-            if reads.contains(&Own::Unknown) {
-                return Err(CredentialError::Invalid(
-                    "reads names messages, photos, study or files".into(),
-                ));
-            }
-            if !issue.by_person {
-                return Err(CredentialError::NotAllowed(
-                    "only a person may grant a program what is their own, signed in as themselves"
-                        .into(),
-                ));
-            }
-            if request.kind == ActorKind::Machine {
-                return Err(CredentialError::Invalid(
-                    "a machine's credential reads nobody's own things".into(),
-                ));
-            }
+        let reads = granted_reads(&request.reads, issue.by_person)?;
+        if !reads.is_empty() && request.kind == ActorKind::Machine {
+            return Err(CredentialError::Invalid(
+                "a machine's credential reads nobody's own things".into(),
+            ));
         }
         let id_ok = issue.id.len() == 32 && issue.id.bytes().all(|b| b.is_ascii_hexdigit());
         if !id_ok {
@@ -640,14 +625,38 @@ fn name_key(name: &str) -> String {
     format!("{NAME_PREFIX}{name}")
 }
 
+/// What a grant of `reads` holds, each kind once: a kind this build knows,
+/// granted by a person signed in as themselves (ADR 31).
+pub(crate) fn granted_reads(reads: &[Own], by_person: bool) -> Result<Vec<Own>, CredentialError> {
+    let mut reads = reads.to_vec();
+    reads.sort_unstable();
+    reads.dedup();
+    if reads.contains(&Own::Unknown) {
+        return Err(CredentialError::Invalid(
+            "reads names messages, photos, study or files".into(),
+        ));
+    }
+    if !reads.is_empty() && !by_person {
+        return Err(CredentialError::NotAllowed(
+            "only a person may grant a program what is their own, signed in as themselves".into(),
+        ));
+    }
+    Ok(reads)
+}
+
+/// What a grant adds to an audit target, such as `, reading ana's
+/// messages`; nothing when nothing is read.
+pub(crate) fn reading(person: &str, reads: &[Own]) -> String {
+    if reads.is_empty() {
+        return String::new();
+    }
+    let what: Vec<&str> = reads.iter().map(|own| own.slug()).collect();
+    format!(", reading {person}'s {}", what.join(" and "))
+}
+
 /// The credential as the audit log names it.
 fn describe(record: &CredentialRecord) -> String {
-    let reads = if record.reads.is_empty() {
-        String::new()
-    } else {
-        let what: Vec<&str> = record.reads.iter().map(|own| own.slug()).collect();
-        format!(", reading {}'s {}", record.owner, what.join(" and "))
-    };
+    let reads = reading(&record.owner, &record.reads);
     format!(
         "{} credential {} ({}, {}{reads})",
         record.kind.slug(),

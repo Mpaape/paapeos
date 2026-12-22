@@ -246,6 +246,8 @@ pub(crate) mod contract {
             device: "Firefox · Android".to_string(),
             approved_from: None,
             approved_by: None,
+            reads: Vec::new(),
+            owner_generation: None,
             remember: true,
             created_at: 100,
             last_used_at: 100,
