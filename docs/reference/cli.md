@@ -55,11 +55,11 @@ Without `--json`, module commands draw the module's screen, the same blocks as t
 
 | Symbol | Meaning |
 |---|---|
-| `â—` | up, healthy, nothing to do (green) |
-| `â–²` | degraded, a warning (amber) |
-| `âœ–` | down, failed (red) |
-| `â—‹` | unknown, empty, not configured (dim) |
-| `â†»` | an action you may take (a restart) |
+| `●` | up, healthy, nothing to do (green) |
+| `▲` | degraded, a warning (amber) |
+| `✖` | down, failed (red) |
+| `○` | unknown, empty, not configured (dim) |
+| `↻` | an action you may take (a restart) |
 
 Text from the server is cleaned before it is printed: control characters (escape sequences, carriage returns) and bidirectional overrides are shown escaped (`\x1B`), so a provider cannot move the cursor or recolour the terminal.
 
@@ -90,7 +90,7 @@ Every web app with its address, where it was found and whether it answers. `--js
 
 ### `paapeos infra`
 
-Machines (CPU, memory, disk), cluster nodes, workloads with ready and desired replicas, scheduled jobs and failed runs. An operator sees `â†» Restart` on the workloads they may restart. `--json`: `/api/v1/infra`.
+Machines (CPU, memory, disk), cluster nodes, workloads with ready and desired replicas, scheduled jobs and failed runs. An operator sees `↻ Restart` on the workloads they may restart. `--json`: `/api/v1/infra`.
 
 ### `paapeos storage`
 
@@ -158,7 +158,7 @@ Only the alerts firing now, by severity. `--json` prints the `alerts` section of
 
 ### `paapeos audit [--limit N] [--actor NAME] [--action VERB] [--target TEXT] [--since TIME] [--outcome OUTCOME]`
 
-The audit log, newest first: who did what, to what, when, through which front end, and how it ended (50 events by default; the server allows at most 1000). The filters are those of `/api/v1/audit`: `--actor phone/hermes`, `--action credential.create`, `--target` (contained in the target), `--since 2026-12-17T00:00:00Z`, `--outcome succeeded|refused|failed|requested`. A caller's reason is shown in Â«quotesÂ»: it is the caller's own words, untrusted. `--json`: `/api/v1/audit` with the same filters.
+The audit log, newest first: who did what, to what, when, through which front end, and how it ended (50 events by default; the server allows at most 1000). The filters are those of `/api/v1/audit`: `--actor phone/hermes`, `--action credential.create`, `--target` (contained in the target), `--since 2026-12-17T00:00:00Z`, `--outcome succeeded|refused|failed|requested`. A caller's reason is shown in «quotes»: it is the caller's own words, untrusted. `--json`: `/api/v1/audit` with the same filters.
 
 ### `paapeos agents new <name> [--kind agent|client|machine|app] [--role member|viewer|operator] [--expires-in-days N] [--reads messages,photos,study] [--reason TEXT]`
 
@@ -182,7 +182,7 @@ Who the server thinks you are: the token's name and role, and the access mode. `
 
 ### `paapeos devices invite --role <role> --name <device>`
 
-Print a private one-time link (`https://â€¦/device/enrol#<ticket>`) and a
+Print a private one-time link (`https://…/device/enrol#<ticket>`) and a
 QR code of it for a remembered device, with the invitation's id, which
 names it in the audit log. Opening the link shows a page with a button;
 only the button spends it.
@@ -242,7 +242,7 @@ Why a workload is, or is not, running (ADR 24): its instances with their phase, 
 
 ### `paapeos call [<tool> [<json>]]`
 
-A bridge to the MCP endpoint, for agents and scripts that cannot speak MCP. Without a tool, lists the tools (destructive ones are marked `â–²`); `--json` prints their names, descriptions and input schemas. With a tool, calls it with the arguments given as a JSON object:
+A bridge to the MCP endpoint, for agents and scripts that cannot speak MCP. Without a tool, lists the tools (destructive ones are marked `▲`); `--json` prints their names, descriptions and input schemas. With a tool, calls it with the arguments given as a JSON object:
 
 ```sh
 paapeos call infra --json
@@ -363,7 +363,7 @@ paapeos actions operation op-3f2a9c0d1e4b5a67 --wait
   replica is ready again. `operation <id>` prints where one of your
   operations stands.
 
-It prints the operation (`op-... restart_workload: running Â· ...`), or the
+It prints the operation (`op-... restart_workload: running · ...`), or the
 operation as JSON with `--json`. An operation that failed, was refused or
 ended uncertain exits with code 6. A refusal prints `kind: message` and the
 hint on standard error; with `--json` it prints `{"error": {...}}`, the
@@ -381,11 +381,11 @@ Saves the server's address and a credential in the configuration file (mode 600)
 $ paapeos login --url https://paapeos.homelab.example
 On a device where you are signed in, open https://paapeos.homelab.example/device and enter the code BCDF-GHJK
 Or open this link there: https://paapeos.homelab.example/device?code=BCDF-GHJK
-Waiting for approval; the code expires in 10 minâ€¦
-â— Signed in as phone (viewer) with a credential of this device. Saved to ~/.config/paapeos/config.toml.
+Waiting for approval; the code expires in 10 min…
+● Signed in as phone (viewer) with a credential of this device. Saved to ~/.config/paapeos/config.toml.
 ```
 
-A person signed in on that device sees what asks and approves it with a role no higher than theirs. The command line gets a credential of its own (`paapeos_device_â€¦`), listed and revoked like any session (`paapeos devices`); it lasts `[auth] remember_idle_days` without use and `remember_max_days` at most. `--device` does this anywhere, even with a token set or no terminal; with `--json` the code goes to the standard error. See [sign in on a new device](../how-to/sign-in-on-a-new-device.md).
+A person signed in on that device sees what asks and approves it with a role no higher than theirs. The command line gets a credential of its own (`paapeos_device_…`), listed and revoked like any session (`paapeos devices`); it lasts `[auth] remember_idle_days` without use and `remember_max_days` at most. `--device` does this anywhere, even with a token set or no terminal; with `--json` the code goes to the standard error. See [sign in on a new device](../how-to/sign-in-on-a-new-device.md).
 
 **With a token.** A token from `--token`, `PAAPEOS_TOKEN`, `--token-file` (the path is saved, not the token), `--token-cmd` (the command is saved, not the token) or standard input, or typed at the prompt `--prompt` shows (it does not echo), is checked against the server (`/api/v1/whoami`) first; nothing is written for a token the server does not accept.
 
@@ -397,7 +397,7 @@ paapeos login --url https://paapeos.homelab.example --token-cmd "pass show homel
 
 ### `paapeos logout`
 
-Removes `token`, `token_file` and `token_cmd` from the configuration file, and keeps everything else. When the file holds a credential this device got by being approved from another one (`paapeos_device_â€¦`), `logout` first revokes it on the server (`DELETE /api/v1/sessions/{id}`), so a copy of the file stops working too. If the server cannot be reached, the file is cleaned all the same and a warning names the session to revoke with `paapeos devices revoke` or on the Devices page; `--json` gives it as `warning`. A new `paapeos login` that replaces such a credential revokes it the same way.
+Removes `token`, `token_file` and `token_cmd` from the configuration file, and keeps everything else. When the file holds a credential this device got by being approved from another one (`paapeos_device_…`), `logout` first revokes it on the server (`DELETE /api/v1/sessions/{id}`), so a copy of the file stops working too. If the server cannot be reached, the file is cleaned all the same and a warning names the session to revoke with `paapeos devices revoke` or on the Devices page; `--json` gives it as `warning`. A new `paapeos login` that replaces such a credential revokes it the same way.
 
 ### `paapeos pool [machines|show|enroll|drain|resume|label|remove]`
 
@@ -459,7 +459,7 @@ Writing an app ([write an app from zero](../how-to/write-an-app-from-zero.md)). 
 
 - `paapeos app new <dir> [--id ID] [--sdk-path PATH]`: writes a new app into a directory that does not exist or is empty: `Cargo.toml` (a workspace of its own, on `paapeos-app-sdk`), `paapeos-app.toml`, `src/main.rs` with one screen, and `.gitignore`. The id is the directory's name unless `--id` gives one; the manifest is validated before anything is written. The SDK is this command's release from git (`tag = "v<version>"`), or the path given. `--json`: `{"id", "files"}`.
 - `paapeos app validate [<dir or file>]`: reads `paapeos-app.toml` (in the directory, `.` by default, or the file given) and checks every rule of the manifest that does not depend on an installation. Exit code 6, with the field and the rule, when one is broken; the section must still exist where the app is installed. `--json`: the manifest as an app serves it.
-- `paapeos app check <url> [--secret-file FILE] [--timeout SECONDS]`: asks a running app every route its manifest declares and reads each answer as the server would: the manifest without a secret, its health, that a call without the secret or with a wrong one is refused with 401, each widget's screen (known blocks, only the declared kinds, one block for the overview), its events (declared ids, a cursor, nothing sent twice after it) and its search (declared kinds, the limit). Actions are listed but never called. Without a secret (`--secret-file`, or `PAAPEOS_APP_SECRET`) only the routes that need none are asked. One line per check, `âœ“`, `âœ—` or `Â·` (not run); exit code 6 when one failed. `--json`: `{"checks": [{"name", "ok", "detail"}]}`, `ok` is `null` for a check not run.
+- `paapeos app check <url> [--secret-file FILE] [--timeout SECONDS]`: asks a running app every route its manifest declares and reads each answer as the server would: the manifest without a secret, its health, that a call without the secret or with a wrong one is refused with 401, each widget's screen (known blocks, only the declared kinds, one block for the overview), its events (declared ids, a cursor, nothing sent twice after it) and its search (declared kinds, the limit). Actions are listed but never called. Without a secret (`--secret-file`, or `PAAPEOS_APP_SECRET`) only the routes that need none are asked. One line per check, `✓`, `✗` or `·` (not run); exit code 6 when one failed. `--json`: `{"checks": [{"name", "ok", "detail"}]}`, `ok` is `null` for a check not run.
 
 ### `paapeos sections [<id>] [--data]`
 
@@ -493,7 +493,7 @@ The smart home ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)
 
 The game libraries ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)): how many games on how many platforms, each platform with its games and size, and the newest games. `--json` prints `GET /api/v1/games`.
 
-With a filter or a page, what each library finds instead ([ADR 50](../adr/0050-playing-games.md)): each title with its platform and size; with `--json`, `GET /api/v1/games/library`, where each game also carries the address it is played at.
+With a filter or a page, what each library finds instead ([ADR 50](../adr/0050-playing-games.md)): each title with its platform, its size and the address it is played at; with `--json`, `GET /api/v1/games/library`.
 
 | Flag | Keeps |
 |---|---|
@@ -508,6 +508,8 @@ With a filter or a page, what each library finds instead ([ADR 50](../adr/0050-p
 paapeos games --search zelda --platform snes
 paapeos games --playable --offset 30
 ```
+
+`paapeos games computers` lists the gaming computers instead: off (nothing answers), free or busy, and the apps declared on each; `--json` prints `GET /api/v1/games/computers`. To wake one, or to stop waiting for it, run the action: `paapeos actions run gaming_wake computer=tower --wait` and `paapeos actions run gaming_wake_cancel computer=tower`. Stopping the wait does not withdraw a wake-up packet already sent.
 
 ### `paapeos projects [list|show]`
 
@@ -527,18 +529,23 @@ Your own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messag
 - `paapeos study answer <card> <grade>`: the same for one card, for scripts.
 - `paapeos study delete-deck <deck> [--yes]`, `paapeos study delete-card <card> [--yes]`: remove; ask first.
 
-### `paapeos updates [list|show|runs|scan|apply|postpone|skip|pin|unpin|restore|auto|schedule|resume]`
+### `paapeos updates [list|show|runs|programs|keep|forget|scan|apply|postpone|skip|pin|unpin|restore|auto|schedule|resume|index|install]`
 
 Updates of the lab ([ADR 34](../adr/0034-updates.md)): what is installed, what newer version each item could take, the known vulnerabilities (and whether they were checked at all), and when each update is applied. Reading needs a viewer; every action is an operator's, runs through the action catalog and is audited.
 
 - `paapeos updates`: one sentence, then what is available and when, then everything installed. `--json` (or `paapeos updates list --json`) gives the whole answer of `GET /api/v1/updates`.
 - `paapeos updates show <item>`: one item in detail; `<item>` is `kind:source/scope/name[/part]`, such as `image:cluster/web/site/app`.
 - `paapeos updates runs [--item <item>]`: what was applied, put back, proposed or not started, newest first.
+- `paapeos updates programs`: the programs the server keeps for the house's devices, each with its version, its index and the address of each file ([how to](../how-to/offer-programs-to-devices.md)).
+- `paapeos updates keep <index> <key>`: download a program of an index, check it, and offer it from the server, such as `paapeos updates keep paapeos android`. It answers when the download ends. Needs `[state] path`.
+- `paapeos updates forget <key> [--yes]`: stop keeping one and remove its files; asks first.
 - `paapeos updates scan`: look now, with the sources `[updates.sources]` turns on.
 - `paapeos updates apply <item> [--yes]`, `paapeos updates restore <item> [--yes]`: update now, or return to the version before the last update; ask first. Need `[updates] apply`.
 - `paapeos updates postpone <item> [--days N]`, `skip <item>`, `pin <item>`, `unpin <item>`, `auto <item> on|off|rules`: a person's choices about one item.
 - `paapeos updates schedule [--week N] [--weekday sun] [--start HH:MM] [--hours N] [--night-start HH:MM] [--night-end HH:MM]`: the monthly window and the quiet nights, in UTC.
 - `paapeos updates resume`: apply again after a failure stopped updates.
+- `paapeos updates index add <address>`, `paapeos updates index remove <id> [--yes]`: start and stop looking at an index of apps and programs somebody else publishes, which is not signed ([install apps from an index](../how-to/install-apps-from-an-index.md)). Removing asks first. `paapeos updates` lists the indexes and what each offers.
+- `paapeos updates install <index> <key> [--endpoint URL] [--service ID] [--yes]`: installs an app an index lists, granting it nothing; asks first. `--endpoint` is where an app served over HTTP runs, `--service` the service a native app talks to. Prints the app's secret once.
 
 ### `paapeos messages [show|read|reply]`
 
@@ -645,7 +652,7 @@ The theme is the one `paapeos theme` has in use; `t` opens the list of themes, w
 
 Colour themes of the terminal interface, and of the whole terminal when [`paapeos shell`](#paapeos-shell-showinstalluninstallsetaliasinit) is installed. Needs no server.
 
-- `paapeos theme` or `paapeos theme list`: every theme with its colours, and `â–¸` at the one in use. `--json` gives `name`, `own`, `current`, `accent` and `background`.
+- `paapeos theme` or `paapeos theme list`: every theme with its colours, and `▸` at the one in use. `--json` gives `name`, `own`, `current`, `accent` and `background`.
 - `paapeos theme use <name>`: keeps it as `theme` in the configuration. `paapeos` is the look without a theme.
 - `paapeos theme add <url|file> [--name NAME]`: from a repository on GitHub, the HTTPS address of a `colors.toml`, or a file. Only colours are read from it (64 KiB at most). It is kept in `themes/` beside the configuration, and wins over a built-in theme of the same name.
 - `paapeos theme remove <name>`: one you added.

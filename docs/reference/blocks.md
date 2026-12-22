@@ -19,7 +19,7 @@ front end draws it. Why the contract exists is in
 > `LogLine` and `Stream` types, the module `pool` and the commands
 > `create_enrolment`, `submit_task`, `cancel_task`, `retry_task` and
 > `drain_machine`. The machine pool's page is built from them. Later, the
-> `secret` block, the commands `network` and `network_form` and the places
+> `secret` block, `Card::image`, the commands `network` and `network_form` and the places
 > `network_filter`, `network_access` and `network_firewall` (ADR 28), and
 > `settings` (ADR 30).
 
@@ -53,7 +53,7 @@ type on this page.
 | `WorkloadKind` is a neutral word | `"service"`, `"replicated"`, `"per_machine"`, `"unit"`, `"virtual_machine"`; the older `"Deployment"`, `"StatefulSet"` and `"DaemonSet"` are still read ([ADR 24](../adr/0024-neutral-workloads.md)). |
 | `None` is `null` | No field is skipped. `Option` fields are written as `null` when empty. |
 | Lists are always written | An empty `Vec` is `[]`. |
-| Reading back | A missing `Option` field reads as `null`. A missing list is an **error**: send `[]`. `Card::target` is the exception that was added later: a card without it reads as `null`. |
+| Reading back | A missing `Option` field reads as `null`. A missing list is an **error**: send `[]`. `Card::target` and `Card::image` were added later: a card without them reads as `null`. |
 | Unknown kinds, in Rust | `Block`, `Cell`, `Command`, `Target`, `FieldKind`, `Stream`, `CardStyle` and `Tone` are `#[non_exhaustive]`. Rust code that matches on them in the same process, such as the web renderer, needs a wildcard arm and draws an unknown kind as nothing or as `–`. |
 | Unknown kinds, in JSON | Each of those enums has an `Unknown` variant marked `#[serde(other)]`. A screen with an unknown `type`, `style`, `tone`, `action`, `kind` or `stream` still reads: the unknown piece becomes `Unknown` and its fields are dropped. A front end draws an unknown block as nothing, an unknown cell as `–`, an unknown command as its label without a button, an unknown target as plain text, an unknown field kind as a line of text and an unknown stream as output. |
 
@@ -218,7 +218,8 @@ A set of cards in one style.
       "url": "https://wiki.homelab.example",
       "module": null,
       "target": null,
-      "action": null
+      "action": null,
+      "image": null
     }
   ]
 }
@@ -402,7 +403,7 @@ What a `notice` stands for.
 
 | JSON | Use it for | Web | What the web draws of the card |
 |---|---|---|---|
-| `"poster"` | A tile to open or recognise: an app, a library. | `poster` with a monogram and a colour from the title | `title`, `eyebrow`, `subtitle`, `status`; the whole tile links to `url` or `module`. |
+| `"poster"` | A tile to open or recognise: an app, a library. | `poster` with a monogram and a colour from the title | `title`, `eyebrow`, `subtitle`, `status`, and `image` behind them; the whole tile links to `url` or `module`. |
 | `"panel"` | A panel with text and numbers: a machine, an agent. | `article.card` | Every field. |
 | `"alert"` | Something that needs a person; `status` says how serious. | `card attention <health>` with an alert icon | `title`, `eyebrow`, `subtitle`, `lines`; `status` sets the colour. |
 
@@ -426,6 +427,7 @@ present (use `[]`); the `Option` fields may be `null` or left out.
 | `module` | `Option<Module>` | The module the card leads to, inside paapeOS. `url` wins when both are set. |
 | `target` | `Option<Target>` | A more precise place inside paapeOS the card leads to, such as a form. It wins over `module`; `url` wins over both. A front end that does not know the target falls back to `module`. |
 | `action` | `Option<Action>` | A button inside the card. |
+| `image` | `Option<String>` | A picture of what the card is about: a path on this server, such as `/api/v1/games/games/7/cover`, never another site's address. A front end ignores anything else (`Card::own_image`), and draws a card without one as before. |
 
 ```json
 {
@@ -442,13 +444,15 @@ present (use `[]`); the `Option` fields may be `null` or left out.
   "url": null,
   "module": "infra",
   "target": null,
-  "action": { "label": "Open console", "url": "https://console.homelab.example/node-1" }
+  "action": { "label": "Open console", "url": "https://console.homelab.example/node-1" },
+  "image": null
 }
 ```
 
 | Front end | Drawing |
 |---|---|
-| Web | See `CardStyle`. Poster and panel links (the whole poster tile, the panel title and the panel `action` button) open with `rel="noopener noreferrer"`; alert cards link without `rel`. A card with `target` and no `url` links to that place's page (see `Target`); one with only `module`, to that module's page. |
+| Web | See `CardStyle`. Poster and panel links (the whole poster tile, the panel title and the panel `action` button) open with `rel="noopener noreferrer"`; alert cards link without `rel`. A card with `target` and no `url` links to that place's page (see `Target`); one with only `module`, to that module's page. `image` fills a poster and heads a panel; an alert does not draw it. |
+| Television | Does not draw `image`. |
 | Text and TUI | `symbol title  eyebrow  status-label` on the first line (symbol from `status`, else `▲` for alerts, `•` otherwise). Then subtitle, lines, one bar per meter with aligned labels, footer (muted), `url` (code colour), and `↗ label: url` for the action. In the TUI, a card with `module` and no `url` opens that module with Enter. |
 
 ### `Status`

@@ -15,6 +15,10 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+mod indexed;
+mod install;
+mod programs;
+
 const A: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const B: &str = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const C: &str = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
@@ -1052,17 +1056,21 @@ async fn an_item_of_a_hidden_service_is_neither_shown_nor_changed() {
     };
 
     let hidden = seen_by_ana(&updates, "none");
-    let overview = hidden.updates_overview().await.unwrap();
+    let overview = hidden.updates_overview(None).await.unwrap();
     let text = serde_json::to_string(&overview).unwrap();
     assert!(overview.enabled && overview.stopped.is_some());
     assert!(!text.contains("cluster"), "{text}");
-    assert!(hidden.updates_runs(None, 10).await.unwrap().is_empty());
+    assert!(hidden
+        .updates_runs(None, None, 10)
+        .await
+        .unwrap()
+        .is_empty());
 
     let shown = seen_by_ana(&updates, "read");
-    let overview = shown.updates_overview().await.unwrap();
+    let overview = shown.updates_overview(None).await.unwrap();
     assert!(!overview.scan.unwrap().items[0].appliable);
     assert!(overview.stopped.unwrap().contains("site"));
-    assert_eq!(shown.updates_runs(None, 10).await.unwrap().len(), 1);
+    assert_eq!(shown.updates_runs(None, None, 10).await.unwrap().len(), 1);
 
     for id in ["updates_apply", "updates_restore", "updates_pin"] {
         let error = refused(seen_by_ana(&updates, "read"), id).await;
@@ -1078,6 +1086,6 @@ async fn an_item_of_a_hidden_service_is_neither_shown_nor_changed() {
     assert!(audit.iter().any(|event| event.action == "updates.pin"));
     assert_eq!(updates.runs(None, 10).await.unwrap().len(), 1);
     let whole = seen_by_ana(&updates, "operate");
-    assert_eq!(whole.updates_runs(None, 10).await.unwrap().len(), 1);
+    assert_eq!(whole.updates_runs(None, None, 10).await.unwrap().len(), 1);
     assert!(whole.may_update(&operator(), "x", &site()).await.is_ok());
 }

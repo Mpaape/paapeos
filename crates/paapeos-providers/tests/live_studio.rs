@@ -96,6 +96,19 @@ async fn romm() {
     assert_eq!((favourites.total, names(&favourites)), (1, vec![LIBBET]));
     assert_eq!(favourites.games[0].favourite, Some(true));
 
+    // The one with a cover: the small PNG RomM made of the picture uploaded.
+    let covered = &favourites.games[0];
+    assert!(covered.has_cover, "{covered:?}");
+    let cover = romm.cover(covered.id).await.expect("the cover");
+    assert_eq!(cover.content_type, "image/png");
+    assert_eq!(&cover.bytes[..8], b"\x89PNG\r\n\x1a\n");
+    let size = |at: usize| u32::from_be_bytes(cover.bytes[at..at + 4].try_into().unwrap());
+    assert_eq!((size(16), size(20)), (120, 160));
+    for id in [boat.id, 9999] {
+        let none = romm.cover(id).await;
+        assert!(matches!(none, Err(ProviderError::NotFound(_))), "{none:?}");
+    }
+
     // A browser plays the Game Boy, not Windows.
     let playable = browse(GameQuery {
         playable: true,

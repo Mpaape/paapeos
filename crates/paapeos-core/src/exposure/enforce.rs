@@ -11,12 +11,15 @@ use serde::{Deserialize, Serialize};
 /// One object the change writes, as it is and as it would be.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change {
-    /// What it is, such as `NetworkPolicy media/paapeos-reach-player`.
+    /// What it is, such as `NetworkPolicy media/paapeos-reach-player` or
+    /// `File paapeos-reach-player.toml`.
     pub object: String,
-    /// The object as it is now (JSON), or `None` when it does not exist.
+    /// The object as it is now (JSON, or a file's text), or `None` when it
+    /// does not exist.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<String>,
-    /// The object as it would be (JSON), or `None` when it would be removed.
+    /// The object as it would be (JSON, or a file's text), or `None` when it
+    /// would be removed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<String>,
 }

@@ -671,7 +671,7 @@ impl Service {
         // The end is audited as the request that asked for it: the same
         // front end, reason and operation (ADR 22, ADR 23).
         let context = crate::audit::current();
-        let operation = crate::actions::current();
+        let operation = crate::actions::operation_now();
         tokio::spawn(async move {
             let wait = async move {
                 match operation {

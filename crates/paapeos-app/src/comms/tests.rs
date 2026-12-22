@@ -907,6 +907,7 @@ fn finance(notify: bool) -> AppRecord {
             revision: 1,
             health: None,
             events_cursor: None,
+            origin: None,
         },
         secret: "s".into(),
     }
