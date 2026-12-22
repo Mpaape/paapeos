@@ -4,6 +4,33 @@ The Android client opens the paapeOS shell in the phone's system WebView.
 It uses the same server and device sign-in as the other clients. The app
 requires Android 9 (API 28) or later and a 64-bit ARM or x86-64 processor.
 
+## Install from a release
+
+1. On the phone, open the release's page on GitHub and download the package
+   for its processor:
+
+   | File | For |
+   |---|---|
+   | `paapeos-android-X.Y.Z-arm64-v8a.apk` | phones and tablets: almost every one |
+   | `paapeos-android-X.Y.Z-x86_64.apk` | an emulator, a Chromebook or another device with an Intel or AMD processor |
+
+   A release without these files says why in its notes.
+
+2. Open the file. The first time, Android asks to let the browser (or the
+   file manager) install applications: allow it in the screen it leads to,
+   and go back. You may take the permission away afterwards.
+
+3. Install the package of a later release in the same way: it goes over the
+   one you have, and the sign-in stays. Android refuses a package signed with
+   another key, or older than the one installed.
+
+**If you have a debug build, remove it first.** It is signed with another
+key, so Android refuses to install the release over it. Removing it forgets
+the sign-in: the phone has to be approved once more.
+
+To check a package before installing it, see
+[Verify a release](verify-a-release.md#check-an-android-package).
+
 ## Install a debug build
 
 Open a successful run of the `client for Android` check on the repository's
@@ -40,8 +67,26 @@ only when the server does not answer or no longer accepts the device. To
 use another server, press **Change the server** while it connects, or share
 the new server's address or an invitation to paapeOS from another app.
 
-Open a web service from the shell to see it
-in its own Android activity. The server credential stays in the app's
+## Links
+
+Links follow the [desktop client's rules](run-the-desktop-client.md):
+
+- A page under a service or web app the server declares (same scheme, host
+  and port, under its path) opens in an Android activity of its own.
+- A page of the server opens in the shell.
+- Any other web or mail address goes to the phone's browser or mail program,
+  as does the approval link of the sign-in page.
+- Anything else, such as an address with a user name in it or another kind of
+  address, is not opened.
+
+The list of services is read from the server and used for half a minute, and
+no more than five screens or browser tabs open in ten seconds. A service's
+activity stays on the service's own address: a link there that leads
+elsewhere does nothing, because the web view does not tell the app whether a
+person tapped it. When the list cannot be read, the service is not declared
+or nothing on the phone opens a link, a short message says so.
+
+The server credential stays in the app's
 Android Keystore-backed storage and is used only for the paapeOS server.
 Restarting the app or phone restores the sign-in while the device remains
 admitted. End the device from the server's device list to revoke it: at its
@@ -49,6 +94,10 @@ next request the app confirms this with the server, forgets the credential
 and asks to sign in again. A network failure does not erase it.
 
 ## Build the APK from source
+
+What follows makes the debug build. The packages of a release are made by
+`packaging/android/build.sh <version> <directory>`, unsigned, and signed by
+`packaging/android/sign.sh`, both on Linux.
 
 Install the repository's pinned Rust toolchain, the two Android Rust
 compilation targets, JDK 17 or 21, Gradle 8.13, and the Android SDK. Install

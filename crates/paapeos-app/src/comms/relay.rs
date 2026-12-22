@@ -2,8 +2,8 @@
 //! rules of `[[comms.events]]`.
 
 use super::{Comms, CommsError};
-use crate::events::{app_may_notify, Bus, PAGE_MAX};
-use paapeos_core::comms::{Message, SUBJECT_MAX, TEXT_MAX};
+use crate::events::{app_may_notify, Bus, Readers, PAGE_MAX};
+use paapeos_core::comms::{Message, Recipient, SUBJECT_MAX, TEXT_MAX};
 use paapeos_core::events::{Event, EventKind};
 use paapeos_core::ports::{AppStore, ProviderError, ProviderResult, StateStore};
 use std::sync::Arc;
@@ -17,6 +17,10 @@ pub const CURSOR_KEY: &str = "comms/events/cursor";
 /// while the app is enabled, granted `notify`, and declares the event
 /// `notify = "opt_in"`: the notification centre's rule.
 ///
+/// With the [readers](Self::with_readers), a recipient is told only what the
+/// rules of `[access]` let them know (ADR 49). An address is nobody paapeOS
+/// knows: it is told nothing of what has a rule.
+///
 /// Each message's deduplication key names the event and the rule, so an
 /// event read again after a restart (the cursor is saved after the page)
 /// does not send twice. The first run starts at the log's end: turning
@@ -26,6 +30,7 @@ pub struct EventRelay {
     bus: Arc<Bus>,
     state: Arc<dyn StateStore>,
     apps: Option<Arc<dyn AppStore>>,
+    readers: Arc<Readers>,
 }
 
 /// One line of an event, cleaned of control characters and cut to `max`
@@ -152,7 +157,15 @@ impl EventRelay {
             bus,
             state,
             apps,
+            readers: Arc::default(),
         }
+    }
+
+    /// Whom an event may be told to, shared with the notification centre.
+    #[must_use]
+    pub fn with_readers(mut self, readers: Arc<Readers>) -> EventRelay {
+        self.readers = readers;
+        self
     }
 
     async fn cursor(&self) -> ProviderResult<u64> {
@@ -211,6 +224,13 @@ impl EventRelay {
         let mut published = 0;
         for (index, rule) in rules {
             for recipient in rule.recipients() {
+                let reader = self.readers.recipient(match &recipient {
+                    Recipient::User(name) => Some(name),
+                    Recipient::Address(_) => None,
+                });
+                if !self.readers.tells(&reader, &event.kind).await? {
+                    continue;
+                }
                 let message = Message {
                     kind: rule.kind,
                     priority: rule.priority,

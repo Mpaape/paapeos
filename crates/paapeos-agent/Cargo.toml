@@ -21,9 +21,14 @@ anyhow.workspace = true
 clap.workspace = true
 clap_mangen.workspace = true
 dirs.workspace = true
+flate2.workspace = true
 paapeos-client.workspace = true
 paapeos-core.workspace = true
+# Root's upgrade helper checks a release's signature itself.
+paapeos-provenance.workspace = true
 paapeos-service.workspace = true
+# The helper's downloads; the client's own HTTP stack.
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -52,4 +57,5 @@ process-wrap = { version = "11.1.0", default-features = false, features = [
 [dev-dependencies]
 # A fake server that speaks the pool's contract, for the agent's loop.
 axum.workspace = true
+paapeos-provenance = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["process", "test-util"] }

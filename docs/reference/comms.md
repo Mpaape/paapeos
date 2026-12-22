@@ -155,6 +155,10 @@ and declares the event `notify = "opt_in"`. The relay starts at the end of
 the event log the first time it runs, and keys each message by its event and
 rule, so reading an event again does not send it twice.
 
+With rules of [`[access]`](configuration.md#access), a user is sent only what
+they are granted to know of, and an address nothing about what has a rule
+([which events](../how-to/follow-events-and-notifications.md#what-the-rules-of-access-leave-out)).
+
 ## Audit
 
 | Action | Actor | Target |

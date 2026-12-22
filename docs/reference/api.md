@@ -36,8 +36,10 @@ by the action itself, which records the refusal.
 
 ### Native media playback
 
-The media catalogue requires a signed-in media reader (`viewer` or
-`operator`). `GET /api/v1/media/catalog` lists the configured direct-play
+The media catalogue requires a signed-in person or their program: a viewer
+or an operator reads every source the [access rules](configuration.md#access)
+leave them, a member only those a rule grants them to read.
+`GET /api/v1/media/catalog` lists the configured direct-play
 sources and their libraries. `GET /api/v1/media/catalog/{source}/{library}`
 returns `items` with opaque ids and titles, and `next_offset` if another
 page is available. It accepts `offset` and `limit` (at most 100).
@@ -58,9 +60,12 @@ supports direct play of supported movie and episode files from Plex.
 
 ### Media requests
 
-A media reader can search with `GET /api/v1/media/requests/search?q=…`.
-An operator or an explicitly [enabled device](../how-to/try-the-tv-prototype.md)
-can submit a title with `POST /api/v1/media/requests/{source}`. Send the
+Whoever signed in can search with `GET /api/v1/media/requests/search?q=…`; a
+member finds only the request services a rule grants them to read, and none
+without one. A title is submitted with `POST /api/v1/media/requests/{source}`
+by an operator, by whom a rule grants `operate` on that source (a member
+too), or, the older way, by a viewer's explicitly
+[enabled device](../how-to/try-the-tv-prototype.md). Send the
 selected `id` and `kind` with `confirm: true`. For a series, explicitly
 confirm all seasons with `all_seasons: true`. Submission is audited and
 rate limited. A new device session needs its own authorization.
@@ -94,7 +99,15 @@ photos (`/api/v1/messages...`, `/api/v1/study...`,
 `.../review`), and the routes that press a screen's buttons
 (`POST /actions/command`, `POST /api/v1/actions/{id}`,
 `GET /api/v1/operations/{id}`). Whose things each shows is decided in its
-use case: a person's own, never anyone else's. A test walks the whole catalog as a member
+use case: a person's own, never anyone else's. And what a rule of access
+grants them is read through `GET /api/v1/services`, `GET /api/v1/apps`, the
+media catalogue (`GET /api/v1/media/catalog`,
+`GET /api/v1/media/catalog/{source}/{library}` and
+`POST /api/v1/media/catalog/{source}/play`) and the media requests
+(`GET /api/v1/media/requests/search` and
+`POST /api/v1/media/requests/{source}`): a member is answered from a
+[view](../adr/0049-access-to-services.md) that holds nothing else, so without
+a rule each answers as if nothing were configured. A test walks the whole catalog as a member
 (`crates/paapeos-web/src/audience_tests.rs`). A machine's credential
 reaches only the `machine` routes, about that machine (see
 [Machine pool](#machine-pool)). An app's secret (`paapeos_app_...`) reaches
@@ -136,6 +149,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/services` | page | read | The service map: every registered service, what it feeds and whether it answers |
 | `GET` | `/pool` | page | read | The machine pool: its machines, the capacity they offer now and the newest tasks |
 | `GET` | `/pool/enrol` | page | read | Form that creates a single-use enrolment token for a machine (operators) |
+| `GET` | `/pool/phone` | page | public | The page a phone's enrolment code opens (its token in the fragment): the same for everyone, with the line for the terminal app; spends and reveals nothing |
 | `GET` | `/pool/tasks/new` | page | read | Form that submits a task to the pool (operators) |
 | `GET` | `/studio/{part}` | page | read | One part of the Studio (photos, images, videos, games), with its details (ADR 29) |
 | `GET` | `/settings` | page | act | Settings: services, network, certificates, people, communications, interface and history, changed here over the configuration file (ADR 30) |
@@ -830,7 +844,9 @@ What each device asked one filter for: `{"queries": [{"at", "client", "name", "b
 
 ### `GET /api/v1/audit?limit=100`
 
-The audit log, newest first, as a section of events (at most 1000). Each attempt appears twice: `requested`, written before anything changes, then its result. Refusals appear once.
+The audit log, newest first, as a section of events (at most 1000). Each attempt appears twice: `requested`, written before anything changes, then its result. Refusals appear once. A caller from whom a rule of
+[`[access]`](configuration.md#access) hides anything reads only their own
+actions, unless they are an operator.
 
 Filters, each optional, all of them applied: `actor` (exactly, such as
 `phone/hermes`), `action` (exactly, such as `credential.create`), `target`
@@ -1131,7 +1147,9 @@ version, or a changed manifest under the same version, is refused.
 
 **Events** (`GET /api/v1/events`) come in pages of `{events, next,
 missed}`: ask again with `after=<next>`. `missed` counts the events the
-log's retention dropped before they could be read. The stream
+log's retention dropped before they could be read. Events about what a rule of
+[`[access]`](configuration.md#access) hides from the caller are left out, so a
+page may be empty and still move `next`. The stream
 (`GET /api/v1/events/stream`) sends each event as a server-sent event whose
 `id` is its sequence number and whose `event` is its kind; a client that
 reconnects with `Last-Event-ID` misses nothing the log still keeps, and a

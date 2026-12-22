@@ -1,0 +1,11 @@
+# Starts paapeos-agent-upgrade.service when the paapeOS agent asks for an
+# upgrade (ADR 53). `paapeos-agent install --upgrades patch` installs both;
+# `--upgrades off` and `uninstall` remove them.
+[Unit]
+Description=Upgrade requests of the paapeOS machine agent
+
+[Path]
+PathExists=/var/lib/paapeos-agent/upgrade.request
+
+[Install]
+WantedBy=multi-user.target

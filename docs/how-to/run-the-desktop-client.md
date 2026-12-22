@@ -131,3 +131,26 @@ What the shell keeps for a person (the theme and the arrangement of the
 home screen) is kept under the program's own name, so the desktop starts
 with the defaults even when your browser has your own arrangement: see the
 consequences in [ADR 42](../adr/0042-desktop-client.md).
+
+## Where it was tried
+
+On 2026-12-22, on GitHub's hosted runners, by the scripts of
+`.github/live/desktop` ([live tests](../../CONTRIBUTING.md#live-tests)):
+
+| System | Started from | Webview | Vault |
+|---|---|---|---|
+| Windows Server 2025 | the Start menu's shortcut | WebView2 | Credential Manager |
+| macOS 15.8, on Intel | `~/Applications/paapeOS.app` | WKWebView | Keychain |
+
+On each, `install` wrote the entry and the program started from it, showed
+the code, and drew the shell once the code was approved through the
+server's pages. Closed and started again, it opened the shell with no code,
+and the server listed the same one device. A service picked in the shell's
+search opened in a window of its own, with the service's name as its title
+and its page loaded. `sign-out` revoked the device, and `uninstall` left
+nothing of the entry. Each run keeps its pictures of the windows.
+
+The screen was the hosted runner's, not a physical monitor. The program was
+built unoptimised, the server was on the same machine over `http`, and its
+address was already in the configuration file: typing it on the first run,
+Windows 10 and 11 and a Mac with Apple silicon were not part of these runs.

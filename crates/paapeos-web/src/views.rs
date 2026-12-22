@@ -888,6 +888,62 @@ pub(crate) fn device_enrol(cx: &Ctx, view: &EnrolView) -> Html {
     bare(cx, title, body)
 }
 
+/// What stands for the token in the line of the phone's page until its
+/// script puts the one of the address there.
+pub(crate) const TOKEN_PLACEHOLDER: &str = "<token>";
+
+/// What the page that enrols a phone shows.
+pub(crate) struct PhoneView<'a> {
+    /// The line for the terminal app, with [`TOKEN_PLACEHOLDER`].
+    pub(crate) line: &'a str,
+    /// The server has no install script: the agent is unpacked by hand.
+    pub(crate) by_hand: bool,
+    /// The line reaches the server without TLS.
+    pub(crate) plain_http: bool,
+}
+
+/// The page a phone's enrolment code opens. It is the same for everyone:
+/// the token is in the address's fragment, which the server never sees.
+/// `pwa.js` puts it into the line and enables the copy button.
+pub(crate) fn pool_phone(cx: &Ctx, view: &PhoneView<'_>) -> Html {
+    let title = cx.t("pool.phone_title");
+    let apps = [
+        ("Termux", "https://f-droid.org/packages/com.termux/"),
+        (
+            "Termux:Boot",
+            "https://f-droid.org/packages/com.termux.boot/",
+        ),
+        ("Termux:API", "https://f-droid.org/packages/com.termux.api/"),
+    ];
+    let body = html! {
+        h1 { (title) }
+        p class="lead" { (cx.t("pool.phone_lead")) }
+        p { (cx.t("pool.phone_apps")) }
+        ul {
+            @for (name, address) in apps {
+                // Beside this page: its token is gone from the address, so
+                // coming back to it would find none.
+                li { a href=(address) target="_blank" rel="noopener noreferrer" { (name) } }
+            }
+        }
+        p { (cx.t("pool.phone_package")) }
+        div class="code-box" { pre { code { "pkg install termux-api" } } }
+        p { (cx.t(if view.by_hand { "pool.phone_by_hand" } else { "pool.phone_paste" })) }
+        div class="code-box" data-phone="" {
+            pre { code { (view.line) } }
+            button type="button" class="button primary wide copy" data-copy data-done=(cx.t("copy.done")) disabled hidden {
+                (icon("copy")) span aria-live="polite" { (cx.t("copy.label")) }
+            }
+        }
+        p class="hint" data-phone-missing="" { (cx.t("pool.phone_missing")) }
+        @if view.plain_http {
+            p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t("pool.install_http")) } }
+        }
+        p class="hint" { (cx.t("pool.phone_after")) }
+    };
+    bare(cx, title, body)
+}
+
 /// What the approval page shows.
 pub(crate) enum ApproveView<'a> {
     /// The field to enter a code, filled with `code`.

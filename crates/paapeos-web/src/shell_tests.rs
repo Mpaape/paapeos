@@ -818,6 +818,49 @@ async fn a_member_sees_only_their_audience_and_keeps_their_own_screen() {
 }
 
 #[tokio::test]
+async fn a_member_has_tiles_for_what_a_rule_grants_them_and_no_lab() {
+    let rules = "[services.plex]\npeople = { kid = \"open\" }\n\
+                 [services.prom]\npeople = { kid = \"discover\" }\n";
+    let lab = shell_lab_on(
+        true,
+        false,
+        paapeos_core::sections::SectionCatalog::default(),
+        vec![
+            info("plex", "plex", Module::Media, Some("node-a")),
+            info("prom", "prometheus", Module::Monitoring, Some("node-a")),
+            info("wiki", "web", Module::Apps, None),
+        ],
+        Arc::new(MemoryStore::default()),
+        |service| service.with_access(toml::from_str(rules).unwrap()),
+    );
+    let auth = bearer(MEMBER);
+    let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let html = &page.body;
+    // The one they may open leads to it; the one they only know of, nowhere.
+    let tile = |key: &str| {
+        let at = html
+            .find(&format!("data-key=\"{key}\""))
+            .unwrap_or_else(|| panic!("no tile {key}"));
+        let start = html[..at].rfind("<a ").unwrap();
+        &html[start..at + html[at..].find('>').unwrap()]
+    };
+    assert!(tile("svc:plex").contains("href=\"https://plex.example.org\""));
+    assert!(tile("svc:plex").contains("data-open=\"url\""));
+    assert!(tile("svc:prom").contains("data-open=\"none\""));
+    assert!(!html.contains("https://prom.example.org"));
+    for hidden in [
+        "wiki",
+        "node-a",
+        "sys:services",
+        "sys:topology",
+        "<template id=\"svc-",
+    ] {
+        assert!(!html.contains(hidden), "{hidden}");
+    }
+}
+
+#[tokio::test]
 async fn settings_can_sign_out_where_the_bar_has_no_system_menu() {
     let lab = shell_lab(true, false);
     let signed = call(

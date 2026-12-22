@@ -11,20 +11,26 @@
 //! What somebody may reach is a [`Visible`]. Two callers with an equal one
 //! see the same, so they share one view and what it has read.
 //!
+//! Events are not cut by a view: they are published once, and a stream of
+//! them outlives the rules it was opened under. See
+//! [`events::Readers`](crate::events::Readers).
+//!
 //! A view cuts what a service gives. It cannot cut what *another* service
 //! says about it: an alert, a workload or a machine may carry the name of a
 //! service the reader does not see (`docs/explanation/security.md`).
 
 use crate::{Cached, Caches, Providers, Service, DNS_TTL, PROBE_TTL};
 use futures::future::BoxFuture;
-use paapeos_core::access::{link_slug, AccessPolicy, Grant, Level, Resource, Subject};
+use paapeos_core::access::{link_slug, AccessPolicy, Grant, Level, Resource, Rule, Subject};
 use paapeos_core::config::{agent_workload, Actions, AgentEntry, AppEntry, Config};
 use paapeos_core::credentials::ActorKind;
+use paapeos_core::model::{Audience, AuditEvent, AuditFilter, Principal, Role};
 use paapeos_core::network::Source;
 use paapeos_core::people::Asker;
 use paapeos_core::ports::Sourced;
 use paapeos_core::service::{modules_of, Capability, ServiceInfo, ServiceStatus};
 use paapeos_core::settings::{service_key, Version};
+use paapeos_core::Section;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -52,13 +58,16 @@ pub struct Visible {
     services: BTreeMap<String, Grant>,
     /// Links, by slug: `None` hidden, `Discover` by name only, `Open`.
     links: BTreeMap<String, Level>,
+    /// Installed apps with a rule, by id: `None` hidden. One with no rule
+    /// is decided by its audience (ADR 22).
+    apps: BTreeMap<String, Level>,
     /// What no rule names is not theirs (a member), but for what has
     /// readers of its own.
     ruled_only: bool,
 }
 
 impl Visible {
-    fn new(policy: &AccessPolicy, subject: &Subject, services: &[ServiceInfo]) -> Visible {
+    pub(crate) fn new(policy: &AccessPolicy, subject: &Subject) -> Visible {
         // No resource has an empty id, so no rule: what the role alone gives.
         let by_role = policy.level(subject, &Resource::Service(""));
         let ruled_only = by_role.is_none();
@@ -71,17 +80,9 @@ impl Visible {
         }
         // The rules of services that are not running count too: a service
         // taken out for a while is still named in the settings.
-        let ids = services
-            .iter()
-            .map(|service| &service.id)
-            .chain(policy.services.keys());
-        for id in ids {
-            let resource = Resource::Service(id);
-            if policy.rule(&resource).is_none() {
-                continue;
-            }
+        for id in policy.services.keys() {
             let mut grant = policy
-                .grant(subject, &resource)
+                .grant(subject, &Resource::Service(id))
                 .unwrap_or_else(|| Grant::whole(Level::None));
             grant.only.sort_unstable_by_key(|one| one.slug());
             grant.only.dedup();
@@ -101,7 +102,64 @@ impl Visible {
                 out.links.insert(slug.clone(), level);
             }
         }
+        for id in policy.apps.keys() {
+            // Its rule decides, so the audience given here is not asked.
+            let level = policy
+                .level(subject, &Resource::App(id, Audience::Viewer))
+                .unwrap_or(Level::None);
+            if by_role != Some(Level::Operate) || level != Level::Operate {
+                out.apps.insert(id.clone(), level);
+            }
+        }
         out
+    }
+
+    /// What somebody of whom only a name is known, or not even that, sees:
+    /// of what has a rule, only what it grants that very name. What the
+    /// household is granted is not theirs, since nothing says they are
+    /// still of it.
+    pub(crate) fn of_a_stranger(policy: &AccessPolicy, name: Option<&str>) -> Visible {
+        let who = Principal {
+            name: name.unwrap_or_default().to_string(),
+            role: Role::Viewer,
+        };
+        let named = |rule: &Rule| name.is_some_and(|name| rule.people.contains_key(name));
+        let mut out = Visible::new(policy, &Subject::person(&who));
+        for (id, _) in policy.services.iter().filter(|(_, rule)| !named(rule)) {
+            out.services.insert(id.clone(), Grant::whole(Level::None));
+        }
+        for (id, _) in policy.apps.iter().filter(|(_, rule)| !named(rule)) {
+            out.apps.insert(id.clone(), Level::None);
+        }
+        for (slug, _) in policy.links.iter().filter(|(_, rule)| !named(rule)) {
+            out.links.insert(slug.clone(), Level::None);
+        }
+        out
+    }
+
+    /// Whether something is kept from this caller. One who is granted more
+    /// than their role gives is not [whole](Self::is_whole), and nothing is
+    /// kept from them.
+    #[must_use]
+    pub fn hides(&self) -> bool {
+        self.ruled_only
+            || self
+                .services
+                .values()
+                .any(|grant| !grant.only.is_empty() || !grant.allows(Level::Read, None))
+            || self.links.values().any(|level| *level < Level::Open)
+            || self.apps.values().any(|level| *level < Level::Read)
+    }
+
+    /// How far a rule lets them get with the installed app `id`; `None`
+    /// when no rule says it, and then its audience does.
+    pub(crate) fn app(&self, id: &str) -> Option<Level> {
+        self.apps.get(id).copied()
+    }
+
+    /// Whether a rule says anything of installed apps here.
+    pub(crate) fn rules_apps(&self) -> bool {
+        !self.apps.is_empty()
     }
 
     /// Whether nothing is cut: this caller is served by the whole service.
@@ -311,7 +369,7 @@ impl Service {
     #[must_use]
     pub fn visible_to(&self, subject: &Subject) -> Visible {
         let whole = self.whole();
-        Visible::new(&whole.access, subject, &whole.services)
+        Visible::new(&whole.access, subject)
     }
 
     /// This service cut to `visible`: what is hidden was never given to it.
@@ -416,7 +474,13 @@ impl Service {
             throttle: root.throttle.clone(),
             operations: root.operations.clone(),
             follow: root.follow,
-            apps: root.apps.clone(),
+            apps: root.apps.as_ref().map(|apps| {
+                if visible.rules_apps() {
+                    Arc::new(apps.viewed(visible))
+                } else {
+                    apps.clone()
+                }
+            }),
             notifier: root.notifier.clone(),
             events: root.events.clone(),
             shell: root.shell.clone(),
@@ -538,6 +602,40 @@ impl Service {
             self.whole()
         } else {
             self
+        }
+    }
+
+    /// The newest `limit` audited actions `filter` lets through, newest
+    /// first, as `asker` may read them. The target of an action is free
+    /// text that names services and apps, so who has any of them hidden
+    /// reads only what they did themselves; an operator who administers
+    /// the server reads the whole log.
+    pub async fn audit_for(
+        &self,
+        asker: &Asker,
+        filter: &AuditFilter,
+        limit: usize,
+    ) -> Section<Vec<AuditEvent>> {
+        let service = self.administered_by(asker);
+        let hides = service
+            .view
+            .as_ref()
+            .is_some_and(|view| view.visible.hides());
+        if !hides {
+            return service.audit_query(filter, limit).await;
+        }
+        let asked = filter.actor.as_deref().filter(|actor| !actor.is_empty());
+        let own = asker.principal().map(|who| who.name.as_str());
+        match own {
+            Some(own) if asked.is_none_or(|asked| asked == own) => {
+                let filter = AuditFilter {
+                    actor: Some(own.to_string()),
+                    ..filter.clone()
+                };
+                service.audit_query(&filter, limit).await
+            }
+            _ if self.audit_log.is_none() => Section::NotConfigured,
+            _ => Section::Ready(Vec::new()),
         }
     }
 

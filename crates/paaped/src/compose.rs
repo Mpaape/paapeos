@@ -178,6 +178,7 @@ struct Ready {
     notes: Vec<String>,
     people: paapeos_core::roster::Roster,
     routes: Vec<paapeos_core::comms::Route>,
+    access: paapeos_core::access::AccessPolicy,
 }
 
 #[async_trait]
@@ -191,6 +192,9 @@ impl Prepared for Ready {
         // finds who they are now (ADR 44); then what those who left or
         // changed held is ended, not only refused.
         self.runtime.auth.set_roster(self.people);
+        // And the rules of what lives as long as the process: a stream of
+        // events opened before follows them from now on (ADR 49).
+        self.runtime.notifier.set_access(self.access);
         // Here and never in `assemble`, which dry runs call too.
         if let Some(comms) = &self.runtime.comms {
             comms.set_routes(self.routes);
@@ -249,6 +253,7 @@ impl Apply for Applier {
             runtime: self.0.clone(),
             people: settings.people.clone(),
             routes: settings.config.comms.routes.clone(),
+            access: settings.config.access.clone(),
             state,
             notes,
         }))

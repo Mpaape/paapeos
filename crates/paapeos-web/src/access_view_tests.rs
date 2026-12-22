@@ -558,3 +558,107 @@ async fn an_operator_acts_only_as_far_as_the_rule_lets_them() {
         );
     }
 }
+
+/// A server with the wiki of [`file`], one media server `films` and one
+/// request manager `seerr`, and the rules `rules`.
+fn household(store: &Arc<MemoryStore>, rules: &str) -> Router {
+    let config = Config::from_toml(&file()).unwrap();
+    let (_, mut services) = registry::build(&config.services, &HttpSettings::default()).unwrap();
+    services.retain(|service| service.id == "wiki");
+    let providers = Providers {
+        media: vec![Sourced::new("films", Arc::new(MediaFixture))],
+        requests: vec![Sourced::new("seerr", Arc::new(Takes))],
+        ..Providers::default()
+    };
+    let mut state = state(store, "");
+    state.service = Arc::new(
+        Service::new(
+            providers,
+            config.declared_apps(),
+            Duration::from_millis(200),
+        )
+        .with_services(services)
+        .with_audit(store.clone())
+        .with_access(toml::from_str(rules).unwrap()),
+    );
+    router(state)
+}
+
+#[tokio::test]
+async fn a_member_and_their_television_have_what_a_rule_grants_them() {
+    let play = "/api/v1/media/catalog/media/play";
+    let film = json!({"library": "1", "item": "2"});
+    let selection = json!({"id": 5, "kind": "tv", "confirm": true, "all_seasons": true});
+    for grant in ["", "read", "operate"] {
+        let rules = if grant.is_empty() {
+            // Rules that name somebody else.
+            "[services.films]\npeople = { phone = \"read\" }\n".to_string()
+        } else {
+            format!(
+                "[services.wiki]\npeople = {{ kid = \"open\" }}\n\
+                 [services.films]\npeople = {{ kid = \"read\" }}\n\
+                 [services.seerr]\npeople = {{ kid = \"{grant}\" }}\n"
+            )
+        };
+        let server = household(&Arc::new(MemoryStore::default()), &rules);
+        // The member lets their own television in.
+        let code = ask_for_a_code(&server, "kid-tv").await;
+        let approve = json!({"code": code["user_code"], "role": "member", "name": "kid-tv"});
+        let approved = device_post(&server, "/api/v1/device/approve", MEMBER, approve).await;
+        assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+        let token = poll(&server, code["device_code"].as_str().unwrap())
+            .await
+            .json()["access_token"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let granted = !grant.is_empty();
+
+        for reader in [MEMBER, token.as_str()] {
+            let services = get_as(&server, "/api/v1/services", reader).await.unwrap();
+            assert_eq!(services.status, StatusCode::OK, "{}", services.body);
+            assert_eq!(services.body.contains("\"wiki\""), granted, "{grant}");
+            let apps = get_as(&server, "/api/v1/apps", reader).await.unwrap();
+            assert_eq!(apps.body.contains("/wiki"), granted, "{}", apps.body);
+            // A link no rule names is not theirs.
+            assert!(!apps.body.contains("Shared link"), "{}", apps.body);
+            let catalog = get_as(&server, "/api/v1/media/catalog", reader)
+                .await
+                .unwrap()
+                .json();
+            let sources = catalog["sources"].as_array().unwrap();
+            assert_eq!(sources.len(), usize::from(granted), "{catalog}");
+        }
+
+        let items = get_as(&server, "/api/v1/media/catalog/media/1", &token)
+            .await
+            .unwrap();
+        let ticket = device_post(&server, play, &token, film.clone()).await;
+        if granted {
+            assert_eq!(items.json()["items"][0]["title"], "Film", "{}", items.body);
+            assert_eq!(ticket.status, StatusCode::OK, "{}", ticket.body);
+            let ticket = ticket.json();
+            let cookie = ticket["cookie"].as_str().unwrap();
+            let path = ticket["path"].as_str().unwrap();
+            let stream = call(&server, "GET", path, &[("cookie", cookie)], "").await;
+            assert_eq!(stream.body, "abcdefghij");
+        } else {
+            assert_eq!(items.status, StatusCode::NOT_FOUND, "{}", items.body);
+            assert_eq!(ticket.status, StatusCode::NOT_FOUND, "{}", ticket.body);
+        }
+
+        let search = "/api/v1/media/requests/search?q=film";
+        let found = get_as(&server, search, &token).await.unwrap().json();
+        assert_eq!(found["can_request"], grant == "operate", "{found}");
+        let sources = found["sources"].as_array().unwrap();
+        assert_eq!(sources.len(), usize::from(granted), "{found}");
+        let path = "/api/v1/media/requests/films";
+        let asked = device_post(&server, path, &token, selection.clone()).await;
+        let expected = if grant == "operate" {
+            StatusCode::OK
+        } else {
+            StatusCode::FORBIDDEN
+        };
+        assert_eq!(asked.status, expected, "{grant}: {}", asked.body);
+    }
+}

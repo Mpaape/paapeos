@@ -12,6 +12,10 @@ readme = "README.md"
 [lints]
 workspace = true
 
+[features]
+# Releases signed by a made-up Sigstore, for the tests of other crates.
+testing = ["dep:rcgen"]
+
 [dependencies]
 # The release's checksums are signed with Sigstore (ADR 43): the Fulcio
 # chain is P-384, the signing key and the Rekor log's key P-256. RustCrypto,
@@ -22,6 +26,7 @@ p384 = { version = "0.14", default-features = false, features = ["ecdsa", "std"]
 # Reads the signing certificate. Without its `verify` feature: RustCrypto
 # verifies.
 x509-parser = { version = "0.18", default-features = false }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"], optional = true }
 paapeos-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true

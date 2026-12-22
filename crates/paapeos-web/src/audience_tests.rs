@@ -23,7 +23,7 @@ const LINK: &str = include_str!("../../paapeos-core/src/apps/manifest/fixtures/l
 
 /// Every route a member may call. Opening a route to members means adding
 /// it here, on purpose, with its use case cut to their audience.
-const FOR_MEMBERS: [(&str, &str); 80] = [
+const FOR_MEMBERS: [(&str, &str); 87] = [
     // The projects' pages (ADR 37): the use case shows them to a member
     // only through their declared section.
     ("GET", "/projects"),
@@ -58,6 +58,15 @@ const FOR_MEMBERS: [(&str, &str); 80] = [
     ("DELETE", "/api/v1/credentials/{id}"),
     ("POST", "/api/v1/actions/{id}"),
     ("GET", "/api/v1/operations/{id}"),
+    // What a rule of access grants them (ADR 49): their view holds nothing
+    // else, so without a rule each of these is empty.
+    ("GET", "/api/v1/apps"),
+    ("GET", "/api/v1/media/requests/search"),
+    ("POST", "/api/v1/media/requests/{source}"),
+    ("GET", "/api/v1/media/catalog"),
+    ("GET", "/api/v1/media/catalog/{source}/{library}"),
+    ("POST", "/api/v1/media/catalog/{source}/play"),
+    ("GET", "/api/v1/services"),
     ("GET", "/api/v1/ui/{module}"),
     ("GET", "/api/v1/sections"),
     ("GET", "/api/v1/sections/{id}/apps"),
@@ -128,7 +137,8 @@ const FOR_MEMBERS: [(&str, &str); 80] = [
 ];
 
 /// A lab in token mode with an operator, a viewer and a member, the app
-/// platform on and a `home` section shown to members.
+/// platform on, a `home` section shown to members, and one service that is
+/// also listed among the apps, with no rule of access.
 fn lab() -> Router {
     let raw = format!(
         "mode = \"token\"\n\
@@ -167,9 +177,21 @@ fn lab() -> Router {
             action_limit: ActionLimit::default(),
         },
     );
-    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
-        .with_audit(store.clone())
-        .with_apps(Arc::new(apps));
+    let wiki = paapeos_core::config::Config::from_toml(
+        "[[services]]\nid = \"wiki\"\nadapter = \"web\"\nurl = \"http://127.0.0.1:1/wiki\"\n\
+         category = \"apps\"\n",
+    )
+    .unwrap();
+    let (_, services) =
+        paapeos_providers::registry::build(&wiki.services, &Default::default()).unwrap();
+    let service = Service::new(
+        Providers::default(),
+        wiki.declared_apps(),
+        Duration::from_millis(200),
+    )
+    .with_services(services)
+    .with_audit(store.clone())
+    .with_apps(Arc::new(apps));
     router(AppState {
         service: Arc::new(service),
         adapters: Vec::new(),
@@ -347,6 +369,24 @@ async fn what_a_member_reaches_is_cut_to_their_audience() {
     assert_eq!(status, StatusCode::NOT_FOUND, "a section not shown is none");
     let (status, _) = call(&lab, "GET", "/api/v1/sections/ops/apps", VIEWER, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Services, apps and media are theirs only as far as a rule grants
+    // them: with none, each answer is empty.
+    let (status, services) = call(&lab, "GET", "/api/v1/services", MEMBER, None).await;
+    assert_eq!((status, &services), (StatusCode::OK, &json!([])));
+    let (status, apps) = call(&lab, "GET", "/api/v1/apps", MEMBER, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!apps.to_string().contains("wiki"), "{apps}");
+    let (status, catalog) = call(&lab, "GET", "/api/v1/media/catalog", MEMBER, None).await;
+    assert_eq!((status, &catalog["sources"]), (StatusCode::OK, &json!([])));
+    let search = "/api/v1/media/requests/search?q=film";
+    let (status, found) = call(&lab, "GET", search, MEMBER, None).await;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    assert_eq!(found, json!({ "sources": [], "can_request": false }));
+    for path in ["/api/v1/services", "/api/v1/apps"] {
+        let (_, viewed) = call(&lab, "GET", path, VIEWER, None).await;
+        assert!(viewed.to_string().contains("wiki"), "{path}: {viewed}");
+    }
 
     // A module's screen is for viewers, through the use case too.
     let (status, _) = call(&lab, "GET", "/api/v1/ui/infra", MEMBER, None).await;
