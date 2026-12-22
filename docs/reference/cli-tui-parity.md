@@ -268,6 +268,11 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/media/requests/search` | — | Gap | the television request screen |
 | `POST` | `/api/v1/media/requests/{source}` | — | Gap | the television request screen |
 | `GET` | `/api/v1/media/catalog` | — | Gap | the television catalogue and native media decoder |
+| `GET` | `/api/v1/media/home` | — | Gap | the television catalogue and native media decoder |
+| `GET` | `/api/v1/media/catalog/{source}/titles/{library}` | — | Gap | the television catalogue and native media decoder |
+| `GET` | `/api/v1/media/catalog/{source}/title/{item}` | — | Gap | the television catalogue and native media decoder |
+| `GET` | `/api/v1/media/catalog/{source}/picture/{item}` | — | Gap | the television catalogue and native media decoder |
+| `GET` | `/api/v1/media/catalog/{source}/pictures` | — | Gap | the television catalogue and native media decoder |
 | `GET` | `/api/v1/media/catalog/{source}/{library}` | — | Gap | the television catalogue and native media decoder |
 | `POST` | `/api/v1/media/catalog/{source}/play` | — | Gap | the television catalogue and native media decoder |
 | `GET` | `/api/v1/media/stream/{id}` | — | Gap | the television catalogue and native media decoder |
