@@ -29,16 +29,16 @@ a new status.
 | [19](0019-screens-are-the-front-end-contract.md) | Front ends open places and run commands as the screen carried them | 2026-12-17 | Proposed |
 | [20](0020-binaries-install-themselves-as-services.md) | The binaries install themselves as services | 2026-12-17 | Proposed |
 | [21](0021-public-contract-and-extension.md) | A public contract that does not break silently, and extension by a separate process | 2026-12-17 | Proposed |
-| [22](0022-credentials-and-audience.md) | Credentials of programs, and who sees what | 2026-12-17 | Proposed |
+| [22](0022-credentials-and-audience.md) | Credentials of programs, and who sees what | 2026-12-17 | Proposed, amended by 49 |
 | [23](0023-action-catalog.md) | One action catalog, one execution path, operations that can be asked | 2026-12-17 | Proposed |
 | [24](0024-neutral-workloads.md) | Workloads in neutral words, from several sources, with their diagnosis | 2026-12-17 | Proposed |
-| [25](0025-personal-modules.md) | A module is a personal capability shown by a declared section; sensitive ones are private by default | 2026-12-17 | Proposed |
+| [25](0025-personal-modules.md) | A module is a personal capability shown by a declared section; sensitive ones are private by default | 2026-12-17 | Proposed, amended by 49 |
 | [26](0026-smart-home-actions-and-private-messages.md) | Smart-home actions and private messages | 2026-12-17 | Proposed |
 | [27](0027-visual-shell.md) | The visual shell draws the API, keeps only each person's preferences | 2026-12-17 | Proposed |
 | [28](0028-network-services.md) | Network services: product-neutral ports, confirmed actions, nothing exposed by itself | 2026-12-17 | Proposed |
 | [29](0029-studio.md) | The Studio: photos, images, videos and game builds on the lab's machines | 2026-12-17 | Proposed |
 | [30](0030-settings.md) | Settings: a checked overlay over the file, applied live | 2026-12-17 | Proposed |
-| [31](0031-household-people.md) | The household reaches its own things: whose data a section shows | 2026-12-17 | Proposed |
+| [31](0031-household-people.md) | The household reaches its own things: whose data a section shows | 2026-12-17 | Proposed, amended by 49 |
 | [32](0032-outbox-and-section-buttons.md) | The outbox as a screen, its retention, and buttons where a section asked for a command | 2026-12-17 | Proposed |
 | [33](0033-certificates-and-reach.md) | Certificates the house trusts, and services that stay in the house | 2026-12-17 | Proposed |
 | [34](0034-updates.md) | Updates: what is installed, what is newer, what is vulnerable, fixed by policy | 2026-12-17 | Proposed |
@@ -50,11 +50,12 @@ a new status.
 | [41](0041-android-client.md) | The Android client: the visual shell in the system's webview | 2026-12-19 | Proposed |
 | [42](0042-desktop-client.md) | The desktop client: the system's webview, the shell through a local scheme, the credential in the system's vault | 2026-12-18 | Proposed |
 | [43](0043-installers.md) | Installers: one checked line per system, and packages that only wrap the binaries | 2026-12-18 | Proposed |
-| [44](0044-people-in-settings.md) | People, their sign-in and their devices, set from Settings | 2026-12-18 | Accepted |
+| [44](0044-people-in-settings.md) | People, their sign-in and their devices, set from Settings | 2026-12-18 | Accepted, amended by 49 |
 | [45](0045-networking.md) | Networking: declared probes, throughput and speed tests | 2026-12-19 | Proposed |
 | [46](0046-television-client-on-android-tv.md) | The television client on Android TV: the same module, in an installed application | 2026-12-19 | Accepted |
 | [47](0047-tizen-https.md) | HTTPS trust for installed television clients | 2026-12-20 | Proposed |
 | [48](0048-media-direct-play.md) | Direct playback of media through a stream-specific credential | 2026-12-20 | Proposed |
+| [49](0049-access-to-services.md) | Who reaches each service, app and link | 2026-12-22 | Proposed |
 ## Writing a new record
 
 1. Copy [template.md](template.md) to `NNNN-short-title.md`, with the next

@@ -122,6 +122,11 @@ pub struct Config {
     /// may be applied (ADR 33). Nothing applied by default.
     #[serde(default)]
     pub exposure: crate::exposure::Settings,
+    /// `[access]`: who may discover, open, read or operate one service, one
+    /// installed app or one link (ADR 49). Empty by default: the role
+    /// decides.
+    #[serde(default)]
+    pub access: crate::access::AccessPolicy,
 }
 
 /// `[app_platform]`: installed apps (ADR 13, ADR 14). Off by default, so an
@@ -909,6 +914,7 @@ impl Config {
             .validate(&self.inventory)
             .map_err(ConfigError::Invalid)?;
         self.studio.validate().map_err(ConfigError::Invalid)?;
+        self.access.validate().map_err(ConfigError::Invalid)?;
         self.interface
             .validate(&self.sections)
             .map_err(ConfigError::Invalid)?;
@@ -1196,6 +1202,41 @@ mod tests {
                 .unwrap();
         assert!(hosts.app_platform.allows_host("finance.example.com"));
         assert!(Config::from_toml("[app_platform]\nroot = true\n").is_err());
+    }
+
+    #[test]
+    fn access_rules_are_read_and_checked() {
+        assert!(Config::from_toml("").unwrap().access.is_empty());
+        let raw = "[[services]]\nid = \"films\"\nadapter = \"web\"\n\
+                   [[apps]]\nname = \"My Wiki\"\nurl = \"https://wiki.example.org\"\n\
+                   [access.services.films]\nhousehold = \"read\"\n\
+                   people = { ana = { may = \"operate\", only = [\"media\"] } }\n\
+                   [access.services.flims]\n[access.links.my-wiki]\n[access.links.wiki]\n";
+        let config = Config::from_toml(raw).unwrap();
+        assert!(config.access.services["films"].of("bo").is_some());
+        assert_eq!(
+            config.access.unmatched(&config.services, &config.apps),
+            ["access.services.flims", "access.links.wiki"]
+        );
+        for (bad, key) in [
+            ("[access.services.films]\nagent = true\n", "agent"),
+            ("[access.service.films]\n", "service"),
+            (
+                "[access.services.films.people]\nana = { may = \"read\", but = 1 }\n",
+                "but",
+            ),
+            (
+                "[access.services.films.people]\nana = \"admin\"\n",
+                "none, discover, open, read or operate",
+            ),
+            (
+                "[access.services.films]\nhousehold = { may = \"read\", only = [\"x\"] }\n",
+                "access.services.films.household.only",
+            ),
+        ] {
+            let error = Config::from_toml(bad).unwrap_err().to_string();
+            assert!(error.contains(key), "{bad}: {error}");
+        }
     }
 
     #[test]
