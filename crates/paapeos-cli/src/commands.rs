@@ -9,7 +9,7 @@ use crate::text::{clean, clean_document};
 use crate::{CliError, Texts};
 use clap::CommandFactory;
 use paapeos_client::{Client, ClientConfig, ClientError, DevicePoll, RestartOutcome, ToolInfo};
-use paapeos_core::games::GameQuery;
+use paapeos_core::games::{GameQuery, PAGE};
 use paapeos_core::model::{AuditOutcome, Health, Module};
 use paapeos_core::presentation::ui::{Block, Cell, Column, Tone};
 use paapeos_core::session::{DeviceRefusal, SessionKind};
@@ -333,7 +333,8 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
                 favourites: *favourites,
                 playable: *playable,
                 offset: offset.unwrap_or(0),
-                limit: *limit,
+                // `--offset 0` asks for the first page, not for the overview.
+                limit: limit.or(offset.map(|_| PAGE)),
             };
             crate::games::run(&client, &query, &mut ctx).await
         }
