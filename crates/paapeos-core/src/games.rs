@@ -4,6 +4,7 @@
 //! library manager, and a declared section whose id is `games` shows it.
 
 use crate::ports::{ProviderError, ProviderResult};
+use crate::studio::photos::Thumbnail;
 use crate::Section;
 use serde::{Deserialize, Serialize};
 
@@ -58,9 +59,23 @@ pub struct Game {
     /// Its page in the library, where it is played.
     #[serde(default)]
     pub url: Option<String>,
-    /// Whether the library holds a cover of it.
+    /// Whether the library holds a cover of it, served at [`cover_path`].
     #[serde(default)]
     pub has_cover: bool,
+}
+
+/// Where paapeOS serves the cover of the game `id` of the library `service`.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::games::cover_path;
+///
+/// assert_eq!(cover_path("games", 7), "/api/v1/games/games/7/cover");
+/// ```
+#[must_use]
+pub fn cover_path(service: &str, id: u64) -> String {
+    format!("/api/v1/games/{service}/{id}/cover")
 }
 
 /// What to look for in a library. Everything asked must hold.
@@ -186,11 +201,28 @@ pub trait GameLibrary: Send + Sync {
     async fn browse(&self, _query: &GameQuery) -> ProviderResult<GamePage> {
         Err(ProviderError::Unsupported("game search unavailable".into()))
     }
+
+    /// The small cover the library itself holds of the game `id`: one of
+    /// [`THUMBNAIL_TYPES`](crate::studio::photos::THUMBNAIL_TYPES), at most
+    /// [`THUMBNAIL_MAX`](crate::studio::photos::THUMBNAIL_MAX) bytes, and
+    /// never fetched from anywhere but the library.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::NotFound`] when there is no such game or it has no
+    /// cover, which is what a library that keeps none answers; else as
+    /// [`GameLibrary::library`].
+    async fn cover(&self, _id: u64) -> ProviderResult<Thumbnail> {
+        Err(ProviderError::NotFound("the library has no covers".into()))
+    }
 }
 
 /// One library, in `GET /api/v1/games`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LibraryEntry {
+    /// The id of the service it is; empty from a server older than covers.
+    #[serde(default)]
+    pub id: String,
     /// The name people read.
     pub name: String,
     /// Its platforms and games, or why they could not be read.
