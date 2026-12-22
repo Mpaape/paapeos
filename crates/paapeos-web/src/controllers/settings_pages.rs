@@ -85,7 +85,7 @@ fn roster_reader(caller: &Caller) -> bool {
 }
 
 fn roster_key_visible(key: &str, roster_reader: bool) -> bool {
-    roster_reader || !key.starts_with("people.")
+    roster_reader || !paapeos_core::settings::names_people(key)
 }
 
 fn refused() -> Response {
@@ -117,17 +117,21 @@ pub(crate) async fn api_settings(
         )
             .into_response();
     };
-    let current = settings.current();
-    let merged = settings.merged();
+    // Without the services hidden from this caller (ADR 49).
+    let asker = caller.asker();
+    let service = state.service.administered_by(&asker);
+    let current = service.cut_version(settings.current());
+    let merged = service.cut_settings(settings.merged());
+    let ignored = service.cut_reason(settings.ignored());
     let roster_reader = roster_reader(&caller);
     let now = view(&merged);
-    let file = view(settings.file());
+    let file = view(&service.cut_settings(settings.file().clone()));
     let keys: std::collections::BTreeSet<String> = now
         .keys()
         .chain(file.keys())
         .cloned()
         .chain(current.overlay.keys())
-        .filter(|key| roster_key_visible(key, roster_reader))
+        .filter(|key| roster_key_visible(key, roster_reader) && service.names_setting(key))
         .collect();
     let values: Vec<serde_json::Value> = keys
         .into_iter()
@@ -145,13 +149,13 @@ pub(crate) async fn api_settings(
         .overlay
         .keys()
         .into_iter()
-        .filter(|key| roster_key_visible(key, roster_reader))
+        .filter(|key| roster_key_visible(key, roster_reader) && service.names_setting(key))
         .collect();
     Json(json!({
         "version": current.version,
         "enabled": settings.policy().enabled,
-        "applied": settings.ignored().is_none(),
-        "ignored": settings.ignored(),
+        "applied": ignored.is_none(),
+        "ignored": ignored,
         "changed": changed,
         "values": values,
         "saved_at": (current.version > 0).then(|| paapeos_core::model::time::rfc3339(current.at)),
@@ -172,6 +176,8 @@ pub(crate) async fn api_history(
     let Some(settings) = state.service.settings() else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    let asker = caller.asker();
+    let service = state.service.administered_by(&asker);
     let roster_reader = roster_reader(&caller);
     match settings.history().await {
         Ok(versions) => Json(json!({
@@ -180,7 +186,7 @@ pub(crate) async fn api_history(
                 "version": v.version,
                 "at": paapeos_core::model::time::rfc3339(v.at),
                 "by": v.by,
-                "keys": v.keys.iter().filter(|key| roster_key_visible(key, roster_reader)).collect::<Vec<_>>(),
+                "keys": v.keys.iter().filter(|key| roster_key_visible(key, roster_reader) && service.names_setting(key)).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
         }))
         .into_response(),

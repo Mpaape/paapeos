@@ -1,12 +1,14 @@
 //! Pages: every module as server-rendered HTML.
 
 use crate::auth::{AuthMode, Caller};
+use crate::controllers::actions::server_url;
 use crate::prefs::{self, Theme, REFRESH_COOKIE, THEME_COOKIE};
 use crate::{page, render, views, Shared, LANG_COOKIE};
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Json, Redirect, Response};
 use axum::Extension;
+use paapeos_app::pool::install::{line, sh_quote, Action, System};
 use paapeos_app::screens::pool::{self as screens, FormState, PoolOverview, TaskPage};
 use paapeos_core::api::pool::PoolRefusalKind;
 use paapeos_core::model::{time, Module};
@@ -711,6 +713,43 @@ pub(crate) async fn pool_enrol(
 ) -> Response {
     let cx = state.ctx(&headers, &caller, Some(Module::Pool));
     place_page(&state, &caller, &cx, &Target::EnrolmentForm, true).await
+}
+
+/// `GET /pool/phone`: the page a phone's enrolment code opens. The server
+/// never sees the token here: it is in the address's fragment, which the
+/// page's script puts into the line. Nothing is spent or checked, so the
+/// page is the same for everyone.
+pub(crate) async fn pool_phone(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let public = state.server.public_base().ok().flatten();
+    let server = server_url(&headers, public.as_deref());
+    let url = server.as_deref().unwrap_or(screens::SERVER_PLACEHOLDER);
+    let token = Action::Install {
+        token: views::TOKEN_PLACEHOLDER,
+    };
+    // Why there is no script is for operators, not for a public page.
+    let scripts = match state.pool().and_then(|pool| pool.installers()) {
+        Some(installers) => installers.scripts().await.ok(),
+        None => None,
+    };
+    let text = match scripts {
+        Some(scripts) => line(System::Android, url, &scripts, token),
+        None => format!(
+            "PAAPEOS_ENROLMENT_TOKEN={} ./paapeos-agent install --url {}",
+            sh_quote(views::TOKEN_PLACEHOLDER),
+            sh_quote(url)
+        ),
+    };
+    let view = views::PhoneView {
+        line: &text,
+        by_hand: !text.starts_with(' '),
+        plain_http: url.starts_with("http://"),
+    };
+    page(views::pool_phone(&cx, &view)).into_response()
 }
 
 /// `GET /pool/tasks/new`: the form that submits a task, with a new

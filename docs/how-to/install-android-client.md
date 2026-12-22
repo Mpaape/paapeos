@@ -40,8 +40,26 @@ only when the server does not answer or no longer accepts the device. To
 use another server, press **Change the server** while it connects, or share
 the new server's address or an invitation to paapeOS from another app.
 
-Open a web service from the shell to see it
-in its own Android activity. The server credential stays in the app's
+## Links
+
+Links follow the [desktop client's rules](run-the-desktop-client.md):
+
+- A page under a service or web app the server declares (same scheme, host
+  and port, under its path) opens in an Android activity of its own.
+- A page of the server opens in the shell.
+- Any other web or mail address goes to the phone's browser or mail program,
+  as does the approval link of the sign-in page.
+- Anything else, such as an address with a user name in it or another kind of
+  address, is not opened.
+
+The list of services is read from the server and used for half a minute, and
+no more than five screens or browser tabs open in ten seconds. A service's
+activity stays on the service's own address: a link there that leads
+elsewhere does nothing, because the web view does not tell the app whether a
+person tapped it. When the list cannot be read, the service is not declared
+or nothing on the phone opens a link, a short message says so.
+
+The server credential stays in the app's
 Android Keystore-backed storage and is used only for the paapeOS server.
 Restarting the app or phone restores the sign-in while the device remains
 admitted. End the device from the server's device list to revoke it: at its

@@ -630,3 +630,69 @@ fn routes_changed_here_replace_the_files_whole_list_and_can_be_reset() {
     assert_eq!(reset.origin(&file, "comms.routes"), Origin::File);
     assert_eq!(merge(&file, &reset).unwrap(), file);
 }
+
+#[test]
+fn an_access_rule_set_here_replaces_the_file_s_whole() {
+    use crate::access::{Grant, Level, Rule};
+    let file: toml::Table = toml::from_str(
+        "[access.services.films]\nhousehold = \"read\"\npeople = { bo = \"none\" }\n",
+    )
+    .unwrap();
+    let key = access_key("services", "films");
+    let overlay = Overlay {
+        access: BTreeMap::from([
+            (key.clone(), Rule::private("ana")),
+            (access_key("links", "câmera"), Rule::default()),
+        ]),
+        ..Overlay::default()
+    };
+    let merged = merge(&file, &overlay).unwrap();
+    assert_eq!(rule_in(&merged, &key), Some(Rule::private("ana")));
+    assert_eq!(overlay.keys(), ["access.links.câmera", key.as_str()]);
+    assert_eq!(overlay.origin(&file, &key), Origin::Here);
+    assert_eq!(changes(&file, &merged).len(), 2);
+    let back = overlay.without(&key).without("access.links.câmera");
+    assert!(back.is_empty());
+    // The same rule, however it was written, is no change.
+    let same = Overlay {
+        access: BTreeMap::from([(
+            key,
+            Rule {
+                people: BTreeMap::from([("bo".into(), Grant::whole(Level::None))]),
+                household: Some(Grant::whole(Level::Read)),
+                agents: false,
+            },
+        )]),
+        ..Overlay::default()
+    };
+    assert!(changes(&file, &merge(&file, &same).unwrap()).is_empty());
+    let kept: Overlay = serde_json::from_str(&serde_json::to_string(&overlay).unwrap()).unwrap();
+    assert_eq!(kept, overlay);
+}
+
+#[test]
+fn only_the_key_of_a_rule_is_a_key_of_access() {
+    for key in [
+        "access.services.films",
+        "access.apps.bookmarks",
+        "access.links.family-wiki",
+    ] {
+        assert!(known_key(key) && names_people(key), "{key}");
+    }
+    for key in [
+        "access",
+        "access.services",
+        "access.services.",
+        "access.services.a.b",
+        "access.links.My Wiki",
+        "access.people.ana",
+    ] {
+        assert!(!known_key(key), "{key}");
+    }
+    assert!(names_people("people.ana") && !names_people("services.films"));
+    let broken = Overlay {
+        access: BTreeMap::from([("access.x.y".into(), crate::access::Rule::default())]),
+        ..Overlay::default()
+    };
+    assert!(merge(&toml::Table::new(), &broken).is_err());
+}

@@ -3,22 +3,23 @@
 
 use super::{done, json_of, off, read, Ran, Refused};
 use crate::people::last_way_in;
-use crate::settings::{Edit, LinkKind, SettingsError};
+use crate::settings::{Edit, GrantChange, LinkKind, Settings, SettingsError};
 use crate::Service;
+use paapeos_core::access::{link_slug, Level};
 use paapeos_core::api::actions::{DryRun, ErrorBody, ErrorKind};
 use paapeos_core::comms::Route;
 use paapeos_core::config::ResolverEntry;
-use paapeos_core::model::Principal;
-use paapeos_core::model::Role;
-use paapeos_core::settings::{SectionLayout, ServiceRequest};
+use paapeos_core::model::{Audience, Principal, Role};
+use paapeos_core::service::Capability;
+use paapeos_core::settings::{access_key, rule_in, SectionLayout, ServiceRequest};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
 use super::catalog::{
-    PEOPLE_ADD, PEOPLE_END_SESSION, PEOPLE_LINK, PEOPLE_REMOVE, PEOPLE_SET, SETTINGS_DISABLE,
-    SETTINGS_INTERFACE, SETTINGS_NETWORK, SETTINGS_REMOVE, SETTINGS_RESET, SETTINGS_RESTORE,
-    SETTINGS_ROUTE, SETTINGS_ROUTE_REMOVE, SETTINGS_SERVICE,
+    ACCESS_SET, PEOPLE_ADD, PEOPLE_END_SESSION, PEOPLE_LINK, PEOPLE_REMOVE, PEOPLE_SET,
+    SETTINGS_DISABLE, SETTINGS_INTERFACE, SETTINGS_NETWORK, SETTINGS_REMOVE, SETTINGS_RESET,
+    SETTINGS_RESTORE, SETTINGS_ROUTE, SETTINGS_ROUTE_REMOVE, SETTINGS_SERVICE,
 };
 
 /// The envelope of a refusal of the settings use cases.
@@ -108,6 +109,78 @@ fn role(value: &Value) -> Result<Role, ErrorBody> {
         Some("member") => Ok(Role::Member),
         _ => Err(ErrorBody::new(ErrorKind::Invalid, "operator, viewer or member").needs("role")),
     }
+}
+
+/// `only` as the capabilities it names; the word `all` is every one.
+fn capabilities(value: &Value) -> Result<Vec<Capability>, ErrorBody> {
+    let words = names(value).map_err(|error| error.needs("only"))?;
+    if words == ["all"] {
+        return Ok(Vec::new());
+    }
+    let bad = |message: String| ErrorBody::new(ErrorKind::Invalid, message).needs("only");
+    if words.is_empty() {
+        return Err(bad("name a capability, or \"all\"".into()));
+    }
+    words
+        .into_iter()
+        .map(|word| {
+            Capability::ALL
+                .into_iter()
+                .chain(Capability::PERSONAL)
+                .find(|capability| capability.slug() == word)
+                .ok_or_else(|| bad(format!("\"{word}\" is not a capability of a service")))
+        })
+        .collect()
+}
+
+/// The change `access_set` describes.
+fn access(arguments: &Map<String, Value>) -> Result<Edit, ErrorBody> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Access {
+        kind: String,
+        id: String,
+        #[serde(default)]
+        person: Option<String>,
+        #[serde(default)]
+        household: bool,
+        #[serde(default)]
+        may: Option<Level>,
+        #[serde(default)]
+        only: Option<Value>,
+        #[serde(default)]
+        agents: Option<bool>,
+    }
+    let asked: Access = read(arguments)?;
+    let invalid =
+        |message: &str, field: &str| ErrorBody::new(ErrorKind::Invalid, message).needs(field);
+    let key = match asked.kind.as_str() {
+        "service" => access_key("services", &asked.id),
+        "app" => access_key("apps", &asked.id),
+        "link" => access_key("links", &link_slug(&asked.id)),
+        _ => return Err(invalid("service, app or link", "kind")),
+    };
+    let grant = match (asked.person, asked.household, asked.may) {
+        (Some(_), true, _) => {
+            return Err(invalid("give person or household, not both", "person"));
+        }
+        (None, false, None) if asked.agents.is_some() && asked.only.is_none() => None,
+        (None, false, _) => return Err(invalid("give person or household", "person")),
+        (_, _, None) => {
+            return Err(invalid("none, discover, open, read or operate", "may"));
+        }
+        (person, _, Some(may)) => Some(GrantChange {
+            person,
+            may,
+            only: asked.only.as_ref().map(capabilities).transpose()?,
+        }),
+    };
+    Ok(Edit::Access {
+        key,
+        grant,
+        agents: asked.agents,
+        audience: Audience::Viewer,
+    })
 }
 
 #[derive(Deserialize)]
@@ -209,6 +282,7 @@ fn edit(id: &str, arguments: &Map<String, Value>) -> Result<(Edit, u64), ErrorBo
             },
             linked: rest.get("linked").and_then(Value::as_bool).unwrap_or(true),
         },
+        ACCESS_SET => access(&rest)?,
         SETTINGS_INTERFACE => {
             let interface: Interface = read(arguments)?;
             Edit::Interface {
@@ -240,11 +314,34 @@ impl Service {
         let Some(settings) = self.settings() else {
             return Err(off("[settings] enabled", "changing settings"));
         };
-        let (edit, version) = edit(id, arguments)?;
+        let (mut edit, version) = edit(id, arguments)?;
+        if let Edit::Access { key, audience, .. } = &mut edit {
+            settings.may_change(actor).map_err(settings_error)?;
+            *audience = self.audience_of(settings, key).await?;
+        }
         settings
             .save(actor, version, edit, dry_run)
             .await
             .map_err(settings_error)
+    }
+
+    /// Who uses, by role, the service, app or link the access rule `key` is
+    /// about; refused when there is no such thing and no rule about it.
+    async fn audience_of(&self, settings: &Settings, key: &str) -> Result<Audience, ErrorBody> {
+        let merged = settings.merged();
+        let things = self
+            .things(&merged, settings.file(), &settings.current())
+            .await
+            .map_err(super::app_error)?;
+        match things.into_iter().find(|thing| thing.key() == key) {
+            Some(thing) => Ok(thing.audience),
+            None if rule_in(&merged, key).is_some() => Ok(Audience::Viewer),
+            None => Err(ErrorBody::new(
+                ErrorKind::NotFound,
+                format!("there is nothing \"{key}\" could be about"),
+            )
+            .needs("id")),
+        }
     }
 
     /// A settings action, inside its operation.

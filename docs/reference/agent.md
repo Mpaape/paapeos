@@ -323,7 +323,9 @@ The agent for Android (`aarch64-linux-android`, Android 7 or later) runs in
 the terminal app Termux, without root, and runs plain programs only
 ([ADR 51](../adr/0051-phones-as-machines.md)). Take Termux and its add-ons
 Termux:Boot and Termux:API from one source, F-Droid or their GitHub
-releases: add-ons from another one do not work with it.
+releases: add-ons from another one do not work with it. The whole way, from
+a QR code, is [use a phone as a machine](../how-to/use-a-phone-as-a-machine.md);
+the install script of a server puts the agent in `$PREFIX/bin` first.
 
 `install` needs no root there. It joins as `join` does, from the directory
 of `--dir` or the default one, and writes `~/.termux/boot/paapeos-agent`,

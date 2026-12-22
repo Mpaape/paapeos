@@ -186,3 +186,53 @@ async fn one_job_and_its_image_by_index_only() {
         Err(ProviderError::NotFound(_))
     ));
 }
+
+/// A server whose job ends right after the first question about it.
+async fn ending() -> String {
+    let asked = Arc::new(Mutex::new(0u32));
+    let first = move || {
+        let mut asked = asked.lock().unwrap();
+        *asked += 1;
+        *asked == 1
+    };
+    let (queue, list, one) = (first.clone(), first.clone(), first);
+    let entry = |running: bool| {
+        Json(if running {
+            json!({})
+        } else {
+            json!({ DONE: history()[DONE] })
+        })
+    };
+    let app = Router::new()
+        .route(
+            "/queue",
+            get(move || async move {
+                let running = if queue() {
+                    json!([[3, DONE, {}, tag(), ["9"]]])
+                } else {
+                    json!([])
+                };
+                Json(json!({ "queue_running": running, "queue_pending": [] }))
+            }),
+        )
+        .route("/history", get(move || async move { entry(list()) }))
+        .route("/history/{id}", get(move || async move { entry(one()) }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    url
+}
+
+#[tokio::test]
+async fn a_job_that_ends_meanwhile_is_found_and_listed_once() {
+    let comfy = ComfyUi::new(Client::new(), &ending().await);
+    assert_eq!(comfy.job(DONE).await.unwrap().state, JobState::Running);
+    assert_eq!(comfy.job(DONE).await.unwrap().state, JobState::Succeeded);
+
+    let comfy = ComfyUi::new(Client::new(), &ending().await);
+    let jobs = comfy.jobs(10).await.unwrap();
+    let states: Vec<(&str, JobState)> = jobs.iter().map(|j| (j.id.as_str(), j.state)).collect();
+    assert_eq!(states, [(DONE, JobState::Succeeded)]);
+}
