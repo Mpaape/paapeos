@@ -26,6 +26,8 @@ read only:
   allow-list annotation, and whether the controller sees the client's own
   address. An ingress class with `tunnel` or `cloudflare` in its name is a
   tunnel route, published to the internet;
+- the routers of a Traefik outside a cluster (the
+  [`traefik`](../reference/adapters.md#traefik) adapter), below;
 - node ports and load balancers of the cluster;
 - a firewall's port forwards and rules ([ADR 28](../adr/0028-network-services.md)).
   A forward to a reverse proxy counts for every service behind it;
@@ -35,6 +37,29 @@ read only:
 
 Without a source of routes, a service is **not known**, never "in the
 house".
+
+### A Traefik outside a cluster
+
+```toml
+[[services]]
+id = "proxy"
+adapter = "traefik"
+url = "http://192.0.2.30:8080"        # its API
+
+[services.options]
+addresses = ["192.0.2.30:443"]        # where the proxy answers
+```
+
+Turn the API on in Traefik (`api`, with `insecure = true` for port 8080, or
+a router of your own to `api@internal`).
+
+**Keep that API on a closed network.** As it comes it asks nobody to sign
+in, and it tells whoever reaches it every host name, every address behind
+the proxy and how each is guarded. Let only paapeOS's machine reach the
+port: publish it on `127.0.0.1` when both run on one machine, or allow one
+address in the firewall. Never forward it from the router. When it has to
+cross a network you share, put a `basicAuth` and HTTPS in front of it and
+give paapeOS the user (`username`) and the password (`token_file`).
 
 ## 3. Read the Security page
 
@@ -83,6 +108,36 @@ new 401, 403 or 404 counts as broken), and puts everything back by itself
 when one does not, even if your command gave up waiting; a change left
 unchecked when the server stopped is put back at its next start.
 
+### Through a Traefik outside a cluster
+
+Add to its entry the directory its file provider watches
+(`--providers.file.directory`), as paapeOS's machine sees it, and say that
+Traefik sees who connects:
+
+```toml
+[services.options]
+dynamic_dir = "/etc/traefik/dynamic"
+sees_clients = true                   # read "The proxy trap" first
+```
+
+paapeOS needs to write there, and Traefik to read what it writes. As a
+systemd service it runs as a user of its own and sees the system read
+only: make the directory writable for a group, and let the service in with
+`systemctl edit paapeos`:
+
+```ini
+[Service]
+SupplementaryGroups=traefik-dynamic
+ReadWritePaths=/etc/traefik/dynamic
+```
+
+What it writes is one file, `paapeos-reach-<service>.toml`: a copy of the
+router that leads to the service, just above it, that lets in only the
+house's networks. Your own files are never touched, and removing that one
+gives your router back.
+
+### When it refuses
+
 It refuses, before anything is written, when:
 
 - `[server] public_url` is not set: it could not check that paapeOS
@@ -90,14 +145,16 @@ It refuses, before anything is written, when:
 - the reach is wider than the one declared: declare it first;
 - the declarations, or the routes in front of the service, cannot be
   read;
-- the proxy is not ingress-nginx (its allow-list annotation means
-  nothing to Traefik and others, so paapeOS does not count it either);
+- the cluster's proxy is not ingress-nginx (its allow-list annotation
+  means nothing to Traefik and others, so paapeOS does not count it
+  either), or the proxy outside it has no `dynamic_dir`;
 - routes of several sources lead to the service: a change to one proxy
   would leave the others open;
-- an allow-list or a network policy is there that you wrote: paapeOS
-  never changes or removes one it did not write;
-- an ingress leads to several services, or the service is behind several
-  ingresses;
+- an allow-list, a network policy or a file is there that you wrote:
+  paapeOS never changes or removes one it did not write;
+- an ingress or a host leads to several services, or the service is behind
+  several ingresses or routers;
+- the router leads to Traefik itself (`api@internal`);
 - the service's pods use the machine's network (`hostNetwork`), which a
   network policy does not cover.
 
@@ -112,6 +169,13 @@ unless it saw that the client's address is kept: the controller's
 service has `externalTrafficPolicy: Local`, or the annotation
 `paapeos.org/proxy-protocol: "true"` when the proxy protocol carries it.
 When it is not known, it refuses too.
+
+A Traefik outside a cluster cannot say, so you do, with
+`sees_clients = true`. Before you write it, open one service from two
+devices, one of them on another network, and look at Traefik's access log:
+it must show each device's own address. A container whose port Docker
+publishes may see Docker's gateway instead, for every client or for those
+over IPv6.
 
 ### What a check from the house cannot see
 

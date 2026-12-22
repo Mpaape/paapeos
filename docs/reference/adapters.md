@@ -16,6 +16,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `cert-manager` | certificates | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `authority_file`, `authority_config_map` | own |
 | `certificate-files` | certificates | – | refused | `authority_file` (required), `issued_dir` | shared |
 | `acme` | certificates (obtains and renews one) | with `dns = "acme-dns"` only: that server | **required**, what writes the DNS record: the TSIG secret, the API token or the acme-dns password | `names` (required), `agree_terms` (required), `state_dir` (required), `resolver` (required), `dns` (required), `directory`, `contact`, and those of the `dns` chosen | shared |
+| `traefik` | routes | required | optional, bearer, or the password (with `username`), HTTP Basic | `addresses`, `sees_clients`, `dynamic_dir`, `username` | none |
 | `vaultwarden` | vault | required | refused | – | own |
 | `openai` | models | required | optional, bearer (API key) | – | unknown |
 | `hf-hub` | models | optional (`https://huggingface.co`) | optional, bearer | `author` | unknown |
@@ -38,6 +39,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `home-assistant` | home | required | **required**, `Authorization: Bearer` (a long-lived access token) | – | own |
 | `matrix` | messages | required (the homeserver) | **required**, `Authorization: Bearer` (the person's access token) | `person` (required) | own |
 | `romm` | games | required | **required**, `Authorization: Bearer` (a client API token) | – | own |
+| `sunshine` | gaming-computers | required | refused | `mac`, `broadcast`, `apps`, `wake_seconds` | shared |
 | `immich` | photos | required | **required**, `x-api-key` (the person's own API key) | `person` (required) | own |
 | `comfyui` | images | required | refused (ComfyUI has none) | – | none |
 | `folder` | files | none | refused | `path` (required), `person` or `readers` | shared |
@@ -54,8 +56,8 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 "Accounts" says whether the product itself tells people apart, from its own documentation and as it comes. A rule of `[access]` decides who sees the service in paapeOS; it never closes the service's own address:
 
 - `own`: the product has accounts of its own, so people can sign in separately there. In `wg-easy`, accounts created through a provider are all administrators.
-- `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers), or no address of its own at all (`folder`, `certificate-files`, and `newpipe`, an application on a person's device). paapeOS reads it with one credential, or nothing at all, and shows only what is granted.
-- `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus and Bazarr can be told to ask for a login; ComfyUI has none; whoever reaches a Docker Engine controls its machine.
+- `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers), or one that answers who asks without a sign-in (`sunshine`, whose streaming clients are paired one by one with the computer, not with a person), or no address of its own at all (`folder`, `certificate-files`, and `newpipe`, an application on a person's device). paapeOS reads it with one credential, or nothing at all, and shows only what is granted.
+- `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus, Bazarr and Traefik's API can be told to ask for a login; ComfyUI has none; whoever reaches a Docker Engine controls its machine.
 - `unknown`: not known. `openai`, `hf-hub` and `web` talk to several products, which differ; for `hangar` it could not be confirmed.
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -171,6 +173,25 @@ Obtains one certificate from a public authority and renews it, for a house witho
 It writes, under `state_dir`: `<id>/privkey.pem` (ECDSA P-384) and `<id>/fullchain.pem`, which change together, and in `.acme` its account and which directory issued the certificate. Every file has mode 0600 and its directories 0700, for the user the server runs as. Windows has no such modes: give `state_dir` an access list that lets only that user in, which the files inherit. The keys are in these files only, never in the store, a log, the API or the audit log.
 
 It renews when two thirds of the certificate's life have passed, when `names` gains a name and when `directory` changes, or when an operator asks (the action `certificates_renew`). After a failure it waits an hour, then twice as long each time, up to a day, a restart of the server included. Each try is in the audit log as `certificates.renew`. It does not ask the authority for its suggested renewal window, nor use external account binding, which some authorities require.
+
+## traefik
+
+A Traefik that runs outside a cluster ([ADR 55](../adr/0055-certificates-and-proxies-outside-a-cluster.md)): what it publishes and, when told where to write, applying a reach through its [file provider](https://doc.traefik.io/traefik/providers/file/). In a cluster, use `kubernetes`. Written for Traefik 3; a reach needs 2.11 or later, the first with `ipAllowList`.
+
+| | |
+|---|---|
+| Reads | `GET /api/http/routers`, `/api/http/services`, `/api/http/middlewares` and `/api/entrypoints`, a hundred at a time, following `X-Next-Page` up to 50 pages |
+| `url` | Where the API answers (`http://192.0.2.30:8080`), without `/api` |
+| `token_file`, `username` | Optional: what a sign-in in front of the API asks for. With `username` it is HTTP Basic, without it a bearer token |
+| `addresses` | The IP addresses the proxy answers on. Default: the address in `url`, when it is an IP and not `127.0.0.1`; otherwise how far its routes reach is not known. With a port (`"192.0.2.30:443"`) only a firewall opening to that port counts as an opening to the proxy; without one, any opening to that machine does. The API gives the ports Traefik listens on, which a container publishes under others, so they are not used |
+| `sees_clients` | `true` says that Traefik sees each client's own address: no NAT, tunnel or other proxy in front rewrites it. Unset is not known, and then no reach is applied and no allow-list counts ([the proxy trap](../how-to/keep-services-in-the-house.md#the-proxy-trap)) |
+| `dynamic_dir` | The absolute path, on paapeOS's machine, of a directory Traefik's file provider watches. Without it paapeOS only reads |
+
+Every HTTP router that is not disabled is a route, except Traefik's own (`@internal`): its hosts (each `Host(...)` of the rule), where it sends (the servers of its service, or of the services it is made of), whether a `forwardAuth`, `basicAuth` or `digestAuth` is in front (a plugin counts as not known), and who its `ipAllowList` lets in. The middlewares of chains and entry points are read too. An allow-list with an `ipStrategy` judges a header, so it is not counted. TCP and UDP routers are not read.
+
+Applying a reach (only with `[exposure] apply = true`) writes one file, `paapeos-reach-<service>.toml`: a copy of the router with the same rule, entry points, TLS and middlewares, one step of priority above the original and with an `ipAllowList` before them. The router you wrote is not changed: it stays under the copy, and removing the file gives it back. paapeOS writes over and removes only files that carry its name and start with `# Written by paapeOS`. The apply is done once the API lists the copy, within `[http] timeout_seconds`, and is put back when it does not. The copy is not renewed by itself. A new rule, service, entry point or higher priority of your router is no longer covered, and Security shows it as a route again; a change of its middlewares, such as a sign-in you add, has no effect while the copy stands. Apply again after changing the router.
+
+It refuses a router that leads to a service of Traefik's own (`@internal`), one under a parent router, a host whose routers lead to several services, a service made of several, and a service with routers of different rules. The routers Traefik makes of one router with several entry points count as one.
 
 ## docker
 
@@ -413,11 +434,30 @@ A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/)
 | | |
 |---|---|
 | Reads | `GET /api/platforms` (each platform's `display_name`, `slug`, `rom_count`, `fs_size_bytes`) and `GET /api/roms?limit=10&order_by=created_at&order_dir=desc`, one page (`items`, `total`) of the newest games. A search is `GET /api/roms` by name with `search_term`, `platform_ids` (looked up by the platform's `slug`), `favorite`, `playable`, `limit` and `offset` ([ADR 50](../adr/0050-playing-games.md)) |
+| Covers | Through the server (`GET /api/v1/games/{service}/{id}/cover`): the file `path_cover_small` of `GET /api/roms/{id}` names, only under `/assets/romm/resources/` of this server, at most 2 MiB, only `image/*` types. RomM itself hands those files to anyone who reaches it. `url_cover`, a metadata provider's address, is never used |
 | Shows | Platforms with at least one game, most first, with their size; how many games in all; the ten newest; a page of what a search finds |
 | Plays | Nothing: each title links to `<url>/rom/{id}`, whose Play button picks the player, so `url` must be an address the reader's browser reaches. RomM keeps the saves, for the RomM account that signs in there |
 | Favourites | Those of the account that owns the token |
 | Writes | Nothing |
 
+
+## sunshine
+
+A gaming computer that streams with [Sunshine](https://docs.lizardbyte.dev/projects/sunshine/), played on a person's device with [Moonlight](https://moonlight-stream.org) ([ADR 50](../adr/0050-playing-games.md)). One `[[services]]` entry is one computer; `url` is where its Sunshine answers over plain HTTP (`http://tower.example.org:47989`). paapeOS says whether it is off, free or busy, wakes it, waits and hands over: it neither streams nor pairs, and pairing is done in Moonlight, once per device.
+
+| | |
+|---|---|
+| Reads | `GET /serverinfo`, XML without sign-in: `state` (`SUNSHINE_SERVER_FREE` or `SUNSHINE_SERVER_BUSY`), `hostname` and `uniqueid`. A computer that does not answer in 2 seconds, or refuses the connection, is **off**, which also means asleep or out of reach. Set `health_path = "/serverinfo"` so the services' health asks the same |
+| `options.mac` | The network card's address (`aa:bb:cc:dd:ee:ff`): over plain HTTP Sunshine answers zeros, so it is configured. Without it the computer cannot be woken |
+| `options.broadcast` | Where the magic packet goes, an IPv4 address with or without a port: `255.255.255.255:9` without it |
+| `options.apps` | The apps to offer, named as in Sunshine. Its app list needs the computer's administrator password, so it is not read |
+| `options.wake_seconds` | How long a wake-up is waited for, 1 to 900 (180 without it) |
+| Writes | Nothing to Sunshine. Waking sends a magic packet (action `gaming_wake`), with the role operator or for a person a rule of `[access]` lets act on the computer; audited. `gaming_wake_cancel` ends the wait; a packet already sent cannot be withdrawn |
+| Never shows | Whether a device is paired: without a client certificate Sunshine cannot say |
+
+**A magic packet does not leave a container or pod network.** It is a broadcast of the local network: from a container with its own network, or from a pod, it never reaches the computer, and nothing answers to say so. Run paapeOS with host networking, give `options.broadcast` a directed broadcast (`192.0.2.255`) that your router lets through, or run the server on the computer's own network. The computer's firmware and network card must also have Wake-on-LAN turned on.
+
+Who sees the computers is who sees the section `games`: viewers and operators, and members its declared section admits.
 
 ## immich
 
@@ -603,7 +643,8 @@ Every adapter is tested against answers written from its product's documentation
 | `matrix` | Synapse 1.167.1 | 2026-12-22 | [`house/matrix`](https://github.com/Mpaape/paapeos/blob/main/.github/live/house/matrix.sh): two people and three rooms; unread and mentions, a thread, a reply the other person receives, mark read, a renamed room; a reply to an encrypted room refused, a wrong token |
 | `miniflux` | 2.3.6 | 2026-12-22 | [`personal/miniflux`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/miniflux.sh): two feeds, three unread entries, a feed that fails to refresh, a wrong key |
 | `pihole` | Pi-hole 2026.12.0 (FTL 6.9.1) | 2026-12-22 | [`network/pihole`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/pihole.sh): a local record added, answered over DNS and removed; a name blocked, counted, allowed and taken off, with the owner's own rule kept; a pause and its end; twenty calls in a row and five at once; a wrong password |
-| `romm` | 5.5.2 | 2026-12-22 | [`studio/romm`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/romm.sh): two versions of a homebrew game and a file for Windows, without metadata providers; search, platform, pages, favourites and what a browser plays. Covers were not |
+| `romm` | 5.5.2 | 2026-12-22 | [`studio/romm`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/romm.sh): two versions of a homebrew game and a file for Windows, without metadata providers; search, platform, pages, favourites and what a browser plays; an uploaded cover, a game without one |
+| `traefik` | 3.8.3 | 2026-12-22 | [`reach/traefik`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/traefik.sh): the file provider and two entry points; a reach applied to a plain router and to one with a sign-in on both entry points: 200 from the house's network, 403 from another, one route instead of two; widened to the VPN; undone to the first state, with the owner's file untouched. An API behind a sign-in, and other providers (Docker labels), were not |
 | `wg-easy` | 15.5.0 | 2026-12-22 | [`access/wg-easy`](https://github.com/Mpaape/paapeos/blob/main/.github/live/access/wg-easy.sh): a device brings its tunnel up with the configuration enrolling gives, the DNS line aside, is seen connected, and is taken out, after which nothing answers it; a device that is not there, a wrong password |
 | `wger` | 2.7 | 2026-12-22 | [`personal/wger`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/wger.sh): the 30 newest of 31 weighings and the 20 newest of 21 workouts, a wrong key. The same once on 2.6.0, whose workouts have a day instead of a start |
 
@@ -613,5 +654,6 @@ Not tried, and why:
 |---|---|
 | `opnsense` | OPNsense is a firewall on FreeBSD with no container image: it needs a virtual machine or a device of its own |
 | `jellyfin` | Not run against a server yet; the parsers follow the API description of 12.4.0 |
+| `sunshine` | It needs a computer with a graphics card to stream and one that sleeps to wake; its answer is read as its source writes it |
 | `plex` | A Plex server answers only once an account at plex.tv has claimed it |
 | `tailscale` | It reads the API of a commercial service, which needs an account there |

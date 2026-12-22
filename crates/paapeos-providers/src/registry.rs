@@ -32,6 +32,7 @@ use crate::qbittorrent::{Login, QBittorrent};
 use crate::romm::Romm;
 use crate::seerr::Seerr;
 use crate::speedtest_tracker::SpeedTestTracker;
+use crate::sunshine::{Sunshine, SunshineOptions};
 use crate::vaultwarden::Vaultwarden;
 use crate::wger::Wger;
 use paapeos_core::config::ServiceEntry;
@@ -116,6 +117,8 @@ pub struct Plug {
     pub inbox: Option<Arc<dyn paapeos_core::messages::InboxProvider>>,
     /// A game library.
     pub games: Option<Arc<dyn paapeos_core::games::GameLibrary>>,
+    /// A computer that streams games (ADR 50).
+    pub gaming: Option<Arc<dyn paapeos_core::gaming::GamingComputer>>,
     /// Projects on a code host (ADR 37).
     pub projects: Option<Arc<dyn paapeos_core::projects::ProjectSource>>,
     /// One person's photo library (ADR 29).
@@ -170,6 +173,7 @@ impl Plug {
             (Capability::Home, self.home.is_some()),
             (Capability::Messages, self.inbox.is_some()),
             (Capability::Games, self.games.is_some()),
+            (Capability::GamingComputers, self.gaming.is_some()),
             (Capability::Projects, self.projects.is_some()),
             (Capability::Photos, self.photos.is_some()),
             (Capability::Images, self.images.is_some()),
@@ -483,6 +487,16 @@ pub const ADAPTERS: &[Adapter] = &[
         build: romm,
     },
     Adapter {
+        name: "sunshine",
+        summary: "A gaming computer that streams with Sunshine: off, free or busy, and woken up over the network",
+        capabilities: &[Capability::GamingComputers],
+        needs_url: true,
+        options: &["mac", "broadcast", "apps", "wake_seconds"],
+        token: TokenUse::None,
+        accounts: Accounts::Shared,
+        build: sunshine,
+    },
+    Adapter {
         name: "immich",
         summary: "One person's photos, videos and albums in Immich, with that person's own API key; shown only to them",
         capabilities: &[Capability::Photos],
@@ -635,6 +649,16 @@ pub const ADAPTERS: &[Adapter] = &[
         token: TokenUse::None,
         accounts: Accounts::Shared,
         build: newpipe,
+    },
+    Adapter {
+        name: "traefik",
+        summary: "What a Traefik outside a cluster publishes, and applying a reach through its file provider (ADR 55)",
+        capabilities: &[Capability::Routes],
+        needs_url: true,
+        options: &["addresses", "sees_clients", "dynamic_dir", "username"],
+        token: TokenUse::Optional,
+        accounts: Accounts::None,
+        build: traefik,
     },
     Adapter {
         name: "web",
@@ -1344,6 +1368,50 @@ fn acme(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn traefik(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    use crate::exposure::traefik::{front_address, Front, Login, Traefik};
+    let addresses = entry
+        .strings("addresses")
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default()
+        .iter()
+        .map(|given| front_address(given))
+        .collect::<Result<Vec<String>, String>>()?;
+    let front = Front {
+        addresses,
+        sees_clients: entry.boolean("sees_clients").map_err(|e| e.to_string())?,
+    };
+    let login = Login {
+        username: entry.string("username").map_err(|e| e.to_string())?,
+        token_file: entry.token_file.clone(),
+    };
+    if login.username.is_some() && login.token_file.is_none() {
+        return Err("options.username needs a token_file with the password".into());
+    }
+    let dir = entry
+        .string("dynamic_dir")
+        .map_err(|e| e.to_string())?
+        .map(PathBuf::from);
+    if dir.as_ref().is_some_and(|dir| !dir.is_absolute()) {
+        return Err("options.dynamic_dir must be an absolute path".into());
+    }
+    let proxy = Traefik::new(cx.client.clone(), url(entry), login, front);
+    let Some(dir) = dir else {
+        return Ok(Plug {
+            routes: Some(Arc::new(proxy)),
+            ..Plug::default()
+        });
+    };
+    // A second less than the use case gives, so that its own answer comes.
+    let patience = Duration::from_secs(cx.http.timeout_seconds.max(1));
+    let proxy = Arc::new(proxy.applying(dir, patience));
+    Ok(Plug {
+        routes: Some(proxy.clone()),
+        enforcer: Some(proxy),
+        ..Plug::default()
+    })
+}
+
 fn adguard_home(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     let username = entry.string("username").map_err(|e| e.to_string())?;
     let login = match (username, entry.token_file.clone()) {
@@ -1418,6 +1486,37 @@ fn tailscale(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
                 oauth_client_id: entry.string("oauth_client_id").map_err(|e| e.to_string())?,
             },
         ))),
+        ..Plug::default()
+    })
+}
+
+fn sunshine(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let text = |key| entry.string(key).map_err(|error| error.to_string());
+    let wake_seconds = match entry.options.get("wake_seconds") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_integer()
+                .and_then(|seconds| u64::try_from(seconds).ok())
+                .ok_or("options.wake_seconds must be a whole number")?,
+        ),
+    };
+    let options = SunshineOptions {
+        mac: text("mac")?,
+        broadcast: text("broadcast")?,
+        apps: entry
+            .strings("apps")
+            .map_err(|error| error.to_string())?
+            .unwrap_or_default(),
+        wake_seconds,
+    };
+    Ok(Plug {
+        gaming: Some(Arc::new(Sunshine::new(
+            cx.client.clone(),
+            url(entry),
+            entry.display_name(),
+            options,
+        )?)),
         ..Plug::default()
     })
 }
@@ -1731,6 +1830,7 @@ fn plug_in(providers: &mut Providers, source: &str, plug: Plug) -> Result<(), St
     sourced(&mut providers.news, source, plug.news);
     sourced(&mut providers.inboxes, source, plug.inbox);
     sourced(&mut providers.games, source, plug.games);
+    sourced(&mut providers.gaming, source, plug.gaming);
     sourced(&mut providers.projects, source, plug.projects);
     providers.photos.extend(plug.photos);
     providers.images.extend(plug.images);
@@ -1853,11 +1953,12 @@ mod tests {
             "home-assistant",
             "matrix",
             "romm",
+            "sunshine",
         ]
         .iter()
         .map(|adapter| {
             let token = match *adapter {
-                "vaultwarden" => "",
+                "vaultwarden" | "sunshine" => "",
                 _ => "token_file = \"/run/k\"\n",
             };
             let person = match *adapter {
@@ -1892,6 +1993,7 @@ mod tests {
         assert_eq!(p.home.map(|h| h.source).as_deref(), Some("home-assistant"));
         assert_eq!(ids(&p.inboxes), ["matrix"]);
         assert_eq!(ids(&p.games), ["romm"]);
+        assert_eq!(ids(&p.gaming), ["sunshine"]);
     }
 
     #[test]
@@ -2103,6 +2205,32 @@ mod tests {
             entry.replace("token_file", "url = \"http://192.0.2.9\"\ntoken_file")
         ));
         assert!(error.err().unwrap().contains("at most two"));
+    }
+
+    #[test]
+    fn a_proxy_applies_a_reach_only_when_told_where() {
+        let proxy = |options: &str| {
+            built(&format!(
+                "[[services]]\nid = \"proxy\"\nadapter = \"traefik\"\nurl = \"http://192.0.2.30:8080\"\n[services.options]\n{options}\n"
+            ))
+        };
+        let (providers, services) = proxy("").unwrap();
+        assert_eq!(services[0].capabilities, vec![Capability::Routes]);
+        assert_eq!((providers.routes.len(), providers.enforcers.len()), (1, 0));
+        let (providers, _) = proxy(&format!(
+            "dynamic_dir = \"{FOLDER_ROOT}\"\nsees_clients = true\naddresses = [\"192.0.2.30:443\"]"
+        ))
+        .unwrap();
+        assert_eq!(providers.routes[0].id, "proxy");
+        assert_eq!(providers.enforcers[0].id, "proxy", "the same source");
+        for (wrong, says) in [
+            ("dynamic_dir = \"dynamic\"", "absolute"),
+            ("addresses = [\"proxy.example.org\"]", "options.addresses"),
+            ("username = \"ana\"", "token_file"),
+        ] {
+            let error = proxy(wrong).err().expect(wrong);
+            assert!(error.contains(says), "{error}");
+        }
     }
 
     #[test]

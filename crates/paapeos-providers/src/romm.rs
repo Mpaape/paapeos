@@ -14,12 +14,18 @@
 //! `platform_ids`, `favorite`, `playable`, `limit` and `offset` (ADR 50). The
 //! platform's id is looked up by its `slug` first. A game is played on its
 //! own page, `<url>/rom/{id}`, whose Play button picks the player.
+//!
+//! A cover is the file `path_cover_small` of `GET /api/roms/{id}` names,
+//! under `/assets/romm/resources/`, where `RomM`'s web server keeps what it
+//! downloaded, as `small.png`. It hands those files to anyone, token or not.
+//! `url_cover`, the metadata provider's own address, is never read.
 
-use crate::http::{base, json_capped, secret};
+use crate::http::{base, image, json_capped, secret, send};
 use async_trait::async_trait;
 use paapeos_core::apps::is_web_url;
 use paapeos_core::games::{Game, GameLibrary, GamePage, GameQuery, Library, Platform, RECENT};
 use paapeos_core::ports::{ProviderError, ProviderResult};
+use paapeos_core::studio::photos::Thumbnail;
 use reqwest::Client;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -27,6 +33,8 @@ use std::path::PathBuf;
 const PROVIDER: &str = "romm";
 /// The largest answer read.
 const MAX_BODY: usize = 8 * 1024 * 1024;
+/// Where the web server of a `RomM` serves the pictures it keeps.
+const RESOURCES: &str = "/assets/romm/resources/";
 
 /// A `RomM` server.
 pub struct Romm {
@@ -59,6 +67,25 @@ fn text(value: &Value, key: &str) -> Option<String> {
 
 fn number(value: &Value, key: &str) -> u64 {
     value.get(key).and_then(Value::as_u64).unwrap_or(0)
+}
+
+/// The path of a game's small cover, without the `?ts=` that only renews a
+/// browser's copy; `None` when there is none, or when it is not plainly a
+/// file under [`RESOURCES`]: an address, a parent folder, an escape.
+fn cover_file(game: &Value) -> Option<String> {
+    let path = text(game, "path_cover_small")?;
+    let path = path.split('?').next()?;
+    let plain = |part: &str| {
+        !part.is_empty()
+            && !part.starts_with('.')
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    path.strip_prefix(RESOURCES)?
+        .split('/')
+        .all(plain)
+        .then(|| path.to_string())
 }
 
 /// Reads `GET /api/platforms`: the platforms with games, most first.
@@ -116,7 +143,7 @@ pub fn parse_roms(url: &str, body: &Value) -> ProviderResult<(Vec<Game>, u64)> {
                 playable: None,
                 // Never an address that carries a login.
                 url: Some(format!("{}/rom/{id}", base(url))).filter(|url| is_web_url(url)),
-                has_cover: text(item, "path_cover_small").is_some(),
+                has_cover: cover_file(item).is_some(),
             })
         })
         .collect();
@@ -220,6 +247,22 @@ impl GameLibrary for Romm {
             next_offset: (sent > 0 && (next as u64) < total).then_some(next),
         })
     }
+
+    async fn cover(&self, id: u64) -> ProviderResult<Thumbnail> {
+        let token = secret(&self.token_file, "client API token").await?;
+        let game = self
+            .client
+            .get(format!("{}/api/roms/{id}", self.url))
+            .bearer_auth(&token);
+        let game = json_capped(game, PROVIDER, MAX_BODY).await?;
+        let file = cover_file(&game)
+            .ok_or_else(|| ProviderError::NotFound(format!("{PROVIDER}: the game has no cover")))?;
+        let cover = self
+            .client
+            .get(format!("{}{file}", self.url))
+            .bearer_auth(&token);
+        image(send(cover, PROVIDER).await?, PROVIDER).await
+    }
 }
 
 #[cfg(test)]
@@ -290,6 +333,34 @@ mod tests {
         let body = json!({"items": [{"id": 7, "name": "Tetris"}], "total": 1});
         let (games, _) = parse_roms("http://user:secret@romm.example.org", &body).unwrap();
         assert_eq!(games[0].url, None);
+    }
+
+    #[test]
+    fn a_cover_is_only_a_file_of_the_library() {
+        let file = |path: &str| cover_file(&json!({"path_cover_small": path}));
+        assert_eq!(
+            file("/assets/romm/resources/roms/1/7/cover/small.png?ts=2026-12-01 10:00:00+00:00")
+                .as_deref(),
+            Some("/assets/romm/resources/roms/1/7/cover/small.png")
+        );
+        for refused in [
+            "",
+            "https://images.example.org/cover.png",
+            "//images.example.org/assets/romm/resources/cover.png",
+            "/api/users",
+            "/assets/romm/resources/",
+            "/assets/romm/resources/../../../api/users",
+            "/assets/romm/resources/%2e%2e/users",
+            "/assets/romm/resources/roms//small.png",
+            "/assets/romm/resources/a\\b.png",
+            "assets/romm/resources/roms/1/7/cover/small.png",
+        ] {
+            assert_eq!(file(refused), None, "{refused}");
+        }
+        // The provider's own address is not a cover.
+        let game =
+            json!({"path_cover_small": null, "url_cover": "https://images.example.org/a.png"});
+        assert_eq!(cover_file(&game), None);
     }
 
     const PLATFORMS: &str =

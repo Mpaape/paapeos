@@ -20,7 +20,7 @@ Who may reach each service maps to `paapeos security` (show, declare, apply), an
 
 The communications layer maps to `paapeos comms`: the channels, the outbox, sending, a test message and sending a delivery again; sending asks first. `paapeos comms routes` reads and changes which messages go to which channel, as Settings, Communications does. The outbox is a screen of the web pages and the shell ([ADR 32](../adr/0032-outbox-and-section-buttons.md)), not yet of the terminal interface.
 
-The game libraries map to `paapeos games`, with a tab of their own. Your study decks map to `paapeos study`, with a tab that shows them and what is due; Enter opens a deck, reviews it card by card and can delete it, while making decks, adding and removing cards are commands. Updates map to `paapeos updates`, with a tab that shows what is available and when; one item in detail and every action are commands, among them `paapeos updates index add`, `paapeos updates index remove` and `paapeos updates install`, for the indexes the tab lists. Projects map to `paapeos projects`, with a tab that shows what waits for you and one line per project; one project in detail is `paapeos projects show`.
+The game libraries map to `paapeos games`, and the gaming computers to `paapeos games computers`, with a tab of their own that shows both. Your study decks map to `paapeos study`, with a tab that shows them and what is due; Enter opens a deck, reviews it card by card and can delete it, while making decks, adding and removing cards are commands. Updates map to `paapeos updates`, with a tab that shows what is available and when; one item in detail and every action are commands, among them `paapeos updates index add`, `paapeos updates index remove` and `paapeos updates install`, for the indexes the tab lists. Projects map to `paapeos projects`, with a tab that shows what waits for you and one line per project; one project in detail is `paapeos projects show`.
 
 Your own messages map to `paapeos messages`, with a tab that lists your conversations; Enter opens one and marks it read, while replying is `paapeos messages reply`. The server shows each person only their own inboxes ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
 
@@ -51,6 +51,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/network/filters/{id}` | `paapeos net filter` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
 | `GET` | `/network/access/{id}` | `paapeos net access` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
 | `GET` | `/network/firewalls/{id}` | `paapeos net firewall` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
+| `GET` | `/games/computers/{id}/play` | `paapeos games computers` | Gap | the page says what to open on the device that shows it |
 | `GET` | `/projects` | `paapeos projects` | TUI | tab **projects** |
 | `GET` | `/projects/{service}/{owner}/{name}` | `paapeos projects show` | Gap | the tab lists the projects; paapeos projects show opens one |
 | `GET` | `/updates` | `paapeos updates` | TUI | tab **updates** |
@@ -187,8 +188,11 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/home/actions` | `paapeos home act` | TUI | tab **home**: one button per device, Enter presses it, and what opens the house asks first |
 | `GET` | `/api/v1/games` | `paapeos games` | TUI | tab **games** |
 | `GET` | `/api/v1/games/ui` | `paapeos games` | TUI | tab **games** |
+| `GET` | `/api/v1/games/computers` | `paapeos games computers` | TUI | tab **games** |
+| `GET` | `/api/v1/games/computers/ui` | `paapeos games computers` | TUI | tab **games** |
 | `GET` | `/api/v1/games/library` | `paapeos games` | Gap | the tab shows the games section; searching is the command |
 | `GET` | `/api/v1/games/library/ui` | `paapeos games` | Gap | the tab shows the games section; searching is the command |
+| `GET` | `/api/v1/games/{service}/{id}/cover` | — | Gap | a terminal draws no images; the games screens of a browser do |
 | `GET` | `/api/v1/files` | `paapeos files` | TUI | tab **files** |
 | `GET` | `/api/v1/files/ui` | `paapeos files` | TUI | tab **files** |
 | `GET` | `/api/v1/files/search` | `paapeos files find` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |

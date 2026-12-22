@@ -927,7 +927,7 @@ impl Service {
         }
         if self.providers.enforcers.is_empty() {
             return Err(refused(
-                "no source can apply a reach: a cluster is needed",
+                "no source can apply a reach: it takes a cluster, or a proxy told where to write",
                 "service",
             ));
         }

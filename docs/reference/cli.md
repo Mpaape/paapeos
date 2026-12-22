@@ -493,7 +493,7 @@ The smart home ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)
 
 The game libraries ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)): how many games on how many platforms, each platform with its games and size, and the newest games. `--json` prints `GET /api/v1/games`.
 
-With a filter or a page, what each library finds instead ([ADR 50](../adr/0050-playing-games.md)): each title with its platform and size; with `--json`, `GET /api/v1/games/library`, where each game also carries the address it is played at.
+With a filter or a page, what each library finds instead ([ADR 50](../adr/0050-playing-games.md)): each title with its platform, its size and the address it is played at; with `--json`, `GET /api/v1/games/library`.
 
 | Flag | Keeps |
 |---|---|
@@ -508,6 +508,8 @@ With a filter or a page, what each library finds instead ([ADR 50](../adr/0050-p
 paapeos games --search zelda --platform snes
 paapeos games --playable --offset 30
 ```
+
+`paapeos games computers` lists the gaming computers instead: off (nothing answers), free or busy, and the apps declared on each; `--json` prints `GET /api/v1/games/computers`. To wake one, or to stop waiting for it, run the action: `paapeos actions run gaming_wake computer=tower --wait` and `paapeos actions run gaming_wake_cancel computer=tower`. Stopping the wait does not withdraw a wake-up packet already sent.
 
 ### `paapeos projects [list|show]`
 
