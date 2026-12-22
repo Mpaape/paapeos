@@ -69,6 +69,7 @@ impl Pool {
         if report.placed > 0 {
             self.work_ready.notify_waiters();
         }
+        self.prune_bundles_when_due().await?;
         Ok(report)
     }
 
