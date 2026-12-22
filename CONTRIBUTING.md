@@ -30,7 +30,10 @@ google-chrome) cargo test -p paaped --test shell_browser` (it builds on
 `cargo build -p paaped --examples`).
 
 No test needs a network or a real service: parsing lives in pure functions
-tested against JSON fixtures, and the web layer is tested in memory.
+tested against JSON fixtures, and the web layer is tested in memory. Adapters
+meet the real products in a workflow of their own, `live.yml`, which also
+compiles a branch on Linux for whoever has another system: see
+[`.github/live`](.github/live/README.md).
 
 ## How a change reaches main
 
