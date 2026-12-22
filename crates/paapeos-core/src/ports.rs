@@ -386,6 +386,29 @@ pub trait MediaProvider: Send + Sync {
     /// As [`MediaProvider::libraries`].
     async fn playing(&self) -> ProviderResult<Vec<Playback>>;
 
+    /// The devices that can play for this source now.
+    ///
+    /// # Errors
+    ///
+    /// A provider error if the source has no players to command.
+    async fn players(&self) -> ProviderResult<Vec<crate::media_players::Player>> {
+        Err(ProviderError::Unsupported("players unavailable".into()))
+    }
+
+    /// Start `item` on `player`, from where it was left when `resume` is set.
+    ///
+    /// # Errors
+    ///
+    /// A provider error if the player is gone or refused.
+    async fn play_on(&self, _player: &str, _item: &str, _resume: bool) -> ProviderResult<()> {
+        Err(ProviderError::Unsupported("players unavailable".into()))
+    }
+
+    /// The source's own application on each kind of device.
+    fn player_apps(&self) -> Vec<crate::media_players::PlayerApp> {
+        Vec::new()
+    }
+
     /// Source id if the provider supports direct playback.
     fn catalog_id(&self) -> Option<&str> {
         None
