@@ -14,10 +14,10 @@
 //!   approving or denying is a `POST` with the session's CSRF token.
 
 use crate::auth::{
-    device_hint, device_label, Caller, Collected, DeviceCode, DeviceLoginError, SessionCookie, Via,
-    DEVICE_LOGIN_COOKIE,
+    device_hint, device_label, Caller, Collected, DeviceCode, DeviceLoginError, ProviderSession,
+    SessionCookie, Via, DEVICE_LOGIN_COOKIE,
 };
-use crate::views::{self, ApproveView, DeviceProblem, EnrolView};
+use crate::views::{self, ApproveView, DeviceProblem, EnrolView, InviteView};
 use crate::{cookie_value, page, qr, same_origin, Shared};
 use axum::extract::{ConnectInfo, FromRequest, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -26,7 +26,7 @@ use axum::{Extension, Form, Json};
 use paapeos_app::device_login::Redeemer;
 use paapeos_app::device_login::{AdmissionNotice, Decision, DeviceError};
 use paapeos_app::sessions::SessionError;
-use paapeos_core::model::{time, Role};
+use paapeos_core::model::{time, Principal, Role};
 use paapeos_core::session::{
     DeviceAsking, DeviceAuthorization, DeviceRefusal, DeviceRefusalBody, SessionKind,
 };
@@ -201,66 +201,105 @@ fn refusal_of(error: &DeviceLoginError) -> Response {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Invite {
-    name: String,
-    role: Role,
+    /// With `role`, a device of the operator's own.
+    name: Option<String>,
+    role: Option<Role>,
+    /// A person of the roster instead: the device signs in as them, with
+    /// their role (ADR 44).
+    person: Option<String>,
+}
+
+/// The address an invitation's link starts with, or the key of the text
+/// that says why none can be made: devices must be remembered, and the
+/// link must reach this server over HTTPS (or this computer).
+fn invitation_base(state: &Shared, headers: &HeaderMap) -> Result<String, &'static str> {
+    if !state.auth.remembers() {
+        return Err("device.invite_unremembered");
+    }
+    let base = base_url(state, headers);
+    let safe = base.parse::<axum::http::Uri>().is_ok_and(|uri| {
+        uri.scheme_str() == Some("https")
+            || uri.host().is_some_and(|host| {
+                host == "localhost"
+                    || host
+                        .trim_matches(['[', ']'])
+                        .parse::<IpAddr>()
+                        .is_ok_and(|ip| ip.is_loopback())
+            })
+    });
+    if safe {
+        Ok(base)
+    } else {
+        Err("device.invite_needs_https")
+    }
 }
 
 /// `POST /api/v1/device/invite`: an operator, with their own token, makes
 /// a single-use link for one device. The ticket goes in the link's
 /// fragment (`/device/enrol#<ticket>`), which a browser keeps to itself:
 /// it reaches no server, proxy log or `Referer`.
-pub(crate) async fn api_invite(State(state): State<Shared>, request: Request) -> Response {
+pub(crate) async fn api_invite(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    request: Request,
+) -> Response {
     let (from, _) = origin_of(&state, &request);
     let headers = request.headers().clone();
     let Some(token) = crate::bearer_token(&headers) else {
         return StatusCode::FORBIDDEN.into_response();
     };
+    let invalid = |description: &str| {
+        refusal(
+            StatusCode::BAD_REQUEST,
+            DeviceRefusal::InvalidRequest,
+            description,
+        )
+    };
+    let shape = "send {\"name\": ..., \"role\": ...} or {\"person\": ...}";
     let Ok(Json(form)) = Json::<Invite>::from_request(request, &state).await else {
-        return refusal(
-            StatusCode::BAD_REQUEST,
-            DeviceRefusal::InvalidRequest,
-            "send {\"name\": ..., \"role\": ...}",
-        );
+        return invalid(shape);
     };
-    let device = device_hint(&form.name);
-    if device.is_empty() || device != form.name.trim() || !form.role.for_people() {
-        return refusal(
-            StatusCode::BAD_REQUEST,
-            DeviceRefusal::InvalidRequest,
-            "choose a plain device name of up to 40 characters and a human role",
-        );
-    }
-    if !state.auth.remembers() {
-        return refusal(
-            StatusCode::SERVICE_UNAVAILABLE,
-            DeviceRefusal::TemporarilyUnavailable,
-            "remembered devices require a configured state path",
-        );
-    }
-    let base = base_url(&state, &headers);
-    let Ok(uri) = base.parse::<axum::http::Uri>() else {
-        return StatusCode::BAD_REQUEST.into_response();
+    let own = match (&form.person, &form.name, form.role) {
+        (Some(_), None, None) => None,
+        (None, Some(name), Some(role)) => {
+            let device = device_hint(name);
+            if device.is_empty() || device != name.trim() || !role.for_people() {
+                return invalid(
+                    "choose a plain device name of up to 40 characters and a human role",
+                );
+            }
+            Some((device, role))
+        }
+        _ => return invalid(shape),
     };
-    if uri.scheme_str() != Some("https")
-        && !uri.host().is_some_and(|host| {
-            host == "localhost"
-                || host
-                    .trim_matches(['[', ']'])
-                    .parse::<IpAddr>()
-                    .is_ok_and(|ip| ip.is_loopback())
-        })
-    {
-        return refusal(
-            StatusCode::BAD_REQUEST,
-            DeviceRefusal::InvalidRequest,
-            "set server.public_url to the HTTPS address used by the device",
-        );
-    }
-    match state
-        .auth
-        .invite_device(&token, &from, device, form.role)
-        .await
-    {
+    let base = match invitation_base(&state, &headers) {
+        Ok(base) => base,
+        Err("device.invite_unremembered") => {
+            return refusal(
+                StatusCode::SERVICE_UNAVAILABLE,
+                DeviceRefusal::TemporarilyUnavailable,
+                "remembered devices require a configured state path",
+            )
+        }
+        Err(_) => return invalid("set server.public_url to the HTTPS address used by the device"),
+    };
+    let made = match own {
+        Some((device, role)) => state.auth.invite_device(&token, &from, device, role).await,
+        None => {
+            let person = form.person.as_deref().unwrap_or_default().trim();
+            let made = state
+                .auth
+                .invite_person_with_token(&token, &from, person)
+                .await;
+            if let Err(error) = &made {
+                let actor = caller.principal.as_ref();
+                let actor = actor.map_or("unknown", |principal| principal.name.as_str());
+                state.auth.admit_refused(actor, person, error).await;
+            }
+            made
+        }
+    };
+    match made {
         Ok((ticket, id, lifetime)) => Json(paapeos_core::session::DeviceInvitation {
             url: format!("{base}{ENROL_PATH}#{ticket}"),
             id,
@@ -268,6 +307,159 @@ pub(crate) async fn api_invite(State(state): State<Shared>, request: Request) ->
         })
         .into_response(),
         Err(error) => refusal_of(&error),
+    }
+}
+
+/// Where an operator invites a person's device by QR code.
+pub(crate) const INVITE_PATH: &str = "/device/invite";
+
+#[derive(Deserialize)]
+pub(crate) struct InviteQuery {
+    #[serde(default, rename = "for")]
+    person: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct InviteForm {
+    #[serde(default)]
+    person: String,
+    #[serde(default)]
+    csrf: String,
+    /// The operator's token, typed again.
+    #[serde(default)]
+    token: String,
+}
+
+/// The person of the roster named `name`, with their role.
+fn roster_person(state: &Shared, name: &str) -> Option<Principal> {
+    state.auth.roster().role(name).map(|role| Principal {
+        name: name.to_string(),
+        role,
+    })
+}
+
+/// The approver's provider session, when theirs is a browser's one.
+async fn provider_of(state: &Shared, caller: &Caller) -> Option<(String, ProviderSession)> {
+    match (&caller.session, state.auth.sso_name()) {
+        (Some(id), Some(name)) if caller.via == Via::Session => state
+            .auth
+            .provider_session(id, time::now_unix())
+            .await
+            .map(|session| (name.to_string(), session)),
+        _ => None,
+    }
+}
+
+fn invite_view(cx: &views::Ctx<'_>, status: StatusCode, view: &InviteView) -> Response {
+    (status, page(views::device_invite(cx, view))).into_response()
+}
+
+/// `GET /device/invite?for=<name>`: what inviting that person's device
+/// does, and the form that asks for the operator's proof. It makes nothing.
+pub(crate) async fn invite_page(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Query(query): Query<InviteQuery>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let Some(principal) = &caller.principal else {
+        return Redirect::to("/login?next=/device/invite").into_response();
+    };
+    if !principal.role.may_act() {
+        return invite_view(
+            &cx,
+            StatusCode::FORBIDDEN,
+            &InviteView::Problem("device.invite_operator_only"),
+        );
+    }
+    let Some(person) = roster_person(&state, query.person.trim()) else {
+        return invite_view(
+            &cx,
+            StatusCode::NOT_FOUND,
+            &InviteView::Problem("device.invite_no_person"),
+        );
+    };
+    if let Err(key) = invitation_base(&state, &headers) {
+        return invite_view(&cx, StatusCode::OK, &InviteView::Problem(key));
+    }
+    invite_view(
+        &cx,
+        StatusCode::OK,
+        &InviteView::Ask {
+            person: &person,
+            provider: provider_of(&state, &caller).await,
+            may_invite: caller.via == Via::Session,
+            refused: false,
+        },
+    )
+}
+
+/// `POST /device/invite`: makes the invitation, for a browser session that
+/// sends its CSRF token and its holder's own proof, and shows its link and
+/// QR code once. The page is never stored.
+pub(crate) async fn invite_make(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Form(form): Form<InviteForm>,
+) -> Response {
+    let session_ok =
+        caller.via == Via::Session && same_origin(&headers) && caller.csrf_matches(&form.csrf);
+    let (Some(principal), Some(session), true) =
+        (caller.principal.clone(), caller.session.clone(), session_ok)
+    else {
+        return (StatusCode::FORBIDDEN, "this form has expired").into_response();
+    };
+    let cx = state.ctx(&headers, &caller, None);
+    let problem = |status, key| invite_view(&cx, status, &InviteView::Problem(key));
+    if !principal.role.may_act() {
+        return problem(StatusCode::FORBIDDEN, "device.invite_operator_only");
+    }
+    let Some(person) = roster_person(&state, form.person.trim()) else {
+        return problem(StatusCode::NOT_FOUND, "device.invite_no_person");
+    };
+    let base = match invitation_base(&state, &headers) {
+        Ok(base) => base,
+        Err(key) => return problem(StatusCode::SERVICE_UNAVAILABLE, key),
+    };
+    let made = state
+        .auth
+        .invite_person_with_session(&principal, &session, &form.token, &person.name)
+        .await;
+    if let Err(error) = &made {
+        state
+            .auth
+            .admit_refused(&principal.name, &person.name, error)
+            .await;
+    }
+    match made {
+        Ok((ticket, _, lifetime)) => invite_view(
+            &cx,
+            StatusCode::OK,
+            &InviteView::Made {
+                person: &person.name,
+                link: format!("{base}{ENROL_PATH}#{ticket}"),
+                expires_at: time::now_unix().saturating_add(lifetime),
+            },
+        ),
+        Err(DeviceLoginError::Refused(DeviceError::NotAllowed(_))) => invite_view(
+            &cx,
+            StatusCode::FORBIDDEN,
+            &InviteView::Ask {
+                person: &person,
+                provider: provider_of(&state, &caller).await,
+                may_invite: true,
+                refused: true,
+            },
+        ),
+        Err(DeviceLoginError::Refused(DeviceError::TooMany { .. })) => {
+            problem(StatusCode::TOO_MANY_REQUESTS, "device.lookup_too_many")
+        }
+        Err(DeviceLoginError::Refused(DeviceError::Full)) => {
+            problem(StatusCode::TOO_MANY_REQUESTS, "device.invite_full")
+        }
+        Err(_) => problem(StatusCode::SERVICE_UNAVAILABLE, "device.unavailable"),
     }
 }
 
@@ -299,7 +491,12 @@ pub(crate) async fn api_enrol(State(state): State<Shared>, request: Request) -> 
     let Ok(Json(form)) = Json::<Redemption>::from_request(request, &state).await else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    match state.auth.enrol_device(&form.ticket, &by).await {
+    let notice = admission_notice(&state);
+    match state
+        .auth
+        .enrol_device(&form.ticket, &by, notice.as_ref())
+        .await
+    {
         Ok(Collected::Credential(credential)) => Json(credential).into_response(),
         Err(DeviceLoginError::Refused(DeviceError::NotFound)) | Ok(_) => refusal(
             StatusCode::GONE,
@@ -364,7 +561,12 @@ pub(crate) async fn enrol_redeem(
         Ok(Form(form)) => form.ticket,
         Err(_) => String::new(),
     };
-    match state.auth.enrol_device(ticket.trim(), &by).await {
+    let notice = admission_notice(&state);
+    match state
+        .auth
+        .enrol_device(ticket.trim(), &by, notice.as_ref())
+        .await
+    {
         Ok(Collected::Cookie(cookie)) => {
             with_cookie(Redirect::to("/").into_response(), &cookie.header())
         }
@@ -813,14 +1015,7 @@ pub(crate) async fn approve_page(
             },
         ));
     }
-    let provider = match (&caller.session, state.auth.sso_name()) {
-        (Some(id), Some(name)) if caller.via == Via::Session => state
-            .auth
-            .provider_session(id, time::now_unix())
-            .await
-            .map(|session| (name.to_string(), session)),
-        _ => None,
-    };
+    let provider = provider_of(&state, &caller).await;
     let (status, view) = match state.auth.lookup_device(&principal, &code).await {
         Ok(Some(waiting)) => (
             StatusCode::OK,
