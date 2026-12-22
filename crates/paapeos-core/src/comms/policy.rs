@@ -478,6 +478,26 @@ pub fn jitter_seed(delivery: u64, attempt: u32) -> u64 {
     u64::from_be_bytes(bytes)
 }
 
+/// [`CommsSettings::route`] over `routes` alone, for a holder of routes that
+/// change while the rest of the settings does not.
+#[must_use]
+pub fn route_through(routes: &[Route], kind: MessageKind, priority: Priority) -> Vec<Routed> {
+    let mut routed: Vec<Routed> = Vec::new();
+    for route in routes.iter().filter(|route| route.matches(kind, priority)) {
+        let digest = route.digest || kind == MessageKind::Digest;
+        for channel in &route.channels {
+            match routed.iter_mut().find(|r| &r.channel == channel) {
+                Some(existing) => existing.digest &= digest,
+                None => routed.push(Routed {
+                    channel: channel.clone(),
+                    digest,
+                }),
+            }
+        }
+    }
+    routed
+}
+
 /// Whether a channel's name is valid: the rule of a user name.
 fn valid_name(name: &str) -> bool {
     validate_user(name).is_ok()
@@ -507,24 +527,7 @@ impl CommsSettings {
     /// ```
     #[must_use]
     pub fn route(&self, kind: MessageKind, priority: Priority) -> Vec<Routed> {
-        let mut routed: Vec<Routed> = Vec::new();
-        for route in self
-            .routes
-            .iter()
-            .filter(|route| route.matches(kind, priority))
-        {
-            let digest = route.digest || kind == MessageKind::Digest;
-            for channel in &route.channels {
-                match routed.iter_mut().find(|r| &r.channel == channel) {
-                    Some(existing) => existing.digest &= digest,
-                    None => routed.push(Routed {
-                        channel: channel.clone(),
-                        digest,
-                    }),
-                }
-            }
-        }
-        routed
+        route_through(&self.routes, kind, priority)
     }
 
     /// The addresses of a user, when the configuration lists them.
