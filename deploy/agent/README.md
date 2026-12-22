@@ -22,6 +22,7 @@ Debian package uses the systemd unit too):
 | File | System | Installed as |
 |---|---|---|
 | [`paapeos-agent.service`](paapeos-agent.service) | Linux with systemd | `/etc/systemd/system/paapeos-agent.service` |
+| [`paapeos-agent-upgrade.path`](paapeos-agent-upgrade.path), [`paapeos-agent-upgrade.service`](paapeos-agent-upgrade.service) | Linux with systemd, only with `install --upgrades` ([how it upgrades itself](../../docs/reference/agent.md#upgrades)) | the same names in `/etc/systemd/system/` |
 | [`paapeos-agent.openrc`](paapeos-agent.openrc) | Linux with OpenRC | `/etc/init.d/paapeos-agent` |
 | [`paapeos-agent.plist`](paapeos-agent.plist) | macOS (launchd) | `/Library/LaunchDaemons/paapeos-agent.plist` |
 

@@ -79,7 +79,7 @@ the agent's directory; it only deletes the request.
   that changed the format of `state.toml` would have to keep it readable by
   the version before.
 - The path unit stops after ten requests in an hour, which a task can cause.
-  `systemctl restart paapeos-agent-upgrade.path` starts it again.
+  `systemctl reset-failed` and a restart of the path unit start it again.
 - A change of Sigstore's trust root needs a release installed by hand on
   machines whose agent is older than the change.
 

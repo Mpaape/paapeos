@@ -121,7 +121,8 @@ readable by other local users.
 Planned separately (ADR 43), and not done by this release:
 
 - an APT or DNF repository, so upgrades come with the system's own;
-- an agent that upgrades itself when the server is upgraded;
+- an agent that upgrades itself on macOS, Windows or OpenRC; with systemd it
+  does, where its owner allows it ([Upgrades](agent.md#upgrades));
 - a signed macOS package (`.pkg`);
 - an MSI of the desktop application (there is none yet; only the agent has
   one);

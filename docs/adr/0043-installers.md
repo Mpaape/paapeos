@@ -155,7 +155,8 @@ that rule.
 ### Left for later
 
 - An APT (and DNF) repository, so upgrades come with the system's own.
-- The agent upgrading itself when the server is upgraded.
+- The agent upgrading itself when the server is upgraded (done for systemd:
+  [ADR 53](0053-agent-upgrades.md)).
 - Packages for Android and televisions.
 - A signed macOS package (it needs a paid Apple developer account).
 - An MSI of the desktop application, once there is one.
