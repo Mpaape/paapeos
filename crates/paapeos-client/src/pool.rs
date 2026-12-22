@@ -28,6 +28,10 @@ use std::time::Duration;
 /// answer still has to arrive.
 const POLL_SLACK: Duration = Duration::from_secs(15);
 
+/// How long the last piece of a bundle may take to be answered: the server
+/// first hashes the whole bundle.
+const BUNDLE_CHECK_LIMIT: Duration = Duration::from_secs(600);
+
 /// Which tasks to list (`GET /api/v1/tasks`): the contract's own type.
 pub use paapeos_core::api::pool::TasksQuery as TaskQuery;
 
@@ -367,7 +371,8 @@ impl Client {
     }
 
     /// `PUT /api/v1/pool/bundles/{digest}` (operator): a piece of an input
-    /// bundle, the last one marked so.
+    /// bundle, the last one marked so. The server answers that one after it
+    /// hashed the whole bundle, so it may take longer than the others.
     ///
     /// # Errors
     ///
@@ -379,12 +384,16 @@ impl Client {
         bytes: Vec<u8>,
     ) -> Result<paapeos_core::api::pool::BundleAnswer, ClientError> {
         let path = format!("api/v1/pool/bundles/{digest}");
-        let response = self
+        let mut request = self
             .http
             .put(self.url(&path)?)
             .query(piece)
             .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
-            .body(bytes)
+            .body(bytes);
+        if piece.last {
+            request = request.timeout(BUNDLE_CHECK_LIMIT);
+        }
+        let response = request
             .send()
             .await
             .map_err(|error| crate::describe(&error, &path))?;
