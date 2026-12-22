@@ -60,6 +60,7 @@ a new status.
 | [51](0051-phones-as-machines.md) | Phones as machines: the agent built for Android, under a terminal app | 2026-12-22 | Proposed |
 | [52](0052-what-a-program-of-ones-own-reads.md) | What a program of one's own reads | 2026-12-22 | Proposed |
 | [53](0053-agent-upgrades.md) | An agent upgrades itself through a small root helper | 2026-12-22 | Proposed |
+| [54](0054-video-links.md) | Video links are handed to an application on the device | 2026-12-22 | Proposed |
 
 ## Writing a new record
 
