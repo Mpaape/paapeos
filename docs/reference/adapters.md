@@ -46,12 +46,13 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `wg-easy` | access | required | **required**, the password (with `username`), HTTP Basic | `username`, `endpoint` | own |
 | `tailscale` | access (read only) | optional (`https://api.tailscale.com/api/v2`) | **required**, bearer (an API access token, or an OAuth client's secret with `oauth_client_id`) | `tailnet`, `oauth_client_id` | own |
 | `opnsense` | firewall (read only) | required | **required**, the API key and secret, HTTP Basic | `outside` | own |
+| `newpipe` | video-links | none needed | refused | – | shared |
 | `web` | – | required | refused | – | unknown |
 
 "Accounts" says whether the product itself tells people apart, from its own documentation and as it comes. A rule of `[access]` decides who sees the service in paapeOS; it never closes the service's own address:
 
 - `own`: the product has accounts of its own, so people can sign in separately there. In `wg-easy`, accounts created through a provider are all administrators.
-- `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers), or no address of its own at all (`folder`, `certificate-files`). paapeOS reads it with one credential and shows only what is granted.
+- `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers), or no address of its own at all (`folder`, `certificate-files`, and `newpipe`, an application on a person's device). paapeOS reads it with one credential, or nothing at all, and shows only what is granted.
 - `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus and Bazarr can be told to ask for a login; ComfyUI has none; whoever reaches a Docker Engine controls its machine.
 - `unknown`: not known. `openai`, `hf-hub` and `web` talk to several products, which differ; for `hangar` it could not be confirmed.
 
@@ -520,6 +521,18 @@ An OPNsense firewall, **read only** ([ADR 28](../adr/0028-network-services.md)).
 | Reads | `GET /api/firewall/filter/get_interface_list` (zones), `GET /api/firewall/filter/search_rule` (rules), `GET /api/firewall/d_nat/search_rule` (port forwards, since 26.1; older releases say they have none), `GET /api/kea/leases4/search` (DHCP leases with Kea) and `GET /api/trust/cert/search` (certificates and when they end) |
 | `outside` | The zone ids that face the internet (`["wan"]` when absent). What is open to the outside is every enabled port forward on such a zone and every enabled rule that lets traffic in through it |
 | Changes | None. OPNsense 26.7 removed the filter's savepoint and automatic rollback from its API (`savepoint`, `apply/{revision}`, `cancel_rollback`), so a change paapeOS made would stay even if it cut you off. ADR 28 allows firewall changes only with such a rollback, so this adapter reads and never writes |
+
+## newpipe
+
+An optional video application on the person's own device, [NewPipe](https://newpipe.net) ([ADR 54](../adr/0054-video-links.md)). The server reads nothing and calls nothing: the entry only says, in `GET /api/v1/services`, that this house hands video links to it (capability `video-links`). It needs no `url` and no `token_file`; without an address its state is unknown, not down. Without the entry a client opens links as the system does by default. Like any service, a member sees it only where a rule of `[access]` grants it.
+
+| Where | Video links |
+|---|---|
+| Android telephone | handed to NewPipe (`org.schabi.newpipe`), installed by the person |
+| Android television | handed over by the television's host application |
+| Tizen, iOS, desktop | not available, and said so; the ordinary link where there is a browser |
+
+This is the server's half: the clients' handover is not part of it yet. Subscriptions and playlists stay in the person's own application. The links themselves come from what paapeOS already shows, such as the headlines of a feed reader.
 
 ## web
 

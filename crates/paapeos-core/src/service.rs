@@ -90,6 +90,11 @@ pub enum Capability {
     Certificates,
     /// The routes a reverse proxy or a tunnel publishes (ADR 33).
     Routes,
+    /// Video links are handed to a video application on the person's device
+    /// (ADR 54). The server reads nothing for it: that the service is listed
+    /// is the whole of it.
+    #[serde(rename = "video-links")]
+    VideoLinks,
     /// A capability this build does not know, sent by a newer server. It is
     /// not in [`Capability::ALL`], feeds no module and no adapter has it.
     #[serde(other)]
@@ -100,7 +105,7 @@ impl Capability {
     /// Every capability that feeds a built-in module or a section of the
     /// system, in the order the API lists them. The personal ones are in
     /// [`Capability::PERSONAL`].
-    pub const ALL: [Capability; 28] = [
+    pub const ALL: [Capability; 29] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -129,6 +134,7 @@ impl Capability {
         Capability::Firewall,
         Capability::Certificates,
         Capability::Routes,
+        Capability::VideoLinks,
     ];
 
     /// Every personal capability: each feeds no module, and a declared
@@ -176,6 +182,7 @@ impl Capability {
             Capability::Firewall => "firewall",
             Capability::Certificates => "certificates",
             Capability::Routes => "routes",
+            Capability::VideoLinks => "video-links",
             Capability::Unknown => "unknown",
         }
     }
@@ -205,7 +212,8 @@ impl Capability {
             | Capability::Wanted
             | Capability::Requests
             | Capability::Indexers
-            | Capability::Subtitles => &[Module::Media],
+            | Capability::Subtitles
+            | Capability::VideoLinks => &[Module::Media],
             Capability::Bandwidth | Capability::SpeedTests => &[Module::Networking],
             // Personal capabilities feed no module: a declared section shows
             // them (ADR 25).
@@ -250,6 +258,8 @@ impl Capability {
                     | Capability::Images
                     | Capability::Files
                     | Capability::Messages
+                    // Nothing is read from it, so there is nothing to grant.
+                    | Capability::VideoLinks
                     | Capability::Unknown
             )
     }
@@ -433,6 +443,14 @@ mod tests {
         assert!(capability.modules().is_empty() && !Capability::ALL.contains(&capability));
         let token: TokenUse = read("rotating");
         assert_eq!(token, TokenUse::Unknown);
+    }
+
+    #[test]
+    fn every_capability_travels_as_its_slug() {
+        for capability in Capability::ALL.into_iter().chain(Capability::PERSONAL) {
+            let word = serde_json::Value::String(capability.slug().into());
+            assert_eq!(serde_json::to_value(capability).unwrap(), word);
+        }
     }
 
     #[test]
