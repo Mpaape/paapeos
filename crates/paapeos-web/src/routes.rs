@@ -1247,7 +1247,8 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "Apps with URL, source and health",
             || get(api::api_apps),
-        ),
+        )
+        .for_members(),
         route(
             "GET",
             "/api/v1/media",
@@ -1255,11 +1256,11 @@ fn core_catalog() -> Vec<Route> {
             "Media servers: libraries and current playback",
             || get(api::api_media),
         ),
-        route("GET", "/api/v1/media/requests/search", Api, "Find films and series that may be requested", || get(media_requests::search)).with(Access::Act),
-        route("POST", "/api/v1/media/requests/{source}", Api, "Submit one confirmed media request", || post(media_requests::submit)).with(Access::Act),
-        route("GET", "/api/v1/media/catalog", Api, "Libraries available for direct playback", || get(media_catalog::catalog)).with(Access::Act),
-        route("GET", "/api/v1/media/catalog/{source}/{library}", Api, "A page of playable media", || get(media_catalog::items)).with(Access::Act),
-        route("POST", "/api/v1/media/catalog/{source}/play", Api, "Open a direct-play stream with a device-scoped authorization", || post(media_catalog::play)).with(Access::Act),
+        route("GET", "/api/v1/media/requests/search", Api, "Find films and series that may be requested", || get(media_requests::search)).with(Access::Act).for_members(),
+        route("POST", "/api/v1/media/requests/{source}", Api, "Submit one confirmed media request", || post(media_requests::submit)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/catalog", Api, "Libraries available for direct playback", || get(media_catalog::catalog)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/catalog/{source}/{library}", Api, "A page of playable media", || get(media_catalog::items)).with(Access::Act).for_members(),
+        route("POST", "/api/v1/media/catalog/{source}/play", Api, "Open a direct-play stream with a device-scoped authorization", || post(media_catalog::play)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/stream/{id}", Api, "Media bytes; requires the stream-specific authorization cookie", || get(media_catalog::stream)).with(Access::Public),
         route(
             "GET",
@@ -1366,7 +1367,8 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "Registered services: adapter, capabilities, modules fed, where each runs, health",
             || get(api::api_services),
-        ),
+        )
+        .for_members(),
         route(
             "GET",
             "/api/v1/inventory",
