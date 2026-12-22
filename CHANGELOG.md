@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Choose what a program reads when you approve it** ([#51](https://github.com/Mpaape/paapeos/issues/51)): approving a program from another device, you may tick which of your own messages, photos, study decks and files it reads (`reads` in the API). Nothing is ticked by default, only you grant what is yours, and the Devices list and the audit log show it ([ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)).
 - **A program of your own, with a credential of its own** ([#51](https://github.com/Mpaape/paapeos/issues/51)): anyone signed in as themselves, members included, may issue a credential for an agent or a client, up to their own role, on the Programs page (`/credentials`) or with `POST /api/v1/credentials`, tick what of their own it reads, and see and revoke only their own, at most eight. Over MCP, a member's program is offered the sections and the reads it was granted ([ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)).
 - A release can publish an APT and a DNF repository on the project's pages, so that the Debian and RPM packages upgrade with the system's own tools. It does once the project has a signing key; the repositories' indexes are signed, the RPM files themselves are not ([#75](https://github.com/Mpaape/paapeos/issues/75)).
+- **The Android client is part of every release** ([#115](https://github.com/Mpaape/paapeos/issues/115)): `paapeos-android-<version>-arm64-v8a.apk` for phones and `-x86_64.apk`, signed with the project's own key, so that a later version installs over the one you have and keeps the sign-in. A debug build must be removed first, which costs one sign-in. A release made without the key says in its notes that it has no Android package. See [Install the Android client](docs/how-to/install-android-client.md).
 
 ### Changed
 
@@ -34,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (Rust API):** `Game` says its platform's short name, whether it is a favourite or playable when that was asked, its page and whether it has a cover; `romm::parse_roms` takes the server's address.
 - The TV home menu keeps Library, Request a title and Apps in front. Open More for Activity, System and Diagnosis. Return restores the previous selection at each level.
 - **Breaking (Rust API):** `Credentials::list` and `Credentials::revoke` of `paapeos-app` also take what proves a person's credentials are theirs, and `CredentialError` has the variant `OwnFull`.
+- `paapeos tv pack-android` gives a pre-release a lower version code than its release, and refuses a version it cannot number: minor or patch above 99, or a pre-release other than `alpha`, `beta` and `rc`.
 
 ### Fixed
 

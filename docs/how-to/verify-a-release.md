@@ -2,15 +2,16 @@
 
 Every release is built by the release workflow
 (`.github/workflows/release.yml`) from a tag `vX.Y.Z`, after the same checks
-as CI. It publishes three things you can check before you run them:
+as CI. It publishes these things you can check before you run them:
 
 | What | How it is protected |
 |---|---|
-| Release files (`paaped-*`, `paapeos-*.tar.gz`/`.zip` and `paapeos-agent-*.tar.gz`/`.zip`, the `.deb` and `.rpm` packages, `paapeos-agent-*.msi`, `paapeos-image-*.tar`, the signed package indexes `paapeos-repositories-*.tar.gz`, the winget manifest `paapeOS.Agent*.yaml`, the Homebrew formulas `*.rb`, `config.example.toml`) | listed in `SHA256SUMS`, which is signed with [cosign](https://docs.sigstore.dev) (`SHA256SUMS.sigstore.json`) |
+| Release files (`paaped-*`, `paapeos-*.tar.gz`/`.zip` and `paapeos-agent-*.tar.gz`/`.zip`, the `.deb` and `.rpm` packages, `paapeos-agent-*.msi`, `paapeos-android-*.apk`, `paapeos-image-*.tar`, the signed package indexes `paapeos-repositories-*.tar.gz`, the winget manifest `paapeOS.Agent*.yaml`, the Homebrew formulas `*.rb`, `config.example.toml`) | listed in `SHA256SUMS`, which is signed with [cosign](https://docs.sigstore.dev) (`SHA256SUMS.sigstore.json`) |
+| Android packages (`paapeos-android-*.apk`) | listed in `SHA256SUMS`, and signed with the project's own key, which Android checks at every update |
 | Container image `ghcr.io/<owner>/paapeos:X.Y.Z` (owner in lower case) | signed with cosign, with an SBOM (SPDX) and SLSA build provenance attached |
 | Release notes | the version's section of `CHANGELOG.md` and the image digest |
 
-The signatures are *keyless*: there is no key to download. Sigstore issues a
+But for the Android packages, the signatures are *keyless*: there is no key to download. Sigstore issues a
 short-lived certificate to the release workflow through GitHub's OIDC
 provider and records the signature in its public transparency log (Rekor).
 Verifying checks that the file or image was signed by **that workflow, in
@@ -68,6 +69,19 @@ ISSUER="https://token.actions.githubusercontent.com"
 A paapeOS server does steps 2 and 3 itself before it serves the one-line
 installers (`/install`, `/install.ps1`): see
 [installing on each system](../reference/install.md).
+
+## Check an Android package
+
+Check it with `SHA256SUMS` as above. To see which key signed it, with the
+Android SDK's build tools:
+
+```sh
+apksigner verify --print-certs paapeos-android-X.Y.Z-arm64-v8a.apk
+```
+
+It prints the SHA-256 digest of the certificate, which is the one in the
+release notes and the same in every release. Once the application is
+installed, Android itself refuses an update signed with another key.
 
 ## Check the container image
 
