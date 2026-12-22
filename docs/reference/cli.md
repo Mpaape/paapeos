@@ -493,7 +493,7 @@ The smart home ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)
 
 The game libraries ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)): how many games on how many platforms, each platform with its games and size, and the newest games. `--json` prints `GET /api/v1/games`.
 
-With a filter or a page, what each library finds instead ([ADR 50](../adr/0050-playing-games.md)): each title with its platform and size; with `--json`, `GET /api/v1/games/library`, where each game also carries the address it is played at.
+With a filter or a page, what each library finds instead ([ADR 50](../adr/0050-playing-games.md)): each title with its platform, its size and the address it is played at; with `--json`, `GET /api/v1/games/library`.
 
 | Flag | Keeps |
 |---|---|
