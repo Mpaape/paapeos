@@ -57,7 +57,7 @@ impl PowerSource for TermuxApi {
 }
 
 /// What a program prints, or `None` when it fails or takes longer than
-/// `wait`: it is then killed, with every process it started.
+/// `wait`: it is then killed. What it started ends with it.
 fn answer(program: &str, args: &[String], wait: Duration) -> Option<String> {
     let mut command = Command::new(program);
     command
@@ -83,6 +83,10 @@ fn answer(program: &str, args: &[String], wait: Duration) -> Option<String> {
             }
         }
     };
+    // What it started and left running may hold the pipe open, and the read
+    // below would wait for that.
+    #[cfg(unix)]
+    crate::exec::tree::kill_group(child.id());
     let mut text = String::new();
     child.stdout.take()?.read_to_string(&mut text).ok()?;
     status.success().then_some(text)
@@ -395,6 +399,12 @@ mod tests {
             shell(r#"echo '{"percentage": 7}'; exit 1"#, long).read(),
             None
         );
+
+        // One that answers and leaves a process behind with its output open.
+        let asked = Instant::now();
+        let power = shell(r#"sleep 60 & echo '{"percentage": 7}'"#, long).read();
+        assert_eq!(power.unwrap().battery_percent, Some(7));
+        assert!(asked.elapsed() < long);
 
         let dir = TempDir::new("termux-api");
         let pid = dir.0.join("pid");
