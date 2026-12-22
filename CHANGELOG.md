@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `[pool.upgrade]` says which newer agent version the machines are asked to run (`patch`, `minor` or `any`), in which night hours and how many at once; off by default. The version comes only from a release whose signature was checked, and the Pool screen and `paapeos pool` show it; agents do not upgrade themselves yet ([issue 75](https://github.com/Mpaape/paapeos/issues/75)).
 - **Invite a person's first device with a QR code** ([#74](https://github.com/Mpaape/paapeos/issues/74)): from a person's page in Settings, or with `paapeos people invite <name>`, an operator gets a link and QR code that signs the new device in as that person. It works once, for ten minutes, asks for the operator's own proof, and the person is told.
 - **Choose what a program reads when you approve it** ([#51](https://github.com/Mpaape/paapeos/issues/51)): approving a program from another device, you may tick which of your own messages, photos, study decks and files it reads (`reads` in the API). Nothing is ticked by default, only you grant what is yours, and the Devices list and the audit log show it ([ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)).
+- **The Android client is part of every release** ([#115](https://github.com/Mpaape/paapeos/issues/115)): `paapeos-android-<version>-arm64-v8a.apk` for phones and `-x86_64.apk`, signed with the project's own key, so that a later version installs over the one you have and keeps the sign-in. A debug build must be removed first, which costs one sign-in. A release made without the key says in its notes that it has no Android package. See [Install the Android client](docs/how-to/install-android-client.md).
 
 ### Changed
 
@@ -26,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (Rust API):** the eighteen lists of `Providers` now say which service each provider came from.
 - **Breaking (Rust API):** `Game` says its platform's short name, whether it is a favourite or playable when that was asked, its page and whether it has a cover; `romm::parse_roms` takes the server's address.
 - The TV home menu keeps Library, Request a title and Apps in front. Open More for Activity, System and Diagnosis. Return restores the previous selection at each level.
+- `paapeos tv pack-android` gives a pre-release a lower version code than its release, and refuses a version it cannot number: minor or patch above 99, or a pre-release other than `alpha`, `beta` and `rc`.
 
 ### Fixed
 

@@ -119,6 +119,13 @@ or a poisoned cache never sees a token that could get a certificate in the
 workflow's name. A test of `paapeos-release` reads the workflow and holds
 that rule.
 
+The Android client follows the same rule with a key of its own, since
+Android installs an update only when the key is the same: one job builds the
+packages and leaves them unsigned, under a name the publishing job does not
+look for; another, which runs no Cargo, no Gradle and no cache, holds the
+keystore, signs them and reads them back. A repository without the key
+publishes its release without them, and the notes say so.
+
 ### What the line never does
 
 - **No `curl | sh`.** The script is written to a file and checked before it
@@ -156,7 +163,7 @@ that rule.
 
 - An APT (and DNF) repository, so upgrades come with the system's own.
 - The agent upgrading itself when the server is upgraded.
-- Packages for Android and televisions.
+- Packages for televisions.
 - A signed macOS package (it needs a paid Apple developer account).
 - An MSI of the desktop application, once there is one.
 - The install scripts as files of each release. A copy that carries no

@@ -4,6 +4,33 @@ The Android client opens the paapeOS shell in the phone's system WebView.
 It uses the same server and device sign-in as the other clients. The app
 requires Android 9 (API 28) or later and a 64-bit ARM or x86-64 processor.
 
+## Install from a release
+
+1. On the phone, open the release's page on GitHub and download the package
+   for its processor:
+
+   | File | For |
+   |---|---|
+   | `paapeos-android-X.Y.Z-arm64-v8a.apk` | phones and tablets: almost every one |
+   | `paapeos-android-X.Y.Z-x86_64.apk` | an emulator, a Chromebook or another device with an Intel or AMD processor |
+
+   A release without these files says why in its notes.
+
+2. Open the file. The first time, Android asks to let the browser (or the
+   file manager) install applications: allow it in the screen it leads to,
+   and go back. You may take the permission away afterwards.
+
+3. Install the package of a later release in the same way: it goes over the
+   one you have, and the sign-in stays. Android refuses a package signed with
+   another key, or older than the one installed.
+
+**If you have a debug build, remove it first.** It is signed with another
+key, so Android refuses to install the release over it. Removing it forgets
+the sign-in: the phone has to be approved once more.
+
+To check a package before installing it, see
+[Verify a release](verify-a-release.md#check-an-android-package).
+
 ## Install a debug build
 
 Open a successful run of the `client for Android` check on the repository's
@@ -49,6 +76,10 @@ next request the app confirms this with the server, forgets the credential
 and asks to sign in again. A network failure does not erase it.
 
 ## Build the APK from source
+
+What follows makes the debug build. The packages of a release are made by
+`packaging/android/build.sh <version> <directory>`, unsigned, and signed by
+`packaging/android/sign.sh`, both on Linux.
 
 Install the repository's pinned Rust toolchain, the two Android Rust
 compilation targets, JDK 17 or 21, Gradle 8.13, and the Android SDK. Install
