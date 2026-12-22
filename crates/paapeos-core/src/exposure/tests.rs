@@ -347,6 +347,9 @@ fn a_forward_to_the_proxy_publishes_every_service_behind_it() {
     assert!(one(forward("22", "192.0.2.30")).is_empty());
     assert!(one(forward("443", "192.0.2.30:22")).is_empty());
     assert_eq!(one(forward("400-500", "192.0.2.30")), ["player"]);
+    // A range sent to the ports from 400 on, and a port given by its name.
+    assert_eq!(one(forward("400-500", "192.0.2.30:400")), ["player"]);
+    assert_eq!(one(forward("8443", "192.0.2.30:https")), ["player"]);
 
     // Two IPv6 addresses of one network are two addresses.
     let mut six = player.clone();

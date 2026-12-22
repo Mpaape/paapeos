@@ -563,12 +563,19 @@ fn limited(house: &House, route: &Route) -> bool {
 
 /// Whether what `opening` lets in arrives at an address `route` answers on.
 /// The ports must agree when both are known; one that is not known (a range,
-/// a proxy that does not say) is not taken for a closed one.
+/// a name, a proxy that does not say) is not taken for a closed one.
 fn opens(opening: &Opening, route: &Route) -> bool {
-    let Some((to, port)) = endpoint(&opening.to) else {
+    let Some((to, inside)) = endpoint(&opening.to) else {
         return false;
     };
-    let port = port.or_else(|| opening.port.parse().ok());
+    let outside = opening.port.parse::<u16>().ok();
+    let port = if opening.to == to {
+        // It names no port inside: the same one it listens on.
+        outside
+    } else {
+        // Of a range, the port inside is only the first of several.
+        inside.filter(|_| outside.is_some() || opening.port.is_empty())
+    };
     route
         .addresses
         .iter()
