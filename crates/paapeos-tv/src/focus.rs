@@ -107,6 +107,8 @@ pub struct Focus {
     lengths: Vec<usize>,
     columns: Vec<usize>,
     row: usize,
+    /// The first row is the bar of places, and this its current place.
+    bar: Option<usize>,
 }
 
 impl Focus {
@@ -141,6 +143,80 @@ impl Focus {
             lengths: lengths.to_vec(),
             columns: vec![0; lengths.len()],
             row,
+            bar: None,
+        }
+    }
+
+    /// Focus on a screen whose first row is the bar of places, where
+    /// `current` is the place on the screen. Focus starts under the bar, up
+    /// from the first row reaches the current place, and down goes back to
+    /// where focus was. Only a screen with nothing else has focus in the
+    /// bar from the start.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_tv::focus::{Focus, Key, Outcome, Position};
+    ///
+    /// // Five places, the third on the screen, then a row of four things.
+    /// let mut focus = Focus::under_bar(&[5, 4], 2);
+    /// focus.press(Key::Right);
+    /// assert_eq!(focus.position(), Some(Position { row: 1, column: 1 }));
+    /// assert_eq!(
+    ///     focus.press(Key::Up),
+    ///     Outcome::Moved(Position { row: 0, column: 2 })
+    /// );
+    /// assert_eq!(
+    ///     focus.press(Key::Down),
+    ///     Outcome::Moved(Position { row: 1, column: 1 })
+    /// );
+    /// ```
+    #[must_use]
+    pub fn under_bar(lengths: &[usize], current: usize) -> Focus {
+        let mut focus = Focus::new(lengths);
+        focus.bar = Some(current);
+        if let Some(column) = focus.columns.first_mut() {
+            *column = current;
+        }
+        focus.row = focus.nearest_row(0).unwrap_or(0);
+        focus
+    }
+
+    /// Whether focus is in the bar of places.
+    #[must_use]
+    pub fn in_bar(&self) -> bool {
+        self.bar.is_some() && self.row == 0
+    }
+
+    /// Where focus is on the place itself: under the bar, when it is in it.
+    #[must_use]
+    pub fn on_place(&self) -> Position {
+        let row = if self.in_bar() {
+            self.nearest_row(0).unwrap_or(0)
+        } else {
+            self.row
+        };
+        let last = self.lengths.get(row).map_or(0, |n| n.saturating_sub(1));
+        Position {
+            row,
+            column: self.columns.get(row).map_or(0, |column| *column.min(&last)),
+        }
+    }
+
+    /// Puts focus on exactly this thing; `false` when it is not there.
+    pub fn go(&mut self, at: Position) -> bool {
+        let there = self.lengths.get(at.row).is_some_and(|n| at.column < *n);
+        if there {
+            self.row = at.row;
+            self.columns[at.row] = at.column;
+        }
+        there
+    }
+
+    /// Makes focus enter a row at this thing, without moving it.
+    pub fn enter_at(&mut self, at: Position) {
+        if let Some(column) = self.columns.get_mut(at.row) {
+            *column = at.column;
         }
     }
 
@@ -155,7 +231,8 @@ impl Focus {
     }
 
     /// Puts focus where it was before, as near as the screen still allows:
-    /// a screen drawn again may have fewer rows or shorter ones.
+    /// a screen drawn again may have fewer rows or shorter ones. The bar of
+    /// places is not returned to.
     pub fn restore(&mut self, position: Position) {
         let Some(row) = self.nearest_row(position.row) else {
             return;
@@ -170,12 +247,26 @@ impl Focus {
     /// server answered again.
     #[must_use]
     pub fn resized(&self, lengths: &[usize]) -> Focus {
-        let mut next = Focus::new(lengths);
+        let mut next = match self.bar {
+            Some(current) => Focus::under_bar(lengths, current),
+            None => Focus::new(lengths),
+        };
         for (row, column) in self.columns.iter().enumerate().take(lengths.len()) {
             next.columns[row] = *column;
         }
         if let Some(position) = self.position() {
-            next.restore(position);
+            // In the bar because there was nothing else: it goes to what came.
+            let waiting = self.in_bar()
+                && self.bar == Some(position.column)
+                && self.lengths.iter().skip(1).all(|&n| n == 0);
+            if self.in_bar() && !waiting {
+                next.go(Position {
+                    column: position.column.min(next.lengths[0].saturating_sub(1)),
+                    ..position
+                });
+            } else {
+                next.restore(position);
+            }
         }
         next
     }
@@ -218,6 +309,9 @@ impl Focus {
         match row {
             Some(row) => {
                 self.row = row;
+                if let (0, Some(current)) = (row, self.bar) {
+                    self.columns[0] = current;
+                }
                 self.moved()
             }
             None => Outcome::Stayed,
@@ -229,15 +323,53 @@ impl Focus {
     }
 
     /// The row with something to focus that is nearest to `row`: itself,
-    /// else the nearest above, else the nearest below.
+    /// else the nearest above, else the nearest below, else the bar.
     fn nearest_row(&self, row: usize) -> Option<usize> {
         let last = self.lengths.len().checked_sub(1)?;
         let row = row.min(last);
-        (0..=row)
+        let first = usize::from(self.bar.is_some());
+        (first..=row)
             .rev()
             .chain(row + 1..=last)
+            .chain(0..first)
             .find(|&candidate| self.lengths[candidate] > 0)
     }
+}
+
+/// How far a screen slides up to show a row whole, with `margin` of the next
+/// one under it. `tops` are the tops of the rows down to that one, `bottom`
+/// its end, `view` what is seen at once and `whole` all there is. It stops
+/// where a row begins, so that none is cut at the top.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_tv::focus::slide_up;
+///
+/// // The second row is in view already; the third is not.
+/// assert_eq!(slide_up(&[0, 540], 880, 980, 96, 1300), 0);
+/// assert_eq!(slide_up(&[0, 540, 900], 1240, 980, 96, 1300), 540);
+/// ```
+#[must_use]
+pub fn slide_up(tops: &[i32], bottom: i32, view: i32, margin: i32, whole: i32) -> i32 {
+    let beyond = bottom + margin - view;
+    if beyond <= 0 || whole <= view {
+        return 0;
+    }
+    tops.iter()
+        .copied()
+        .find(|top| *top >= beyond)
+        .or(tops.last().copied())
+        .unwrap_or(0)
+        .max(0)
+}
+
+/// How far a row slides sideways: the thing before the one in focus stays in
+/// sight at the start, and the last one ends where the screen's margin is.
+/// `before` is where the thing before starts, `whole` the length of the row.
+#[must_use]
+pub fn slide_along(before: i32, whole: i32, view: i32) -> i32 {
+    before.min(whole - view).max(0)
 }
 
 #[cfg(test)]
@@ -362,6 +494,86 @@ mod tests {
     }
 
     #[test]
+    fn the_bar_of_places_is_reached_from_the_first_row_and_left_to_it() {
+        let mut focus = Focus::under_bar(&[6, 0, 2, 5], 1);
+        assert_eq!(focus.position(), Some(at(2, 0)));
+        focus.press(Key::Right);
+        focus.press(Key::Down);
+        assert_eq!(focus.press(Key::Up), Outcome::Moved(at(2, 1)));
+        assert!(!focus.in_bar());
+        assert_eq!(focus.press(Key::Up), Outcome::Moved(at(0, 1)));
+        assert!(focus.in_bar());
+        assert_eq!(focus.press(Key::Up), Outcome::Stayed);
+        focus.press(Key::Right);
+        focus.press(Key::Right);
+        assert_eq!(focus.on_place(), at(2, 1));
+        assert_eq!(focus.press(Key::Down), Outcome::Moved(at(2, 1)));
+        // It is entered at the current place, wherever it was left.
+        assert_eq!(focus.press(Key::Up), Outcome::Moved(at(0, 1)));
+    }
+
+    #[test]
+    fn focus_returns_to_the_place_and_not_to_its_bar() {
+        let mut focus = Focus::under_bar(&[6, 0, 2], 3);
+        focus.restore(at(0, 4));
+        assert_eq!(focus.position(), Some(at(2, 0)));
+        assert!(focus.go(at(0, 4)), "a pointer may");
+        assert!(!focus.go(at(1, 0)));
+        assert_eq!(focus.position(), Some(at(0, 4)));
+        // A place with nothing to focus leaves only the bar.
+        assert_eq!(Focus::under_bar(&[6, 0], 3).position(), Some(at(0, 3)));
+        // A row that went is looked for below before the bar.
+        let mut focus = Focus::under_bar(&[6, 2, 2], 0);
+        focus.press(Key::Right);
+        assert_eq!(focus.resized(&[6, 0, 2]).position(), Some(at(2, 0)));
+    }
+
+    #[test]
+    fn what_arrives_takes_focus_from_a_bar_nobody_moved_in() {
+        let waiting = Focus::under_bar(&[4, 0], 0);
+        assert_eq!(waiting.position(), Some(at(0, 0)));
+        assert_eq!(waiting.resized(&[6, 2, 5]).position(), Some(at(1, 0)));
+        // Somebody is choosing another place: it stays there.
+        let mut moved = waiting.clone();
+        moved.press(Key::Right);
+        assert_eq!(moved.resized(&[6, 2, 5]).position(), Some(at(0, 1)));
+        // The place is drawn again while focus is in its bar.
+        let mut in_bar = Focus::under_bar(&[6, 2], 0);
+        in_bar.press(Key::Up);
+        assert_eq!(in_bar.resized(&[6, 2, 1]).position(), Some(at(0, 0)));
+    }
+
+    #[test]
+    fn a_row_is_entered_at_the_thing_in_use() {
+        let mut focus = Focus::under_bar(&[6, 1, 8], 0);
+        focus.enter_at(at(2, 4));
+        assert_eq!(focus.position(), Some(at(1, 0)));
+        assert_eq!(focus.press(Key::Down), Outcome::Moved(at(2, 4)));
+        // Beyond the row: its last thing. Beyond the screen: nothing.
+        focus.enter_at(at(2, 40));
+        focus.enter_at(at(9, 1));
+        assert_eq!(focus.position(), Some(at(2, 7)));
+    }
+
+    #[test]
+    fn rows_slide_by_whole_things() {
+        // Everything is in view: nothing slides, even with no room for the
+        // margin.
+        assert_eq!(slide_up(&[0, 500], 950, 980, 96, 975), 0);
+        // Small rows slide by one, not by a screen.
+        let tops: Vec<i32> = (0..20).map(|row| row * 100).collect();
+        assert_eq!(slide_up(&tops[..=9], 1000, 980, 96, 2000), 200);
+        // A row larger than the screen starts at its own top.
+        assert_eq!(slide_up(&[0, 300], 2000, 980, 96, 2000), 300);
+        assert_eq!(slide_up(&[], 2000, 980, 96, 2000), 0);
+
+        assert_eq!(slide_along(0, 3000, 1728), 0);
+        assert_eq!(slide_along(368, 3000, 1728), 368);
+        assert_eq!(slide_along(2600, 3000, 1728), 1272);
+        assert_eq!(slide_along(368, 1000, 1728), 0, "a short row never moves");
+    }
+
+    #[test]
     fn every_sequence_of_keys_leaves_focus_on_something() {
         // A small exhaustive walk: whatever is pressed, focus is on a thing
         // that exists.
@@ -369,11 +581,12 @@ mod tests {
         let keys = [Key::Up, Key::Down, Key::Left, Key::Right, Key::Enter];
         let mut sequence = [0_usize; 6];
         loop {
-            let mut focus = Focus::new(&lengths);
-            for &index in &sequence {
-                focus.press(keys[index]);
-                let here = focus.position().expect("something is in focus");
-                assert!(here.column < lengths[here.row]);
+            for mut focus in [Focus::new(&lengths), Focus::under_bar(&lengths, 1)] {
+                for &index in &sequence {
+                    focus.press(keys[index]);
+                    let here = focus.position().expect("something is in focus");
+                    assert!(here.column < lengths[here.row]);
+                }
             }
             let mut digit = 0;
             loop {
