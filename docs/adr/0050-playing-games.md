@@ -26,6 +26,10 @@ stores saves nor pairs.
 - The streaming products encode on the gaming computer and decode on the
   device. Pairing is done in them, once, by the person; paapeOS never says a
   device is paired, since it cannot know.
+- A client that can start the streaming product's own program recognises the
+  server's play page by its path, reads the computer from the API with its
+  own credential and starts the program. The page names the computer and the
+  app's place in its list; it never supplies a host or a command.
 - The game library port stays read only and gains a bounded page: search,
   platform, favourites and playable, asked of the library. paapeOS invents
   none of the answers: what it did not ask the library about is unknown.
