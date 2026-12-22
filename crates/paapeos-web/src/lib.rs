@@ -272,18 +272,16 @@ async fn announce_deprecation(
 /// errors. An answer that sets its own cache rule (the stylesheet, icons)
 /// keeps it; everything else is never stored.
 async fn secure_headers(request: Request, next: Next) -> Response {
-    let referrer = if request.uri().path() == "/device/enrol" {
-        "no-referrer"
-    } else {
-        "same-origin"
-    };
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static(referrer));
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("same-origin"),
+    );
     headers
         .entry(header::CONTENT_SECURITY_POLICY)
         .or_insert(HeaderValue::from_static(CONTENT_SECURITY_POLICY));

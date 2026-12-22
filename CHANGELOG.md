@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The button **Sign this device in** on the page of an invitation works in a browser again. The page asked browsers to send no referrer, which also made them hide where the button's request came from, so the server refused it as coming from another site.
 - The `wger` adapter asks a server older than wger 2.7 for its newest workouts too. Such a server ignored the order it was asked for, so with more than 20 workouts the oldest 20 were shown.
 - A program approved by a device that was let in for a person is treated as a program, no longer as that person.
 - Settings no longer offers to make an already shared folder or library one person's, which was always refused: it now offers to share it with them.

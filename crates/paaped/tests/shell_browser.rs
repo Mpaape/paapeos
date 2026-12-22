@@ -27,8 +27,8 @@ use std::time::{Duration, Instant};
 /// How long a step may take before the test gives up.
 const PATIENCE: Duration = Duration::from_secs(60);
 
-/// An HTTPS address the lab is shown at: the browser asks the lab instead,
-/// and the page cannot tell.
+/// An HTTPS address the lab is shown at: what the browser asks of it is
+/// answered with the lab's pages, headers included.
 const PUBLIC: &str = "https://paapeos.homelab.example";
 
 /// The `shell_lab` example, running, and what it printed.
@@ -121,8 +121,8 @@ struct Browser {
     problems: Vec<String>,
     /// Every request the page made, as DevTools describes it.
     requests: Vec<String>,
-    /// The server that answers in the place of [`PUBLIC`].
-    behind: String,
+    /// The port of the server that answers in the place of [`PUBLIC`].
+    behind: u16,
 }
 
 impl Drop for Browser {
@@ -165,7 +165,7 @@ impl Browser {
             sent: 0,
             problems: Vec::new(),
             requests: Vec::new(),
-            behind: String::new(),
+            behind: 0,
         };
         let port: u16 = eventually("the DevTools port", || {
             std::fs::read_to_string(browser.profile.join("DevToolsActivePort"))
@@ -261,12 +261,28 @@ impl Browser {
     fn event(&mut self, event: &serde_json::Value) {
         let params = &event["params"];
         match event["method"].as_str() {
-            Some("Network.requestWillBeSent") => self.requests.push(params["request"].to_string()),
+            Some("Network.requestWillBeSent") => {
+                let mut request = params["request"].clone();
+                // Told apart by DevTools because it is never sent.
+                request["urlFragment"].take();
+                self.requests.push(request.to_string());
+            }
             Some("Fetch.requestPaused") => {
                 let asked = params["request"]["url"].as_str().unwrap_or_default();
-                let url = asked.replacen(PUBLIC, &self.behind, 1);
-                let answer = serde_json::json!({"requestId": params["requestId"], "url": url});
-                self.send("Fetch.continueRequest", &answer);
+                let path = asked.strip_prefix(PUBLIC).expect("only this is held");
+                let path = path.split('#').next().unwrap_or_default();
+                let (headers, body) = fetch(self.behind, path).expect("the lab answers");
+                let headers: Vec<_> = headers
+                    .iter()
+                    .map(|(name, value)| serde_json::json!({"name": name, "value": value}))
+                    .collect();
+                let answer = serde_json::json!({
+                    "requestId": params["requestId"],
+                    "responseCode": 200,
+                    "responseHeaders": headers,
+                    "body": base64::engine::general_purpose::STANDARD.encode(body),
+                });
+                self.send("Fetch.fulfillRequest", &answer);
             }
             _ => {}
         }
@@ -471,6 +487,11 @@ fn eventually<T>(what: &str, mut attempt: impl FnMut() -> Option<T>) -> T {
 
 /// The body of a plain `GET` to the browser's debugging port.
 fn get(port: u16, path: &str) -> Option<String> {
+    String::from_utf8(fetch(port, path)?.1).ok()
+}
+
+/// The headers and the body that answer a plain `GET` to `port`.
+fn fetch(port: u16, path: &str) -> Option<(Vec<(String, String)>, Vec<u8>)> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
     stream.set_read_timeout(Some(PATIENCE)).ok()?;
     write!(
@@ -480,6 +501,7 @@ fn get(port: u16, path: &str) -> Option<String> {
     .ok()?;
     let mut reader = BufReader::new(stream);
     let mut length = 0;
+    let mut headers = Vec::new();
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).ok()? <= 2 {
@@ -489,11 +511,12 @@ fn get(port: u16, path: &str) -> Option<String> {
             if name.eq_ignore_ascii_case("content-length") {
                 length = value.trim().parse().ok()?;
             }
+            headers.push((name.to_owned(), value.trim().to_owned()));
         }
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).ok()?;
-    String::from_utf8(body).ok()
+    Some((headers, body))
 }
 
 /// Waits for the home screen and its script: the page is drawn by the
@@ -825,7 +848,12 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
     };
     let lab = Lab::start();
     let mut browser = Browser::start(&chromium);
-    browser.behind.clone_from(&lab.url);
+    let port = lab
+        .url
+        .rsplit(':')
+        .next()
+        .and_then(|port| port.parse().ok());
+    browser.behind = port.expect("the lab's port");
     browser.emulate(390, 844, true, false);
 
     // The operator's program asks for the invitation.
@@ -843,6 +871,12 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
         .unwrap_or_else(|| panic!("no link in {link}"));
     browser.requests.clear();
 
+    // A service worker is fetched outside the page, where nothing answers
+    // for the HTTPS address: the pages see a browser without them.
+    browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        serde_json::json!({"source": "delete Navigator.prototype.serviceWorker"}),
+    );
     browser.call(
         "Fetch.enable",
         serde_json::json!({"patterns": [{"urlPattern": format!("{PUBLIC}/*")}]}),

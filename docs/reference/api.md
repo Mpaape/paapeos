@@ -943,7 +943,7 @@ once for `expires_in` seconds; `id` names the invitation in the audit
 log and is no part of the ticket. The ticket is in the link's fragment,
 `https://…/device/enrol#<ticket>`, which a browser never sends: it
 reaches no access log, proxy or `Referer`. `GET /device/enrol` is the
-same page for every invitation (`Referrer-Policy: no-referrer`,
+same page for every invitation (`Referrer-Policy: same-origin`,
 `Cache-Control: no-store`, no cookie): it spends and reveals nothing.
 Its script copies the fragment into the form and takes it off the
 address; the button, `POST /device/enrol` with the form field `ticket`,
