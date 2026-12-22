@@ -1,0 +1,85 @@
+{
+  "MediaContainer": {
+    "size": 2,
+    "allowSync": false,
+    "identifier": "com.plexapp.plugins.library",
+    "mediaTagPrefix": "/system/bundle/media/flags/",
+    "mediaTagVersion": 1700000000,
+    "mixedParents": true,
+    "Metadata": [
+      {
+        "ratingKey": "812",
+        "key": "/library/metadata/812",
+        "parentRatingKey": "802",
+        "grandparentRatingKey": "800",
+        "guid": "plex://episode/812",
+        "type": "episode",
+        "title": "The Second One",
+        "grandparentTitle": "A Series",
+        "parentTitle": "Season 2",
+        "contentRating": "TV-PG",
+        "summary": "Somebody opens the door.",
+        "index": 3,
+        "parentIndex": 2,
+        "year": 2024,
+        "thumb": "/library/metadata/812/thumb/1766000000",
+        "art": "/library/metadata/800/art/1766000000",
+        "parentThumb": "/library/metadata/802/thumb/1766000000",
+        "grandparentThumb": "/library/metadata/800/thumb/1766000000",
+        "grandparentArt": "/library/metadata/800/art/1766000000",
+        "duration": 1440000,
+        "originallyAvailableAt": "2024-03-01",
+        "addedAt": 1766000000,
+        "updatedAt": 1766000100,
+        "viewOffset": 312000,
+        "lastViewedAt": 1766000200,
+        "librarySectionID": 2,
+        "librarySectionTitle": "Series",
+        "Guid": [
+          {
+            "id": "tvdb://999"
+          }
+        ]
+      },
+      {
+        "ratingKey": "5",
+        "key": "/library/metadata/5",
+        "guid": "plex://movie/5",
+        "type": "movie",
+        "title": "Kilometre Ninety-Four",
+        "summary": "A road that ends early.",
+        "year": 2021,
+        "thumb": "/library/metadata/5/thumb/1766000000",
+        "art": "/library/metadata/5/art/1766000000",
+        "duration": 5400001,
+        "addedAt": 1765000000,
+        "updatedAt": 1765000100,
+        "Media": [
+          {
+            "container": "mkv",
+            "Part": [
+              {
+                "key": "/library/parts/7/1765000000/file.mkv",
+                "size": 123
+              }
+            ]
+          }
+        ],
+        "librarySectionID": 1,
+        "librarySectionTitle": "Films",
+        "viewOffset": 2520000,
+        "Guid": [
+          {
+            "id": "imdb://tt0000094"
+          },
+          {
+            "id": "tmdb://94"
+          },
+          {
+            "id": "tvdb://7"
+          }
+        ]
+      }
+    ]
+  }
+}
