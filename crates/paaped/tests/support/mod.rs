@@ -833,19 +833,9 @@ impl RealAgent {
     /// the test-only fake engine (`examples/fake_container_engine.rs`),
     /// which does to the scratch directory what the Studio's images would.
     pub async fn join_with_fake_engine(lab: &Lab, name: &str) -> RealAgent {
-        let program = fake_engine();
-        let dir = Arc::new(TempDir::new(&format!("agent-{name}")));
-        let paths = AgentPaths::new(dir.path());
-        let mut options = JoinOptions::new(&lab.url(), &lab.enrolment().await);
-        options.name = Some(name.to_string());
-        options.identity = Some(format!("end-to-end test machine {name} {}", lab.port()));
-        let state = setup::join(&paths, options).await.expect("the agent joins");
-        let mut agent = setup::agent(&paths, &state, lab_run_options())
-            .await
-            .expect("the agent is built");
         let engine = paapeos_agent::exec::Engine {
             kind: paapeos_agent::exec::EngineKind::Docker,
-            program,
+            program: fake_engine(),
             platform: None,
         };
         let executors = paapeos_agent::exec::Executors::new(vec![
@@ -855,8 +845,30 @@ impl RealAgent {
                 Duration::from_secs(2),
             )),
         ]);
-        agent.registration.runners = executors.runners();
-        agent.executors = executors;
+        RealAgent::join_as(lab, name, |agent| {
+            agent.registration.runners = executors.runners();
+            agent.executors = executors;
+        })
+        .await
+    }
+
+    /// Like [`RealAgent::join`], and `adjust` changes the agent before it
+    /// starts working.
+    pub async fn join_as(
+        lab: &Lab,
+        name: &str,
+        adjust: impl FnOnce(&mut paapeos_agent::Agent),
+    ) -> RealAgent {
+        let dir = Arc::new(TempDir::new(&format!("agent-{name}")));
+        let paths = AgentPaths::new(dir.path());
+        let mut options = JoinOptions::new(&lab.url(), &lab.enrolment().await);
+        options.name = Some(name.to_string());
+        options.identity = Some(format!("end-to-end test machine {name} {}", lab.port()));
+        let state = setup::join(&paths, options).await.expect("the agent joins");
+        let mut agent = setup::agent(&paths, &state, lab_run_options())
+            .await
+            .expect("the agent is built");
+        adjust(&mut agent);
         let (stop, shutdown) = watch::channel(false);
         let run = tokio::spawn(Arc::new(agent).run(shutdown));
         RealAgent {

@@ -126,6 +126,10 @@ pub enum PackageManager {
     Apk,
 }
 
+/// Runs a program with its arguments; answers what it printed, or why it
+/// failed.
+pub type Run<'a> = dyn Fn(&str, &[&str]) -> Result<String, String> + 'a;
+
 /// The root helper. It has no input: everything here comes from the system's
 /// layout and this build.
 pub struct Helper<'a> {
@@ -135,8 +139,8 @@ pub struct Helper<'a> {
     pub result: PathBuf,
     /// The system's package manager.
     pub manager: PackageManager,
-    /// Runs a program and answers what it printed, or why it failed.
-    pub run: &'a dyn Fn(&str, &[&str]) -> Result<String, String>,
+    /// Runs its programs: [`run_program`], but in tests.
+    pub run: &'a Run<'a>,
 }
 
 impl Helper<'_> {
