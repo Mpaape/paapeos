@@ -6,3 +6,4 @@
 //! published; ordering the certificate is the other half.
 
 pub mod dns01;
+pub mod rfc2136;
