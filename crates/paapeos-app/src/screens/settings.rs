@@ -1122,6 +1122,7 @@ mod tests {
             needs_url: true,
             options: vec!["ca_file".into(), "library".into()],
             token: TokenUse::Required,
+            accounts: Default::default(),
         }
     }
 
