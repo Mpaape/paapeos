@@ -1,0 +1,9 @@
+# The RPM files themselves are not signed (gpgcheck=0): the repository's
+# metadata is (repo_gpgcheck=1), and it holds the checksum of each one.
+[paapeos]
+name=paapeOS
+baseurl=@URL@/dnf/$basearch
+enabled=1
+gpgcheck=0
+repo_gpgcheck=1
+gpgkey=@URL@/paapeos.asc

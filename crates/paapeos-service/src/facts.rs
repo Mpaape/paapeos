@@ -53,6 +53,8 @@ pub struct Facts {
     /// This installer's unit, script or property list is there, or the
     /// Windows service is registered.
     pub unit_exists: bool,
+    /// One of the upgrade units is there ([`Layout::upgrade`]).
+    pub upgrade_exists: bool,
     /// The service runs now (Windows; elsewhere the service manager is told
     /// to restart, which starts it too).
     pub running: bool,
@@ -147,6 +149,10 @@ pub fn gather(description: &Description, system: &System, layout: &Layout) -> Fa
         taken_ids: Vec::new(),
         binary_exists: layout.binary.exists(),
         unit_exists: layout.unit.as_ref().is_some_and(|unit| unit.exists()),
+        upgrade_exists: layout
+            .upgrade
+            .as_ref()
+            .is_some_and(|units| units.path.exists() || units.service.exists()),
         running: false,
         vendor_unit: None,
         data_exists: layout.data.exists(),

@@ -58,8 +58,9 @@ would be forgotten in one.
    telephone approved from their account, such as `ana/tv`) has that person's
    level. An agent or an app has its owner's level only where the rule says
    `agents = true`. The role a program was let in with is a ceiling: a viewer
-   reads and never acts, because that is what its approval said. A program with nobody behind it, a machine, and a reader
-   who did not sign in get nothing of a resource that has a rule.
+   reads and never acts, because that is what its approval said. A program with
+   nobody behind it, a machine, and a reader who did not sign in get nothing of
+   a resource that has a rule.
 
 7. **A rule never widens what is one person's.** Whose inbox, photos or
    folders a service holds is still said by `options.person` and
@@ -72,21 +73,49 @@ would be forgotten in one.
 
 9. **A service added in Settings starts private** to the person who added it:
    the same change writes its rule. A new integration is therefore never seen
-   by others before somebody grants it.
+   by others before somebody grants it. A program that adds one must name the
+   person it is for, or it is refused. Removing the service removes the rule
+   made here.
+
+   Rules are changed in Settings, on the command line and by the action
+   `access_set`, as every other setting: tried first, audited, undone from
+   History, laid whole over the file's rule. The first change of something that
+   has no rule starts from what each person's role gives them at that moment,
+   so granting it to one person does not take it from the others. Agents, and
+   people of the identity provider who are not in the roster, are not written
+   into it: they have to be let in.
 
 10. **What somebody is not granted does not exist for them**: the answer is
-    the one given for an id that was never there, and it will come from a view
-    of the service cut to the caller, not from a filter in each place.
+    the one given for an id that was never there. It comes from a view of the
+    service cut to the caller, chosen once when the caller is known, not from a
+    filter in each place. Callers granted the same share one view.
 
 11. **The product's own address is not paapeOS's.** paapeOS does not proxy a
     product. It shows or hides a link; whoever knows the address reaches the
     product, which decides by itself who gets in. The documentation and the
     screens say so and never call a link protected.
 
-This record is carried out in steps, meant for one release. The first one, with
-this record, brings the decision and the configuration (points 1 to 8). Until
-the use cases ask it, the server reads and checks the rules, enforces none of
-them, and says so at start and in `--check`.
+12. **Events are checked when they are told, not cut by the view.** The event
+    log, its streams, the notification centre and the relay into messages live
+    as long as the server, so they hold the rules in force and ask them for
+    each event and reader. A subscriber is looked up in the roster; one who is
+    not there is told, of what has a rule, only what it grants their name. An
+    audited action names its target in free text: whoever has anything hidden
+    is told only of their own, in the audit log too, but for the operator who
+    administers it.
+
+This record is carried out in steps, meant for one release. Services, installed
+apps and links are enforced on every page, route, MCP tool and action, and in
+events, notifications and the audit log. A rule already takes
+the actions on a service away from an operator it does not grant `operate`; it
+does not give them yet to a person whose role does not act, because each action
+still asks for its own role besides. Asking for titles is the first that a rule
+gives: it is open to whom a rule grants `operate` on the request service, a
+member included. A member reaches the services, the apps, the media catalogue
+and the requests through their view, on those routes, the shell and their
+television, and finds there nothing that no rule grants. What a rule cannot cut
+is in the
+[security model](../explanation/security.md).
 
 ## Consequences
 
@@ -107,6 +136,11 @@ them, and says so at start and in `--check`.
   device or an agent let in as a viewer only reads it. For a program that
   acts, let it in with a role that may, or make the person a member: a
   member's devices have what the member has.
+- Each view keeps what it read for itself for a few seconds, so services are
+  asked once for each different set of grants. Their health is asked once for
+  all.
+- A service that stands in front of others (a cluster, a proxy, a monitor) may
+  still name a hidden one in what it says. Hiding that means a rule for it too.
 
 ## Alternatives
 

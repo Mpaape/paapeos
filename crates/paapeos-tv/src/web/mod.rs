@@ -16,7 +16,7 @@ use crate::diagnosis::{Check, Frames, Probe};
 use crate::draw::{self, Band};
 use crate::focus::{Focus, Key, Outcome, Position};
 use crate::media::{Control, Target as MediaTarget};
-use crate::nav::{Back, History};
+use crate::nav::{Account, Back, Entry, History, Whoami};
 use crate::page::{module_place, Leads, Page, Part};
 use crate::settings::Settings;
 use paapeos_core::model::Module;
@@ -86,30 +86,36 @@ fn tr(en: &'static str, pt: &'static str) -> &'static str {
     }
 }
 
-/// The same entries drive rendering and remote control activation.
-fn menu(place: &Place) -> Vec<(&'static str, Place)> {
-    match place {
-        Place::Home => vec![
-            (
-                tr("Library", "Biblioteca"),
-                Place::Media(MediaTarget::Catalog),
-            ),
-            (tr("Request a title", "Pedir título"), Place::Search),
-            ("Apps", Place::Screen(module_place(Module::Apps))),
-            (tr("More", "Mais"), Place::More),
-        ],
-        Place::More => vec![
-            (
-                tr("Activity", "Atividade"),
-                Place::Screen(module_place(Module::Media)),
-            ),
-            (
-                tr("System", "Sistema"),
-                Place::Screen(module_place(Module::Overview)),
-            ),
-            (tr("Diagnosis", "Diagnóstico"), Place::Diagnosis),
-        ],
+/// The same entries drive rendering and remote control activation: those
+/// the signed-in account may open.
+fn menu(place: &Place, account: &Account) -> Vec<(&'static str, Place)> {
+    let entries = match place {
+        Place::Home => account.home(),
+        Place::More => account.more(),
         _ => Vec::new(),
+    };
+    entries.into_iter().map(offer).collect()
+}
+
+/// What a menu entry says, and where it leads.
+fn offer(entry: Entry) -> (&'static str, Place) {
+    match entry {
+        Entry::Library => (
+            tr("Library", "Biblioteca"),
+            Place::Media(MediaTarget::Catalog),
+        ),
+        Entry::Request => (tr("Request a title", "Pedir título"), Place::Search),
+        Entry::Apps => ("Apps", Place::Screen(module_place(Module::Apps))),
+        Entry::More => (tr("More", "Mais"), Place::More),
+        Entry::Activity => (
+            tr("Activity", "Atividade"),
+            Place::Screen(module_place(Module::Media)),
+        ),
+        Entry::System => (
+            tr("System", "Sistema"),
+            Place::Screen(module_place(Module::Overview)),
+        ),
+        Entry::Diagnosis => (tr("Diagnosis", "Diagnóstico"), Place::Diagnosis),
     }
 }
 
@@ -117,6 +123,8 @@ struct App {
     document: Document,
     artwork: Artwork,
     settings: Settings,
+    /// What the signed-in account may open, as far as the server said.
+    account: Account,
     history: History<Place>,
     title: String,
     query: String,
@@ -185,7 +193,7 @@ impl App {
     /// Prepend a menu only on the home screen and its More page.
     fn framed(&self, bands: Vec<Band>) -> Vec<Band> {
         let mut framed = Vec::new();
-        let entries = menu(self.history.current());
+        let entries = menu(self.history.current(), &self.account);
         if !entries.is_empty() {
             framed.push(Band::Menu(
                 entries.iter().map(|(name, _)| (*name).to_owned()).collect(),
@@ -321,7 +329,7 @@ impl App {
 
     fn act(&self, at: Position) -> Act {
         match self.bands.get(at.row) {
-            Some(Band::Menu(_)) => menu(self.history.current())
+            Some(Band::Menu(_)) => menu(self.history.current(), &self.account)
                 .into_iter()
                 .nth(at.column)
                 .map_or(Act::Nothing, |(_, place)| Act::Go(place)),
@@ -597,10 +605,11 @@ async fn load_media(shown: u32, server: String, target: MediaTarget, credential:
             return false;
         }
         if matches!(answer, Err(net::Failure::Status(401, _))) {
-            app.settings.credential = None;
-            forget_credential(&server);
-            app.history.open(Place::SignIn, Position::default());
+            sign_out(app, &server);
             return true;
+        }
+        if !film && matches!(answer, Err(net::Failure::Status(403, _))) {
+            app.account.refuse(Entry::Library);
         }
         let bands = match answer {
             Ok(bands) if bands.is_empty() => {
@@ -631,7 +640,72 @@ async fn load_media(shown: u32, server: String, target: MediaTarget, credential:
     }
 }
 
+/// Forgets a credential the server no longer accepts, with what was known of
+/// its account, and goes to the code screen.
+fn sign_out(app: &mut App, server: &str) {
+    app.settings.credential = None;
+    app.account = Account::default();
+    forget_credential(server);
+    app.history.open(Place::SignIn, Position::default());
+}
+
+/// The home screen of who reads no screen of the house: the catalogue of
+/// what they are given.
+async fn catalogue_home(shown: u32, server: String, credential: Option<String>) {
+    let answer = media::home(&server, credential.as_deref()).await;
+    let sign_in = with(|app| {
+        if app.shown != shown {
+            return false;
+        }
+        let bands = match answer {
+            Ok(bands) if bands.is_empty() => vec![message(
+                "Media",
+                tr("No media is available here.", "Nenhuma mídia disponível."),
+                None,
+                false,
+            )],
+            Ok(bands) => bands,
+            Err(net::Failure::Status(401, _)) => {
+                sign_out(app, &server);
+                return true;
+            }
+            Err(failure) => {
+                let (text, detail) = failure.words();
+                vec![message("Media", &text, detail, true)]
+            }
+        };
+        let bands = app.framed(bands);
+        app.put(bands, false, true);
+        false
+    });
+    if sign_in == Some(true) {
+        show();
+    }
+}
+
 async fn load(shown: u32, server: String, target: Target, credential: Option<String>) {
+    let home =
+        with(|app| app.shown == shown && *app.history.current() == Place::Home).unwrap_or(false);
+    if home {
+        // Who is signed in says which pages there are.
+        let who = net::json::<Whoami>(
+            "GET",
+            &format!("{server}/api/v1/whoami"),
+            None,
+            credential.as_deref(),
+        )
+        .await;
+        let catalogue_only = with(|app| {
+            if let Ok(who) = who {
+                app.account.signed_in_as(who.role);
+            }
+            !app.account.may_open(Entry::Activity)
+        });
+        if catalogue_only == Some(true) {
+            catalogue_home(shown, server, credential).await;
+            return;
+        }
+    }
     let answer = match &target {
         // A module's own screen has an address of its own, read with GET.
         Target::Module { module } => match serde_json::to_value(module) {
@@ -659,14 +733,14 @@ async fn load(shown: u32, server: String, target: Target, credential: Option<Str
             Err(problem) => Err(net::Failure::Unreadable(problem.to_string())),
         },
     };
-    let home =
-        with(|app| app.shown == shown && *app.history.current() == Place::Home).unwrap_or(false);
     let live = if home && answer.is_ok() {
-        media::home(&server, credential.as_deref()).await
+        media::home(&server, credential.as_deref())
+            .await
+            .unwrap_or_default()
     } else {
         Vec::new()
     };
-    let sign_in = with(|app| {
+    let again = with(|app| {
         if app.shown != shown {
             return false;
         }
@@ -675,11 +749,18 @@ async fn load(shown: u32, server: String, target: Target, credential: Option<Str
         if matches!(answer, Err(net::Failure::Status(401, _)))
             && *app.history.current() != Place::SignIn
         {
-            app.settings.credential = None;
-            forget_credential(&server);
-            app.history
-                .open(Place::SignIn, crate::focus::Position::default());
+            sign_out(app, &server);
             return true;
+        }
+        // Not shown to this account: its menus offer it no more, and the
+        // home screen is drawn from the catalogue instead.
+        if let (Err(net::Failure::Status(403, _)), Target::Module { module }) = (&answer, &target) {
+            if let Some(entry) = Entry::of_module(*module) {
+                app.account.refuse(entry);
+                if home {
+                    return true;
+                }
+            }
         }
         let bands = match answer {
             Ok(screen) => {
@@ -734,7 +815,7 @@ async fn load(shown: u32, server: String, target: Target, credential: Option<Str
         app.put(bands, false, true);
         false
     });
-    if sign_in == Some(true) {
+    if again == Some(true) {
         show();
     }
 }
@@ -987,6 +1068,7 @@ async fn signin(shown: u32, server: String) {
                             save_pending(&server, None);
                             keep_credential(&server, &credential.access_token);
                             app.settings.credential = Some(credential.access_token);
+                            app.account = Account::default();
                             match app.history.back() {
                                 Back::Returned(position) => {
                                     app.restore = Some(position);
@@ -1341,6 +1423,7 @@ fn start() {
             document,
             artwork,
             settings,
+            account: Account::default(),
             history,
             title: String::new(),
             query: String::new(),

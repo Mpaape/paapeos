@@ -3,7 +3,7 @@
 //! [`Facts`]. No I/O happens here; [`crate::exec`] runs a plan.
 
 use crate::facts::{AccountTool, Facts};
-use crate::layout::{Description, Layout, Manager, Os, System};
+use crate::layout::{with_upgrade_args, Description, Layout, Manager, Os, System};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -187,6 +187,20 @@ pub struct Setup {
     pub secret_env: &'static str,
 }
 
+/// Whether the installed service may upgrade itself
+/// ([`crate::layout::UpgradeUnits`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Upgrades {
+    /// As it was; no on a first install.
+    #[default]
+    Keep,
+    /// No: the units are removed if they are there.
+    Off,
+    /// Yes, with these arguments after the helper's `upgrade`. They go into
+    /// a unit as they are: words without spaces or quotes.
+    On(Vec<String>),
+}
+
 /// The plan that installs `description`, or upgrades it when it is there.
 ///
 /// # Errors
@@ -198,8 +212,32 @@ pub fn install(
     layout: &Layout,
     facts: &Facts,
     setup: Option<&Setup>,
+    upgrades: &Upgrades,
 ) -> Result<Plan, Refusal> {
+    let on = matches!(upgrades, Upgrades::On(_));
+    if let Some(unit) = facts
+        .vendor_unit
+        .as_ref()
+        .filter(|_| on && !facts.unit_exists)
+    {
+        return Err(Refusal::PackageOwns(format!(
+            "a package of this system installed {} ({}): its upgrades come from the package's \
+             repository, with the system's package manager, not from --upgrades; nothing was \
+             changed",
+            description.name,
+            unit.display()
+        )));
+    }
     let manager = check(description, system, layout, facts, true)?;
+    if on && layout.upgrade.is_none() {
+        return Err(Refusal::Other(format!(
+            "--upgrades works only with systemd on Linux in this version, and this system starts \
+             {} with {}; nothing was changed. Leave --upgrades out, and upgrade by running \
+             install with the new program",
+            description.name,
+            manager.name()
+        )));
+    }
     let mut plan = Plan::default();
     let name = description.name;
     let upgrade = facts.unit_exists;
@@ -323,9 +361,40 @@ pub fn install(
     match manager {
         Manager::Systemd => {
             push_unit(&mut plan, layout, unit(description.systemd_unit), 0o644);
+            if *upgrades == Upgrades::Off {
+                remove_upgrade_units(&mut plan, layout, facts);
+            }
+            if let (Upgrades::On(args), Some(units), Some(paths)) =
+                (upgrades, description.upgrade, &layout.upgrade)
+            {
+                for (path, contents) in [
+                    (&paths.path, unit(units.path)),
+                    (
+                        &paths.service,
+                        with_upgrade_args(&unit(units.service), args),
+                    ),
+                ] {
+                    plan.steps.push(Step::File {
+                        path: path.clone(),
+                        contents,
+                        mode: 0o644,
+                        owner: Owner::Root,
+                    });
+                }
+            }
             plan.steps
                 .push(command(&["systemctl", "daemon-reload"], None));
             plan.after_undo.push(argv(&["systemctl", "daemon-reload"]));
+            if on {
+                let path = upgrade_path_unit(name);
+                // Never the one-shot itself: it may be what runs this.
+                for (verb, back) in [("enable", "disable"), ("restart", "stop")] {
+                    plan.steps.push(command(
+                        &["systemctl", verb, &path],
+                        (!facts.upgrade_exists).then(|| argv(&["systemctl", back, &path])),
+                    ));
+                }
+            }
             let fresh = |args: &[&str]| (!upgrade).then(|| argv(args));
             plan.steps.push(command(
                 &["systemctl", "enable", name],
@@ -427,6 +496,7 @@ pub fn uninstall(
                 undo: Some(argv(&["systemctl", "enable", "--now", name])),
                 may_fail: true,
             });
+            remove_upgrade_units(&mut plan, layout, facts);
             plan.steps
                 .extend(unit_file.map(|path| Step::Remove { path }));
             plan.steps
@@ -524,7 +594,11 @@ pub fn uninstall(
             _ => {}
         }
     }
-    for path in std::iter::once(&layout.data).chain(&layout.extra_state) {
+    let helper = layout.upgrade.as_ref().map(|units| &units.state);
+    for path in std::iter::once(&layout.data)
+        .chain(&layout.extra_state)
+        .chain(helper)
+    {
         let inside_config = layout.config_dir_default
             && layout
                 .config_dir()
@@ -631,6 +705,30 @@ fn push_unit(plan: &mut Plan, layout: &Layout, contents: String, mode: u32) {
             mode,
             owner: Owner::Root,
         });
+    }
+}
+
+fn upgrade_path_unit(name: &str) -> String {
+    format!("{name}-upgrade.path")
+}
+
+/// Stops watching for upgrade requests and removes both units, if they are
+/// there; the reload that follows is the caller's.
+fn remove_upgrade_units(plan: &mut Plan, layout: &Layout, facts: &Facts) {
+    let Some(paths) = layout.upgrade.as_ref().filter(|_| facts.upgrade_exists) else {
+        return;
+    };
+    let unit = paths
+        .path
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    plan.steps.push(Step::Command {
+        argv: argv(&["systemctl", "disable", "--now", &unit]),
+        undo: Some(argv(&["systemctl", "enable", "--now", &unit])),
+        may_fail: true,
+    });
+    for path in [&paths.path, &paths.service] {
+        plan.steps.push(Step::Remove { path: path.clone() });
     }
 }
 

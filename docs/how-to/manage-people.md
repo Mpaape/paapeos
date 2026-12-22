@@ -8,7 +8,8 @@ anyone a token ([ADR 44](../adr/0044-people-in-settings.md)).
 You need an operator's session or token, and `[state] path` set (devices are
 remembered there). Only an operator person may read the roster here; a viewer
 (or a viewer program credential) can read general settings but not the people,
-their account links, or `people.*` history keys. Every change below, but
+their account links, who may use what, or the `people.*` and `access.*`
+history keys. Every change below, but
 letting a device in and signing
 one out, is a change of settings: it can be tried first, it is in the audit
 log, and **Settings → History** goes back over it.
@@ -89,6 +90,37 @@ paapeos people sees ana games files      # exactly these; none takes every one a
 
 A section with no readers list follows its audience alone.
 
+## Choose what they may use
+
+Their page lists the services, the installed apps and the links of the
+configuration under **What they may use**, with what they get of each and why:
+their role, a rule about them, or the household's. **Give** and **Take away**
+change one; the forms below choose how far they get: know it is there, open it,
+read it, or read and act. A service's own page, in **Settings → Services**,
+shows the same the other way round, **Who may use it**, and there you also
+choose for the whole household and for agents, and, when the service has
+several capabilities, which of them.
+
+```sh
+paapeos people access ana                                    # the list
+paapeos people access ana --service films --may read --only media
+paapeos people access ana --service films --may none         # takes it away
+paapeos people access --household --service films --may read
+```
+
+- A service you add in Settings is yours alone until you let others in.
+- Something nobody wrote a rule for follows each person's role. The first
+  change writes a rule that keeps what each person has at that moment; agents
+  are left out until you let them in, and so are people who sign in with the
+  identity provider and are not in the list.
+- A rule holds for operators too. If you take yourself out, Settings still
+  shows the service, and you can give it back to yourself.
+- **Let the role decide**, on the service's page, forgets the rule.
+
+paapeOS shows or hides an entry. The service itself decides who gets in at its
+own address: somebody who knows the address still reaches it. What the rules
+mean is in [the configuration reference](../reference/configuration.md#access).
+
 ## Link their accounts
 
 Their page lists the services that belong to someone or are shared: an
@@ -111,11 +143,11 @@ the mix, and the screen says so.
 - **Rename** changes the display name only: `paapeos people rename ana "Ana Souza"`.
 - **Role**: `paapeos people role ana viewer`. Their devices sign in again, and their program credentials and grants end.
 - **Remove**: their devices end, a token of the file with their name is
-  refused, and they leave every section and account (an account that named
+  refused, and they leave every section, account and access rule (an account that named
   only them leaves with them). **Settings → History** brings them back, but
   not their devices, program credentials, or grants. A recycled roster name
   cannot inherit the former person's file token, shell preferences, study
-  decks, notifications, or subscriptions.
+  decks, notifications, subscriptions, or access to services.
 
 From the terminal, pass the version shown by the screen or
 `paapeos settings show` to refuse a change made meanwhile, for example

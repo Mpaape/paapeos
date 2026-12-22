@@ -86,6 +86,7 @@ fn href(open: &Open) -> (String, bool) {
         Open::Service(_) | Open::Services => ("/services".to_string(), false),
         Open::Settings => ("/shell#settings".to_string(), false),
         Open::Topology => ("/infra/topology".to_string(), false),
+        Open::Nothing => ("/shell".to_string(), false),
     }
 }
 
@@ -98,6 +99,7 @@ fn opens(open: &Open) -> String {
         Open::Services => "services".to_string(),
         Open::Settings => "settings".to_string(),
         Open::Topology => "place:topology".to_string(),
+        Open::Nothing => "none".to_string(),
     }
 }
 
@@ -502,6 +504,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             button role="menuitem" data-act="settings" { span { (tx.t("shell.settings")) } (line("chev")) }
                             a role="menuitem" href="/" { span { (tx.t("shell.classic")) } (line("arrow")) }
                             @if input.csrf.is_some() {
+                                a role="menuitem" href="/credentials" { span { (tx.t("credentials.title")) } (line("arrow")) }
                                 form method="post" action="/logout" {
                                     input type="hidden" name="csrf" value=[input.csrf];
                                     button role="menuitem" type="submit" { span { (tx.t("shell.sign_out")) } (line("out")) }

@@ -2,18 +2,29 @@
 //! settings, the registry, authentication and the certificate watch.
 
 use super::service_in;
+use crate::apps::AppError;
 use crate::screens::settings::{
-    self as screens, Basis, CertificateRow, NetworkService, SectionRow, ServiceRow,
+    self as screens, Basis, CertificateRow, NetworkService, SectionRow, ServiceRow, Thing,
 };
 use crate::screens::Texts;
 use crate::Service;
 use futures::future::join_all;
-use paapeos_core::config::ServiceEntry;
-use paapeos_core::model::Health;
+use paapeos_core::config::{AppEntry, ServiceEntry};
+use paapeos_core::model::{Audience, Health};
 use paapeos_core::presentation::i18n::Lang;
-use paapeos_core::presentation::ui::Screen;
+use paapeos_core::presentation::ui::{Block, Screen};
+use paapeos_core::roster::Roster;
 use paapeos_core::service::Capability;
-use paapeos_core::settings::SettingsPart;
+use paapeos_core::settings::{SettingsPart, Version};
+
+/// The narrower of two audiences: who sees an app is in its own and in its
+/// section's.
+fn stricter(one: Audience, other: Audience) -> Audience {
+    [Audience::Operator, Audience::Viewer]
+        .into_iter()
+        .find(|audience| [one, other].contains(audience))
+        .unwrap_or(Audience::Member)
+}
 
 /// The status a settings place is answered with: found, refused, or not
 /// there.
@@ -21,9 +32,22 @@ pub type Status = u16;
 
 impl Service {
     /// The settings place `part` (all parts when `None`), or its `item`.
-    /// Viewers and operators read general settings. Only an operator person
+    /// Viewers and operators read general settings, without the services
+    /// hidden from them (ADR 49); an operator, who administers them, reads
+    /// all. Only an operator person
     /// reads the roster and account links in Settings → People.
     pub async fn settings_screen(
+        &self,
+        tx: &Texts<'_>,
+        part: Option<SettingsPart>,
+        item: Option<&str>,
+    ) -> (Status, Screen) {
+        self.administered_by(tx.asker)
+            .settings_place(tx, part, item)
+            .await
+    }
+
+    async fn settings_place(
         &self,
         tx: &Texts<'_>,
         part: Option<SettingsPart>,
@@ -38,11 +62,13 @@ impl Service {
         let Some(settings) = self.settings() else {
             return (404, screens::refused(tx, "settings.not_here"));
         };
-        let current = settings.current();
-        let merged = settings.merged();
-        let ignored = settings.ignored();
+        // Nothing below names what is hidden from the reader (ADR 49).
+        let current = self.cut_version(settings.current());
+        let merged = self.cut_settings(settings.merged());
+        let file = self.cut_settings(settings.file().clone());
+        let ignored = self.cut_reason(settings.ignored());
         let basis = Basis {
-            file: settings.file(),
+            file: &file,
             merged: &merged,
             current: &current,
             ignored: ignored.as_deref(),
@@ -51,9 +77,7 @@ impl Service {
         let Some(part) = part else {
             return (200, screens::index(tx, &basis));
         };
-        if part == SettingsPart::People
-            && !(tx.asker.is_person() && tx.caller.is_some_and(|caller| caller.role.may_act()))
-        {
+        if part == SettingsPart::People && !screens::reads_roster(tx) {
             return (403, screens::refused(tx, "settings.forbidden"));
         }
         match part {
@@ -87,7 +111,11 @@ impl Service {
                 )
             }
             SettingsPart::History => match settings.history().await {
-                Ok(versions) => (200, screens::history(tx, &basis, &versions)),
+                Ok(versions) => {
+                    let versions: Vec<_> =
+                        versions.into_iter().map(|v| self.cut_version(v)).collect();
+                    (200, screens::history(tx, &basis, &versions))
+                }
                 Err(error) => (503, screens::refused(tx, &error.to_string())),
             },
             _ => (404, screens::refused(tx, "settings.not_here")),
@@ -127,7 +155,7 @@ impl Service {
         basis: &Basis<'_>,
         item: Option<&str>,
     ) -> (Status, Screen) {
-        let roster = paapeos_core::roster::Roster::from_table(basis.merged).unwrap_or_default();
+        let roster = Roster::from_table(basis.merged).unwrap_or_default();
         let (ways, sessions, credentials) = match (self.people(), tx.caller) {
             (Some(people), Some(caller)) => (
                 people.ways_in(),
@@ -149,9 +177,20 @@ impl Service {
         let Some(name) = item else {
             return (200, screens::people(tx, basis, &data));
         };
+        let (name, only_access) = match name.strip_prefix(screens::ACCESS_ITEM) {
+            Some(name) => (name, true),
+            None => (name, false),
+        };
         let Some(person) = roster.get(name) else {
             return (404, screens::refused(tx, "settings.not_here"));
         };
+        let things = match self.things(basis.merged, basis.file, basis.current).await {
+            Ok(things) => things,
+            Err(error) => return (503, screens::refused(tx, &error.to_string())),
+        };
+        if only_access {
+            return (200, screens::access(tx, basis, person, &things));
+        }
         let services: Vec<ServiceEntry> = basis
             .merged
             .get("services")
@@ -160,7 +199,80 @@ impl Service {
             .flatten()
             .filter_map(|entry| entry.clone().try_into().ok())
             .collect();
-        (200, screens::person(tx, basis, &data, person, &services))
+        (
+            200,
+            screens::person(tx, basis, &data, person, &services, &things),
+        )
+    }
+
+    /// Everything of the house an access rule can be about, by name:
+    /// services (one left out too), links and installed apps.
+    ///
+    /// # Errors
+    ///
+    /// When the installed apps cannot be read.
+    pub(crate) async fn things(
+        &self,
+        merged: &toml::Table,
+        file: &toml::Table,
+        current: &Version,
+    ) -> Result<Vec<Thing>, AppError> {
+        let listed = |table: &toml::Table, key: &str| {
+            table
+                .get(key)
+                .and_then(toml::Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let entries = listed(merged, "services")
+            .into_iter()
+            .chain(listed(file, "services"))
+            .filter_map(|entry| entry.try_into::<ServiceEntry>().ok())
+            .chain(
+                current
+                    .overlay
+                    .services
+                    .values()
+                    .filter_map(|change| change.entry.clone()),
+            );
+        let mut things: Vec<Thing> = Vec::new();
+        let services = entries
+            .map(|entry| Thing::service(&entry.id, entry.display_name()))
+            // The services of `[providers]`, read as services.
+            .chain(
+                self.registry()
+                    .iter()
+                    .map(|info| Thing::service(&info.id, &info.name)),
+            );
+        for service in services {
+            if !things.iter().any(|thing| thing.id == service.id) {
+                things.push(service);
+            }
+        }
+        things.extend(
+            listed(merged, "apps")
+                .into_iter()
+                .filter_map(|entry| entry.try_into::<AppEntry>().ok())
+                .map(|link| Thing::link(&link.name)),
+        );
+        if let Some(apps) = self.installed_apps() {
+            // Also one hidden from the operator who sets its rule.
+            for app in apps.every().await? {
+                let info = &app.manifest.app;
+                let section = apps
+                    .sections()
+                    .get(info.section.as_str())
+                    .map_or(Audience::Member, |section| section.audience);
+                things.push(Thing {
+                    kind: "app",
+                    id: info.id.to_string(),
+                    name: info.name.clone(),
+                    audience: stricter(info.audience, section),
+                });
+            }
+        }
+        things.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(things)
     }
 
     async fn services_place(
@@ -236,7 +348,25 @@ impl Service {
                     Some(row) => {
                         let adapter = adapters.iter().find(|a| a.name == row.entry.adapter);
                         let in_file = service_in(basis.file, item).is_some();
-                        (200, screens::service(tx, basis, row, adapter, in_file))
+                        let mut screen = screens::service(tx, basis, row, adapter, in_file);
+                        if screens::reads_roster(tx) {
+                            let roster = Roster::from_table(basis.merged).unwrap_or_default();
+                            let thing = Thing::service(item, row.entry.display_name());
+                            let capabilities = adapter.map_or(&[][..], |a| &a.capabilities);
+                            let access =
+                                screens::who_may_use(tx, basis, &roster, &thing, capabilities);
+                            // After what it is, before what changes it.
+                            let details = tx.t("settings.details");
+                            let at = screen
+                                .blocks
+                                .iter()
+                                .position(
+                                    |b| matches!(b, Block::Table { title, .. } if *title == details),
+                                )
+                                .map_or(screen.blocks.len(), |at| at + 1);
+                            screen.blocks.splice(at..at, access);
+                        }
+                        (200, screen)
                     }
                     None => (404, screens::refused(tx, "settings.not_here")),
                 }
