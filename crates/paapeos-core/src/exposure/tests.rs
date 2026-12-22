@@ -27,6 +27,7 @@ fn route(name: &str, host: &str) -> Route {
         hosts: vec![host.into()],
         service: None,
         addresses: vec!["192.0.2.30".into()],
+        backends: vec![],
         public: None,
         sign_in: None,
         allow_list: vec![],
@@ -255,6 +256,125 @@ fn a_firewall_opening_to_the_service_reaches_the_internet() {
     }]);
     let result = compare(&house(), &[subject("nas", url)], &[], &seen, NOW);
     assert_eq!(result.services[0].findings[0].slug(), "published_beyond");
+}
+
+#[test]
+fn a_backend_is_a_service_only_with_the_same_host_and_port() {
+    let url = "http://192.0.2.10:3000";
+    let leads = |url: &str, backend: &str| {
+        let mut tunnel = route("tunnel/wiki", "wiki.example.org");
+        tunnel.kind = RouteKind::Tunnel;
+        tunnel.addresses.clear();
+        tunnel.backends = vec![backend.into()];
+        let seen = observed(vec![tunnel], vec![("wiki", probe(url))]);
+        let result = compare(&house(), &[subject("wiki", url)], &[], &seen, NOW);
+        result.services[0].observed == Some(Reach::Internet)
+    };
+    assert!(leads(url, "192.0.2.10:3000"));
+    // Another service of the same machine, and a backend without a port.
+    assert!(!leads(url, "192.0.2.10:3001"));
+    assert!(!leads(url, "192.0.2.10"));
+    assert!(!leads(url, "192.0.2.11:3000"));
+    // The port a scheme stands for.
+    assert!(leads("https://wiki.lan/start", "WIKI.lan:443"));
+    assert!(leads("http://wiki.lan", "wiki.lan:80"));
+    assert!(!leads("https://wiki.lan", "wiki.lan:80"));
+    assert!(leads("http://[2001:db8::10]:3000", "[2001:db8::10]:3000"));
+    // The proxy's own machine is not paapeOS's.
+    assert!(!leads("http://localhost:3000", "localhost:3000"));
+    assert!(!leads("http://127.0.0.1:3000", "127.0.0.1:3000"));
+}
+
+fn forward(port: &str, to: &str) -> Opening {
+    Opening {
+        id: "7".into(),
+        zone: "WAN".into(),
+        protocol: "TCP".into(),
+        port: port.into(),
+        from: "any".into(),
+        to: to.into(),
+        forward: true,
+        description: String::new(),
+    }
+}
+
+#[test]
+fn a_forward_to_the_proxy_publishes_every_service_behind_it() {
+    let services = [
+        subject("player", "https://player.home.example.org"),
+        subject("wiki", "http://192.0.2.10:3000"),
+        subject("nas", "https://192.0.2.50"),
+    ];
+    let mut wiki = route("wiki", "wiki.home.example.org");
+    wiki.backends = vec!["192.0.2.10:3000".into()];
+    let found = |routes: Vec<Route>, opening: Opening| -> Vec<String> {
+        let mut seen = observed(routes, vec![]);
+        seen.openings = Some(vec![opening]);
+        let mut out: Vec<String> = compare(&house(), &services, &[], &seen, NOW)
+            .services
+            .into_iter()
+            .filter(|s| {
+                s.findings
+                    == [Finding::PublishedBeyond {
+                        via: "firewall".into(),
+                        name: "7".into(),
+                        reach: Reach::Internet,
+                    }]
+            })
+            .map(|s| s.service.id)
+            .collect();
+        out.sort();
+        out
+    };
+    let player = route("player", "player.home.example.org");
+    let routes = vec![player.clone(), wiki.clone()];
+    assert_eq!(
+        found(routes.clone(), forward("443", "192.0.2.30")),
+        ["player", "wiki"]
+    );
+    assert_eq!(
+        found(routes.clone(), forward("8443", "192.0.2.30:443")),
+        ["player", "wiki"]
+    );
+    assert!(found(routes, forward("443", "192.0.2.31")).is_empty());
+
+    // A proxy that says its port: another port of its machine is not it,
+    // and a range that is not read is not taken for closed.
+    let mut on_443 = player.clone();
+    on_443.addresses = vec!["192.0.2.30:443".into()];
+    let one = |opening| found(vec![on_443.clone()], opening);
+    assert_eq!(one(forward("443", "192.0.2.30")), ["player"]);
+    assert!(one(forward("22", "192.0.2.30")).is_empty());
+    assert!(one(forward("443", "192.0.2.30:22")).is_empty());
+    assert_eq!(one(forward("400-500", "192.0.2.30")), ["player"]);
+
+    // Two IPv6 addresses of one network are two addresses.
+    let mut six = player.clone();
+    six.addresses = vec!["2001:db8::30".into()];
+    assert_eq!(
+        found(vec![six.clone()], forward("443", "2001:db8::30")),
+        ["player"]
+    );
+    assert!(found(vec![six], forward("443", "2001:db8::31")).is_empty());
+
+    // The proxy lets only the house in, and sees who asks.
+    let mut fenced = player;
+    fenced.allow_list = vec![Network::parse("192.0.2.0/24").unwrap()];
+    fenced.client_address = Some(true);
+    assert!(found(vec![fenced.clone()], forward("443", "192.0.2.30")).is_empty());
+    fenced.client_address = Some(false);
+    assert_eq!(
+        found(vec![fenced], forward("443", "192.0.2.30")),
+        ["player"]
+    );
+}
+
+#[test]
+fn a_route_kept_without_backends_still_reads() {
+    let mut value = serde_json::to_value(route("wiki", "wiki.example.org")).unwrap();
+    value.as_object_mut().unwrap().remove("backends");
+    let read: Route = serde_json::from_value(value).unwrap();
+    assert!(read.backends.is_empty());
 }
 
 #[test]

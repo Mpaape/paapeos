@@ -139,6 +139,12 @@ pub struct Route {
     /// The addresses it answers on.
     #[serde(default)]
     pub addresses: Vec<String>,
+    /// Where it sends what it receives, as `host:port`: a service whose own
+    /// address has that host and that port is behind this route. An address
+    /// of the proxy's own machine (`localhost`) means nothing here, so an
+    /// adapter that knows the machine writes the machine's address instead.
+    #[serde(default)]
+    pub backends: Vec<String>,
     /// Whether it is published to the internet, when the source says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public: Option<bool>,
@@ -264,6 +270,44 @@ pub fn host_of(url: &str) -> Option<String> {
         authority.split(':').next()?
     };
     (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
+/// The host and the port, when it has one, of an address, of `host:port` or
+/// of a URL without the port its scheme stands for.
+fn endpoint(text: &str) -> Option<(String, Option<u16>)> {
+    // A bare IPv6 address has colons and no port.
+    if let Ok(address) = text.parse::<IpAddr>() {
+        return Some((address.to_string(), None));
+    }
+    let rest = text.split_once("://").map_or(text, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let after_host = authority.rsplit_once(']').map_or(authority, |(_, a)| a);
+    let port = after_host
+        .rsplit_once(':')
+        .and_then(|(_, p)| p.parse().ok());
+    Some((host_of(text)?, port))
+}
+
+/// Whether `backend` (`host:port`) is the address `url` of a service: the
+/// same host and the same port, never the host alone, because one machine
+/// runs many services. An address of the proxy's own machine matches none.
+fn is_backend(url: &str, backend: &str) -> bool {
+    let Some((host, Some(port))) = endpoint(backend) else {
+        return false;
+    };
+    if host == "localhost"
+        || host
+            .parse::<IpAddr>()
+            .is_ok_and(|a| a.is_loopback() || a.is_unspecified())
+    {
+        return false;
+    }
+    let known = match url.split_once("://").map(|(scheme, _)| scheme) {
+        Some("https") => Some(443),
+        Some("http") => Some(80),
+        _ => None,
+    };
+    endpoint(url).is_some_and(|(own, own_port)| own == host && own_port.or(known) == Some(port))
 }
 
 /// Everything observed, as the use case gathered it.
@@ -499,17 +543,53 @@ pub fn route_reach(house: &House, route: &Route) -> Option<Reach> {
             places.into_iter().map(Reach::of).max()
         }
     }?;
-    let limited = !route.allow_list.is_empty()
+    Some(if limited(house, route) {
+        Reach::House
+    } else {
+        wide
+    })
+}
+
+/// Whether `route` lets in house networks only, with an allow-list that
+/// holds because the proxy sees each client's own address.
+fn limited(house: &House, route: &Route) -> bool {
+    !route.allow_list.is_empty()
         && route.client_address == Some(true)
         && route.allow_list.iter().all(|network| {
             house.owns_network(network)
                 || place(house, network.address) == Place::House && network.prefix >= 8
-        });
-    Some(if limited { Reach::House } else { wide })
+        })
 }
 
-fn leads_to(service: &Subject, named: Option<&String>, hosts: &[String]) -> bool {
+/// Whether what `opening` lets in arrives at an address `route` answers on.
+/// The ports must agree when both are known; one that is not known (a range,
+/// a proxy that does not say) is not taken for a closed one.
+fn opens(opening: &Opening, route: &Route) -> bool {
+    let Some((to, port)) = endpoint(&opening.to) else {
+        return false;
+    };
+    let port = port.or_else(|| opening.port.parse().ok());
+    route
+        .addresses
+        .iter()
+        .filter_map(|address| endpoint(address))
+        .any(|(host, own)| host == to && own.zip(port).is_none_or(|(own, port)| own == port))
+}
+
+fn leads_to(
+    service: &Subject,
+    named: Option<&String>,
+    hosts: &[String],
+    backends: &[String],
+) -> bool {
     if named.is_some_and(|id| *id == service.id) {
+        return true;
+    }
+    if service
+        .url
+        .as_ref()
+        .is_some_and(|url| backends.iter().any(|backend| is_backend(url, backend)))
+    {
         return true;
     }
     service.host().is_some_and(|host| {
@@ -602,7 +682,14 @@ fn one(
         .published
         .routes
         .iter()
-        .filter(|route| leads_to(service, route.service.as_ref(), &route.hosts))
+        .filter(|route| {
+            leads_to(
+                service,
+                route.service.as_ref(),
+                &route.hosts,
+                &route.backends,
+            )
+        })
         .cloned()
         .collect();
     for route in &routes {
@@ -627,7 +714,7 @@ fn one(
         .is_some_and(|p| p.answers && p.asks_sign_in == Some(false));
     for listener in &observed.published.listeners {
         let hosts: Vec<String> = listener.addresses.clone();
-        if !leads_to(service, listener.service.as_ref(), &hosts) {
+        if !leads_to(service, listener.service.as_ref(), &hosts, &[]) {
             continue;
         }
         let reach = listener
@@ -646,8 +733,15 @@ fn one(
     }
     if let Some(openings) = &observed.openings {
         for opening in openings {
-            let to = host_of(&opening.to).unwrap_or_else(|| opening.to.clone());
-            if service.host().is_some_and(|host| host == to) {
+            let to = endpoint(&opening.to).map_or_else(|| opening.to.clone(), |(host, _)| host);
+            // A forward to the proxy publishes every service behind it,
+            // except where the proxy itself lets only the house in.
+            let through_a_proxy = || {
+                routes
+                    .iter()
+                    .any(|route| opens(opening, route) && !limited(house, route))
+            };
+            if service.host().is_some_and(|host| host == to) || through_a_proxy() {
                 let reach = if opening.from == "any" {
                     Reach::Internet
                 } else {
