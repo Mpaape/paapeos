@@ -127,6 +127,21 @@ impl ClientError {
         }
     }
 
+    /// Whether the connection failed only because nobody this client trusts
+    /// signed the server's certificate, which trusting its authority
+    /// ([`ClientConfig::extra_ca_pem`](crate::ClientConfig::extra_ca_pem))
+    /// repairs. An authority made again under the same name counts: its
+    /// signatures do not match the one that is trusted. A certificate that
+    /// expired, or is for another name, does not.
+    #[must_use]
+    pub fn untrusted_authority(&self) -> bool {
+        // The TLS library's own words are all the HTTP client passes on.
+        matches!(self, ClientError::Unreachable(reason)
+            if ["UnknownIssuer", "BadSignature"]
+                .iter()
+                .any(|why| reason.ends_with(&format!("invalid peer certificate: {why}"))))
+    }
+
     /// The action catalog's error envelope, when the call was one of its.
     #[must_use]
     pub fn envelope(&self) -> Option<&paapeos_core::api::actions::ErrorBody> {
@@ -245,6 +260,18 @@ mod tests {
         assert_eq!(error, ClientError::NotFound("/api/v1/history/x".into()));
         let error = ClientError::from_status(500, "/x", "oops");
         assert_eq!(error.kind(), "status");
+    }
+
+    // The words themselves are held to a real TLS server in
+    // crates/paapeos-android/tests/house_authority.rs.
+    #[test]
+    fn only_an_unknown_signer_is_an_untrusted_authority() {
+        let failed = |why: &str| ClientError::Unreachable(format!("connection failed: {why}"));
+        assert!(failed("invalid peer certificate: UnknownIssuer").untrusted_authority());
+        assert!(failed("invalid peer certificate: BadSignature").untrusted_authority());
+        assert!(!failed("invalid peer certificate: NotValidForName").untrusted_authority());
+        assert!(!failed("connection refused").untrusted_authority());
+        assert!(!ClientError::Timeout("/UnknownIssuer".into()).untrusted_authority());
     }
 
     #[test]
