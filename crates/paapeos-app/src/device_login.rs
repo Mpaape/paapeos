@@ -27,8 +27,11 @@
 //! memory: a restart of the server cancels them, and the device asks again.
 //! Every request, approval, denial and expiry is audited.
 
+use crate::credentials::{granted_reads, reading};
 use crate::{ActionLimit, Admission, Throttle};
+use paapeos_core::credentials::holder;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
+use paapeos_core::people::Own;
 use paapeos_core::ports::AuditLog;
 use paapeos_core::session::{SecretDigest, SessionKind};
 use std::sync::Arc;
@@ -251,10 +254,16 @@ pub struct Approver {
     pub origin_role: Role,
     /// A rough name for their device.
     pub device: String,
+    /// Whether this is a person signed in as themselves: only a person may
+    /// grant a program what is their own (ADR 31, ADR 52).
+    pub by_person: bool,
+    /// Their access generation in the roster, when they are one of its
+    /// people (ADR 44).
+    pub owner_generation: Option<u64>,
 }
 
 /// What a person decides.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
     /// Let the device in.
     Approve {
@@ -264,6 +273,9 @@ pub enum Decision {
         /// `paapeos_app::sessions::NewSession::remember`). A program's
         /// credential always does.
         remember: bool,
+        /// What a program reads of the approver's own things (ADR 52);
+        /// nothing when empty. A browser takes none.
+        reads: Vec<Own>,
     },
     /// Turn it away.
     Deny,
@@ -327,6 +339,10 @@ pub struct Grant {
     /// without one, that token's origin (`token:…`): the session lasts only
     /// while what approved it does.
     pub approved_by: Option<String>,
+    /// What a program reads of its approver's own things (ADR 52).
+    pub reads: Vec<Own>,
+    /// The approver's access generation, when they granted `reads`.
+    pub owner_generation: Option<u64>,
     /// Whether the approver asked that a browser stay signed in.
     pub remember: bool,
 }
@@ -423,7 +439,7 @@ fn program_name(approver: &str, pending: &Pending, name: Option<&str>) -> String
         return approver.to_string();
     }
     // A program approving another acts for the same person.
-    let approver = paapeos_core::credentials::holder(approver);
+    let approver = holder(approver);
     match name.map(str::trim).filter(|name| !name.is_empty()) {
         Some(name) => format!("{approver}/{name}"),
         None => format!(
@@ -509,8 +525,10 @@ impl Pending {
 ///     origin: "token:0011".into(),
 ///     origin_role: Role::Operator,
 ///     device: "Firefox · Android".into(),
+///     by_person: true,
+///     owner_generation: None,
 /// };
-/// let viewer = Decision::Approve { role: Role::Viewer, remember: false };
+/// let viewer = Decision::Approve { role: Role::Viewer, remember: false, reads: vec![] };
 /// logins.decide(&phone, "bcdf-ghjk", viewer, 1_010).await.unwrap();
 /// let kind = SessionKind::Device;
 /// let Poll::Approved(grant) = logins.poll("r1", &secret, kind, 1_020).await.unwrap() else { panic!() };
@@ -654,6 +672,8 @@ impl DeviceLogins {
                 device,
                 approved_from: by.device.clone(),
                 approved_by: Some(by.origin.clone()),
+                reads: Vec::new(),
+                owner_generation: None,
                 remember: true,
             },
             Some(person) => Grant {
@@ -668,6 +688,8 @@ impl DeviceLogins {
                 // Shown in the person's own list of devices: who let it in.
                 approved_from: format!("{}, {}", by.principal.name, by.device),
                 approved_by: None,
+                reads: Vec::new(),
+                owner_generation: None,
                 remember: true,
             },
         };
@@ -1047,32 +1069,45 @@ impl DeviceLogins {
             )));
         }
         self.admit_lookup(&by.principal, now).await?;
-        if let Decision::Approve { role, .. } = decision {
-            if !role.for_people() || role > by.principal.role {
+        let mut reads = Vec::new();
+        if let Decision::Approve {
+            role, reads: asked, ..
+        } = &decision
+        {
+            if !role.for_people() || *role > by.principal.role {
                 return Err(DeviceError::NotAllowed(format!(
                     "a {} may grant at most the role {}",
                     by.principal.role.slug(),
                     by.principal.role.slug()
                 )));
             }
+            reads = granted_reads(asked, by.by_person)
+                .map_err(|error| DeviceError::NotAllowed(error.to_string()))?;
         }
         let code = normalize_user_code(code).ok_or(DeviceError::NotFound)?;
         let mut requests = self.requests.lock().await;
         self.expire(&mut requests, now).await;
         let index = find(&requests, &code, now).ok_or(DeviceError::NotFound)?;
         let pending = &mut requests[index];
+        if !reads.is_empty() && pending.kind != SessionKind::Device {
+            return Err(DeviceError::NotAllowed(
+                "only a program is granted what to read: a browser signs in as yourself"
+                    .to_string(),
+            ));
+        }
         let (action, target, state) = match decision {
-            Decision::Approve { role, remember } => (
+            Decision::Approve { role, remember, .. } => (
                 APPROVE_ACTION,
                 format!(
-                    "{} as {}{}",
+                    "{} as {}{}{}",
                     pending.describe(),
                     role.slug(),
                     if remember && pending.kind == SessionKind::Browser {
                         ", remembered"
                     } else {
                         ""
-                    }
+                    },
+                    reading(holder(&by.principal.name), &reads)
                 ),
                 State::Approved(Box::new(Grant {
                     principal: Principal {
@@ -1085,6 +1120,8 @@ impl DeviceLogins {
                     device: pending.device.clone(),
                     approved_from: by.device.clone(),
                     approved_by: by.session.clone().or_else(|| Some(by.origin.clone())),
+                    owner_generation: by.owner_generation.filter(|_| !reads.is_empty()),
+                    reads,
                     remember,
                 })),
             ),
@@ -1180,6 +1217,9 @@ impl DeviceLogins {
             // Shown in the person's own list of devices: who let it in.
             approved_from: format!("{}, {}", by.principal.name, by.device),
             approved_by: None,
+            // Nobody grants what is another person's.
+            reads: Vec::new(),
+            owner_generation: None,
             remember,
         }));
         let admitted = Admitted {
@@ -1463,6 +1503,8 @@ mod tests {
             origin: "token:0011".to_string(),
             origin_role: role,
             device: "Firefox · Android".to_string(),
+            by_person: true,
+            owner_generation: None,
         }
     }
 
@@ -1623,6 +1665,7 @@ mod tests {
         let viewer = Decision::Approve {
             role: Role::Viewer,
             remember: false,
+            reads: Vec::new(),
         };
         logins
             .decide(&issuer, "BCDFGHJK", viewer, 13)
@@ -1717,6 +1760,7 @@ mod tests {
                 Decision::Approve {
                     role: Role::Operator,
                     remember: false,
+                    reads: Vec::new(),
                 },
                 3,
             )
@@ -1794,7 +1838,8 @@ mod tests {
                     "BCDFGHJK",
                     Decision::Approve {
                         role: Role::Operator,
-                        remember: false
+                        remember: false,
+                        reads: Vec::new(),
                     },
                     1
                 )
@@ -1808,7 +1853,8 @@ mod tests {
                     "BCDFGHJK",
                     Decision::Approve {
                         role: Role::Unknown,
-                        remember: false
+                        remember: false,
+                        reads: Vec::new(),
                     },
                     1
                 )
@@ -1831,6 +1877,7 @@ mod tests {
                 Decision::Approve {
                     role: Role::Viewer,
                     remember: false,
+                    reads: Vec::new(),
                 },
                 3,
             )
@@ -1866,7 +1913,8 @@ mod tests {
                         "BCDFGHJK",
                         Decision::Approve {
                             role: Role::Machine,
-                            remember: false
+                            remember: false,
+                            reads: Vec::new(),
                         },
                         1
                     )
@@ -1883,6 +1931,7 @@ mod tests {
             Decision::Approve {
                 role: Role::Machine,
                 remember: false,
+                reads: Vec::new(),
             },
             Decision::Deny,
         ] {
@@ -2007,7 +2056,8 @@ mod tests {
                     "BCDFGHJK",
                     Decision::Approve {
                         role: Role::Viewer,
-                        remember: false
+                        remember: false,
+                        reads: Vec::new(),
                     },
                     REQUEST_TTL
                 )
@@ -2048,6 +2098,7 @@ mod tests {
                 Decision::Approve {
                     role: Role::Viewer,
                     remember: false,
+                    reads: Vec::new(),
                 },
                 1_001,
             )
@@ -2188,7 +2239,8 @@ mod tests {
                     "BCDFGHJK",
                     Decision::Approve {
                         role: Role::Viewer,
-                        remember: false
+                        remember: false,
+                        reads: Vec::new(),
                     },
                     1
                 )
@@ -2261,6 +2313,7 @@ mod tests {
                 Decision::Approve {
                     role: Role::Viewer,
                     remember: false,
+                    reads: Vec::new(),
                 },
                 1,
             )
@@ -2296,6 +2349,7 @@ mod tests {
                 Decision::Approve {
                     role: Role::Viewer,
                     remember: false,
+                    reads: Vec::new(),
                 },
                 1,
             )
@@ -2592,5 +2646,105 @@ mod tests {
         assert!(audited.iter().any(|(actor, action, outcome)| actor == "ana"
             && action == ENROL_ACTION
             && outcome == "failed"));
+    }
+
+    fn reading_(reads: Vec<Own>) -> Decision {
+        Decision::Approve {
+            role: Role::Viewer,
+            remember: false,
+            reads,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_person_grants_their_own_program_what_it_reads_of_theirs() {
+        let Lab { logins, audit } = lab();
+        logins
+            .request(ask("r", 1, "BCDFGHJK", SessionKind::Device), 0)
+            .await
+            .unwrap();
+        let phone = Approver {
+            owner_generation: Some(3),
+            ..approver(Role::Operator)
+        };
+        let reads = vec![Own::Study, Own::Messages, Own::Study];
+        logins
+            .decide_named(&phone, "BCDFGHJK", reading_(reads), Some("laptop"), 1)
+            .await
+            .unwrap();
+        let Poll::Approved(grant) = logins
+            .poll("r", &digest(1), SessionKind::Device, 9)
+            .await
+            .unwrap()
+        else {
+            panic!("approved");
+        };
+        assert_eq!(grant.principal.name, "phone/laptop");
+        assert_eq!(grant.reads, [Own::Messages, Own::Study]);
+        assert_eq!(grant.owner_generation, Some(3));
+        let events = AuditLog::recent(audit.as_ref(), 10).await.unwrap();
+        let approved = events
+            .iter()
+            .find(|event| event.action == APPROVE_ACTION)
+            .unwrap();
+        assert!(
+            approved
+                .target
+                .ends_with(" as viewer, reading phone's messages and study"),
+            "{}",
+            approved.target
+        );
+    }
+
+    #[tokio::test]
+    async fn what_is_not_the_approvers_to_grant_is_refused_and_nothing_is_decided() {
+        let Lab { logins, audit } = lab();
+        logins
+            .request(ask("program", 1, "BCDFGHJK", SessionKind::Device), 0)
+            .await
+            .unwrap();
+        logins
+            .request(ask("browser", 2, "CDFGHJKL", SessionKind::Browser), 0)
+            .await
+            .unwrap();
+        // A program acting for someone grants nothing of theirs.
+        let program = Approver {
+            by_person: false,
+            ..approver(Role::Operator)
+        };
+        for (by, code, reads) in [
+            (&program, "BCDFGHJK", vec![Own::Messages]),
+            // A kind this build does not know.
+            (&approver(Role::Operator), "BCDFGHJK", vec![Own::Unknown]),
+            // A browser is the approver themselves.
+            (&approver(Role::Operator), "CDFGHJKL", vec![Own::Messages]),
+        ] {
+            assert!(matches!(
+                logins.decide(by, code, reading_(reads), 1).await,
+                Err(DeviceError::NotAllowed(_))
+            ));
+        }
+        assert!(!actions(&audit)
+            .await
+            .iter()
+            .any(|(_, action, _)| action == APPROVE_ACTION));
+        // Without reads there is no grant, and nobody's generation.
+        let by = Approver {
+            owner_generation: Some(3),
+            ..program
+        };
+        logins
+            .decide(&by, "BCDFGHJK", reading_(Vec::new()), 2)
+            .await
+            .unwrap();
+        let Poll::Approved(grant) = logins
+            .poll("program", &digest(1), SessionKind::Device, 9)
+            .await
+            .unwrap()
+        else {
+            panic!("approved");
+        };
+        assert!(grant.reads.is_empty());
+        assert_eq!(grant.owner_generation, None);
     }
 }

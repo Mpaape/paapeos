@@ -1373,6 +1373,19 @@ async fn sessions(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
             if !tags.is_empty() {
                 device = format!("{device} ({})", tags.join(", "));
             }
+            // What of their own a program's approver let it read (ADR 52).
+            if !session.reads.is_empty() {
+                let what: Vec<String> = session
+                    .reads
+                    .iter()
+                    .map(|own| ctx.t(&format!("own.{}", own.slug())))
+                    .collect();
+                let reads = ctx
+                    .t("sessions.reads")
+                    .replace("{person}", paapeos_core::credentials::holder(&session.name))
+                    .replace("{what}", &what.join(", "));
+                device = format!("{device} · {reads}");
+            }
             vec![
                 Cell::code(&session.id),
                 Cell::text(device),

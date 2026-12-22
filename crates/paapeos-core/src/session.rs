@@ -15,6 +15,7 @@
 //! the business of the front end that serves it.
 
 use crate::model::{time, Principal, Role};
+use crate::people::Own;
 use crate::Section;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -286,6 +287,15 @@ pub struct SessionRecord {
     /// ends when that token leaves the configuration or is replaced.
     #[serde(default)]
     pub approved_by: Option<String>,
+    /// What a program approved from another device reads of its
+    /// approver's own things (ADR 52): nothing when empty.
+    #[serde(default)]
+    pub reads: Vec<Own>,
+    /// The approver's access generation in the roster when they granted
+    /// `reads`: the session ends when it changes. `None` for someone who is
+    /// not one of its people, and when nothing was granted.
+    #[serde(default)]
+    pub owner_generation: Option<u64>,
     /// Whether the person asked to stay signed in on this device: the
     /// session then renews itself as it is used, up to a limit.
     pub remember: bool,
@@ -316,6 +326,7 @@ impl SessionRecord {
             kind: self.kind,
             device: self.device.clone(),
             approved_from: self.approved_from.clone(),
+            reads: self.reads.clone(),
             remember: self.remember,
             created_at: time::rfc3339(self.created_at),
             last_used_at: time::rfc3339(self.last_used_at),
@@ -343,6 +354,9 @@ pub struct SessionInfo {
     /// The device that approved this one, when it was opened that way.
     #[serde(default)]
     pub approved_from: Option<String>,
+    /// What a program reads of its approver's own things (ADR 52).
+    #[serde(default)]
+    pub reads: Vec<Own>,
     /// Whether the session renews itself as it is used.
     pub remember: bool,
     /// When it was opened, as an RFC 3339 timestamp in UTC.
@@ -616,6 +630,8 @@ mod tests {
             device: "Firefox · Android".to_string(),
             approved_from: None,
             approved_by: None,
+            reads: Vec::new(),
+            owner_generation: None,
             remember: true,
             created_at: 0,
             last_used_at: 60,
@@ -632,6 +648,15 @@ mod tests {
         let stored = serde_json::to_string(&record).unwrap();
         let back: SessionRecord = serde_json::from_str(&stored).unwrap();
         assert_eq!(back, record);
+        // A record kept before a program could be granted anything still
+        // loads, and reads nothing.
+        let mut old: serde_json::Value = serde_json::from_str(&stored).unwrap();
+        let fields = old.as_object_mut().unwrap();
+        assert!(fields.remove("reads").is_some());
+        assert!(fields.remove("owner_generation").is_some());
+        let old: SessionRecord = serde_json::from_value(old).unwrap();
+        assert!(old.reads.is_empty());
+        assert_eq!(old, record);
     }
 
     #[test]
