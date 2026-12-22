@@ -839,12 +839,15 @@ fn qbittorrent(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
 
 fn seerr(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
-        requests: Some(Arc::new(Seerr::new(
-            cx.client.clone(),
-            url(entry),
-            entry.name.as_deref(),
-            required_token(entry)?,
-        ))),
+        requests: Some(Arc::new(
+            Seerr::new(
+                cx.client.clone(),
+                url(entry),
+                entry.name.as_deref(),
+                required_token(entry)?,
+            )
+            .with_request_id(&entry.id),
+        )),
         ..Plug::default()
     })
 }

@@ -1,0 +1,186 @@
+//! Media acquisition. An operator may delegate this one action to a
+//! particular viewer device session, never to a viewer name.
+use crate::{ActionError, Admission, Service};
+use futures::future::join_all;
+use paapeos_core::media_requests::{Availability, Kind, Search, Selection, Source};
+use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
+use paapeos_core::ports::{ProviderError, ProviderResult};
+use std::time::Instant;
+
+/// Why a request could not be submitted.
+#[derive(Debug)]
+pub enum RequestError {
+    /// Authentication, permissions or a blocked title.
+    Forbidden,
+    /// Missing confirmation or invalid selection.
+    Invalid,
+    /// The chosen source does not exist.
+    Missing,
+    /// The provider did not confirm submission.
+    Upstream,
+    /// The caller was throttled or the audit log was unavailable.
+    Action(ActionError),
+}
+
+impl Service {
+    /// Grant only media requests to these comma-separated device session
+    /// identifiers. The empty list denies all viewer writes.
+    #[must_use]
+    pub fn with_media_request_sessions(mut self, sessions: &str) -> Self {
+        self.media_request_sessions = sessions
+            .split(',')
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .collect();
+        self
+    }
+
+    fn may_request(&self, who: &Principal, device: Option<&str>) -> bool {
+        self.audit_log.is_some()
+            && (who.role.may_act()
+                || (who.role == Role::Viewer
+                    && device
+                        .is_some_and(|id| self.media_request_sessions.iter().any(|v| v == id))))
+    }
+
+    /// Find works and report whether this caller may request them. Only a
+    /// verified, live device session may be passed as device.
+    ///
+    /// # Errors
+    ///
+    /// Only media readers may search. The query must be short and nonempty.
+    pub async fn search_media_requests(
+        &self,
+        who: &Principal,
+        device: Option<&str>,
+        query: &str,
+    ) -> ProviderResult<Search> {
+        if !who.role.may_read() {
+            return Err(ProviderError::Unauthorized("media reader required".into()));
+        }
+        let query = query.trim();
+        if query.is_empty() || query.chars().count() > 120 || query.chars().any(char::is_control) {
+            return Err(ProviderError::Invalid("invalid search text".into()));
+        }
+        let sources = self.providers.requests.iter().filter_map(|source| {
+            let id = source.request_id()?.to_owned();
+            Some(async move {
+                let (items, error) =
+                    match tokio::time::timeout(self.limit, source.search_titles(query)).await {
+                        Ok(Ok(items)) => (items, None),
+                        _ => (Vec::new(), Some("search unavailable".to_string())),
+                    };
+                Source {
+                    id,
+                    name: source.name(),
+                    url: source.request_url(),
+                    items,
+                    error,
+                }
+            })
+        });
+        Ok(Search {
+            sources: join_all(sources).await,
+            can_request: self.may_request(who, device),
+        })
+    }
+
+    /// Submit an explicitly confirmed selection. Only the authentication
+    /// layer may supply a verified live device session.
+    ///
+    /// # Errors
+    ///
+    /// Refused, invalid, throttled, unavailable source, or audit failure.
+    pub async fn request_media(
+        &self,
+        who: &Principal,
+        device: Option<&str>,
+        source: &str,
+        selection: &Selection,
+    ) -> Result<Availability, RequestError> {
+        let Some(audit) = &self.audit_log else {
+            return Err(RequestError::Action(ActionError::NotAudited(
+                "media request audit unavailable".into(),
+            )));
+        };
+        let target: String = source.escape_default().take(80).collect();
+        let record = |outcome| {
+            let event = AuditEvent {
+                id: String::new(),
+                via: None,
+                reason: None,
+                actor: who.name.clone(),
+                at: time::rfc3339(time::now_unix()),
+                action: "media.request".into(),
+                target: format!("{target} {:?} {}", selection.kind, selection.id),
+                operation: None,
+                outcome,
+            };
+            async move {
+                audit.record(event.clone()).await.map_err(|_| {
+                    RequestError::Action(ActionError::NotAudited(
+                        "media request audit unavailable".into(),
+                    ))
+                })?;
+                self.ran(&event).await;
+                Ok::<(), RequestError>(())
+            }
+        };
+        match self
+            .throttle
+            .admit(&who.name, self.action_limit, Instant::now())
+        {
+            Admission::Allowed => {}
+            Admission::FirstOver(retry_after) => {
+                record(AuditOutcome::Refused("request limit exceeded".into())).await?;
+                return Err(RequestError::Action(ActionError::TooMany { retry_after }));
+            }
+            Admission::Over(retry_after) => {
+                return Err(RequestError::Action(ActionError::TooMany { retry_after }))
+            }
+        }
+        if !self.may_request(who, device) {
+            record(AuditOutcome::Refused("device not granted requests".into())).await?;
+            return Err(RequestError::Forbidden);
+        }
+        if !selection.confirm
+            || selection.id == 0
+            || selection.all_seasons != (selection.kind == Kind::Tv)
+        {
+            record(AuditOutcome::Refused(
+                "invalid or unconfirmed selection".into(),
+            ))
+            .await?;
+            return Err(RequestError::Invalid);
+        }
+        let Some(provider) = self
+            .providers
+            .requests
+            .iter()
+            .find(|p| p.request_id() == Some(source))
+        else {
+            record(AuditOutcome::Refused("unknown source".into())).await?;
+            return Err(RequestError::Missing);
+        };
+        record(AuditOutcome::Requested).await?;
+        match tokio::time::timeout(
+            self.limit,
+            provider.request_title(selection.kind, selection.id),
+        )
+        .await
+        {
+            Ok(Ok(state)) => {
+                record(AuditOutcome::Succeeded).await?;
+                Ok(state)
+            }
+            _ => {
+                record(AuditOutcome::Failed(
+                    "request unconfirmed by provider".into(),
+                ))
+                .await?;
+                Err(RequestError::Upstream)
+            }
+        }
+    }
+}

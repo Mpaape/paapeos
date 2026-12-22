@@ -101,27 +101,200 @@ template{display:none}
 #os.mobile .di{width:56px;height:56px}
 #os.desktop .di[data-sys="search"]{display:none}
 
-/* ---------- pages of groups: a phone's screen, and the desktop above the dock ---------- */
-#pages{display:flex;position:absolute;inset:48px 0 138px 0;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;scroll-behavior:smooth}
-#os.desktop #pages{inset:64px 0 150px 0}
-#pages::-webkit-scrollbar{display:none}
-.pg{flex:0 0 100%;scroll-snap-align:start;scroll-snap-stop:always;display:grid;grid-template-columns:repeat(3,1fr);align-content:end;gap:18px 0;padding:0 10px 4px}
-.hi{display:flex;flex-direction:column;align-items:center;gap:8px;padding:6px 0 2px;border-radius:calc(18px*var(--r,1));position:relative;min-height:44px}
-.hi .pile{--s:64px}
-.hi .bdg{right:calc(50% - 38px);top:2px}
+/* The launcher stays on the left so the city and the silhouette on the
+   right remain visible. Each page has the same six slots in every theme. */
+#workspace {
+  position:absolute;
+  top:calc(50% - 24px);
+  left:clamp(34px,7vw,160px);
+  width:clamp(490px,44vw,680px);
+  max-height:calc(100% - 162px);
+  transform:translateY(-50%);
+  display:flex;
+  flex-direction:column;
+  color:var(--on-wall);
+  --group-size:clamp(62px,9vh,86px);
+  --group-gap:clamp(6px,1vh,11px);
+  --corner:calc(18px*var(--r,1));
+}
+.wordmark {
+  font-size:clamp(52px,min(6vw,10vh),92px);
+  font-weight:850;
+  line-height:1.12;
+  letter-spacing:-.067em;
+  text-shadow:var(--wall-glow);
+  margin:0 0 .36em;
+}
+.finder,.group-entry {
+  background:rgb(var(--surf)/.91);
+  color:var(--ink);
+  border-radius:var(--corner);
+  box-shadow:0 5px 18px -9px #0005;
+}
+.finder {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  font-size:16px;
+  padding:0 20px;
+  min-height:clamp(46px,6.8vh,62px);
+  color:var(--ink2s);
+}
+.finder svg { width:22px;height:22px;color:var(--link);flex:none; }
+.finder kbd {
+  margin-left:auto;
+  font:600 13px/1.5 "Cascadia Code", Consolas, monospace;
+  background:var(--hover);
+  padding:3px 8px;
+  border-radius:4px;
+}
+.finder:hover,.finder:focus-visible {color:var(--ink);background:rgb(var(--surf));}
+.page-heading {display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:46px;margin:8px 0 3px}
+.page-heading h2 {
+  font-size:13px;text-transform:uppercase;letter-spacing:.15em;line-height:1.4;
+  text-shadow:var(--wall-glow);
+}
+#pages {
+  display:flex;
+  flex:none;
+  overflow-x:auto;
+  overflow-y:hidden;
+  scroll-snap-type:x mandatory;
+  scrollbar-width:none;
+  scroll-behavior:smooth;
+}
+#pages::-webkit-scrollbar,#dots::-webkit-scrollbar {display:none}
+.pg {
+  flex:0 0 100%;
+  min-width:0;
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  grid-template-rows:repeat(3,var(--group-size));
+  scroll-snap-align:start;
+  scroll-snap-stop:always;
+  gap:var(--group-gap);
+}
+.group-entry {display:flex;position:relative;align-items:stretch;min-width:0}
+.hi.mv {
+  min-width:0;flex:1;
+  display:flex;align-items:center;gap:12px;
+  padding:8px 4px 8px 14px;
+  border-radius:inherit;
+  position:relative;
+  min-height:44px;
+}
+.hi .pile {--s:clamp(38px,5vh,46px);transition:transform .2s var(--ease)}
+.hi .bdg {left:8px;top:6px}
 .nm{font-size:12.5px;font-weight:600;color:var(--on-wall);max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:var(--wall-glow)}
-#dots{display:flex;position:absolute;left:0;right:0;bottom:92px;height:44px;justify-content:center}
-#os.desktop #dots{bottom:102px}
-#os.desktop .pg{grid-template-columns:repeat(3,132px);justify-content:center;align-content:center;gap:30px 28px}
-#os.desktop .hi .nm{max-width:128px}
-#os.desktop .hi:hover .pile{transform:translateY(-3px) scale(1.06)}
-.hi .pile{transition:transform .28s var(--spring)}
-#dots button{width:44px;height:44px;display:flex;align-items:center;justify-content:center}
-#dots i{width:7px;height:7px;border-radius:4px;background:var(--on-wall);opacity:.36;transition:.25s var(--ease)}
-#dots [aria-current="true"] i{width:18px;opacity:.9}
-#hint{position:absolute;left:50%;top:60px;transform:translateX(-50%);color:var(--on-wall);text-shadow:var(--wall-glow);font-weight:600;font-size:14px;max-width:calc(100% - 32px);text-align:center}
-#os.mobile #hint{top:auto;bottom:136px;left:16px;right:16px;max-width:none;transform:none}
-#os.mobile:has(#hint:not([hidden])) #pages{bottom:186px}
+.group-name {min-width:0}
+.group-name .nm {
+  display:block;
+  color:inherit;
+  max-width:none;
+  font-size:clamp(15px,1.11vw,18px);
+  font-weight:650;
+  letter-spacing:-.02em;
+  text-shadow:none;
+}
+.group-name small {
+  display:block;
+  font-size:13px;
+  line-height:1.4;
+  margin-top:3px;
+  color:var(--ink2s);
+  white-space:nowrap;
+  text-overflow:ellipsis;
+  overflow:hidden;
+}
+.open-section {
+  width:clamp(44px,3.5vw,56px);
+  display:grid;
+  place-items:center;
+  border-radius:0 var(--corner) var(--corner) 0;
+  color:var(--ink2s);
+}
+.open-section svg {width:18px;height:18px}
+#os .group-entry :focus-visible {outline-offset:-3px}
+#os.desktop .hi:hover,.open-section:hover,.open-section:focus-visible {
+  background:var(--hover);
+  color:var(--link);
+}
+#os.desktop .hi:hover .pile {transform:scale(1.06)}
+#os.edit .open-section {display:none}
+#dots {
+  min-width:0;display:flex;
+  counter-reset:page;
+  overflow-x:auto;
+  scrollbar-width:none;
+}
+#dots button {
+  flex:none;
+  width:44px;height:44px;
+  display:grid;place-items:center;
+  counter-increment:page;
+}
+#dots i {
+  display:grid;place-items:center;
+  min-width:34px;height:28px;padding:0 5px;
+  font:600 13px/1 "Cascadia Code", Consolas, monospace;
+  border-radius:calc(8px*var(--r,1));
+  color:var(--ink);background:rgb(var(--surf)/.88);
+}
+#dots i::before {content:counter(page,decimal-leading-zero)}
+#dots button:hover i {background:rgb(var(--surf))}
+#dots button[aria-current=true] i {color:var(--on-acc);background:var(--acc)}
+#os #dots button:focus-visible {outline-offset:-3px}
+#hint {
+  position:absolute;top:calc(100% + 12px);
+  font-size:13px;font-weight:500;
+  max-width:100%;
+  color:var(--on-wall);text-shadow:var(--wall-glow);
+}
+#os.mobile #workspace {
+  top:auto;bottom:clamp(110px,17vh,146px);
+  left:16px;right:16px;width:auto;
+  transform:none;
+  max-height:none;
+  --group-size:clamp(56px,8vh,76px);
+  --group-gap:8px;
+}
+#os.mobile .wordmark {font-size:clamp(36px,7vh,60px)}
+#os.mobile .finder {padding:0 12px;gap:10px;font-size:15px;min-height:48px}
+#os.mobile .finder kbd {display:none}
+#os.mobile .page-heading {margin:2px 0;min-height:44px}
+#os.mobile .hi.mv {flex-direction:column;gap:3px;align-items:flex-start;justify-content:center;padding:4px 0 4px 10px}
+#os.mobile .group-name {width:100%}
+#os.mobile .group-name .nm {font-size:13px}
+#os.mobile .group-name small {display:none}
+#os.mobile .hi .pile {--s:clamp(28px,4vh,37px)}
+#os.mobile .hi .bdg {left:29px;top:4px}
+#os.mobile .open-section {width:44px}
+#os.mobile #hint {font-size:12px;top:calc(100% + 6px)}
+#os.mobile .pop .grid {grid-template-columns:repeat(3,minmax(0,92px))}
+#os.mobile .pop .gi {min-width:0}
+#os.mobile .pop .nm {max-width:100%}
+#os.mobile #dock {gap:4px;padding:7px 10px}
+#os.mobile .di {width:clamp(44px,13vw,56px)}
+#os.mobile .di .ic,#os.mobile .di .pile {--s:clamp(38px,11vw,50px)}
+@media (max-height:700px) {
+  #workspace {--group-size:54px;--group-gap:6px}
+  .wordmark {font-size:42px}
+  #workspace #hint {display:none}
+  #os.mobile #workspace {bottom:106px}
+}
+@media (max-height:550px) {
+  #workspace .wordmark {display:none}
+  #os.desktop #workspace {top:52px;transform:none}
+  #os.mobile #workspace {--group-size:48px;--group-gap:4px}
+  #os.mobile .hi.mv {padding:0 4px}
+  #os.mobile .hi .pile {display:none}
+  #workspace .page-heading {margin:0}
+}
+@media (max-height:460px) {
+  #os #workspace {top:50px;bottom:92px;transform:none;overflow-y:auto;max-height:none}
+  #os #workspace .finder {display:none}
+  #os #workspace #pages {flex:none}
+}
 
 /* ---------- layers ---------- */
 #layers{position:absolute;inset:0;z-index:40;pointer-events:none}
@@ -476,21 +649,25 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 #os[data-motion="glitch"] .di:is(:hover,:focus-visible,[aria-expanded=true]) .ic.sys {
   background: color-mix(in srgb, var(--g1,var(--acc-hi)) 38%, rgb(var(--surf)));
 }
-#os[data-motion="glitch"] #hint, #os[data-motion="glitch"] .hi .nm {
-  background: rgb(var(--surf)/.88);
-  padding: 4px 8px;
-  border-radius: 3px;
-  font-family: "Cascadia Code", Consolas, monospace;
+#os[data-motion="glitch"] #wall::after {
+  background:linear-gradient(90deg, rgb(var(--surf)/.58), transparent 72%),var(--veil);
 }
-#os[data-motion="glitch"].desktop #wall::before {
-  content: "paapeOS";
-  position: absolute;
-  left: 7%;
-  top: 18%;
-  font: italic 900 7.5vw/1 "Arial Black", Arial, sans-serif;
-  color: var(--on-wall);
-  letter-spacing: -.07em;
-  text-shadow: -.02em .01em var(--acc-hi), .02em -.01em var(--acc);
+#os[data-motion="glitch"] .wordmark {
+  font:italic 900 clamp(52px,min(6vw,10vh),92px)/1.08 "Arial Black", Arial, sans-serif;
+  letter-spacing:-.07em;
+  text-shadow:-.02em .01em var(--acc-hi),.02em -.01em var(--acc);
 }
-#os[data-motion="glitch"].desktop:has(.hi:not([hidden])) #wall::before { display: none; }
-#os[data-motion="glitch"].mobile #wall { background-position: 84% top; }
+#os[data-motion="glitch"].mobile .wordmark {font-size:clamp(36px,7vh,60px)}
+#os[data-motion="glitch"] .finder {box-shadow:inset 3px 0 var(--acc-hi)}
+#os[data-motion="glitch"] .group-entry,#os[data-motion="glitch"] .finder {background:rgb(var(--surf)/.9);--corner:4px}
+#os[data-motion="glitch"] .open-section {color:var(--acc-hi)}
+#os[data-motion="glitch"] .page-heading h2,#os[data-motion="glitch"] #hint {
+  background:rgb(var(--surf)/.86);
+  padding:4px 8px;
+  border-radius:3px;
+  font-family:"Cascadia Code", Consolas, monospace;
+}
+#os[data-motion="glitch"].mobile #wall {background-position:84% top}
+#os[data-motion="glitch"].mobile #wall::after {
+  background:linear-gradient(0deg,rgb(var(--surf)/.75),transparent 80%),var(--veil);
+}

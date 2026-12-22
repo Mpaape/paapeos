@@ -383,7 +383,7 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     });
     assert!(!home.contains(r#"id="boot""#), "{home}");
     assert!(
-        home.contains(r#"<div class="item tab focus" id="item-0-0">Overview</div>"#),
+        home.contains(r#"<div class="item tab focus" id="item-0-0">Library</div>"#),
         "{home}"
     );
     assert!(home.contains("No paapeOS server"), "{home}");
@@ -392,13 +392,15 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
         "{home}"
     );
 
-    // The remote control: right twice reaches Diagnosis, the centre key
+    // The remote control: right reaches Diagnosis, the centre key
     // opens it, down moves through its checks, return goes back to where
     // focus was left.
     browser.press(39);
     browser.wait_for("focus on the second tab", focused("item-0-1"));
-    browser.press(39);
-    browser.wait_for("focus on Diagnosis", focused("item-0-2"));
+    for _ in 0..4 {
+        browser.press(39);
+    }
+    browser.wait_for("focus on Diagnosis", focused("item-0-5"));
     browser.press(13);
     let opened = browser.wait_for("the diagnosis page", |document| {
         document.contains(r#"<span id="title">Diagnosis</span>"#)
@@ -410,7 +412,7 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     let back = browser.wait_for("the home screen again", |document| {
         document.contains(r#"<span id="title">Home</span>"#)
     });
-    assert!(focused("item-0-2")(&back), "{back}");
+    assert!(focused("item-0-5")(&back), "{back}");
 
     // The diagnosis page: what a browser has is measured, and what only a
     // television has is said to be absent, not failed. What answers at the
@@ -445,10 +447,7 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
 
     // A fixture catalogue is shown through the same navigation path as a
     // real server: source library, page of films, and a subsequent page.
-    for _ in 0..3 {
-        browser.press(39);
-    }
-    browser.wait_for("the Media tab", focused("item-0-3"));
+    browser.wait_for("the Library tab", focused("item-0-0"));
     browser.press(13);
     browser.wait_for("the catalogue", |document| {
         document.contains("Media source") && document.contains("Films")
@@ -464,8 +463,16 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
         document.contains("Second film") && !document.contains("Next page")
     });
     browser.press(13);
+    browser.wait_for("details before playback", |document| {
+        document.contains("Play") && document.contains("Second film")
+    });
+    browser.press(13);
     browser.wait_for("TLS is required for playback", |document| {
         document.contains("An HTTPS server is required for playback.")
+    });
+    browser.press(10009);
+    browser.wait_for("back to the details", |doc| {
+        doc.contains("Play") && doc.contains("Second film")
     });
     browser.press(10009);
     browser.wait_for("the film list again", |document| {

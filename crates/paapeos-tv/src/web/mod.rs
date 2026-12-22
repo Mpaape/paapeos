@@ -9,6 +9,7 @@ mod js;
 mod media;
 mod net;
 mod probe;
+mod requests;
 
 use crate::artwork::Artwork;
 use crate::diagnosis::{Check, Frames, Probe};
@@ -46,6 +47,8 @@ const SLOW_DOWN_SECS: u64 = 5;
 enum Place {
     /// The menu, and what the household watches.
     Home,
+    Search,
+    Results(String),
     Group(crate::page::Row),
     Details(crate::page::Item),
     /// A place of the server, sent back to it as a screen carried it.
@@ -64,16 +67,41 @@ enum Ask {
     Load(u32, String, Target, Option<String>),
     /// A sign-in code to ask for and then poll.
     SignIn(u32, String),
+    Search(u32, String, String, Option<String>),
     Media(u32, String, MediaTarget, Option<String>),
 }
 
 /// The application's own menu, on the home screen.
-fn menu() -> [(&'static str, Place); 4] {
+fn tr(en: &'static str, pt: &'static str) -> &'static str {
+    if web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|doc| doc.document_element())
+        .and_then(|root| root.get_attribute("lang"))
+        .is_some_and(|lang| lang.starts_with("pt"))
+    {
+        pt
+    } else {
+        en
+    }
+}
+
+fn menu() -> [(&'static str, Place); 6] {
     [
-        ("Overview", Place::Screen(module_place(Module::Overview))),
+        (
+            tr("Library", "Biblioteca"),
+            Place::Media(MediaTarget::Catalog),
+        ),
+        (tr("Request a title", "Pedir título"), Place::Search),
         ("Apps", Place::Screen(module_place(Module::Apps))),
-        ("Diagnosis", Place::Diagnosis),
-        ("Media", Place::Media(MediaTarget::Catalog)),
+        (
+            tr("Activity", "Atividade"),
+            Place::Screen(module_place(Module::Media)),
+        ),
+        (
+            tr("System", "Sistema"),
+            Place::Screen(module_place(Module::Overview)),
+        ),
+        (tr("Diagnosis", "Diagnóstico"), Place::Diagnosis),
     ]
 }
 
@@ -83,6 +111,7 @@ struct App {
     settings: Settings,
     history: History<Place>,
     title: String,
+    query: String,
     bands: Vec<Band>,
     focus: Focus,
     /// The element that shows focus now.
@@ -127,6 +156,9 @@ enum Act {
     Say(String),
     Run(Probe),
     Retry,
+    Search,
+    Back,
+    Request(Leads),
     Playback(Control),
     Nothing,
 }
@@ -190,13 +222,24 @@ impl App {
     /// Match local art to the media title, independently of row order or
     /// provider. Episodes may reuse the series poster before the separator.
     fn apply_artwork(&self) {
+        if let Place::Details(item) = self.history.current() {
+            if let Some(band) = self.element("band-0") {
+                let _ = band.class_list().add_1("synopsis");
+                self.decorate(&band, item);
+            }
+            return;
+        }
         if !matches!(
             self.history.current(),
             Place::Home
                 | Place::Media(_)
+                | Place::Results(_)
                 | Place::Group(crate::page::Row {
                     shape: crate::page::Shape::Poster,
                     ..
+                })
+                | Place::Screen(Target::Module {
+                    module: Module::Media
                 })
         ) {
             return;
@@ -206,16 +249,27 @@ impl App {
                 continue;
             };
             for (column, item) in part.items.iter().enumerate() {
-                let Some((_, file)) = self.artwork.lookup(&item.title) else {
-                    continue;
-                };
                 if let Some(tile) = self.element(&draw::item_id(Position { row, column })) {
-                    let _ = tile
-                        .style()
-                        .set_property("--cover", &format!("url(\"{file}\")"));
-                    let _ = tile.class_list().add_1("illustrated");
+                    self.decorate(&tile, item);
                 }
             }
+        }
+    }
+
+    fn decorate(&self, tile: &HtmlElement, item: &crate::page::Item) {
+        let specific = item
+            .eyebrow
+            .as_ref()
+            .map(|year| format!("{} ({year})", item.title));
+        if let Some((_, file)) = specific
+            .as_deref()
+            .and_then(|title| self.artwork.lookup(title))
+            .or_else(|| self.artwork.lookup(&item.title))
+        {
+            let _ = tile
+                .style()
+                .set_property("--cover", &format!("url(\"{file}\")"));
+            let _ = tile.class_list().add_1("illustrated");
         }
     }
 
@@ -266,6 +320,14 @@ impl App {
                 match row.items.get(at.column).map(|item| &item.leads) {
                     Some(Leads::Group(group)) => Act::Go(Place::Group(group.clone())),
                     Some(Leads::Place(target)) => Act::Go(Place::Screen(target.clone())),
+                    Some(Leads::Search) => Act::Search,
+                    Some(Leads::Back) => Act::Back,
+                    Some(Leads::Request { .. } | Leads::Media(MediaTarget::Film { .. }))
+                        if !matches!(self.history.current(), Place::Details(_)) =>
+                    {
+                        Act::Go(Place::Details(row.items[at.column].clone()))
+                    }
+                    Some(request @ Leads::Request { .. }) => Act::Request(request.clone()),
                     Some(Leads::Media(target)) => Act::Go(Place::Media(target.clone())),
                     Some(Leads::Playback(control)) => Act::Playback(control.clone()),
                     Some(Leads::Address(address)) => {
@@ -313,19 +375,39 @@ fn show() {
             let _ = root.class_list().remove_1("playing");
         }
         let target = match app.history.current().clone() {
-            Place::Details(item) => {
-                app.title = item.title.clone();
-                let mut details = item.lines;
-                details.extend(item.subtitle);
-                details.extend(item.status.map(|(_, label)| label));
-                details.extend(item.footer);
-                let text = details.join("  \u{b7}  ");
+            Place::Search => {
+                requests::input(app);
+                return None;
+            }
+            Place::Results(query) => {
+                app.title = query.clone();
+                let Some(server) = app.settings.server.clone() else {
+                    app.put(
+                        vec![message(
+                            "Seerr",
+                            tr("No server is set.", "Servidor não configurado."),
+                            None,
+                            true,
+                        )],
+                        true,
+                        true,
+                    );
+                    return None;
+                };
                 app.put(
-                    vec![message(&item.title, &text, item.eyebrow, false)],
+                    vec![message("Seerr", tr("Searching…", "Buscando…"), None, false)],
                     true,
-                    true,
+                    false,
                 );
-                app.say("Return goes back.");
+                return Some(Ask::Search(
+                    app.shown,
+                    server,
+                    query,
+                    app.settings.credential.clone(),
+                ));
+            }
+            Place::Details(item) => {
+                requests::details(app, item);
                 return None;
             }
             Place::Group(group) => {
@@ -352,7 +434,7 @@ fn show() {
                     vec![Band::Part(Part::Row(group))]
                 };
                 app.put(rows, true, true);
-                app.say("Return goes back.");
+                app.say(tr("Return goes back.", "Voltar para a tela anterior"));
                 return None;
             }
             Place::Diagnosis => {
@@ -389,7 +471,7 @@ fn show() {
             }
             Place::Media(target) => {
                 app.title = match &target {
-                    MediaTarget::Catalog => "Media".into(),
+                    MediaTarget::Catalog => tr("Library", "Biblioteca").into(),
                     MediaTarget::Library { title, .. } | MediaTarget::Film { title, .. } => {
                         title.clone()
                     }
@@ -403,12 +485,12 @@ fn show() {
                     return None;
                 };
                 let label = if matches!(target, MediaTarget::Film { .. }) {
-                    "Preparing playback?"
+                    tr("Preparing playback…", "Preparando reprodução…")
                 } else {
-                    "Reading media?"
+                    tr("Loading library…", "Abrindo biblioteca…")
                 };
                 app.put(vec![message("Media", label, None, false)], true, false);
-                app.say("Return goes back.");
+                app.say(tr("Return goes back.", "Voltar para a tela anterior"));
                 return Some(Ask::Media(
                     app.shown,
                     server,
@@ -417,7 +499,7 @@ fn show() {
                 ));
             }
             Place::Home => {
-                app.title = "Home".to_owned();
+                app.title = tr("Home", "Início").to_owned();
                 module_place(Module::Media)
             }
             Place::Screen(target) => {
@@ -459,6 +541,9 @@ fn show() {
     match ask {
         Some(Ask::Load(shown, server, target, credential)) => {
             spawn_local(load(shown, server, target, credential))
+        }
+        Some(Ask::Search(shown, server, query, credential)) => {
+            spawn_local(requests::search(shown, server, query, credential))
         }
         Some(Ask::SignIn(shown, server)) => spawn_local(signin(shown, server)),
         Some(Ask::Media(shown, server, target, credential)) => {
@@ -555,6 +640,13 @@ async fn load(shown: u32, server: String, target: Target, credential: Option<Str
             Err(problem) => Err(net::Failure::Unreadable(problem.to_string())),
         },
     };
+    let home =
+        with(|app| app.shown == shown && *app.history.current() == Place::Home).unwrap_or(false);
+    let live = if home && answer.is_ok() {
+        media::home(&server, credential.as_deref()).await
+    } else {
+        Vec::new()
+    };
     let sign_in = with(|app| {
         if app.shown != shown {
             return false;
@@ -573,7 +665,18 @@ async fn load(shown: u32, server: String, target: Target, credential: Option<Str
         let bands = match answer {
             Ok(screen) => {
                 let mut page = Page::from_screen(&screen);
-                if *app.history.current() == Place::Home {
+                if matches!(
+                    app.history.current(),
+                    Place::Home
+                        | Place::Screen(Target::Module {
+                            module: Module::Media
+                        })
+                ) {
+                    if home && !live.is_empty() {
+                        let bands = app.framed(live);
+                        app.put(bands, false, true);
+                        return false;
+                    }
                     for part in &mut page.parts {
                         if let Part::Row(row) = part {
                             app.artwork.group(row);
@@ -586,8 +689,11 @@ async fn load(shown: u32, server: String, target: Target, credential: Option<Str
                             }
                         }
                     }
+                }
+                if home {
+                    requests::home_shelves(&mut page);
                 } else {
-                    app.title = page.title;
+                    app.title = screen.title.clone();
                 }
                 if page.parts.is_empty() {
                     vec![message(
@@ -772,7 +878,7 @@ async fn signin(shown: u32, server: String) {
                             true,
                             true,
                         );
-                        app.say("Return goes back.");
+                        app.say(tr("Return goes back.", "Voltar para a tela anterior"));
                     }
                 });
                 js::sleep(60_000).await;
@@ -988,6 +1094,32 @@ fn run(probe: Probe) {
 }
 
 fn on_key(event: &KeyboardEvent) {
+    if event
+        .target()
+        .is_some_and(|e| e.is_instance_of::<web_sys::HtmlInputElement>())
+    {
+        match event.key_code() {
+            13 | 65376 => {
+                event.prevent_default();
+                requests::submit_search();
+            }
+            10009 | 27 => {
+                event.prevent_default();
+                back();
+            }
+            40 => {
+                event.prevent_default();
+                if let Some(input) = event
+                    .target()
+                    .and_then(|e| e.dyn_into::<HtmlElement>().ok())
+                {
+                    let _ = input.blur();
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
     let key = Key::from_code(event.key_code());
     if key == Key::Other {
         return;
@@ -1025,6 +1157,9 @@ fn activate(at: Position) {
                 with(|app| app.say(&why));
             }
         }
+        Some(Act::Back) => back(),
+        Some(Act::Search) => requests::submit_search(),
+        Some(Act::Request(request)) => requests::submit(request),
         Some(Act::Retry) => show(),
         Some(Act::Nothing) | None => {}
     }
@@ -1189,6 +1324,7 @@ fn start() {
             settings,
             history,
             title: String::new(),
+            query: String::new(),
             bands: Vec::new(),
             focus: Focus::default(),
             focused: None,

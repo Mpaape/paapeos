@@ -38,6 +38,7 @@ pub mod games;
 pub mod home;
 pub mod household;
 pub mod media_catalog;
+pub mod media_requests;
 pub mod messages;
 pub mod network;
 pub mod people;
@@ -343,6 +344,7 @@ pub struct Service {
     providers: Providers,
     actions: Actions,
     audit_log: Option<Arc<dyn AuditLog>>,
+    media_request_sessions: Vec<String>,
     health_history: Option<Arc<dyn HealthHistory>>,
     retention: Option<Duration>,
     declared_apps: Vec<AppEntry>,
@@ -491,6 +493,7 @@ impl Service {
             providers,
             actions: Actions::default(),
             audit_log: None,
+            media_request_sessions: Vec::new(),
             health_history: None,
             retention: None,
             declared_apps,

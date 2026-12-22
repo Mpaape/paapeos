@@ -474,6 +474,41 @@ pub trait RequestProvider: Send + Sync {
     ///
     /// A [`ProviderError`] when the source cannot be asked.
     async fn requests(&self) -> ProviderResult<Requests>;
+
+    /// Service id for providers supporting discovery and submissions.
+    fn request_id(&self) -> Option<&str> {
+        None
+    }
+
+    /// User-facing link, if it can be shown without secrets.
+    fn request_url(&self) -> Option<String> {
+        None
+    }
+
+    /// Search the request catalogue.
+    ///
+    /// # Errors
+    ///
+    /// The provider is unavailable or does not support searching.
+    async fn search_titles(
+        &self,
+        _query: &str,
+    ) -> ProviderResult<Vec<crate::media_requests::Match>> {
+        Err(ProviderError::Unsupported("search unavailable".into()))
+    }
+
+    /// Check availability and submit only a missing work.
+    ///
+    /// # Errors
+    ///
+    /// The provider did not accept or could not confirm the request.
+    async fn request_title(
+        &self,
+        _kind: crate::media_requests::Kind,
+        _id: u64,
+    ) -> ProviderResult<crate::media_requests::Availability> {
+        Err(ProviderError::Unsupported("requests unavailable".into()))
+    }
 }
 
 /// An indexer manager: its indexers and which ones are failing.

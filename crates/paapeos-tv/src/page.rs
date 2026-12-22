@@ -106,6 +106,19 @@ pub enum Leads {
     Media(crate::media::Target),
     /// The original entries behind a single cover on the home screen.
     Group(Row),
+    /// A title that may be requested from a configured provider.
+    Request {
+        /// Stable service identifier.
+        source: String,
+        /// A film or series.
+        kind: String,
+        /// The provider's numeric identifier.
+        id: u64,
+    },
+    /// Find titles available to request.
+    Search,
+    /// Return to the previous view.
+    Back,
     /// A control on the player.
     Playback(crate::media::Control),
     /// Nowhere: it is only read.

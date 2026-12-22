@@ -102,6 +102,9 @@ impl Runtime {
             .with_state(self.state.clone())
             .with_speedtest_handle(self.speedtest.clone())
             .with_services(services)
+            .with_media_request_sessions(
+                &std::env::var("PAAPEOS_MEDIA_REQUEST_SESSIONS").unwrap_or_default(),
+            )
             .with_actions(config.actions.clone())
             .with_home(config.home.clone())
             .with_study(self.study.clone())
