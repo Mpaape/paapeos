@@ -307,6 +307,22 @@ url = "https://vault.example.internal"
 # addresses = ["192.0.2.30:443"]
 # sees_clients = true
 #
+# The daemons of tunnels, read only: what they publish to the internet.
+# [[services]]
+# id = "cloudflare-tunnel"
+# adapter = "cloudflared"                     # its metrics server
+# url = "http://192.0.2.30:20241"
+# [services.options]
+# machine = "192.0.2.30"                      # what its localhost means
+#
+# [[services]]
+# id = "frp-client"
+# adapter = "frp"                             # the web server of frpc
+# url = "http://192.0.2.30:7400"
+# token_file = "/etc/paapeos/frpc-password"
+# [services.options]
+# username = "paapeos"
+#
 # Ways into the lab from outside, side by side: their devices, who is
 # online, and why one cannot work from outside (a private address, CGNAT).
 # Letting a new device in needs [network] remote_access = true (off by

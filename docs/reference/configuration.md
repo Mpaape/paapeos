@@ -608,7 +608,7 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | Key | Type | Required | Meaning |
 |---|---|---|---|
 | `id` | string | yes | Short and unique: lowercase letters, digits and hyphens. Names the service in the API and in the health history. |
-| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `kubernetes`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `jellyfin`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `traefik`, `caddy`, `sunshine`, `newpipe`, `web`. |
+| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `kubernetes`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `jellyfin`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `traefik`, `caddy`, `cloudflared`, `frp`, `sunshine`, `newpipe`, `web`. |
 | `name` | string | no | What people see; the id when not given. |
 | `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default. |
 | `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`vaultwarden`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
@@ -633,6 +633,9 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 | `caddy` | `addresses` | list of strings | the IP in `url` | The addresses the proxy answers on, each an IP with or without a port. |
 | `caddy` | `sees_clients` | boolean | not known | Whether it sees each client's own address. Only `true` lets a reach be applied. |
 | `caddy` | `username` | string | none | Sign in to what is in front of the admin API with this user (HTTP Basic); `token_file` holds the password. |
+| `cloudflared` | `machine` | IP address | the IP in `url` | The machine the daemon runs on: what its `localhost` means. |
+| `frp` | `username` | string | none | The user of the client's web server (HTTP Basic); `token_file` holds the password. |
+| `frp` | `machine` | IP address | the IP in `url` | The machine the client runs on: what its `127.0.0.1` means. |
 | `hf-hub` | `author` | string | none | Only this user's or organization's models. Required without `url`. |
 | `qbittorrent` | `username` | string | none | Log in with this user; `token_file` holds the password. |
 | `sunshine` | `mac` | string | none | The computer's hardware address, `aa:bb:cc:dd:ee:ff`; without it the computer cannot be woken. |
