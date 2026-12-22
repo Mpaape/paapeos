@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+pub mod acme;
 pub mod alertmanager;
 pub mod app_protocol;
 pub mod arr;
@@ -21,6 +22,7 @@ pub mod gatus;
 pub mod home_assistant;
 pub mod http;
 pub mod immich;
+pub mod jellyfin;
 pub mod kavita;
 pub mod kubernetes;
 pub mod kubernetes_jobs;
@@ -43,6 +45,7 @@ pub mod romm;
 pub mod seerr;
 pub mod smb;
 pub mod speedtest_tracker;
+pub mod sunshine;
 pub mod truenas;
 pub mod updates;
 pub mod vaultwarden;

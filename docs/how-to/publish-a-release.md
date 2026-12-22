@@ -63,6 +63,10 @@ The public key is exported from it by each release and served as
      bottom. The release notes are this section, so write it for people;
      the release fails when the section is missing or empty.
 
+   An example app (`examples/widgets`, `examples/apps`) whose
+   `paapeos-app.toml` changed since the last release needs a higher
+   `app.version`: see [the update index](#when-the-update-index-is-refused).
+
    A test (`crates/paaped/tests/deploy_manifests.rs`) fails when a manifest
    or the offline guide names another version than the crate, and one of
    `paapeos-cli` when the version has no Android version code.
@@ -129,6 +133,11 @@ the CI checks, then:
   `paapeos-agent.rb`, `paapeos-desktop.rb`) with `paapeos-release`,
   from the sums of the files they name, in a job of its own with read
   access only, no signing token and no cache;
+- writes [the update index](../reference/update-index.md#the-projects-index),
+  `index.json`, and `app-<id>-<version>.toml` for each app whose version is
+  new, with `paapeos-index`, in the same job: it takes the index of the latest
+  release, checked against that release's signed `SHA256SUMS`, so that no
+  version goes down;
 - writes `SHA256SUMS` over every file and signs it in Rekor v1
   (`SHA256SUMS.sigstore.json`), in a job that only downloads, sums, signs
   and uploads: no cargo and no cache where the signing token can be asked
@@ -164,6 +173,26 @@ To try the desktop client's installer before a release:
    `manifests/p/paapeOS/Desktop/X.Y.Z/`; `paapeos.rb`, `paapeos-agent.rb` and
    `paapeos-desktop.rb` go to the `Formula/` directory of a
    tap. The workflow writes them and never publishes them.
+
+## When the update index is refused
+
+The job `winget and Homebrew files` stops, before anything is published, when
+the new index would break [the rules of the one before](../reference/update-index.md#a-newer-index):
+
+- **`<manifest>: not the manifest published as <id> <version>: raise
+  app.version`**: the manifest changed and its version did not. Raise
+  `app.version` in that file.
+- **`... is lower than <version>, which was already published`**: the
+  release, or an app, has a version below the published one.
+- **`... are not the ones published as <version>`**: other files under a
+  published version, as when the tag of a release already published is built
+  again. Release a new version.
+- **`app.paapeos ... must be ">=a" or ">=a, <b"`**: the index cannot say
+  any other requirement.
+
+A refusal means a new commit and a new tag. A failure to download or verify
+the previous index stops the release too (only "not found" counts as the
+first index): run the job again.
 
 ## After each release: the Homebrew tap
 

@@ -339,7 +339,7 @@ Sections of the navigation besides the built-in ones ([ADR 16](../adr/0016-secti
 
 A section that shows personal data is seen only by whom both its `audience` and its `readers` admit; to anyone else it is not found. Without `readers`, a section that shows a **sensitive** capability (`finance`, `fitness`) admits nobody: name who may read it. One that shows another personal capability is read by everyone its `audience` admits, people and agents. A sensitive section is never shown to a reader who did not sign in, even on an open server. See [set up personal sections](../how-to/set-up-personal-sections.md).
 
-A declared section whose id is `home` shows the smart home before the apps placed in it, one whose id is `messages` the reader's own messages, one whose id is `games` the game libraries, and one whose id is `study` the reader's own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). One whose id is `projects` shows the projects read from the code hosts ([ADR 37](../adr/0037-projects.md), [how to](../how-to/follow-your-projects.md)).
+A declared section whose id is `home` shows the smart home before the apps placed in it, one whose id is `messages` the reader's own messages, one whose id is `games` the game libraries and the gaming computers ([ADR 50](../adr/0050-playing-games.md)), and one whose id is `study` the reader's own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). One whose id is `projects` shows the projects read from the code hosts ([ADR 37](../adr/0037-projects.md), [how to](../how-to/follow-your-projects.md)).
 
 ## `[events]`
 
@@ -467,7 +467,7 @@ An [index of apps and programs](update-index.md) that somebody else publishes. N
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `id` | slug | required | The id the index's file says, unique, never `paapeos`. |
+| `id` | slug | required | The id the index's file says, unique, never `paapeos` nor `hand`. |
 | `address` | string | required | Where the file is: `https://`, or `http://` to this computer, with no credentials. |
 
 ### `[updates.window]` and `[updates.nights]`
@@ -608,10 +608,10 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | Key | Type | Required | Meaning |
 |---|---|---|---|
 | `id` | string | yes | Short and unique: lowercase letters, digits and hyphens. Names the service in the API and in the health history. |
-| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `truenas`, `alertmanager`, `gatus`, `kubernetes`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `web`. |
+| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `truenas`, `alertmanager`, `gatus`, `kubernetes`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `jellyfin`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `traefik`, `sunshine`, `newpipe`, `web`. |
 | `name` | string | no | What people see; the id when not given. |
 | `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default. |
-| `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`vaultwarden`, `web`); required by `plex`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
+| `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`vaultwarden`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
 | `runs_on` | string | no | Where it runs, in your own words; shown on the service map. |
 | `category` | string | no | When set, the service is also a tile on the Apps screen, in this group, if its `url` is a page to open (`http://` or `https://`); a source of files never is. |
 | `health_path` | string | no | Path (starting with `/`) asked to learn whether it answers; `url` itself when not given. |
@@ -628,8 +628,16 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 | `kubernetes` | `ca_file` | path | in-cluster CA | Certificate authority of the API server. |
 | `kubernetes` | `discover_ingresses` | boolean | `true` | List Ingress hosts as apps. |
 | `kubernetes` | `longhorn` | boolean | `false` | Read Longhorn volumes for the Storage screen. |
+| `traefik` | `addresses` | list of strings | the IP in `url` | The addresses the proxy answers on, each an IP with or without a port. |
+| `traefik` | `sees_clients` | boolean | not known | Whether it sees each client's own address. Only `true` lets a reach be applied. |
+| `traefik` | `dynamic_dir` | absolute path | none | A directory its file provider watches, where a reach is applied. Without it paapeOS only reads. |
+| `traefik` | `username` | string | none | Sign in to the API with this user (HTTP Basic); `token_file` holds the password. |
 | `hf-hub` | `author` | string | none | Only this user's or organization's models. Required without `url`. |
 | `qbittorrent` | `username` | string | none | Log in with this user; `token_file` holds the password. |
+| `sunshine` | `mac` | string | none | The computer's hardware address, `aa:bb:cc:dd:ee:ff`; without it the computer cannot be woken. |
+| `sunshine` | `broadcast` | string | `255.255.255.255:9` | Where the magic packet goes: an IPv4 address, with or without a port. It does not leave a container or pod network ([adapter](adapters.md#sunshine)). |
+| `sunshine` | `apps` | list of strings | `[]` | The apps to offer, named as in Sunshine; they are declared, not read. |
+| `sunshine` | `wake_seconds` | integer | `180` | How long a wake-up is waited for, from 1 to 900. |
 | `folder` | `path` | absolute path | none (required) | The folder that is the source's root; read only, never left by `..` or a link. |
 | `folder`, `smb` | `person` | string | none | Whose folder it is: only that person reads it (ADR 36). Exactly one of `person` and `readers`. |
 | `folder`, `smb` | `readers` | list of strings | none | The people a shared folder is shared with; at least one. |
@@ -841,7 +849,7 @@ Certificates the house trusts, and who may reach each service ([ADR 33](../adr/0
 | `house_networks` | list of networks | `[]` | The house's networks (`192.0.2.0/24`). Inside them is the house; applying `house` lets only them in. Without any, no reach is applied. |
 | `vpn_networks` | list of networks | `[]` | The addresses the house's VPN gives devices (`100.64.0.0/10`), also let in for a service declared `vpn`. |
 | `allow_namespaces` | list of strings | `[]` | Namespaces let in to a service's pods, besides the ingress controller's and the service's own, when a reach is applied (a metrics scraper, a tunnel's connector). |
-| `apply` | boolean | `false` | Whether operators may apply a reach: write a cluster's network policy and an ingress's allow-list. Off by default; every apply is shown first, checked afterwards and undone by itself when something stops answering. Needs `[server] public_url`. |
+| `apply` | boolean | `false` | Whether operators may apply a reach: write a cluster's network policy and an ingress's allow-list, or a file for a proxy outside a cluster (`traefik`). Off by default; every apply is shown first, checked afterwards and undone by itself when something stops answering. Needs `[server] public_url`. |
 | `probe` | boolean | `true` | Whether each service's page is asked once, without credentials, to see whether it asks for sign-in, is an administration page, or asks for a password over plain `http`. |
 
 ## `[context]`

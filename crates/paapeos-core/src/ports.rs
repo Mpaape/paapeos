@@ -1785,6 +1785,8 @@ pub struct Providers {
     pub inboxes: Vec<Sourced<dyn crate::messages::InboxProvider>>,
     /// Every game library, in configuration order.
     pub games: Vec<Sourced<dyn crate::games::GameLibrary>>,
+    /// Computers that stream games (ADR 50).
+    pub gaming: Vec<Sourced<dyn crate::gaming::GamingComputer>>,
     /// Every code host that reads projects (ADR 37), by its service id.
     pub projects: Vec<Sourced<dyn crate::projects::ProjectSource>>,
     /// Every person's photo library, in configuration order (ADR 29). The

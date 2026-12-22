@@ -2,13 +2,15 @@
 //! decides who among the household sees them (ADR 31).
 
 use crate::auth::Caller;
+use crate::controllers::studio::image_response;
 use crate::{lang_from, Shared};
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use paapeos_app::screens::games::{games as games_screen, games_library};
 use paapeos_core::games::GameQuery;
+use paapeos_core::ports::ProviderError;
 
 /// Who is not shown the games: as for a section they do not see (ADR 22),
 /// nothing says what they hold.
@@ -42,8 +44,13 @@ pub(crate) async fn games_ui(
     let lang = lang_from(&headers, state.server.default_lang);
     let asker = caller.asker();
     let texts = state.texts_as(lang, &asker);
-    match state.service.game_libraries_for(&asker).await {
-        Some(view) => Json(games_screen(&texts, &view)).into_response(),
+    let (view, computers) = futures::future::join(
+        state.service.game_libraries_for(&asker),
+        state.service.gaming_computers_for(&asker),
+    )
+    .await;
+    match view.zip(computers) {
+        Some((view, computers)) => Json(games_screen(&texts, &view, &computers)).into_response(),
         None => not_shown(),
     }
 }
@@ -85,4 +92,24 @@ pub(crate) async fn library_ui(
         Some(Err(why)) => refused(why),
         None => not_shown(),
     }
+}
+
+/// `GET /api/v1/games/{service}/{id}/cover`: a picture the library holds,
+/// private to the browser that asked and never usable by another site.
+pub(crate) async fn cover(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    Path((service, id)): Path<(String, u64)>,
+) -> Response {
+    let (status, why) = match state
+        .service
+        .game_cover_for(&caller.asker(), &service, id)
+        .await
+    {
+        Some(Ok(cover)) => return image_response(cover.content_type, cover.bytes),
+        Some(Err(ProviderError::NotFound(why))) => (StatusCode::NOT_FOUND, why),
+        Some(Err(failure)) => (StatusCode::BAD_GATEWAY, failure.to_string()),
+        None => return not_shown(),
+    };
+    (status, Json(serde_json::json!({ "error": why }))).into_response()
 }

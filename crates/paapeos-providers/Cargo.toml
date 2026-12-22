@@ -19,6 +19,9 @@ cap-std = "4"
 # The `smb` source of files (ADR 36): SMB 3 in pure Rust, signing and
 # encryption, refuses guest sessions. 0.44 builds on `rust-version`.
 smb2 = { version = "0.44", default-features = false, features = ["tokio"] }
+# The DNS messages of the ACME adapter: RFC 2136 updates signed with TSIG
+# (`dnssec-ring` brings the signer), with the same crypto as the HTTP client.
+hickory-proto = { version = "0.26.4", default-features = false, features = ["std", "dnssec-ring"] }
 # The communications layer: mail bodies and SMTP authentication.
 base64 = "0.23"
 # SMTP over TLS (STARTTLS and implicit TLS), with the same crypto as the
@@ -39,6 +42,10 @@ flate2.workspace = true
 tar.workspace = true
 futures.workspace = true
 paapeos-core.workspace = true
+# Gaming computers (ADR 50): Sunshine's XML, and the magic packet that wakes
+# one.
+roxmltree = "0.21"
+wakey = "0.4.1"
 # The check of a release's signature (ADR 43), shared with the agent.
 paapeos-provenance.workspace = true
 reqwest.workspace = true

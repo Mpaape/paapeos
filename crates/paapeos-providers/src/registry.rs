@@ -17,6 +17,7 @@ use crate::gatus::Gatus;
 use crate::home_assistant::HomeAssistant;
 use crate::http::{self, HttpSettings};
 use crate::immich::Immich;
+use crate::jellyfin::Jellyfin;
 use crate::kavita::Kavita;
 use crate::kubernetes::{Kubernetes, KubernetesSettings};
 use crate::matrix::Matrix;
@@ -31,6 +32,7 @@ use crate::qbittorrent::{Login, QBittorrent};
 use crate::romm::Romm;
 use crate::seerr::Seerr;
 use crate::speedtest_tracker::SpeedTestTracker;
+use crate::sunshine::{Sunshine, SunshineOptions};
 use crate::truenas::Truenas;
 use crate::vaultwarden::Vaultwarden;
 use crate::wger::Wger;
@@ -116,6 +118,8 @@ pub struct Plug {
     pub inbox: Option<Arc<dyn paapeos_core::messages::InboxProvider>>,
     /// A game library.
     pub games: Option<Arc<dyn paapeos_core::games::GameLibrary>>,
+    /// A computer that streams games (ADR 50).
+    pub gaming: Option<Arc<dyn paapeos_core::gaming::GamingComputer>>,
     /// Projects on a code host (ADR 37).
     pub projects: Option<Arc<dyn paapeos_core::projects::ProjectSource>>,
     /// One person's photo library (ADR 29).
@@ -136,6 +140,9 @@ pub struct Plug {
     pub routes: Option<Arc<dyn PublishedRoutes>>,
     /// What applies a reach; comes with the routes it reads.
     pub enforcer: Option<Arc<dyn ReachEnforcer>>,
+    /// Video links are handed to a video application (ADR 54): nothing is
+    /// read, so there is no provider to plug.
+    pub video_links: bool,
 }
 
 impl Plug {
@@ -165,6 +172,7 @@ impl Plug {
             (Capability::Home, self.home.is_some()),
             (Capability::Messages, self.inbox.is_some()),
             (Capability::Games, self.games.is_some()),
+            (Capability::GamingComputers, self.gaming.is_some()),
             (Capability::Projects, self.projects.is_some()),
             (Capability::Photos, self.photos.is_some()),
             (Capability::Images, self.images.is_some()),
@@ -174,6 +182,7 @@ impl Plug {
             (Capability::Firewall, self.firewall.is_some()),
             (Capability::Certificates, self.issuer.is_some()),
             (Capability::Routes, self.routes.is_some()),
+            (Capability::VideoLinks, self.video_links),
         ];
         present
             .into_iter()
@@ -337,6 +346,16 @@ pub const ADAPTERS: &[Adapter] = &[
         build: plex,
     },
     Adapter {
+        name: "jellyfin",
+        summary: "Libraries and current playback of a Jellyfin server",
+        capabilities: &[Capability::Media],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        accounts: Accounts::Own,
+        build: jellyfin,
+    },
+    Adapter {
         name: "sonarr",
         summary: "Download queue and missing episodes of a Sonarr server (API v3)",
         capabilities: &[Capability::Downloads, Capability::Wanted],
@@ -477,6 +496,16 @@ pub const ADAPTERS: &[Adapter] = &[
         build: romm,
     },
     Adapter {
+        name: "sunshine",
+        summary: "A gaming computer that streams with Sunshine: off, free or busy, and woken up over the network",
+        capabilities: &[Capability::GamingComputers],
+        needs_url: true,
+        options: &["mac", "broadcast", "apps", "wake_seconds"],
+        token: TokenUse::None,
+        accounts: Accounts::Shared,
+        build: sunshine,
+    },
+    Adapter {
         name: "immich",
         summary: "One person's photos, videos and albums in Immich, with that person's own API key; shown only to them",
         capabilities: &[Capability::Photos],
@@ -595,6 +624,26 @@ pub const ADAPTERS: &[Adapter] = &[
         token: TokenUse::None,
         accounts: Accounts::Shared,
         build: certificate_files,
+    },
+    Adapter {
+        name: "newpipe",
+        summary: "Video links open in NewPipe on the person's Android device; the server reads nothing and needs no address",
+        capabilities: &[Capability::VideoLinks],
+        needs_url: false,
+        options: &[],
+        token: TokenUse::None,
+        accounts: Accounts::Shared,
+        build: newpipe,
+    },
+    Adapter {
+        name: "traefik",
+        summary: "What a Traefik outside a cluster publishes, and applying a reach through its file provider (ADR 55)",
+        capabilities: &[Capability::Routes],
+        needs_url: true,
+        options: &["addresses", "sees_clients", "dynamic_dir", "username"],
+        token: TokenUse::Optional,
+        accounts: Accounts::None,
+        build: traefik,
     },
     Adapter {
         name: "web",
@@ -861,6 +910,19 @@ fn plex(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             )
             .with_catalog_id(&entry.id),
         )),
+        ..Plug::default()
+    })
+}
+
+fn jellyfin(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let token_file = required_token(entry)?;
+    Ok(Plug {
+        media: Some(Arc::new(Jellyfin::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            token_file,
+        ))),
         ..Plug::default()
     })
 }
@@ -1227,6 +1289,50 @@ fn certificate_files(entry: &ServiceEntry, _: &Build<'_>) -> Result<Plug, String
     })
 }
 
+fn traefik(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    use crate::exposure::traefik::{front_address, Front, Login, Traefik};
+    let addresses = entry
+        .strings("addresses")
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default()
+        .iter()
+        .map(|given| front_address(given))
+        .collect::<Result<Vec<String>, String>>()?;
+    let front = Front {
+        addresses,
+        sees_clients: entry.boolean("sees_clients").map_err(|e| e.to_string())?,
+    };
+    let login = Login {
+        username: entry.string("username").map_err(|e| e.to_string())?,
+        token_file: entry.token_file.clone(),
+    };
+    if login.username.is_some() && login.token_file.is_none() {
+        return Err("options.username needs a token_file with the password".into());
+    }
+    let dir = entry
+        .string("dynamic_dir")
+        .map_err(|e| e.to_string())?
+        .map(PathBuf::from);
+    if dir.as_ref().is_some_and(|dir| !dir.is_absolute()) {
+        return Err("options.dynamic_dir must be an absolute path".into());
+    }
+    let proxy = Traefik::new(cx.client.clone(), url(entry), login, front);
+    let Some(dir) = dir else {
+        return Ok(Plug {
+            routes: Some(Arc::new(proxy)),
+            ..Plug::default()
+        });
+    };
+    // A second less than the use case gives, so that its own answer comes.
+    let patience = Duration::from_secs(cx.http.timeout_seconds.max(1));
+    let proxy = Arc::new(proxy.applying(dir, patience));
+    Ok(Plug {
+        routes: Some(proxy.clone()),
+        enforcer: Some(proxy),
+        ..Plug::default()
+    })
+}
+
 fn adguard_home(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     let username = entry.string("username").map_err(|e| e.to_string())?;
     let login = match (username, entry.token_file.clone()) {
@@ -1305,6 +1411,37 @@ fn tailscale(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn sunshine(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let text = |key| entry.string(key).map_err(|error| error.to_string());
+    let wake_seconds = match entry.options.get("wake_seconds") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_integer()
+                .and_then(|seconds| u64::try_from(seconds).ok())
+                .ok_or("options.wake_seconds must be a whole number")?,
+        ),
+    };
+    let options = SunshineOptions {
+        mac: text("mac")?,
+        broadcast: text("broadcast")?,
+        apps: entry
+            .strings("apps")
+            .map_err(|error| error.to_string())?
+            .unwrap_or_default(),
+        wake_seconds,
+    };
+    Ok(Plug {
+        gaming: Some(Arc::new(Sunshine::new(
+            cx.client.clone(),
+            url(entry),
+            entry.display_name(),
+            options,
+        )?)),
+        ..Plug::default()
+    })
+}
+
 fn romm(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
         games: Some(Arc::new(Romm::new(
@@ -1371,6 +1508,13 @@ fn opnsense(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             required_token(entry)?,
             outside,
         ))),
+        ..Plug::default()
+    })
+}
+
+fn newpipe(_: &ServiceEntry, _: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        video_links: true,
         ..Plug::default()
     })
 }
@@ -1602,6 +1746,7 @@ fn plug_in(providers: &mut Providers, source: &str, plug: Plug) -> Result<(), St
     sourced(&mut providers.news, source, plug.news);
     sourced(&mut providers.inboxes, source, plug.inbox);
     sourced(&mut providers.games, source, plug.games);
+    sourced(&mut providers.gaming, source, plug.gaming);
     sourced(&mut providers.projects, source, plug.projects);
     providers.photos.extend(plug.photos);
     providers.images.extend(plug.images);
@@ -1710,6 +1855,7 @@ mod tests {
             "vaultwarden",
             "forgejo",
             "plex",
+            "jellyfin",
             "sonarr",
             "seerr",
             "prowlarr",
@@ -1723,11 +1869,12 @@ mod tests {
             "home-assistant",
             "matrix",
             "romm",
+            "sunshine",
         ]
         .iter()
         .map(|adapter| {
             let token = match *adapter {
-                "vaultwarden" => "",
+                "vaultwarden" | "sunshine" => "",
                 _ => "token_file = \"/run/k\"\n",
             };
             let person = match *adapter {
@@ -1747,7 +1894,7 @@ mod tests {
         assert_eq!(ids(&p.models), ["openai"]);
         assert_eq!(p.vault.map(|v| v.source).as_deref(), Some("vaultwarden"));
         assert_eq!(ids(&p.code), ["forgejo"]);
-        assert_eq!(ids(&p.media), ["plex"]);
+        assert_eq!(ids(&p.media), ["plex", "jellyfin"]);
         assert_eq!(ids(&p.downloads), ["sonarr"]);
         assert_eq!(ids(&p.wanted), ["sonarr"]);
         assert_eq!(ids(&p.requests), ["seerr"]);
@@ -1762,6 +1909,7 @@ mod tests {
         assert_eq!(p.home.map(|h| h.source).as_deref(), Some("home-assistant"));
         assert_eq!(ids(&p.inboxes), ["matrix"]);
         assert_eq!(ids(&p.games), ["romm"]);
+        assert_eq!(ids(&p.gaming), ["sunshine"]);
     }
 
     #[test]
@@ -1933,6 +2081,32 @@ mod tests {
     }
 
     #[test]
+    fn a_proxy_applies_a_reach_only_when_told_where() {
+        let proxy = |options: &str| {
+            built(&format!(
+                "[[services]]\nid = \"proxy\"\nadapter = \"traefik\"\nurl = \"http://192.0.2.30:8080\"\n[services.options]\n{options}\n"
+            ))
+        };
+        let (providers, services) = proxy("").unwrap();
+        assert_eq!(services[0].capabilities, vec![Capability::Routes]);
+        assert_eq!((providers.routes.len(), providers.enforcers.len()), (1, 0));
+        let (providers, _) = proxy(&format!(
+            "dynamic_dir = \"{FOLDER_ROOT}\"\nsees_clients = true\naddresses = [\"192.0.2.30:443\"]"
+        ))
+        .unwrap();
+        assert_eq!(providers.routes[0].id, "proxy");
+        assert_eq!(providers.enforcers[0].id, "proxy", "the same source");
+        for (wrong, says) in [
+            ("dynamic_dir = \"dynamic\"", "absolute"),
+            ("addresses = [\"proxy.example.org\"]", "options.addresses"),
+            ("username = \"ana\"", "token_file"),
+        ] {
+            let error = proxy(wrong).err().expect(wrong);
+            assert!(error.contains(says), "{error}");
+        }
+    }
+
+    #[test]
     fn every_adapter_delivers_only_what_it_declares() {
         for adapter in ADAPTERS {
             let mut raw = format!(
@@ -2094,6 +2268,22 @@ mod tests {
         assert_eq!(providers.reading.len(), 1);
         assert_eq!(services[0].capabilities, vec![Capability::Reading]);
         assert!(services[0].modules.is_empty());
+    }
+
+    #[test]
+    fn a_video_application_needs_no_address_and_takes_no_token() {
+        let raw = "[[services]]\nid = \"videos\"\nadapter = \"newpipe\"\n";
+        let (_, services) = built(raw).expect("builds without url");
+        assert_eq!(services.len(), 1);
+        assert_eq!(services[0].capabilities, vec![Capability::VideoLinks]);
+        assert_eq!(
+            services[0].modules,
+            vec![paapeos_core::model::Module::Media]
+        );
+        assert_eq!(services[0].health_url, None);
+        let token = format!("{raw}token_file = \"/run/t\"\n");
+        let error = built(&token).err().expect("refused");
+        assert!(error.contains("sends no token"), "{error}");
     }
 
     #[test]

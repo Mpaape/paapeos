@@ -6,6 +6,7 @@
 use crate::{decode, describe, Client, ClientError};
 use paapeos_core::api::actions::{ActionList, CallAnswer, CallRequest, DryRun, Operation};
 use reqwest::Method;
+use std::time::Duration;
 
 /// What `POST /api/v1/actions/{id}` answered.
 #[derive(Debug, Clone, PartialEq)]
@@ -39,6 +40,17 @@ impl Client {
         request: &CallRequest,
         key: Option<&str>,
     ) -> Result<Called, ClientError> {
+        self.call_action_within(id, request, key, None).await
+    }
+
+    /// [`Client::call_action`], with a time limit of its own for this call.
+    pub(crate) async fn call_action_within(
+        &self,
+        id: &str,
+        request: &CallRequest,
+        key: Option<&str>,
+        limit: Option<Duration>,
+    ) -> Result<Called, ClientError> {
         let path = format!("api/v1/actions/{}", crate::apps::encode(id));
         let mut call = self
             .http
@@ -46,6 +58,9 @@ impl Client {
             .json(request);
         if let Some(key) = key {
             call = call.header("idempotency-key", key);
+        }
+        if let Some(limit) = limit {
+            call = call.timeout(limit);
         }
         let response = call.send().await.map_err(|error| describe(&error, &path))?;
         let status = response.status();
