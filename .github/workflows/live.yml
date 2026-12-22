@@ -61,6 +61,8 @@ jobs:
       - id: list
         env:
           ONLY: ${{ inputs.only }}
+        # Named, so that pipefail is on: a diff that fails is no empty list.
+        shell: bash
         run: |
           list=.github/live/_lib/list.sh
           case "$GITHUB_EVENT_NAME" in
