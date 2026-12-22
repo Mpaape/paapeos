@@ -154,13 +154,12 @@ tested on every system, and an executor that writes it.
   (`<them>/desktop`), not under the person's, so it starts with the
   defaults. Letting an approved device read and write its approver's
   preferences is a change to the server, left for its own decision.
-- The shell's script runs a section's command (a button of a screen) only
-  when its page carries a browser session's CSRF token, which a request
-  with a bearer credential never has: under the desktop client those
-  buttons answer "Sign in with a browser session to run this". The server
-  already accepts the command with the credential alone; teaching the
-  shell's page and script that a bearer caller needs no token is a change
-  to the web crate, left for its own pull request.
+- A section's command (a button of a screen) runs under the desktop client
+  as in a browser. A request with a bearer credential carries no CSRF token
+  and needs none, so the server marks the page it draws for such a person
+  (`<meta name="paapeos-bearer">`, which holds no secret) and the shell's
+  script sends the command without a token. A browser session's writes
+  still need theirs.
 - Building the window on Linux needs the development files of WebKitGTK 4.1
   and GTK 3, and Rust 1.92 (the GTK crates ask for it; the rest of the
   crate builds on the workspace's `rust-version`); running it needs
