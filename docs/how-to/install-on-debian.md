@@ -21,6 +21,37 @@ Download the packages and `SHA256SUMS` from the release and
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
+## From the package repository
+
+An APT and a DNF repository make upgrades come with the system's own tools.
+They are available **from the first release signed with the project's key**;
+until then, or if the address below answers with "not found", install the
+files of the release as the next sections show.
+
+On Debian 12 and 13 and on Ubuntu 24.04:
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSL https://mpaape.github.io/paapeos/paapeos.asc -o /etc/apt/keyrings/paapeos.asc
+sudo curl -fsSL https://mpaape.github.io/paapeos/paapeos.sources -o /etc/apt/sources.list.d/paapeos.sources
+sudo apt update
+sudo apt install paapeos            # and paapeos-server, paapeos-agent
+```
+
+On Fedora 41 and Rocky Linux 9, where `dnf` asks you to accept the key the
+first time:
+
+```sh
+sudo curl -fsSL https://mpaape.github.io/paapeos/paapeos.repo -o /etc/yum.repos.d/paapeos.repo
+sudo dnf install paapeos            # and paapeos-server, paapeos-agent
+```
+
+The indexes are signed, and they hold the checksum of every package, which is
+what `apt` and `dnf` check. The RPM files themselves are not signed
+(`gpgcheck=0`, `repo_gpgcheck=1`), so one downloaded by hand is checked
+[with the release's `SHA256SUMS`](verify-a-release.md) instead. The
+repository holds the newest version only; an older one comes from its release.
+
 ## The command
 
 ```sh
@@ -77,7 +108,9 @@ directory. The service is not enabled before the machine joins.
 
 ## Update and remove
 
-Install the newer package the same way. Your configuration is kept; the
+From the repository, `sudo apt update && sudo apt upgrade` (or
+`sudo dnf upgrade`) brings the newer version; otherwise install the newer
+package the same way. Your configuration is kept; with the Debian packages the
 server restarts by itself, while the agent waits for
 `sudo systemctl restart paapeos-agent`, because a restart ends the tasks it
 runs.
