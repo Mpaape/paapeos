@@ -535,6 +535,9 @@ pub fn machine_blocks(texts: &Texts, view: &MachineView, now: u64) -> Vec<Block>
     if let Some(group) = &machine.storage_group {
         lines.push(texts.fill("cli.pool.storage_group", &[("group", group)]));
     }
+    if let Some(version) = &view.wanted_agent_version {
+        lines.push(texts.fill("cli.pool.wanted_version", &[("version", version)]));
+    }
     lines.push(match &machine.sample {
         Some(sample) => texts.fill(
             "cli.pool.sample",

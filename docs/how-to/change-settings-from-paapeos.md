@@ -80,7 +80,8 @@ changed from **Settings → People** too: see
 ## What stays in the file
 
 How people sign in (the mode, the tokens themselves, single sign-on), the listen address, the state path, `[http]`, the pool,
-installed apps, communications, and everything listed in
+installed apps, communications (but which messages go to which channel: see
+[how to set up communications](set-up-communications.md#change-the-routes-without-a-restart)), and everything listed in
 [the configuration reference](../reference/configuration.md#settings-changed-here)
 can only be changed in the file. To turn changes from paapeOS off entirely:
 

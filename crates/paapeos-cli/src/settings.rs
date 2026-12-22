@@ -37,7 +37,8 @@ pub(crate) async fn run(
         SettingsCommand::Open { part, item } => {
             let Some(part) = SettingsPart::from_slug(part) else {
                 return Err(CliError::Usage(format!(
-                    "{part}: one of services, network, certificates, people, interface, history"
+                    "{part}: one of {}",
+                    SettingsPart::ALL.map(SettingsPart::slug).join(", ")
                 )));
             };
             let opened = client
@@ -55,8 +56,8 @@ pub(crate) async fn run(
             id,
             adapter,
             name,
-            url,
-            token_file,
+            service_url,
+            service_token_file,
             runs_on,
             category,
             health_path,
@@ -69,8 +70,8 @@ pub(crate) async fn run(
             for (key, value) in [
                 ("adapter", adapter),
                 ("name", name),
-                ("url", url),
-                ("token_file", token_file),
+                ("url", service_url),
+                ("token_file", service_token_file),
                 ("runs_on", runs_on),
                 ("category", category),
                 ("health_path", health_path),

@@ -66,6 +66,12 @@ impl AgentPaths {
         self.root.join("status.json")
     }
 
+    /// The file `run` holds locked while it works.
+    #[must_use]
+    pub fn lock_file(&self) -> PathBuf {
+        self.root.join("run.lock")
+    }
+
     /// Where every attempt gets its own scratch directory.
     #[must_use]
     pub fn work_dir(&self) -> PathBuf {
