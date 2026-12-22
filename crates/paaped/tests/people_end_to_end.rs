@@ -623,7 +623,7 @@ async fn roster_details_are_for_operator_people_only() {
             let (_, body) = get_as(&lab, path, token).await;
             assert!(!body.contains("people.ana"), "{path}: {body}");
             assert!(!body.contains("access.services"), "{path}: {body}");
-            assert!(!body.contains("access_set"), "{path}: {body}");
+            assert!(!body.contains("Who may use it"), "{path}: {body}");
         }
         for path in ["settings/people", "settings/people/ana"] {
             let (status, body) = get_as(&lab, path, token).await;
@@ -636,7 +636,7 @@ async fn roster_details_are_for_operator_people_only() {
     assert!(settings.contains("people.ana"), "{settings}");
     assert!(settings.contains("access.services.diary"), "{settings}");
     let (_, diary) = get_as(&lab, "settings/services/diary", support::OPERATOR_TOKEN).await;
-    assert!(diary.contains("access_set"), "{diary}");
+    assert!(diary.contains("Who may use it"), "{diary}");
     let (status, history) = get_as(&lab, "api/v1/settings/history", support::OPERATOR_TOKEN).await;
     assert_eq!(status, 200, "{history}");
     assert!(history.contains("people.ana"), "{history}");

@@ -1236,19 +1236,11 @@ async fn access_is_listed_tried_given_and_taken_away() {
         let config = &config;
         async move { run(&all, config).await }
     };
-    let add = [
-        "settings",
-        "service",
-        "wiki",
-        "--adapter",
-        "web",
-        "--url",
-        "https://wiki.example.org",
-    ];
-    run(
-        &[&["--url", &url, "--token", OPERATOR], &add[..]].concat(),
-        &config,
-    )
+    paapeos(&[
+        "call",
+        "settings_service_set",
+        r#"{"id":"wiki","adapter":"web","url":"https://wiki.example.org","version":0}"#,
+    ])
     .await
     .unwrap();
     // Private to who added it.
