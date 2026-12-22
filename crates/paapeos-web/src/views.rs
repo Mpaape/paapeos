@@ -856,11 +856,17 @@ pub(crate) enum EnrolView {
     Unavailable,
 }
 
+/// The Android application's package: the only one the page of an invitation
+/// hands it to.
+const ANDROID_PACKAGE: &str = "org.paapeos.android";
+
 /// The page of an invitation: it asks before signing this browser in. It
 /// is the same for every invitation: the ticket is in the link's fragment,
 /// which the server never sees. `pwa.js` copies it into the form's hidden
 /// field, takes it off the address and enables the button; without the
 /// script, or without a ticket, the button stays off and a hint says why.
+/// On Android the script also shows the option that hands the invitation
+/// to the application.
 pub(crate) fn device_enrol(cx: &Ctx, view: &EnrolView) -> Html {
     let title = cx.t("device.enrol_title");
     let body = html! {
@@ -871,6 +877,10 @@ pub(crate) fn device_enrol(cx: &Ctx, view: &EnrolView) -> Html {
                 form method="post" action=(crate::controllers::device::ENROL_PATH) class="login" autocomplete="off" data-enrol="" {
                     input type="hidden" name="ticket" value="";
                     button type="submit" class="button primary wide" disabled { (icon("devices")) span { (cx.t("device.enrol_button")) } }
+                }
+                div data-enrol-app=(ANDROID_PACKAGE) hidden {
+                    a class="button wide" { (icon("apps")) span { (cx.t("device.enrol_app")) } }
+                    p class="hint" { (cx.t("device.enrol_app_note")) }
                 }
                 p class="hint" data-enrol-missing="" { (cx.t("device.enrol_missing")) }
             },

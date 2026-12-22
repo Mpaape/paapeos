@@ -31,7 +31,9 @@ redeems it and gives a remembered session, then a redirect to `/`. That
 `POST` is refused when its `Origin` names another host or its
 `Sec-Fetch-Site` is not `same-origin`, and an unknown, spent, expired or
 malformed ticket gets the same answer (410). The page carries
-`Referrer-Policy: no-referrer` and `Cache-Control: no-store`. A native
+`Referrer-Policy: same-origin` and `Cache-Control: no-store`; under
+`no-referrer` a browser sends the button's `Origin` as `null`, which is
+refused, and a `Referer` never holds the fragment anyway. A native
 client posts the ticket to `POST /api/v1/device/enrol` for a device
 credential. Both paths consume the same grant atomically. Both use the
 existing session store, issuer fingerprint, role checks and revocation.

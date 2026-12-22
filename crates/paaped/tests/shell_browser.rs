@@ -21,10 +21,15 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long a step may take before the test gives up.
 const PATIENCE: Duration = Duration::from_secs(60);
+
+/// An HTTPS address the lab is shown at: what the browser asks of it is
+/// answered with the lab's pages, headers included.
+const PUBLIC: &str = "https://paapeos.homelab.example";
 
 /// The `shell_lab` example, running, and what it printed.
 struct Lab {
@@ -64,8 +69,7 @@ impl Lab {
             "{} is missing: build it with cargo build -p paaped --examples",
             program.display()
         );
-        let dir =
-            std::env::temp_dir().join(format!("paapeos-shell-browser-{}", std::process::id()));
+        let dir = own_directory("paapeos-shell-browser");
         let _ = std::fs::remove_dir_all(&dir);
         let mut process = Command::new(program)
             .arg(&dir)
@@ -114,6 +118,10 @@ struct Browser {
     socket: Option<TcpStream>,
     sent: u64,
     problems: Vec<String>,
+    /// Every request the page made, as `DevTools` describes it.
+    requests: Vec<String>,
+    /// The port of the server that answers in the place of [`PUBLIC`].
+    behind: u16,
 }
 
 impl Drop for Browser {
@@ -126,8 +134,7 @@ impl Drop for Browser {
 
 impl Browser {
     fn start(chromium: &str) -> Browser {
-        let profile =
-            std::env::temp_dir().join(format!("paapeos-shell-chromium-{}", std::process::id()));
+        let profile = own_directory("paapeos-shell-chromium");
         let _ = std::fs::remove_dir_all(&profile);
         std::fs::create_dir_all(&profile).expect("a profile directory");
         let process = Command::new(chromium)
@@ -151,6 +158,8 @@ impl Browser {
             socket: None,
             sent: 0,
             problems: Vec::new(),
+            requests: Vec::new(),
+            behind: 0,
         };
         let port: u16 = eventually("the DevTools port", || {
             std::fs::read_to_string(browser.profile.join("DevToolsActivePort"))
@@ -205,6 +214,20 @@ impl Browser {
     /// Sends one debugging command and waits for its answer; the events
     /// that come before it are looked at on the way.
     fn call(&mut self, method: &str, params: serde_json::Value) -> serde_json::Value {
+        let id = self.send(method, &params);
+        loop {
+            let answer: serde_json::Value =
+                serde_json::from_slice(&self.message()).expect("DevTools answers JSON");
+            if answer["id"] == id {
+                assert!(answer["error"].is_null(), "{method}: {answer}");
+                return answer["result"].clone();
+            }
+            self.event(&answer);
+        }
+    }
+
+    /// Sends one debugging command and gives its number.
+    fn send(&mut self, method: &str, params: &serde_json::Value) -> u64 {
         self.sent += 1;
         let id = self.sent;
         let message = serde_json::json!({"id": id, "method": method, "params": params}).to_string();
@@ -225,20 +248,38 @@ impl Browser {
         self.socket()
             .write_all(&frame)
             .expect("the command is sent");
-        loop {
-            let answer: serde_json::Value =
-                serde_json::from_slice(&self.message()).expect("DevTools answers JSON");
-            if answer["id"] == id {
-                assert!(answer["error"].is_null(), "{method}: {answer}");
-                return answer["result"].clone();
-            }
-            self.event(&answer);
-        }
+        id
     }
 
     /// Keeps what an event says went wrong.
     fn event(&mut self, event: &serde_json::Value) {
         let params = &event["params"];
+        match event["method"].as_str() {
+            Some("Network.requestWillBeSent") => {
+                let mut request = params["request"].clone();
+                // Told apart by DevTools because it is never sent.
+                request["urlFragment"].take();
+                self.requests.push(request.to_string());
+            }
+            Some("Fetch.requestPaused") => {
+                let asked = params["request"]["url"].as_str().unwrap_or_default();
+                let path = asked.strip_prefix(PUBLIC).expect("only this is held");
+                let path = path.split('#').next().unwrap_or_default();
+                let (headers, body) = fetch(self.behind, path).expect("the lab answers");
+                let headers: Vec<_> = headers
+                    .iter()
+                    .map(|(name, value)| serde_json::json!({"name": name, "value": value}))
+                    .collect();
+                let answer = serde_json::json!({
+                    "requestId": params["requestId"],
+                    "responseCode": 200,
+                    "responseHeaders": headers,
+                    "body": base64::engine::general_purpose::STANDARD.encode(body),
+                });
+                self.send("Fetch.fulfillRequest", &answer);
+            }
+            _ => {}
+        }
         let problem = match event["method"].as_str() {
             Some("Runtime.consoleAPICalled")
                 if matches!(params["type"].as_str(), Some("error" | "warning")) =>
@@ -426,6 +467,14 @@ impl Browser {
     }
 }
 
+/// A temporary directory's path no other lab or browser has, also of the
+/// other test of this program.
+fn own_directory(name: &str) -> PathBuf {
+    static NAMED: AtomicU32 = AtomicU32::new(0);
+    let number = NAMED.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("{name}-{}-{number}", std::process::id()))
+}
+
 /// Tries until it gives something, for as long as [`PATIENCE`].
 fn eventually<T>(what: &str, mut attempt: impl FnMut() -> Option<T>) -> T {
     let started = Instant::now();
@@ -440,6 +489,13 @@ fn eventually<T>(what: &str, mut attempt: impl FnMut() -> Option<T>) -> T {
 
 /// The body of a plain `GET` to the browser's debugging port.
 fn get(port: u16, path: &str) -> Option<String> {
+    String::from_utf8(fetch(port, path)?.1).ok()
+}
+
+type Headers = Vec<(String, String)>;
+
+/// The headers and the body that answer a plain `GET` to `port`.
+fn fetch(port: u16, path: &str) -> Option<(Headers, Vec<u8>)> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
     stream.set_read_timeout(Some(PATIENCE)).ok()?;
     write!(
@@ -449,6 +505,7 @@ fn get(port: u16, path: &str) -> Option<String> {
     .ok()?;
     let mut reader = BufReader::new(stream);
     let mut length = 0;
+    let mut headers = Vec::new();
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).ok()? <= 2 {
@@ -458,11 +515,12 @@ fn get(port: u16, path: &str) -> Option<String> {
             if name.eq_ignore_ascii_case("content-length") {
                 length = value.trim().parse().ok()?;
             }
+            headers.push((name.to_owned(), value.trim().to_owned()));
         }
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).ok()?;
-    String::from_utf8(body).ok()
+    Some((headers, body))
 }
 
 /// Waits for the home screen and its script: the page is drawn by the
@@ -778,4 +836,93 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
             walk(&mut browser, &lab.url, &name, phone);
         }
     }
+}
+
+#[test]
+fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secret() {
+    const ANDROID: &str = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 \
+                           (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+    const COMPUTER: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 \
+                            (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+    const READY: &str = "document.querySelector('[data-enrol] button:not([disabled])')";
+    const OFFERED: &str = "!document.querySelector('[data-enrol-app]').hidden";
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start();
+    let mut browser = Browser::start(&chromium);
+    let port = lab
+        .url
+        .rsplit(':')
+        .next()
+        .and_then(|port| port.parse().ok());
+    browser.behind = port.expect("the lab's port");
+    browser.emulate(390, 844, true, false);
+
+    // The operator's program asks for the invitation.
+    browser.open(&format!("{}/device/enrol", lab.url));
+    browser.wait_for("the page", "document.querySelector('[data-enrol-app]')");
+    let bearer = serde_json::json!(format!("Bearer {}", lab.token));
+    let link = browser.eval(&format!(
+        "fetch('/api/v1/device/invite', {{method: 'POST', body: JSON.stringify({{name: 'Pocket', role: 'viewer'}}), \
+         headers: {{authorization: {bearer}, 'content-type': 'application/json'}}}}).then(r => r.text())"
+    ));
+    let link = link.as_str().expect("an answer");
+    let ticket = link
+        .split_once("/device/enrol#")
+        .map(|(_, rest)| rest.chars().take(64).collect::<String>())
+        .unwrap_or_else(|| panic!("no link in {link}"));
+    browser.requests.clear();
+
+    // A service worker is fetched outside the page, where nothing answers
+    // for the HTTPS address: the pages see a browser without them.
+    browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        serde_json::json!({"source": "delete Navigator.prototype.serviceWorker"}),
+    );
+    browser.call(
+        "Fetch.enable",
+        serde_json::json!({"patterns": [{"urlPattern": format!("{PUBLIC}/*")}]}),
+    );
+    // Each address is another page: a fragment alone would load nothing.
+    for (agent, base, offered) in [
+        (ANDROID, PUBLIC, true),
+        (COMPUTER, PUBLIC, false),
+        // The application refuses a server without HTTPS.
+        (ANDROID, lab.url.as_str(), false),
+    ] {
+        browser.call(
+            "Emulation.setUserAgentOverride",
+            serde_json::json!({"userAgent": agent}),
+        );
+        browser.open("about:blank");
+        browser.wait_for("a blank page", "location.href === 'about:blank'");
+        browser.open(&format!("{base}/device/enrol#{ticket}"));
+        browser.wait_for("the usual button", READY);
+        assert_eq!(browser.eval(OFFERED), offered, "{agent} at {base}");
+        let page = format!("{base}/device/enrol");
+        assert_eq!(browser.eval("location.href"), page.as_str());
+        if offered {
+            assert_eq!(
+                browser.eval("document.querySelector('[data-enrol-app] a').href"),
+                format!(
+                    "intent://paapeos.homelab.example/device/enrol/{ticket}\
+                     #Intent;scheme=paapeos;package=org.paapeos.android;end"
+                )
+                .as_str()
+            );
+            browser.shot("invitation-android");
+        }
+        browser.nothing_went_wrong(&page);
+    }
+    assert!(browser.requests.len() >= 3, "the pages were asked for");
+    for request in &browser.requests {
+        assert!(!request.contains(&ticket), "{request}");
+    }
+
+    // Nothing was spent: the usual button still signs this browser in.
+    browser.click("the usual button", "[data-enrol] button");
+    browser.wait_for("signing in", "location.pathname !== '/device/enrol'");
+    browser.nothing_went_wrong("the usual button");
 }
