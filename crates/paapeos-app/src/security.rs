@@ -702,6 +702,7 @@ impl Service {
                 changes: Vec::new(),
                 refusal: Some(refusal.clone()),
                 cut_off: Vec::new(),
+                until_reload: false,
             })),
             Ok(enforcer) => tokio::time::timeout(self.limit, enforcer.port.plan(&target)).await,
         };
