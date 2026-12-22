@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Where what is kept is recorded, by the program's key.
 const KEPT_PREFIX: &str = "updates.kept/";
@@ -31,6 +32,9 @@ const KEPT_PREFIX: &str = "updates.kept/";
 const INCOMING: &str = ".incoming-";
 /// Who reports programs, in an [`ItemRef`].
 const SOURCE: &str = "programs";
+/// How long an answer waits for the scan that shows what it changed: less
+/// than a client waits, or it would report as failed what was done.
+const SHOWN_WITHIN: Duration = Duration::from_secs(3);
 /// Why nothing can be kept without a directory.
 const NO_DIRECTORY: &str =
     "this server has nowhere to keep programs: set [state] path, and they are kept beside it";
@@ -494,15 +498,17 @@ impl Programs {
                     kept.index, kept.address
                 ));
             }
-            if kept.now.exact != offered.entry.exact() {
+            // Without its files there is nothing to update: a run does not
+            // start on what is not whole, so what is offered now is taken.
+            if self.present(key, &kept.now).await {
+                if kept.now.exact == offered.entry.exact() {
+                    return Ok(kept.clone());
+                }
                 return conflict(format!(
                     "{key} is kept already, at {}: update its item {}",
                     kept.now.version,
                     kept.item()
                 ));
-            }
-            if self.present(key, &kept.now).await {
-                return Ok(kept.clone());
             }
         }
         self.fetch(before, &offered).await
@@ -689,7 +695,7 @@ impl Updates {
     /// # Errors
     ///
     /// A [`Refusal`]: not an operator, off, or not kept.
-    pub async fn forget(&self, principal: &Principal, key: &str) -> Result<(), Refusal> {
+    pub async fn forget(self: &Arc<Self>, principal: &Principal, key: &str) -> Result<(), Refusal> {
         self.audited(principal, actions::FORGET, key, false, async {
             self.keeper()?.forget(key).await
         })
@@ -699,12 +705,16 @@ impl Updates {
     }
 
     /// Scans, without looking at the indexes before their time, so that the
-    /// items are the programs kept now. The change stands if it fails: the
-    /// next scan shows it.
-    async fn show_the_programs(&self) {
-        if let Err(error) = self.scan().await {
-            tracing::warn!(%error, "[updates]: the scan after a change of programs failed");
-        }
+    /// items are the programs kept now. A scan that takes long goes on after
+    /// the answer. The change stands if it fails: the next scan shows it.
+    async fn show_the_programs(self: &Arc<Self>) {
+        let this = self.clone();
+        let scan = tokio::spawn(async move {
+            if let Err(error) = this.scan().await {
+                tracing::warn!(%error, "[updates]: the scan after a change of programs failed");
+            }
+        });
+        let _ = tokio::time::timeout(SHOWN_WITHIN, scan).await;
     }
 }
 

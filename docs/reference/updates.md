@@ -63,7 +63,7 @@ refused.
   offered again without a download; any other must be the one its own index,
   at the same address, lists now.
 - **Health**: ready when the files are there with their sizes. When they are
-  gone, `updates_keep` downloads the same version again.
+  gone, `updates_keep` downloads the version its index lists now.
 - **Who reads**: any signed-in device, members included. Operators keep and
   forget.
 

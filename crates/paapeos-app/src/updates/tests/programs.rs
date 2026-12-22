@@ -328,6 +328,55 @@ async fn what_may_not_be_kept_is_refused_and_nothing_is_downloaded() {
 }
 
 #[tokio::test]
+async fn a_program_whose_files_are_gone_is_kept_again_at_the_version_offered_now() {
+    let shelter = Shelter::new(&["android program 1.0.0 0.14.0"]);
+    let updates = shelter.started().await;
+    updates.keep(&operator(), "home", "android").await.unwrap();
+    std::fs::remove_dir_all(shelter.root.join("android")).unwrap();
+    // The index has moved on, and a run does not start on what is not whole.
+    let run = update(&shelter, &updates, &["android program 1.1.0 0.14.0"]).await;
+    assert_eq!(run.state, RunState::Skipped, "{run:?}");
+    updates.keep(&operator(), "home", "android").await.unwrap();
+    assert_eq!(offered(&updates, "android").await, "1.1.0");
+    assert_eq!(shelter.tree(), files("android", &["1.1.0"]));
+}
+
+/// A source of installed things that does not answer.
+struct Silent;
+
+#[async_trait]
+impl Inventory for Silent {
+    async fn installed(&self) -> ProviderResult<Vec<InstalledItem>> {
+        std::future::pending().await
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn forgetting_answers_before_a_client_gives_up_on_a_long_scan() {
+    let shelter = Shelter::new(&["android program 1.0.0 0.14.0"]);
+    let updates = shelter.started().await;
+    updates.keep(&operator(), "home", "android").await.unwrap();
+    let programs = updates.programs().unwrap().clone();
+    let silent: Arc<dyn Inventory> = Arc::new(Silent);
+    let slow = Updates::new(
+        settings(true),
+        Adapters {
+            inventories: vec![("silent".into(), silent)],
+            ..Adapters::default()
+        },
+        shelter.store.clone(),
+        shelter.store.clone(),
+        Arc::new(ManualClock::new(NOON)),
+    );
+    let slow = Arc::new(slow.with_programs(programs));
+    // The command waits 10 seconds.
+    let who = operator();
+    let forget = slow.forget(&who, "android");
+    let forgotten = tokio::time::timeout(Duration::from_secs(10), forget).await;
+    forgotten.expect("the scan is not waited for").unwrap();
+}
+
+#[tokio::test]
 async fn without_a_state_path_keeping_is_refused_and_says_which_setting() {
     let shelter = Shelter::new(&["android program 1.0.0 0.14.0"]);
     let updates = shelter.started_in(None);
