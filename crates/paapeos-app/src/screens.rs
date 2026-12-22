@@ -2018,6 +2018,7 @@ mod tests {
             needs_url: true,
             options: Vec::new(),
             token: TokenUse::Optional,
+            accounts: Default::default(),
         }
     }
 

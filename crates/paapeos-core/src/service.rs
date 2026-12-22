@@ -336,6 +336,44 @@ pub enum TokenUse {
     Unknown,
 }
 
+/// Whether the product behind an adapter tells people apart, as it comes.
+///
+/// paapeOS decides who sees a service in paapeOS; who gets in at the
+/// service's own address is up to the service, and this says what it can do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Accounts {
+    /// The product has accounts of its own, so people can sign in separately
+    /// there.
+    Own,
+    /// It does not tell people apart: one login, or none but paapeOS's.
+    /// paapeOS reads it with one credential and shows only what is granted.
+    Shared,
+    /// As it comes, it asks nobody to sign in: anyone who reaches the
+    /// address gets in.
+    None,
+    /// Not known: the adapter serves several products, or the product's
+    /// documentation does not say. Also what a newer server says that this
+    /// build does not know.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+impl Accounts {
+    /// The word used in JSON, in the reference and in the keys of texts.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            Accounts::Own => "own",
+            Accounts::Shared => "shared",
+            Accounts::None => "none",
+            Accounts::Unknown => "unknown",
+        }
+    }
+}
+
 /// A kind of service paapeOS knows how to talk to.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AdapterInfo {
@@ -352,6 +390,9 @@ pub struct AdapterInfo {
     /// Whether it reads `token_file`.
     #[serde(default)]
     pub token: TokenUse,
+    /// Whether the product itself tells people apart.
+    #[serde(default)]
+    pub accounts: Accounts,
 }
 
 /// The modules fed by a set of capabilities, each once, in a stable order.

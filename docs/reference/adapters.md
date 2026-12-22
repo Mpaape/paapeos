@@ -6,46 +6,54 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 
 ## Summary
 
-| Adapter | Capabilities | `url` | `token_file` | Options |
-|---|---|---|---|---|
-| `prometheus` | machines (also pools and disks), bandwidth | required | optional, sent as `Authorization: Bearer` | – |
-| `alertmanager` | alerts | required | optional, bearer | `filter`, `ignore` |
-| `gatus` | checks | required | optional, bearer | – |
-| `kubernetes` | cluster, volumes, routes | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `discover_ingresses`, `longhorn` |
-| `cert-manager` | certificates | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `authority_file`, `authority_config_map` |
-| `certificate-files` | certificates | – | refused | `authority_file` (required), `issued_dir` |
-| `vaultwarden` | vault | required | refused | – |
-| `openai` | models | required | optional, bearer (API key) | – |
-| `hf-hub` | models | optional (`https://huggingface.co`) | optional, bearer | `author` |
-| `hangar` | models (and its download queue) | required | optional, bearer | – |
-| `forgejo` | code, projects | required | optional, `Authorization: token` | `repositories`, `decision_label` |
-| `github` | projects | optional (`https://api.github.com`) | optional, `Authorization: Bearer` | `repositories` (required), `decision_label` |
-| `plex` | media | required | **required**, `X-Plex-Token` | – |
-| `sonarr` | downloads, wanted | required | **required**, `X-Api-Key` | – |
-| `radarr` | downloads, wanted | required | **required**, `X-Api-Key` | – |
-| `qbittorrent` | downloads | required | optional, the password (needs `username`) | `username` |
-| `seerr` | requests | required | **required**, `X-Api-Key` | – |
-| `prowlarr` | indexers | required | **required**, `X-Api-Key` | – |
-| `bazarr` | subtitles | required | **required**, `X-API-KEY` | – |
-| `speedtest-tracker` | speed_tests | required | **required**, `Authorization: Bearer` (an API token with `results:read`) | – |
-| `firefly-iii` | finance (sensitive) | required | **required**, `Authorization: Bearer` (a Personal Access Token) | – |
-| `wger` | fitness (sensitive) | required | **required**, `Authorization: Token` (a permanent API key) | – |
-| `kavita` | reading | required | **required**, `x-api-key` (the user's auth key) | – |
-| `miniflux` | news | required | **required**, `X-Auth-Token` (an API key) | – |
-| `home-assistant` | home | required | **required**, `Authorization: Bearer` (a long-lived access token) | – |
-| `matrix` | messages | required (the homeserver) | **required**, `Authorization: Bearer` (the person's access token) | `person` (required) |
-| `romm` | games | required | **required**, `Authorization: Bearer` (a client API token) | – |
-| `immich` | photos | required | **required**, `x-api-key` (the person's own API key) | `person` (required) |
-| `comfyui` | images | required | refused (ComfyUI has none) | – |
-| `folder` | files | none | refused | `path` (required), `person` or `readers` |
-| `smb` | files | required (`smb://server[:port]/share[/folder]`) | **required**, the account's password | `user` (required), `domain`, `encryption`, `person` or `readers` |
-| `adguard-home` | dns_filter | required | optional, the password (needs `username`), HTTP Basic | `username` |
-| `pihole` | dns_filter | required | optional, the password or an application password | – |
-| `headscale` | access | required | **required**, bearer (API key) | `user`, `public_url` |
-| `wg-easy` | access | required | **required**, the password (with `username`), HTTP Basic | `username`, `endpoint` |
-| `tailscale` | access (read only) | optional (`https://api.tailscale.com/api/v2`) | **required**, bearer (an API access token, or an OAuth client's secret with `oauth_client_id`) | `tailnet`, `oauth_client_id` |
-| `opnsense` | firewall (read only) | required | **required**, the API key and secret, HTTP Basic | `outside` |
-| `web` | – | required | refused | – |
+| Adapter | Capabilities | `url` | `token_file` | Options | Accounts |
+|---|---|---|---|---|---|
+| `prometheus` | machines (also pools and disks), bandwidth | required | optional, sent as `Authorization: Bearer` | – | none |
+| `alertmanager` | alerts | required | optional, bearer | `filter`, `ignore` | none |
+| `gatus` | checks | required | optional, bearer | – | none |
+| `kubernetes` | cluster, volumes, routes | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `discover_ingresses`, `longhorn` | own |
+| `docker` | cluster (read only) | required | optional, bearer | – | none |
+| `cert-manager` | certificates | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `authority_file`, `authority_config_map` | own |
+| `certificate-files` | certificates | – | refused | `authority_file` (required), `issued_dir` | shared |
+| `vaultwarden` | vault | required | refused | – | own |
+| `openai` | models | required | optional, bearer (API key) | – | unknown |
+| `hf-hub` | models | optional (`https://huggingface.co`) | optional, bearer | `author` | unknown |
+| `hangar` | models (and its download queue) | required | optional, bearer | – | unknown |
+| `forgejo` | code, projects | required | optional, `Authorization: token` | `repositories`, `decision_label` | own |
+| `github` | projects | optional (`https://api.github.com`) | optional, `Authorization: Bearer` | `repositories` (required), `decision_label` | own |
+| `plex` | media | required | **required**, `X-Plex-Token` | – | own |
+| `sonarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
+| `radarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
+| `qbittorrent` | downloads | required | optional, the password (needs `username`) | `username` | shared |
+| `seerr` | requests | required | **required**, `X-Api-Key` | – | own |
+| `prowlarr` | indexers | required | **required**, `X-Api-Key` | – | shared |
+| `bazarr` | subtitles | required | **required**, `X-API-KEY` | – | none |
+| `speedtest-tracker` | speed_tests | required | **required**, `Authorization: Bearer` (an API token with `results:read`) | – | own |
+| `firefly-iii` | finance (sensitive) | required | **required**, `Authorization: Bearer` (a Personal Access Token) | – | own |
+| `wger` | fitness (sensitive) | required | **required**, `Authorization: Token` (a permanent API key) | – | own |
+| `kavita` | reading | required | **required**, `x-api-key` (the user's auth key) | – | own |
+| `miniflux` | news | required | **required**, `X-Auth-Token` (an API key) | – | own |
+| `home-assistant` | home | required | **required**, `Authorization: Bearer` (a long-lived access token) | – | own |
+| `matrix` | messages | required (the homeserver) | **required**, `Authorization: Bearer` (the person's access token) | `person` (required) | own |
+| `romm` | games | required | **required**, `Authorization: Bearer` (a client API token) | – | own |
+| `immich` | photos | required | **required**, `x-api-key` (the person's own API key) | `person` (required) | own |
+| `comfyui` | images | required | refused (ComfyUI has none) | – | none |
+| `folder` | files | none | refused | `path` (required), `person` or `readers` | shared |
+| `smb` | files | required (`smb://server[:port]/share[/folder]`) | **required**, the account's password | `user` (required), `domain`, `encryption`, `person` or `readers` | own |
+| `adguard-home` | dns_filter | required | optional, the password (needs `username`), HTTP Basic | `username` | shared |
+| `pihole` | dns_filter | required | optional, the password or an application password | – | shared |
+| `headscale` | access | required | **required**, bearer (API key) | `user`, `public_url` | own |
+| `wg-easy` | access | required | **required**, the password (with `username`), HTTP Basic | `username`, `endpoint` | own |
+| `tailscale` | access (read only) | optional (`https://api.tailscale.com/api/v2`) | **required**, bearer (an API access token, or an OAuth client's secret with `oauth_client_id`) | `tailnet`, `oauth_client_id` | own |
+| `opnsense` | firewall (read only) | required | **required**, the API key and secret, HTTP Basic | `outside` | own |
+| `web` | – | required | refused | – | unknown |
+
+"Accounts" says whether the product itself tells people apart, from its own documentation and as it comes. A rule of `[access]` decides who sees the service in paapeOS; it never closes the service's own address:
+
+- `own`: the product has accounts of its own, so people can sign in separately there. In `wg-easy`, accounts created through a provider are all administrators.
+- `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers), or no address of its own at all (`folder`, `certificate-files`). paapeOS reads it with one credential and shows only what is granted.
+- `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus and Bazarr can be told to ask for a login; ComfyUI has none; whoever reaches a Docker Engine controls its machine.
+- `unknown`: not known. `openai`, `hf-hub` and `web` talk to several products, which differ; for `hangar` it could not be confirmed.
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
 
