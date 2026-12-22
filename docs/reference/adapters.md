@@ -129,7 +129,7 @@ nodes = ["nas=http://192.0.2.11:9100", "printer=tcp://192.0.2.20:631"]
 | `nodes` | From 1 to 64 entries of the form `name=address`, each name and address once, with no user or password |
 | `http://`, `https://` | A `node_exporter`, read directly: `GET <address>/metrics` |
 | `tcp://host:port` | Only asked whether the port answers |
-| Machines | `node_uname_info`, `node_cpu_seconds_total`, `node_memory_MemTotal_bytes`, `node_memory_MemAvailable_bytes`, `node_filesystem_size_bytes`, `node_filesystem_avail_bytes` |
+| Machines | Named as in the list. `node_cpu_seconds_total`, `node_memory_MemTotal_bytes`, `node_memory_MemAvailable_bytes`, `node_filesystem_size_bytes`, `node_filesystem_avail_bytes` |
 | Pools | `node_zfs_zpool_state`, when the exporter has the ZFS collector |
 
 The machines are read together. One that does not answer, or answers with something that is not a `node_exporter`'s page, is shown as down; the others are not affected. Processor use is counted between two readings, so the first one after a start has none. No history is kept, and interface throughput and disk reports are read only through `prometheus`. A machine that is also read through Prometheus shows twice.
