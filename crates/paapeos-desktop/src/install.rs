@@ -222,9 +222,9 @@ pub fn plan(system: System, places: &Places, exe: &Path) -> Plan {
 }
 
 /// `path` without Windows's verbatim prefix (`\\?\C:\...` is `C:\...`),
-/// which `std::fs::canonicalize` adds: Explorer takes a shortcut to a
-/// verbatim path for a program from the network, and asks before it runs
-/// it. Any other form is left as it is.
+/// which `std::fs::canonicalize` adds: Windows did not start the program
+/// from a Start menu shortcut to a verbatim path (seen on a hosted runner,
+/// "The operation was canceled by the user"). Any other form is left as it is.
 fn plain(path: &Path) -> PathBuf {
     path.to_str()
         .and_then(|text| text.strip_prefix(r"\\?\"))

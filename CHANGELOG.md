@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The **paapeOS** shortcut that `paapeos-desktop install` writes in the Windows Start menu starts the program; before, it named the program in a form Windows would not start. Run `paapeos-desktop install` again to replace an earlier shortcut ([#71](https://github.com/Mpaape/paapeos/issues/71)).
 - Buttons of the visual shell that run a command now work in the desktop and Android clients, which sign in with their own credential; before, they asked for a browser session. A browser session still sends its CSRF token ([#71](https://github.com/Mpaape/paapeos/issues/71), [#72](https://github.com/Mpaape/paapeos/issues/72)).
 
 ## [0.13.0] - 2026-12-21
