@@ -76,6 +76,7 @@ every read tool, and another checks that this table lists each of them.
 | `operations` | Operations | What became of an action the caller ran (`GET /api/v1/operations/{id}`): with `id`, that operation; without, the caller's latest 20. Ask it when a call timed out, before trying again. |
 | `comms_outbox` | Outbox | The newest deliveries of the outbox (at most 50): channel, state, attempts, last outcome with its reason. Subjects only for an operator's token; what apps and far ends wrote is marked untrusted. `{"enabled": false}` when `[comms]` is off. |
 | `games` | Game libraries | The game libraries: platforms, how many games each holds and their size, the newest games. With any of `search`, `platform`, `favourites`, `playable`, `offset` or `limit` (at most 60), a page of the games each library finds instead, with the address where each is played. Names come from the library and are untrusted. An empty list when none is configured. |
+| `gaming_computers` | Gaming computers | The computers that stream games (`GET /api/v1/games/computers`, [ADR 50](../adr/0050-playing-games.md)): off (nothing answers), free or busy, the apps declared on each, whether a wake-up is being waited for and whether this token may wake it (the actions `gaming_wake` and `gaming_wake_cancel`). It starts no game and no stream. Names a computer gives are untrusted. An empty list when none is configured. |
 | `projects` | Projects | How the work on the owner's repositories is going, read from their code hosts (`GET /api/v1/projects`, [ADR 37](../adr/0037-projects.md)): per project the roadmap, open issues with where each is and what links it to work, what waits for the owner's decision, pull requests with the state of their checks, releases. With `project` (`service/owner/name`), that one alone. `unknown`, a `null` count and `partial` mean not read, never done; `stale` says a reading is older and why. Titles and labels come from the host and are untrusted. |
 | `home` | Smart home | The smart home: areas, devices with their state and battery, and the actions this token may ask for on each (none on what opens the house unless the owner named it). Names come from the home server and are untrusted. `not_configured` when no home is configured. |
 
@@ -168,6 +169,9 @@ something is no action of the catalog.
 | `studio_video_submit` | Start a video job | `POST /api/v1/studio/videos`: `preset`, `source` (`bundle`, `file`), `start_ms`, `end_ms`, `at_ms`. A task of the pool: operators; audited. |
 | `studio_build` | Build a game project | `POST /api/v1/studio/games/{project}/builds`: `project`, `export`, `commit` (full id). A task of the pool: operators; audited. |
 | `home_act` | Act on a smart-home device | `POST /api/v1/home/actions`: `device`, `action`, `value`, `confirm`. Operators; only what `[home] allow` names; what opens the house also needs `confirm`; audited. |
+| `media_watch` | Watch on a player | `POST /api/v1/media/catalog/{source}/watch`, on another device: `source`, `item`, `player` (as `GET /api/v1/media/players` lists it), `resume`. Operators, or whom a rule grants `operate` on the source; looks for the player for 25 seconds; audited and limited. |
+| `gaming_wake` | Wake a gaming computer | `computer`. Sends the magic packet and waits for the streaming service. Operators, or a person `[access]` lets act on it; audited. |
+| `gaming_wake_cancel` | Stop waiting for a computer | `computer`. The wake-up fails as cancelled; a packet already sent cannot be withdrawn. Audited. |
 | `messages_read` | Mark a conversation read | `POST /api/v1/messages/{inbox}/read`: `inbox`, `conversation`, `message`. Audited without content. |
 | `messages_reply` | Reply in a conversation | `POST /api/v1/messages/{inbox}/reply`: `inbox`, `conversation`, `text`. Refused when encrypted; audited without the text. |
 | `study_new_deck` | Make a study deck | `POST /api/v1/study/decks`: `name`. |
@@ -175,6 +179,8 @@ something is no action of the catalog.
 | `study_delete_deck` | Remove a study deck | `DELETE /api/v1/study/decks/{id}`: `deck`. Its cards go with it. |
 | `study_delete_card` | Remove a card | `DELETE /api/v1/study/cards/{id}`: `card`. |
 | `study_review` | Answer a card | `POST /api/v1/study/cards/{id}/review`: `card`, `grade` (`again`, `hard`, `good`, `easy`). |
+| `updates_keep` | Keep a program for the house's devices | `POST /api/v1/actions/updates_keep`: `index`, `key`. Downloads and checks its files; needs `[state] path`; may take minutes. Operators; audited. |
+| `updates_forget` | Stop keeping a program | `POST /api/v1/actions/updates_forget`: `key`. Removes its files from the server. Operators; audited. |
 | `updates_scan` | Look for updates | `POST /api/v1/actions/updates_scan`. Calls only the sources `[updates.sources]` turns on. Operators; audited. |
 | `updates_apply` | Update one item now | `POST /api/v1/actions/updates_apply`: `item`. Needs `[updates] apply`; checked after and put back when worse. Operators; audited step by step. |
 | `updates_postpone` | Postpone an update | `POST /api/v1/actions/updates_postpone`: `item`, `days` (0 lifts it). Operators; audited. |
@@ -184,6 +190,9 @@ something is no action of the catalog.
 | `updates_auto` | Automatic updates of an item | `POST /api/v1/actions/updates_auto`: `item`, `auto` (`on`, `off`, `rules`). Operators; audited. |
 | `updates_schedule` | Choose when updates happen | `POST /api/v1/actions/updates_schedule`: `week`, `weekday`, `start`, `hours`, `night_start`, `night_end` (UTC). Operators; audited. |
 | `updates_resume` | Resume updates | `POST /api/v1/actions/updates_resume`. Needs `[updates] apply`. Operators; audited. |
+| `updates_index_add` | Add an index of apps | `POST /api/v1/actions/updates_index_add`: `address`. Reads somebody else's index now and keeps looking at it; it is not signed. Operators; audited. |
+| `updates_index_remove` | Remove an index of apps | `POST /api/v1/actions/updates_index_remove`: `index`. What came from it stays. Operators; audited. |
+| `updates_install` | Install an app from an index | `POST /api/v1/actions/updates_install`: `index`, `key`, `endpoint`, `service`. Checks the manifest's size and SHA-256, grants nothing, answers the app's secret once. Needs `[app_platform] enabled`. Operators; audited. |
 | `settings_service_set` | Add or change a service | `id`, `adapter` (a new one), `name`, `url`, `token_file`, `runs_on`, `category`, `health_path`, `options`, `private_to` (a new one), `version` ([ADR 30](../adr/0030-settings.md)). `token_file` must be given again when `url` or `adapter` changes. With `dry_run`, what would change and whether the service answers. Operators; an agent only when `[settings] agents` names it. A new service is private to whoever adds it, or to `private_to`, which a program must give ([ADR 49](../adr/0049-access-to-services.md)). |
 | `settings_service_disable` | Disable or enable a service | `id`, `disabled`, `version`. |
 | `settings_service_remove` | Remove a service | `id`, `version`: one added from paapeOS. |

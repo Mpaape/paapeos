@@ -3,14 +3,17 @@
 //! advisories, its history and what can be done.
 
 use super::Texts;
+use crate::updates::SERVER_KEY;
 use paapeos_core::model::{time, Health, Module};
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{
     Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
 };
+use paapeos_core::updates::index::{EntryKind, Fit, Offer, Offers, PROJECT};
 use paapeos_core::updates::policy::When;
 use paapeos_core::updates::run::{Run, RunState};
-use paapeos_core::updates::view::{ItemStatus, Overview, Refusal};
-use paapeos_core::updates::{Coverage, Installed, Severity};
+use paapeos_core::updates::view::{EntryView, IndexView, ItemStatus, Overview, Refusal};
+use paapeos_core::updates::{Coverage, Installed, ItemKind, Severity, Trust};
 use serde_json::{json, Value};
 
 /// What to write to turn updates on, read-only.
@@ -49,7 +52,9 @@ pub fn current(status: &ItemStatus) -> String {
             report.os.version_id,
             report.packages.len()
         ),
-        Installed::Paapeos { version } => version.clone(),
+        Installed::Paapeos { version }
+        | Installed::App { version, .. }
+        | Installed::Program { version, .. } => version.clone(),
     }
 }
 
@@ -64,6 +69,22 @@ fn when_text(tx: &Texts<'_>, status: &ItemStatus) -> String {
         (When::Manual, _) => tx.t("updates.when.manual"),
         (When::Held, _) => tx.t("updates.when.held"),
         _ => tx.t("updates.when.up_to_date"),
+    }
+}
+
+/// Why the decision is what it is; when this server's version holds the
+/// newer one back, with the version of paapeOS it asks for.
+fn why_text(tx: &Texts<'_>, status: &ItemStatus) -> String {
+    let text = tx.t(&format!("updates.why.{}", status.decision.why.as_str()));
+    let range = status.candidate.as_ref().and_then(|c| c.server.as_ref());
+    let bound = range.and_then(|range| match status.fit {
+        Fit::Fits => None,
+        Fit::ServerTooOld => Some(&range.min),
+        Fit::ServerTooNew => range.before.as_ref(),
+    });
+    match bound {
+        Some(version) => text.replace("{version}", &version.to_string()),
+        None => text,
     }
 }
 
@@ -82,38 +103,44 @@ fn coverage_text(tx: &Texts<'_>, coverage: &Coverage) -> String {
     }
 }
 
-fn open(status: &ItemStatus) -> Cell {
+fn open(tx: &Texts<'_>, status: &ItemStatus) -> Cell {
+    let item = &status.installed.item;
+    let part = item.part.as_ref().map(|p| format!(" ({p})"));
     Cell::Open {
-        text: format!(
-            "{}/{}{}",
-            status.installed.item.scope,
-            status.installed.item.name,
-            status
-                .installed
-                .item
-                .part
-                .as_ref()
-                .map(|p| format!(" ({p})"))
-                .unwrap_or_default()
-        ),
+        text: if item.kind.is_indexed() {
+            let kind = tx.t(&format!("updates.kind.{}", item.kind.as_str()));
+            format!("{} · {kind}", item.name)
+        } else {
+            format!("{}/{}{}", item.scope, item.name, part.unwrap_or_default())
+        },
         target: Target::UpdatesItem {
-            item: status.installed.item.to_string(),
+            item: item.to_string(),
         },
     }
 }
 
-/// The sentence at the top.
-fn headline(tx: &Texts<'_>, overview: &Overview, pending: &[&ItemStatus]) -> (String, Health) {
+/// The sentence at the top: what can be updated, then how many newer
+/// versions this server's own version holds back.
+fn headline(
+    tx: &Texts<'_>,
+    overview: &Overview,
+    pending: &[&ItemStatus],
+    held: u64,
+) -> (String, Health) {
     if let Some(stopped) = &overview.stopped {
         return (
             tx.t("updates.headline.stopped").replace("{why}", stopped),
             Health::Down,
         );
     }
-    let Some(scan) = &overview.scan else {
+    if overview.scan.is_none() {
         return (tx.t("updates.headline.not_scanned"), Health::Unknown);
+    }
+    let held = (held > 0).then(|| tx.count("updates.sentence.held", held));
+    let and_held = |text: String| match &held {
+        Some(held) => format!("{text} · {held}"),
+        None => text,
     };
-    let _ = scan;
     let automatic: Vec<&&ItemStatus> = pending
         .iter()
         .filter(|s| matches!(s.decision.when, When::Tonight | When::Window))
@@ -131,15 +158,18 @@ fn headline(tx: &Texts<'_>, overview: &Overview, pending: &[&ItemStatus]) -> (St
         if !overview.apply {
             text = format!("{text} {}", tx.t("updates.headline.read_only"));
         }
-        return (text, Health::Degraded);
+        return (and_held(text), Health::Degraded);
     }
     if manual > 0 {
         return (
-            tx.count("updates.headline.need_you", manual),
+            and_held(tx.count("updates.headline.need_you", manual)),
             Health::Degraded,
         );
     }
-    (tx.t("updates.headline.up_to_date"), Health::Up)
+    (
+        held.unwrap_or_else(|| tx.t("updates.headline.up_to_date")),
+        Health::Up,
+    )
 }
 
 /// The blocks of the updates screen, without the screen around them.
@@ -172,12 +202,12 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
         .as_ref()
         .map(|s| s.items.iter().collect())
         .unwrap_or_default();
-    let pending: Vec<&ItemStatus> = items
+    let (pending, held): (Vec<&ItemStatus>, Vec<&ItemStatus>) = items
         .iter()
         .copied()
         .filter(|s| s.candidate.is_some() && s.decision.when != When::UpToDate)
-        .collect();
-    let (headline, health) = headline(tx, overview, &pending);
+        .partition(|s| s.fit == Fit::Fits);
+    let (headline, health) = headline(tx, overview, &pending, held.len() as u64);
     let known: usize = items.iter().map(|s| s.advisories.len()).sum();
     let unchecked = items.iter().filter(|s| !s.coverage.checked()).count();
     let mut blocks = vec![Block::Hero {
@@ -219,6 +249,7 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
             detail: None,
             code: Some("paapeos updates scan".to_string()),
         });
+        blocks.extend(index_blocks(tx, overview));
         return blocks;
     }
     if !pending.is_empty() {
@@ -237,7 +268,7 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
             .map(|status| {
                 let candidate = status.candidate.as_ref();
                 let mut row = vec![
-                    open(status),
+                    open(tx, status),
                     Cell::code(current(status)),
                     Cell::code(candidate.map_or(String::new(), |c| c.version.clone())),
                     if status.decision.urgent {
@@ -276,6 +307,30 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
             rows,
         });
     }
+    if !held.is_empty() {
+        blocks.push(Block::Table {
+            title: tx.t("updates.held"),
+            note: Some(tx.t("updates.held_note")),
+            columns: vec![
+                Column::text(tx.t("updates.col.item")),
+                Column::text(tx.t("updates.col.now")),
+                Column::text(tx.t("updates.col.next")),
+                Column::text(tx.t("updates.col.why")),
+            ],
+            rows: held
+                .iter()
+                .map(|status| {
+                    let candidate = status.candidate.as_ref();
+                    vec![
+                        open(tx, status),
+                        Cell::code(current(status)),
+                        Cell::code(candidate.map_or(String::new(), |c| c.version.clone())),
+                        Cell::text(why_text(tx, status)),
+                    ]
+                })
+                .collect(),
+        });
+    }
     blocks.push(Block::Table {
         title: tx.t("updates.all"),
         note: Some(tx.t("updates.all_note")),
@@ -289,7 +344,7 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
             .iter()
             .map(|status| {
                 vec![
-                    open(status),
+                    open(tx, status),
                     Cell::code(current(status)),
                     match (status.coverage.checked(), worst(status)) {
                         (true, None) => Cell::Status {
@@ -342,10 +397,391 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
             });
         }
     }
+    blocks.extend(index_blocks(tx, overview));
     if acting {
         blocks.push(schedule_form(tx, overview));
     }
     blocks
+}
+
+/// Who vouches for an index: its signer, or nobody, and then it says so.
+fn signed_by(tx: &Texts<'_>, index: &IndexView) -> Cell {
+    match &index.trust {
+        Some(Trust::Signed { signer, .. }) => Cell::text(signer.clone()),
+        Some(Trust::Unsigned) => Cell::Warning {
+            text: tx.t("updates.indexes.unsigned"),
+        },
+        None => Cell::text(tx.t("updates.indexes.not_read")),
+    }
+}
+
+/// The indexes apps and programs come from: who vouches for each, how the
+/// last look went and what it lists; for who may act, a form to add one.
+fn index_blocks(tx: &Texts<'_>, overview: &Overview) -> Vec<Block> {
+    let acting = may_act(tx);
+    let mut blocks = Vec::new();
+    if overview.indexes.is_empty() {
+        blocks.push(Block::Notice {
+            title: tx.t("updates.indexes.title"),
+            tone: Tone::Empty,
+            text: tx.t("updates.indexes.none"),
+            detail: Some(tx.t("updates.indexes.none_hint")),
+            code: None,
+        });
+    } else {
+        let mut columns = vec![
+            Column::text(tx.t("updates.indexes.col.index")),
+            Column::text(tx.t("updates.indexes.col.address")),
+            Column::text(tx.t("updates.indexes.col.signed")),
+            Column::text(tx.t("updates.indexes.col.looked")),
+            Column::text(tx.t("updates.indexes.col.look")),
+        ];
+        if acting {
+            columns.push(Column::text(tx.t("updates.col.action")));
+        }
+        let row = |index: &IndexView| {
+            let mut row = vec![
+                Cell::text(format!("{} ({})", index.name, index.id)),
+                Cell::code(index.address.clone()),
+                signed_by(tx, index),
+                Cell::text(index.looked_at.map_or_else(
+                    || tx.t("updates.indexes.never"),
+                    |at| {
+                        let (day, at) = day_and_time(at);
+                        tx.t("updates.when.at")
+                            .replace("{date}", &day)
+                            .replace("{time}", &at)
+                    },
+                )),
+                match (&index.error, &index.trust) {
+                    (Some(error), _) => Cell::Warning {
+                        text: error.clone(),
+                    },
+                    (None, Some(_)) => Cell::text(tx.t("updates.indexes.read")),
+                    (None, None) => Cell::text(tx.t("updates.indexes.not_read")),
+                },
+            ];
+            if acting {
+                row.push(if index.added {
+                    Cell::Command {
+                        label: tx.t("updates.indexes.remove"),
+                        command: call("updates_index_remove", json!({"index": index.id}))
+                            .confirmed(
+                                tx.t("updates.indexes.remove_confirm")
+                                    .replace("{index}", &index.name),
+                            ),
+                    }
+                } else {
+                    Cell::Empty
+                });
+            }
+            row
+        };
+        blocks.push(Block::Table {
+            title: tx.t("updates.indexes.title"),
+            note: Some(tx.t("updates.indexes.note")),
+            columns,
+            rows: overview.indexes.iter().map(row).collect(),
+        });
+    }
+    for index in overview.indexes.iter().filter(|i| !i.entries.is_empty()) {
+        blocks.push(entries_table(tx, index, acting));
+    }
+    if acting {
+        blocks.push(Block::Form {
+            title: tx.t("updates.indexes.add"),
+            note: Some(tx.t("updates.indexes.add_note")),
+            command: call("updates_index_add", json!({})),
+            fields: vec![Field {
+                required: true,
+                hint: Some("https://example.org/index.json".to_string()),
+                ..Field::new(
+                    "address",
+                    tx.t("updates.indexes.col.address"),
+                    FieldKind::Text,
+                )
+            }],
+            submit: tx.t("updates.indexes.add_submit"),
+            error: None,
+        });
+    }
+    blocks
+}
+
+/// What `index` lists: each entry with its range, and why this server's
+/// version holds it back; an app nobody installed yet can be, by who may.
+fn entries_table(tx: &Texts<'_>, index: &IndexView, acting: bool) -> Block {
+    let lang = tx.lang.code();
+    let signed = match &index.trust {
+        Some(Trust::Signed { signer, release }) => Some(
+            tx.t("updates.indexes.signed_note")
+                .replace("{signer}", signer)
+                .replace("{release}", release),
+        ),
+        _ => None,
+    };
+    let mut columns = vec![
+        Column::text(tx.t("updates.col.item")),
+        Column::text(tx.t("updates.indexes.col.version")),
+        Column::text(tx.t("updates.indexes.col.range")),
+        Column::text(tx.t("updates.col.state")),
+    ];
+    if acting {
+        columns.push(Column::text(tx.t("updates.col.action")));
+    }
+    let row = |view: &EntryView| {
+        let entry = &view.entry;
+        let name = entry.names.pick(&entry.name, lang);
+        let kind = tx.t(match entry.kind {
+            EntryKind::App => "updates.kind.app",
+            EntryKind::Program | EntryKind::Unknown => "updates.kind.program",
+        });
+        let text = format!("{name} · {kind}");
+        let range = match &entry.server.before {
+            Some(before) => tx
+                .t("updates.indexes.range_before")
+                .replace("{before}", &before.to_string()),
+            None => tx.t("updates.indexes.range"),
+        };
+        let held = match view.fit {
+            Fit::Fits => None,
+            Fit::ServerTooOld => Some(("server_too_old", Some(&entry.server.min))),
+            Fit::ServerTooNew => Some(("server_too_new", entry.server.before.as_ref())),
+        };
+        let mut state: Vec<String> = view
+            .installed
+            .iter()
+            .map(|version| {
+                tx.t("updates.indexes.installed")
+                    .replace("{version}", version)
+            })
+            .collect();
+        if let Some((why, bound)) = held {
+            state.push(tx.t(&format!("updates.why.{why}")).replace(
+                "{version}",
+                &bound.map(ToString::to_string).unwrap_or_default(),
+            ));
+        }
+        if state.is_empty() {
+            state.push(tx.t("updates.indexes.not_installed"));
+        }
+        let state = state.join(" · ");
+        let mut row = vec![
+            match &entry.page {
+                Some(page) => Cell::Link {
+                    text,
+                    url: page.clone(),
+                },
+                None => Cell::text(text),
+            },
+            Cell::code(entry.version.to_string()),
+            Cell::text(range.replace("{min}", &entry.server.min.to_string())),
+            if held.is_some() {
+                Cell::Warning { text: state }
+            } else {
+                Cell::text(state)
+            },
+        ];
+        if acting {
+            let free = entry.kind == EntryKind::App && held.is_none() && view.installed.is_none();
+            row.push(if free {
+                let confirm = if signed.is_some() {
+                    "updates.install.confirm"
+                } else {
+                    "updates.install.confirm_unsigned"
+                };
+                Cell::Command {
+                    label: tx.t("updates.install.action"),
+                    command: call(
+                        "updates_install",
+                        json!({"index": index.id, "key": entry.key}),
+                    )
+                    .confirmed(
+                        tx.t(confirm)
+                            .replace("{version}", &entry.version.to_string())
+                            .replace("{app}", name)
+                            .replace("{index}", &index.name),
+                    ),
+                }
+            } else {
+                Cell::Empty
+            });
+        }
+        row
+    };
+    Block::Table {
+        title: tx
+            .t("updates.indexes.entries")
+            .replace("{index}", &index.name),
+        note: Some(
+            signed
+                .clone()
+                .unwrap_or_else(|| tx.t("updates.indexes.unsigned_note")),
+        ),
+        columns,
+        rows: index.entries.iter().map(row).collect(),
+    }
+}
+
+fn programs_notice(tx: &Texts<'_>, tone: Tone, text: String, code: Option<String>) -> Block {
+    Block::Notice {
+        title: tx.t("updates.programs.title"),
+        tone,
+        text,
+        detail: None,
+        code,
+    }
+}
+
+/// Why the programs kept cannot be shown.
+pub(crate) fn failed_programs(tx: &Texts<'_>, refusal: &Refusal) -> Block {
+    programs_notice(
+        tx,
+        Tone::Failed,
+        tx.t("state.failed"),
+        Some(refusal.message.clone()),
+    )
+}
+
+/// The programs kept for the house's devices, each file a link a phone's
+/// browser downloads it from; then those the indexes list that could be
+/// kept. Nothing when no index is read and nothing is kept.
+pub(crate) fn programs(
+    tx: &Texts<'_>,
+    overview: &Overview,
+    offers: &Offers,
+    can_keep: bool,
+) -> Vec<Block> {
+    let kept = &offers.programs;
+    if overview.indexes.is_empty() && kept.is_empty() {
+        return Vec::new();
+    }
+    let acting = may_act(tx);
+    let mut blocks = Vec::new();
+    if !kept.is_empty() {
+        blocks.push(kept_table(tx, kept, acting));
+    }
+    if !can_keep {
+        blocks.push(programs_notice(
+            tx,
+            Tone::NotConfigured,
+            tx.t("updates.programs.no_directory"),
+            Some("[state]\npath = \"/var/lib/paapeos/state.redb\"".to_string()),
+        ));
+        return blocks;
+    }
+    let free: Vec<_> = overview
+        .indexes
+        .iter()
+        .flat_map(|index| index.entries.iter().map(move |view| (index, view)))
+        .filter(|(index, view)| {
+            view.entry.kind == EntryKind::Program
+                && view.fit == Fit::Fits
+                // The server itself is no program of a device.
+                && !(index.id == PROJECT && view.entry.key == SERVER_KEY)
+                && kept.iter().all(|offer| offer.key != view.entry.key)
+        })
+        .collect();
+    if free.is_empty() {
+        if kept.is_empty() {
+            let text = tx.t("updates.programs.none");
+            blocks.push(programs_notice(tx, Tone::Empty, text, None));
+        }
+        return blocks;
+    }
+    let mut columns = vec![
+        Column::text(tx.t("updates.programs.col.program")),
+        Column::text(tx.t("updates.programs.col.version")),
+        Column::text(tx.t("updates.programs.col.index")),
+    ];
+    if acting {
+        columns.push(Column::text(tx.t("updates.col.action")));
+    }
+    let row = |(index, view): (&IndexView, &EntryView)| {
+        let entry = &view.entry;
+        let name = entry.names.pick(&entry.name, tx.lang.code());
+        let unsigned = !matches!(index.trust, Some(Trust::Signed { .. }));
+        let mut row = vec![
+            Cell::text(name),
+            Cell::code(entry.version.to_string()),
+            if unsigned {
+                Cell::Warning {
+                    text: format!("{} · {}", index.id, tx.t("updates.programs.unsigned")),
+                }
+            } else {
+                Cell::code(index.id.clone())
+            },
+        ];
+        if acting {
+            let mut confirm = tx
+                .t("updates.programs.keep_confirm")
+                .replace("{program}", name)
+                .replace("{version}", &entry.version.to_string());
+            if unsigned {
+                confirm = format!("{confirm} {}", tx.t("updates.programs.unsigned_note"));
+            }
+            row.push(Cell::Command {
+                label: tx.t("updates.programs.keep"),
+                command: call("updates_keep", json!({"index": index.id, "key": entry.key}))
+                    .confirmed(confirm),
+            });
+        }
+        row
+    };
+    blocks.push(Block::Table {
+        title: tx.t("updates.programs.available"),
+        note: Some(tx.t("updates.programs.available_note")),
+        columns,
+        rows: free.into_iter().map(row).collect(),
+    });
+    blocks
+}
+
+fn kept_table(tx: &Texts<'_>, kept: &[Offer], acting: bool) -> Block {
+    let mut columns = vec![
+        Column::text(tx.t("updates.programs.col.program")),
+        Column::text(tx.t("updates.programs.col.version")),
+        Column::text(tx.t("updates.programs.col.index")),
+        Column::text(tx.t("updates.programs.col.download")),
+    ];
+    if acting {
+        columns.push(Column::text(tx.t("updates.col.action")));
+    }
+    let mut rows = Vec::new();
+    for offer in kept {
+        for (at, file) in offer.files.iter().enumerate() {
+            let mut row = vec![
+                Cell::link(offer.name.clone(), offer.page.as_deref()),
+                Cell::code(offer.version.to_string()),
+                Cell::code(offer.index.clone()),
+                Cell::Link {
+                    text: format!("{} · {}", file.platform, format::bytes(tx.lang, file.size)),
+                    url: file.url.clone(),
+                },
+            ];
+            if acting {
+                // Once for each program, on its first file.
+                row.push(if at == 0 {
+                    Cell::Command {
+                        label: tx.t("updates.programs.forget"),
+                        command: call("updates_forget", json!({"key": offer.key})).confirmed(
+                            tx.t("updates.programs.forget_confirm")
+                                .replace("{program}", &offer.name),
+                        ),
+                    }
+                } else {
+                    Cell::Empty
+                });
+            }
+            rows.push(row);
+        }
+    }
+    Block::Table {
+        title: tx.t("updates.programs.title"),
+        note: Some(tx.t("updates.programs.note")),
+        columns,
+        rows,
+    }
 }
 
 fn schedule_form(tx: &Texts<'_>, overview: &Overview) -> Block {
@@ -485,7 +921,7 @@ pub fn item(
         facts: vec![
             Fact {
                 value: when_text(tx, status),
-                label: tx.t(&format!("updates.why.{}", status.decision.why.as_str())),
+                label: why_text(tx, status),
             },
             Fact {
                 value: status.advisories.len().to_string(),
@@ -624,7 +1060,7 @@ pub fn item(
     if may_act(tx) {
         let target = json!({"item": name});
         let mut actions = Vec::new();
-        if apply && status.appliable && candidate.is_some() {
+        if apply && status.appliable && candidate.is_some() && status.fit == Fit::Fits {
             actions.push((
                 tx.t("updates.action.update"),
                 call("updates_apply", target.clone())
@@ -663,7 +1099,11 @@ pub fn item(
                 call("updates_auto", json!({"item": name, "auto": "off"})),
             )
         });
-        if apply && runs.iter().any(|r| r.state == RunState::Succeeded) {
+        // An app has no way back here: its manifest is the index's newest.
+        if apply
+            && status.installed.item.kind != ItemKind::App
+            && runs.iter().any(|r| r.state == RunState::Succeeded)
+        {
             actions.push((
                 tx.t("updates.action.restore"),
                 call("updates_restore", target)
@@ -719,5 +1159,105 @@ pub fn item(
         module: Module::Infra,
         title: status.installed.item.name.clone(),
         blocks,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_core::presentation::i18n::{I18n, Lang};
+    use paapeos_core::updates::index::ServerRange;
+    use paapeos_core::updates::policy::{Candidate, Decision, ItemPrefs, Why};
+    use paapeos_core::updates::version::ChangeClass;
+    use paapeos_core::updates::view::Scan;
+    use paapeos_core::updates::{InstalledItem, Traits};
+
+    /// The app `name` with a newer version that `fit`s this server or not.
+    fn app(name: &str, fit: Fit) -> ItemStatus {
+        let (when, why) = match fit {
+            Fit::Fits => (When::Manual, Why::AutoOff),
+            Fit::ServerTooOld => (When::Held, Why::ServerTooOld),
+            Fit::ServerTooNew => (When::Held, Why::ServerTooNew),
+        };
+        ItemStatus {
+            installed: InstalledItem {
+                item: format!("app:apps/home/{name}").parse().unwrap(),
+                installed: Installed::App {
+                    version: "1.0.0".into(),
+                    exact: format!("{name}:1.0.0"),
+                    index: None,
+                    address: None,
+                },
+                traits: Traits::default(),
+                health: None,
+            },
+            candidate: Some(Candidate {
+                class: ChangeClass::Minor,
+                version: "1.2.0".into(),
+                target: format!("{name}:1.2.0"),
+                beyond: None,
+                server: Some(ServerRange {
+                    min: "0.14.0".parse().unwrap(),
+                    before: Some("0.20.0".parse().unwrap()),
+                }),
+            }),
+            fit,
+            advisories: Vec::new(),
+            fixes: Vec::new(),
+            coverage: Coverage::NotChecked,
+            newer_error: None,
+            decision: Decision {
+                when,
+                why,
+                urgent: false,
+            },
+            next: None,
+            appliable: true,
+            managed: false,
+            prefs: ItemPrefs::default(),
+        }
+    }
+
+    fn sentence(items: Vec<ItemStatus>) -> (String, Health) {
+        let overview = Overview {
+            enabled: true,
+            scan: Some(Scan {
+                items,
+                ..Scan::default()
+            }),
+            ..Overview::default()
+        };
+        let i18n = I18n::load().unwrap();
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "Home lab",
+            adapters: &[],
+            caller: None,
+            asker: &paapeos_core::people::NOBODY,
+        };
+        match updates_blocks(&tx, &Ok(overview)).swap_remove(0) {
+            Block::Hero {
+                headline, health, ..
+            } => (headline, health),
+            other => panic!("the sentence comes first: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_sentence_counts_apart_what_the_servers_version_holds_back() {
+        let old = || app("notes", Fit::ServerTooOld);
+        let new = || app("lists", Fit::ServerTooNew);
+        let free = || app("player", Fit::Fits);
+        let (both, health) = sentence(vec![free(), old(), new()]);
+        assert_eq!(
+            both,
+            "1 update needs you · 2 newer versions held back by the version of paapeOS"
+        );
+        assert_eq!(health, Health::Degraded);
+        let (held, health) = sentence(vec![old()]);
+        assert_eq!(held, "1 newer version held back by the version of paapeOS");
+        assert_eq!(health, Health::Up, "nobody has to do anything here");
+        assert_eq!(sentence(vec![free()]).0, "1 update needs you");
     }
 }

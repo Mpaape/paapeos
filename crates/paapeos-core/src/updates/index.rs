@@ -22,6 +22,9 @@ use std::net::IpAddr;
 pub const FORMAT: u32 = 1;
 /// The id of the project's own index, which no other index may take.
 pub const PROJECT: &str = "paapeos";
+/// What stands for the index of an app a person installed by hand
+/// (`app:apps/hand/<id>`), which no index may take for its id either.
+pub const BY_HAND: &str = "hand";
 /// The largest index read, in bytes.
 pub const INDEX_MAX_BYTES: usize = 1024 * 1024;
 /// Most entries in an index.

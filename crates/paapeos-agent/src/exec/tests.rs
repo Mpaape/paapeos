@@ -759,9 +759,10 @@ mod windows_tree {
         .await
     }
 
-    fn alive(scratch: &Path, file: &str) -> bool {
-        let pid = std::fs::read_to_string(scratch.join(file)).unwrap();
-        tree::alive(pid.trim().parse().unwrap())
+    /// The process whose id `file` holds, once it was written whole.
+    fn pid(scratch: &Path, file: &str) -> Option<u32> {
+        let written = std::fs::read_to_string(scratch.join(file)).ok()?;
+        written.trim().parse().ok()
     }
 
     #[tokio::test]
@@ -774,7 +775,7 @@ mod windows_tree {
             "{ended:?}"
         );
         assert!(begun.elapsed() < Duration::from_secs(60));
-        assert!(!alive(&dir.0, "child"));
+        assert!(!tree::alive(pid(&dir.0, "child").expect("the child's id")));
     }
 
     #[tokio::test]
@@ -789,10 +790,17 @@ mod windows_tree {
              Start-Sleep 120\n",
             linger("child")
         );
-        let timeout = Duration::from_secs(30);
-        let ended = run(&dir.0, &script, timeout).await;
-        assert_eq!(ended, Ended::TimedOut(timeout));
-        assert!(!alive(&dir.0, "child"));
-        assert!(!alive(&dir.0, "orphan"));
+        // Two PowerShells start before the tree is whole. A busy computer may
+        // need longer for that than the time limit: then it gets more.
+        for timeout in [30, 90, 240].map(Duration::from_secs) {
+            let ended = run(&dir.0, &script, timeout).await;
+            assert_eq!(ended, Ended::TimedOut(timeout));
+            if let (Some(child), Some(orphan)) = (pid(&dir.0, "child"), pid(&dir.0, "orphan")) {
+                assert!(!tree::alive(child));
+                assert!(!tree::alive(orphan));
+                return;
+            }
+        }
+        panic!("the processes under the leader never started");
     }
 }

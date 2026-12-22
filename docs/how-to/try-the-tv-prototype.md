@@ -61,9 +61,11 @@ Reopening the application resumes a pending approval until the code expires.
 If the server has reached its limit of pending requests, the television
 waits a minute before trying again. Return leaves the sign-in screen.
 
-For playback, choose a library in the bar and a title. The server needs a
-configured Plex source and the media catalogue API in ADR 48. The TV decodes
-the original file. Return stops playback and closes the local relay.
+For playback, choose a library in the bar and a title, as
+[watching a title](#watch-a-title) says. The player inside paapeOS needs a
+configured Plex source and the media catalogue API in ADR 48. The TV then
+decodes the original file, and Return stops playback and closes the local
+relay.
 
 ## Open it in a browser
 
@@ -141,10 +143,39 @@ once; **Details** on the home shows its page.
 A server without these answers (`GET /api/v1/media/home` is not there) has
 the home of before: its libraries and the first films, as text.
 
-## Browse, play and request a title
+## Watch a title
 
 Choose a film or an episode. In the flat list of an older server, its title,
-synopsis and duration come first: choose Play there. Over the film, the centre key pauses and shows
+synopsis and duration come first: choose Play there. On a television, the media server's own
+application plays it (ADR 62): paapeOS asks the server, opens the
+application and, when you come back to paapeOS, says what happened. The
+server waits for the application to appear as a player and starts the title
+on it, from where it was left.
+
+You may have to do this once, in the media server's application:
+
+- sign in to the same media server as the one paapeOS uses;
+- allow the television to be controlled by other devices, if the application
+  has such a setting (often called remote control, or advertise as player).
+
+When the server finds no player in time, the application stays open and you
+choose the title there. When it finds several that could be this television,
+paapeOS asks which one it is, and remembers the answer on this television.
+The server keeps this for ten minutes: back after a whole film, the screen
+only says that the application was opened.
+
+The player inside paapeOS is used when there is no application for this
+kind of television (a browser, for instance), when it is not installed, or
+when the television refuses to open it; the screen says which. **Play here**
+chooses it at any time.
+
+Not yet confirmed on a real television: that the application opens by the
+identifier the server gives, that it appears as a player, and that it starts
+on the title and at the point reached.
+
+## Browse and request a title
+
+Over a film played here, the centre key pauses and shows
 the controls: the time, back and forward, and the sound and subtitles by
 name; left and right jump, and the remote's play, pause, back and forward
 keys work as well. Return hides the controls, then stops playback, and

@@ -50,6 +50,12 @@ pub const STUDIO_VIDEO: &str = "studio_video_submit";
 pub const STUDIO_BUILD: &str = "studio_build";
 /// Act on a device of the smart home.
 pub const HOME_ACT: &str = "home_act";
+/// Play a title on a player of a media source (ADR 62).
+pub const MEDIA_WATCH: &str = "media_watch";
+/// Wakes a gaming computer and waits for its streaming service (ADR 50).
+pub const GAMING_WAKE: &str = "gaming_wake";
+/// Stops waiting for a gaming computer (ADR 50).
+pub const GAMING_WAKE_CANCEL: &str = "gaming_wake_cancel";
 /// Mark a conversation of the caller's inbox read.
 pub const MESSAGES_READ: &str = "messages_read";
 /// Reply in a conversation of the caller's inbox.
@@ -66,6 +72,10 @@ pub const STUDY_DELETE_DECK: &str = "study_delete_deck";
 pub const STUDY_DELETE_CARD: &str = "study_delete_card";
 /// Mark the caller's notifications read.
 pub const NOTIFICATIONS_READ: &str = "notifications_read";
+/// Keep a program of an index for the house's devices (ADR 59).
+pub const UPDATES_KEEP: &str = "updates_keep";
+/// Stop keeping a program.
+pub const UPDATES_FORGET: &str = "updates_forget";
 /// Look for updates and vulnerabilities now (ADR 34).
 pub const UPDATES_SCAN: &str = "updates_scan";
 /// Update one item now.
@@ -84,6 +94,12 @@ pub const UPDATES_AUTO: &str = "updates_auto";
 pub const UPDATES_SCHEDULE: &str = "updates_schedule";
 /// Let updates be applied again after a failure stopped them.
 pub const UPDATES_RESUME: &str = "updates_resume";
+/// Add somebody else's index of apps and programs (ADR 59).
+pub const UPDATES_INDEX_ADD: &str = "updates_index_add";
+/// Remove an index a person added.
+pub const UPDATES_INDEX_REMOVE: &str = "updates_index_remove";
+/// Install an app an index lists.
+pub const UPDATES_INSTALL: &str = "updates_install";
 /// Add a service, or change one (ADR 30).
 pub const SETTINGS_SERVICE: &str = "settings_service_set";
 /// Leave a service out, or take it back.
@@ -821,6 +837,40 @@ pub fn native() -> Vec<ActionSpec> {
         }
         .spec(),
         Native {
+            follows: true,
+            params: vec![
+                text("source", 64, "The media source's id, as the media catalogue lists it"),
+                text("item", 200, "The title's id in that source"),
+                text("player", 200, "The player's id, as GET /api/v1/media/players lists it"),
+                ActionParam::new("resume", ParamKind::Boolean, "Go on from where the title was left, the default; false starts it over").optional(),
+            ],
+            ..Native::operator(
+                MEDIA_WATCH,
+                "Watch on a player",
+                "Tell the media server's own application on a television or another device to play a title. If the player is not there yet, the server looks for it for a short while, and the operation ends when it plays or the time is over. It interrupts what that device shows: use it only when the person asked. Audited without the title's name, and limited.",
+            )
+        }
+        .spec(),
+        Native {
+            follows: true,
+            params: vec![text("computer", 64, "The computer's [[services]] id, as GET /api/v1/games/computers lists it")],
+            ..Native::operator(
+                GAMING_WAKE,
+                "Wake a gaming computer",
+                "Send the wake-up packet to a gaming computer and wait for its streaming service. The operation succeeds when it answers and fails when the computer's wait ends. It starts no game and no stream. One wait per computer. Audited and limited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![text("computer", 64, "The computer's [[services]] id, as GET /api/v1/games/computers lists it")],
+            ..Native::operator(
+                GAMING_WAKE_CANCEL,
+                "Stop waiting for a computer",
+                "End the wait of a wake-up: its operation fails as cancelled. A wake-up packet already sent cannot be withdrawn, so the computer may still start. Audited.",
+            )
+        }
+        .spec(),
+        Native {
             params: vec![
                 text("inbox", 64, "The inbox's id, as the caller's messages list it"),
                 text("conversation", 255, "The conversation's id"),
@@ -894,6 +944,30 @@ pub fn native() -> Vec<ActionSpec> {
                 NOTIFICATIONS_READ,
                 "Mark notifications read",
                 "Mark one of the caller's notifications read, or every one. Acts only on the caller's own list.",
+            )
+        }
+        .spec(),
+        Native {
+            confirm: Some("Keep {key} of the index {index} for the house's devices? An index that is not signed is trusted only for its address and the sums it gives."),
+            params: vec![
+                text("index", 64, "The index's id, as GET /api/v1/updates lists it"),
+                text("key", 64, "The program's key in that index, such as android"),
+            ],
+            ..Native::operator(
+                UPDATES_KEEP,
+                "Keep a program for the house's devices",
+                "Download a program an index lists, check the size and the SHA-256 of each file, and offer it from this server to every signed-in device. From then on it is an item of updates with its own version. Needs [state] path. It may take minutes. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            confirm: Some("Stop keeping {key}? Its files are removed from the server; devices that installed it keep it, and are offered nothing newer."),
+            params: vec![text("key", 64, "The program's key, as GET /api/v1/updates/programs lists it")],
+            ..Native::operator(
+                UPDATES_FORGET,
+                "Stop keeping a program",
+                "Stop offering a program to the house's devices and remove its files from the server. Devices that installed it keep it. Audited.",
             )
         }
         .spec(),
@@ -1002,6 +1076,41 @@ pub fn native() -> Vec<ActionSpec> {
             "Resume updates",
             "Let updates be applied again after a failure stopped them. Audited.",
         )
+        .spec(),
+        Native {
+            params: vec![text("address", 2048, "Where its index.json is: https, or http to the server's own machine")],
+            ..Native::operator(
+                UPDATES_INDEX_ADD,
+                "Add an index of apps",
+                "Read somebody else's index of apps and programs now, and keep looking at it. It is not signed: it is trusted only for its address and the sums it gives, so add one only when you trust who serves it. Installs nothing. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            confirm: Some("Remove the index {index}? What was installed from it stays, and is offered nothing newer."),
+            params: vec![text("index", 64, "The index's id, as GET /api/v1/updates lists it")],
+            ..Native::operator(
+                UPDATES_INDEX_REMOVE,
+                "Remove an index of apps",
+                "Stop looking at an index a person added. What was installed from it stays, and is offered nothing newer. One named in the configuration file is taken out there. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            confirm: Some("Install {key} from the index {index}? An index that is not signed is trusted only for its address and the sums it gives."),
+            params: vec![
+                text("index", 64, "The index's id, as GET /api/v1/updates lists it"),
+                text("key", 64, "The entry's key, which is the app's id"),
+                text("endpoint", 2048, "For an app served over HTTP: the address it runs at, whose host is in [app_platform] allowed_hosts").optional(),
+                text("service", 64, "For a native app: the [[services]] id it talks to").optional(),
+            ],
+            ..Native::operator(
+                UPDATES_INSTALL,
+                "Install an app from an index",
+                "Install an app an index lists, once its manifest has the size and the SHA-256 the index gives. An index that is not signed is trusted only for its address and those sums. The app is granted nothing, and only this index offers it newer versions. Answers the app's secret once. Needs [app_platform] enabled. Audited.",
+            )
+        }
         .spec(),
     ]
     .into_iter()

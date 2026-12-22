@@ -18,12 +18,11 @@
 //! - It logs nothing, and its errors name the product and the HTTP status,
 //!   never a value of the library.
 
-use crate::http::{base, capped_body, expect, secret, status_error};
+use crate::http::{base, capped_body, expect, image, secret, status_error};
 use async_trait::async_trait;
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use paapeos_core::studio::photos::{
     valid_id, Album, MediaKind, Photo, PhotoCounts, PhotoLibrary, Thumbnail, ALBUMS_MAX,
-    THUMBNAIL_MAX, THUMBNAIL_TYPES,
 };
 use reqwest::{Client, RequestBuilder};
 use serde_json::{json, Value};
@@ -256,29 +255,7 @@ impl PhotoLibrary for Immich {
                     .query(&[("size", "thumbnail")]),
             )
             .await?;
-        let content_type = response
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .map(|value| {
-                value
-                    .split(';')
-                    .next()
-                    .unwrap_or_default()
-                    .trim()
-                    .to_ascii_lowercase()
-            })
-            .unwrap_or_default();
-        if !THUMBNAIL_TYPES.contains(&content_type.as_str()) {
-            return Err(ProviderError::Invalid(format!(
-                "{PRODUCT}: the thumbnail is not an image"
-            )));
-        }
-        let bytes = capped_body(response, PRODUCT, THUMBNAIL_MAX).await?;
-        Ok(Thumbnail {
-            content_type,
-            bytes,
-        })
+        image(response, PRODUCT).await
     }
 }
 

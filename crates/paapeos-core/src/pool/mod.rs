@@ -77,8 +77,8 @@ pub use install::{
 };
 pub use lifecycle::{AgentLease, Contact, NotCurrent, Start, TransitionError};
 pub use machine::{
-    physical_identity, Allocatable, Arch, ArchError, Connectivity, Enforcement, Gpu,
-    InterfaceAddress, Limit, Machine, MachineId, Origin, Os, OsError, Platform, Power,
+    physical_identity, validate_packages, Allocatable, Arch, ArchError, Connectivity, Enforcement,
+    Gpu, InterfaceAddress, Limit, Machine, MachineId, Origin, Os, OsError, Platform, Power,
     Registration, Resting, Runner, RunnerKind, Sample, StaleSample, Usage,
 };
 pub use policy::{

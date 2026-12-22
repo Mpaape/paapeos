@@ -217,6 +217,29 @@ impl paapeos_core::ports::MediaProvider for MediaFixture {
     async fn playing(&self) -> ProviderResult<Vec<paapeos_core::model::Playback>> {
         Ok(Vec::new())
     }
+    async fn players(&self) -> ProviderResult<Vec<paapeos_core::media_players::Player>> {
+        Ok(vec![paapeos_core::media_players::Player {
+            id: "p1".into(),
+            name: "Living room".into(),
+            product: "Fixture for TV".into(),
+            platform: Some("tizen".into()),
+            controllable: true,
+        }])
+    }
+    async fn play_on(&self, _player: &str, item: &str, _resume: bool) -> ProviderResult<()> {
+        match item {
+            "2" => Ok(()),
+            _ => Err(paapeos_core::ports::ProviderError::NotFound(
+                "unavailable".into(),
+            )),
+        }
+    }
+    fn player_apps(&self) -> Vec<paapeos_core::media_players::PlayerApp> {
+        vec![paapeos_core::media_players::PlayerApp {
+            platform: "tizen".into(),
+            id: "example.app".into(),
+        }]
+    }
     fn catalog_id(&self) -> Option<&str> {
         Some("media")
     }

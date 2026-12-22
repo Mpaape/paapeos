@@ -23,7 +23,11 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// What the page posted, in order.
+type Posted = Arc<Mutex<Vec<String>>>;
 
 /// What the server answers about media, beside the files of the application.
 #[derive(Clone, Copy, PartialEq)]
@@ -39,20 +43,45 @@ enum Media {
 }
 
 /// Serves the files of `dist` and the answers about media. Any other path
-/// is `404`.
-fn serve(dist: PathBuf, media: Media) -> u16 {
+/// is `404`, which is what a server that is not paapeOS answers.
+fn serve(dist: PathBuf, media: Media) -> (u16, Posted) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let port = listener.local_addr().expect("an address").port();
+    let posted = Posted::default();
+    let kept = Arc::clone(&posted);
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let dist = dist.clone();
-            std::thread::spawn(move || answer(stream, &dist, media));
+            let kept = Arc::clone(&kept);
+            std::thread::spawn(move || answer(stream, &dist, media, &kept));
         }
     });
-    port
+    (port, posted)
 }
 
-fn answer(mut stream: TcpStream, dist: &Path, media: Media) {
+/// The answers to asking to watch and to what became of it.
+fn watching(path: &str, body: &str) -> Option<&'static str> {
+    Some(match path {
+        "/api/v1/media/players" => {
+            r#"{"sources":[{"id":"source-a","name":"Media source","players":[],"apps":[{"platform":"tizen","id":"org.example.films"}],"error":null}]}"#
+        }
+        "/api/v1/media/catalog/source-a/watch" if body.contains("film-b") => {
+            r#"{"watch":"w_two","state":"waiting","app":{"platform":"tizen","id":"org.example.films"},"player":null,"wait_secs":25}"#
+        }
+        "/api/v1/media/catalog/source-a/watch" => {
+            r#"{"watch":"w_one","state":"waiting","app":{"platform":"tizen","id":"org.example.films"},"player":null,"wait_secs":25}"#
+        }
+        "/api/v1/media/watch/w_one" => {
+            r#"{"state":"playing","player":{"id":"p1","name":"Living room"}}"#
+        }
+        "/api/v1/media/watch/w_two" => {
+            r#"{"state":"open","player":null,"reason":"several","players":[{"id":"p1","name":"Living room","product":"Films"},{"id":"p2","name":"Bedroom","product":"Films"}]}"#
+        }
+        _ => return None,
+    })
+}
+
+fn answer(mut stream: TcpStream, dist: &Path, media: Media, posted: &Posted) {
     // The whole request is read before answering: closing a connection
     // with unread bytes resets it.
     let mut reader = BufReader::new(&stream);
@@ -61,8 +90,22 @@ fn answer(mut stream: TcpStream, dist: &Path, media: Media) {
         return;
     }
     let mut header = String::new();
+    let mut length = 0;
     while matches!(reader.read_line(&mut header), Ok(n) if n > 2) {
+        if let Some((name, value)) = header.split_once(':') {
+            if name.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().unwrap_or(0);
+            }
+        }
         header.clear();
+    }
+    let mut sent = vec![0; length];
+    if reader.read_exact(&mut sent).is_err() {
+        return;
+    }
+    let sent = String::from_utf8_lossy(&sent).into_owned();
+    if line.starts_with("POST ") {
+        posted.lock().expect("what was posted").push(sent.clone());
     }
     let path = line.split_whitespace().nth(1).unwrap_or("/");
     let name = path
@@ -97,7 +140,7 @@ fn answer(mut stream: TcpStream, dist: &Path, media: Media) {
                     .to_owned(),
             )
         }
-        _ => None,
+        _ => watching(path, &sent).map(str::to_owned),
     };
     let (status, kind, body) = if let Some(body) = media {
         ("200 OK", "application/json", body.into_bytes())
@@ -464,7 +507,7 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
         !glue.contains("externref"),
         "the module was built with reference types"
     );
-    let port = serve(PathBuf::from(&dist), Media::Flat);
+    let (port, posted) = serve(PathBuf::from(&dist), Media::Flat);
     let page = format!("http://127.0.0.1:{port}/index.html");
     let mut browser = Browser::start(&chromium, "plain");
 
@@ -580,9 +623,14 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     browser.shot("tv-words.png");
     // A film that cannot play here leaves the person on its details, with
     // the reason: there is no page of failure to come back from.
+    // A browser has no application to hand the film to: it is played here,
+    // and the screen says why before saying why it could not be.
     browser.press(ENTER);
     let refused = browser.wait_for("TLS is required for playback", |document| {
-        document.contains("An HTTPS server is required for playback.")
+        document.contains(
+            "There is no application for this television: playing here. \
+             An HTTPS server is required for playback.",
+        )
     });
     assert!(
         refused.contains("Play</h3>") && refused.contains("Second film"),
@@ -592,10 +640,13 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     browser.wait_for("the film list again", |document| {
         document.contains("Second film") && !document.contains("Play</h3>")
     });
+    assert!(posted.lock().expect("what was posted").is_empty());
+
+    handing_over(&mut browser, &page, &server, &posted);
 
     // Who reads no screen of the house has a home from the same catalogue:
     // that of before the shelves, under the bar of places.
-    let port = serve(PathBuf::from(dist), Media::FlatForMember);
+    let (port, _) = serve(PathBuf::from(dist), Media::FlatForMember);
     browser.open(&format!(
         "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
     ));
@@ -637,7 +688,7 @@ fn pictures_left_behind_are_asked_for_again() {
     let Some((dist, chromium)) = tools() else {
         return;
     };
-    let port = serve(PathBuf::from(dist), Media::SlowHouse);
+    let (port, _) = serve(PathBuf::from(dist), Media::SlowHouse);
     let mut browser = Browser::start(&chromium, "slow");
     browser.open(&format!(
         "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
@@ -663,7 +714,7 @@ fn a_house_is_walked_with_the_remote_alone() {
     let Some((dist, chromium)) = tools() else {
         return;
     };
-    let port = serve(PathBuf::from(dist), Media::House);
+    let (port, _) = serve(PathBuf::from(dist), Media::House);
     let mut browser = Browser::start(&chromium, "house");
     browser.open(&format!(
         "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
@@ -827,4 +878,131 @@ fn a_house_is_walked_with_the_remote_alone() {
     browser.wait_for("the way out", |document| {
         document.contains("Press return again to leave paapeOS.")
     });
+}
+
+/// A stand-in for what a television adds to a browser: enough to say whether
+/// an application is installed and to be asked to open it.
+const TELEVISION: &str = r"
+window.tizen = { application: {
+  getAppInfo: function (id) {
+    if (location.search.indexOf('absent') >= 0) { throw new Error('NotFoundError'); }
+    return { name: 'Films app' };
+  },
+  launch: function (id, opened) {
+    document.documentElement.setAttribute('data-launched', id);
+    opened();
+  }
+} };
+";
+
+/// From the home screen to the details of the first film of the library.
+fn to_the_first_film(browser: &mut Browser, url: &str) {
+    browser.open(url);
+    browser.wait_for("the server's answer", |document| {
+        document.contains("The server answered 404.")
+    });
+    browser.on("item-0-0");
+    browser.go(RIGHT, "item-0-1");
+    browser.press(ENTER);
+    browser.wait_for("the catalogue", |document| {
+        document.contains("Media source")
+    });
+    browser.press(ENTER);
+    browser.wait_for("the first library page", |document| {
+        document.contains("First film") && document.contains("Next page")
+    });
+    browser.press(ENTER);
+    browser.wait_for("details before playback", |document| {
+        document.contains("Play</h3>")
+    });
+}
+
+/// Choosing a film on a television: the server is asked, the application is
+/// opened, and what happened is said when the page comes back.
+fn handing_over(browser: &mut Browser, page: &str, server: &str, posted: &Posted) {
+    let back_in_front = "document.dispatchEvent(new Event('visibilitychange'))";
+    browser.call("Page.enable", serde_json::json!({}));
+    browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        serde_json::json!({"source": TELEVISION}),
+    );
+
+    to_the_first_film(browser, &format!("{page}?server={server}"));
+    browser.press(ENTER);
+    let opened = browser.wait_for("the application opened", |document| {
+        document.contains("Films app opened")
+    });
+    assert!(
+        opened.contains("<h1>Opening Films app on this television…</h1>")
+            && opened.contains(r#"data-launched="org.example.films""#),
+        "{opened}"
+    );
+    assert_eq!(
+        posted.lock().expect("what was posted").as_slice(),
+        [r#"{"item":"film-a","own":true,"platform":"tizen","resume":true}"#]
+    );
+    browser.evaluate(back_in_front);
+    browser.wait_for("what happened", |document| {
+        document.contains("<h1>It is playing in Films app.</h1>") && document.contains("Play here")
+    });
+    let key = format!("localStorage.getItem('paapeos-tv-player:{server}|source-a')");
+    assert_eq!(browser.evaluate(&key), "p1");
+
+    // Back again after the film: the server no longer keeps the request.
+    browser.evaluate("sessionStorage.setItem('paapeos-tv-watch', 'w_gone')");
+    browser.evaluate(back_in_front);
+    browser.wait_for("the application was opened, and no failure", |document| {
+        document.contains(
+            "<h1>Films app was opened. What came of the title there is no longer known.</h1>",
+        )
+    });
+
+    // Return is in focus where it plays already: it leads to the details.
+    browser.press(ENTER);
+    browser.wait_for("the details again", |document| {
+        document.contains("Play</h3>") && !document.contains(r#"class="handover""#)
+    });
+    browser.press(RETURN);
+    browser.wait_for("the film list", |document| document.contains("Next page"));
+    browser.press(RIGHT);
+    browser.press(ENTER);
+    browser.wait_for("the second page", |document| {
+        document.contains("Second film") && !document.contains("Next page")
+    });
+    browser.press(ENTER);
+    browser.wait_for("its details", |document| document.contains("Play</h3>"));
+    browser.press(ENTER);
+    browser.wait_for("the application opened", |document| {
+        document.contains("Films app opened")
+    });
+    browser.evaluate(back_in_front);
+    browser.wait_for("the players to choose from", |document| {
+        document.contains("<h1>Which of these is this television?</h1>")
+            && document.contains("Bedroom")
+    });
+    browser.press(RIGHT);
+    browser.press(ENTER);
+    browser.wait_for("the film handed to the chosen player", |document| {
+        document.contains("Films app opened")
+    });
+    assert_eq!(browser.evaluate(&key), "p2");
+    let last = posted
+        .lock()
+        .expect("what was posted")
+        .last()
+        .cloned()
+        .unwrap_or_default();
+    assert!(last.contains(r#""player":"p2""#), "{last}");
+
+    // Not installed here: it plays here, without asking the server to watch.
+    let asked = posted.lock().expect("what was posted").len();
+    to_the_first_film(browser, &format!("{page}?server={server}&absent=1"));
+    browser.press(ENTER);
+    browser.wait_for("playing here, and why", |document| {
+        document.contains(
+            "Media source is not installed on this television: playing here. \
+             An HTTPS server is required for playback.",
+        )
+    });
+    assert_eq!(posted.lock().expect("what was posted").len(), asked);
 }

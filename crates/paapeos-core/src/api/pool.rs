@@ -405,6 +405,11 @@ pub struct HeartbeatRequest {
     /// The attempts it holds.
     #[serde(default)]
     pub held: Vec<AttemptRef>,
+    /// The system's packages and pending updates, sent only to a server
+    /// whose answers say `wants_packages`: when the package database
+    /// changed, and once a day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub packages: Option<crate::updates::packages::PackageReport>,
 }
 
 /// The answer to [`HeartbeatRequest`].
@@ -426,6 +431,10 @@ pub struct HeartbeatResponse {
     /// (`[pool.upgrade]`), from a release whose signature it checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upgrade: Option<String>,
+    /// Whether the server keeps package reports, and so takes them in
+    /// heartbeats. An older server says nothing, and refuses the field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wants_packages: bool,
 }
 
 /// `POST /api/v1/pool/work` (machine): ask for an attempt to run; the

@@ -1,7 +1,7 @@
 //! `[updates]`: the configuration of updates (ADR 34). Off by default;
 //! read-only until `apply` is on; every outbound source off until named.
 
-use super::index::{is_index_address, PROJECT};
+use super::index::{is_index_address, BY_HAND, PROJECT};
 use super::version::Track;
 use super::ItemRef;
 use crate::sections::is_slug;
@@ -405,9 +405,9 @@ impl UpdatesSettings {
         }
         let mut indexes = std::collections::BTreeSet::new();
         for index in &self.indexes {
-            if !is_slug(&index.id) || index.id == PROJECT {
+            if !is_slug(&index.id) || index.id == PROJECT || index.id == BY_HAND {
                 return Err(format!(
-                    "[[updates.indexes]] id \"{}\" must be a slug other than {PROJECT}, which is the project's",
+                    "[[updates.indexes]] id \"{}\" must be a slug other than {PROJECT}, which is the project's, and {BY_HAND}, which stands for what was installed by hand",
                     index.id
                 ));
             }

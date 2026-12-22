@@ -3,9 +3,10 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, catalog, comms, contract, credentials, device, files, games, home, install,
-    mcp, media_catalog, media_requests, messages, network, pages, personal, pool, projects,
-    security, session, settings_pages, sso, study, system, topology, updates, workloads,
+    actions, api, apps, catalog, comms, contract, credentials, device, files, games, gaming, home,
+    install, mcp, media_catalog, media_requests, media_watch, messages, network, pages, personal,
+    pool, projects, security, session, settings_pages, sso, study, system, topology, updates,
+    workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -1269,6 +1270,9 @@ fn core_catalog() -> Vec<Route> {
         route("GET", "/api/v1/media/catalog", Api, "Libraries available for direct playback", || get(media_catalog::catalog)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/catalog/{source}/{library}", Api, "A page of playable media", || get(media_catalog::items)).with(Access::Act).for_members(),
         route("POST", "/api/v1/media/catalog/{source}/play", Api, "Open a direct-play stream with a device-scoped authorization", || post(media_catalog::play)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/players", Api, "The devices that can play for each media source, and its applications", || get(media_watch::players)).with(Access::Act).for_members(),
+        route("POST", "/api/v1/media/catalog/{source}/watch", Api, "Play a title in the media server's own application, on this device or another", || post(media_watch::watch)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/watch/{id}", Api, "Where a title asked for with watch stands, for whoever asked", || get(media_watch::status)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/stream/{id}", Api, "Media bytes; requires the stream-specific authorization cookie", || get(media_catalog::stream)).with(Access::Public),
         route(
             "GET",
@@ -1723,6 +1727,38 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/api/v1/games/{service}/{id}/cover",
+            Api,
+            "The cover the library holds of a game, through the server",
+            || get(games::cover),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/games/computers",
+            Api,
+            "The gaming computers: off, free or busy, the apps declared, whether one is being woken and whether the caller may wake it (ADR 50)",
+            || get(gaming::computers),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/games/computers/ui",
+            Api,
+            "The gaming computers as a screen of generic blocks, with Wake and Play",
+            || get(gaming::computers_ui),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/games/computers/{id}/play",
+            Page,
+            "What to open on this device to play ?app=N of a gaming computer: it names the program, and no address or command (ADR 50)",
+            || get(gaming::play),
+        )
+        .for_members(),
+        route(
+            "GET",
             "/api/v1/projects",
             Api,
             "The projects: each repository's roadmap, open issues with where they are, pull requests with their checks, releases, and what waits for the owner (ADR 37)",
@@ -1852,6 +1888,30 @@ fn core_catalog() -> Vec<Route> {
             || post(messages::reply),
         )
         .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/updates/programs",
+            Api,
+            "The programs this server keeps for the house's devices (ADR 59): each one's version, page and files",
+            || get(updates::programs),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/updates/programs/{key}",
+            Api,
+            "One program the server keeps; 404 when it keeps no such one",
+            || get(updates::program),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/updates/programs/{key}/files/{platform}",
+            Api,
+            "The file of a kept program for one platform, as a download; 404 when there is none",
+            || get(updates::program_file),
+        )
         .for_members(),
         route(
             "GET",

@@ -36,10 +36,12 @@ pub mod domains;
 pub mod events;
 pub mod files;
 pub mod games;
+pub mod gaming;
 pub mod home;
 pub mod household;
 pub mod media_catalog;
 pub mod media_requests;
+pub mod media_watch;
 pub mod messages;
 pub mod network;
 pub mod people;
@@ -346,6 +348,9 @@ pub struct Service {
     actions: Actions,
     audit_log: Option<Arc<dyn AuditLog>>,
     media_request_sessions: Vec<String>,
+    /// What was asked of the players of the media servers (ADR 62).
+    watches: Arc<media_watch::Watches>,
+    watch_wait: media_watch::Wait,
     health_history: Option<Arc<dyn HealthHistory>>,
     retention: Option<Duration>,
     declared_apps: Vec<AppEntry>,
@@ -367,6 +372,8 @@ pub struct Service {
     throttle: Arc<Throttle>,
     operations: Arc<actions::Operations>,
     follow: actions::Follow,
+    /// The wake-ups of gaming computers being waited for (ADR 50).
+    wakes: Arc<gaming::Wakes>,
     apps: Option<Arc<apps::Apps>>,
     notifier: Option<Arc<events::Notifier>>,
     events: Option<Arc<dyn EventSink>>,
@@ -499,6 +506,8 @@ impl Service {
             actions: Actions::default(),
             audit_log: None,
             media_request_sessions: Vec::new(),
+            watches: Arc::default(),
+            watch_wait: media_watch::Wait::default(),
             health_history: None,
             retention: None,
             declared_apps,
@@ -520,6 +529,7 @@ impl Service {
             throttle: Arc::default(),
             operations: Arc::default(),
             follow: actions::Follow::default(),
+            wakes: Arc::default(),
             apps: None,
             notifier: None,
             events: None,
@@ -559,6 +569,7 @@ impl Service {
     pub fn carried_from(mut self, previous: &Service) -> Service {
         self.operations = previous.operations.clone();
         self.throttle = previous.throttle.clone();
+        self.wakes = previous.wakes.clone();
         if let (Ok(mut mine), Ok(theirs)) = (self.last_health.lock(), previous.last_health.lock()) {
             mine.clone_from(&theirs);
         }
@@ -741,6 +752,9 @@ impl Service {
             // What the house is like, without the actions of any person.
             Capability::Home => json(serde_json::to_value(self.home_state().await)),
             Capability::Games => json(serde_json::to_value(self.game_libraries().await)),
+            Capability::GamingComputers => {
+                json(serde_json::to_value(self.gaming_computers().await))
+            }
             Capability::Projects => json(serde_json::to_value(self.projects().await)),
             // An inbox is its person's, never an app's (ADR 26).
             Capability::Messages => Err(apps::AppError::Refused(AppRefusal::new(
