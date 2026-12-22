@@ -316,6 +316,12 @@ url = "https://vault.example.internal"
 # [services.options]
 # outside = ["wan"]
 
+# Video links open in NewPipe on the person's own Android device (ADR 54).
+# The server reads nothing: the entry tells the clients, and needs no address.
+# [[services]]
+# id = "videos"
+# adapter = "newpipe"
+
 # Any other service with an address: mapped and checked, nothing is read from it.
 # [[services]]
 # id = "wiki"
