@@ -22,7 +22,9 @@ case "$mode" in
   *) die "unknown mode $mode" ;;
 esac
 # Whole lines, as text: what a person typed is never a pattern.
-named() { printf '%s\n' "$wanted" | grep -qxF -e "$1"; }
+# Not through a pipe: grep leaves at the first match, and the rest of a long
+# list would then fail the pipe and read as "not named".
+named() { grep -qxF -e "$1" <<< "$wanted"; }
 header() { sed -n "s/^# $1: *//p" "$file" | head -n1 | tr -d '\r'; }
 
 rows="" known=""
@@ -55,7 +57,7 @@ done
 
 if [ "$mode" = only ]; then
   while read -r name; do
-    printf '%s' "$known" | grep -qxF -e "$name" || die "there is no .github/live/$name.sh, nor a target of that name"
+    grep -qxF -e "$name" <<< "$known" || die "there is no .github/live/$name.sh, nor a target of that name"
   done <<< "$wanted"
 fi
 echo "matrix=[$rows]"
