@@ -177,3 +177,13 @@ merge can leave an entry under the wrong group.
    that rule.
 
 What comes next, in order, is in [docs/roadmap.md](docs/roadmap.md#next).
+
+## Visual design reference
+
+The Cyberpunk portal and compact television client have a maintained visual
+baseline in [docs/design/reference](docs/design/reference/README.md).
+Consult the screenshots before changing layout, artwork, typography or
+navigation. Preserve the established design when extending functionality.
+Changes that replace the visual direction or main navigation require the
+owner's explicit direction. Compare affected screens in review and retain
+the reference until the owner accepts a replacement.
