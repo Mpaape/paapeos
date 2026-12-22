@@ -78,7 +78,7 @@ android {
             abi {
                 enable true
                 reset()
-                include(*abis.keySet())
+                include(*(abis.keySet() as List))
                 universalApk false
             }
         }
