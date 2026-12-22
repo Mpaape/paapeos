@@ -563,6 +563,7 @@ impl ReachEnforcer for ClusterReach {
             changes: Vec::new(),
             refusal: None,
             cut_off: Vec::new(),
+            until_reload: false,
         };
         if target.reach != Reach::Internet && target.house.networks.is_empty() {
             plan.refusal = Some(Refusal::NoHouseNetworks);
