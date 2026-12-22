@@ -101,6 +101,18 @@ id = "prometheus"
 adapter = "prometheus"
 url = "http://prometheus.example.internal:9090"
 
+# A TrueNAS (25.04 or newer): machine, pools, disks and alerts, read only.
+# Only https://: the NAS revokes an API key sent without TLS. The key is of a
+# user with the Read-Only Administrator role.
+# [[services]]
+# id = "nas"
+# adapter = "truenas"
+# url = "https://nas.example.internal"
+# token_file = "/etc/paapeos/truenas-api-key"
+# [services.options]
+# username = "paapeos"
+# ca_file = "/etc/paapeos/nas-ca.crt"
+
 # Firing alerts.
 [[services]]
 id = "alertmanager"
