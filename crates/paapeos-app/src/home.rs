@@ -290,7 +290,7 @@ mod tests {
     use async_trait::async_trait;
     use paapeos_core::home::{DeviceKind, DeviceState, HomeProvider};
     use paapeos_core::model::{Principal, Role};
-    use paapeos_core::ports::{AuditLog, ProviderResult};
+    use paapeos_core::ports::{AuditLog, ProviderResult, Sourced};
     use paapeos_store::MemoryStore;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -348,7 +348,7 @@ mod tests {
         let home = Arc::new(FakeHome::default());
         let store = Arc::new(MemoryStore::default());
         let providers = Providers {
-            home: Some(home.clone()),
+            home: Some(Sourced::new("home", home.clone())),
             ..Providers::default()
         };
         let service = Service::new(providers, Vec::new(), Duration::from_secs(2))

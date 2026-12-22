@@ -2365,7 +2365,7 @@ mod tests {
     #[tokio::test]
     async fn a_failing_queue_never_hides_the_models() {
         let hubs = |queue| Providers {
-            models: vec![Arc::new(Hub { queue })],
+            models: vec![Sourced::new("hub", Arc::new(Hub { queue }))],
             ..Providers::default()
         };
         let failed = Err(ProviderError::NotFound(
@@ -2512,7 +2512,7 @@ mod tests {
     #[tokio::test]
     async fn a_slow_provider_times_out() {
         let providers = Providers {
-            vault: Some(Arc::new(Slow)),
+            vault: Some(Sourced::new("vault", Arc::new(Slow))),
             ..Providers::default()
         };
         let vault = service(providers).vault().await;
@@ -3234,7 +3234,7 @@ mod tests {
                 "checks",
                 Arc::new(FixedChecks(vec![check("web", true), check("db", false)])),
             )],
-            vault: Some(Arc::new(RefusingVault)),
+            vault: Some(Sourced::new("vault", Arc::new(RefusingVault))),
             ..Providers::default()
         };
         let apps = vec![AppEntry {

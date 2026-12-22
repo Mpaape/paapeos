@@ -1499,8 +1499,10 @@ fn plug_in(providers: &mut Providers, source: &str, plug: Plug) -> Result<(), St
             )),
         }
     }
-    one(&mut providers.vault, plug.vault, Capability::Vault)?;
-    one(&mut providers.home, plug.home, Capability::Home)?;
+    let of = |provider| Sourced::new(source, provider);
+    one(&mut providers.vault, plug.vault.map(of), Capability::Vault)?;
+    let of = |provider| Sourced::new(source, provider);
+    one(&mut providers.home, plug.home.map(of), Capability::Home)?;
     sourced(&mut providers.machines, source, plug.machines);
     sourced(&mut providers.alerts, source, plug.alerts);
     sourced(&mut providers.checks, source, plug.checks);
@@ -1508,22 +1510,22 @@ fn plug_in(providers: &mut Providers, source: &str, plug: Plug) -> Result<(), St
     sourced(&mut providers.control, source, plug.control);
     sourced(&mut providers.diagnostics, source, plug.diagnostics);
     sourced(&mut providers.volumes, source, plug.volumes);
-    providers.models.extend(plug.models);
-    providers.code.extend(plug.code);
-    providers.media.extend(plug.media);
-    providers.downloads.extend(plug.downloads);
-    providers.wanted.extend(plug.wanted);
-    providers.requests.extend(plug.requests);
-    providers.indexers.extend(plug.indexers);
-    providers.subtitles.extend(plug.subtitles);
-    providers.bandwidth.extend(plug.bandwidth);
-    providers.speed_tests.extend(plug.speed_tests);
-    providers.finance.extend(plug.finance);
-    providers.fitness.extend(plug.fitness);
-    providers.reading.extend(plug.reading);
-    providers.news.extend(plug.news);
-    providers.inboxes.extend(plug.inbox);
-    providers.games.extend(plug.games);
+    sourced(&mut providers.models, source, plug.models);
+    sourced(&mut providers.code, source, plug.code);
+    sourced(&mut providers.media, source, plug.media);
+    sourced(&mut providers.downloads, source, plug.downloads);
+    sourced(&mut providers.wanted, source, plug.wanted);
+    sourced(&mut providers.requests, source, plug.requests);
+    sourced(&mut providers.indexers, source, plug.indexers);
+    sourced(&mut providers.subtitles, source, plug.subtitles);
+    sourced(&mut providers.bandwidth, source, plug.bandwidth);
+    sourced(&mut providers.speed_tests, source, plug.speed_tests);
+    sourced(&mut providers.finance, source, plug.finance);
+    sourced(&mut providers.fitness, source, plug.fitness);
+    sourced(&mut providers.reading, source, plug.reading);
+    sourced(&mut providers.news, source, plug.news);
+    sourced(&mut providers.inboxes, source, plug.inbox);
+    sourced(&mut providers.games, source, plug.games);
     sourced(&mut providers.projects, source, plug.projects);
     providers.photos.extend(plug.photos);
     providers.images.extend(plug.images);
@@ -1593,6 +1595,17 @@ mod tests {
             Some("http://h:8080/readyz")
         );
         assert!(services[2].capabilities.is_empty());
+    }
+
+    #[test]
+    fn every_provider_of_a_list_names_its_service() {
+        let raw = "[[services]]\nid = \"a\"\nadapter = \"hf-hub\"\nurl = \"http://a\"\n\
+                   [[services]]\nid = \"v\"\nadapter = \"vaultwarden\"\nurl = \"http://v\"\n\
+                   [[services]]\nid = \"b\"\nadapter = \"hf-hub\"\nurl = \"http://b\"\n";
+        let (providers, _) = built(raw).expect("builds");
+        let sources: Vec<&str> = providers.models.iter().map(|m| m.source.as_str()).collect();
+        assert_eq!(sources, ["a", "b"]);
+        assert_eq!(providers.vault.map(|v| v.source).as_deref(), Some("v"));
     }
 
     #[test]
