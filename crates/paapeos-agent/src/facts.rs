@@ -5,7 +5,7 @@
 use crate::exec::tree;
 use paapeos_core::pool::{
     limits, validate_name, validate_self_labels, Allocatable, Arch, AttemptKey, Gpu, Os,
-    Registration, Runner, Sample, Usage, SELF_LABEL_PREFIX,
+    Registration, Runner, Sample, Usage, FORM_LABEL, SELF_LABEL_PREFIX,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -31,7 +31,8 @@ pub struct Announce {
 
 /// The registration of this machine: `announce`, what the system says
 /// about its processors, memory and GPUs, the space of the disk that holds
-/// `work_dir`, and `runners`.
+/// `work_dir`, and `runners`. A phone says so in `self.form`, unless the
+/// operator of the machine gave that label another value.
 #[must_use]
 pub fn registration(announce: &Announce, runners: Vec<Runner>, work_dir: &Path) -> Registration {
     let mut system = System::new();
@@ -48,6 +49,12 @@ pub fn registration(announce: &Announce, runners: Vec<Runner>, work_dir: &Path) 
         disk_bytes,
         max_tasks: max_tasks.clamp(1, limits::TASKS_PER_MACHINE_MAX),
     });
+    let mut labels = announce.labels.clone();
+    if crate::power::is_phone() && labels.len() < limits::LABELS_MAX {
+        labels
+            .entry(format!("{SELF_LABEL_PREFIX}{FORM_LABEL}"))
+            .or_insert_with(|| "phone".to_string());
+    }
     Registration {
         name: announce.name.clone(),
         identity: announce.identity.clone(),
@@ -58,7 +65,7 @@ pub fn registration(announce: &Announce, runners: Vec<Runner>, work_dir: &Path) 
         memory_bytes,
         disk_bytes,
         gpus: crate::gpu::with_declared(crate::gpu::detect(), &announce.gpus),
-        labels: announce.labels.clone(),
+        labels,
         runners,
         allocatable,
         storage_group: announce.storage_group.clone(),
@@ -177,13 +184,14 @@ pub struct Sampler {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Load {
     /// Measured on the machine at each sample: what every other program
-    /// leaves free. What `paapeos-agent` always does.
+    /// leaves free, and its battery. What `paapeos-agent` always does.
     #[default]
     Measured,
     /// Always the same: for machines that share one host and must not see
     /// each other's load as their own, such as the agents of the end-to-end
     /// tests, which run beside every other test on one computer. Scratch
-    /// disk and what each attempt uses are still measured.
+    /// disk and what each attempt uses are still measured; no battery is
+    /// reported, so a test computer that is unplugged still takes work.
     Fixed {
         /// Free processor time, in thousandths of a processor.
         cpu_free_millis: u64,
@@ -291,6 +299,10 @@ impl Sampler {
             } => (cpu_free_millis, memory_free_bytes),
         };
         Sample {
+            battery: match self.load {
+                Load::Measured => crate::power::battery(),
+                Load::Fixed { .. } => None,
+            },
             interfaces,
             seq: self.seq,
             received_unix: 0,
