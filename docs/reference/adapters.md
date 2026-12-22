@@ -489,7 +489,7 @@ A DNS filter served by Pi-hole **6** (the REST API of FTL; Pi-hole 5's `admin/ap
 
 ## headscale
 
-A mesh way in served by Headscale, the coordination server for Tailscale clients ([ADR 28](../adr/0028-network-services.md)). Written from `gen/openapiv2/headscale/v1/headscale.swagger.json` at **v0.29.8** and headscale.net/stable/ref/api. It speaks `/api/v1`, which Headscale freezes in 0.30 and plans to remove in 0.33 (replaced by `/api/headscale/v0`).
+A mesh way in served by Headscale, the coordination server for Tailscale clients ([ADR 28](../adr/0028-network-services.md)). Written from `gen/openapiv2/headscale/v1/headscale.swagger.json` at **v0.29.8** and headscale.net/stable/ref/api. It speaks `/api/v1`, which Headscale freezes in 0.30 and plans to remove in 0.33 (replaced by `/api/headscale/v0`). Tried against **v0.29.9**.
 
 | | |
 |---|---|
@@ -502,14 +502,14 @@ A mesh way in served by Headscale, the coordination server for Tailscale clients
 
 ## wg-easy
 
-A WireGuard tunnel managed by wg-easy **15**. wg-easy says its API is not yet stable nor documented; this adapter was written from its server's routes at **v15.5.0** (`src/server/api/client`) and wg-easy.github.io/wg-easy/latest/advanced/api. wg-easy 14's API is not supported.
+A WireGuard tunnel managed by wg-easy **15**. wg-easy says its API is not yet stable nor documented; this adapter was written from its server's routes at **v15.5.0** (`src/server/api/client`) and wg-easy.github.io/wg-easy/latest/advanced/api. wg-easy 14's API is not supported. Tried against **v15.5.0**.
 
 | | |
 |---|---|
 | `username` | A user of the web interface; `token_file` holds its password, sent as HTTP Basic. A user with two-factor sign-in cannot use the API |
 | Reads | `GET /api/client`: name, addresses, `enabled`, `latestHandshakeAt` (connected when the last handshake is under three minutes old) |
 | Enrol | `POST /api/client` `{name, expiresAt: null}`, then `GET /api/client/{id}/configuration`: the WireGuard file with the device's private key, shown once as text and QR code. When the file cannot be read, the new client is deleted again |
-| Revoke | `DELETE /api/client/{id}` |
+| Revoke | `DELETE /api/client/{id}`, after finding the device in the list: wg-easy answers success for one that is not there too |
 | `endpoint` | `host:port` devices dial (the server's WireGuard port); the host of `url` when absent |
 
 ## tailscale
@@ -558,7 +558,7 @@ Not services: the channels of `[comms.channels]` ([ADR 18](../adr/0018-communica
 
 ## Tried against live products
 
-Every adapter is tested against answers written from its product's documentation. These were also tried against the product itself, by the workflow [`live`](https://github.com/Mpaape/paapeos/blob/main/.github/workflows/live.yml) ([how](https://github.com/Mpaape/paapeos/blob/main/CONTRIBUTING.md#live-tests)). An adapter that is not here has not been, except `smb`, which `ci` tries against a real Samba on every change.
+Every adapter is tested against answers written from its product's documentation. These were also tried against the product itself, by the workflow [`live`](https://github.com/Mpaape/paapeos/blob/main/.github/workflows/live.yml) ([how](https://github.com/Mpaape/paapeos/blob/main/CONTRIBUTING.md#live-tests)). An adapter that is in neither table has not been, except `smb`, which `ci` tries against a real Samba on every change.
 
 | Adapter | Product version | Date | How |
 |---|---|---|---|
@@ -566,6 +566,7 @@ Every adapter is tested against answers written from its product's documentation
 | `comfyui` | 0.49.3 | 2026-12-22 | [`studio/comfyui`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/comfyui.sh): built from its tag, on a processor alone; a job that saves an image, one that fails, one of another program, a workflow it refuses. No model was run |
 | `docker` | Docker Engine 29.10.2 | 2026-12-22 | [`network/docker`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/docker.sh): a healthy container and one that failed: the node, both workloads, the exit code, the events, the logs of both outputs |
 | `firefly-iii` | 6.7.23 | 2026-12-22 | [`personal/firefly-iii`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/firefly-iii.sh): 105 accounts on two pages, one closed, a balance after a payment, totals in two currencies, a wrong token |
+| `headscale` | 0.29.9 | 2026-12-22 | [`access/headscale`](https://github.com/Mpaape/paapeos/blob/main/.github/live/access/headscale.sh): a Tailscale client joins with the command enrolling gives, is seen online, then offline, and is taken out; its used key lets nobody in again; a user that is not there, a wrong key |
 | `home-assistant` | 2026.12.3 | 2026-12-22 | [`house/home-assistant`](https://github.com/Mpaape/paapeos/blob/main/.github/live/house/home-assistant.sh): the `demo` integration; areas, devices and a battery; a light switched, dimmed and read back, a thermostat set, a scene run; a person who is not an administrator, a wrong token |
 | `immich` | 4.0.1 | 2026-12-22 | [`studio/immich`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/immich.sh): two photos, an album, a partner's newer photo and shared album that stay out, a thumbnail, and the search by file name with machine learning off. Smart search and videos were not |
 | `kavita` | 0.9.2 | 2026-12-22 | [`personal/kavita`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/kavita.sh): a library scanned from one comic archive, two of its five pages read, wrong keys |
@@ -574,4 +575,13 @@ Every adapter is tested against answers written from its product's documentation
 | `pihole` | Pi-hole 2026.12.0 (FTL 6.9.1) | 2026-12-22 | [`network/pihole`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/pihole.sh): a local record added, answered over DNS and removed; a name blocked, counted, allowed and taken off, with the owner's own rule kept; a pause and its end; twenty calls in a row and five at once; a wrong password |
 | `romm` | 5.5.2 | 2026-12-22 | [`studio/romm`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/romm.sh): two versions of a homebrew game and a file for Windows, without metadata providers; search, platform, pages, favourites and what a browser plays. Covers were not |
 | `traefik` | 3.8.3 | 2026-12-22 | [`reach/traefik`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/traefik.sh): the file provider and two entry points; a reach applied to a plain router and to one with a sign-in on both entry points: 200 from the house's network, 403 from another, one route instead of two; widened to the VPN; undone to the first state, with the owner's file untouched. An API behind a sign-in, and other providers (Docker labels), were not |
+| `wg-easy` | 15.5.0 | 2026-12-22 | [`access/wg-easy`](https://github.com/Mpaape/paapeos/blob/main/.github/live/access/wg-easy.sh): a device brings its tunnel up with the configuration enrolling gives, the DNS line aside, is seen connected, and is taken out, after which nothing answers it; a device that is not there, a wrong password |
 | `wger` | 2.7 | 2026-12-22 | [`personal/wger`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/wger.sh): the 30 newest of 31 weighings and the 20 newest of 21 workouts, a wrong key. The same once on 2.6.0, whose workouts have a day instead of a start |
+
+Not tried, and why:
+
+| Adapter | Why |
+|---|---|
+| `opnsense` | OPNsense is a firewall on FreeBSD with no container image: it needs a virtual machine or a device of its own |
+| `plex` | A Plex server answers only once an account at plex.tv has claimed it |
+| `tailscale` | It reads the API of a commercial service, which needs an account there |

@@ -61,6 +61,7 @@ a new status.
 | [52](0052-what-a-program-of-ones-own-reads.md) | What a program of one's own reads | 2026-12-22 | Proposed |
 | [53](0053-agent-upgrades.md) | An agent upgrades itself through a small root helper | 2026-12-22 | Proposed |
 | [55](0055-certificates-and-proxies-outside-a-cluster.md) | Certificates paapeOS obtains itself, and proxies outside a cluster | 2026-12-22 | Proposed |
+| [59](0059-updates-of-apps-and-programs.md) | Updates of apps and programs: an index, and items of the updates engine | 2026-12-22 | Proposed |
 
 ## Writing a new record
 

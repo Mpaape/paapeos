@@ -252,6 +252,37 @@ impl Requirement {
             Op::LessEq => version <= bound,
         })
     }
+
+    /// The same requirement as a lower bound and an end that is not
+    /// included, when it is `>=a` or `>=a, <b`; `None` for any other, which
+    /// those two cannot say.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::apps::Requirement;
+    ///
+    /// let requirement: Requirement = ">=0.10, <0.11".parse()?;
+    /// let (min, before) = requirement.range().unwrap();
+    /// assert_eq!((min.to_string(), before.unwrap().to_string()), ("0.10.0".into(), "0.11.0".into()));
+    /// assert!(">0.10".parse::<Requirement>()?.range().is_none());
+    /// # Ok::<(), paapeos_core::apps::VersionError>(())
+    /// ```
+    #[must_use]
+    pub fn range(&self) -> Option<(Version, Option<Version>)> {
+        let (mut min, mut before) = (None, None);
+        for (op, bound) in &self.comparators {
+            let slot = match op {
+                Op::GreaterEq => &mut min,
+                Op::Less => &mut before,
+                Op::Exact | Op::Greater | Op::LessEq => return None,
+            };
+            if slot.replace(bound.clone()).is_some() {
+                return None;
+            }
+        }
+        min.map(|min| (min, before))
+    }
 }
 
 impl std::str::FromStr for Requirement {
@@ -365,6 +396,31 @@ mod tests {
             assert!(bad.parse::<Version>().is_err(), "{bad:?}");
         }
         assert!("1.0.0".repeat(20).parse::<Version>().is_err());
+    }
+
+    #[test]
+    fn a_range_is_a_lower_bound_and_at_most_one_end() {
+        let range = |text: &str| {
+            text.parse::<Requirement>()
+                .unwrap()
+                .range()
+                .map(|(min, before)| (min.to_string(), before.map(|v| v.to_string())))
+        };
+        assert_eq!(range(">=0.14"), Some(("0.14.0".into(), None)));
+        assert_eq!(
+            range(">=0.14.0, <1"),
+            Some(("0.14.0".into(), Some("1.0.0".into())))
+        );
+        for other in [
+            "<1",
+            ">0.14",
+            "=0.14.0",
+            ">=0.14, <=1",
+            ">=0.14, >=0.15",
+            ">=0.14, <1, <2",
+        ] {
+            assert_eq!(range(other), None, "{other}");
+        }
     }
 
     #[test]

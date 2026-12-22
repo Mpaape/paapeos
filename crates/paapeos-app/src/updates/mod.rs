@@ -32,8 +32,8 @@ use paapeos_core::updates::settings::{Nights, Window};
 use paapeos_core::updates::slots::{self, Slot};
 use paapeos_core::updates::view::{ItemStatus, Overview, Refusal, RefusalKind, Scan};
 use paapeos_core::updates::{
-    Advisories, ChangeProposer, ExploitSignals, ImageContents, Inventory, ItemKind, ItemRef,
-    Registry, Snapshots, Updater, UpdatesSettings,
+    Advisories, ChangeProposer, ExploitSignals, ImageContents, Indexes, Inventory, ItemKind,
+    ItemRef, Registry, Snapshots, Updater, UpdatesSettings,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -86,6 +86,8 @@ pub struct Adapters {
     pub inventories: Vec<(String, Arc<dyn Inventory>)>,
     /// Newer tags and digests.
     pub registry: Option<Arc<dyn Registry>>,
+    /// The indexes of apps and programs (ADR 59).
+    pub indexes: Option<Arc<dyn Indexes>>,
     /// The packages inside images.
     pub contents: Option<Arc<dyn ImageContents>>,
     /// Advisories of packages.
