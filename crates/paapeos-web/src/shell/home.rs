@@ -36,8 +36,8 @@ pub(crate) enum Open {
     Settings,
     /// The lab's topology, in a window.
     Topology,
-    /// Nothing: a member is told of a service and its state, with no address
-    /// to open (ADR 49).
+    /// Nothing: a service or a link known by its name and state alone, with
+    /// no address to open (ADR 49).
     Nothing,
 }
 
@@ -316,11 +316,19 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
     // Web apps the registry does not already show.
     for app in src.apps {
         let url = app.url.trim_end_matches('/');
-        if urls.iter().any(|known| known == url)
+        let open = if url.is_empty() {
+            // A link known by its name alone; a service's tile is there.
+            if src.services.iter().any(|one| one.service.name == app.name) {
+                continue;
+            }
+            Open::Nothing
+        } else if urls.iter().any(|known| known == url)
             || !(app.url.starts_with("http://") || app.url.starts_with("https://"))
         {
             continue;
-        }
+        } else {
+            Open::Url(app.url.clone())
+        };
         let key = format!("web:{}", slug(&app.name));
         if key == "web:" || items.iter().any(|i| i.key == key) {
             continue;
@@ -332,7 +340,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             icon: icons::for_name(short_name(&app.name)),
             section,
             health: Some(app.health),
-            open: Open::Url(app.url.clone()),
+            open,
             words: vec![app.category.clone(), app.name.clone()],
         });
     }
@@ -637,13 +645,19 @@ mod tests {
             ),
             service("prom", "prometheus", Module::Monitoring, None),
         ];
-        let apps = [App {
-            name: "Plex".into(),
-            url: "https://plex.example.org/".into(),
+        let app = |name: &str, url: &str| App {
+            name: name.into(),
+            url: url.into(),
             category: "family".into(),
             source: AppSource::Declared,
             health: Health::Up,
-        }];
+        };
+        // The last two are known by name alone; one of them is a service.
+        let apps = [
+            app("Plex", "https://plex.example.org/"),
+            app(&services[1].service.name, ""),
+            app("Album", ""),
+        ];
         let built = build(
             &Sources {
                 lang: "en",
@@ -658,7 +672,16 @@ mod tests {
             &Arrangement::default(),
         );
         let keys: Vec<&str> = built.items.iter().map(|item| item.key.as_str()).collect();
-        assert_eq!(keys, ["s:family", "svc:plex", "svc:prom", "sys:settings"]);
+        assert_eq!(
+            keys,
+            [
+                "s:family",
+                "svc:plex",
+                "svc:prom",
+                "web:album",
+                "sys:settings"
+            ]
+        );
         // Media is no section of theirs: the tile goes by its category.
         assert_eq!(built.items[1].section.as_deref(), Some("family"));
         assert_eq!(
@@ -668,6 +691,8 @@ mod tests {
         // No address to open, and the Services explorer is not theirs.
         assert_eq!(built.items[2].open, Open::Nothing);
         assert_eq!(built.items[2].section, None);
+        assert_eq!(built.items[3].open, Open::Nothing);
+        assert_eq!(built.items[3].health, Some(Health::Up));
     }
 
     #[test]
