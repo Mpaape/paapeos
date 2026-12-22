@@ -418,6 +418,22 @@ pub trait MediaProvider: Send + Sync {
         ))
     }
 
+    /// The catalogue item of the work with these identifiers: a series when
+    /// `tvdb` is given, a film otherwise. `title` only narrows the search; an
+    /// item is answered only when its own identifiers hold the one asked for.
+    ///
+    /// # Errors
+    ///
+    /// A provider error if the source cannot be asked.
+    async fn catalog_find(
+        &self,
+        _title: &str,
+        _tmdb: Option<u64>,
+        _tvdb: Option<u64>,
+    ) -> ProviderResult<Option<String>> {
+        Ok(None)
+    }
+
     /// Resolve an item from a particular library to a direct-play object.
     ///
     /// # Errors
@@ -446,6 +462,16 @@ pub trait DownloadProvider: Send + Sync {
     ///
     /// A [`ProviderError`] when the source cannot be asked.
     async fn downloads(&self) -> ProviderResult<Downloads>;
+
+    /// What a media manager's queue holds, by the identifiers of each title.
+    /// A download client, which knows none, answers nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`DownloadProvider::downloads`].
+    async fn fetching(&self) -> ProviderResult<Vec<crate::media_requests::Fetching>> {
+        Ok(Vec::new())
+    }
 }
 
 /// A media manager's list of what it monitors and does not have.
@@ -508,6 +534,15 @@ pub trait RequestProvider: Send + Sync {
         _id: u64,
     ) -> ProviderResult<crate::media_requests::Availability> {
         Err(ProviderError::Unsupported("requests unavailable".into()))
+    }
+
+    /// The newest requests in every state.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the source cannot be asked.
+    async fn tracked(&self) -> ProviderResult<Vec<crate::media_requests::Tracked>> {
+        Ok(Vec::new())
     }
 }
 
