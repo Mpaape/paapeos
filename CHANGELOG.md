@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A service added in Settings is private to whoever adds it; a program that adds one must say whose it is (`private_to`).
   - A member finds what a rule grants them on the home screen, over `GET /api/v1/services` and `/api/v1/apps` and on their television: they open their apps, browse and play the media servers they may read, search for titles, and ask for one with `operate` on the request service ([how to](docs/how-to/open-the-household-to-its-people.md)).
   - Each adapter states whether its product can tell people apart: `accounts` is `own`, `shared`, `none` or `unknown`, shown under **Who may use it**, in `/api/v1/adapters` and in [the adapters reference](docs/reference/adapters.md#summary).
+- **Controls over a film on the television**: pause, back and forward, the time, and the sound and subtitles by their names, in a light bar that leaves by itself; the remote's own play, pause, back and forward keys work too.
 - Configuration keys for updates of apps and programs: `[updates.sources] index` will switch on reading the project's index, `[[updates.indexes]]` will name indexes somebody else publishes (not signed), `[updates] index_hours` will say how often they are looked at and `[updates.limits] file_mib` how large a downloaded file may be. They are checked now; nothing reads an index yet ([#115](https://github.com/Mpaape/paapeos/issues/115)).
 - The server has what it needs to read an index over HTTP, though nothing asks it to yet: the project's is believed only when the signed checksums of its release list it, and `[pool.install] releases` can name a mirror of it. A downloaded file is kept only when its size and SHA-256 are the ones listed ([#115](https://github.com/Mpaape/paapeos/issues/115), [the update index](docs/reference/update-index.md#what-a-reader-checks)).
 - The format of the update index, one JSON file that says which apps and programs exist, at which version and with which files, is described in [the update index](docs/reference/update-index.md) ([ADR 59](docs/adr/0059-updates-of-apps-and-programs.md)).
@@ -58,6 +59,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The button **Sign this device in** on the page of an invitation works in a browser again. The page asked browsers to send no referrer, which also made them hide where the button's request came from, so the server refused it as coming from another site.
 - On Windows, stopping a task, or its end, now ends every process it started, also one whose parent had already exited, which before kept running. The agent holds each task in a job object, so its tasks also end if the agent itself crashes ([issue 48](https://github.com/Mpaape/paapeos/issues/48)).
+- What a real television showed of a film from a household's library, repaired ([#43](https://github.com/Mpaape/paapeos/issues/43), [#44](https://github.com/Mpaape/paapeos/issues/44)):
+  - The picture fills the screen and keeps its shape; it was drawn in a smaller part of it.
+  - A jump takes about half a second. It could wait 30 seconds and end in an error, because the relay opened a new connection while the player held the page.
+  - A subtitle stays as long as the file says and shows only its words, without `<br>` and other marks.
+  - Moving between places keeps the last one on the screen until the next is ready, instead of an empty page.
 - The History page of Settings no longer names the people of the house to viewers and programs, as the API already did not.
 - The `wger` adapter asks a server older than wger 2.7 for its newest workouts too. Such a server ignored the order it was asked for, so with more than 20 workouts the oldest 20 were shown.
 - A program approved by a device that was let in for a person is treated as a program, no longer as that person.

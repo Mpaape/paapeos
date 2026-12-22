@@ -479,16 +479,18 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     browser.wait_for("details before playback", |document| {
         document.contains("Play") && document.contains("Second film")
     });
+    // A film that cannot play here leaves the person on its details, with
+    // the reason: there is no page of failure to come back from.
     browser.press(13);
-    browser.wait_for("TLS is required for playback", |document| {
+    let refused = browser.wait_for("TLS is required for playback", |document| {
         document.contains("An HTTPS server is required for playback.")
     });
-    browser.press(10009);
-    browser.wait_for("back to the details", |doc| {
-        doc.contains("Play") && doc.contains("Second film")
-    });
+    assert!(
+        refused.contains("Play</h3>") && refused.contains("Second film"),
+        "{refused}"
+    );
     browser.press(10009);
     browser.wait_for("the film list again", |document| {
-        document.contains("Second film")
+        document.contains("Second film") && !document.contains("Play</h3>")
     });
 }
