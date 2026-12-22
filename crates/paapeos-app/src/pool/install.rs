@@ -321,6 +321,25 @@ impl Installers {
         }
     }
 
+    /// The version, once its release passed the signature check. Until then
+    /// `None`, and the release is read in the background: a heartbeat never
+    /// waits for it.
+    #[must_use]
+    pub fn checked_version(self: &Arc<Self>) -> Option<&str> {
+        match self.kept() {
+            Some(Ok(_)) => Some(&self.version),
+            Some(Err(_)) => None,
+            None => {
+                if self.reading.try_lock().is_ok() {
+                    let installers = Arc::clone(self);
+                    // The outcome is kept, and a failure is logged there.
+                    tokio::spawn(async move { installers.scripts().await.map(drop) });
+                }
+                None
+            }
+        }
+    }
+
     /// Both scripts, once the release is read and its signature checked.
     ///
     /// # Errors

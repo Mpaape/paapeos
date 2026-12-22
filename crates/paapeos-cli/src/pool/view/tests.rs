@@ -94,6 +94,7 @@ pub(crate) fn machine_view() -> MachineView {
             free_gpus: vec!["GPU-0a1b".into()],
         },
         attempts: 1,
+        wanted_agent_version: None,
     }
 }
 
@@ -106,6 +107,7 @@ fn laptop() -> MachineView {
         connectivity: Connectivity::Offline,
         available: Availability::default(),
         attempts: 0,
+        wanted_agent_version: None,
     }
 }
 
