@@ -382,7 +382,11 @@ pub enum Command {
     /// The game libraries: platforms, how many games, the newest ones. With
     /// a filter or a page, the games each library finds and where each is
     /// played.
+    #[command(args_conflicts_with_subcommands = true)]
     Games {
+        /// The gaming computers instead of the libraries.
+        #[command(subcommand)]
+        command: Option<GamesCommand>,
         /// Text the libraries search their names for.
         #[arg(long, value_name = "TEXT")]
         search: Option<String>,
@@ -1191,6 +1195,14 @@ pub enum MessagesCommand {
     },
 }
 
+/// What `paapeos games` does besides the libraries.
+#[derive(Debug, Clone, Copy, Subcommand)]
+pub enum GamesCommand {
+    /// The computers that stream games: off, free or busy, and the apps on
+    /// each. Wake one with `paapeos actions run gaming_wake computer=ID`.
+    Computers,
+}
+
 /// What `paapeos projects` does.
 #[derive(Debug, Clone, Subcommand)]
 pub enum ProjectsCommand {
@@ -1219,6 +1231,24 @@ pub enum UpdatesCommand {
         /// Only this item's.
         #[arg(long)]
         item: Option<String>,
+    },
+    /// The programs the server keeps for the house's devices.
+    Programs,
+    /// Keep a program of an index for the house's devices: the server
+    /// downloads it, checks it and offers it to them.
+    Keep {
+        /// The index's id, such as `paapeos` for the project's.
+        index: String,
+        /// The program's key in it, such as `android`.
+        key: String,
+    },
+    /// Stop keeping a program, and remove its files from the server.
+    Forget {
+        /// The program's key.
+        key: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
     },
     /// Look for updates and vulnerabilities now.
     Scan,
@@ -1292,6 +1322,49 @@ pub enum UpdatesCommand {
     },
     /// Let updates be applied again after a failure stopped them.
     Resume,
+    /// Add or remove somebody else's index of apps and programs;
+    /// `paapeos updates` lists them, with what each offers.
+    Index {
+        /// What to do.
+        #[command(subcommand)]
+        command: UpdatesIndexCommand,
+    },
+    /// Install an app an index lists. An index that is not signed is
+    /// trusted only for its address and the sums it gives.
+    Install {
+        /// The index's id.
+        index: String,
+        /// The app's key in it.
+        key: String,
+        /// The address the app runs at, for one served over HTTP.
+        #[arg(long)]
+        endpoint: Option<String>,
+        /// The service it talks to, for a native app.
+        #[arg(long)]
+        service: Option<String>,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+}
+
+/// What `paapeos updates index` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum UpdatesIndexCommand {
+    /// Read an index now, and keep looking at it.
+    Add {
+        /// Where its `index.json` is: https, or http to the server's own
+        /// machine.
+        address: String,
+    },
+    /// Stop looking at one added before; what came from it stays.
+    Remove {
+        /// The index's id.
+        id: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
 }
 
 /// What `paapeos study` does.

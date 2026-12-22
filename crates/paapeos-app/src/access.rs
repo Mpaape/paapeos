@@ -43,6 +43,7 @@ fn has_readers_of_its_own(capability: Capability) -> bool {
             capability,
             Capability::Home
                 | Capability::Games
+                | Capability::GamingComputers
                 | Capability::Projects
                 | Capability::Messages
                 | Capability::Photos
@@ -244,6 +245,7 @@ impl Visible {
             home: sourced.one(all.home.as_ref(), C::Home),
             inboxes: sourced.read(&all.inboxes, C::Messages),
             games: sourced.read(&all.games, C::Games),
+            gaming: sourced.read(&all.gaming, C::GamingComputers),
             projects: sourced.read(&all.projects, C::Projects),
             photos: sourced.by(&all.photos, C::Photos, |one| &one.service),
             images: sourced.by(&all.images, C::Images, |one| &one.service),
@@ -433,6 +435,8 @@ impl Service {
             view.withheld.extend(plain.into_iter().map(|app| app.url));
         } else {
             open.extend(plain.into_iter().filter(|app| !view.withholds(&app.url)));
+            // In the order they were declared, as without a rule.
+            open.sort_by_key(|app| root.declared_apps.iter().position(|one| one == app));
         }
         let agent = |agent: &&AgentEntry| {
             let source = agent.workload.as_deref().and_then(agent_workload);
@@ -474,6 +478,7 @@ impl Service {
             throttle: root.throttle.clone(),
             operations: root.operations.clone(),
             follow: root.follow,
+            wakes: root.wakes.clone(),
             apps: root.apps.as_ref().map(|apps| {
                 if visible.rules_apps() {
                     Arc::new(apps.viewed(visible))
@@ -521,6 +526,15 @@ impl Service {
         self.view
             .as_ref()
             .is_none_or(|view| view.visible.allows(id, capability, level))
+    }
+
+    /// Whether no rule keeps this caller from getting as far as `level` with
+    /// the installed app `id`. Without a rule its audience decides besides.
+    pub(crate) fn grants_app(&self, id: &str, level: Level) -> bool {
+        self.view
+            .as_ref()
+            .and_then(|view| view.visible.app(id))
+            .is_none_or(|granted| granted >= level)
     }
 
     /// Whether a rule itself grants this caller the actions of `capability`

@@ -573,6 +573,38 @@ pub struct Card {
     pub target: Option<Target>,
     /// A button inside the card.
     pub action: Option<Action>,
+    /// A picture of what the card is about: a path on this server, such as a
+    /// cover paapeOS serves, never another site's address. A front end draws
+    /// [`Card::own_image`], and a card without one as it always did.
+    #[serde(default)]
+    pub image: Option<String>,
+}
+
+impl Card {
+    /// The card's image when it is a path on this server; `None` for
+    /// anything a browser could read as another site's address.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::presentation::ui::Card;
+    ///
+    /// let card = |image: &str| Card {
+    ///     image: Some(image.into()),
+    ///     ..Card::default()
+    /// };
+    /// assert!(card("/api/v1/games/games/7/cover").own_image().is_some());
+    /// assert_eq!(card("https://example.org/a.png").own_image(), None);
+    /// assert_eq!(card("//example.org/a.png").own_image(), None);
+    /// ```
+    #[must_use]
+    pub fn own_image(&self) -> Option<&str> {
+        self.image.as_deref().filter(|path| {
+            path.starts_with('/')
+                && !path.starts_with("//")
+                && !path.contains(|c: char| c == '\\' || c.is_control())
+        })
+    }
 }
 
 /// A state with its name.
@@ -1017,6 +1049,7 @@ mod tests {
                             label: "Open".to_string(),
                             url: "https://homelab.example/x".to_string(),
                         }),
+                        image: Some("/api/v1/games/games/7/cover".to_string()),
                     }],
                 },
                 Block::Notice {

@@ -69,6 +69,10 @@ pub enum Capability {
     Messages,
     /// A game library: platforms and games.
     Games,
+    /// Computers that stream games (ADR 50): off, free or busy, and woken
+    /// up.
+    #[serde(rename = "gaming-computers")]
+    GamingComputers,
     /// Projects on a code host (ADR 37): milestones, issues, pull requests
     /// with their checks, and releases of the repositories the owner named.
     Projects,
@@ -90,6 +94,11 @@ pub enum Capability {
     Certificates,
     /// The routes a reverse proxy or a tunnel publishes (ADR 33).
     Routes,
+    /// Video links are handed to a video application on the person's device
+    /// (ADR 54). The server reads nothing for it: that the service is listed
+    /// is the whole of it.
+    #[serde(rename = "video-links")]
+    VideoLinks,
     /// A capability this build does not know, sent by a newer server. It is
     /// not in [`Capability::ALL`], feeds no module and no adapter has it.
     #[serde(other)]
@@ -100,7 +109,7 @@ impl Capability {
     /// Every capability that feeds a built-in module or a section of the
     /// system, in the order the API lists them. The personal ones are in
     /// [`Capability::PERSONAL`].
-    pub const ALL: [Capability; 28] = [
+    pub const ALL: [Capability; 30] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -120,6 +129,7 @@ impl Capability {
         Capability::Home,
         Capability::Messages,
         Capability::Games,
+        Capability::GamingComputers,
         Capability::Projects,
         Capability::Photos,
         Capability::Images,
@@ -129,6 +139,7 @@ impl Capability {
         Capability::Firewall,
         Capability::Certificates,
         Capability::Routes,
+        Capability::VideoLinks,
     ];
 
     /// Every personal capability: each feeds no module, and a declared
@@ -167,6 +178,7 @@ impl Capability {
             Capability::Home => "home",
             Capability::Messages => "messages",
             Capability::Games => "games",
+            Capability::GamingComputers => "gaming-computers",
             Capability::Projects => "projects",
             Capability::Photos => "photos",
             Capability::Images => "images",
@@ -176,6 +188,7 @@ impl Capability {
             Capability::Firewall => "firewall",
             Capability::Certificates => "certificates",
             Capability::Routes => "routes",
+            Capability::VideoLinks => "video-links",
             Capability::Unknown => "unknown",
         }
     }
@@ -205,7 +218,8 @@ impl Capability {
             | Capability::Wanted
             | Capability::Requests
             | Capability::Indexers
-            | Capability::Subtitles => &[Module::Media],
+            | Capability::Subtitles
+            | Capability::VideoLinks => &[Module::Media],
             Capability::Bandwidth | Capability::SpeedTests => &[Module::Networking],
             // Personal capabilities feed no module: a declared section shows
             // them (ADR 25).
@@ -214,7 +228,10 @@ impl Capability {
             }
             // A declared section shows it (ADR 26); its screen, as every
             // declared section's, is under the apps.
-            Capability::Home | Capability::Messages | Capability::Games => &[Module::Apps],
+            Capability::Home
+            | Capability::Messages
+            | Capability::Games
+            | Capability::GamingComputers => &[Module::Apps],
             // A declared section shows it too (ADR 37).
             Capability::Projects => &[Module::Apps],
             // The Studio's section shows it (ADR 29); its screen, as every
@@ -250,6 +267,8 @@ impl Capability {
                     | Capability::Images
                     | Capability::Files
                     | Capability::Messages
+                    // Nothing is read from it, so there is nothing to grant.
+                    | Capability::VideoLinks
                     | Capability::Unknown
             )
     }
@@ -433,6 +452,14 @@ mod tests {
         assert!(capability.modules().is_empty() && !Capability::ALL.contains(&capability));
         let token: TokenUse = read("rotating");
         assert_eq!(token, TokenUse::Unknown);
+    }
+
+    #[test]
+    fn every_capability_travels_as_its_slug() {
+        for capability in Capability::ALL.into_iter().chain(Capability::PERSONAL) {
+            let word = serde_json::Value::String(capability.slug().into());
+            assert_eq!(serde_json::to_value(capability).unwrap(), word);
+        }
     }
 
     #[test]

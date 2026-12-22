@@ -1,0 +1,5 @@
+[
+  { "Name": "Shows", "Locations": ["/media/shows"], "CollectionType": "tvshows", "ItemId": "fedcba9876543210fedcba9876543210" },
+  { "Name": "Films", "Locations": ["/media/films"], "CollectionType": "movies", "ItemId": "0123456789abcdef0123456789abcdef" },
+  { "Name": "Other", "Locations": ["/media/other"], "ItemId": "00112233445566778899aabbccddeeff" }
+]

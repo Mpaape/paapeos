@@ -14,7 +14,9 @@
 //! agents), starts `paaped` beside this example (`target/<profile>/paaped`,
 //! or the program `PAAPED` names), and prints `SHELL_URL=...`,
 //! `LOGIN_URL=...` and `TOKEN=...` once the server answers. The operator's
-//! token is kept in `<dir>/token`, so a lab started again in the same
+//! token is kept in `<dir>/token`, those of two members, ana and bo, in
+//! `<dir>/token-ana` and `<dir>/token-bo` (printed as `TOKEN_ANA=...` and
+//! `TOKEN_BO=...`), so a lab started again in the same
 //! directory keeps its sign-in and its state. It runs until it is stopped
 //! (Ctrl-C, `SIGTERM`, or with `--until-stdin-closes` the end of its
 //! input); the server stops with it. The browser test of the shell
@@ -104,7 +106,8 @@ mod fixtures {
 /// inbox, the photos and the folder belong to.
 const OPERATOR: &str = "operator";
 
-/// A one-pixel PNG, for the thumbnails of the photo library.
+/// A one-pixel PNG, for the thumbnails of the photo library and the covers
+/// of the games.
 const PIXEL_PNG: [u8; 67] = [
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
@@ -112,6 +115,10 @@ const PIXEL_PNG: [u8; 67] = [
     0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
     0x42, 0x60, 0x82,
 ];
+
+/// The members of the lab's household, each with a private web app of their
+/// own; the media server is everybody's (ADR 49).
+const MEMBERS: [(&str, &str); 2] = [("ana", "diary-ana"), ("bo", "notes-bo")];
 
 /// One answer of the fake.
 struct Reply {
@@ -841,6 +848,8 @@ fn matrix(asked: &Asked) -> Option<Reply> {
     Some(Reply::json(&reply))
 }
 
+const ROMM_COVER: &str = "/assets/romm/resources/roms/1/7/cover/small.png";
+
 fn romm(asked: &Asked) -> Option<Reply> {
     let reply = match asked.path {
         "/api/platforms" => json!([
@@ -854,13 +863,21 @@ fn romm(asked: &Asked) -> Option<Reply> {
             "items": [
                 {"id": 7, "name": null, "fs_name": "Chrono Trigger (USA).sfc",
                  "platform_display_name": "Super Nintendo", "fs_size_bytes": 4_194_304,
-                 "created_at": "2026-12-01T10:00:00Z"},
+                 "path_cover_small": ROMM_COVER, "created_at": "2026-12-01T10:00:00Z"},
                 {"id": 8, "name": "Advance Wars", "fs_name": "Advance Wars (USA).gba",
                  "platform_display_name": "Game Boy Advance", "fs_size_bytes": 8_388_608,
                  "created_at": "2026-11-20T10:00:00Z"}
             ],
             "total": 42, "limit": 10, "offset": 0
         }),
+        "/api/roms/7" => json!({ "id": 7, "path_cover_small": ROMM_COVER }),
+        ROMM_COVER => {
+            return Some(Reply {
+                content_type: "image/png",
+                body: PIXEL_PNG.to_vec(),
+                ..Reply::raw(String::new())
+            })
+        }
         _ => return None,
     };
     Some(Reply::json(&reply))
@@ -1075,9 +1092,9 @@ fn free_port() -> std::io::Result<u16> {
         .port())
 }
 
-/// The operator's token: the one kept in `<dir>/token`, or a new one.
-fn operator_token(dir: &Path) -> anyhow::Result<String> {
-    let file = dir.join("token");
+/// Somebody's token: the one kept in `<dir>/<name>`, or a new one.
+fn kept_token(dir: &Path, name: &str) -> anyhow::Result<String> {
+    let file = dir.join(name);
     if let Ok(token) = std::fs::read_to_string(&file) {
         let token = token.trim().to_string();
         if token.len() >= 24 {
@@ -1165,6 +1182,8 @@ fn service_name(id: &str) -> &'static str {
         "tunnel" => "WireGuard",
         "firewall" => "Firewall",
         "printer" => "Printer",
+        "diary-ana" => "Diary",
+        "notes-bo" => "Notebook of bo",
         _ => "Service",
     }
 }
@@ -1272,6 +1291,8 @@ fn config_toml(
             false,
             "category = \"home\"\nruns_on = \"the office\"\n",
         ),
+        ("diary-ana", "web", "web/diary-ana", false, ""),
+        ("notes-bo", "web", "web/notes-bo", false, ""),
     ];
     let mut text = format!(
         r#"# The shell lab: every service is the fake upstream at {upstream}.
@@ -1429,6 +1450,17 @@ slots = {{ prompt = "/6/inputs/text", model = "/4/inputs/ckpt_name" }}
         }
         text.push_str(more);
         text.push('\n');
+    }
+    text.push_str(&format!(
+        "[access.services.player]\nhousehold = \"read\"\nagents = true\n\
+         people = {{ {OPERATOR} = \"operate\" }}\n\n"
+    ));
+    for (name, app) in MEMBERS {
+        text.push_str(&format!(
+            "[[auth.tokens]]\nname = \"{name}\"\nrole = \"member\"\nsha256 = \"{}\"\n\n\
+             [access.services.{app}]\npeople = {{ {name} = \"open\" }}\n\n",
+            paapeos_web::auth::hash_token(&kept_token(dir, &format!("token-{name}"))?)
+        ));
     }
     text.push_str(&format!(
         r#"[[services]]
@@ -1778,7 +1810,7 @@ async fn main() -> anyhow::Result<()> {
         router: dns_server(false).await?,
         filter: dns_server(true).await?,
     };
-    let token = operator_token(&dir)?;
+    let token = kept_token(&dir, "token")?;
     let port = lab_port(&dir)?;
     let program = paaped()?;
     let config = dir.join("config.toml");
@@ -1840,6 +1872,10 @@ async fn main() -> anyhow::Result<()> {
 
     println!("UPSTREAM_URL={upstream}");
     println!("CONFIG={}", config.display());
+    for (name, _) in MEMBERS {
+        let token = kept_token(&dir, &format!("token-{name}"))?;
+        println!("TOKEN_{}={token}", name.to_uppercase());
+    }
     println!("SHELL_URL={url}/shell");
     println!("LOGIN_URL={url}/login");
     println!("TOKEN={token}");

@@ -19,7 +19,7 @@ Un servicio puede usar una aplicación existente, una implementación propia o a
 |---|---|---|
 | Resumen | Salud general y lo que necesita atención | todos los de abajo |
 | Aplicaciones | Cada app web y si responde | archivo de configuración, Ingress de Kubernetes |
-| Medios | Bibliotecas, lo que se reproduce, descargas, lo que falta, solicitudes pendientes, indexadores, subtítulos que faltan | Plex, Sonarr, Radarr, qBittorrent, Overseerr/Jellyseerr/Seerr, Prowlarr, Bazarr |
+| Medios | Bibliotecas, lo que se reproduce, descargas, lo que falta, solicitudes pendientes, indexadores, subtítulos que faltan | Plex, Jellyfin, Sonarr, Radarr, qBittorrent, Overseerr/Jellyseerr/Seerr, Prowlarr, Bazarr |
 | Código | Repositorios | Forgejo, Gitea |
 | Agentes | Tus agentes de IA y la carga que ejecuta cada uno | archivo de configuración, Kubernetes |
 | Infraestructura | Máquinas, nodos del clúster, cargas de trabajo (DaemonSets incluidos), tareas programadas y ejecuciones fallidas | Prometheus (node_exporter), Kubernetes |
@@ -43,6 +43,18 @@ paaped --config config.toml            # http://localhost:8080
 ```
 
 Paso a paso con [Docker Compose](docs/tutorials/first-deploy-compose.md) o [Kubernetes](docs/tutorials/first-deploy-kubernetes.md); también [systemd](docs/how-to/run-with-systemd.md) e [instalación sin registro de imágenes](docs/how-to/install-offline.md). La documentación está en inglés.
+
+## Instalación
+
+Cada [release](https://github.com/Mpaape/paapeos/releases/latest) trae programas estáticos, paquetes Debian y RPM y una imagen de contenedor, todos listados en un `SHA256SUMS` firmado. Una máquina entra en el pool con una línea de la página de inscripción. En macOS y Linux, Homebrew instala desde este repositorio:
+
+```sh
+brew tap mpaape/paapeos https://github.com/Mpaape/paapeos
+brew trust mpaape/paapeos
+brew install mpaape/paapeos/paapeos mpaape/paapeos/paapeos-agent
+```
+
+Todas las formas de instalar, por sistema, y lo que aún falta: [instalar paapeOS](docs/reference/install.md) (en inglés).
 
 ## Desde una terminal
 

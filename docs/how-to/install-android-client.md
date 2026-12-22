@@ -31,6 +31,10 @@ the sign-in: the phone has to be approved once more.
 To check a package before installing it, see
 [Verify a release](verify-a-release.md#check-an-android-package).
 
+A server can also [keep the client for its
+devices](offer-programs-to-devices.md): the phone then downloads it from the
+server, and is offered newer versions by it.
+
 ## Install a debug build
 
 Open a successful run of the `client for Android` check on the repository's
@@ -52,11 +56,18 @@ When multiple devices are connected, use `adb -s <serial>` for each command.
 
 Open paapeOS on the phone and give the app the HTTPS address of your server.
 To sign in with a single-use invitation, make an invitation from an already
-signed-in device. Scan its QR code with the phone's camera or QR reader and
-share the invitation link to paapeOS. Android may first open the link in its
-browser; sharing or copying the URL into the app still gives the app the
-one-time invitation. Confirm the sign-in in the app. There is no API token
-to type. A short-code approval is also available.
+signed-in device and scan its QR code with the phone's camera or QR reader.
+The link opens in the phone's browser: press **Open in the paapeOS
+application** there. The app shows the invitation; confirm the sign-in in
+it. Nothing is used up until you do. There is no API token to type. A
+short-code approval is also available.
+
+The page offers the app only on Android and at an HTTPS address, the only
+kind the app accepts. The browser cannot tell the page whether the app is
+installed: without it, the phone may open its app store, so go back and
+press **Sign this device in** to sign the browser in instead. Sharing the
+link to paapeOS, or pasting it into the app, works too, as long as it is
+the whole link: the page takes the secret off the browser's address bar.
 
 The application's own pages are in the system's language (English, Spanish
 or Portuguese; English otherwise).

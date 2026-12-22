@@ -18,7 +18,7 @@
 //! Cloned virtual machines often share the system's id; give each one its
 //! own with `join --identity`.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The identity derived from `source`: 64 hexadecimal digits, by the one
 /// function the cluster runner uses too
@@ -87,13 +87,19 @@ async fn system_id() -> Option<String> {
 
 #[cfg(target_os = "macos")]
 async fn system_id() -> Option<String> {
-    let text = tool_output("ioreg", &["-rd1", "-c", "IOPlatformExpertDevice"]).await?;
+    let text = tool_output(
+        TOOL_LIMIT,
+        "ioreg",
+        &["-rd1", "-c", "IOPlatformExpertDevice"],
+    )
+    .await?;
     quoted_value(&text, "\"IOPlatformUUID\"")
 }
 
 #[cfg(windows)]
 async fn system_id() -> Option<String> {
     let text = tool_output(
+        TOOL_LIMIT,
         "reg",
         &[
             "query",
@@ -119,12 +125,15 @@ async fn system_id() -> Option<String> {
     None
 }
 
-/// What a system tool prints, run directly (no shell) for at most ten
-/// seconds; `None` when it fails.
+/// How long a tool that names the machine may take.
 #[cfg(any(target_os = "macos", windows))]
-async fn tool_output(program: &str, args: &[&str]) -> Option<String> {
+const TOOL_LIMIT: Duration = Duration::from_secs(10);
+
+/// What a system tool prints, run directly (no shell, nothing to answer a
+/// prompt with) for at most `limit`; `None` when it fails.
+pub(crate) async fn tool_output(limit: Duration, program: &str, args: &[&str]) -> Option<String> {
     let output = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
+        limit,
         tokio::process::Command::new(program)
             .args(args)
             .stdin(std::process::Stdio::null())

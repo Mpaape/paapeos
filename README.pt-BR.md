@@ -19,7 +19,7 @@ Um serviço pode usar um aplicativo pronto, uma implementação sua ou ambos. Vo
 |---|---|---|
 | Visão geral | Saúde geral e o que precisa de atenção | todos os abaixo |
 | Aplicativos | Todos os apps web e se respondem | arquivo de configuração, Ingress do Kubernetes |
-| Mídia | Bibliotecas, o que está tocando, downloads, o que falta, pedidos pendentes, indexadores, legendas faltando | Plex, Sonarr, Radarr, qBittorrent, Overseerr/Jellyseerr/Seerr, Prowlarr, Bazarr |
+| Mídia | Bibliotecas, o que está tocando, downloads, o que falta, pedidos pendentes, indexadores, legendas faltando | Plex, Jellyfin, Sonarr, Radarr, qBittorrent, Overseerr/Jellyseerr/Seerr, Prowlarr, Bazarr |
 | Código | Repositórios | Forgejo, Gitea |
 | Agentes | Seus agentes de IA e a carga que roda cada um | arquivo de configuração, Kubernetes |
 | Infraestrutura | Máquinas, nós do cluster, cargas de trabalho (DaemonSets inclusive), tarefas agendadas e execuções com falha | Prometheus (node_exporter), Kubernetes |
@@ -43,6 +43,18 @@ paaped --config config.toml            # http://localhost:8080
 ```
 
 Passo a passo com [Docker Compose](docs/tutorials/first-deploy-compose.md) ou [Kubernetes](docs/tutorials/first-deploy-kubernetes.md); também [systemd](docs/how-to/run-with-systemd.md) e [instalação sem registro de imagens](docs/how-to/install-offline.md). A documentação está em inglês.
+
+## Instalação
+
+Cada [release](https://github.com/Mpaape/paapeos/releases/latest) traz programas estáticos, pacotes Debian e RPM e uma imagem de contêiner, todos listados num `SHA256SUMS` assinado. Uma máquina entra no pool com uma linha da página de inscrição. No macOS e no Linux, o Homebrew instala a partir deste repositório:
+
+```sh
+brew tap mpaape/paapeos https://github.com/Mpaape/paapeos
+brew trust mpaape/paapeos
+brew install mpaape/paapeos/paapeos mpaape/paapeos/paapeos-agent
+```
+
+Todas as formas de instalar, por sistema, e o que ainda falta: [instalar o paapeOS](docs/reference/install.md) (em inglês).
 
 ## No terminal
 
