@@ -99,7 +99,10 @@ dates and signatures are checked as before. On a managed phone, or in a work
 profile, its administrator may add authorities too, and could then read what
 this client sends, as with the phone's browser: whoever manages a device is
 trusted with it. When nobody known signed the certificate, the client says so
-and how to install the authority; it never offers to go on without.
+and how to install the authority; it never offers to go on without. The
+person then compares the fingerprint of what the phone installed, not the one
+the server's page shows: that page and the file come over the connection
+that could not be verified.
 
 ## Consequences
 

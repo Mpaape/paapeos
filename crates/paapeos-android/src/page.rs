@@ -284,7 +284,9 @@ fn update(page: &UpdatePage, i18n: &I18n, lang: Lang) -> String {
     }
 }
 
-/// How to install the authority of the server at `url` on this phone.
+/// How to install the authority of the server at `url` on this phone. What
+/// is compared is what was installed: the server's page and its file come
+/// over a connection nobody verified, and only one of them may be genuine.
 fn untrusted(problem: &Problem, url: &str, i18n: &I18n, lang: Lang) -> String {
     let t = |key: &str| escape(i18n.t(lang, key));
     let page = format!("{}/trust", url.trim_end_matches('/'));
@@ -295,12 +297,13 @@ fn untrusted(problem: &Problem, url: &str, i18n: &I18n, lang: Lang) -> String {
     );
     format!(
         "<h1>{}</h1><p class=\"problem\" role=\"alert\">{}</p>\
-         <ol><li>{open}</li><li>{}</li><li>{} {}</li><li>{}</li></ol>{}{}{}",
+         <ol><li>{open}</li><li>{} {} {}</li><li>{}</li><li>{}</li></ol>{}{}{}",
         t("android.untrusted.title"),
         escape(&problem.text(i18n, lang)),
-        t("android.untrusted.compare"),
         t("android.untrusted.download"),
         t("trust.android.1"),
+        t("android.untrusted.names"),
+        t("android.untrusted.compare"),
         t("android.untrusted.back"),
         link(&page, i18n.t(lang, "android.untrusted.page"), &["https://"])
             .map(|link| format!("<p class=\"go\">{link}</p>"))
@@ -553,10 +556,9 @@ mod tests {
             let reason = format!("connection failed: invalid peer certificate: {why}");
             Problem::client(url, &ClientError::Unreachable(reason))
         };
-        assert!(matches!(
-            failed("NotValidForName"),
-            Problem::Unreachable { .. }
-        ));
+        for why in ["NotValidForName", "BadSignature"] {
+            assert!(matches!(failed(why), Problem::Unreachable { .. }), "{why}");
+        }
         let problem = failed("UnknownIssuer");
         assert_eq!(problem, Problem::Untrusted { url: url.into() });
         let screen = |problem| Screen::Address {
@@ -566,7 +568,19 @@ mod tests {
         let page = render(&screen(problem), &i18n, Lang::En);
         let trust = "https://paapeos.example.org/trust";
         assert!(page.contains(&format!("<a href=\"{trust}\">")));
-        assert!(page.contains(&escape(i18n.t(Lang::En, "trust.android.1"))));
+        // The fingerprint is that of what was installed, before trying again.
+        for lang in [Lang::En, Lang::Es, Lang::Pt] {
+            let page = render(&screen(failed("UnknownIssuer")), &i18n, lang);
+            let steps = [
+                "android.untrusted.download",
+                "trust.android.1",
+                "android.untrusted.names",
+                "android.untrusted.compare",
+                "android.untrusted.back",
+            ]
+            .map(|key| page.find(&escape(i18n.t(lang, key))).expect(key));
+            assert!(steps.is_sorted(), "{steps:?}");
+        }
         for kind in ["retry", "change_address"] {
             assert!(page.contains(&format!("data-send=\"{kind}\"")));
             let message = format!("{{\"kind\":\"{kind}\"}}");
