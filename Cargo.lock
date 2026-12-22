@@ -3455,6 +3455,7 @@ dependencies = [
  "futures",
  "p256",
  "p384",
+ "paapeos-app",
  "paapeos-core",
  "rcgen",
  "reqwest",
