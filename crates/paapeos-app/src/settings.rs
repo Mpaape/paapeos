@@ -20,17 +20,19 @@
 //! Saves are serialised, so the comparison and the write cannot
 //! interleave; one process opens the store.
 
+use paapeos_core::access::{AccessPolicy, Grant, Level, Resource, Rule, Subject};
 use paapeos_core::async_trait;
 use paapeos_core::comms::Route;
 use paapeos_core::config::{ResolverEntry, ServiceEntry};
-use paapeos_core::credentials::ActorKind;
-use paapeos_core::model::{time, AuditEvent, AuditOutcome, Health, Principal, Role};
+use paapeos_core::credentials::{holder, ActorKind};
+use paapeos_core::model::{time, Audience, AuditEvent, AuditOutcome, Health, Principal, Role};
 use paapeos_core::ports::{AuditLog, StateStore};
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::roster::Roster;
+use paapeos_core::service::Capability;
 use paapeos_core::settings::{
-    self, changes, check_files, merge, service_key, Change, Overlay, Policy, Refusal,
-    SectionLayout, ServiceChange, ServiceRequest, Version, HISTORY_KEPT,
+    self, access_key, changes, check_files, merge, rule_in, service_key, Change, Overlay, Policy,
+    Refusal, SectionLayout, ServiceChange, ServiceRequest, Version, HISTORY_KEPT,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -225,6 +227,52 @@ pub enum Edit {
         /// Linked (`true`) or not (`false`).
         linked: bool,
     },
+    /// Who may use one service, installed app or link (ADR 49).
+    Access {
+        /// The rule ([`settings::access_key`]).
+        key: String,
+        /// Who gets what; `None` leaves the grants as they are.
+        grant: Option<GrantChange>,
+        /// Whether agents and apps get what their owner is granted, when
+        /// given.
+        agents: Option<bool>,
+        /// Who uses it by role while it has no rule.
+        audience: Audience,
+    },
+}
+
+/// What one person, or the household, is granted from now on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrantChange {
+    /// The person; `None` for the household.
+    pub person: Option<String>,
+    /// How far they get; [`Level::None`] takes the grant away.
+    pub may: Level,
+    /// The only capabilities of a service it covers, every one when empty;
+    /// `None` keeps those they have.
+    pub only: Option<Vec<Capability>>,
+}
+
+/// The rule that says what the roles say now of something `audience` sees:
+/// what the first change of a resource without a rule starts from, so that
+/// it changes nobody else's access. Programs are left out of it.
+fn rule_of_roles(roster: &Roster, audience: Audience) -> Rule {
+    let roles = AccessPolicy::default();
+    let people = roster
+        .people()
+        .filter_map(|person| {
+            let principal = Principal {
+                name: person.name.clone(),
+                role: person.role,
+            };
+            let grant = roles.grant(&Subject::person(&principal), &Resource::App("", audience))?;
+            Some((principal.name, grant))
+        })
+        .collect();
+    Rule {
+        people,
+        ..Rule::default()
+    }
 }
 
 /// How a person is linked to an account (ADR 31, 43).
@@ -474,6 +522,39 @@ fn person_refusal(field: &str, message: impl Into<String>) -> SettingsError {
     })
 }
 
+/// The person a service `actor` adds is private to (ADR 49): the one named,
+/// or whoever adds it. `None` when the file already has a rule (`key`) for
+/// it. A program must say whose it is.
+fn first_user(
+    actor: &Principal,
+    named: Option<&str>,
+    merged: &toml::Table,
+    key: &str,
+) -> Result<Option<String>, SettingsError> {
+    if let Some(name) = named {
+        let roster = Roster::from_table(merged).map_err(SettingsError::Invalid)?;
+        if roster.get(name).is_none() {
+            return Err(person_refusal(
+                "private_to",
+                format!("no person \"{name}\""),
+            ));
+        }
+        return Ok(Some(name.to_string()));
+    }
+    if rule_in(merged, key).is_some() {
+        return Ok(None);
+    }
+    match crate::audit::current().and_then(|context| context.kind) {
+        None | Some(ActorKind::Person | ActorKind::Client) => {
+            Ok(Some(holder(&actor.name).to_string()))
+        }
+        Some(_) => Err(person_refusal(
+            "private_to",
+            "a program names the person a new service is for: nobody else sees it until they are granted it",
+        )),
+    }
+}
+
 /// Resolves a path as the system does; `None` when it does not exist.
 fn resolve(path: &Path) -> Option<PathBuf> {
     std::fs::canonicalize(path).ok()
@@ -533,15 +614,12 @@ impl Settings {
         &self.policy
     }
 
-    /// What runs: the file with the overlay over it, or only its roster
-    /// changes when the rest of the overlay is ignored.
+    /// What runs: the file with the overlay over it, or only its roster and
+    /// access changes when the rest of the overlay is ignored.
     #[must_use]
     pub fn merged(&self) -> toml::Table {
         if self.ignored().is_some() || !self.policy.enabled {
-            let people_only = Overlay {
-                people: self.current().overlay.people,
-                ..Default::default()
-            };
+            let people_only = self.current().overlay.people_only();
             return merge(&self.file, &people_only).unwrap_or_else(|_| self.file.clone());
         }
         merge(&self.file, &self.current().overlay).unwrap_or_else(|_| self.file.clone())
@@ -622,7 +700,7 @@ impl Settings {
             _ => None,
         };
         let overlay = self
-            .edited(&current.overlay, &before, edit, current.version + 1)
+            .edited(actor, &current.overlay, &before, edit, current.version + 1)
             .await?;
         let after = merge(&self.file, &overlay).map_err(SettingsError::Invalid)?;
         let changed = changes(&before, &after);
@@ -763,6 +841,7 @@ impl Settings {
     /// The overlay `edit` makes of `overlay`; `merged` is what runs now.
     async fn edited(
         &self,
+        actor: &Principal,
         overlay: &Overlay,
         merged: &toml::Table,
         edit: Edit,
@@ -788,6 +867,18 @@ impl Settings {
                 let entry = request.entry(current.as_ref())?;
                 let from_file = service_in(&self.file, &request.id);
                 check_files(&entry, from_file.as_ref(), &self.policy, &resolve)?;
+                if current.is_none() {
+                    let key = access_key("services", &request.id);
+                    let person = first_user(actor, request.private_to.as_deref(), merged, &key)?;
+                    if let Some(person) = person {
+                        next.access.insert(key, Rule::private(&person));
+                    }
+                } else if request.private_to.is_some() {
+                    return Err(person_refusal(
+                        "private_to",
+                        "only for a new service: access_set changes who may use this one",
+                    ));
+                }
                 let change = next.services.entry(request.id.clone()).or_default();
                 change.entry = Some(entry);
             }
@@ -817,6 +908,7 @@ impl Settings {
                         "no service \"{id}\" was added here"
                     )));
                 }
+                next.access.remove(&access_key("services", &id));
             }
             Edit::Reset { key } => {
                 if !settings::known_key(&key) {
@@ -831,6 +923,20 @@ impl Settings {
                 }
                 next = next.without(&key);
                 self.keep_generations(&mut next, merged, version)?;
+                // What is gone with its key leaves nothing to whoever, or
+                // whatever, takes its name later.
+                if let Some(id) = key.strip_prefix("services.") {
+                    if service_in(&self.file, id).is_none() {
+                        next.access.remove(&access_key("services", id));
+                    }
+                }
+                if let Some(name) = key.strip_prefix("people.") {
+                    let after = merge(&self.file, &next).map_err(SettingsError::Invalid)?;
+                    let after = Roster::from_table(&after).map_err(SettingsError::Invalid)?;
+                    if after.get(name).is_none() {
+                        next.forget_grants(name);
+                    }
+                }
             }
             Edit::Network { resolvers, names } => {
                 if resolvers.is_none() && names.is_none() {
@@ -905,13 +1011,7 @@ impl Settings {
                         .get(&format!("{}{}", crate::credentials::NAME_PREFIX, name))
                         .await
                         .map_err(store_error)?;
-                    let provider_names =
-                        self.store.keys("sso/names/").await.map_err(store_error)?;
-                    if credentials.is_some()
-                        || provider_names
-                            .iter()
-                            .any(|key| key.rsplit('/').next() == Some(name.as_str()))
-                    {
+                    if credentials.is_some() || self.signs_in_with_provider(&name).await? {
                         return Err(person_refusal(
                             "name",
                             "this name belongs to a credential or provider login",
@@ -936,6 +1036,9 @@ impl Settings {
                     before.people.remove(&name);
                     let before = merge(&self.file, &before).map_err(SettingsError::Invalid)?;
                     self.preserve_unlinked_accounts(&mut next, &before, &name)?;
+                }
+                if new {
+                    next.forget_grants(&name);
                 }
                 let previous_role = roster.role(&name);
                 let change = next.people.entry(name).or_default();
@@ -986,7 +1089,58 @@ impl Settings {
                         ..Default::default()
                     },
                 );
+                next.forget_grants(&name);
                 self.preserve_unlinked_accounts(&mut next, merged, &name)?;
+            }
+            Edit::Access {
+                key,
+                grant,
+                agents,
+                audience,
+            } => {
+                if !settings::known_key(&key) || !key.starts_with("access.") {
+                    return Err(SettingsError::NotFound(format!(
+                        "\"{key}\" is not something a rule can be about"
+                    )));
+                }
+                if grant.is_none() && agents.is_none() {
+                    return Err(SettingsError::Invalid(
+                        "say who may do what, or whether agents may".into(),
+                    ));
+                }
+                let roster = Roster::from_table(merged).map_err(SettingsError::Invalid)?;
+                let mut rule =
+                    rule_in(merged, &key).unwrap_or_else(|| rule_of_roles(&roster, audience));
+                if let Some(GrantChange { person, may, only }) = grant {
+                    let had = match &person {
+                        Some(name) => rule.people.get(name),
+                        None => rule.household.as_ref(),
+                    };
+                    if let Some(name) = &person {
+                        let known = had.is_some()
+                            || roster.get(name).is_some()
+                            || self.signs_in_with_provider(name).await?;
+                        if !known {
+                            return Err(SettingsError::NotFound(format!("no person \"{name}\"")));
+                        }
+                    }
+                    let only = match only {
+                        _ if may == Level::None => Vec::new(),
+                        Some(only) => only,
+                        None => had.map(|grant| grant.only.clone()).unwrap_or_default(),
+                    };
+                    let grant = Grant { may, only };
+                    match person {
+                        // Written down also when it is none: they stay out
+                        // when the household is let in.
+                        Some(name) => {
+                            rule.people.insert(name, grant);
+                        }
+                        None => rule.household = (may != Level::None).then_some(grant),
+                    }
+                }
+                rule.agents = agents.unwrap_or(rule.agents);
+                next.access.insert(key, rule);
             }
             Edit::Link {
                 person,
@@ -1051,10 +1205,26 @@ impl Settings {
                 let old: Version = serde_json::from_slice(&bytes)
                     .map_err(|error| SettingsError::Invalid(error.to_string()))?;
                 next = old.overlay;
+                // A grant of then is not for another person who has the
+                // name now.
+                let then = merge(&self.file, &next).map_err(SettingsError::Invalid)?;
+                let then = Roster::from_table(&then).map_err(SettingsError::Invalid)?;
+                let now = Roster::from_table(merged).map_err(SettingsError::Invalid)?;
+                for person in now.people() {
+                    if then.generation(&person.name) != Some(person.generation) {
+                        next.forget_grants(&person.name);
+                    }
+                }
                 self.keep_generations(&mut next, merged, version)?;
             }
         }
         Ok(next)
+    }
+
+    /// Whether `name` is one the identity provider's people sign in with.
+    async fn signs_in_with_provider(&self, name: &str) -> Result<bool, SettingsError> {
+        let names = self.store.keys("sso/names/").await.map_err(store_error)?;
+        Ok(names.iter().any(|key| key.rsplit('/').next() == Some(name)))
     }
 
     /// Persists the account changes a removal makes so replacing the marker

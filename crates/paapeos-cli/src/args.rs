@@ -487,7 +487,7 @@ pub enum Command {
         #[arg(long, global = true, value_name = "N")]
         version: Option<u64>,
     },
-    /// The people of the house (ADR 44): add, rename, set the role,
+    /// The people of the house (ADR 44, 49): add, rename, set the role,
     /// choose what they see, let their devices in, link their accounts,
     /// remove; and the programs. Alone, the list.
     People {
@@ -813,6 +813,19 @@ fn parse_kind(text: &str) -> Result<ActorKind, String> {
 fn parse_own(text: &str) -> Result<paapeos_core::people::Own, String> {
     paapeos_core::people::Own::parse(text.trim())
         .ok_or_else(|| format!("{text:?} is not one of messages, photos, study"))
+}
+
+fn parse_level(text: &str) -> Result<paapeos_core::access::Level, String> {
+    paapeos_core::access::Level::parse(text.trim())
+        .ok_or_else(|| format!("{text:?} is not one of none, discover, open, read, operate"))
+}
+
+fn parse_on_off(text: &str) -> Result<bool, String> {
+    match text.trim() {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err(format!("{text:?} is not on or off")),
+    }
 }
 
 fn parse_person_role(text: &str) -> Result<CoreRole, String> {
@@ -1480,6 +1493,10 @@ pub enum SettingsCommand {
         /// An option of the adapter, `KEY=VALUE` (VALUE as JSON, or text).
         #[arg(long = "option", value_name = "KEY=VALUE")]
         options: Vec<String>,
+        /// Of a new service, the person who alone may use it; you, when not
+        /// given. `paapeos people access` lets others.
+        #[arg(long, value_name = "NAME")]
+        private_to: Option<String>,
         /// Try it: check everything and ask the service, change nothing.
         #[arg(long)]
         test: bool,
@@ -1646,6 +1663,39 @@ pub enum PeopleCommand {
         /// Unlink instead.
         #[arg(long)]
         unlink: bool,
+    },
+    /// What a person may use: alone, the list; with one service, app or
+    /// link, change it (ADR 49). paapeOS shows or hides the entry; the
+    /// service itself decides who gets in at its own address.
+    Access {
+        /// Their name; or give --household.
+        #[arg(required_unless_present = "household", conflicts_with = "household")]
+        name: Option<String>,
+        /// Everyone who signs in as a person, instead of one person.
+        #[arg(long, requires = "may")]
+        household: bool,
+        /// The service's id.
+        #[arg(long, value_name = "ID", group = "thing")]
+        service: Option<String>,
+        /// The installed app's id.
+        #[arg(long, value_name = "ID", group = "thing")]
+        app: Option<String>,
+        /// The link's name, or its slug.
+        #[arg(long, value_name = "SLUG", group = "thing")]
+        link: Option<String>,
+        /// none (takes it away), discover, open, read or operate.
+        #[arg(long, value_name = "LEVEL", value_parser = parse_level, requires = "thing")]
+        may: Option<paapeos_core::access::Level>,
+        /// Of a service, only this capability, such as media; repeat it for
+        /// more, "all" for every one. Without it, those they have stay.
+        #[arg(long, value_name = "CAPABILITY", requires = "may")]
+        only: Vec<String>,
+        /// Whether agents and apps acting for anyone granted it get it too.
+        #[arg(long, value_name = "on|off", value_parser = parse_on_off, requires = "thing")]
+        agents: Option<bool>,
+        /// Check everything, change nothing.
+        #[arg(long, requires = "thing")]
+        test: bool,
     },
     /// The programs: list (alone), new, revoke.
     Programs {

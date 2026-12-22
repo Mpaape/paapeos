@@ -1326,3 +1326,116 @@ async fn docs_reads_the_reference_compiled_in_without_a_server() {
     let missing = run_docs(&["docs", "nothing-here"]).await.unwrap_err();
     assert_eq!(missing.exit_code(), 2);
 }
+
+#[tokio::test]
+async fn access_is_listed_tried_given_and_taken_away() {
+    let url = serve_settings().await;
+    let config = scratch("access").join("config.toml");
+    let paapeos = |args: &'static [&'static str]| {
+        let mut all = vec!["--url", url.as_str(), "--token", OPERATOR];
+        all.extend(args);
+        let config = &config;
+        async move { run(&all, config).await }
+    };
+    paapeos(&[
+        "call",
+        "settings_service_set",
+        r#"{"id":"wiki","adapter":"web","url":"https://wiki.example.org","version":0}"#,
+    ])
+    .await
+    .unwrap();
+    // Private to who added it.
+    let mine = paapeos(&["people", "access", "laptop"]).await.unwrap();
+    assert!(mine.contains("read and act"), "{mine}");
+    let theirs = || paapeos(&["people", "access", "tv"]);
+    let before = theirs().await.unwrap();
+    assert!(before.contains("wiki") && before.contains("nothing"));
+    assert!(!before.contains("read it"), "{before}");
+    let tried = paapeos(&[
+        "people",
+        "access",
+        "tv",
+        "--service",
+        "wiki",
+        "--may",
+        "read",
+        "--test",
+    ]);
+    assert!(tried.await.unwrap().contains("access.services.wiki"));
+    assert_eq!(theirs().await.unwrap(), before);
+    paapeos(&[
+        "people",
+        "access",
+        "tv",
+        "--service",
+        "wiki",
+        "--may",
+        "read",
+        "--only",
+        "sites",
+    ])
+    .await
+    .unwrap_err();
+    paapeos(&[
+        "people",
+        "access",
+        "tv",
+        "--service",
+        "wiki",
+        "--may",
+        "read",
+        "--agents",
+        "on",
+    ])
+    .await
+    .unwrap();
+    assert!(theirs().await.unwrap().contains("read it"));
+    paapeos(&[
+        "people",
+        "access",
+        "tv",
+        "--service",
+        "wiki",
+        "--may",
+        "none",
+    ])
+    .await
+    .unwrap();
+    assert!(!theirs().await.unwrap().contains("read it"));
+    paapeos(&[
+        "people",
+        "access",
+        "--household",
+        "--service",
+        "wiki",
+        "--may",
+        "open",
+    ])
+    .await
+    .unwrap();
+    for wrong in [
+        &["people", "access"][..],
+        &["people", "access", "tv", "--may", "read"],
+        &["people", "access", "tv", "--service", "wiki"],
+        &[
+            "people",
+            "access",
+            "tv",
+            "--service",
+            "wiki",
+            "--may",
+            "admin",
+        ],
+        &[
+            "people", "access", "tv", "--link", "nothing", "--may", "open",
+        ],
+    ] {
+        let mut all = vec!["--url", url.as_str(), "--token", OPERATOR];
+        all.extend(wrong);
+        let parsed = Cli::try_parse_from(std::iter::once("paapeos").chain(all.iter().copied()));
+        assert!(
+            parsed.is_err() || run(&all, &config).await.is_err(),
+            "{wrong:?}"
+        );
+    }
+}

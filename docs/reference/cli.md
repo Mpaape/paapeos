@@ -260,7 +260,7 @@ credential only when `[settings] agents` names it). Pass `--version N`, the
 version shown by `paapeos settings show` or the screen being changed, so a
 change someone made meanwhile is refused (`conflict`) instead of overwritten;
 without it, the current version is read just before acting. The people part
-and `people.*` values are shown only to an operator person.
+and the `people.*` and `access.*` values are shown only to an operator person.
 
 ```sh
 paapeos settings                                   # every value, its origin and the file's value
@@ -286,9 +286,11 @@ before `settings`, in the environment or in the configuration.
   `--token-file` again (`""` sends none); a file may only be one the
   configuration already gives that service, or one inside `[settings]
   files_dir`.
+- A new service is private to you, or to `--private-to NAME`;
+  `paapeos people access` lets others.
 - `remove` and `restore` ask first; `--yes` skips it.
 
-### `paapeos people [list|show|add|rename|role|sees|remove|invite|sign-out|link|programs]`
+### `paapeos people [list|show|add|rename|role|sees|remove|invite|sign-out|link|access|programs]`
 
 The people of the house, their devices and accounts, and the programs
 ([ADR 44](../adr/0044-people-in-settings.md),
@@ -308,6 +310,11 @@ paapeos people invite ana                          # a single-use link and QR co
 paapeos people invite ana BCDF-GHJK                # the code ana's new device shows; --yes skips the question
 paapeos people sees ana games files                # exactly these sections (of those that name their readers)
 paapeos people link ana photos-ana --as owner      # theirs alone; --as reader shares it; --unlink
+paapeos people access ana                          # what ana may use, and why
+paapeos people access ana --service films --may read --only media --test
+paapeos people access ana --service films --may none   # takes it away
+paapeos people access --household --link "Family Wiki" --may open
+paapeos people access ana --service films --agents on  # programs get what their person has
 paapeos people rename ana "Ana Souza"
 paapeos people role ana viewer                     # her devices sign in again
 paapeos people sign-out 0123456789abcdef0123456789abcdef
