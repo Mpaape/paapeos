@@ -628,6 +628,15 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 | `kubernetes` | `longhorn` | boolean | `false` | Read Longhorn volumes for the Storage screen. |
 | `hf-hub` | `author` | string | none | Only this user's or organization's models. Required without `url`. |
 | `qbittorrent` | `username` | string | none | Log in with this user; `token_file` holds the password. |
+| `acme` | `names` | list of strings | none (required) | The names of the certificate; `*.home.example.org` is a wildcard. |
+| `acme` | `agree_terms` | boolean | none (required) | `true` once you read the authority's terms of service. |
+| `acme` | `state_dir` | absolute path | none (required) | An existing directory for the key, the chain and the account, writable by the server. |
+| `acme` | `resolver` | `address[:port]` | none (required) | Asked whether the record can be seen before the authority looks. |
+| `acme` | `dns` | `rfc2136`, `cloudflare` or `acme-dns` | none (required) | Who writes the DNS record; `token_file` holds its secret. |
+| `acme` | `directory` | `https` address | Let's Encrypt's staging directory | The authority's ACME directory. |
+| `acme` | `contact` | string | none | An e-mail address for the authority. |
+| `acme` | `server`, `zone`, `key_name`, `algorithm` | string | none (required); `hmac-sha256` for `algorithm` | With `dns = "rfc2136"`: the DNS server, the zone and the TSIG key. |
+| `acme` | `username`, `subdomain` | string | none (required) | With `dns = "acme-dns"`: the account there; `url` is its server. |
 | `folder` | `path` | absolute path | none (required) | The folder that is the source's root; read only, never left by `..` or a link. |
 | `folder`, `smb` | `person` | string | none | Whose folder it is: only that person reads it (ADR 36). Exactly one of `person` and `readers`. |
 | `folder`, `smb` | `readers` | list of strings | none | The people a shared folder is shared with; at least one. |

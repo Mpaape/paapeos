@@ -325,6 +325,23 @@ url = "https://vault.example.internal"
 # [services.options]
 # outside = ["wan"]
 
+# A certificate paapeOS obtains and renews itself, for a proxy to read
+# (ADR 55). The names are proved with a DNS record.
+# [[services]]
+# id = "house"
+# adapter = "acme"
+# token_file = "/etc/paapeos/tsig-secret"     # what writes the DNS record
+# [services.options]
+# names = ["home.example.org", "*.home.example.org"]
+# agree_terms = true                          # the authority's terms of service
+# state_dir = "/var/lib/paapeos/certificates" # must exist; keys, mode 0600
+# resolver = "192.0.2.53"                     # sees the record before the authority looks
+# dns = "rfc2136"                             # or: cloudflare, acme-dns
+# server = "192.0.2.53"
+# zone = "example.org"
+# key_name = "paapeos"
+# directory = "https://acme-v02.api.letsencrypt.org/directory"   # default: staging
+
 # Video links open in NewPipe on the person's own Android device (ADR 54).
 # The server reads nothing: the entry tells the clients, and needs no address.
 # [[services]]

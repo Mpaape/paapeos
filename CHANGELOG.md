@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **paapeOS obtains and renews a certificate itself**, for houses without a cluster ([#49](https://github.com/Mpaape/paapeos/issues/49), [ADR 55](docs/adr/0055-certificates-and-proxies-outside-a-cluster.md)): a service of the adapter `acme` proves the names with a DNS record (RFC 2136, Cloudflare or acme-dns), so nothing in the house is opened, and keeps the key and the chain in files for your proxy. It renews in time and waits longer after each failure; Settings, Certificates shows how it goes, with **Renew now** for an operator (`certificates_renew`). The proxy has to be reloaded by you ([how to](docs/how-to/trust-the-house.md#without-a-cluster-let-paapeos-obtain-it)).
 - **Say that video links open in NewPipe** ([#109](https://github.com/Mpaape/paapeos/issues/109)): a `[[services]]` entry with `adapter = "newpipe"`, with no address, lists the new capability `video-links` for clients to read. paapeOS only hands links over and never extracts or plays them ([ADR 54](docs/adr/0054-video-links.md)). This is the server's half: no client hands a link over yet.
 - A machine's pending security updates are reported: its agent asks apt or apk, without root, when it starts working, when its packages change and once a day, and the machine's item shows them without restarting the agent ([issue 53](https://github.com/Mpaape/paapeos/issues/53)). The answer is only as new as the machine's package lists, which the agent does not refresh; a machine whose package manager cannot answer says so. Update the server too: an older one gets no pending updates.
 - **Each release publishes the update index** ([#115](https://github.com/Mpaape/paapeos/issues/115)): `index.json` lists each program of the release and each example app with its own version and files, and the app manifests are published beside it. The signed `SHA256SUMS` covers it, and a release that would lower a version or change what a version already published fails ([what it lists](docs/reference/update-index.md#the-projects-index), [check it](docs/how-to/verify-a-release.md#check-the-update-index)).
@@ -48,6 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A certificate whose renewal is planned and not late no longer reads "ends soon", however short its life.
+- **Breaking (Rust API):** `Providers` has the list `renewers`, `Certificates` has `renewals`, and `SecurityPart` has `renewals`.
 - `GET /api/v1/updates` and the `updates` MCP tool answer items of two more kinds, `app` and `program`, two more reasons, `server_too_old` and `server_too_new`, and `indexes`. A `paapeos` command or client older than the server cannot read an answer with an item of a new kind: update it with the server ([#115](https://github.com/Mpaape/paapeos/issues/115)).
 - **Breaking (Rust API):** `ItemKind`, `Installed` and `Why` have new variants; `Candidate`, `Facts`, `ItemStatus`, `Overview` and `InstalledApp` have new fields; and `Service::updates_overview` and `updates_runs` take who asks ([#115](https://github.com/Mpaape/paapeos/issues/115)).
 - The list of installed apps holds only those whose audience admits the caller, and members are no longer notified of the health of services they do not see.

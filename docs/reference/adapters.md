@@ -15,6 +15,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `docker` | cluster (read only) | required | optional, bearer | – | none |
 | `cert-manager` | certificates | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `authority_file`, `authority_config_map` | own |
 | `certificate-files` | certificates | – | refused | `authority_file` (required), `issued_dir` | shared |
+| `acme` | certificates (obtains and renews one) | with `dns = "acme-dns"` only: that server | **required**, what writes the DNS record: the TSIG secret, the API token or the acme-dns password | `names` (required), `agree_terms` (required), `state_dir` (required), `resolver` (required), `dns` (required), `directory`, `contact`, and those of the `dns` chosen | shared |
 | `vaultwarden` | vault | required | refused | – | own |
 | `openai` | models | required | optional, bearer (API key) | – | unknown |
 | `hf-hub` | models | optional (`https://huggingface.co`) | optional, bearer | `author` | unknown |
@@ -146,6 +147,30 @@ Needs `list` on `certificates`, `issuers` and `clusterissuers` of `cert-manager.
 ## certificate-files
 
 An internal authority kept as files: its certificate (`authority_file`, required) and, optionally, a directory of the public certificates it issued (`issued_dir`, `.pem`, `.crt` or `.cer`). A file that holds a private key is refused and its content dropped; paapeOS never reads, keeps or returns a key.
+
+## acme
+
+Obtains one certificate from a public authority and renews it, for a house without a certificate controller ([ADR 55](../adr/0055-certificates-and-proxies-outside-a-cluster.md)). It speaks ACME (RFC 8555) and proves the names with a DNS record, so nothing in the house is reachable from outside. One `[[services]]` entry is one certificate. How to use it, with the proxies: [trust the house](../how-to/trust-the-house.md#without-a-cluster-let-paapeos-obtain-it).
+
+| Option | |
+|---|---|
+| `names` | 1 to 100 names, such as `["home.example.org", "*.home.example.org"]` |
+| `directory` | The authority's ACME directory, over `https`. By default Let's Encrypt's **staging** one, whose certificates no device trusts, so that a first try that fails does not use up the limits of the real one: `https://acme-v02.api.letsencrypt.org/directory` |
+| `contact` | An e-mail address, given to the authority when the account is made |
+| `agree_terms` | `true` once you read the authority's terms of service |
+| `state_dir` | An existing directory the server can write, as an absolute path |
+| `resolver` | The DNS server asked, over TCP, whether the record can be seen before the authority is told to look: `address` or `address:port`, one that answers for the public zone |
+| `dns` | Who writes the record: `rfc2136`, `cloudflare` or `acme-dns` |
+
+| `dns` | Needs | `token_file` holds |
+|---|---|---|
+| `rfc2136` (BIND, Knot, PowerDNS and others) | `server` (address or name, port 53 when it has none), `zone`, `key_name`, `algorithm` (`hmac-sha256` by default, `hmac-sha384` or `hmac-sha512`) | The TSIG key's secret, in base64 |
+| `cloudflare` | nothing more | An API token that may read the zone and edit its DNS records |
+| `acme-dns` | `url` of the server, `username`, `subdomain`; at most two `names` | The account's password |
+
+It writes, under `state_dir`: `<id>/privkey.pem` (ECDSA P-384) and `<id>/fullchain.pem`, which change together, and in `.acme` its account and which directory issued the certificate. Every file has mode 0600 and its directories 0700, for the user the server runs as. Windows has no such modes: give `state_dir` an access list that lets only that user in, which the files inherit. The keys are in these files only, never in the store, a log, the API or the audit log.
+
+It renews when two thirds of the certificate's life have passed, when `names` gains a name and when `directory` changes, or when an operator asks (the action `certificates_renew`). After a failure it waits an hour, then twice as long each time, up to a day, a restart of the server included. Each try is in the audit log as `certificates.renew`. It does not ask the authority for its suggested renewal window, nor use external account binding, which some authorities require.
 
 ## docker
 
@@ -566,6 +591,7 @@ Every adapter is tested against answers written from its product's documentation
 
 | Adapter | Product version | Date | How |
 |---|---|---|---|
+| `acme` with `rfc2136` | Pebble 2.10.3, Knot DNS of Debian 12 | 2026-12-22 | [`reach/acme`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/acme.sh): a name and its wildcard issued, the chain checked against the authority's root, not renewed before its time, a renewal asked for that changes key and chain, a wrong TSIG key that leaves both as they were. `cloudflare` and `acme-dns` were not |
 | `adguard-home` | 1.0.3 | 2026-12-22 | [`network/adguard-home`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/adguard-home.sh): a local record added, answered over DNS and removed; a name blocked, counted, allowed and taken off, with the owner's own rule kept; a pause and its end; twenty calls in a row and five at once; a wrong password |
 | `comfyui` | 0.49.3 | 2026-12-22 | [`studio/comfyui`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/comfyui.sh): built from its tag, on a processor alone; a job that saves an image, one that fails, one of another program, a workflow it refuses. No model was run |
 | `docker` | Docker Engine 29.10.2 | 2026-12-22 | [`network/docker`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/docker.sh): a healthy container and one that failed: the node, both workloads, the exit code, the events, the logs of both outputs |

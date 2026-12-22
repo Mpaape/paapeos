@@ -712,7 +712,7 @@ a new build.
 The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `pool_cancel`, `pool_retry`, `pool_drain`, `app_install`, `app_update`,
 `app_remove`, `app_enable`, `app_disable`, `comms_send`, `comms_test`,
-`comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `messages_read`, `messages_reply`,
+`comms_retry`, `certificates_renew`, `network_act`, `networking_speedtest`, `home_act`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
 `studio_build`, `notifications_read` and the fourteen `updates_*` actions
