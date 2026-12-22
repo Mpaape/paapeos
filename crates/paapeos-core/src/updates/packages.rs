@@ -77,6 +77,50 @@ pub struct PackageReport {
     /// is only as new as; `0` when it is not known.
     #[serde(default)]
     pub lists_refreshed_at: u64,
+    /// Whether the machine's administrator lets paapeOS ask for its security
+    /// updates to be installed (ADR 56).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_apply: bool,
+}
+
+/// What a system runs when no security update waits: what an update of its
+/// packages leads to.
+pub const NOTHING_WAITS: &str = "no security updates waiting";
+
+/// How old the package lists may be before a refresh may find more, in
+/// seconds.
+const LISTS_FRESH: u64 = 24 * 60 * 60;
+
+impl PackageReport {
+    /// How many of the pending updates installing the security ones would
+    /// take: all of them on a system of `apk`, which marks none.
+    #[must_use]
+    pub fn waiting(&self) -> usize {
+        let all = self.format == "apk";
+        self.pending.iter().filter(|p| all || p.security).count()
+    }
+
+    /// What the system runs, as far as security updates go:
+    /// [`NOTHING_WAITS`], or what an update would change.
+    ///
+    /// ```
+    /// use paapeos_core::updates::packages::{PackageReport, NOTHING_WAITS};
+    ///
+    /// let mut report = PackageReport { at: 100_000, ..PackageReport::default() };
+    /// assert_eq!(report.runs(), "package lists more than a day old");
+    /// report.lists_refreshed_at = 90_000;
+    /// assert_eq!(report.runs(), NOTHING_WAITS);
+    /// ```
+    #[must_use]
+    pub fn runs(&self) -> &'static str {
+        if self.waiting() > 0 {
+            "security updates waiting"
+        } else if self.at.saturating_sub(self.lists_refreshed_at) > LISTS_FRESH {
+            "package lists more than a day old"
+        } else {
+            NOTHING_WAITS
+        }
+    }
 }
 
 fn clean(text: &str) -> String {

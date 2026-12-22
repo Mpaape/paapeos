@@ -96,17 +96,32 @@ impl Updates {
             self.skip_version(&run.item, &run.version).await?;
         }
         if state.stops_the_window() {
-            let reason = format!(
-                "{} {} on {}: {}",
-                run.id,
-                state.as_str(),
-                run.item,
-                run.detail.clone().unwrap_or_default()
-            );
-            self.change_meta(|meta| meta.stopped = Some(reason)).await?;
-            self.alert_failed(run).await;
+            self.stop(run).await?;
         }
         Ok(())
+    }
+
+    /// Stops every update after `run`, until an operator resumes them, and
+    /// says so.
+    async fn stop(&self, run: &Run) -> Result<(), Refusal> {
+        let reason = format!(
+            "{} {} on {}: {}",
+            run.id,
+            run.state.as_str(),
+            run.item,
+            run.detail.clone().unwrap_or_default()
+        );
+        self.change_meta(|meta| meta.stopped = Some(reason)).await?;
+        self.alert_failed(run).await;
+        Ok(())
+    }
+
+    /// Lets go of what `run`'s change held; answers what a person should
+    /// know of it.
+    async fn finish(&self, updater: &dyn Updater, run: &Run) -> Option<String> {
+        self.patiently(self.deadline(), || updater.finish(&run.item))
+            .await
+            .unwrap_or_else(|error| Some(format!("what it held is still held: {error}")))
     }
 
     /// Calls `call` until it answers or `deadline` passes, waiting longer
@@ -164,7 +179,11 @@ impl Updates {
             tokio::time::sleep(self.poll).await;
             match updater.health(item).await {
                 Ok(health) if health.failing => {
-                    return Err("an instance of the new version cannot start".to_string())
+                    return Err(if updater.can_restore() {
+                        "an instance of the new version cannot start".to_string()
+                    } else {
+                        "the change failed".to_string()
+                    })
                 }
                 Ok(health) if health.no_worse_than(before) => match settling {
                     None => settling = Some((tokio::time::Instant::now(), health.restarts)),
@@ -207,13 +226,22 @@ impl Updates {
         self.clock.now_unix() + self.settings.health_minutes * 60
     }
 
-    /// Puts `run.from` back and watches it; ends `restored` or `broken`.
+    /// Puts `run.from` back and watches it; ends `restored` or `broken`, or
+    /// `failed` where nothing can be put back. Either stops the window.
     async fn restore(
         &self,
         updater: &dyn Updater,
         run: &mut Run,
         why: String,
     ) -> Result<(), Refusal> {
+        if !updater.can_restore() {
+            let why = match self.finish(updater, run).await {
+                Some(note) => format!("{why}: {note}"),
+                None => why,
+            };
+            self.end(run, RunState::Failed, why).await?;
+            return self.stop(run).await;
+        }
         run.detail = Some(why.clone());
         run.deadline = Some(self.deadline());
         self.journal(run, RunState::Restoring).await?;
@@ -257,7 +285,7 @@ impl Updates {
 
     /// Verifies a change already made, and restores it when it got worse.
     async fn verify(&self, updater: &dyn Updater, run: &mut Run) -> Result<(), Refusal> {
-        run.deadline = Some(self.deadline());
+        run.deadline = Some(self.deadline() + updater.takes().as_secs());
         self.journal(run, RunState::Verifying).await?;
         let before = run.before.unwrap_or(ItemHealth {
             ready: 0,
@@ -271,7 +299,7 @@ impl Updates {
             .await
         {
             Ok(()) => {
-                run.detail = None;
+                run.detail = self.finish(updater, run).await;
                 self.journal(run, RunState::Succeeded).await
             }
             Err(why) => self.restore(updater, run, why).await,
@@ -457,8 +485,17 @@ impl Updates {
         self.journal(&mut run, RunState::Applying).await?;
         if let Err(error) = updater.apply(&item, &run.to).await {
             // Did it happen anyway?
-            match updater.current(&item).await {
-                Ok(current) if ImageRef::same(&current, &run.from) => {
+            let current = updater.current(&item).await;
+            let same = |text: &str| {
+                current
+                    .as_ref()
+                    .is_ok_and(|current| ImageRef::same(current, text))
+            };
+            match () {
+                // Where nothing can be put back, a refused change is one
+                // that was never asked for.
+                () if same(&run.from) || !updater.can_restore() => {
+                    self.finish(updater.as_ref(), &run).await;
                     self.end(
                         &mut run,
                         RunState::Failed,
@@ -467,8 +504,8 @@ impl Updates {
                     .await?;
                     return Ok(run);
                 }
-                Ok(current) if ImageRef::same(&current, &run.to) => {}
-                _ => {
+                () if same(&run.to) => {}
+                () => {
                     self.restore(
                         updater.as_ref(),
                         &mut run,
@@ -563,7 +600,13 @@ impl Updates {
                     _ => None,
                 },
             ),
-            _ => return Err(refused(RefusalKind::Conflict, "only images are applied")),
+            paapeos_core::updates::Installed::Packages(report) => (report.runs().to_string(), None),
+            paapeos_core::updates::Installed::Paapeos { .. } => {
+                return Err(refused(
+                    RefusalKind::Conflict,
+                    "nothing here applies updates of paapeOS itself",
+                ))
+            }
         };
         self.new_run(
             status,
@@ -594,6 +637,12 @@ impl Updates {
             &item.to_string(),
             true,
             async {
+                if self.updater_for(item).is_some_and(|u| !u.can_restore()) {
+                    return Err(refused(
+                        RefusalKind::Conflict,
+                        "its previous version cannot be put back",
+                    ));
+                }
                 let last = self
                     .runs(Some(item), 50)
                     .await?
@@ -699,9 +748,22 @@ impl Updates {
         } else {
             current
         };
-        match recover(run.state, &current, &run.from, &run.to) {
+        let next = match recover(run.state, &current, &run.from, &run.to) {
+            // Nothing is put back there: a run that was being verified ends
+            // as one that went wrong, and an earlier one asked for nothing.
+            Some(Recovery::Abandon | Recovery::Restore) if !updater.can_restore() => {
+                Some(if run.state == RunState::Verifying {
+                    Recovery::Restore
+                } else {
+                    Recovery::Abandon
+                })
+            }
+            next => next,
+        };
+        match next {
             None => Ok(()),
             Some(Recovery::Abandon) => {
+                self.finish(updater.as_ref(), &run).await;
                 self.end(
                     &mut run,
                     RunState::Failed,

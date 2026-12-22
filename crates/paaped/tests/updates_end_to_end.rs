@@ -634,6 +634,7 @@ async fn read_only_finds_the_update_and_the_exploited_vulnerability_it_fixes() {
         ),
         pending: Vec::new(),
         lists_refreshed_at: 0,
+        can_apply: false,
         reboot_required: true,
         at: 0,
     };

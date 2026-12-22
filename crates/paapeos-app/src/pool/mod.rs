@@ -38,6 +38,7 @@ mod cluster;
 mod cluster_tests;
 pub mod install;
 mod machines;
+mod maintenance;
 mod packages;
 mod scheduler;
 mod secret;
@@ -290,6 +291,9 @@ pub struct Pool {
     /// When each machine was first asked to upgrade (`[pool.upgrade]`).
     /// In memory: a restart of the server begins again.
     upgrades: Mutex<BTreeMap<MachineId, u64>>,
+    /// The security updates asked of machines now (ADR 56), as the state
+    /// store has them.
+    maintenance: tokio::sync::Mutex<BTreeMap<MachineId, maintenance::Maintenance>>,
 }
 
 impl Pool {
@@ -319,6 +323,7 @@ impl Pool {
             packages: None,
             installers: None,
             upgrades: Mutex::new(BTreeMap::new()),
+            maintenance: tokio::sync::Mutex::default(),
         }
     }
 

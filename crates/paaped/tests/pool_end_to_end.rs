@@ -545,6 +545,7 @@ async fn a2_two_schedulers_over_one_free_slot_book_it_once() {
                 },
                 held: Vec::new(),
                 packages: None,
+                maintenance: None,
             },
         )
         .await

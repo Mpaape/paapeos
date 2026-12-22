@@ -15,12 +15,14 @@
 
 mod apply;
 mod lab;
+mod machines;
 mod notify;
 mod scan;
 #[cfg(test)]
 mod tests;
 
 pub use lab::{PoolPackages, ProvidersLab, ServerInventory};
+pub use machines::MachineUpdater;
 
 use crate::comms::Comms;
 use crate::{ActionLimit, Admission, Throttle};
@@ -371,9 +373,20 @@ impl Updates {
         self.adapters.updaters.iter().find(|u| u.handles(item))
     }
 
-    fn appliable(&self, item: &ItemRef) -> bool {
-        if item.kind != ItemKind::Image {
-            return false;
+    fn appliable(&self, status: &ItemStatus) -> bool {
+        let item = &status.installed.item;
+        match item.kind {
+            ItemKind::Image => {}
+            // The machine's administrator decides, on the machine: the scan
+            // gives a target only where that was allowed.
+            ItemKind::Packages => {
+                let allowed = status
+                    .candidate
+                    .as_ref()
+                    .is_some_and(|candidate| !candidate.target.is_empty());
+                return allowed && (self.updater_for(item).is_some() || !self.settings.apply);
+            }
+            _ => return false,
         }
         // Read-only, nothing is built to change items: what the
         // configuration would let change is shown as what would happen.
@@ -399,7 +412,7 @@ impl Updates {
             .cloned()
             .collect();
         status.managed = self.settings.managed_for(item).is_some();
-        status.appliable = self.appliable(item);
+        status.appliable = self.appliable(status);
         status.decision = decide(&Facts {
             item: &status.installed,
             candidate: status.candidate.as_ref(),

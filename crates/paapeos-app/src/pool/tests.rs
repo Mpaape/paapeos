@@ -249,6 +249,7 @@ impl Agent {
                 sample,
                 held: held.to_vec(),
                 packages: None,
+                maintenance: None,
             },
         )
         .await
@@ -827,6 +828,7 @@ async fn an_impossible_power_report_is_refused_and_heat_is_remembered() {
             sample,
             held: Vec::new(),
             packages: None,
+            maintenance: None,
         };
         let answer = pool.heartbeat(agent.id, request).await;
         if accepted {
@@ -2088,6 +2090,7 @@ fn report(version: &str) -> paapeos_core::updates::packages::PackageReport {
         reboot_required: false,
         at: 0,
         lists_refreshed_at: 0,
+        can_apply: false,
     }
 }
 
@@ -2253,6 +2256,7 @@ async fn a_heartbeat_brings_a_new_package_report_and_an_oversized_one_is_refused
         sample: agent.sample(),
         held: Vec::new(),
         packages,
+        maintenance: None,
     };
     let beat = request(&mut agent, Some(pending.clone()));
     let answer = pool.heartbeat(agent.id, beat).await.unwrap();

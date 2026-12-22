@@ -182,6 +182,7 @@ impl Agent {
             },
             held: Vec::new(),
             packages: None,
+            maintenance: None,
         };
         self.client.pool_heartbeat(&request).await.unwrap();
     }

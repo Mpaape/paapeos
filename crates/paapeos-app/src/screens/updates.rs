@@ -102,6 +102,20 @@ fn open(status: &ItemStatus) -> Cell {
     }
 }
 
+/// What the machine's administrator runs there to let its security updates
+/// be installed.
+const ALLOW: &str = "sudo paapeos-agent install --security-updates";
+
+/// What is asked before an update starts: packages cannot be put back.
+fn confirm_text(tx: &Texts<'_>, status: &ItemStatus) -> String {
+    let key = match status.installed.installed {
+        Installed::Packages(_) => "updates.confirm.packages",
+        _ => "updates.confirm.apply",
+    };
+    tx.t(key)
+        .replace("{item}", &status.installed.item.to_string())
+}
+
 /// The sentence at the top.
 fn headline(tx: &Texts<'_>, overview: &Overview, pending: &[&ItemStatus]) -> (String, Health) {
     if let Some(stopped) = &overview.stopped {
@@ -257,10 +271,7 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
                                 "updates_apply",
                                 json!({"item": status.installed.item.to_string()}),
                             )
-                            .confirmed(
-                                tx.t("updates.confirm.apply")
-                                    .replace("{item}", &status.installed.item.to_string()),
-                            ),
+                            .confirmed(confirm_text(tx, status)),
                         }
                     } else {
                         Cell::Empty
@@ -531,6 +542,19 @@ pub fn item(
             ]);
         }
     }
+    if let Installed::Packages(report) = &status.installed.installed {
+        if report.reboot_required {
+            changes.push(vec![
+                Cell::text(tx.t("updates.restart")),
+                Cell::Warning {
+                    text: tx.t("updates.restart_text"),
+                },
+            ]);
+        }
+        if candidate.is_some() && !report.can_apply {
+            changes.push(vec![Cell::text(tx.t("updates.allow")), Cell::code(ALLOW)]);
+        }
+    }
     if let Some(managed) = status.managed.then(|| tx.t("updates.managed")) {
         changes.push(vec![
             Cell::text(tx.t("updates.col.where")),
@@ -627,8 +651,7 @@ pub fn item(
         if apply && status.appliable && candidate.is_some() {
             actions.push((
                 tx.t("updates.action.update"),
-                call("updates_apply", target.clone())
-                    .confirmed(tx.t("updates.confirm.apply").replace("{item}", &name)),
+                call("updates_apply", target.clone()).confirmed(confirm_text(tx, status)),
             ));
         }
         if candidate.is_some() {
@@ -663,7 +686,8 @@ pub fn item(
                 call("updates_auto", json!({"item": name, "auto": "off"})),
             )
         });
-        if apply && runs.iter().any(|r| r.state == RunState::Succeeded) {
+        let packages = matches!(status.installed.installed, Installed::Packages(_));
+        if apply && !packages && runs.iter().any(|r| r.state == RunState::Succeeded) {
             actions.push((
                 tx.t("updates.action.restore"),
                 call("updates_restore", target)

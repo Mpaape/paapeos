@@ -1083,6 +1083,7 @@ impl Scripted {
                 sample,
                 held,
                 packages,
+                maintenance: None,
             })
             .await
     }
