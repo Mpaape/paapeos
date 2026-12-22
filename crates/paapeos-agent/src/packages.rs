@@ -165,7 +165,7 @@ mod tests {
 
     #[test]
     fn apt_s_simulation_names_the_security_updates() {
-        // Recorded on Debian 12 and Ubuntu 22.04.
+        // Written in the form apt prints on Debian 12 and Ubuntu 22.04.
         let debian = "\
 Reading package lists...
 Inst libssl3 [3.0.11-1~deb12u2] (3.0.15-1~deb12u1 Debian-Security:12/stable-security [amd64])
@@ -201,7 +201,7 @@ Inst tzdata [2024a-0ubuntu0.22.04] (2024a-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-up
 
     #[test]
     fn apk_s_version_list_names_what_is_older() {
-        // Recorded on Alpine 3.19.
+        // Written in the form apk prints on Alpine 3.19.
         let text = "\
 Installed:                                Available:
 busybox-1.36.1-r15                      < 1.36.1-r20
