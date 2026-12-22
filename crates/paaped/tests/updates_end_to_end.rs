@@ -41,13 +41,14 @@ fn digest(bytes: &[u8]) -> String {
     format!("sha256:{}", hex(&Sha256::digest(bytes)))
 }
 
-/// A gzip tar layer holding a Debian system with `openssl` at `version`.
+/// A gzip tar layer holding a Debian system with `openssl` at `version`, and
+/// a Python library that every version carries.
 fn layer(version: &str) -> Vec<u8> {
     let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
         Vec::new(),
         flate2::Compression::fast(),
     ));
-    let files: [(&str, String); 2] = [
+    let files: [(&str, String); 3] = [
         (
             "etc/os-release",
             "ID=debian\nVERSION_ID=\"12\"\nPRETTY_NAME=\"Debian GNU/Linux 12\"\n".to_string(),
@@ -58,6 +59,10 @@ fn layer(version: &str) -> Vec<u8> {
                 "Package: libssl3\nStatus: install ok installed\nSource: openssl\nVersion: {version}\n\n\
                  Package: base-files\nStatus: install ok installed\nVersion: 12.4\n"
             ),
+        ),
+        (
+            "usr/lib/python3/dist-packages/urllib3-2.0.0.dist-info/METADATA",
+            "Metadata-Version: 2.1\nName: urllib3\nVersion: 2.0.0\n".to_string(),
         ),
     ];
     for (path, content) in files {
@@ -258,8 +263,12 @@ async fn querybatch(State(world): State<Arc<World>>, Json(body): Json<Value>) ->
             let vulnerable = q["package"]["name"] == "openssl"
                 && q["package"]["ecosystem"] == "Debian:12"
                 && q["version"] == "3.0.11-1";
+            let library = q["package"] == json!({"ecosystem": "PyPI", "name": "urllib3"})
+                && q["version"] == "2.0.0";
             if vulnerable {
                 json!({"vulns": [{"id": "DSA-9999-1"}]})
+            } else if library {
+                json!({"vulns": [{"id": "GHSA-9999-pypi"}]})
             } else {
                 json!({})
             }
@@ -269,6 +278,18 @@ async fn querybatch(State(world): State<Arc<World>>, Json(body): Json<Value>) ->
 }
 
 async fn vuln(Path(id): Path<String>) -> Response {
+    if id == "GHSA-9999-pypi" {
+        return Json(json!({
+            "id": "GHSA-9999-pypi",
+            "aliases": ["CVE-2026-88888"],
+            "summary": "urllib3: a flaw for the test",
+            "affected": [{
+                "package": {"name": "urllib3", "ecosystem": "PyPI"},
+                "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "2.0.7"}]}]
+            }]
+        }))
+        .into_response();
+    }
     if id != "DSA-9999-1" {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -607,6 +628,15 @@ async fn read_only_finds_the_update_and_the_exploited_vulnerability_it_fixes() {
         ["CVE-2026-99999"],
         "the new image does not carry it"
     );
+    // The Python library inside the image is checked as well; the new image
+    // still carries it, so it is not among what updating fixes.
+    let library = site
+        .advisories
+        .iter()
+        .find(|a| a.package == "urllib3")
+        .unwrap_or_else(|| panic!("no library advisory: {:?}", site.advisories));
+    assert_eq!(library.name(), "CVE-2026-88888");
+    assert_eq!(library.fixed, ["2.0.7"]);
     assert_eq!(
         site.decision.when,
         When::Tonight,
@@ -637,6 +667,7 @@ async fn read_only_finds_the_update_and_the_exploited_vulnerability_it_fixes() {
         pending: Vec::new(),
         lists_refreshed_at: 0,
         pending_unknown: false,
+        unread: None,
         reboot_required: true,
         at: 0,
     };
