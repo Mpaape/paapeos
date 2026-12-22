@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The documents record what a real Samsung television showed: speed, direct playback, opening another application and HTTPS with a private authority ([ADR 38](docs/adr/0038-television-client-on-tizen.md)). How long a developer installation lasts is still open.
 - The TV home menu keeps Library, Request a title and Apps in front. Open More for Activity, System and Diagnosis. Return restores the previous selection at each level.
 
 ## [0.13.0] - 2026-12-21

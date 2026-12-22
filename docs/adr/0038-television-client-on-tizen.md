@@ -1,6 +1,6 @@
 # 38. The television client on Tizen: Rust to WebAssembly, drawn from the blocks, measured on the television
 
-Date: 2026-12-17. Status: proposed.
+Date: 2026-12-17. Status: accepted.
 
 ## Context
 
@@ -12,9 +12,11 @@ Rust" means Rust compiled to WebAssembly inside a page. The television at
 hand is a 2023 model on Tizen 8, with a 3840x2160 panel.
 
 This record is the study behind the prototype (`crates/paapeos-tv`,
-`paapeos tv pack`). **It decides how the prototype is built; whether the
-client is built is decided by what the diagnosis page shows on the
-television.**
+`paapeos tv pack`). It decided how the prototype is built and left the
+client to what a real television showed. That has now been measured
+(section 9): **the client is built**. Sections 1 to 8 are the study as it
+was written before the measurements; where they say "not confirmed",
+section 9 says what was seen since.
 
 ### How to read the sources
 
@@ -226,6 +228,35 @@ every "not confirmed" that matters with a photograph.
   and certificates are the owner's: they are named by path and never enter
   this repository.
 
+### 9. What the television showed
+
+One television, a Samsung QN90C, measured on 2026-12-20 and 2026-12-21
+([#43](https://github.com/Mpaape/paapeos/issues/43),
+[#44](https://github.com/Mpaape/paapeos/issues/44)). It says nothing about
+other models or firmware.
+
+| Question | Answer on that television |
+|---|---|
+| Engine | Tizen 8.0, Chromium 108, a 1920x1080 page; WebAssembly reference types and SIMD accepted |
+| Speed | first screen in 709 ms, WebAssembly start in 558 ms, 56.5 frames per second |
+| Signing and installing | a signed package, made with a Samsung Partner certificate, installed and launched; a later signed update installed too |
+| Player | AVPlay played a 20-second HEVC MKV (1080p, two AAC audio tracks, two SRT subtitle tracks), accepted track changes, and first prepared it in 564 ms; it sent the cookie and byte-range requests |
+| Another application | Moonlight opened from paapeOS, and paapeOS came back afterwards |
+| A private authority | the web view refuses it (`ERR_CERT_AUTHORITY_INVALID`) |
+| Way around it | the Rust TLS worker of [ADR 47](0047-tizen-https.md), with the authority given at packaging, verified chain and name; device approval, the signed-in home screen and the session kept after reopening were confirmed |
+| Playback from the server | HEVC through the loopback relay, over verified HTTPS to a real `paaped` backed by a disposable Plex fixture: one video, two audio and two subtitle tracks, byte ranges and session revocation verified |
+
+Still not known:
+
+- How long an installation made in developer mode stays. It needs that
+  television and elapsed time; the first signed installation was reported on
+  2026-12-20.
+- Whether the installed application works against a deployed server with a
+  household's real library.
+- Whether public privileges alone would have been enough: the measured
+  package was signed at partner level.
+- A large or 3840x2160 file: the one measured was short and 1080p.
+
 ## Consequences
 
 - One toolchain. The module is checked by a CI job of its own (lint for the
@@ -242,8 +273,7 @@ every "not confirmed" that matters with a photograph.
   asks for a code, shows it for a person to approve, collects the
   credential and keeps it in the page's storage, and sends it as a
   bearer token on the requests.
-- Until the photographs exist, this record's "not confirmed" items stay
-  open, and its status stays proposed.
+- What section 9 does not answer stays open.
 
 ## Alternatives
 

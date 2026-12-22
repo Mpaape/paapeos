@@ -4,7 +4,8 @@
 (Tizen): one WebAssembly module in Rust, a home screen of rows drawn from
 the server's blocks, and a diagnosis page. It exists to answer, on a real
 television, what [ADR 38](../adr/0038-television-client-on-tizen.md) could
-not confirm. This page builds it, opens it in a browser, packs it, and says
+not confirm from documentation; section 9 there records what one television
+(a QN90C, Tizen 8.0) showed. This page builds it, opens it in a browser, packs it, and says
 how the package is signed and installed with Samsung's tools.
 
 ## Build the module
@@ -275,4 +276,5 @@ first, so the frame counter has something to count. Each line is a check:
 
 The centre key on a line runs that check again (on Frames, it starts the
 count again). Note the date of installation too: how long an application
-installed in developer mode stays is one of the open questions.
+installed in developer mode stays is still open: on the measured television
+the first signed installation was reported on 2026-12-20.
