@@ -1265,6 +1265,7 @@ fn core_catalog() -> Vec<Route> {
             || get(api::api_media),
         ),
         route("GET", "/api/v1/media/requests/search", Api, "Find films and series that may be requested", || get(media_requests::search)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/requests", Api, "The newest media requests, each followed to where it is now", || get(media_requests::followed)).with(Access::Act).for_members(),
         route("POST", "/api/v1/media/requests/{source}", Api, "Submit one confirmed media request", || post(media_requests::submit)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/catalog", Api, "Libraries available for direct playback", || get(media_catalog::catalog)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/catalog/{source}/{library}", Api, "A page of playable media", || get(media_catalog::items)).with(Access::Act).for_members(),

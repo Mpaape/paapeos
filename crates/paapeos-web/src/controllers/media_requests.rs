@@ -1,4 +1,4 @@
-//! Authenticated discovery and submission for request managers.
+//! Authenticated discovery, submission and following of media requests.
 use super::pool::person;
 use crate::auth::{Caller, Via};
 use crate::Shared;
@@ -54,6 +54,23 @@ pub(crate) async fn search(
             StatusCode::BAD_REQUEST,
             "enter a title of up to 120 characters",
         ),
+        Err(_) => error(StatusCode::FORBIDDEN, "sign in first"),
+    }
+}
+
+pub(crate) async fn followed(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    let Some(who) = caller.principal.as_ref() else {
+        return error(StatusCode::UNAUTHORIZED, "sign in first");
+    };
+    match state
+        .service
+        .media_requests_followed(who, device(&state, &caller).await)
+        .await
+    {
+        Ok(followed) => ([(header::CACHE_CONTROL, "no-store")], Json(followed)).into_response(),
         Err(_) => error(StatusCode::FORBIDDEN, "sign in first"),
     }
 }

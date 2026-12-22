@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A request is followed to its end** ([#121](https://github.com/Mpaape/paapeos/issues/121)): `GET /api/v1/media/requests` says of each of the newest requests whether it is waiting for approval, approved, being searched for, downloading (with percent and time left), stuck and why, in the library, declined or failed, read from the request manager and the media managers' queues. An available title says which catalogue item opens it, with Plex for now. This is the server's half: no screen shows the list yet ([the API](docs/reference/api.md#media-requests)).
 - Gaming computers in the Games section: paapeOS shows whether a computer
   that streams with Sunshine is off, free or busy, wakes it over the network,
   waits until it answers (or gives up, or stops waiting when you say so) and
