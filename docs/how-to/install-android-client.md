@@ -31,11 +31,22 @@ browser; sharing or copying the URL into the app still gives the app the
 one-time invitation. Confirm the sign-in in the app. There is no API token
 to type. A short-code approval is also available.
 
-The shell opens after sign-in. Open a web service from the shell to see it
+The application's own pages are in the system's language (English, Spanish
+or Portuguese; English otherwise).
+
+The shell opens after sign-in. The application remembers the server's
+address: the next time it goes straight there, and shows the form again
+only when the server does not answer or no longer accepts the device. To
+use another server, press **Change the server** while it connects, or share
+the new server's address or an invitation to paapeOS from another app.
+
+Open a web service from the shell to see it
 in its own Android activity. The server credential stays in the app's
 Android Keystore-backed storage and is used only for the paapeOS server.
 Restarting the app or phone restores the sign-in while the device remains
-admitted. End the device from the server's device list to revoke it.
+admitted. End the device from the server's device list to revoke it: at its
+next request the app confirms this with the server, forgets the credential
+and asks to sign in again. A network failure does not erase it.
 
 ## Build the APK from source
 

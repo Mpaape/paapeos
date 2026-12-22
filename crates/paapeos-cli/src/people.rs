@@ -104,7 +104,12 @@ pub(crate) async fn run(
             code,
             remember,
             yes,
-        } => return invite(client, name, code, *remember, *yes, ctx).await,
+        } => {
+            return match code {
+                Some(code) => invite(client, name, code, *remember, *yes, ctx).await,
+                None => invite_link(client, name, ctx).await,
+            }
+        }
         PeopleCommand::SignOut { session, yes } => (
             "people_end_session",
             object(json!({ "id": session })),
@@ -122,6 +127,13 @@ pub(crate) async fn run(
     }
     let json = Value::Object(arguments).to_string();
     call(client, id, &[], Some(&json), &options, ctx).await
+}
+
+/// Prints a single-use link and its QR code that signs their device in as
+/// `name` (ADR 44).
+async fn invite_link(client: &Client, name: &str, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    let invitation = client.invite_person(name).await?;
+    crate::commands::show_invitation(&invitation, "cli.people.invite_link", name, ctx)
 }
 
 /// Lets the device that shows `code` in for `name`, with the caller's own

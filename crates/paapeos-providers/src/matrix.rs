@@ -4,8 +4,8 @@
 //!
 //! | What | Call |
 //! |---|---|
-//! | The conversations | `GET /_matrix/client/v3/sync?timeout=0&filter=...`, an inline filter that keeps one timeline event per room and the state events `m.room.name`, `m.room.canonical_alias` and `m.room.encryption`; `unread_notifications` gives what is unread |
-//! | One conversation | `GET /_matrix/client/v3/rooms/{roomId}/messages?dir=b&limit=..`, `GET .../state/m.room.encryption` and `.../state/m.room.name` (404: none), `GET /_matrix/client/v3/account/whoami` |
+//! | The conversations | `GET /_matrix/client/v3/sync?timeout=..&use_state_after=true&filter=...`, the state as it is now and an inline filter that keeps one timeline event per room and the state events `m.room.name`, `m.room.canonical_alias` and `m.room.encryption`; `unread_notifications` gives what is unread |
+//! | One conversation | `GET /_matrix/client/v3/rooms/{roomId}/messages?dir=b&limit=..`, `GET .../state/m.room.encryption` and `.../state/m.room.name` (404: none), `GET /_matrix/client/v3/account/whoami`; for a room without a name, `.../state/m.room.canonical_alias` and `.../joined_members` |
 //! | Mark read | `POST /_matrix/client/v3/rooms/{roomId}/read_markers` with `m.fully_read` and `m.read` |
 //! | Reply | `PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/{txnId}` with `msgtype` `m.text` |
 //!
@@ -33,6 +33,10 @@ pub const MAX_CONVERSATIONS: usize = 200;
 /// The most characters of a message's text kept.
 pub const TEXT_MAX: usize = 4000;
 
+/// How many people name a room that has no name: as many as the summary of
+/// a sync gives.
+const HEROES: usize = 5;
+
 /// The filter of the inbox's sync: one timeline event per room, the state
 /// that names a room and says whether it is encrypted, nothing else.
 pub const SYNC_FILTER: &str = r#"{"presence":{"not_types":["*"]},"account_data":{"not_types":["*"]},"room":{"timeline":{"limit":1,"types":["m.room.message","m.room.encrypted"]},"state":{"types":["m.room.name","m.room.canonical_alias","m.room.encryption"],"lazy_load_members":true},"ephemeral":{"not_types":["*"]},"account_data":{"not_types":["*"]}}}"#;
@@ -46,6 +50,7 @@ pub struct Matrix {
     person: String,
     token_file: PathBuf,
     sent: AtomicU64,
+    asked: AtomicU64,
 }
 
 impl Matrix {
@@ -68,6 +73,8 @@ impl Matrix {
             person: person.to_string(),
             token_file,
             sent: AtomicU64::new(0),
+            // Not from zero, so that a restart does not repeat the last ones.
+            asked: AtomicU64::new(time::now_unix()),
         }
     }
 
@@ -94,6 +101,36 @@ impl Matrix {
             Err(error) => Err(error),
         }
     }
+
+    /// What to call a room that has no name, as [`room_name`] does: its
+    /// alias, then the other people in it, then its id.
+    async fn unnamed(&self, room: &str, me: Option<&str>) -> String {
+        let alias = self.state(room, "m.room.canonical_alias").await;
+        if let Some(alias) = alias.ok().flatten().and_then(|content| {
+            let alias = content.get("alias")?.as_str()?;
+            (!alias.trim().is_empty()).then(|| alias.to_string())
+        }) {
+            return alias;
+        }
+        let path = format!("/rooms/{}/joined_members", encode(room));
+        let members = self.get(&path).await.unwrap_or_default();
+        others(&members, me).unwrap_or_else(|| room.to_string())
+    }
+}
+
+/// The first people of `GET .../joined_members` who are not `me`.
+fn others(members: &Value, me: Option<&str>) -> Option<String> {
+    let me = me?;
+    let mut names: Vec<&str> = members
+        .get("joined")?
+        .as_object()?
+        .keys()
+        .map(String::as_str)
+        .filter(|name| *name != me)
+        .collect();
+    names.sort_unstable();
+    names.truncate(HEROES);
+    (!names.is_empty()).then(|| names.join(", "))
 }
 
 /// `text` with every byte that is not unreserved (RFC 3986) escaped, for one
@@ -266,7 +303,17 @@ impl InboxProvider for Matrix {
     }
 
     async fn inbox(&self) -> ProviderResult<Inbox> {
-        let path = format!("/sync?timeout=0&filter={}", encode(SYNC_FILTER));
+        // Without `use_state_after` (specification v1.16) the state is a mix
+        // of the one before and after the last message: a room renamed since
+        // may come with its old name.
+        // Synapse keeps the answer of a sync for two minutes and gives it
+        // again to the same request, so each one differs: by its timeout, in
+        // milliseconds, which a sync from the beginning does not wait for.
+        let timeout = self.asked.fetch_add(1, Ordering::Relaxed) % 1000;
+        let path = format!(
+            "/sync?timeout={timeout}&use_state_after=true&filter={}",
+            encode(SYNC_FILTER)
+        );
         let (sync, me) = futures::join!(self.get(&path), self.get("/account/whoami"),);
         let me = me.ok();
         parse_sync(
@@ -319,15 +366,19 @@ impl InboxProvider for Matrix {
         if encrypted {
             messages.clear();
         }
+        let name = name
+            .ok()
+            .flatten()
+            .and_then(|content| content.get("name")?.as_str().map(str::to_string))
+            .filter(|name| !name.trim().is_empty());
+        let name = match name {
+            Some(name) => name,
+            None => self.unnamed(conversation, me).await,
+        };
         Ok(Thread {
             conversation: Conversation {
                 id: conversation.to_string(),
-                name: name
-                    .ok()
-                    .flatten()
-                    .and_then(|content| content.get("name")?.as_str().map(str::to_string))
-                    .filter(|name| !name.trim().is_empty())
-                    .unwrap_or_else(|| conversation.to_string()),
+                name,
                 unread: 0,
                 mentions: 0,
                 encrypted,
@@ -441,6 +492,71 @@ mod tests {
         );
         assert_eq!(inbox.unread(), 4);
         assert!(parse_sync(&json!({"errcode": "M_UNKNOWN"}), None).is_err());
+    }
+
+    /// What Synapse 1.167.1 answered (`.github/live/house/matrix.sh`).
+    fn real(text: &str) -> Value {
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn reads_what_a_real_server_answers() {
+        let sync = real(include_str!("../tests/fixtures/matrix/sync.json"));
+        let inbox = parse_sync(&sync, Some("@ana:example.org")).unwrap();
+        let seen: Vec<(&str, u64, u64, bool)> = inbox
+            .conversations
+            .iter()
+            .map(|c| (c.name.as_str(), c.unread, c.mentions, c.encrypted))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("Family", 2, 1, false),
+                ("@bo:example.org", 1, 0, true),
+                // Renamed and encrypted after its last message.
+                ("New name", 1, 0, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_room_without_a_name_is_called_after_the_others_in_it() {
+        let members = real(include_str!("../tests/fixtures/matrix/joined-members.json"));
+        let name = others(&members, Some("@ana:example.org"));
+        assert_eq!(name.as_deref(), Some("@bo:example.org"));
+        assert_eq!(others(&members, None), None);
+        assert_eq!(
+            others(&json!({"joined": {"@me:x": {}}}), Some("@me:x")),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn no_two_syncs_are_the_same_request() {
+        use axum::extract::RawQuery;
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let app = axum::Router::new().route(
+            "/_matrix/client/v3/sync",
+            axum::routing::get(move |RawQuery(query): RawQuery| async move {
+                log.lock().unwrap().push(query.unwrap());
+                axum::Json(sync())
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let token = std::env::temp_dir().join(format!("paapeos-matrix-{}", std::process::id()));
+        std::fs::write(&token, "token").unwrap();
+        let matrix = Matrix::new(Client::new(), &url, "chat", None, "ana", token.clone());
+        for _ in 0..2 {
+            matrix.inbox().await.unwrap();
+        }
+        std::fs::remove_file(token).ok();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert_ne!(seen[0], seen[1]);
+        assert!(seen.iter().all(|q| q.contains("use_state_after=true")));
     }
 
     #[test]

@@ -90,6 +90,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `GET` | `/device/enrol` | — | Gap | open the invitation on the new device |
 | `POST` | `/device/enrol` | — | Gap | open the invitation on the new device |
+| `GET` | `/device/invite` | `paapeos people invite` | Gap | show a single-use link and QR code on the terminal |
+| `POST` | `/device/invite` | `paapeos people invite` | Gap | show a single-use link and QR code on the terminal |
 | `GET` | `/device` | none | Gap | a person approves in a browser, never a program |
 | `POST` | `/device` | none | Gap | a person approves in a browser, never a program |
 | `POST` | `/actions/restart` | `paapeos restart` | TUI | Enter on a row with ↻, then the confirmation dialog |
