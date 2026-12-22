@@ -1055,8 +1055,25 @@ impl Scripted {
         self.beat_with_seq(seq).await
     }
 
+    /// Sends a heartbeat that carries a package report.
+    pub async fn beat_with_packages(
+        &self,
+        packages: paapeos_core::updates::packages::PackageReport,
+    ) -> Result<HeartbeatResponse, ClientError> {
+        let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        self.send_beat(seq, Some(packages)).await
+    }
+
     /// Sends a heartbeat whose sample has number `seq`.
     pub async fn beat_with_seq(&self, seq: u64) -> Result<HeartbeatResponse, ClientError> {
+        self.send_beat(seq, None).await
+    }
+
+    async fn send_beat(
+        &self,
+        seq: u64,
+        packages: Option<paapeos_core::updates::packages::PackageReport>,
+    ) -> Result<HeartbeatResponse, ClientError> {
         let mut sample = self.free.lock().unwrap().clone();
         sample.seq = seq;
         let held = self.held.lock().unwrap().clone();
@@ -1065,7 +1082,7 @@ impl Scripted {
                 incarnation: self.incarnation(),
                 sample,
                 held,
-                packages: None,
+                packages,
             })
             .await
     }

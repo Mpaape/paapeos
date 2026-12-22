@@ -703,7 +703,7 @@ impl Session {
                     ClientError::Unreachable(_)
                         | ClientError::Timeout(_)
                         | ClientError::Status { status: 500.., .. }
-                );
+                ) || error.refusal().is_some_and(PoolRefusalKind::is_transient);
                 if let Some(report) = request.packages.filter(|_| again) {
                     let mut outbox = self.outbox();
                     outbox.report.get_or_insert(report);

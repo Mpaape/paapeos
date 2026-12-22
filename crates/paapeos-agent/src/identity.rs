@@ -18,8 +18,7 @@
 //! Cloned virtual machines often share the system's id; give each one its
 //! own with `join --identity`.
 
-use std::time::Duration;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The identity derived from `source`: 64 hexadecimal digits, by the one
 /// function the cluster runner uses too
