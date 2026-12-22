@@ -865,6 +865,7 @@ mod tests {
             "zone=attic",
             "--max-tasks",
             "2",
+            "--phone",
             "--dry-run",
         ])
         .unwrap();
@@ -875,7 +876,7 @@ mod tests {
         assert_eq!(args.url.as_deref(), Some("https://paapeos.example.org"));
         assert_eq!(
             args.describe.to_args().unwrap(),
-            ["--label", "zone=attic", "--max-tasks", "2"]
+            ["--label", "zone=attic", "--max-tasks", "2", "--phone"]
         );
         // The token never becomes an argument of the join.
         let cli =
