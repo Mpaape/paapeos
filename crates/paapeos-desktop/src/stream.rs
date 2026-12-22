@@ -230,7 +230,14 @@ pub enum Next {
         /// The program its entry names.
         program: String,
     },
-    /// The server did not say enough: why.
+    /// The server lists no such computer.
+    Unlisted,
+    /// The computer's list has no app at that place.
+    NoApp {
+        /// The computer's name.
+        computer: String,
+    },
+    /// The server could not say how the computer is: its own sentence.
     Failed(String),
 }
 
@@ -238,7 +245,7 @@ pub enum Next {
 #[must_use]
 pub fn next(view: &ComputersView, id: &str, app: usize) -> Next {
     let Some(entry) = view.computers.iter().find(|c| c.id == id) else {
-        return Next::Failed(format!("the server lists no computer {id:?}"));
+        return Next::Unlisted;
     };
     let computer = entry.name.clone();
     if !entry.program.eq_ignore_ascii_case(PROGRAM) {
@@ -248,7 +255,7 @@ pub fn next(view: &ComputersView, id: &str, app: usize) -> Next {
         };
     }
     let Some(app) = entry.apps.get(app).cloned() else {
-        return Next::Failed(format!("{computer} has no such app"));
+        return Next::NoApp { computer };
     };
     match &entry.state {
         Section::Ready(state) if state.status != ComputerStatus::Off => Next::Start {

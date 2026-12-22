@@ -114,10 +114,17 @@ fn it_starts_only_when_the_server_shows_the_computer_ready() {
         next(entry(ComputerStatus::Off, false), 0),
         Next::Off { .. }
     ));
-    assert!(matches!(
+    // What is missing is told apart, for a sentence in the person's language.
+    assert_eq!(
         next(entry(ComputerStatus::Free, false), 2),
-        Next::Failed(_)
-    ));
+        Next::NoApp {
+            computer: "Tower".into()
+        }
+    );
+    let nothing = ComputersView {
+        computers: Vec::new(),
+    };
+    assert_eq!(stream::next(&nothing, "tower", 0), Next::Unlisted);
     let mut other = entry(ComputerStatus::Free, false);
     other.program = "Parsec".into();
     assert!(matches!(next(other, 0), Next::Other { .. }));
