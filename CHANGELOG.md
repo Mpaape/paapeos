@@ -7,9 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A games library to browse and play from** ([#108](https://github.com/Mpaape/paapeos/issues/108)): search a library by text, platform, favourites and what plays in a browser, a page at a time, over the API (`GET /api/v1/games/library`), the `games` MCP tool and `paapeos games --search --platform --favourites --playable`. Each title, the newest ones in the games section included, links to the game's page in the library, which plays it and keeps the saves ([ADR 50](docs/adr/0050-playing-games.md)). Favourites are those of the account that owns the library's token.
+
 ### Changed
 
 - **Breaking (Rust API):** the eighteen lists of `Providers` now say which service each provider came from.
+- **Breaking (Rust API):** `Game` says its platform's short name, whether it is a favourite or playable when that was asked, its page and whether it has a cover; `romm::parse_roms` takes the server's address.
 - The TV home menu keeps Library, Request a title and Apps in front. Open More for Activity, System and Diagnosis. Return restores the previous selection at each level.
 
 ## [0.13.0] - 2026-12-21
