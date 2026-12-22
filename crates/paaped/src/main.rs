@@ -585,6 +585,45 @@ async fn serve(
                 Arc::new(paapeos_app::updates::PoolPackages::new(pool.clone())),
             ));
         }
+        if apps.enabled() {
+            inventories.push((
+                "apps".to_string(),
+                Arc::new(paapeos_app::updates::AppsInventory::new(apps.clone())),
+            ));
+        }
+        // What the server keeps for the house's devices is beside the state
+        // file; what a stopped server left there is removed before a run it
+        // left is finished or undone (ADR 59).
+        let programs = Arc::new(paapeos_app::updates::Programs::new(
+            stores.state.clone(),
+            paapeos_app::updates::Looks::new(stores.state.clone(), env!("CARGO_PKG_VERSION")),
+            updates_indexes.clone(),
+            state_settings.path.as_ref().map(|path| {
+                let mut directory = path.clone().into_os_string();
+                directory.push(".programs");
+                directory.into()
+            }),
+        ));
+        if let Err(error) = programs.sweep().await {
+            tracing::warn!(%error, "[updates]: what was left of the programs kept was not removed");
+        }
+        inventories.push((
+            "programs".to_string(),
+            Arc::new(paapeos_app::updates::KeptPrograms(programs.clone())),
+        ));
+        let mut updaters = built.updaters;
+        updaters.push(Arc::new(paapeos_app::updates::ProgramUpdater(
+            programs.clone(),
+        )));
+        if let (true, Some(indexes)) = (apps.enabled(), &updates_indexes) {
+            let looks =
+                paapeos_app::updates::Looks::new(stores.state.clone(), env!("CARGO_PKG_VERSION"));
+            updaters.push(Arc::new(paapeos_app::updates::AppUpdater::new(
+                apps.clone(),
+                looks,
+                indexes.clone(),
+            )));
+        }
         let adapters = paapeos_app::updates::Adapters {
             inventories,
             registry: built.registry,
@@ -592,7 +631,7 @@ async fn serve(
             contents: built.contents,
             advisories: built.advisories,
             signals: built.signals,
-            updaters: built.updaters,
+            updaters,
             snapshots: Vec::new(),
             proposers: built.proposers,
             // The lab's health from the services as they are at start.
@@ -609,7 +648,9 @@ async fn serve(
             stores.state.clone(),
             tagged_audit.clone(),
             Arc::new(SystemClock),
-        );
+        )
+        .with_version(env!("CARGO_PKG_VERSION"))
+        .with_programs(programs);
         if let Some(comms) = &comms_built {
             updates = updates.with_comms(comms.clone());
         }

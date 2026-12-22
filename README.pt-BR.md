@@ -19,7 +19,7 @@ Um serviço pode usar um aplicativo pronto, uma implementação sua ou ambos. Vo
 |---|---|---|
 | Visão geral | Saúde geral e o que precisa de atenção | todos os abaixo |
 | Aplicativos | Todos os apps web e se respondem | arquivo de configuração, Ingress do Kubernetes |
-| Mídia | Bibliotecas, o que está tocando, downloads, o que falta, pedidos pendentes, indexadores, legendas faltando | Plex, Sonarr, Radarr, qBittorrent, Overseerr/Jellyseerr/Seerr, Prowlarr, Bazarr |
+| Mídia | Bibliotecas, o que está tocando, downloads, o que falta, pedidos pendentes, indexadores, legendas faltando | Plex, Jellyfin, Sonarr, Radarr, qBittorrent, Overseerr/Jellyseerr/Seerr, Prowlarr, Bazarr |
 | Código | Repositórios | Forgejo, Gitea |
 | Agentes | Seus agentes de IA e a carga que roda cada um | arquivo de configuração, Kubernetes |
 | Infraestrutura | Máquinas, nós do cluster, cargas de trabalho (DaemonSets inclusive), tarefas agendadas e execuções com falha | Prometheus (node_exporter), Kubernetes, uma lista de máquinas |

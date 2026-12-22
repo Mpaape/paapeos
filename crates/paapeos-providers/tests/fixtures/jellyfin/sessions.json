@@ -1,0 +1,22 @@
+[
+  {
+    "UserName": "ana",
+    "Client": "Jellyfin Web",
+    "DeviceName": "Firefox",
+    "NowPlayingItem": { "Name": "Pilot", "SeriesName": "Example Series", "Type": "Episode" },
+    "PlayState": { "IsPaused": false }
+  },
+  {
+    "UserName": "bo",
+    "Client": "Jellyfin Android TV",
+    "DeviceName": "Living room",
+    "NowPlayingItem": { "Name": "A Film", "Type": "Movie" },
+    "PlayState": { "IsPaused": true }
+  },
+  {
+    "UserName": "cy",
+    "Client": "Jellyfin Web",
+    "DeviceName": "Laptop",
+    "PlayState": { "IsPaused": false }
+  }
+]

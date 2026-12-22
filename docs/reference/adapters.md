@@ -24,6 +24,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `forgejo` | code, projects | required | optional, `Authorization: token` | `repositories`, `decision_label` | own |
 | `github` | projects | optional (`https://api.github.com`) | optional, `Authorization: Bearer` | `repositories` (required), `decision_label` | own |
 | `plex` | media | required | **required**, `X-Plex-Token` | – | own |
+| `jellyfin` | media | required | **required**, `Authorization: MediaBrowser Token` (an API key) | – | own |
 | `sonarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
 | `radarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
 | `qbittorrent` | downloads | required | optional, the password (needs `username`) | `username` | shared |
@@ -48,12 +49,13 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `wg-easy` | access | required | **required**, the password (with `username`), HTTP Basic | `username`, `endpoint` | own |
 | `tailscale` | access (read only) | optional (`https://api.tailscale.com/api/v2`) | **required**, bearer (an API access token, or an OAuth client's secret with `oauth_client_id`) | `tailnet`, `oauth_client_id` | own |
 | `opnsense` | firewall (read only) | required | **required**, the API key and secret, HTTP Basic | `outside` | own |
+| `newpipe` | video-links | none needed | refused | – | shared |
 | `web` | – | required | refused | – | unknown |
 
 "Accounts" says whether the product itself tells people apart, from its own documentation and as it comes. A rule of `[access]` decides who sees the service in paapeOS; it never closes the service's own address:
 
 - `own`: the product has accounts of its own, so people can sign in separately there. In `wg-easy`, accounts created through a provider are all administrators.
-- `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers), or no address of its own at all (`folder`, `certificate-files`). paapeOS reads it with one credential and shows only what is granted.
+- `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers), or no address of its own at all (`folder`, `certificate-files`, and `newpipe`, an application on a person's device). paapeOS reads it with one credential, or nothing at all, and shows only what is granted.
 - `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus, Bazarr and `node_exporter` can be told to ask for a login; ComfyUI has none; whoever reaches a Docker Engine controls its machine.
 - `unknown`: not known. `openai`, `hf-hub` and `web` talk to several products, which differ; for `hangar` it could not be confirmed.
 
@@ -276,6 +278,16 @@ Projects on [GitHub](https://docs.github.com/en/rest), through its REST API (ver
 |---|---|
 | Reads | `GET /library/sections`, `GET /library/sections/{key}/all` (count only) and `GET /status/sessions` |
 | `token_file` | **Required.** The Plex token, sent as `X-Plex-Token` |
+
+## jellyfin
+
+| | |
+|---|---|
+| Reads | `GET /Library/VirtualFolders`; for each library `GET /Items?parentId=<id>&recursive=true&includeItemTypes=<type>&limit=0&enableTotalRecordCount=true` (count only); and `GET /Sessions`, of which the sessions with something playing are shown |
+| `token_file` | **Required.** An API key (Dashboard → API Keys), sent only as `Authorization: MediaBrowser Token="<key>"`. The older `X-Emby-Token` and `api_key` are off by default since Jellyfin 12.0 and are not used |
+| Counted | Films, series, albums, music videos, videos and photos, collections or books, by the kind of the library; films and series in a mixed one. A count that fails, or a library of another kind, shows no number |
+| Playing | Not from paapeOS: there is no direct play from Jellyfin |
+| Not confirmed | Written from the API description of Jellyfin 12.4.0 and not yet run against a server, so that an API key may count items without naming a user is still to be confirmed |
 
 ## sonarr, radarr
 
@@ -559,6 +571,18 @@ An OPNsense firewall, **read only** ([ADR 28](../adr/0028-network-services.md)).
 | `outside` | The zone ids that face the internet (`["wan"]` when absent). What is open to the outside is every enabled port forward on such a zone and every enabled rule that lets traffic in through it |
 | Changes | None. OPNsense 26.7 removed the filter's savepoint and automatic rollback from its API (`savepoint`, `apply/{revision}`, `cancel_rollback`), so a change paapeOS made would stay even if it cut you off. ADR 28 allows firewall changes only with such a rollback, so this adapter reads and never writes |
 
+## newpipe
+
+An optional video application on the person's own device, [NewPipe](https://newpipe.net) ([ADR 54](../adr/0054-video-links.md)). The server reads nothing and calls nothing: the entry only says, in `GET /api/v1/services`, that this house hands video links to it (capability `video-links`). It needs no `url` and no `token_file`; without an address its state is unknown, not down. Without the entry a client opens links as the system does by default. Like any service, a member sees it only where a rule of `[access]` grants it.
+
+| Where | Video links |
+|---|---|
+| Android telephone | handed to NewPipe (`org.schabi.newpipe`), installed by the person |
+| Android television | handed over by the television's host application |
+| Tizen, iOS, desktop | not available, and said so; the ordinary link where there is a browser |
+
+This is the server's half: the clients' handover is not part of it yet. Subscriptions and playlists stay in the person's own application. The links themselves come from what paapeOS already shows, such as the headlines of a feed reader.
+
 ## web
 
 Any service with an address. It is on the map and its address is checked; nothing is read from it. The check counts 2xx, 3xx, 401 and 403 as up (the service answers, maybe with a login page), 404, 410 and 421 as degraded (something answers, but not the service), and 5xx or no answer as down.
@@ -600,5 +624,6 @@ Not tried, and why:
 | Adapter | Why |
 |---|---|
 | `opnsense` | OPNsense is a firewall on FreeBSD with no container image: it needs a virtual machine or a device of its own |
+| `jellyfin` | Not run against a server yet; the parsers follow the API description of 12.4.0 |
 | `plex` | A Plex server answers only once an account at plex.tv has claimed it |
 | `tailscale` | It reads the API of a commercial service, which needs an account there |

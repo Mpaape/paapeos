@@ -187,6 +187,15 @@ url = "https://vault.example.internal"
 # url = "http://media.example.internal:32400"
 # token_file = "/etc/paapeos/plex-token"
 
+# Libraries and what is playing on a Jellyfin server. token_file holds an API
+# key (Dashboard > API Keys).
+# [[services]]
+# id = "films"
+# adapter = "jellyfin"
+# name = "Jellyfin"
+# url = "http://films.example.internal:8096"
+# token_file = "/etc/paapeos/jellyfin-key"
+
 # Download queue and missing episodes (sonarr) or films (radarr). token_file
 # holds the API key (Settings > General); it is sent as X-Api-Key.
 # [[services]]
@@ -330,6 +339,12 @@ url = "https://vault.example.internal"
 # token_file = "/etc/paapeos/opnsense-apikey.txt"   # the key= and secret= file
 # [services.options]
 # outside = ["wan"]
+
+# Video links open in NewPipe on the person's own Android device (ADR 54).
+# The server reads nothing: the entry tells the clients, and needs no address.
+# [[services]]
+# id = "videos"
+# adapter = "newpipe"
 
 # Any other service with an address: mapped and checked, nothing is read from it.
 # [[services]]
