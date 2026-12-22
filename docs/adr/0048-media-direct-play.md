@@ -44,6 +44,27 @@ receives a second cookie for the loopback listener. On the direct HTTPS
 path it receives the stream cookie after opening the media URL. The
 device bearer credential and upstream stream URL are never passed to it.
 
+### The catalogue's shape
+
+The flat catalogue (libraries and pages of playable items) is what a player
+needs and stays as it is, for the clients that use it. A television draws
+shelves of pictures, series with their seasons and what was left unfinished,
+which the flat items cannot say. A second, richer reading sits beside it: a
+title with its kind, its place in a series, what was watched and the ids of
+public databases, and a home composed from the source's own "continue" and
+"recently added" and one shelf for each library. It names no product: the
+media read port has four more optional operations, and the adapter turns its
+server's answers into them.
+
+A picture is served by paapeOS, at one of a few widths, and never by an
+address of the media server: such an address would need the server's token in
+the client, or a server open to every device. The adapter takes the picture's
+path from the item's own answer, holds it to the server's metadata, and asks
+the server's resizer for it. Only JPEG, PNG and WebP of at most 2 MiB pass,
+and the last 200 are kept in memory for an hour. A television cannot point an
+image at a server it reaches with a credential and the house's own
+certificate, so the same pictures are also answered in groups, as text.
+
 ## Consequences
 
 The client can browse a library and play a file with the system decoder,
