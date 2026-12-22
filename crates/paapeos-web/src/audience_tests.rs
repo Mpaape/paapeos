@@ -97,6 +97,7 @@ const FOR_MEMBERS: [(&str, &str); 87] = [
     ("GET", "/api/v1/games/ui"),
     ("GET", "/api/v1/games/library"),
     ("GET", "/api/v1/games/library/ui"),
+    ("GET", "/api/v1/games/{service}/{id}/cover"),
     // The projects through their declared section (ADR 37).
     ("GET", "/api/v1/projects"),
     ("GET", "/api/v1/projects/ui"),

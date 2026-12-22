@@ -42,6 +42,24 @@ impl Client {
         self.get(&format!("api/v1/games/library/ui{}", query_string(query)))
             .await
     }
+
+    /// `GET /api/v1/games/{service}/{id}/cover`: the cover the library
+    /// holds of a game, with its media type.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; [`ClientError::NotFound`] when there is none.
+    pub async fn game_cover(
+        &self,
+        service: &str,
+        id: u64,
+    ) -> Result<(String, Vec<u8>), ClientError> {
+        self.bytes(&format!(
+            "api/v1/games/{}/{id}/cover",
+            crate::apps::encode(service)
+        ))
+        .await
+    }
 }
 
 /// `query` as the parameters of a path, `?` included; nothing for the plain

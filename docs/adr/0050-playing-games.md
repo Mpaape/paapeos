@@ -31,6 +31,10 @@ stores saves nor pairs.
   none of the answers: what it did not ask the library about is unknown.
 - A library is reached with one token. Favourites are therefore those of the
   account that owns the token, and the screen says so.
+- Covers are the library's own files, passed on by paapeOS to a reader of the
+  games section, bounded in type and size. The address of a metadata provider
+  is never fetched nor handed to a browser: it would tell a third party what
+  the house plays.
 
 ## Consequences
 

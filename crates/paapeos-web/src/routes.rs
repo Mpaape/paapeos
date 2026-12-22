@@ -1723,6 +1723,14 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/api/v1/games/{service}/{id}/cover",
+            Api,
+            "The cover the library holds of a game, through the server",
+            || get(games::cover),
+        )
+        .for_members(),
+        route(
+            "GET",
             "/api/v1/projects",
             Api,
             "The projects: each repository's roadmap, open issues with where they are, pull requests with their checks, releases, and what waits for the owner (ADR 37)",
