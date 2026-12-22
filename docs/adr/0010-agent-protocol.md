@@ -110,10 +110,8 @@ below treats that network as trusted.
   and takes the first to say so: the monotonic clock stops while the
   machine sleeps, so a woken laptop would otherwise run on past a lease the
   server already expired. When a lease runs out without renewal, the agent
-  kills the attempt's whole process group (on Windows, which has no process
-  group to signal, every descendant process it can find; a job object,
-  which would hold them all, is still to come) and reports `fenced`, never
-  success.
+  kills the attempt's whole process group (on Windows the job object that
+  holds everything the task started) and reports `fenced`, never success.
   The server waits for the lease and a margin before anything runs again
   (ADR 9).
 - Before running an attempt, the agent checks every input against its
