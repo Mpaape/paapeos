@@ -4,6 +4,10 @@
 //! Any error in the browser's console, any script error, any request that
 //! fails or answers `4xx` or `5xx` fails the test.
 //!
+//! Then the same shell as two members of the house, each with a private app
+//! and the media server they share (ADR 49): each finds their own tiles and
+//! no sign of the other's.
+//!
 //! The test needs a Chromium or Chrome program, named in
 //! `PAAPEOS_SHELL_CHROMIUM`; without it the test says it was skipped and
 //! passes, as no other test of the workspace needs a browser. CI names it.
@@ -34,6 +38,8 @@ struct Lab {
     dir: PathBuf,
     url: String,
     token: String,
+    /// The tokens of the members ana and bo.
+    members: [String; 2],
 }
 
 impl Drop for Lab {
@@ -78,7 +84,7 @@ impl Lab {
             .expect("the lab starts");
         let input = process.stdin.take();
         let mut lines = BufReader::new(process.stdout.take().expect("its output")).lines();
-        let (mut url, mut token) = (None, None);
+        let (mut url, mut token, mut ana, mut bo) = (None, None, None, None);
         while url.is_none() || token.is_none() {
             let line = lines
                 .next()
@@ -89,8 +95,14 @@ impl Lab {
             if let Some(shell) = line.strip_prefix("SHELL_URL=") {
                 url = Some(shell.trim_end_matches("/shell").to_owned());
             }
-            if let Some(value) = line.strip_prefix("TOKEN=") {
-                token = Some(value.to_owned());
+            for (key, kept) in [
+                ("TOKEN=", &mut token),
+                ("TOKEN_ANA=", &mut ana),
+                ("TOKEN_BO=", &mut bo),
+            ] {
+                if let Some(value) = line.strip_prefix(key) {
+                    *kept = Some(value.to_owned());
+                }
             }
         }
         // The rest of what it prints is read and dropped, so it never
@@ -102,6 +114,7 @@ impl Lab {
             dir,
             url: url.unwrap(),
             token: token.unwrap(),
+            members: [ana.expect("ana's token"), bo.expect("bo's token")],
         }
     }
 }
@@ -753,6 +766,73 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     browser.nothing_went_wrong(&format!("{size}: edit mode"));
 }
 
+/// Signs in with `token` as a person does, whoever was signed in before, and
+/// goes to the shell: the overview at `/` is not for members.
+fn sign_in(browser: &mut Browser, base: &str, token: &str) {
+    browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+    browser.open(&format!("{base}/login?next=/shell"));
+    browser.wait_for("the sign-in form", "document.querySelector('#token')");
+    let token = serde_json::to_string(token).expect("a string");
+    browser.eval(&format!(
+        "document.querySelector('#token').value = {token}; document.querySelector('form button.primary').click()"
+    ));
+    browser.wait_for("signing in", "location.pathname === '/shell'");
+}
+
+/// What a member of the house finds: a tile for `own` and one for the media
+/// server, in sight in All apps and in search, and nothing of `other`.
+fn walk_member(browser: &mut Browser, base: &str, size: &str, phone: bool, own: &str, other: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    // The page as the server drew it, the parts not opened yet included.
+    let named = browser.eval(&format!(
+        "fetch('/shell').then(r => r.text()).then(t => ['{own}', 'svc:player', '{other}'].map(n => t.includes(n)))"
+    ));
+    assert_eq!(
+        named,
+        serde_json::json!([true, true, false]),
+        "{size}: {own}, the media server, {other}"
+    );
+    browser.shot(&format!("{size}-1-home"));
+    browser.nothing_went_wrong(&format!("{size}: home"));
+
+    browser.click("All apps", "#dock [data-sys='launcher']");
+    browser.wait_for("All apps", "document.querySelector('#layers .lpw .gi')");
+    let tiles = browser.eval(
+        "[...new Set([...document.querySelectorAll('#layers .lpw .gi[data-key^=\"svc:\"]')].filter(t => t.offsetParent !== null).map(t => t.dataset.key))].sort()",
+    );
+    let mut wanted = [format!("svc:{own}"), "svc:player".to_owned()];
+    wanted.sort();
+    assert_eq!(tiles, serde_json::json!(wanted), "{size}: the tiles");
+    browser.shot(&format!("{size}-2-all-apps"));
+    browser.nothing_went_wrong(&format!("{size}: All apps"));
+
+    // Search finds their own by its name, and not the other's.
+    for (id, found) in [(own, true), (other, false)] {
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        if phone {
+            browser.click("search", "#dock [data-sys='search']");
+        } else {
+            browser.key("k", 75, 2);
+        }
+        browser.wait_for("the search field", "document.querySelector('#search-res')");
+        browser.type_text(id);
+        browser.wait_for(
+            "the words searched",
+            &format!("[...document.querySelectorAll('input')].some(i => i.value === '{id}')"),
+        );
+        let result = "document.querySelector('#search-res .r')";
+        if found {
+            browser.wait_for("what search found", result);
+        } else {
+            std::thread::sleep(Duration::from_millis(400));
+            assert_eq!(browser.eval(&format!("!!{result}")), false, "{size}: {id}");
+        }
+    }
+    browser.nothing_went_wrong(&format!("{size}: search"));
+}
+
 #[test]
 fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
@@ -762,16 +842,21 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     let lab = Lab::start();
     let mut browser = Browser::start(&chromium);
 
-    // Signing in, as a person does, with the operator's token.
-    browser.open(&format!("{}/login", lab.url));
-    browser.wait_for("the sign-in form", "document.querySelector('#token')");
-    let token = serde_json::to_string(&lab.token).expect("a string");
-    browser.eval(&format!(
-        "document.querySelector('#token').value = {token}; document.querySelector('form button.primary').click()"
-    ));
-    browser.wait_for("signing in", "location.pathname !== '/login'");
+    let sizes = [("desktop", 1440, 900, false), ("phone", 390, 844, true)];
+    let apps = ["diary-ana", "notes-bo"];
+    for (who, (token, name)) in lab.members.iter().zip(["ana", "bo"]).enumerate() {
+        sign_in(&mut browser, &lab.url, token);
+        for (size, width, height, phone) in sizes {
+            browser.emulate(width, height, phone, false);
+            let size = format!("{size}-{name}");
+            let (own, other) = (apps[who], apps[1 - who]);
+            walk_member(&mut browser, &lab.url, &size, phone, own, other);
+        }
+    }
 
-    for (size, width, height, phone) in [("desktop", 1440, 900, false), ("phone", 390, 844, true)] {
+    // Then the operator, everywhere.
+    sign_in(&mut browser, &lab.url, &lab.token);
+    for (size, width, height, phone) in sizes {
         for dark in [false, true] {
             browser.emulate(width, height, phone, dark);
             let name = format!("{size}-{}", if dark { "dark" } else { "light" });
