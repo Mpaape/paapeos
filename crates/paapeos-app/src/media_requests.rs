@@ -5,6 +5,7 @@ use futures::future::join_all;
 use paapeos_core::media_requests::{Availability, Kind, Search, Selection, Source};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
 use paapeos_core::ports::{ProviderError, ProviderResult};
+use paapeos_core::service::Capability;
 use std::time::Instant;
 
 /// Why a request could not be submitted.
@@ -82,7 +83,12 @@ impl Service {
         });
         Ok(Search {
             sources: join_all(sources).await,
-            can_request: self.may_request(who, device),
+            can_request: self.may_request(who, device)
+                && self
+                    .providers
+                    .requests
+                    .iter()
+                    .any(|source| self.operates(&source.source, Capability::Requests)),
         })
     }
 
@@ -163,6 +169,10 @@ impl Service {
             record(AuditOutcome::Refused("unknown source".into())).await?;
             return Err(RequestError::Missing);
         };
+        if !self.operates(&provider.source, Capability::Requests) {
+            record(AuditOutcome::Refused("source granted for reading".into())).await?;
+            return Err(RequestError::Forbidden);
+        }
         record(AuditOutcome::Requested).await?;
         match tokio::time::timeout(
             self.limit,

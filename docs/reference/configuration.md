@@ -889,9 +889,11 @@ Who reaches one service, one installed app or one link
 decides, so a viewer reads every service, an operator operates them and a
 member sees none.
 
-> The rules are read and checked now, and the server is to enforce them from
-> the same release. A build that does not enforce them yet says so at start and
-> in `--check`: until then everyone still sees what their role shows.
+The server enforces the rules of services and links on every page, route, MCP
+tool and action: what somebody is not granted does not exist for them. Rules of
+installed apps are read and checked, and not enforced yet; `--check` says so.
+What a rule cannot hide is in the
+[security model](../explanation/security.md#what-a-rule-of-access-cuts-and-what-it-cannot).
 
 ```toml
 [access.services.diary]          # private: ana alone
@@ -929,10 +931,15 @@ A grant is one of these words, each including the ones before it, or
 | `discover` | Know it is there: its name and its state. |
 | `open` | Have its address. |
 | `read` | Read in paapeOS what it holds. |
-| `operate` | Carry out its actions. |
+| `operate` | Carry out its actions, where their role lets them act too. |
 
 - A rule **replaces** the role for what it names, for operators too. What it
   does not grant is not granted; an empty table grants nobody anything.
+- For now `operate` gives nobody more than their role: an action still asks for
+  the role it always asked for besides. An operator who is granted less does not
+  act on that service.
+- Operators read every service in Settings, which they administer, also those a
+  rule hides from them everywhere else.
 - A program approved for a person (a television, a telephone) gets what that
   person gets; so does an agent or an app where `agents = true`. One that was
   let in as a viewer reads and never acts, whatever its person was granted. A

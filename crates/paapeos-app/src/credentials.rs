@@ -111,6 +111,20 @@ pub struct Credentials {
     last_used: Mutex<HashMap<String, u64>>,
 }
 
+/// Who a live credential is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Verified {
+    /// The program, with the role it was given.
+    pub principal: Principal,
+    /// What kind of program.
+    pub kind: ActorKind,
+    /// What it reads of its issuer's own things (ADR 31).
+    pub grant: Option<OwnGrant>,
+    /// The person it acts for (ADR 49): who issued it, or, when a program
+    /// did, whose program that is.
+    pub owner: String,
+}
+
 impl Credentials {
     /// Credentials kept in `store`, recorded in `audit`.
     #[must_use]
@@ -136,7 +150,7 @@ impl Credentials {
         id: &str,
         presented: &SecretDigest,
         now: u64,
-    ) -> Result<Option<(Principal, ActorKind, Option<OwnGrant>)>, CredentialError> {
+    ) -> Result<Option<Verified>, CredentialError> {
         self.verify_owned(id, presented, now, |_| true).await
     }
 
@@ -153,7 +167,7 @@ impl Credentials {
         presented: &SecretDigest,
         now: u64,
         owned: impl Fn(&CredentialRecord) -> bool,
-    ) -> Result<Option<(Principal, ActorKind, Option<OwnGrant>)>, CredentialError> {
+    ) -> Result<Option<Verified>, CredentialError> {
         let _lifecycle = self.lifecycle.read().await;
         // Authentication reads only the credential record. Last use is
         // throttled in memory rather than read back on every request.
@@ -181,7 +195,12 @@ impl Credentials {
                 .put(&used_key(id), now.to_string().into_bytes())
                 .await;
         }
-        Ok(valid.then(|| (record.principal(), record.kind, record.grant())))
+        Ok(valid.then(|| Verified {
+            principal: record.principal(),
+            kind: record.kind,
+            grant: record.grant(),
+            owner: paapeos_core::credentials::holder(&record.owner).to_string(),
+        }))
     }
 
     /// Every credential, live or expired, newest first, for an operator.
@@ -798,12 +817,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(record.owner, "phone");
-        let (who, kind, _) = credentials
+        let verified = credentials
             .verify(&record.id, &SecretDigest([1; 32]), 101)
             .await
             .unwrap()
             .expect("valid");
-        assert_eq!((who.name.as_str(), kind), ("hermes", ActorKind::Agent));
+        assert_eq!(verified.principal.name, "hermes");
+        assert_eq!(verified.kind, ActorKind::Agent);
+        assert_eq!(verified.owner, "phone");
         assert!(credentials
             .verify(&record.id, &SecretDigest([2; 32]), 101)
             .await
@@ -946,13 +967,13 @@ mod tests {
         let grant = record.grant().unwrap();
         // The grant is for its issuer, never a person named in the request.
         assert_eq!(grant.person, "phone");
-        let (_, kind, verified) = credentials
+        let verified = credentials
             .verify(&record.id, &SecretDigest([7; 32]), 1_001)
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(kind, ActorKind::Agent);
-        assert_eq!(verified, Some(grant));
+        assert_eq!(verified.kind, ActorKind::Agent);
+        assert_eq!(verified.grant, Some(grant));
         let events = store.recent(10).await.unwrap();
         assert!(events[0]
             .target
