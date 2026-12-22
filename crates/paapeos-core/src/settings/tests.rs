@@ -565,3 +565,33 @@ fn a_person_sees_only_sections_that_name_their_readers() {
         vec![("money".to_string(), Vec::new())]
     );
 }
+
+#[test]
+fn routes_changed_here_replace_the_files_whole_list_and_can_be_reset() {
+    let file: toml::Table = toml::from_str(
+        "[comms]\nenabled = true\n[[comms.routes]]\nchannels = [\"mail\"]\n\
+         [[comms.routes]]\nchannels = [\"phone\"]\n",
+    )
+    .unwrap();
+    let overlay = Overlay {
+        routes: Some(vec![crate::comms::Route {
+            kinds: vec![],
+            min_priority: crate::comms::Priority::High,
+            channels: vec!["phone".into()],
+            digest: true,
+        }]),
+        ..Overlay::default()
+    };
+    let merged = merge(&file, &overlay).unwrap();
+    let routes = merged["comms"]["routes"].as_array().unwrap();
+    assert_eq!(routes.len(), 1);
+    assert_eq!(routes[0]["min_priority"].as_str(), Some("high"));
+    assert_eq!(merged["comms"]["enabled"].as_bool(), Some(true));
+    assert!(view(&merged)["comms.routes"].contains("phone"));
+    assert_eq!(overlay.origin(&file, "comms.routes"), Origin::Here);
+    assert_eq!(overlay.keys(), ["comms.routes"]);
+    assert!(known_key("comms.routes"));
+    let reset = overlay.without("comms.routes");
+    assert_eq!(reset.origin(&file, "comms.routes"), Origin::File);
+    assert_eq!(merge(&file, &reset).unwrap(), file);
+}

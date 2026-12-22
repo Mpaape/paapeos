@@ -91,6 +91,10 @@ pub const SETTINGS_DISABLE: &str = "settings_service_disable";
 pub const SETTINGS_REMOVE: &str = "settings_service_remove";
 /// Change the DNS servers and the names compared.
 pub const SETTINGS_NETWORK: &str = "settings_network_set";
+/// Add a communications route, or replace one.
+pub const SETTINGS_ROUTE: &str = "settings_comms_route_set";
+/// Remove a communications route.
+pub const SETTINGS_ROUTE_REMOVE: &str = "settings_comms_route_remove";
 /// Change what every interface starts from.
 pub const SETTINGS_INTERFACE: &str = "settings_interface_set";
 /// Back to the file's value.
@@ -321,6 +325,36 @@ fn settings() -> Vec<ActionSpec> {
                 version(),
             ],
             ..Native::operator(SETTINGS_NETWORK, "Change the DNS servers and names", "Replace the DNS servers compared and the names resolved on each.")
+        }
+        .spec(),
+        Native {
+            dry_run: true,
+            params: vec![
+                number("index", "The route to replace, counted from 1; left out, a route is added at the end").optional(),
+                object(
+                    "kinds",
+                    json!({ "type": ["array", "string"], "items": { "type": "string", "enum": ["alert", "notice", "transactional", "digest"] } }),
+                    "The kinds of message it takes: a list, or one per line; left out, every kind",
+                )
+                .optional(),
+                choice("min_priority", &["low", "normal", "high", "urgent"], "The lowest priority it takes; left out, low").optional(),
+                object(
+                    "channels",
+                    json!({ "type": ["array", "string"], "items": { "type": "string" } }),
+                    "The channels of [comms.channels] it sends to: a list, or one per line",
+                ),
+                ActionParam::new("digest", ParamKind::Boolean, "Collect into the next digest instead of sending at once").optional(),
+                version(),
+            ],
+            ..Native::operator(SETTINGS_ROUTE, "Add or change a route", "Add a communications route, or replace one whole. The channels, their secrets, the users and the quiet hours stay in the configuration file.")
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            dry_run: true,
+            confirm: Some("Remove route {index}? Settings, History brings it back."),
+            params: vec![number("index", "The route, counted from 1"), version()],
+            ..Native::operator(SETTINGS_ROUTE_REMOVE, "Remove a route", "Remove one communications route; the others keep their order.")
         }
         .spec(),
         Native {

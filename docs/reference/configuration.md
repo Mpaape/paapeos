@@ -858,6 +858,7 @@ the `[state]` store, never in this file, and wins over it:
 |---|---|
 | `services.<id>` | The whole `[[services]]` entry with that id: it replaces the file's, or is added after the file's entries. A service can also be disabled (left out) without being forgotten. |
 | `network.resolvers`, `network.names` | The whole list. |
+| `comms.routes` | The whole list. It may name only channels of `[comms.channels]`. |
 | `server.default_lang`, `server.shell` | The value. |
 | `interface.theme`, `interface.sections.<id>` | The value; a section's `order` and `hidden` one by one. |
 | `people.<name>` | The person's `role` and `display`, the sections (among `[[sections]]` that name their `readers`) whose `readers.people` name them, or their removal, which also takes them out of every section's readers and every service's `person` and `readers` ([ADR 44](../adr/0044-people-in-settings.md)). A change that would leave no operator is refused. |
@@ -865,7 +866,7 @@ the `[state]` store, never in this file, and wins over it:
 Everything else stays in this file only: `[auth]` (but the people of
 `people.<name>`), `[state]`, `[http]`,
 `[server] listen`, `public_url`, `trusted_proxies` and `title`, `[pool]`,
-`[app_platform]`, `[comms]`, `[actions]`, `[home]`, `[studio]`, `[context]`,
+`[app_platform]`, `[comms]` (but its `routes`), `[actions]`, `[home]`, `[studio]`, `[context]`,
 `[network] remote_access` and `query_log`, `[[inventory]]`, `[[topology.links]]`, `[[apps]]`,
 `[[agents]]`, `[[sections]]`, `[events]` and `[settings]`.
 

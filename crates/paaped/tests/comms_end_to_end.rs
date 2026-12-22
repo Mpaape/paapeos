@@ -13,8 +13,10 @@ use axum::response::IntoResponse;
 use axum::routing::post;
 use axum::Router;
 use paapeos_client::ClientError;
+use paapeos_core::api::actions::CallRequest;
 use paapeos_core::api::comms::CommsRefusalKind;
 use paapeos_core::comms::{DeliveryState, Message, MessageKind, Priority, Recipient};
+use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -258,4 +260,65 @@ async fn a_server_killed_mid_delivery_never_sends_it_twice() {
         received[0].0["x-paapeos-delivery"],
         received[1].0["x-paapeos-delivery"]
     );
+}
+
+async fn call(lab: &Lab, id: &str, args: serde_json::Value, dry_run: bool) -> Result<(), String> {
+    let request = CallRequest {
+        arguments: args.as_object().cloned().unwrap(),
+        dry_run,
+    };
+    lab.operator
+        .call_action(id, &request, None)
+        .await
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+async fn channels_of_an_alert(lab: &Lab, subject: &str) -> Vec<String> {
+    let sent = lab.operator.comms_send(&alert(subject)).await.unwrap();
+    let outbox = lab.operator.comms_outbox(None, None, 100).await.unwrap();
+    let mut channels: Vec<String> = outbox
+        .entries
+        .into_iter()
+        .filter(|entry| sent.deliveries.contains(&entry.delivery.id))
+        .map(|entry| entry.delivery.channel)
+        .collect();
+    channels.sort();
+    channels
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_route_changed_from_paapeos_applies_at_once_and_after_a_restart() {
+    let secrets = TempDir::new("comms-routes-secrets");
+    let (_receiver, port) = receiver().await;
+    let mut lab = lab("comms-routes", &secrets, port).await;
+    let only_inbox = |version: u64| json!({ "index": 1, "kinds": ["alert"], "channels": "inbox", "version": version });
+
+    // A dry run changes nothing, and a channel the file does not have is
+    // refused.
+    call(&lab, "settings_comms_route_set", only_inbox(0), true)
+        .await
+        .unwrap();
+    let unknown = json!({ "channels": ["pager"], "version": 0 });
+    let refused = call(&lab, "settings_comms_route_set", unknown, false)
+        .await
+        .unwrap_err();
+    assert!(refused.contains("pager"), "{refused}");
+    assert_eq!(channels_of_an_alert(&lab, "one").await, ["hook", "inbox"]);
+
+    call(&lab, "settings_comms_route_set", only_inbox(0), false)
+        .await
+        .unwrap();
+    assert_eq!(channels_of_an_alert(&lab, "two").await, ["inbox"]);
+    lab.restart().await;
+    assert_eq!(channels_of_an_alert(&lab, "three").await, ["inbox"]);
+
+    let remove = json!({ "index": 1, "version": 1 });
+    call(&lab, "settings_comms_route_remove", remove, false)
+        .await
+        .unwrap();
+    assert!(lab.operator.comms_send(&alert("four")).await.is_err());
+    let reset = json!({ "key": "comms.routes", "version": 2 });
+    call(&lab, "settings_reset", reset, false).await.unwrap();
+    assert_eq!(channels_of_an_alert(&lab, "five").await, ["hook", "inbox"]);
 }
