@@ -136,6 +136,10 @@ pub struct MachineView {
     pub available: Availability,
     /// How many attempts hold its capacity.
     pub attempts: u32,
+    /// The newer agent version `[pool.upgrade]` wants it to run, once the
+    /// release passed the signature check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wanted_agent_version: Option<String>,
 }
 
 /// `GET /api/v1/pool/machines`: every machine of the pool.
@@ -395,6 +399,10 @@ pub struct HeartbeatResponse {
     pub sample_ignored: bool,
     /// The server's clocks.
     pub timing: AgentTiming,
+    /// The agent version the server asks this machine to run now
+    /// (`[pool.upgrade]`), from a release whose signature it checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade: Option<String>,
 }
 
 /// `POST /api/v1/pool/work` (machine): ask for an attempt to run; the
@@ -967,6 +975,7 @@ mod tests {
             connectivity: Connectivity::Stale,
             available: Availability::default(),
             attempts: 0,
+            wanted_agent_version: None,
         };
         let json = serde_json::to_value(&view).unwrap();
         assert_eq!(json["name"], "node-1");

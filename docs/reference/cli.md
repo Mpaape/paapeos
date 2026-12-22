@@ -276,6 +276,10 @@ paapeos settings history
 paapeos settings restore 3
 ```
 
+After `service`, `--url` and `--token-file` are the service's
+(`--service-url` and `--service-token-file` say the same). The server's go
+before `settings`, in the environment or in the configuration.
+
 - `service` changes only the fields given. `--test` checks the whole
   configuration, asks the service, and changes nothing. Changing `--url`
   (or `--adapter`) of a service that has a credential file needs
@@ -482,6 +486,22 @@ The smart home ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)
 
 The game libraries ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)): how many games on how many platforms, each platform with its games and size, and the newest games. `--json` prints `GET /api/v1/games`.
 
+With a filter or a page, what each library finds instead ([ADR 50](../adr/0050-playing-games.md)): each title with its platform and size; with `--json`, `GET /api/v1/games/library`, where each game also carries the address it is played at.
+
+| Flag | Keeps |
+|---|---|
+| `--search TEXT` | Games the library finds by this text |
+| `--platform SLUG` | One platform, by its short name, such as `snes` |
+| `--favourites` | The favourites of the account that owns the library's token |
+| `--playable` | What the library can play in a browser |
+| `--offset GAMES` | Skips that many |
+| `--limit GAMES` | That many a page: 30 without it, at most 60 |
+
+```bash
+paapeos games --search zelda --platform snes
+paapeos games --playable --offset 30
+```
+
 ### `paapeos projects [list|show]`
 
 How the work on your repositories is going ([ADR 37](../adr/0037-projects.md), [reference](projects.md)), read from the code hosts; nothing is changed there.
@@ -531,7 +551,7 @@ Your folders and the ones shared with you, read only ([ADR 36](../adr/0036-files
 - `paapeos files find <text>`: files and folders whose name contains the text, case ignored, within the server's limits of depth, entries, results and time; it says when it stopped early.
 - `paapeos files get <source>:<path> [-o FILE|-] [--force]`: downloads one file, a piece at a time, to its own name in this folder, to `FILE`, or to the standard output with `-`. An existing file is never overwritten without `--force`, a name that starts with a dot needs `-o`, and a download the server cut is removed, never left as if it were whole.
 
-### `paapeos comms [channels|outbox|send|test|retry]`
+### `paapeos comms [channels|outbox|send|test|retry|routes]`
 
 The communications layer ([ADR 18](../adr/0018-communications.md)). Reading needs a viewer's token (or none in open mode); sending needs an operator's, and every send is audited.
 
@@ -540,6 +560,14 @@ The communications layer ([ADR 18](../adr/0018-communications.md)). Reading need
 - `paapeos comms send --to <user|address> --subject TEXT (--text TEXT | --text-file FILE) [--kind KIND] [--priority PRIORITY] [--html-file FILE] [--dedup-key KEY] [--yes]`: a message routed by the server's `[comms]` routes. `KIND` is `alert`, `notice` (the default), `transactional` or `digest`; `PRIORITY` is `low`, `normal` (the default), `high` or `urgent`. Asks first.
 - `paapeos comms test <channel> [--to <user|address>]`: a test message through one channel, whatever the routes say; to you when `--to` is absent.
 - `paapeos comms retry <id> [--yes]`: sends again a delivery that is `dead` or `uncertain`. An uncertain one may have gone already, so it may arrive twice; asks first.
+
+#### `paapeos comms routes [set|remove]`
+
+Which messages go to which channel, the same as Settings, Communications ([ADR 30](../adr/0030-settings.md)). The list needs a viewer's token; a change needs an operator's. It applies at once, is kept in Settings, History, and leaves the configuration file as it is. Channels and their credentials are set in the file.
+
+- `paapeos comms routes`: the routes, numbered from 1, and the configured channels.
+- `paapeos comms routes set --channel NAME [--channel NAME]... [--index N] [--kind KIND]... [--min-priority PRIORITY] [--digest] [--test] [--version N]`: adds a route, or with `--index` replaces that one whole: no `--kind` means every kind, no `--min-priority` means `low`. `--test` checks and changes nothing.
+- `paapeos comms routes remove <N> [--yes] [--version N]`: removes one route; asks first.
 
 ### `paapeos studio [photos|thumbnail|images|generate|image|videos|video|games|build]`
 

@@ -64,6 +64,8 @@ pub struct PoolSettings {
     pub install: super::InstallSettings,
     /// `[pool.power]`: batteries and heat.
     pub power: PowerSettings,
+    /// `[pool.upgrade]`: the upgrades of the machines' agents.
+    pub upgrade: super::UpgradeSettings,
 }
 
 impl Default for PoolSettings {
@@ -77,6 +79,7 @@ impl Default for PoolSettings {
             profiles: BTreeMap::new(),
             install: super::InstallSettings::default(),
             power: PowerSettings::default(),
+            upgrade: super::UpgradeSettings::default(),
         }
     }
 }
@@ -112,6 +115,11 @@ impl PoolSettings {
         }
         self.install.validate()?;
         self.power.validate()?;
+        self.upgrade.validate()?;
+        // The version asked for is the installers', checked as theirs.
+        if self.upgrade.mode != super::UpgradeMode::Off && !self.install.enabled {
+            return Err("pool.upgrade needs pool.install.enabled = true".to_string());
+        }
         for (name, profile) in &self.profiles {
             validate_name("profile", name)
                 .and_then(|()| profile.validate())

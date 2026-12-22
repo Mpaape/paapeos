@@ -3,15 +3,15 @@
 //! [`Sample`]).
 
 use crate::exec::tree;
-use crate::power::{PowerSource, Sysfs};
+use crate::power::{self, PowerSource};
 use paapeos_core::pool::{
     limits, validate_name, validate_self_labels, Allocatable, Arch, AttemptKey, Gpu, Os,
     Registration, Runner, Sample, Usage, SELF_LABEL_PREFIX,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
-use sysinfo::{CpuRefreshKind, Disks, System};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use sysinfo::{CpuRefreshKind, Disks, Pid, System};
 
 /// What the agent announces besides what it measures.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +28,8 @@ pub struct Announce {
     pub storage_group: Option<String>,
     /// The GPUs the operator declared, for those the agent cannot detect.
     pub gpus: Vec<Gpu>,
-    /// Whether the machine is a phone, as the operator said.
+    /// Whether the machine is a phone, as the operator said; one on Android
+    /// always is.
     pub phone: bool,
 }
 
@@ -40,7 +41,7 @@ pub fn registration(announce: &Announce, runners: Vec<Runner>, work_dir: &Path) 
     let mut system = System::new();
     system.refresh_memory();
     system.refresh_cpu_list(CpuRefreshKind::nothing());
-    let cpu_cores = u32::try_from(system.cpus().len())
+    let cpu_cores = u32::try_from(processors(&system))
         .unwrap_or(limits::CPU_CORES_MAX)
         .clamp(1, limits::CPU_CORES_MAX);
     let memory_bytes = system.total_memory().max(1);
@@ -66,13 +67,22 @@ pub fn registration(announce: &Announce, runners: Vec<Runner>, work_dir: &Path) 
         allocatable,
         storage_group: announce.storage_group.clone(),
         agent_version: Some(env!("CARGO_PKG_VERSION").to_string()),
-        phone: announce.phone,
+        phone: announce.phone || Os::current() == Os::Android,
         packages: crate::packages::report(
             Path::new("/"),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
         ),
+    }
+}
+
+/// How many processors the machine has. Android hides them from an app: it
+/// counts those the agent may use.
+fn processors(system: &System) -> usize {
+    match system.cpus().len() {
+        0 => std::thread::available_parallelism().map_or(1, usize::from),
+        listed => listed,
     }
 }
 
@@ -87,10 +97,16 @@ fn clean_text(text: &str) -> String {
 
 /// A name the pool accepts, from the machine's host name: letters, digits,
 /// `-`, `_` and `.`, starting with a letter or digit; `machine` when there
-/// is nothing to make one from.
+/// is nothing to make one from. Every Android calls itself `localhost`, so
+/// there it is made from the phone's model.
 #[must_use]
 pub fn default_name() -> String {
-    name_from(&sysinfo::System::host_name().unwrap_or_default())
+    let name = if cfg!(target_os = "android") {
+        System::name()
+    } else {
+        System::host_name()
+    };
+    name_from(&name.unwrap_or_default())
 }
 
 fn name_from(host: &str) -> String {
@@ -175,6 +191,61 @@ pub struct Sampler {
     seq: u64,
     load: Load,
     power: Box<dyn PowerSource>,
+    /// Set when the system hides how busy its processors are, as Android
+    /// does from an app.
+    own: Option<OwnUse>,
+}
+
+/// What the agent's own tasks use of the processors, from the time each of
+/// their processes has run: all there is to go by when the system does not
+/// say how busy it is.
+struct OwnUse {
+    at: Instant,
+    /// The time each process had run at the last sample, in milliseconds.
+    ran: HashMap<u32, u64>,
+}
+
+impl OwnUse {
+    fn new() -> OwnUse {
+        OwnUse {
+            at: Instant::now(),
+            ran: HashMap::new(),
+        }
+    }
+
+    /// What each of `trees` used since the last sample, in thousandths of a
+    /// processor: the processes of one attempt, each with the time it has
+    /// run until now.
+    fn since_last(&mut self, now: Instant, trees: &[Vec<(u32, u64)>]) -> Vec<u64> {
+        let elapsed = now.saturating_duration_since(self.at);
+        let elapsed =
+            u64::try_from(elapsed.max(Duration::from_millis(1)).as_millis()).unwrap_or(u64::MAX);
+        let used = trees
+            .iter()
+            .map(|tree| {
+                let ran: u64 = tree
+                    .iter()
+                    .map(|(pid, ran)| ran.saturating_sub(self.ran.get(pid).copied().unwrap_or(0)))
+                    .sum();
+                ran.saturating_mul(1000) / elapsed
+            })
+            .collect();
+        self.at = now;
+        self.ran = trees.iter().flatten().copied().collect();
+        used
+    }
+}
+
+/// The processes of the tree of `root`, each with the time it has run.
+fn ran(system: &System, root: u32) -> Vec<(u32, u64)> {
+    let mut tree = tree::descendants(system, root);
+    tree.push(root);
+    tree.into_iter()
+        .filter_map(|pid| {
+            let process = system.process(Pid::from_u32(pid))?;
+            Some((pid, process.accumulated_cpu_time()))
+        })
+        .collect()
 }
 
 /// What the agent announces as the machine's free processor time and
@@ -182,7 +253,9 @@ pub struct Sampler {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Load {
     /// Measured on the machine at each sample: what every other program
-    /// leaves free, and its power. What `paapeos-agent` always does.
+    /// leaves free, and its power. What `paapeos-agent` always does. A
+    /// system that hides how busy its processors are (Android) leaves free
+    /// all that the agent's own tasks do not use.
     #[default]
     Measured,
     /// Always the same: for machines that share one host and must not see
@@ -221,12 +294,13 @@ impl Sampler {
             .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(0));
         Sampler {
             networks: sysinfo::Networks::new(),
+            own: system.cpus().is_empty().then(OwnUse::new),
             system,
             disks: Disks::new_with_refreshed_list(),
             work_dir,
             seq,
             load: Load::Measured,
-            power: Box::new(Sysfs::default()),
+            power: power::of_this_system(),
         }
     }
 
@@ -251,7 +325,7 @@ impl Sampler {
         self.system.refresh_cpu_usage();
         self.system.refresh_memory();
         self.disks.refresh(true);
-        let cores = u64::try_from(self.system.cpus().len()).unwrap_or(1).max(1);
+        let cores = u64::try_from(processors(&self.system)).unwrap_or(1).max(1);
         let busy = f64::from(self.system.global_cpu_usage().clamp(0.0, 100.0));
         #[allow(
             clippy::cast_possible_truncation,
@@ -259,7 +333,7 @@ impl Sampler {
             clippy::cast_precision_loss
         )]
         let cpu_free_millis = ((cores * 1000) as f64 * (100.0 - busy) / 100.0) as u64;
-        let usage = if running.is_empty() {
+        let mut usage = if running.is_empty() {
             Vec::new()
         } else {
             let roots: Vec<u32> = running.iter().map(|&(_, pid)| pid).collect();
@@ -276,6 +350,20 @@ impl Sampler {
                     }
                 })
                 .collect()
+        };
+        let cpu_free_millis = match &mut self.own {
+            None => cpu_free_millis,
+            Some(own) => {
+                let trees: Vec<_> = running
+                    .iter()
+                    .map(|&(_, pid)| ran(&self.system, pid))
+                    .collect();
+                let used = own.since_last(Instant::now(), &trees);
+                for (usage, millis) in usage.iter_mut().zip(&used) {
+                    usage.cpu_millis = *millis;
+                }
+                (cores * 1000).saturating_sub(used.iter().sum())
+            }
         };
         self.seq += 1;
         use paapeos_core::pool::InterfaceAddress;
@@ -375,6 +463,55 @@ mod tests {
         let (total, free) = disk_space(&disks, &std::env::temp_dir());
         assert!(total > 0);
         assert!(free <= total);
+    }
+
+    #[test]
+    fn own_use_is_the_time_the_tasks_ran_between_two_samples() {
+        let mut own = OwnUse::new();
+        let start = own.at;
+        let second = Duration::from_secs(1);
+        // Two processes of one attempt, both new, and one of another.
+        assert_eq!(
+            own.since_last(
+                start + second * 2,
+                &[vec![(10, 1500), (11, 500)], vec![(20, 0)]]
+            ),
+            [1000, 0]
+        );
+        // Only what they ran since counts; a process that ended is gone,
+        // and a number used again never counts backwards.
+        assert_eq!(
+            own.since_last(start + second * 3, &[vec![(10, 1750)], vec![(20, 100)]]),
+            [250, 100]
+        );
+        assert_eq!(
+            own.since_last(start + second * 4, &[vec![(10, 5)], vec![]]),
+            [0, 0]
+        );
+        assert_eq!(own.since_last(start, &[]), [0; 0], "no time went by");
+    }
+
+    #[test]
+    fn a_system_that_hides_its_load_leaves_free_what_the_tasks_do_not_use() {
+        assert!(processors(&System::new()) > 0, "counted without the list");
+        let mut sampler = Sampler::new(std::env::temp_dir());
+        sampler.own = Some(OwnUse::new());
+        let key = AttemptKey {
+            task: TaskId(1),
+            generation: 1,
+        };
+        let all = u64::try_from(processors(&sampler.system)).unwrap() * 1000;
+        assert_eq!(sampler.sample(&[]).cpu_free_millis, all);
+        // This test's own process stands for a task's: it works until the
+        // system has counted some of its time.
+        let busy = Instant::now();
+        while busy.elapsed() < Duration::from_millis(500) {
+            std::hint::black_box((0..10_000u64).sum::<u64>());
+        }
+        let sample = sampler.sample(&[(key, std::process::id())]);
+        let used = sample.usage[0].cpu_millis;
+        assert!(used > 0);
+        assert_eq!(sample.cpu_free_millis, all.saturating_sub(used));
     }
 
     #[test]

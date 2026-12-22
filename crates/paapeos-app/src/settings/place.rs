@@ -79,6 +79,7 @@ impl Service {
             ),
             SettingsPart::Certificates => (200, self.certificates_place(tx, &basis).await),
             SettingsPart::People => self.people_place(tx, &basis, item).await,
+            SettingsPart::Comms => self.comms_place(tx, &basis, item),
             SettingsPart::Interface => {
                 let server = merged.get("server").and_then(toml::Value::as_table);
                 let lang = server
@@ -109,6 +110,33 @@ impl Service {
                 Err(error) => (503, screens::refused(tx, &error.to_string())),
             },
             _ => (404, screens::refused(tx, "settings.not_here")),
+        }
+    }
+
+    fn comms_place(
+        &self,
+        tx: &Texts<'_>,
+        basis: &Basis<'_>,
+        item: Option<&str>,
+    ) -> (Status, Screen) {
+        let settings = self.comms().map(|comms| comms.settings());
+        let Some(item) = item else {
+            return (200, screens::comms(tx, basis, settings.as_deref()));
+        };
+        // A route is named by its place, counted from 1, as the actions do.
+        let route = item.parse::<usize>().ok().and_then(|number| {
+            let route = settings.as_ref()?.routes.get(number.checked_sub(1)?)?;
+            Some(screens::comms_route(
+                tx,
+                basis,
+                settings.as_deref()?,
+                number,
+                route,
+            ))
+        });
+        match route {
+            Some(screen) => (200, screen),
+            None => (404, screens::refused(tx, "settings.not_here")),
         }
     }
 

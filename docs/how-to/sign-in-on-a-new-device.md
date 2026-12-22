@@ -123,7 +123,8 @@ A program reads none of your messages, photos, study decks or files unless
 you tick them under **What it may read of yours** as you approve it
 ([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)). It then reads
 yours, never anyone else's, until you revoke the device or your own role
-changes; with **Messages** it can also reply as you. The **Devices** list
+changes; with **Messages** it can also reply as you, and with **Study decks**
+add, answer and remove decks and cards. The **Devices** list
 shows what each one reads. To change it, revoke the device and approve it
 again. `paapeos devices approve` grants nothing.
 

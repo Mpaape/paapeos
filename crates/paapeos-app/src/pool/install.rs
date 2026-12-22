@@ -321,6 +321,25 @@ impl Installers {
         }
     }
 
+    /// The version, once its release passed the signature check. Until then
+    /// `None`, and the release is read in the background: a heartbeat never
+    /// waits for it.
+    #[must_use]
+    pub fn checked_version(self: &Arc<Self>) -> Option<&str> {
+        match self.kept() {
+            Some(Ok(_)) => Some(&self.version),
+            Some(Err(_)) => None,
+            None => {
+                if self.reading.try_lock().is_ok() {
+                    let installers = Arc::clone(self);
+                    // The outcome is kept, and a failure is logged there.
+                    tokio::spawn(async move { installers.scripts().await.map(drop) });
+                }
+                None
+            }
+        }
+    }
+
     /// Both scripts, once the release is read and its signature checked.
     ///
     /// # Errors
@@ -610,5 +629,21 @@ mod tests {
         assert!(installers.scripts().await.is_err());
         assert!(installers.scripts().await.is_err());
         assert_eq!(refused.0.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn the_checked_version_is_read_in_the_background() {
+        let releases = Arc::new(Counting(AtomicUsize::new(0), Ok(release())));
+        let installers = Arc::new(Installers::new(releases.clone(), "1.2.3"));
+        assert_eq!(installers.checked_version(), None, "not read yet");
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while installers.checked_version().is_none() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the release is read without anybody asking for a script");
+        assert_eq!(installers.checked_version(), Some("1.2.3"));
+        assert_eq!(releases.0.load(Ordering::SeqCst), 1);
     }
 }

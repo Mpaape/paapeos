@@ -43,6 +43,7 @@ apply; see also [CONTRIBUTING.md](CONTRIBUTING.md).
 | `crates/paapeos-store` | internal database (redb): users, tokens, audit, history |
 | `crates/paapeos-app` | use cases; composes ports |
 | `crates/paapeos-providers` | adapters to real services |
+| `crates/paapeos-provenance` | the offline check of a release's signature (ADR 43), for the server and the agent |
 | `crates/paapeos-web` | HTTP API, MCP, web UI; route catalog is the single source |
 | `crates/paapeos-client` | Rust client for the API |
 | `crates/paapeos-cli` | `paapeos` command line and terminal UI |

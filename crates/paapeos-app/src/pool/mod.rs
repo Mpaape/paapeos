@@ -287,6 +287,9 @@ pub struct Pool {
     packages: Option<Arc<dyn paapeos_core::ports::StateStore>>,
     /// The one-line installers (ADR 43), when they are on.
     installers: Option<Arc<install::Installers>>,
+    /// When each machine was first asked to upgrade (`[pool.upgrade]`).
+    /// In memory: a restart of the server begins again.
+    upgrades: Mutex<BTreeMap<MachineId, u64>>,
 }
 
 impl Pool {
@@ -315,6 +318,7 @@ impl Pool {
             artifacts: None,
             packages: None,
             installers: None,
+            upgrades: Mutex::new(BTreeMap::new()),
         }
     }
 

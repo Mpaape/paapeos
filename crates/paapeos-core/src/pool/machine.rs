@@ -203,6 +203,9 @@ pub enum Os {
     Windows,
     /// FreeBSD.
     Freebsd,
+    /// Android: programs of its own, not Linux's, and always a phone
+    /// ([`Registration::is_phone`]).
+    Android,
     /// A system this build does not know, sent by a newer agent or server.
     /// Never parsed from text, refused in a registration, and never matched
     /// by the scheduler.
@@ -212,7 +215,7 @@ pub enum Os {
 
 impl Os {
     /// Every known system, in a stable order.
-    pub const ALL: [Os; 4] = [Os::Linux, Os::Macos, Os::Windows, Os::Freebsd];
+    pub const ALL: [Os; 5] = [Os::Linux, Os::Macos, Os::Windows, Os::Freebsd, Os::Android];
 
     /// The system's name in the API.
     #[must_use]
@@ -222,6 +225,7 @@ impl Os {
             Os::Macos => "macos",
             Os::Windows => "windows",
             Os::Freebsd => "freebsd",
+            Os::Android => "android",
             Os::Unknown => "unknown",
         }
     }
@@ -238,6 +242,8 @@ impl Os {
             Os::Windows
         } else if cfg!(target_os = "freebsd") {
             Os::Freebsd
+        } else if cfg!(target_os = "android") {
+            Os::Android
         } else {
             Os::Unknown
         }
@@ -264,6 +270,7 @@ impl std::str::FromStr for Os {
             "macos" | "darwin" | "osx" => Os::Macos,
             "windows" => Os::Windows,
             "freebsd" => Os::Freebsd,
+            "android" => Os::Android,
             _ => return Err(OsError(text.to_string())),
         })
     }
@@ -896,6 +903,13 @@ impl Registration {
         }
     }
 
+    /// Whether the machine is a phone: its agent said so, or it runs
+    /// Android.
+    #[must_use]
+    pub fn is_phone(&self) -> bool {
+        self.phone || self.os == Os::Android
+    }
+
     /// What the machine offers: its own [`Allocatable`], or all of its
     /// processors, memory and scratch space and one attempt per processor.
     #[must_use]
@@ -1108,7 +1122,7 @@ pub struct Machine {
     pub last_seen_unix: u64,
     /// The version of its agent, when it runs one.
     pub agent_version: Option<String>,
-    /// Whether it is a phone, as it registered.
+    /// Whether it is a phone ([`Registration::is_phone`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub phone: bool,
     /// The power limits it is still resting from.
@@ -1128,6 +1142,7 @@ impl Machine {
     #[must_use]
     pub fn new(id: MachineId, registration: Registration, origin: Origin, now: u64) -> Machine {
         let allocatable = registration.allocatable();
+        let phone = registration.is_phone();
         Machine {
             id,
             name: registration.name,
@@ -1150,7 +1165,7 @@ impl Machine {
             joined_unix: now,
             last_seen_unix: now,
             agent_version: registration.agent_version,
-            phone: registration.phone,
+            phone,
             resting: Resting::default(),
             version: 1,
         }
@@ -1411,6 +1426,18 @@ mod tests {
         assert!("unknown".parse::<Os>().is_err());
         assert_ne!(Arch::current(), Arch::Unknown, "the test machine is known");
         assert_ne!(Os::current(), Os::Unknown, "the test machine is known");
+    }
+
+    #[test]
+    fn a_machine_on_android_is_a_phone_whatever_its_agent_says() {
+        let android = Registration {
+            os: Os::Android,
+            ..registration()
+        };
+        android.validate().unwrap();
+        assert!(!android.phone && android.is_phone());
+        assert!(Machine::new(MachineId(1), android, Origin::Agent, 1).phone);
+        assert!(!registration().is_phone());
     }
 
     #[test]
