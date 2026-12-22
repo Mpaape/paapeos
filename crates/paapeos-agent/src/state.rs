@@ -145,6 +145,10 @@ pub struct State {
     /// The GPUs declared on `join`, for those the agent cannot detect.
     #[serde(default)]
     pub gpus: Vec<Gpu>,
+    /// Whether the machine is a phone (`join --phone`, or `phone = true`
+    /// here).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub phone: bool,
 }
 
 impl std::fmt::Debug for State {
@@ -359,6 +363,7 @@ mod tests {
                 crate::gpu::parse_declared("id=0,vendor=amd,memory=8GiB").unwrap(),
                 crate::gpu::parse_declared("id=1").unwrap(),
             ],
+            phone: true,
         }
     }
 

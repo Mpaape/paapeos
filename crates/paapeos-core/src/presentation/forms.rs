@@ -270,8 +270,8 @@ fn rule(field: &str, sentence: &str, fields: &[&str]) -> FieldError {
 pub mod task {
     use super::{choice, lines, number, pairs, required, text, FieldError, Problem, Values};
     use crate::pool::{
-        limits, Arch, ContainerSpec, EnvVar, GpuRequest, Input, Isolation, NetworkAccess, Priority,
-        ProcessSpec, Requirements, RetryPolicy, TaskRequest, TaskSpec,
+        limits, Arch, ContainerSpec, EnvVar, GpuRequest, Input, Isolation, NetworkAccess, PhoneUse,
+        Priority, ProcessSpec, Requirements, RetryPolicy, TaskRequest, TaskSpec,
     };
 
     /// The task's name.
@@ -641,7 +641,7 @@ pub mod task {
             runners: Vec::new(),
             isolation,
             network,
-            no_phones: false,
+            phones: PhoneUse::default(),
         };
         request.retry = retry;
         request.max_attempts = u32::try_from(max_attempts).unwrap_or(limits::ATTEMPTS_MAX);

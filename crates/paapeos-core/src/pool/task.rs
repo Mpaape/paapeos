@@ -6,6 +6,7 @@
 
 use super::attempt::RefusalKind;
 use super::machine::{Arch, Enforcement, Machine, MachineId, Os, RunnerKind};
+use super::policy::PhoneUse;
 use super::validate::{
     limits, truncate, validate_labels, validate_name, validate_payload, validate_range,
     validate_text, ValidationError, CLUSTER_LABEL_PREFIX,
@@ -212,12 +213,9 @@ pub struct Requirements {
     pub isolation: Isolation,
     /// Whether it may use the network.
     pub network: NetworkAccess,
-    /// Whether phones are left out ([`Machine::is_phone`]). A profile's
-    /// `phones` limits set it for the tasks bigger than they allow.
-    ///
-    /// [`Machine::is_phone`]: super::Machine::is_phone
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub no_phones: bool,
+    /// Whether phones may run it. The profile's `phones` decides, whatever
+    /// a request says.
+    pub phones: PhoneUse,
 }
 
 impl Default for Requirements {
@@ -235,7 +233,7 @@ impl Default for Requirements {
             runners: Vec::new(),
             isolation: Isolation::BestEffort,
             network: NetworkAccess::Allowed,
-            no_phones: false,
+            phones: PhoneUse::Never,
         }
     }
 }

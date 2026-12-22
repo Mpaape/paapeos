@@ -212,7 +212,7 @@ impl Agent {
             disk_free_bytes: 100 << 30,
             usage: Vec::new(),
             interfaces: Vec::new(),
-            battery: None,
+            power: None,
         };
         let body = json!({ "incarnation": self.incarnation, "sample": sample, "held": held });
         self.post(lab, "/api/v1/pool/heartbeat", &body).await

@@ -39,6 +39,7 @@ use super::capacity::{
     disk_available, free_but_disk, gpu_matches, pick_gpus, Availability, Holding, Resource,
 };
 use super::machine::{Arch, Connectivity, Limit, Machine, MachineId, Os, Platform, RunnerKind};
+use super::policy::{OnBattery, PhoneUse, PowerScope, PowerSettings};
 use super::task::{Task, TaskId, TaskState};
 use super::timing::Timing;
 use serde::{Deserialize, Serialize};
@@ -55,10 +56,52 @@ pub struct PoolView<'a> {
     pub now: u64,
     /// The pool's clocks.
     pub timing: &'a Timing,
+    /// `[pool.power]`.
+    pub power: &'a PowerSettings,
     /// Samples received before this moment do not count. After the server
     /// starts, it is set to the start: a machine takes new work only once
     /// it reported again, so the server knows what it runs.
     pub reconciled_since: u64,
+}
+
+impl PowerSettings {
+    /// Why the power and heat of `machine`'s newest sample keep new tasks
+    /// from it; empty when they do not.
+    #[must_use]
+    pub fn reasons(&self, machine: &Machine) -> Vec<Reason> {
+        let power = machine.power();
+        let ruled = machine.phone || (self.apply_to == PowerScope::Battery && power.is_some());
+        if !ruled {
+            return Vec::new();
+        }
+        let Some(power) = power else {
+            return vec![Reason::PowerUnknown];
+        };
+        let mut reasons = Vec::new();
+        if self.on_battery == OnBattery::Refuse {
+            match power.charging {
+                Some(true) => {}
+                Some(false) => reasons.push(Reason::OnBattery {
+                    percent: power.battery_percent,
+                }),
+                None if machine.phone => reasons.push(Reason::PowerUnknown),
+                None => {}
+            }
+        }
+        let resting = self.resting(machine.resting, Some(&power));
+        if let Some(percent) = power.battery_percent.filter(|_| resting.low) {
+            reasons.push(Reason::LowBattery {
+                percent,
+                min: self.min_battery_percent,
+            });
+        }
+        if resting.hot {
+            reasons.push(Reason::Hot {
+                millicelsius: power.temperature_millicelsius,
+            });
+        }
+        reasons
+    }
 }
 
 /// Why a machine was not chosen for a task.
@@ -75,18 +118,33 @@ pub enum Reason {
     NotReconciled,
     /// An operator is draining it.
     Draining,
-    /// It is running on its battery, not plugged in.
+    /// It is not plugged in, and `[pool.power]` refuses that.
     OnBattery {
-        /// The charge left, 0 to 100.
+        /// The charge left, 0 to 100, when it says.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        percent: Option<u8>,
+    },
+    /// Its charge is under `min_battery_percent`, or has not risen enough
+    /// above it again.
+    LowBattery {
+        /// The charge left.
         percent: u8,
+        /// The least `[pool.power]` asks for.
+        min: u8,
     },
-    /// Its battery is hot.
+    /// It is too hot, still cooling, or slowed down by the heat.
     Hot {
-        /// The battery's temperature, in thousandths of a degree Celsius.
-        millicelsius: i32,
+        /// Its battery's temperature, in thousandths of a degree Celsius,
+        /// when it says.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        millicelsius: Option<i32>,
     },
-    /// It is a phone, and the task is bigger than its profile gives phones.
+    /// A phone that does not say whether it is plugged in.
+    PowerUnknown,
+    /// It is a phone, and the task's profile leaves phones out.
     Phone,
+    /// It is not a phone, and the task's profile runs on phones only.
+    NotPhone,
     /// The architecture its tasks would run on is not the one the task
     /// needs.
     Arch {
@@ -170,8 +228,11 @@ impl Reason {
             Reason::NotReconciled => "not_reconciled",
             Reason::Draining => "draining",
             Reason::OnBattery { .. } => "on_battery",
+            Reason::LowBattery { .. } => "low_battery",
             Reason::Hot { .. } => "hot",
+            Reason::PowerUnknown => "power_unknown",
             Reason::Phone => "phone",
+            Reason::NotPhone => "not_phone",
             Reason::Arch { .. } => "arch",
             Reason::Os { .. } => "os",
             Reason::Runner => "runner",
@@ -397,16 +458,7 @@ fn static_reasons(
             }
             // Only what a machine says now counts: an old sample is no
             // news of its battery.
-            if let Some(battery) = machine.battery() {
-                if !battery.plugged {
-                    reasons.push(Reason::OnBattery {
-                        percent: battery.percent,
-                    });
-                }
-                if let Some(millicelsius) = battery.hot() {
-                    reasons.push(Reason::Hot { millicelsius });
-                }
-            }
+            reasons.extend(view.power.reasons(machine));
         }
         Connectivity::Stale => reasons.push(Reason::Stale),
         Connectivity::Offline | Connectivity::Unknown => reasons.push(Reason::Offline),
@@ -414,8 +466,10 @@ fn static_reasons(
     if machine.drain {
         reasons.push(Reason::Draining);
     }
-    if needs.no_phones && machine.is_phone() {
-        reasons.push(Reason::Phone);
+    match needs.phones {
+        PhoneUse::Never if machine.phone => reasons.push(Reason::Phone),
+        PhoneUse::Only if !machine.phone => reasons.push(Reason::NotPhone),
+        _ => {}
     }
     let runner = match choose_runner(task, machine) {
         Ok(runner) => Some(runner),

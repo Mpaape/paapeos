@@ -178,7 +178,7 @@ impl Agent {
                 disk_free_bytes: 80 << 30,
                 usage: Vec::new(),
                 interfaces: Vec::new(),
-                battery: None,
+                power: None,
             },
             held: Vec::new(),
         };

@@ -10,8 +10,8 @@ use paapeos_core::api::pool::{
 };
 use paapeos_core::model::Role;
 use paapeos_core::pool::{
-    Arch, AttemptRef, AttemptState, Battery, Connectivity, EnvVar, Isolation, Joined, LogStream,
-    Os, Outcome, Priority, ProcessSpec, Profile, RefusalKind, Registration, RetryPolicy,
+    Arch, AttemptRef, AttemptState, Connectivity, EnvVar, Isolation, Joined, LogStream, Os,
+    Outcome, Power, Priority, ProcessSpec, Profile, RefusalKind, Registration, RetryPolicy,
     RunnerKind, Sample, StoreResult, Submission, Submitted, TaskQuery, TaskRequest, TaskSpec,
     TaskState,
 };
@@ -228,7 +228,7 @@ impl Agent {
             disk_free_bytes: 100 << 30,
             usage: Vec::new(),
             interfaces: Vec::new(),
-            battery: None,
+            power: None,
         }
     }
 
@@ -798,23 +798,26 @@ async fn a_second_enrolment_of_the_same_machine_replaces_the_first() {
     assert_eq!(kind(late), PoolRefusalKind::OldIncarnation);
 }
 
-// ------------------------------------------------------------- the machine's battery
+// ------------------------------------------------------------- the machine's power
 
 #[tokio::test]
-async fn an_impossible_battery_report_is_refused() {
+async fn an_impossible_power_report_is_refused_and_heat_is_remembered() {
     let lab = lab();
     let pool = &lab.pool;
     let mut agent = Agent::enrol(pool, "phone").await;
-    for (percent, temperature_millicelsius, accepted) in [
-        (101, None, false),
-        (50, Some(900_000), false),
-        (50, Some(30_000), true),
+    for (percent, celsius, accepted, hot) in [
+        (101, 30, false, false),
+        (50, 900, false, false),
+        (50, 46, true, true),
+        // Still cooling: not 3 degrees under the limit yet.
+        (50, 43, true, true),
+        (50, 40, true, false),
     ] {
         let sample = Sample {
-            battery: Some(Battery {
-                percent,
-                plugged: false,
-                temperature_millicelsius,
+            power: Some(Power {
+                battery_percent: Some(percent),
+                temperature_millicelsius: Some(celsius * 1000),
+                ..Power::default()
             }),
             ..agent.sample()
         };
@@ -829,9 +832,9 @@ async fn an_impossible_battery_report_is_refused() {
         } else {
             assert_eq!(kind(answer), PoolRefusalKind::Invalid);
         }
+        let machine = pool.machine(agent.id).await.unwrap().machine;
+        assert_eq!(machine.resting.hot, hot, "{celsius}");
     }
-    let machine = pool.machine(agent.id).await.unwrap().machine;
-    assert!(machine.held_back_by_battery());
 }
 
 // ------------------------------------------------------------- the agent's clocks

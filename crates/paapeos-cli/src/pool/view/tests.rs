@@ -78,7 +78,7 @@ pub(crate) fn machine_view() -> MachineView {
                 disk_free_bytes: 80 << 30,
                 usage: Vec::new(),
                 interfaces: Vec::new(),
-                battery: None,
+                power: None,
             },
             1_000_096,
         )
@@ -387,27 +387,22 @@ fn output_joins_split_lines_and_cannot_drive_the_terminal() {
 }
 
 #[test]
-fn a_machine_s_battery_is_part_of_its_state() {
+fn a_machine_s_power_is_part_of_its_state() {
     let texts = en();
     let mut view = machine_view();
-    let battery = paapeos_core::pool::Battery {
-        percent: 58,
-        plugged: true,
+    view.machine.phone = true;
+    view.machine.sample.as_mut().unwrap().power = Some(paapeos_core::pool::Power {
+        battery_percent: Some(58),
+        charging: Some(false),
         temperature_millicelsius: Some(30_600),
-    };
-    view.machine.sample.as_mut().unwrap().battery = Some(battery);
-    let state = machine_state(&texts, &view);
-    assert_eq!(state.label, "Online · battery 58% · 31 °C");
-    assert_eq!(state.health, Health::Up);
-    assert!(takes_work(&view));
-    view.machine.sample.as_mut().unwrap().battery = Some(paapeos_core::pool::Battery {
-        plugged: false,
-        ..battery
+        throttled: false,
     });
     let state = machine_state(&texts, &view);
-    assert_eq!(state.label, "Online · on battery 58% · 31 °C");
-    assert_eq!(state.health, Health::Degraded);
-    assert!(!takes_work(&view));
+    assert_eq!(
+        state.label,
+        "Online · phone · battery 58% · not plugged in · 31 °C"
+    );
+    assert_eq!(state.health, Health::Up);
 }
 
 #[test]
@@ -579,8 +574,12 @@ fn every_text_of_the_pool_exists_in_every_language() {
         "not_reconciled",
         "draining",
         "on_battery",
+        "low_battery",
         "hot",
+        "throttled",
+        "power_unknown",
         "phone",
+        "not_phone",
         "runner",
         "unknown",
     ] {

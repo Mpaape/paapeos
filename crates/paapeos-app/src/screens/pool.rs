@@ -16,8 +16,8 @@ use paapeos_core::api::pool::{
 };
 use paapeos_core::model::{time, Health, Module};
 use paapeos_core::pool::{
-    limits, Arch, Attempt, AttemptState, Battery, Connectivity, Input, Isolation, LogCursor,
-    LogStream, MachineId, NetworkAccess, Os, Priority, Reason, Resource, RetryPolicy, Score, Task,
+    limits, Arch, Attempt, AttemptState, Connectivity, Input, Isolation, LogCursor, LogStream,
+    MachineId, NetworkAccess, Os, Power, Priority, Reason, Resource, RetryPolicy, Score, Task,
     TaskId, TaskSpec, TaskState, Verdict,
 };
 use paapeos_core::presentation::format;
@@ -285,15 +285,21 @@ impl Texts<'_> {
             Reason::Stale => self.t("pool.reason.stale"),
             Reason::NotReconciled => self.t("pool.reason.not_reconciled"),
             Reason::Draining => self.t("pool.reason.draining"),
-            Reason::OnBattery { percent } => self.fill(
-                "pool.reason.on_battery",
-                &[("percent", &percent.to_string())],
+            Reason::OnBattery { .. } => self.t("pool.reason.on_battery"),
+            Reason::LowBattery { percent, min } => self.fill(
+                "pool.reason.low_battery",
+                &[("percent", &percent.to_string()), ("min", &min.to_string())],
             ),
-            Reason::Hot { millicelsius } => self.fill(
+            Reason::Hot {
+                millicelsius: Some(millicelsius),
+            } => self.fill(
                 "pool.reason.hot",
-                &[("degrees", &Battery::celsius(*millicelsius).to_string())],
+                &[("degrees", &Power::celsius(*millicelsius).to_string())],
             ),
+            Reason::Hot { .. } => self.t("pool.reason.throttled"),
+            Reason::PowerUnknown => self.t("pool.reason.power_unknown"),
             Reason::Phone => self.t("pool.reason.phone"),
+            Reason::NotPhone => self.t("pool.reason.not_phone"),
             Reason::Runner => self.t("pool.reason.runner"),
             Reason::Arch { wanted, has } => self.fill(
                 "pool.reason.arch",
@@ -441,33 +447,45 @@ fn attempt_health(state: AttemptState) -> Health {
 }
 
 /// How a machine's state is coloured, and named: whether the server hears
-/// from it, whether it is drained, and what its battery says.
+/// from it, and whether it is drained, followed by what it says of its
+/// power.
 fn machine_status(tx: &Texts, view: &MachineView) -> Cell {
-    let held_back = view.machine.drain || view.machine.held_back_by_battery();
     let health = match view.connectivity {
-        Connectivity::Online if held_back => Health::Degraded,
+        Connectivity::Online if view.machine.drain => Health::Degraded,
         Connectivity::Online => Health::Up,
         Connectivity::Stale => Health::Degraded,
         Connectivity::Offline => Health::Down,
         _ => Health::Unknown,
     };
-    let mut label = tx.t(view.connectivity.text_key());
+    let mut parts = vec![tx.t(view.connectivity.text_key())];
     if view.machine.drain {
-        label = format!("{label} · {}", tx.t("pool.draining"));
+        parts.push(tx.t("pool.draining"));
     }
-    if let Some(battery) = view.machine.battery() {
-        let key = if battery.plugged {
-            "pool.battery"
-        } else {
-            "pool.battery_unplugged"
-        };
-        let charge = tx.fill(key, &[("percent", &battery.percent.to_string())]);
-        label = format!("{label} · {charge}");
-        if let Some(millicelsius) = battery.temperature_millicelsius {
-            label = format!("{label} · {} °C", Battery::celsius(millicelsius));
+    if view.machine.phone {
+        parts.push(tx.t("pool.phone"));
+    }
+    if let Some(power) = view.machine.power() {
+        if let Some(percent) = power.battery_percent {
+            parts.push(tx.fill("pool.battery", &[("percent", &percent.to_string())]));
+        }
+        if let Some(charging) = power.charging {
+            parts.push(tx.t(if charging {
+                "pool.plugged"
+            } else {
+                "pool.unplugged"
+            }));
+        }
+        if let Some(millicelsius) = power.temperature_millicelsius {
+            parts.push(format!("{} °C", Power::celsius(millicelsius)));
+        }
+        if power.throttled {
+            parts.push(tx.t("pool.reason.throttled"));
         }
     }
-    Cell::Status { health, label }
+    Cell::Status {
+        health,
+        label: parts.join(" · "),
+    }
 }
 
 /// The share of `total` that is not `free`, in percent; `None` when there
@@ -634,11 +652,7 @@ fn machines_card(tx: &Texts, machines: &[MachineView]) -> Card {
 fn capacity_card(tx: &Texts, machines: &[MachineView]) -> Card {
     let working: Vec<&MachineView> = machines
         .iter()
-        .filter(|view| {
-            view.connectivity == Connectivity::Online
-                && !view.machine.drain
-                && !view.machine.held_back_by_battery()
-        })
+        .filter(|view| view.connectivity == Connectivity::Online && !view.machine.drain)
         .collect();
     let sum =
         |value: fn(&MachineView) -> u64| -> u64 { working.iter().map(|view| value(view)).sum() };

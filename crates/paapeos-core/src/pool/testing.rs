@@ -37,7 +37,7 @@ pub(crate) fn online(machine: Machine) -> Machine {
         disk_free_bytes: machine.allocatable.disk_bytes,
         usage: Vec::new(),
         interfaces: Vec::new(),
-        battery: None,
+        power: None,
     };
     machine.with_sample(sample, NOW).unwrap()
 }
@@ -76,6 +76,12 @@ pub(crate) fn timing() -> Timing {
     Timing::default()
 }
 
+/// The `[pool.power]` of the tests: the defaults.
+fn rules() -> &'static PowerSettings {
+    static RULES: std::sync::OnceLock<PowerSettings> = std::sync::OnceLock::new();
+    RULES.get_or_init(PowerSettings::default)
+}
+
 /// A view of `machines` and `holdings` at `NOW`, reconciled since long ago.
 pub(crate) fn view<'a>(
     machines: &'a [Machine],
@@ -87,6 +93,7 @@ pub(crate) fn view<'a>(
         holdings,
         now: NOW,
         timing,
+        power: rules(),
         reconciled_since: 0,
     }
 }
