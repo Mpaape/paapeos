@@ -336,6 +336,9 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/tasks/{id}/artifacts/{generation}/{*name}` | api | read | One complete artifact, as a download |
 | `POST` | `/api/v1/tasks/{id}/cancel` | api | act | Cancel a task; one that runs stops when its machine confirms; operator only, audited |
 | `POST` | `/api/v1/tasks/{id}/retry` | api | act | Run again a task whose last attempt is uncertain, knowing it may run twice; operator only, audited |
+| `PUT` | `/api/v1/pool/bundles/{digest}` | api | act | A piece of an input bundle, named sha256:<hex> (?offset=, &last=true with the last), at most 1 MiB; operator only, audited |
+| `GET` | `/api/v1/pool/bundles` | api | read | The input bundles the server keeps, with their size and whether they are complete |
+| `DELETE` | `/api/v1/pool/bundles/{digest}` | api | act | Remove an input bundle no unfinished task names; operator only, audited |
 | `POST` | `/api/v1/pool/join` | api | public | A machine joins with an enrolment token and gets its own credential, shown once |
 | `POST` | `/api/v1/pool/session` | api | machine | The machine's agent started: a new incarnation; what the previous start held is settled |
 | `POST` | `/api/v1/pool/heartbeat` | api | machine | The machine's load and the attempts it holds; renews leases, names what to kill or cancel |
@@ -343,6 +346,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/api/v1/pool/attempts/start` | api | machine | May the machine run the attempt it fetched now; its lease starts |
 | `POST` | `/api/v1/pool/attempts/logs` | api | machine | Output of the machine's current attempt, in numbered pieces |
 | `PUT` | `/api/v1/pool/attempts/artifacts` | api | machine | A piece of a file the machine's current attempt left (?task=&generation=&machine=&incarnation=&name=&offset=, &sha256= with the last), at most 1 MiB |
+| `GET` | `/api/v1/pool/attempts/bundles/{digest}` | api | machine | An input bundle named by the machine's current attempt, as a download |
 | `POST` | `/api/v1/pool/attempts/report` | api | machine | How the machine's current attempt ended |
 
 ### Apps, sections, events and notifications

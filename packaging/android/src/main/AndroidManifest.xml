@@ -16,9 +16,9 @@
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:label="paapeOS"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
-        android:theme="@style/Theme.AppCompat.DayNight.NoActionBar"
-        android:usesCleartextTraffic="true">
+        android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
         <activity
             android:name=".WryActivity"
             android:configChanges="keyboardHidden|orientation|screenSize"

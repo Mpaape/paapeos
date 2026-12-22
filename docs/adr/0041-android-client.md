@@ -88,6 +88,22 @@ recreates it, after a restart for example. The digest of the last invitation
 the device used up is kept beside the server's address, and that invitation
 is passed over, so the application goes to its server.
 
+**The authorities the person installed** (amended for issue 72). Many houses
+sign their server's certificate with an authority of their own (ADR 33). The
+client trusts, beside the public authorities, those a person added in
+Android's settings: it reads them from the system's store at each attempt to
+connect, and the package's network security configuration says the same to
+the web views. The person chose them on their own phone, with the system's
+warning, and the client talks to one server, whose address they typed; names,
+dates and signatures are checked as before. On a managed phone, or in a work
+profile, its administrator may add authorities too, and could then read what
+this client sends, as with the phone's browser: whoever manages a device is
+trusted with it. When nobody known signed the certificate, the client says so
+and how to install the authority; it never offers to go on without. The
+person then compares the fingerprint of what the phone installed, not the one
+the server's page shows: that page and the file come over the connection
+that could not be verified.
+
 ## Consequences
 
 - A device can restore its sign-in after the Android process or phone
