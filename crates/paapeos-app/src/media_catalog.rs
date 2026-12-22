@@ -1,30 +1,40 @@
-//! Direct-play media catalogue. The requester must have the same signed-in
-//! read role that exposes the household media module.
+//! Direct-play media catalogue, for whoever signed in, over the sources they
+//! are given: a member only those a rule of access grants them (ADR 49).
 
 use crate::Service;
 use futures::future::join_all;
 use paapeos_core::media_catalog::{Catalog, CatalogPage, CatalogSource, MediaContent};
+use paapeos_core::model::Role;
 use paapeos_core::people::Asker;
 use paapeos_core::ports::{MediaProvider, ProviderError, ProviderResult};
 
-fn allowed(asker: &Asker) -> ProviderResult<()> {
-    if asker.principal().is_some_and(|who| who.role.may_read()) {
-        Ok(())
-    } else {
-        Err(ProviderError::Unauthorized(
-            "sign in as a media reader".into(),
-        ))
-    }
-}
-
 impl Service {
+    /// Whether `role` browses media here: who reads every module, and who
+    /// else signed in where the service was cut for them, so that its sources
+    /// are the ones granted to them.
+    pub(crate) fn browses_media(&self, role: Role) -> bool {
+        role.may_read() || (role.for_people() && self.view.is_some())
+    }
+
+    fn allowed(&self, asker: &Asker) -> ProviderResult<()> {
+        if asker
+            .principal()
+            .is_some_and(|who| self.browses_media(who.role))
+        {
+            Ok(())
+        } else {
+            Err(ProviderError::Unauthorized("sign in first".into()))
+        }
+    }
+
     /// Read the catalogue libraries of all configured playback sources.
     ///
     /// # Errors
     ///
-    /// A requester who does not have media read access is refused.
+    /// A requester who did not sign in as a person, or their program, is
+    /// refused.
     pub async fn media_catalog(&self, asker: &Asker) -> ProviderResult<Catalog> {
-        allowed(asker)?;
+        self.allowed(asker)?;
         let sources = self.providers.media.iter().filter_map(|provider| {
             let id = provider.catalog_id()?.to_owned();
             Some(async move {
@@ -58,7 +68,7 @@ impl Service {
     ///
     /// # Errors
     ///
-    /// A requester without media read access, an unknown source, or a provider failure.
+    /// A requester who did not sign in, an unknown source, or a provider failure.
     pub async fn media_catalog_items(
         &self,
         asker: &Asker,
@@ -67,7 +77,7 @@ impl Service {
         offset: usize,
         limit: usize,
     ) -> ProviderResult<CatalogPage> {
-        allowed(asker)?;
+        self.allowed(asker)?;
         self.catalog_source(source)?
             .catalog_items(library, offset, limit.clamp(1, 100))
             .await
@@ -77,7 +87,7 @@ impl Service {
     ///
     /// # Errors
     ///
-    /// A requester without media read access, an unknown item, or a provider failure.
+    /// A requester who did not sign in, an unknown item, or a provider failure.
     pub async fn media_catalog_open(
         &self,
         asker: &Asker,
@@ -85,7 +95,7 @@ impl Service {
         library: &str,
         item: &str,
     ) -> ProviderResult<MediaContent> {
-        allowed(asker)?;
+        self.allowed(asker)?;
         self.catalog_source(source)?.open_media(library, item).await
     }
 }

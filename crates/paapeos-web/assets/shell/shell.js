@@ -318,8 +318,9 @@
   /* ---------- opening an app ---------- */
   function activate(el, from) {
     if (!el) return;
-    remember(el.dataset.key);
     const open = el.dataset.open || '';
+    if (open === 'none') return; // a name and a state alone
+    remember(el.dataset.key);
     if (open === 'url') { window.open(el.getAttribute('href'), '_blank', 'noopener,noreferrer'); return; }
     if (SHELL.open && SHELL.open(open, el, from)) return;
     location.href = el.getAttribute('href');
@@ -487,6 +488,7 @@
     if (app) {
       if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
       e.preventDefault(); dropHint();
+      if (app.dataset.open === 'none') return;
       const from = LY ? LY.opener : app;
       if (app.dataset.open !== 'url' && LY) {
         /* the app takes the layer's place in history: one back closes it */
