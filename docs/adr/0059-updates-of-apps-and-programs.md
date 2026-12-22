@@ -123,7 +123,20 @@ The version code is derived from the version, so it only grows:
 is 99 for a release, `N` for `alpha.N`, `30 + N` for `beta.N` and `60 + N`
 for `rc.N`.
 
-### 8. Left for later
+### 8. A release writes the index
+
+The job that writes the package managers' files, which has no token, writes
+`index.json` too: one entry per program of the release and per app under
+`examples/`. It reads the index of the latest release, verified against that
+release's signed `SHA256SUMS`, carries over what did not change and applies
+`Index::successor`, so a release cannot lower a version or publish other
+files under one. Only "not found" means there is no index before.
+
+A program's `server.min` is `<major>.<minor>.0`, or the release itself for a
+pre-release before it, since a server at `0.14.0-rc.1` is older than
+`0.14.0`. An app without `app.paapeos` works with any server (`0.0.0`).
+
+### 9. Left for later
 
 Releasing one program alone (the index already carries unchanged entries
 over), the Android TV package in releases, the desktop and television clients
