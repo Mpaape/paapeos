@@ -3,6 +3,7 @@
 //! the forms that change them. Every button and form is an action of the
 //! catalog; nothing here shows a token.
 
+use super::access::{may_use, Thing};
 use super::{asking, button, call, header, open, screen, test_or_save, text_field, Basis, Texts};
 use crate::actions::catalog::{
     PEOPLE_ADD, PEOPLE_END_SESSION, PEOPLE_LINK, PEOPLE_REMOVE, PEOPLE_REVOKE, PEOPLE_SET,
@@ -245,6 +246,7 @@ pub fn person(
     data: &People<'_>,
     person: &Person,
     services: &[ServiceEntry],
+    things: &[Thing],
 ) -> Screen {
     let may = may_change(tx, basis);
     let version = basis.current.version;
@@ -274,6 +276,7 @@ pub fn person(
         ],
     });
     blocks.push(sees(tx, basis, person, may));
+    blocks.extend(may_use(tx, basis, person, things));
     blocks.push(Block::Table {
         title: tx.t("settings.person_devices"),
         note: Some(tx.t("settings.person_devices_note")),
@@ -623,7 +626,7 @@ person = "ana"
             .unwrap()];
         let ana = roster.get("ana").unwrap();
         let opened = with(Role::Operator, |tx| {
-            person(tx, &basis, &data, ana, &services)
+            person(tx, &basis, &data, ana, &services, &[])
         });
         let text = json(&opened);
         for wanted in [
@@ -666,7 +669,7 @@ person = "ana"
         assert!(!text.contains(PEOPLE_REVOKE));
         let ana = roster.get("ana").unwrap();
         let text = json(&with(Role::Viewer, |tx| {
-            person(tx, &basis, &data, ana, &[])
+            person(tx, &basis, &data, ana, &[], &[])
         }));
         for refused in [PEOPLE_SET, PEOPLE_REMOVE, PEOPLE_LINK, "/device?for="] {
             assert!(!text.contains(refused), "{refused}");
@@ -693,7 +696,7 @@ person = "ana"
         };
         let ops = roster.get("ops").unwrap();
         let text = json(&with(Role::Operator, |tx| {
-            person(tx, &basis, &data, ops, &[])
+            person(tx, &basis, &data, ops, &[], &[])
         }));
         assert!(text.contains("/device?for=ops"), "{text}");
     }
