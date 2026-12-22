@@ -155,6 +155,38 @@ the same escaping and privacy precautions as for the covers. Anyone with
 the package can read them. A snapshot cannot start a stream. Use the
 Media tab with a server that supports playback for that.
 
+## Browse, play and request a title
+
+Open Library and select a film or episode. Check the title, synopsis and
+duration, then choose Play. Return stops playback, and a second Return
+restores the selected title. Activity holds the queues and request status.
+The server reads the original file in ranges. Decoding happens on the
+device, with no server transcoding. On Tizen the native player handles
+tracks. In a browser, use the TV page on the same HTTPS origin as the
+server. A secure, HTTP-only cookie is restricted to the stream path.
+Playback requires an approved device session and a compatible file.
+
+Direct play never starts a conversion, including after an unsupported-codec
+error. To make a compatible version explicitly, use the optional
+[Studio video presets](set-up-the-studio.md) and choose a pool profile
+restricted to a worker that may encode video. This is a separate FFmpeg
+job. Keep the NAS out of the profile. Add the resulting file to the
+library for direct playback. Leave the presets unconfigured to offer only
+the original files.
+
+With a request service configured, choose Request a title, search for a
+film or series and review its status. The initial action is Cancel.
+Confirming a series requests every season. The server checks availability
+again before submission and audits the action. The phone and desktop use
+the visual shell, which keeps groups, search and pinned apps separate.
+
+An operator may grant only this write to a viewer device. Set
+`PAAPEOS_MEDIA_REQUEST_SESSIONS` on the server to a comma-separated list of
+approved device session IDs, then restart the server. Identify the device
+in the sessions list. Never enter access tokens here. The default grants
+no viewer writes. Revoking a session also revokes its ability to request.
+Remove retired IDs from this setting when devices are replaced.
+
 ## Sign and install
 
 A television installs a package only when it is signed by an author

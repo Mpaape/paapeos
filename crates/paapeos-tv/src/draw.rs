@@ -214,7 +214,10 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
             r#"<article class="item {shape}" id="{}">"#,
             item_id(Position { row, column })
         );
-        if matches!(item.leads, crate::page::Leads::Nowhere)
+        if matches!(
+            item.leads,
+            crate::page::Leads::Media(crate::media::Target::Film { .. })
+        ) || matches!(item.leads, crate::page::Leads::Nowhere)
             && part.shape == Shape::Poster
             && item.subtitle.is_none()
             && item.eyebrow.is_none()

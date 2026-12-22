@@ -15,6 +15,7 @@ pub(crate) mod home;
 pub(crate) mod install;
 pub(crate) mod mcp;
 pub(crate) mod media_catalog;
+pub(crate) mod media_requests;
 pub(crate) mod messages;
 pub(crate) mod network;
 pub(crate) mod pages;

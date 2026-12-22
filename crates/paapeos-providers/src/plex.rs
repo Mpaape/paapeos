@@ -134,7 +134,16 @@ impl MediaProvider for Plex {
                 let title = text(item, "/title")?;
                 let title = text(item, "/grandparentTitle")
                     .map_or_else(|| title.clone(), |series| format!("{series} · {title}"));
-                Some(CatalogItem { id, title })
+                Some(CatalogItem {
+                    id,
+                    title,
+                    year: item.get("year").and_then(Value::as_u64),
+                    summary: text(item, "/summary").map(|s| s.chars().take(600).collect()),
+                    minutes: item
+                        .get("duration")
+                        .and_then(Value::as_u64)
+                        .map(|v| v.div_ceil(60_000)),
+                })
             })
             .collect();
         let next = offset.saturating_add(metadata.len());

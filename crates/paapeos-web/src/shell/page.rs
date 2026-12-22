@@ -153,6 +153,45 @@ fn pile(icon: &str) -> Html {
     html! { span class="pile" { (tile(&icons::Icon::Glyph(icon.to_string()))) } }
 }
 
+/// Each section has two destinations. Its name opens the whole group.
+/// The adjacent arrow goes straight to the section screen when the user
+/// has kept it here. Never choose an arbitrary external app as the shortcut.
+fn group_entry(tx: &Tx<'_>, home: &Home, group: &super::home::Group) -> Html {
+    let mark = group.mark(&home.items);
+    let members = group.items.iter().map(|i| &home.items[*i]);
+    let primary = members.clone().find(|app| {
+        app.section.as_ref() == Some(&group.id)
+            && matches!(app.open, Open::Module(_) | Open::Section(_))
+            && !app.key.starts_with("app:")
+    });
+    let preview = members
+        .filter(|app| primary.is_none_or(|main| main.key != app.key))
+        .take(2)
+        .map(|app| app.name.as_str())
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ");
+    html! {
+        div class="group-entry" {
+            button class="hi mv" data-group=(group.id) aria-haspopup="dialog"
+                aria-label=(format!("{}, {}{}", group.name, tx.t("shell.group"), state_label(tx, mark))) {
+                (pile(&group.icon)) (badge(mark)) i class="rm" aria-hidden="true" {}
+                span class="group-name" {
+                    span class="nm" { (group.name) }
+                    @if !preview.is_empty() { small { (preview) } }
+                }
+            }
+            @if let Some(item) = primary {
+                @let label = format!("{} {}", tx.t("shell.open"), item.name);
+                a class="open-section" href=(href(&item.open).0)
+                    data-key=(item.key) data-open=(opens(&item.open)) data-name=(item.name)
+                    aria-label=(label) title=(label) {
+                    (line("chev"))
+                }
+            }
+        }
+    }
+}
+
 /// The page.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn render(input: &PageInput<'_>) -> Html {
@@ -344,22 +383,27 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                         time id="clock" {}
                     }
                     div id="offline" role="status" hidden {}
-                    main id="pages" aria-label=(tx.t("shell.home")) {
-                        @for (p, page) in home.pages.iter().enumerate() {
-                            section class="pg" aria-label=(tx.t("shell.page").replace("{n}", &(p + 1).to_string())) {
-                                @for g in page {
-                                    @let group = &home.groups[*g];
-                                    @let mark = group.mark(&home.items);
-                                    button class="hi mv" data-group=(group.id) aria-haspopup="dialog"
-                                        aria-label=(format!("{}, {}{}", group.name, tx.t("shell.group"), state_label(&tx, mark))) {
-                                        (pile(&group.icon)) (badge(mark)) i class="rm" aria-hidden="true" {}
-                                        span class="nm" { (group.name) }
+                    main id="workspace" aria-label=(tx.t("shell.home")) {
+                        h1 class="wordmark" { "paape" span { "OS" } }
+                        button class="finder" data-sys="search" aria-haspopup="dialog" {
+                            (line("search")) (tx.t("shell.search_placeholder"))
+                            kbd { "Ctrl K" }
+                        }
+                        div class="page-heading" {
+                            h2 { (tx.t("shell.kind.group")) }
+                            nav id="dots" aria-label=(tx.t("shell.pages")) {}
+                        }
+                        div id="pages" {
+                            @for (p, page) in home.pages.iter().enumerate() {
+                                section class="pg" aria-label=(tx.t("shell.page").replace("{n}", &(p + 1).to_string())) {
+                                    @for g in page {
+                                        (group_entry(&tx, home, &home.groups[*g]))
                                     }
                                 }
                             }
                         }
+                        p id="hint" hidden data-phone=(tx.t("shell.first_hint_phone")) { (hint) }
                     }
-                    nav id="dots" aria-label=(tx.t("shell.pages")) {}
                     div id="wins" {}
                     nav id="dock" aria-label=(tx.t("shell.dock")) {
                         button class="di sys" data-sys="search" aria-label=(tx.t("shell.search")) aria-haspopup="dialog" {
@@ -376,7 +420,6 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                         // the dock holds All apps, the apps you pinned and
                         // the windows that are open.
                     }
-                    p id="hint" hidden data-phone=(tx.t("shell.first_hint_phone")) { (hint) }
                     div id="layers" {}
                     div id="toast" role="status" aria-live="polite" {}
                     div id="say" class="vh" role="status" aria-live="assertive" {}

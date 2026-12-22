@@ -52,9 +52,23 @@ fn server_with_providers<S>(
 where
     S: SessionStore + AuditLog + 'static,
 {
+    server_with_requests(store, persistent, raw, providers, "")
+}
+
+fn server_with_requests<S>(
+    store: &Arc<S>,
+    persistent: bool,
+    raw: &str,
+    providers: Providers,
+    sessions: &str,
+) -> Router
+where
+    S: SessionStore + AuditLog + 'static,
+{
     let settings: auth::AuthSettings = toml::from_str(raw).unwrap();
-    let service =
-        Service::new(providers, Vec::new(), Duration::from_millis(200)).with_audit(store.clone());
+    let service = Service::new(providers, Vec::new(), Duration::from_millis(200))
+        .with_audit(store.clone())
+        .with_media_request_sessions(sessions);
     router(AppState {
         service: Arc::new(service),
         adapters: Vec::new(),
@@ -226,6 +240,9 @@ impl paapeos_core::ports::MediaProvider for MediaFixture {
             items: vec![paapeos_core::media_catalog::CatalogItem {
                 id: "2".into(),
                 title: "Film".into(),
+                year: Some(2024),
+                minutes: Some(97),
+                summary: Some("A film.".into()),
             }],
             next_offset: None,
         })
@@ -310,6 +327,19 @@ async fn native_media_ticket_is_scoped_to_one_stream_and_live_device() {
     )
     .await;
     assert_eq!(items.json()["items"][0]["title"], "Film");
+    let browser = device_post(
+        &router,
+        play,
+        token,
+        serde_json::json!({"library":"1","item":"2","browser":true}),
+    )
+    .await;
+    assert_eq!(browser.status, StatusCode::OK);
+    assert!(browser.json().get("cookie").is_none());
+    let set = browser.headers["set-cookie"].to_str().unwrap();
+    let route = browser.json()["path"].as_str().unwrap().to_owned();
+    assert!(set.contains(&format!("Path={route}; Secure; HttpOnly; SameSite=Strict")));
+    assert!(!set.contains(token));
     let ticket = device_post(&router, play, token, selection.clone()).await;
     assert_eq!(ticket.status, StatusCode::OK, "{}", ticket.body);
     let ticket = ticket.json();
@@ -2367,4 +2397,136 @@ async fn an_operator_lets_a_device_in_for_a_person_with_their_role() {
     )
     .await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+}
+
+#[tokio::test]
+async fn media_requests_are_granted_to_one_live_viewer_device_only() {
+    use paapeos_core::media_requests::{Availability, Kind, Match};
+    use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Requests(AtomicUsize);
+    #[paapeos_core::async_trait]
+    impl paapeos_core::ports::RequestProvider for Requests {
+        fn name(&self) -> String {
+            "Library requests".into()
+        }
+        fn request_id(&self) -> Option<&str> {
+            Some("films")
+        }
+        async fn requests(&self) -> ProviderResult<paapeos_core::model::Requests> {
+            unreachable!()
+        }
+        async fn search_titles(&self, q: &str) -> ProviderResult<Vec<Match>> {
+            Ok(vec![Match {
+                id: 5,
+                kind: Kind::Tv,
+                title: q.into(),
+                year: "2025".into(),
+                summary: String::new(),
+                state: Availability::Missing,
+            }])
+        }
+        async fn request_title(&self, kind: Kind, id: u64) -> ProviderResult<Availability> {
+            assert_eq!((kind, id), (Kind::Tv, 5));
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(Availability::Requested)
+        }
+    }
+    async fn approve(router: &Router, name: &str) -> Value {
+        let code = ask_for_a_code(router, name).await;
+        let approval = device_post(
+            router,
+            "/api/v1/device/approve",
+            OPERATOR,
+            json!({"code":code["user_code"],"role":"viewer","name":name}),
+        )
+        .await;
+        assert_eq!(approval.status, StatusCode::OK);
+        poll(router, code["device_code"].as_str().unwrap())
+            .await
+            .json()
+    }
+    let store = Arc::new(MemoryStore::default());
+    let requests = Arc::new(Requests(AtomicUsize::new(0)));
+    let build = |sessions: &str| {
+        server_with_requests(
+            &store,
+            true,
+            &both_tokens(),
+            Providers {
+                requests: vec![requests.clone()],
+                ..Providers::default()
+            },
+            sessions,
+        )
+    };
+    let initial = build("");
+    let first = approve(&initial, "home-tv").await;
+    let second = approve(&initial, "other-tv").await;
+    let token = first["access_token"].as_str().unwrap();
+    let session = first["session"].as_str().unwrap();
+    let path = "/api/v1/media/requests/films";
+    let selection = json!({"id":5,"kind":"tv","confirm":true,"all_seasons":true});
+    assert_eq!(
+        device_post(&initial, path, token, selection.clone())
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    let router = build(&format!(" other, {session} "));
+    for (reader, allowed) in [
+        (VIEWER, false),
+        (second["access_token"].as_str().unwrap(), false),
+        (token, true),
+        (OPERATOR, true),
+    ] {
+        let found = call(
+            &router,
+            "GET",
+            "/api/v1/media/requests/search?q=Example",
+            &[("authorization", &format!("Bearer {reader}"))],
+            "",
+        )
+        .await;
+        assert_eq!(found.status, StatusCode::OK, "{}", found.body);
+        assert_eq!(found.json()["can_request"], allowed);
+        assert_eq!(found.json()["sources"][0]["items"][0]["state"], "missing");
+        if !allowed {
+            assert_eq!(
+                device_post(&router, path, reader, selection.clone())
+                    .await
+                    .status,
+                StatusCode::FORBIDDEN
+            );
+        }
+    }
+    for missing in ["confirm", "all_seasons"] {
+        let mut invalid = selection.clone();
+        invalid[missing] = false.into();
+        assert_eq!(
+            device_post(&router, path, token, invalid).await.status,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(requests.0.load(Ordering::SeqCst), 0);
+    let sent = device_post(&router, path, token, selection.clone()).await;
+    assert_eq!(sent.status, StatusCode::OK, "{}", sent.body);
+    assert_eq!(sent.json(), json!({"id":5,"state":"requested"}));
+    assert_eq!(
+        call(
+            &router,
+            "DELETE",
+            &format!("/api/v1/sessions/{session}"),
+            &[("authorization", &format!("Bearer {OPERATOR}"))],
+            ""
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        device_post(&router, path, token, selection).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(requests.0.load(Ordering::SeqCst), 1);
 }

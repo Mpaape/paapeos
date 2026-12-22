@@ -1,5 +1,5 @@
 //! Fetches catalogue pages and plays an authorized stream through `AVPlay`.
-use super::{js, net};
+use super::{js, net, tr};
 use crate::draw::Band;
 use crate::media::{Catalog, Control, Items, Target, Ticket};
 use crate::page::{Item, Leads, Part, Row, Shape};
@@ -62,7 +62,11 @@ pub(super) async fn browse(
                                         offset: 0,
                                     }),
                                 );
-                                item.subtitle = Some(library.kind);
+                                item.subtitle = Some(match library.kind.as_str() {
+                                    "movie" => tr("Films", "Filmes").into(),
+                                    "show" => tr("TV", "Séries").into(),
+                                    _ => library.kind,
+                                });
                                 item
                             })
                             .collect(),
@@ -87,7 +91,7 @@ pub(super) async fn browse(
                 .items
                 .into_iter()
                 .map(|film| {
-                    link(
+                    let mut tile = link(
                         film.title.clone(),
                         Leads::Media(Target::Film {
                             source: source.clone(),
@@ -95,12 +99,16 @@ pub(super) async fn browse(
                             item: film.id,
                             title: film.title,
                         }),
-                    )
+                    );
+                    tile.eyebrow = film.year.map(|v| v.to_string());
+                    tile.footer = film.minutes.map(|v| format!("{v} min"));
+                    tile.lines.extend(film.summary);
+                    tile
                 })
                 .collect();
             if let Some(next_offset) = page.next_offset.filter(|next| next > offset) {
                 films.push(link(
-                    "Next page".into(),
+                    tr("Next page", "Próxima página").into(),
                     Leads::Media(Target::Library {
                         source: source.clone(),
                         library: library.clone(),
@@ -112,10 +120,52 @@ pub(super) async fn browse(
             Ok(if films.is_empty() {
                 Vec::new()
             } else {
-                vec![row(title.clone(), films)]
+                films
+                    .chunks(7)
+                    .enumerate()
+                    .map(|(i, chunk)| {
+                        row(
+                            if i == 0 { title.clone() } else { String::new() },
+                            chunk.to_vec(),
+                        )
+                    })
+                    .collect()
             })
         }
         Target::Film { .. } => Ok(Vec::new()),
+    }
+}
+
+/// Offer only server-backed play targets. A missing catalogue on older
+/// servers leaves the signed, read-only package as a browsing fallback.
+pub(super) async fn home(server: &str, token: Option<&str>) -> Vec<Band> {
+    let Ok(mut bands) = browse(server, &Target::Catalog, token).await else {
+        return Vec::new();
+    };
+    let first = bands
+        .iter()
+        .filter_map(|b| match b {
+            Band::Part(Part::Row(r)) => Some(r),
+            _ => None,
+        })
+        .flat_map(|r| &r.items)
+        .find_map(|item| match &item.leads {
+            Leads::Media(target @ Target::Library { .. })
+                if item.subtitle.as_deref() == Some(tr("Films", "Filmes")) =>
+            {
+                Some(target.clone())
+            }
+            _ => None,
+        });
+    if let Some(target) = first {
+        if let Ok(rows) = browse(server, &target, token).await {
+            bands.extend(rows.into_iter().take(1));
+        }
+    }
+    if bands.iter().any(|band| band.length() > 0) {
+        bands
+    } else {
+        Vec::new()
     }
 }
 
@@ -139,9 +189,14 @@ pub(super) async fn ticket(
         ));
     }
     let url = format!("{server}/api/v1/media/catalog/{}/play", segment(source));
-    let body = serde_json::json!({"library": library, "item": item}).to_string();
+    let browser = avplay().is_err()
+        && web_sys::window()
+            .and_then(|w| w.location().origin().ok())
+            .as_deref()
+            == Some(server);
+    let body = serde_json::json!({"library": library, "item": item,"browser":browser}).to_string();
     let ticket: Ticket = net::json("POST", &url, Some(&body), token).await?;
-    if !ticket.valid() {
+    if !ticket.valid(browser) {
         return Err(net::Failure::Unreadable(
             "The server returned an invalid playback ticket.".into(),
         ));
@@ -237,6 +292,12 @@ fn listen(player: &JsValue, shown: u32) -> Result<(), String> {
 
 /// Stop a stream, including one still being prepared.
 pub(super) fn stop() {
+    if let Some(video) = video_element() {
+        let _ = video.pause();
+        let _ = video.remove_attribute("src");
+        video.load();
+        video.set_hidden(true);
+    }
     if let Ok(player) = avplay() {
         let _ = js::call(&player, "setListener", &[Object::new().into()]);
         let _ = js::call(&player, "stop", &[]);
@@ -247,7 +308,47 @@ pub(super) fn stop() {
     clear_subtitle();
 }
 
+fn video_element() -> Option<web_sys::HtmlVideoElement> {
+    web_sys::window()?
+        .document()?
+        .get_element_by_id("browser-video")?
+        .dyn_into()
+        .ok()
+}
+
+async fn browser_play(ticket: &Ticket, shown: u32) -> Result<Vec<Band>, String> {
+    let video = video_element().ok_or_else(|| "Missing video surface.".to_owned())?;
+    video.set_hidden(false);
+    video.set_src(&ticket.path);
+    let failed = || {
+        tr(
+            "This browser cannot play the original file.",
+            "Este navegador não consegue reproduzir o arquivo original.",
+        )
+        .to_owned()
+    };
+    let promise = video.play().map_err(|_| failed())?;
+    let result = js::within(20_000, wasm_bindgen_futures::JsFuture::from(promise)).await;
+    if !super::with(|app| app.shown == shown).unwrap_or(false) {
+        return Err("Playback cancelled.".into());
+    }
+    if !matches!(result, Some(Ok(_))) {
+        stop();
+        return Err(failed());
+    }
+    Ok(vec![row(
+        tr("Playback", "Reprodução").into(),
+        vec![link(
+            tr("Pause / resume", "Pausar / continuar").into(),
+            Leads::Playback(Control::Toggle),
+        )],
+    )])
+}
+
 pub(super) async fn start(server: &str, ticket: Ticket, shown: u32) -> Result<Vec<Band>, String> {
+    if ticket.cookie.is_empty() {
+        return browser_play(&ticket, shown).await;
+    }
     let player = avplay()?;
     let stream = net::playback_stream(server, &ticket.path, &ticket.cookie).await?;
     if !super::with(|app| app.shown == shown).unwrap_or(false) {
@@ -291,14 +392,17 @@ pub(super) async fn start(server: &str, ticket: Ticket, shown: u32) -> Result<Ve
         js::call(&player, "play", &[])
             .map_err(|_| "The player could not start playback.".to_owned())?;
         let mut bands = vec![row(
-            "Playback".into(),
+            tr("Playback", "Reprodução").into(),
             vec![link(
-                "Pause / resume".into(),
+                tr("Pause / resume", "Pausar / continuar").into(),
                 Leads::Playback(Control::Toggle),
             )],
         )];
         let mut audio = Vec::new();
-        let mut subtitles = vec![link("Off".into(), Leads::Playback(Control::NoSubtitles))];
+        let mut subtitles = vec![link(
+            tr("Off", "Desativar").into(),
+            Leads::Playback(Control::NoSubtitles),
+        )];
         if let Ok(tracks) = js::call(&player, "getTotalTrackInfo", &[]) {
             if let Some(tracks) = tracks.dyn_ref::<Array>() {
                 for track in tracks.iter() {
@@ -335,7 +439,7 @@ pub(super) async fn start(server: &str, ticket: Ticket, shown: u32) -> Result<Ve
             bands.push(row("Audio".into(), audio));
         }
         if subtitles.len() > 1 {
-            bands.push(row("Subtitles".into(), subtitles));
+            bands.push(row(tr("Subtitles", "Legendas").into(), subtitles));
         }
         Ok(bands)
     }
@@ -347,6 +451,14 @@ pub(super) async fn start(server: &str, ticket: Ticket, shown: u32) -> Result<Ve
 }
 
 pub(super) fn control(control: Control) -> Result<(), String> {
+    if let Some(video) = video_element().filter(|v| !v.hidden()) {
+        if video.paused() {
+            let _promise = video.play().map_err(|e| js::describe(&e))?;
+        } else {
+            video.pause().map_err(|e| js::describe(&e))?;
+        }
+        return Ok(());
+    }
     let player = avplay()?;
     match control {
         Control::Toggle => {

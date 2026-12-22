@@ -73,6 +73,9 @@ pub(crate) struct Items {
 #[cfg(target_arch = "wasm32")]
 #[derive(Deserialize)]
 pub(crate) struct Film {
+    pub year: Option<u64>,
+    pub minutes: Option<u64>,
+    pub summary: Option<String>,
     pub id: String,
     pub title: String,
 }
@@ -80,6 +83,7 @@ pub(crate) struct Film {
 #[derive(Deserialize)]
 pub(crate) struct Ticket {
     pub path: String,
+    #[serde(default)]
     pub cookie: String,
     pub expires_in: u64,
 }
@@ -87,7 +91,7 @@ pub(crate) struct Ticket {
 #[cfg(any(test, target_arch = "wasm32"))]
 impl Ticket {
     /// Only the server's own stream route may receive this playback credential.
-    pub fn valid(&self) -> bool {
+    pub fn valid(&self, browser: bool) -> bool {
         let opaque = |value: &str| {
             !value.is_empty()
                 && value
@@ -99,10 +103,12 @@ impl Ticket {
                 .path
                 .strip_prefix("/api/v1/media/stream/")
                 .is_some_and(opaque)
-            && self
-                .cookie
-                .strip_prefix("paapeos_media=")
-                .is_some_and(opaque)
+            && ((browser && self.cookie.is_empty())
+                || (!browser
+                    && self
+                        .cookie
+                        .strip_prefix("paapeos_media=")
+                        .is_some_and(opaque)))
     }
 }
 
@@ -116,17 +122,22 @@ mod tests {
             cookie: "paapeos_media=abc-123".into(),
             expires_in: 60,
         };
-        assert!(ticket.valid());
+        assert!(ticket.valid(false));
+        assert!(!ticket.valid(true));
+        let secret = std::mem::take(&mut ticket.cookie);
+        assert!(ticket.valid(true));
+        assert!(!ticket.valid(false));
+        ticket.cookie = secret;
         for bad in [
             "//example.org/api/v1/media/stream/a",
             "/api/v1/media/stream/../other",
             "/api/v1/media/stream/a?secret=x",
         ] {
             ticket.path = bad.into();
-            assert!(!ticket.valid());
+            assert!(!ticket.valid(false));
         }
         ticket.path = "/api/v1/media/stream/a".into();
         ticket.cookie = "paapeos_media=abc; another=x".into();
-        assert!(!ticket.valid());
+        assert!(!ticket.valid(false));
     }
 }

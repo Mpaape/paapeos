@@ -56,6 +56,17 @@ device session ends or another playback is started by the same device.
 The source's credentials stay on the server. The initial implementation
 supports direct play of supported movie and episode files from Plex.
 
+### Media requests
+
+A media reader can search with `GET /api/v1/media/requests/search?q=…`.
+An operator or an explicitly [enabled device](../how-to/try-the-tv-prototype.md)
+can submit a title with `POST /api/v1/media/requests/{source}`. Send the
+selected `id` and `kind` with `confirm: true`. For a series, explicitly
+confirm all seasons with `all_seasons: true`. Submission is audited and
+rate limited. A new device session needs its own authorization.
+
+### Member access
+
 A **member** (the role below `viewer`, ADR 22) reaches only the routes the
 catalog opens to members (`"members": true` in `GET /api/v1/routes`); every
 other route answers a member `403`, whatever its access, so a new route is
@@ -193,6 +204,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/overview` | api | read | Overall health and the list of what needs attention |
 | `GET` | `/api/v1/apps` | api | read | Apps with URL, source and health |
 | `GET` | `/api/v1/media` | api | read | Media servers: libraries and current playback |
+| `GET` | `/api/v1/media/requests/search` | api | act | Find films and series that may be requested |
+| `POST` | `/api/v1/media/requests/{source}` | api | act | Submit one confirmed media request |
 | `GET` | `/api/v1/media/catalog` | api | act | Libraries available for direct playback |
 | `GET` | `/api/v1/media/catalog/{source}/{library}` | api | act | A page of playable media |
 | `POST` | `/api/v1/media/catalog/{source}/play` | api | act | Open a direct-play stream with a device-scoped authorization |

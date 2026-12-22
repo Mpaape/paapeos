@@ -72,6 +72,8 @@ pub(crate) async fn items(
 pub(crate) struct Selection {
     library: String,
     item: String,
+    #[serde(default)]
+    browser: bool,
 }
 
 pub(crate) async fn play(
@@ -115,7 +117,22 @@ pub(crate) async fn play(
         Ok(ticket) => ticket,
         Err(error) => return failure(StatusCode::SERVICE_UNAVAILABLE, error),
     };
-    let mut response = Json(json!({"path": format!("/api/v1/media/stream/{id}"), "cookie": cookie, "expires_in": LIFETIME})).into_response();
+    let path = format!("/api/v1/media/stream/{id}");
+    let mut response = if selection.browser {
+        let Ok(value) = HeaderValue::from_str(&format!(
+            "{cookie}; Path={path}; Secure; HttpOnly; SameSite=Strict; Max-Age={LIFETIME}"
+        )) else {
+            return failure(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "invalid stream authorization",
+            );
+        };
+        let mut response = Json(json!({"path":path,"expires_in":LIFETIME})).into_response();
+        response.headers_mut().insert(header::SET_COOKIE, value);
+        response
+    } else {
+        Json(json!({"path":path,"cookie":cookie,"expires_in":LIFETIME})).into_response()
+    };
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

@@ -25,6 +25,15 @@ pub struct CatalogItem {
     pub id: String,
     /// Visible title.
     pub title: String,
+    /// Release year, when the provider knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<u64>,
+    /// A plain-text synopsis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// Duration in minutes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<u64>,
 }
 
 /// One page of catalogue items.

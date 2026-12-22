@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-21
+
 ### Added
+
+- The portal separates search, groups and pinned shortcuts. Each main section can open directly from its group.
+- The TV starts in the library. Select a film or episode for its synopsis, release year and duration before starting direct playback. Activity holds the operational queues. Tizen and same-origin HTTPS browsers decode the original media on the destination device.
+- Search for films and series through Seerr and confirm a request from the TV. Operators can grant this one action to specific viewer device sessions. Submission rechecks availability and records an audit event.
 
 - The Cyberpunk shell and TV share a new night city wallpaper. TV tiles respond to clicks and the remote, and can open private read-only library listings.
 - TV packages can include private library banners and title covers. Home groups repeated entries under one cover and keeps each episode and its details accessible with the remote.
@@ -547,7 +553,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/Mpaape/paapeos/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/Mpaape/paapeos/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Mpaape/paapeos/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Mpaape/paapeos/compare/v0.9.1...v0.10.0

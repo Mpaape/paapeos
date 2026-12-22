@@ -140,7 +140,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: paaped
-          image: ghcr.io/mpaape/paapeos:0.12.0
+          image: ghcr.io/mpaape/paapeos:0.13.0
           imagePullPolicy: IfNotPresent
           args: ["--config", "/etc/paapeos/config.toml"]
           ports:
