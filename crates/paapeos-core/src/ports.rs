@@ -1804,6 +1804,10 @@ pub struct Providers {
     /// Every issuer of the house's certificates, in configuration order
     /// (ADR 33). Read only.
     pub issuers: Vec<crate::network::Source<dyn crate::exposure::certs::CertificateIssuer>>,
+    /// The issuers whose certificates paapeOS renews itself (ADR 55), by the
+    /// same service ids. A write port: the use case calls it when one is due
+    /// or an operator asks, never more than one try in each wait, audited.
+    pub renewers: Vec<crate::network::Source<dyn crate::exposure::certs::CertificateRenewer>>,
     /// Every source of proxy and tunnel routes (ADR 33). Read only.
     pub routes: Vec<crate::network::Source<dyn crate::exposure::reach::PublishedRoutes>>,
     /// What applies a reach, per source (ADR 33). A write port: the use

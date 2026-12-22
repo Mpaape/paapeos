@@ -35,7 +35,7 @@ use crate::speedtest_tracker::SpeedTestTracker;
 use crate::vaultwarden::Vaultwarden;
 use crate::wger::Wger;
 use paapeos_core::config::ServiceEntry;
-use paapeos_core::exposure::certs::CertificateIssuer;
+use paapeos_core::exposure::certs::{CertificateIssuer, CertificateRenewer};
 use paapeos_core::exposure::enforce::ReachEnforcer;
 use paapeos_core::exposure::reach::PublishedRoutes;
 use paapeos_core::network::{AccessPath, DnsFilter, Firewall, Source};
@@ -132,6 +132,8 @@ pub struct Plug {
     pub firewall: Option<Arc<dyn Firewall>>,
     /// Who issues the house's certificates (ADR 33).
     pub issuer: Option<Arc<dyn CertificateIssuer>>,
+    /// What renews that issuer's certificate (ADR 55); comes with the issuer.
+    pub renewer: Option<Arc<dyn CertificateRenewer>>,
     /// What a proxy or a tunnel publishes (ADR 33).
     pub routes: Option<Arc<dyn PublishedRoutes>>,
     /// What applies a reach; comes with the routes it reads.
@@ -599,6 +601,30 @@ pub const ADAPTERS: &[Adapter] = &[
         token: TokenUse::None,
         accounts: Accounts::Shared,
         build: certificate_files,
+    },
+    Adapter {
+        name: "acme",
+        summary: "A certificate paapeOS obtains and renews itself from a public authority, proved with a DNS record; its key and chain are files for a proxy to read",
+        capabilities: &[Capability::Certificates],
+        needs_url: false,
+        options: &[
+            "names",
+            "directory",
+            "contact",
+            "agree_terms",
+            "state_dir",
+            "resolver",
+            "dns",
+            "server",
+            "zone",
+            "key_name",
+            "algorithm",
+            "username",
+            "subdomain",
+        ],
+        token: TokenUse::Required,
+        accounts: Accounts::Shared,
+        build: acme,
     },
     Adapter {
         name: "newpipe",
@@ -1232,6 +1258,92 @@ fn certificate_files(entry: &ServiceEntry, _: &Build<'_>) -> Result<Plug, String
     })
 }
 
+fn acme(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    use crate::acme::{acme_dns::AcmeDns, client, cloudflare, dns01::DnsChallenge, rfc2136};
+    let text = |key: &str| entry.string(key).map_err(|e| e.to_string());
+    let needed =
+        |key: &str| text(key)?.ok_or_else(|| format!("the acme adapter needs options.{key}"));
+    if entry.boolean("agree_terms").map_err(|e| e.to_string())? != Some(true) {
+        return Err(
+            "read the authority's terms of service, then set options.agree_terms = true".into(),
+        );
+    }
+    let token_file = entry.token_file.clone().ok_or("no token_file")?;
+    let kind = needed("dns")?;
+    let own: &[&str] = match kind.as_str() {
+        "rfc2136" => &["server", "zone", "key_name", "algorithm"],
+        "cloudflare" => &[],
+        "acme-dns" => &["username", "subdomain"],
+        _ => return Err("options.dns is rfc2136, cloudflare or acme-dns".into()),
+    };
+    for key in [
+        "server",
+        "zone",
+        "key_name",
+        "algorithm",
+        "username",
+        "subdomain",
+    ] {
+        if !own.contains(&key) && text(key)?.is_some() {
+            return Err(format!("options.{key} is not used with dns = \"{kind}\""));
+        }
+    }
+    if entry.url.is_some() != (kind == "acme-dns") {
+        return Err("url is the address of the acme-dns server: only dns = \"acme-dns\" takes it, and it needs it".into());
+    }
+    let dns: Box<dyn DnsChallenge> = match kind.as_str() {
+        "rfc2136" => Box::new(
+            rfc2136::Rfc2136::new(
+                &needed("server")?,
+                &needed("zone")?,
+                &needed("key_name")?,
+                text("algorithm")?.as_deref().unwrap_or("hmac-sha256"),
+                token_file,
+                Duration::from_secs(cx.http.timeout_seconds.max(1)),
+            )
+            .map_err(|e| e.to_string())?,
+        ),
+        "cloudflare" => Box::new(cloudflare::Cloudflare::new(
+            cx.client.clone(),
+            cloudflare::API,
+            token_file,
+        )),
+        _ => Box::new(AcmeDns::new(
+            cx.client.clone(),
+            url(entry),
+            &needed("username")?,
+            &needed("subdomain")?,
+            token_file,
+        )),
+    };
+    let names = entry
+        .strings("names")
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    if kind == "acme-dns" && names.len() > 2 {
+        return Err(
+            "acme-dns keeps two records for each account: at most two options.names".into(),
+        );
+    }
+    let resolver = paapeos_core::config::resolver_address(&needed("resolver")?)
+        .ok_or("options.resolver is an address, such as 192.0.2.53 or 192.0.2.53:5353")?;
+    let settings = client::Settings::new(
+        &entry.id,
+        entry.display_name(),
+        names,
+        text("directory")?,
+        text("contact")?,
+        PathBuf::from(needed("state_dir")?),
+        resolver,
+    )?;
+    let client = Arc::new(client::AcmeClient::new(cx.client.clone(), settings, dns));
+    Ok(Plug {
+        issuer: Some(client.clone()),
+        renewer: Some(client),
+        ..Plug::default()
+    })
+}
+
 fn adguard_home(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     let username = entry.string("username").map_err(|e| e.to_string())?;
     let login = match (username, entry.token_file.clone()) {
@@ -1533,6 +1645,11 @@ pub fn build(
             providers
                 .issuers
                 .push(Source::new(entry.id.clone(), entry.display_name(), issuer));
+        }
+        if let Some(renewer) = plug.renewer.take() {
+            providers
+                .renewers
+                .push(Source::new(entry.id.clone(), entry.display_name(), renewer));
         }
         if let Some(routes) = plug.routes.take() {
             providers
@@ -1945,6 +2062,49 @@ mod tests {
         assert!(built(bad).err().unwrap().contains("namespace/name/key"));
     }
 
+    /// What every way of proving a name needs.
+    #[cfg(windows)]
+    const ACME: &str = "[services.options]\nagree_terms = true\nnames = [\"home.example.org\", \"*.home.example.org\"]\nstate_dir = \"C:/certificates\"\nresolver = \"192.0.2.53\"\n";
+    #[cfg(not(windows))]
+    const ACME: &str = "[services.options]\nagree_terms = true\nnames = [\"home.example.org\", \"*.home.example.org\"]\nstate_dir = \"/certificates\"\nresolver = \"192.0.2.53\"\n";
+
+    #[test]
+    fn a_certificate_paapeos_renews_is_an_issuer_and_a_renewer() {
+        let entry = "[[services]]\nid = \"house\"\nadapter = \"acme\"\ntoken_file = \"/run/key\"\n";
+        let rfc2136 = "dns = \"rfc2136\"\nserver = \"192.0.2.53\"\nzone = \"example.org\"\nkey_name = \"paapeos\"\n";
+        let (providers, services) = built(&format!("{entry}{ACME}{rfc2136}")).unwrap();
+        assert_eq!(providers.issuers.len(), 1);
+        assert_eq!(providers.renewers[0].id, "house");
+        assert_eq!(services[0].capabilities, [Capability::Certificates]);
+        assert!(built(&format!("{entry}{ACME}dns = \"cloudflare\"\n")).is_ok());
+
+        let refused = |options: &str| built(&format!("{entry}{options}")).err().unwrap();
+        let terms = refused(&ACME.replace("true", "false"));
+        assert!(terms.contains("agree_terms"), "{terms}");
+        for (options, says) in [
+            ("", "options.dns"),
+            ("dns = \"route53\"\n", "options.dns"),
+            ("dns = \"rfc2136\"\n", "options.server"),
+            (
+                "dns = \"cloudflare\"\nzone = \"example.org\"\n",
+                "options.zone",
+            ),
+            (
+                "dns = \"acme-dns\"\nusername = \"u\"\nsubdomain = \"s\"\n",
+                "url",
+            ),
+        ] {
+            let error = refused(&format!("{ACME}{options}"));
+            assert!(error.contains(says), "{options}: {error}");
+        }
+        let three = ACME.replace("[\"home", "[\"a.example.org\", \"home");
+        let error = built(&format!(
+            "{}{three}dns = \"acme-dns\"\nusername = \"u\"\nsubdomain = \"s\"\n",
+            entry.replace("token_file", "url = \"http://192.0.2.9\"\ntoken_file")
+        ));
+        assert!(error.err().unwrap().contains("at most two"));
+    }
+
     #[test]
     fn every_adapter_delivers_only_what_it_declares() {
         for adapter in ADAPTERS {
@@ -1973,6 +2133,10 @@ mod tests {
             }
             if adapter.name == "certificate-files" {
                 raw.push_str("[services.options]\nauthority_file = \"/run/ca.pem\"\n");
+            }
+            if adapter.name == "acme" {
+                raw.push_str(ACME);
+                raw.push_str("username = \"u\"\nsubdomain = \"s\"\ndns = \"acme-dns\"\n");
             }
             if adapter.name == "github" {
                 raw.push_str("[services.options]\nrepositories = [\"example/site\"]\n");
