@@ -35,6 +35,7 @@ mod tests;
 mod updates;
 
 pub use operations::{Begun, Operations};
+pub(crate) use tagging::current as operation_now;
 pub use tagging::{tagged, within};
 
 use crate::{ActionError, Service};
@@ -366,6 +367,12 @@ impl RestartArguments {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ComputerArgument {
+    computer: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TaskArgument {
     task: u64,
 }
@@ -495,6 +502,8 @@ impl Service {
             self.networking.speedtest.enabled
         } else if id == HOME_ACT {
             self.providers.home.is_some()
+        } else if id.starts_with("gaming_") {
+            !self.providers.gaming.is_empty()
         } else if id.starts_with("messages_") {
             !self.providers.inboxes.is_empty()
         } else if id.starts_with("study_") {
@@ -723,6 +732,7 @@ impl Service {
             }
             NETWORKING_SPEEDTEST => self.run_networking_speedtest(actor).await,
             HOME_ACT => self.run_home(asker, actor, arguments).await,
+            GAMING_WAKE | GAMING_WAKE_CANCEL => self.run_gaming(asker, &spec.id, arguments).await,
             id if id.starts_with("messages_") => self.run_messages(asker, id, arguments).await,
             id if id.starts_with("study_") => self.run_study(asker, id, arguments).await,
             id if id.starts_with("updates_") => self.run_updates(actor, id, arguments).await,
@@ -1111,6 +1121,55 @@ impl Service {
                     ErrorBody::new(ErrorKind::Invalid, reason.clone()).needs("confirm")
                 } else {
                     ErrorBody::new(ErrorKind::Invalid, reason.clone()).needs("device")
+                };
+                return Err(Refused { body, result });
+            }
+            _ => (OperationState::Uncertain, None),
+        };
+        Ok(Ran {
+            state,
+            detail,
+            result,
+        })
+    }
+
+    /// Wakes a gaming computer, or stops waiting for it (ADR 50): the use
+    /// case decides who may, audits and follows the wait.
+    async fn run_gaming(
+        &self,
+        asker: &Asker,
+        id: &str,
+        arguments: Map<String, Value>,
+    ) -> Result<Ran, Refused> {
+        let which: ComputerArgument = read(&arguments)?;
+        let wakes = id == GAMING_WAKE;
+        let answer = if wakes {
+            self.gaming_wake(asker, &which.computer).await
+        } else {
+            self.gaming_wake_cancel(asker, &which.computer).await
+        }
+        .map_err(|error| self.not_carried_out(error))?;
+        let result = Some(json_of(&answer.event));
+        let (state, detail) = match &answer.event.outcome {
+            AuditOutcome::Succeeded if wakes => (
+                OperationState::Running,
+                Some(
+                    "the wake-up packet was sent: waiting for the streaming service to answer"
+                        .to_string(),
+                ),
+            ),
+            AuditOutcome::Succeeded => (
+                OperationState::Succeeded,
+                Some(crate::gaming::CANCELLED.to_string()),
+            ),
+            AuditOutcome::Failed(reason) => (OperationState::Failed, Some(reason.clone())),
+            AuditOutcome::Refused(reason) => {
+                let (kind, needs) = answer.refusal.unwrap_or((ErrorKind::Forbidden, ""));
+                let body = ErrorBody::new(kind, reason.clone());
+                let body = if needs.is_empty() {
+                    body
+                } else {
+                    body.needs(needs)
                 };
                 return Err(Refused { body, result });
             }

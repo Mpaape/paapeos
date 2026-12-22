@@ -1,0 +1,70 @@
+[
+  {
+    "redirectRegex": {
+      "regex": "^(http:\\/\\/(\\[[\\w:.]+\\]|[\\w\\._-]+)(:\\d+)?)\\/$",
+      "replacement": "${1}/dashboard/",
+      "permanent": true
+    },
+    "status": "enabled",
+    "usedBy": [
+      "dashboard@internal"
+    ],
+    "name": "dashboard_redirect@internal",
+    "provider": "internal",
+    "type": "redirectregex"
+  },
+  {
+    "stripPrefix": {
+      "prefixes": [
+        "/dashboard/",
+        "/dashboard"
+      ]
+    },
+    "status": "enabled",
+    "usedBy": [
+      "dashboard@internal"
+    ],
+    "name": "dashboard_stripprefix@internal",
+    "provider": "internal",
+    "type": "stripprefix"
+  },
+  {
+    "chain": {
+      "middlewares": [
+        "sign-in@file"
+      ]
+    },
+    "status": "enabled",
+    "usedBy": [
+      "photos@file",
+      "websecure-photos@file"
+    ],
+    "name": "guarded@file",
+    "provider": "file",
+    "type": "chain"
+  },
+  {
+    "headers": {
+      "customResponseHeaders": {
+        "X-House": "yes"
+      }
+    },
+    "status": "enabled",
+    "usedBy": [
+      "websecure-photos@file"
+    ],
+    "name": "plain@file",
+    "provider": "file",
+    "type": "headers"
+  },
+  {
+    "basicAuth": {},
+    "status": "enabled",
+    "usedBy": [
+      "admin@file"
+    ],
+    "name": "sign-in@file",
+    "provider": "file",
+    "type": "basicauth"
+  }
+]

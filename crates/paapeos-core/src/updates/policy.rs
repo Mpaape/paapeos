@@ -1,6 +1,7 @@
 //! What to do about an item, by risk and policy: tonight, at the monthly
 //! window, or only when a person asks. A pure function, [`decide`].
 
+use super::index::{Fit, ServerRange};
 use super::settings::Rule;
 use super::version::{ChangeClass, Track};
 use super::{Advisory, InstalledItem, Severity};
@@ -51,6 +52,9 @@ pub struct Candidate {
     /// The newest version that exists, when the rule does not follow it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beyond: Option<String>,
+    /// The server versions it works with, for a version from an index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<ServerRange>,
 }
 
 /// When an item is updated.
@@ -65,7 +69,7 @@ pub enum When {
     Window,
     /// Only when a person asks.
     Manual,
-    /// Not now: pinned, skipped or postponed.
+    /// Not now: pinned, skipped, postponed, or not for this server.
     Held,
 }
 
@@ -107,6 +111,10 @@ pub enum Why {
     Skipped,
     /// A person postponed it.
     Postponed,
+    /// It needs a newer server than this one.
+    ServerTooOld,
+    /// It does not work with a server as new as this one.
+    ServerTooNew,
 }
 
 impl Why {
@@ -131,6 +139,8 @@ impl Why {
             Why::Pinned => "pinned",
             Why::Skipped => "skipped",
             Why::Postponed => "postponed",
+            Why::ServerTooOld => "server_too_old",
+            Why::ServerTooNew => "server_too_new",
         }
     }
 }
@@ -153,6 +163,8 @@ pub struct Facts<'a> {
     pub item: &'a InstalledItem,
     /// What it could become.
     pub candidate: Option<&'a Candidate>,
+    /// Whether the candidate works with this server.
+    pub fit: Fit,
     /// The advisories the candidate fixes.
     pub fixes: &'a [Advisory],
     /// The rule that matches it.
@@ -188,16 +200,19 @@ pub fn urgency(fixes: &[Advisory], exposed: Option<bool>) -> Option<Why> {
 
 /// The decision for one item.
 ///
-/// In order: no candidate is up to date; a person's postponement, skip and
+/// In order: no candidate is up to date; one that does not work with this
+/// server is held, whatever anybody chose; a person's postponement, skip and
 /// pin hold it; then what is never automatic (nothing can apply it, a
 /// floating tag, a major version, a database, stateful without a snapshot,
-/// automatic updates off) waits for a person; what is urgent goes tonight;
+/// automatic updates off, an app or a program nobody said to update alone)
+/// waits for a person; what is urgent goes tonight;
 /// the rest waits for the window. A change made in git is proposed at the
 /// same moment the cluster would have been changed.
 ///
 /// # Examples
 ///
 /// ```
+/// use paapeos_core::updates::index::Fit;
 /// use paapeos_core::updates::policy::{decide, Candidate, Facts, ItemPrefs, When, Why};
 /// use paapeos_core::updates::settings::Rule;
 /// use paapeos_core::updates::version::ChangeClass;
@@ -210,7 +225,7 @@ pub fn urgency(fixes: &[Advisory], exposed: Option<bool>) -> Option<Why> {
 ///     health: None,
 /// };
 /// let candidate = Candidate {
-///     class: ChangeClass::Patch, version: "1.25.4".into(), target: "nginx:1.25.4".into(), beyond: None,
+///     class: ChangeClass::Patch, version: "1.25.4".into(), target: "nginx:1.25.4".into(), beyond: None, server: None,
 /// };
 /// let exploited = Advisory {
 ///     id: "CVE-2026-0001".into(), aliases: vec![], summary: String::new(),
@@ -218,7 +233,7 @@ pub fn urgency(fixes: &[Advisory], exposed: Option<bool>) -> Option<Why> {
 ///     exploited: Some(true), epss: None,
 /// };
 /// let facts = Facts {
-///     item: &item, candidate: Some(&candidate), fixes: &[], rule: &Rule::default(),
+///     item: &item, candidate: Some(&candidate), fit: Fit::Fits, fixes: &[], rule: &Rule::default(),
 ///     prefs: &ItemPrefs::default(), can_snapshot: false, appliable: true, managed: false, now: 0,
 /// };
 /// assert_eq!(decide(&facts).when, When::Window);
@@ -237,6 +252,11 @@ pub fn decide(facts: &Facts<'_>) -> Decision {
     let Some(candidate) = facts.candidate else {
         return decision(When::UpToDate, Why::UpToDate);
     };
+    match facts.fit {
+        Fit::Fits => {}
+        Fit::ServerTooOld => return decision(When::Held, Why::ServerTooOld),
+        Fit::ServerTooNew => return decision(When::Held, Why::ServerTooNew),
+    }
     let prefs = facts.prefs;
     if prefs.postponed_until.is_some_and(|until| until > facts.now) {
         return decision(When::Held, Why::Postponed);
@@ -271,7 +291,10 @@ pub fn decide(facts: &Facts<'_>) -> Decision {
     {
         return decision(When::Manual, Why::NoSnapshot);
     }
-    if explicit_auto == Some(false) {
+    // An app or a program waits for a person unless somebody said otherwise.
+    if explicit_auto == Some(false)
+        || (facts.item.item.kind.is_indexed() && explicit_auto != Some(true))
+    {
         return decision(When::Manual, Why::AutoOff);
     }
     let why = match (urgent, facts.managed) {
@@ -309,6 +332,7 @@ mod tests {
             version: "1.25.4".into(),
             target: "nginx:1.25.4".into(),
             beyond: None,
+            server: None,
         }
     }
 
@@ -337,6 +361,7 @@ mod tests {
         decide(&Facts {
             item,
             candidate,
+            fit: Fit::Fits,
             fixes,
             rule,
             prefs,
@@ -538,6 +563,7 @@ mod tests {
         let base = Facts {
             item: &it,
             candidate: Some(&c),
+            fit: Fit::Fits,
             fixes: &[],
             rule: &Rule::default(),
             prefs: &ItemPrefs::default(),
@@ -553,5 +579,62 @@ mod tests {
             ..base
         });
         assert_eq!((git.when, git.why), (When::Window, Why::Managed));
+    }
+
+    #[test]
+    fn an_app_waits_for_a_person_and_for_a_server_it_works_with() {
+        let mut it = item(Traits::default());
+        it.item = "app:apps/home/notes".parse().unwrap();
+        let c = candidate(ChangeClass::Minor);
+        let chosen = |auto| ItemPrefs {
+            auto,
+            ..ItemPrefs::default()
+        };
+        let rule = |auto| Rule {
+            auto,
+            ..Rule::default()
+        };
+        let at = |fit, rule: &Rule, prefs: &ItemPrefs, fixes: &[Advisory]| {
+            let decision = decide(&Facts {
+                item: &it,
+                candidate: Some(&c),
+                fit,
+                fixes,
+                rule,
+                prefs,
+                can_snapshot: false,
+                appliable: true,
+                managed: false,
+                now: 0,
+            });
+            (decision.when, decision.why)
+        };
+        let waits = (When::Manual, Why::AutoOff);
+        assert_eq!(at(Fit::Fits, &rule(None), &chosen(None), &[]), waits);
+        let exploited = [advisory(Severity::High, Some(true), None)];
+        assert_eq!(at(Fit::Fits, &rule(None), &chosen(None), &exploited), waits);
+        assert_eq!(
+            at(Fit::Fits, &rule(Some(true)), &chosen(Some(false)), &[]),
+            waits
+        );
+        let window = (When::Window, Why::Routine);
+        assert_eq!(at(Fit::Fits, &rule(Some(true)), &chosen(None), &[]), window);
+        assert_eq!(at(Fit::Fits, &rule(None), &chosen(Some(true)), &[]), window);
+        // Nobody's choice lets in what does not work with this server.
+        let skipped = ItemPrefs {
+            skipped: vec![c.version.clone()],
+            pinned: true,
+            ..chosen(Some(true))
+        };
+        for prefs in [chosen(Some(true)), skipped] {
+            assert_eq!(
+                at(Fit::ServerTooOld, &rule(None), &prefs, &exploited),
+                (When::Held, Why::ServerTooOld)
+            );
+            assert_eq!(
+                at(Fit::ServerTooNew, &rule(None), &prefs, &[]),
+                (When::Held, Why::ServerTooNew)
+            );
+        }
     }
 }
