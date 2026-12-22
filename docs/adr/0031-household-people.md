@@ -1,6 +1,7 @@
 # 31. The household reaches its own things: whose data a section shows
 
-Date: 2026-12-17. Status: proposed.
+Date: 2026-12-17. Status: proposed, amended by
+[ADR 49](0049-access-to-services.md).
 
 ## Context
 

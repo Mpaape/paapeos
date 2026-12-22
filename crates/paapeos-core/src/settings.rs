@@ -600,7 +600,7 @@ pub fn merge(file: &toml::Table, overlay: &Overlay) -> Result<toml::Table, Strin
 
 /// Lays one person's change over `merged` (ADR 44): their entry in
 /// `[people]`, the sections whose readers name them, and, when they are
-/// removed, every service's `person` and `readers`.
+/// removed, every service's `person` and `readers` and every access rule.
 fn merge_person(
     merged: &mut toml::Table,
     name: &str,
@@ -712,6 +712,19 @@ fn merge_person(
                 }
                 !before || named(options)
             });
+        }
+        // Nor a grant (ADR 49). The rule stays, so what was private to them
+        // is nobody's, not everyone's.
+        if let Some(access) = merged.get_mut("access").and_then(toml::Value::as_table_mut) {
+            let rules = access
+                .iter_mut()
+                .filter_map(|(_, kind)| kind.as_table_mut())
+                .flat_map(|kind| kind.iter_mut().filter_map(|(_, rule)| rule.as_table_mut()));
+            for rule in rules {
+                if let Some(people) = rule.get_mut("people").and_then(toml::Value::as_table_mut) {
+                    people.remove(name);
+                }
+            }
         }
     }
     Ok(())

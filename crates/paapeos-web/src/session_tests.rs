@@ -6,7 +6,7 @@ use super::*;
 use axum::body::Body;
 use axum::http::Request;
 use paapeos_app::Providers;
-use paapeos_core::ports::{AuditLog, ProviderResult, SessionStore};
+use paapeos_core::ports::{AuditLog, ProviderResult, SessionStore, Sourced};
 use paapeos_core::session::SessionRecord;
 use paapeos_store::{MemoryStore, RedbStore};
 use serde_json::Value;
@@ -277,7 +277,7 @@ impl paapeos_core::media_catalog::MediaReader for MediaFixture {
 async fn native_media_ticket_is_scoped_to_one_stream_and_live_device() {
     let store = Arc::new(MemoryStore::default());
     let providers = Providers {
-        media: vec![Arc::new(MediaFixture)],
+        media: vec![Sourced::new("media", Arc::new(MediaFixture))],
         ..Providers::default()
     };
     let router = server_with_providers(&store, true, &both_tokens(), providers);
@@ -2454,7 +2454,7 @@ async fn media_requests_are_granted_to_one_live_viewer_device_only() {
             true,
             &both_tokens(),
             Providers {
-                requests: vec![requests.clone()],
+                requests: vec![Sourced::new("requests", requests.clone())],
                 ..Providers::default()
             },
             sessions,

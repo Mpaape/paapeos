@@ -1708,10 +1708,11 @@ impl<T: ?Sized> std::ops::Deref for Sourced<T> {
 /// configured".
 ///
 /// The composition root fills it from the service registry and hands it to
-/// the use cases. Most capabilities are lists, in configuration order, and
-/// the infrastructure ones carry the id of the service each came from
-/// ([`Sourced`]): the use cases join them and keep each source's own
-/// outcome (ADR 24). The vault takes one provider.
+/// the use cases. Most capabilities are lists, in configuration order.
+/// What a service plugs in carries its id ([`Sourced`]): the use cases
+/// join what several services provide, keep each source's own outcome
+/// (ADR 24) and can tell whose each provider is. The vault and the smart
+/// home take one provider.
 ///
 /// # Examples
 ///
@@ -1739,51 +1740,51 @@ pub struct Providers {
     /// Replicated volumes, from every storage system.
     pub volumes: Vec<Sourced<dyn VolumeProvider>>,
     /// Every model source, in configuration order.
-    pub models: Vec<Arc<dyn ModelProvider>>,
+    pub models: Vec<Sourced<dyn ModelProvider>>,
     /// The password vault.
-    pub vault: Option<Arc<dyn VaultProvider>>,
+    pub vault: Option<Sourced<dyn VaultProvider>>,
     /// What checks whether apps and services answer.
     pub prober: Option<Arc<dyn AppProber>>,
     /// What resolves names on each DNS server.
     pub dns: Option<Arc<dyn DnsClient>>,
     /// Every code host, in configuration order.
-    pub code: Vec<Arc<dyn CodeProvider>>,
+    pub code: Vec<Sourced<dyn CodeProvider>>,
     /// Every media server, in configuration order.
-    pub media: Vec<Arc<dyn MediaProvider>>,
+    pub media: Vec<Sourced<dyn MediaProvider>>,
     /// Every download client and media manager queue, in configuration order.
-    pub downloads: Vec<Arc<dyn DownloadProvider>>,
+    pub downloads: Vec<Sourced<dyn DownloadProvider>>,
     /// Every media manager's missing list, in configuration order.
-    pub wanted: Vec<Arc<dyn WantedProvider>>,
+    pub wanted: Vec<Sourced<dyn WantedProvider>>,
     /// Every request manager, in configuration order.
-    pub requests: Vec<Arc<dyn RequestProvider>>,
+    pub requests: Vec<Sourced<dyn RequestProvider>>,
     /// Every indexer manager, in configuration order.
-    pub indexers: Vec<Arc<dyn IndexerProvider>>,
+    pub indexers: Vec<Sourced<dyn IndexerProvider>>,
     /// Every subtitle manager, in configuration order.
-    pub subtitles: Vec<Arc<dyn SubtitleProvider>>,
+    pub subtitles: Vec<Sourced<dyn SubtitleProvider>>,
     /// Every source of interface throughput, in configuration order.
-    pub bandwidth: Vec<Arc<dyn BandwidthProvider>>,
+    pub bandwidth: Vec<Sourced<dyn BandwidthProvider>>,
     /// Every speed test source, in configuration order.
-    pub speed_tests: Vec<Arc<dyn SpeedTestProvider>>,
+    pub speed_tests: Vec<Sourced<dyn SpeedTestProvider>>,
     /// What probes the declared ports and health checks. Built in.
     pub network_prober: Option<Arc<dyn NetworkProber>>,
     /// What runs the built-in speed test, when it is enabled.
     pub speedtest_executor: Option<Arc<dyn SpeedTestExecutor>>,
     /// Every personal finance manager, in configuration order.
-    pub finance: Vec<Arc<dyn FinanceProvider>>,
+    pub finance: Vec<Sourced<dyn FinanceProvider>>,
     /// Every training log, in configuration order.
-    pub fitness: Vec<Arc<dyn FitnessProvider>>,
+    pub fitness: Vec<Sourced<dyn FitnessProvider>>,
     /// Every reading server, in configuration order.
-    pub reading: Vec<Arc<dyn ReadingProvider>>,
+    pub reading: Vec<Sourced<dyn ReadingProvider>>,
     /// Every feed reader, in configuration order.
-    pub news: Vec<Arc<dyn NewsProvider>>,
+    pub news: Vec<Sourced<dyn NewsProvider>>,
     /// The smart home (ADR 26). A write port too: the use case acts only
     /// on what `[home]` allows, audited.
-    pub home: Option<Arc<dyn crate::home::HomeProvider>>,
+    pub home: Option<Sourced<dyn crate::home::HomeProvider>>,
     /// Every person's inbox, in configuration order (ADR 26). The use case
     /// shows each only to its own person.
-    pub inboxes: Vec<Arc<dyn crate::messages::InboxProvider>>,
+    pub inboxes: Vec<Sourced<dyn crate::messages::InboxProvider>>,
     /// Every game library, in configuration order.
-    pub games: Vec<Arc<dyn crate::games::GameLibrary>>,
+    pub games: Vec<Sourced<dyn crate::games::GameLibrary>>,
     /// Every code host that reads projects (ADR 37), by its service id.
     pub projects: Vec<Sourced<dyn crate::projects::ProjectSource>>,
     /// Every person's photo library, in configuration order (ADR 29). The
