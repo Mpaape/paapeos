@@ -123,8 +123,10 @@ Not promises; the order the work makes sense in. What has shipped is in
      [ADR 12](adr/0012-remembered-devices.md), and is driven by the remote
      control alone.
 
-   A prototype on a real TV (a QN90C) decided it: the module draws fast
-   enough, the player plays HEVC and changes audio and subtitles, another
+   A prototype on a real TV (a QN90C with Tizen 8.0, on 2026-12-20 and
+   2026-12-21) decided it: the module draws fast enough (first screen in
+   709 ms, 56.5 frames per second), the player plays HEVC at 1080p (first
+   prepared in 564 ms) and changes audio and subtitles, another
    app opens from it, and it reaches a server with a private certificate
    authority through its own TLS worker
    ([ADR 38](adr/0038-television-client-on-tizen.md), section 9;

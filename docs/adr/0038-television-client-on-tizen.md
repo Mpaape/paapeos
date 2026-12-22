@@ -235,22 +235,22 @@ One television, a Samsung QN90C, measured on 2026-12-20 and 2026-12-21
 [#44](https://github.com/Mpaape/paapeos/issues/44)). It says nothing about
 other models or firmware.
 
-| Question | Answer on that television |
-|---|---|
-| Engine | Tizen 8.0, Chromium 108, a 1920x1080 page; WebAssembly reference types and SIMD accepted |
-| Speed | first screen in 709 ms, WebAssembly start in 558 ms, 56.5 frames per second |
-| Signing and installing | a signed package, made with a Samsung Partner certificate, installed and launched; a later signed update installed too |
-| Player | AVPlay played a 20-second HEVC MKV (1080p, two AAC audio tracks, two SRT subtitle tracks), accepted track changes, and first prepared it in 564 ms; it sent the cookie and byte-range requests |
-| Another application | Moonlight opened from paapeOS, and paapeOS came back afterwards |
-| A private authority | the web view refuses it (`ERR_CERT_AUTHORITY_INVALID`) |
-| Way around it | the Rust TLS worker of [ADR 47](0047-tizen-https.md), with the authority given at packaging, verified chain and name; device approval, the signed-in home screen and the session kept after reopening were confirmed |
-| Playback from the server | HEVC through the loopback relay, over verified HTTPS to a real `paaped` backed by a disposable Plex fixture: one video, two audio and two subtitle tracks, byte ranges and session revocation verified |
+| Question | Measured | Answer on that television |
+|---|---|---|
+| Engine | 2026-12-20 | Tizen 8.0, Chromium 108, a 1920x1080 page; WebAssembly reference types and SIMD accepted |
+| Speed | 2026-12-20 | first screen in 709 ms, WebAssembly start in 558 ms, 56.5 frames per second |
+| Signing and installing | 2026-12-20 | a signed package, made with a Samsung Partner certificate, installed and launched; a later signed update installed too (2026-12-21) |
+| Player | 2026-12-20 | AVPlay played a 20-second HEVC MKV (1080p, two AAC audio tracks, two SRT subtitle tracks), accepted track changes, and first prepared it in 564 ms; it sent the cookie and byte-range requests |
+| Another application | 2026-12-20 | Moonlight opened from paapeOS, and paapeOS came back afterwards |
+| A private authority | 2026-12-20 | the web view refuses it (`ERR_CERT_AUTHORITY_INVALID`) |
+| Way around it | 2026-12-21 | the Rust TLS worker of [ADR 47](0047-tizen-https.md), with the authority given at packaging, verified chain and name; device approval, the signed-in home screen and the session kept after reopening were confirmed |
+| Playback from the server | 2026-12-21 | synthetic HEVC through the loopback relay, over verified HTTPS to a real `paaped` backed by a disposable Plex fixture: one video, two audio and two subtitle tracks, byte ranges and session revocation verified |
 
 Still not known:
 
 - How long an installation made in developer mode stays. It needs that
   television and elapsed time; the first signed installation was reported on
-  2026-12-20.
+  2026-12-20. Stopped working on: not yet seen.
 - Whether the installed application works against a deployed server with a
   household's real library.
 - Whether public privileges alone would have been enough: the measured
