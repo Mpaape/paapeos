@@ -17,7 +17,6 @@ An item is one thing that can be updated, written
 |---|---|---|---|
 | `image` | `image:cluster/web/site/app` | the image of one container of a workload | each `[[services]]` of adapter `kubernetes`: Deployments, StatefulSets and DaemonSets, with the digest their pods run |
 | `packages` | `packages:pool/machines/nas` | the system packages of one machine of the pool | the machine's agent, read from `os-release` and the dpkg or apk database when the agent starts, and again with the pending updates when the database changes and once a day |
-| `paapeos` | `paapeos:paapeos/server/paaped` | this server | the server's own version; newer ones from `[updates] self_image` |
 | `paapeos` | `paapeos:paapeos/server/paaped` | this server | the server's own version; newer ones from `[updates] self_image`, or, without it, from the entry `server` of the project's index. Nothing here applies them |
 | `app` | `app:apps/paapeos/bookmarks` | one installed app; the middle part is the id of the index it came from, or `hand` | the apps an operator installed, while `[app_platform]` is on |
 | `program` | `program:programs/paapeos/android` | one program the server keeps for the house's devices, and the index it came from | the programs an operator asked the server to keep |
