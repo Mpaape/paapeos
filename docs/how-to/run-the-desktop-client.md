@@ -153,6 +153,32 @@ A service's window has no address bar. paapeOS itself never asks for a
 password or a token in a window, only for an approval on another device:
 a window that asks for one is the service's own, or is imitating it.
 
+## Play on a gaming computer
+
+In the Games section, choosing an app of a
+[gaming computer](../adr/0050-playing-games.md) starts
+[Moonlight](https://moonlight-stream.org) on this computer, streaming that
+app. Install Moonlight first, and **pair this computer with the gaming
+computer inside Moonlight**: paapeOS neither pairs nor streams, and
+nothing in this window says whether you have paired.
+
+The window reads the computer with the program's own credential and starts
+Moonlight only when the server shows that it answers; while it is being
+woken, the window waits. It runs `moonlight stream <address> <app>`, each
+value as one argument and never through a shell, and refuses a value that
+starts with `-`.
+
+Moonlight is looked for, in this order:
+
+| System | Where |
+|---|---|
+| Linux | `moonlight` on `PATH`, then the Flatpak `com.moonlight_stream.Moonlight` (yours, then the system's) |
+| Windows | `Moonlight.exe` on `PATH`, then `Moonlight Game Streaming` under Program Files |
+| macOS | `Moonlight` on `PATH`, then `Moonlight.app` in `/Applications`, then in `~/Applications` |
+
+A copy kept anywhere else (a portable folder, an AppImage, a Snap) is not
+found: put it on `PATH` under that name.
+
 ## Options
 
 | Option | Environment | In the configuration file | What |
@@ -186,6 +212,8 @@ approved again the next time it talks to the server.
 | This server does not serve the visual shell yet | Set `shell = true` in `[server]` and restart the server. |
 | The server at … did not answer | The address is wrong, the server is down, or its certificate is not trusted: pass `--ca-cert` with the authority that signed it. **Change the server** asks for the address again. |
 | The sign-in was denied, or the code expired | **Try again** asks for a new code. |
+| Moonlight was not found on this computer | Install it, or put it on `PATH` ([where it is looked for](#play-on-a-gaming-computer)). |
+| The computer is off | Wake it from the Games section, then **Try again**. |
 | No vault (after approving) | Start your desktop's keyring (GNOME Keyring, KWallet), or approve the program each time it opens. |
 
 What the shell keeps for a person (the theme and the arrangement of the

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The desktop client starts Moonlight: choosing an app of a gaming computer
+  runs it on this computer, once the server shows the computer answers, and
+  says so when Moonlight is not found. Pairing is still done inside Moonlight
+  ([how to](docs/how-to/run-the-desktop-client.md#play-on-a-gaming-computer), #108).
 - Gaming computers in the Games section: paapeOS shows whether a computer
   that streams with Sunshine is off, free or busy, wakes it over the network,
   waits until it answers (or gives up, or stops waiting when you say so) and
