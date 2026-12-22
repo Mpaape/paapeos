@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **On the television, choosing a film opens the media server's own application on it** ([#121](https://github.com/Mpaape/paapeos/issues/121)), and paapeOS says what happened when you come back: playing, choose the title there, or which of the players is this television. The player inside paapeOS is now the fallback, for a television without that application, and says why ([how to watch](docs/how-to/try-the-tv-prototype.md#watch-a-title)). Not yet confirmed on a real television.
 - The list of installed apps holds only those whose audience admits the caller, and members are no longer notified of the health of services they do not see.
 - **Breaking (Rust API):** `Apps::list` and `Apps::detail` take who asks.
 - The documents record what a real Samsung television showed: speed, direct playback, opening another application and HTTPS with a private authority ([ADR 38](docs/adr/0038-television-client-on-tizen.md)). How long a developer installation lasts is still open.
