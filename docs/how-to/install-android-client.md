@@ -78,6 +78,35 @@ only when the server does not answer or no longer accepts the device. To
 use another server, press **Change the server** while it connects, or share
 the new server's address or an invitation to paapeOS from another app.
 
+## A server with an authority of your own
+
+If your server's certificate comes from an authority of your own ([trust the
+house](trust-the-house.md)), install that authority on the phone. Until you
+do, the app says that the phone does not know who signed the certificate, and
+leads through these steps:
+
+1. Press **Open the page in the browser**, or open
+   `https://<your server>/trust` in the phone's browser. The browser warns
+   about the same certificate: go on, to this page only.
+2. Compare the fingerprint the page shows with the one on a device that is
+   already signed in (Settings, Certificates, or `paapeos trust status`). If
+   they differ, install nothing: someone between the phone and the server may
+   have changed the certificate.
+3. Download the certificate.
+4. Open Settings, Security, Encryption and credentials, Install a
+   certificate, CA certificate, and choose the downloaded file. The names
+   vary from phone to phone: search the settings for "certificate".
+5. Go back to the app and press **Try again**. It needs no restart.
+
+If the browser does not let you go on, bring the certificate from a device
+that is already signed in, and start at step 4.
+
+The services the app opens in their own screens are trusted in the same way.
+Android then says that the network may be monitored, as it does for any
+authority a person installs. If the app says instead that
+the certificate expired or is for another name, installing the authority does
+not help: repair the certificate on the server.
+
 ## Links
 
 Links follow the [desktop client's rules](run-the-desktop-client.md):

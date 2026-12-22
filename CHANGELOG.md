@@ -66,6 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The Android client reaches a server with an authority of your own** ([#72](https://github.com/Mpaape/paapeos/issues/72)): it trusts the authorities you installed in Android's settings, for the server and for the services it opens; before, it refused such a server even then. When the phone does not know who signed the certificate, a page says how to install the authority, and **Try again** is enough afterwards ([how to](docs/how-to/install-android-client.md#a-server-with-an-authority-of-your-own)).
 - The alert for a known exploited vulnerability that will not be fixed alone is sent; before, the communications layer refused it because of a space in its deduplication key, and only the server's log said so.
 - The button **Sign this device in** on the page of an invitation works in a browser again. The page asked browsers to send no referrer, which also made them hide where the button's request came from, so the server refused it as coming from another site.
 - On Windows, stopping a task, or its end, now ends every process it started, also one whose parent had already exited, which before kept running. The agent holds each task in a job object, so its tasks also end if the agent itself crashes ([issue 48](https://github.com/Mpaape/paapeos/issues/48)).
