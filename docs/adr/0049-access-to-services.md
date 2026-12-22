@@ -71,7 +71,17 @@ would be forgotten in one.
 
 9. **A service added in Settings starts private** to the person who added it:
    the same change writes its rule. A new integration is therefore never seen
-   by others before somebody grants it.
+   by others before somebody grants it. A program that adds one must name the
+   person it is for, or it is refused. Removing the service removes the rule
+   made here.
+
+   Rules are changed in Settings, on the command line and by the action
+   `access_set`, as every other setting: tried first, audited, undone from
+   History, laid whole over the file's rule. The first change of something that
+   has no rule starts from what each person's role gives them at that moment,
+   so granting it to one person does not take it from the others. Agents, and
+   people of the identity provider who are not in the roster, are not written
+   into it: they have to be let in.
 
 10. **What somebody is not granted does not exist for them**: the answer is
     the one given for an id that was never there, and it will come from a view

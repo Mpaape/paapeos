@@ -99,6 +99,51 @@ pub(crate) async fn run(
                 true,
             )
         }
+        PeopleCommand::Access {
+            name,
+            household,
+            service,
+            app,
+            link,
+            may,
+            only,
+            agents,
+            test,
+        } => {
+            let thing = [("service", service), ("app", app), ("link", link)]
+                .into_iter()
+                .find_map(|(kind, id)| Some((kind, id.as_ref()?)));
+            let Some((kind, id)) = thing else {
+                let item = format!("access:{}", name.as_deref().unwrap_or_default());
+                return open(client, Some(&item), ctx).await;
+            };
+            if may.is_none() && agents.is_none() {
+                return Err(CliError::Usage("give --may or --agents".into()));
+            }
+            let mut fields = object(json!({ "kind": kind, "id": id }));
+            if let Some(may) = may {
+                fields.insert("may".into(), json!(may));
+                match name {
+                    Some(name) => fields.insert("person".into(), json!(name)),
+                    None => fields.insert("household".into(), json!(household)),
+                };
+            }
+            if !only.is_empty() {
+                fields.insert("only".into(), json!(only));
+            }
+            if let Some(agents) = agents {
+                fields.insert("agents".into(), json!(agents));
+            }
+            (
+                "access_set",
+                fields,
+                RunOptions {
+                    dry_run: *test,
+                    ..plain
+                },
+                true,
+            )
+        }
         PeopleCommand::Invite {
             name,
             code,

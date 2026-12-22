@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Communications routes can be added, replaced and removed without a restart, with the actions `settings_comms_route_set` and `settings_comms_route_remove`. Channels, their credentials, users and quiet hours stay in the configuration file.
 - Settings, Communications (`/settings/comms`) lists the routes, adds, changes and removes them, sends a test through each channel and leads to the outbox; `paapeos comms routes`, `routes set` and `routes remove` do the same from the terminal.
 - The configuration takes rules that say who may discover, open, read or operate one service, one installed app or one link: private to a person, shared with some, or the household's (`[access]`, [ADR 49](docs/adr/0049-access-to-services.md)). The rules are read and checked now, and the server is to enforce them from the same release; until it does, `paaped --check` says so. Without a rule nothing changes ([#111](https://github.com/Mpaape/paapeos/issues/111)).
+- Settings says who may use what: **What they may use** on a person's page, **Who may use it** on a service's, `paapeos people access` and the action `access_set` grant a service, an installed app or a link to a person or to the household, or take it away, tried first, audited and undone from History. A service added in Settings is private to whoever adds it; a program that adds one must say whose it is (`private_to`). The rules are shown only to an operator person ([ADR 49](docs/adr/0049-access-to-services.md), [#111](https://github.com/Mpaape/paapeos/issues/111)).
 - Communications routes can be added, replaced and removed without a restart, with the actions `settings_comms_route_set` and `settings_comms_route_remove`. Channels, their credentials, users and quiet hours stay in the configuration file.
 - A machine of the pool with a battery reports its charge, whether it is plugged in, the battery's temperature and whether heat slows it down (Linux); the Pool screen and `paapeos pool` show them beside the machine's state ([issue 70](https://github.com/Mpaape/paapeos/issues/70)).
 - Phones in the pool: `paapeos-agent join --phone` says a machine is one. `[pool.power]` gives it no new task while it is unplugged, hot, low on charge or silent about its power, and a profile's `phones` (`never` by default, `allowed`, `only`) says whether its tasks may run there. `apply_to = "battery"` applies the same rules to laptops.
@@ -24,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The History page of Settings no longer names the people of the house to viewers and programs, as the API already did not.
 - Buttons of the visual shell that run a command now work in the desktop and Android clients, which sign in with their own credential; before, they asked for a browser session. A browser session still sends its CSRF token ([#71](https://github.com/Mpaape/paapeos/issues/71), [#72](https://github.com/Mpaape/paapeos/issues/72)).
 
 ## [0.13.0] - 2026-12-21

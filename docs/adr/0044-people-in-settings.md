@@ -143,7 +143,8 @@ the same blocks; `paapeos people ...` sends the same actions.
 **9. Roster visibility and name-keyed state (added by #93).** General settings
 remain readable by viewers and operators under ADR 30, but the roster itself
 is for operator people only: Settings → People, the `people.*` values in
-`GET /api/v1/settings`, and people keys in the settings history are not shown
+`GET /api/v1/settings`, and people keys in the settings history (and the
+`access.*` rules of ADR 49, which name people) are not shown
 to viewer people or to program credentials of any role. State kept under a
 person's name is scoped to the roster identity generation
 (`paapeos_core::roster::state_key`): shell preferences, study decks, the

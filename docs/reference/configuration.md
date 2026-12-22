@@ -930,6 +930,9 @@ A grant is one of these words, each including the ones before it, or
   misspelt `access.apps` id gives no warning. A capability or a word that does not exist is an
   error.
 - Removing a person in Settings takes their name out of every rule.
+- The rules can be changed without editing this file, in Settings, with
+  `paapeos people access` or with the action `access_set`. A service added in
+  Settings is private to whoever added it.
 - paapeOS decides what paapeOS shows. The product's own address is not behind
   it: whoever knows it reaches the product, which decides by itself who gets
   in.
@@ -948,13 +951,14 @@ the `[state]` store, never in this file, and wins over it:
 | `server.default_lang`, `server.shell` | The value. |
 | `interface.theme`, `interface.sections.<id>` | The value; a section's `order` and `hidden` one by one. |
 | `people.<name>` | The person's `role` and `display`, the sections (among `[[sections]]` that name their `readers`) whose `readers.people` name them, or their removal, which also takes them out of every section's readers and every service's `person` and `readers` and every rule of `[access]` ([ADR 44](../adr/0044-people-in-settings.md)). A change that would leave no operator is refused. |
+| `access.services.<id>`, `access.apps.<id>`, `access.links.<slug>` | The whole rule. Shown only to an operator person, as `people.*` is. |
 
 Everything else stays in this file only: `[auth]` (but the people of
 `people.<name>`), `[state]`, `[http]`,
 `[server] listen`, `public_url`, `trusted_proxies` and `title`, `[pool]`,
 `[app_platform]`, `[comms]` (but its `routes`), `[actions]`, `[home]`, `[studio]`, `[context]`,
 `[network] remote_access` and `query_log`, `[[inventory]]`, `[[topology.links]]`, `[[apps]]`,
-`[[agents]]`, `[[sections]]`, `[events]`, `[access]` and `[settings]`.
+`[[agents]]`, `[[sections]]`, `[events]` and `[settings]`.
 
 - Every value says where it comes from: **default**, **file** or **changed
   here**; "Back to the file's value" (`settings_reset`) forgets a change.

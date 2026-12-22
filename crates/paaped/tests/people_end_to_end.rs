@@ -574,6 +574,21 @@ async fn roster_details_are_for_operator_people_only() {
     .await;
     assert_eq!(status, 200, "{added}");
 
+    let (status, added) = act(
+        &lab,
+        "settings_service_set",
+        json!({"id": "diary", "adapter": "web", "url": "http://192.0.2.7", "version": 1}),
+    )
+    .await;
+    assert_eq!(status, 200, "{added}");
+    let (status, granted) = act(
+        &lab,
+        "access_set",
+        json!({"kind": "service", "id": "diary", "person": "ana", "may": "read", "version": 2}),
+    )
+    .await;
+    assert_eq!(status, 200, "{granted}");
+
     let (status, issued) = call(
         &lab,
         reqwest::Method::POST,
@@ -597,14 +612,19 @@ async fn roster_details_are_for_operator_people_only() {
             .into_iter()
             .flatten()
             .all(|value| {
-                !value["key"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .starts_with("people.")
+                let key = value["key"].as_str().unwrap_or_default();
+                !key.starts_with("people.") && !key.starts_with("access.")
             }));
         let (status, history) = get_as(&lab, "api/v1/settings/history", token).await;
         assert_eq!(status, 200, "{history}");
         assert!(!history.contains("people.ana"), "{history}");
+        assert!(!history.contains("access."), "{history}");
+        for path in ["settings/history", "settings/services/diary"] {
+            let (_, body) = get_as(&lab, path, token).await;
+            assert!(!body.contains("people.ana"), "{path}: {body}");
+            assert!(!body.contains("access.services"), "{path}: {body}");
+            assert!(!body.contains("access_set"), "{path}: {body}");
+        }
         for path in ["settings/people", "settings/people/ana"] {
             let (status, body) = get_as(&lab, path, token).await;
             assert_eq!(status, 403, "{path}: {body}");
@@ -614,6 +634,9 @@ async fn roster_details_are_for_operator_people_only() {
     let (status, settings) = get_as(&lab, "api/v1/settings", support::OPERATOR_TOKEN).await;
     assert_eq!(status, 200, "{settings}");
     assert!(settings.contains("people.ana"), "{settings}");
+    assert!(settings.contains("access.services.diary"), "{settings}");
+    let (_, diary) = get_as(&lab, "settings/services/diary", support::OPERATOR_TOKEN).await;
+    assert!(diary.contains("access_set"), "{diary}");
     let (status, history) = get_as(&lab, "api/v1/settings/history", support::OPERATOR_TOKEN).await;
     assert_eq!(status, 200, "{history}");
     assert!(history.contains("people.ana"), "{history}");

@@ -70,7 +70,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/outbox` | `paapeos comms outbox` | Gap | the outbox is a screen of the web and the shell; in the terminal, paapeos comms, which asks first before it sends |
 | `GET` | `/settings` | `paapeos settings show` | TUI | tab **settings**: every part, one after the other; Enter runs a button, asking first when it removes something or ends an access |
 | `GET` | `/settings/{part}` | `paapeos settings open` | TUI | tab **settings** |
-| `GET` | `/settings/{part}/{item}` | `paapeos settings open` | TUI | tab **settings**; forms with `paapeos settings service`, `network` and `interface` |
+| `GET` | `/settings/{part}/{item}` | `paapeos settings open` | TUI | tab **settings**; forms with `paapeos settings service`, `network`, `interface` and `paapeos people access` |
 | `GET` | `/pool/tasks/{id}` | `paapeos tasks show` | TUI | tab **pool**: Enter on a task |
 | `GET` | `/lang/{code}` | `--lang` | Gap | chosen once with --lang when the interface starts |
 | `GET` | `/theme/{mode}` | `paapeos theme use` | Gap | the terminal's own themes, with `t` |
