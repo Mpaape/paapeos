@@ -10,7 +10,7 @@ use crate::text::clean;
 use crate::CliError;
 use paapeos_client::{Called, Client};
 use paapeos_core::api::actions::{CallRequest, OperationState};
-use paapeos_core::exposure::enforce::ApplyAnswer;
+use paapeos_core::exposure::enforce::{ApplyAnswer, ApplyOutcome, Refusal};
 use paapeos_core::exposure::reach::Reach;
 use paapeos_core::presentation::ui::Target;
 use serde_json::{json, Map, Value};
@@ -24,6 +24,22 @@ fn arguments(value: Value) -> Map<String, Value> {
 
 fn reach(ctx: &Ctx<'_>, text: &str) -> Result<Reach, CliError> {
     Reach::from_slug(text).ok_or_else(|| CliError::Usage(ctx.t("cli.security.bad_reach")))
+}
+
+/// Why the proxy in front cannot be changed, in the person's language; the
+/// other refusals are shown by their name.
+fn refused(ctx: &Ctx<'_>, refusal: &Refusal) -> Option<String> {
+    match refusal {
+        Refusal::SeveralSources { sources } => Some(ctx.texts.fill(
+            "cli.security.several_sources",
+            &[("sources", &sources.join(", "))],
+        )),
+        Refusal::ProxyNotSupported { route } => Some(
+            ctx.texts
+                .fill("cli.security.proxy_not_supported", &[("route", route)]),
+        ),
+        _ => None,
+    }
 }
 
 /// Runs `paapeos security ...`.
@@ -93,7 +109,12 @@ pub(crate) async fn run(
                 .clone()
                 .and_then(|plan| serde_json::from_value(plan).ok());
             if !ctx.json {
-                let mut lines = vec![Line::of(clean(&dry.reason), Role::Strong)];
+                let why = match answer.as_ref().map(|a| &a.outcome) {
+                    Some(ApplyOutcome::Refused { refusal }) => refused(ctx, refusal),
+                    _ => None,
+                };
+                let why = why.unwrap_or_else(|| dry.reason.clone());
+                let mut lines = vec![Line::of(clean(&why), Role::Strong)];
                 for change in answer.iter().flat_map(|a| &a.plan.changes) {
                     lines.push(Line::blank());
                     lines.push(Line::of(clean(&change.object), Role::Heading));

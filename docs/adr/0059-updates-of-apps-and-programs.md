@@ -47,12 +47,16 @@ The project's index (`id = "paapeos"`) is a file of each release, listed in
 `SHA256SUMS`, which the release workflow signs. A server reads the index,
 takes the release it names, checks that release's signature as ADR 43 does,
 and accepts the index only if its SHA-256 is the one the signed sums list. A
-mirror of the releases needs no trust of its own.
+mirror of the releases needs no trust of its own, and may be plain `http`; the
+files the index lists below the project's releases are then read from it. An
+index whose release cannot be checked, for whatever reason, is not trusted.
 
 Somebody else's index has no signature. It is read over HTTPS, every file it
 lists has a size and a SHA-256 that must hold, and every screen that shows it
 says it is not signed. It can take no other index's id, and `paapeos` is
-refused there.
+refused there. An index read over HTTPS may not name an `http` address of the
+server's own machine, nor may a redirect lead there: a list written by
+somebody else must not make the server call its own services.
 
 A read that lowers a version or changes a published one is refused, and the
 last accepted read is kept. That is also what stops an older index, though

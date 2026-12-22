@@ -190,6 +190,29 @@ fn an_unsigned_android_package_is_never_published() {
     assert!(!publish.contains("unsigned"));
 }
 
+#[test]
+fn the_release_waits_for_every_job_that_makes_a_file() {
+    let jobs = jobs(WORKFLOW);
+    let (_, publish) = jobs
+        .iter()
+        .find(|(id, _)| id == "publish")
+        .expect("a job publishes");
+    let needs = publish
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("needs: ["))
+        .and_then(|rest| rest.strip_suffix(']'))
+        .expect("the publishing job waits for others");
+    let needs: Vec<&str> = needs.split(", ").collect();
+    let mut making = 0;
+    for (id, body) in &jobs {
+        if code(body).contains("          name: release-") {
+            making += 1;
+            assert!(needs.contains(&id.as_str()), "publish does not need {id}");
+        }
+    }
+    assert!(making >= 1, "no job uploads a file of the release");
+}
+
 /// The job that writes `index.json`, without its comments.
 fn index_job() -> String {
     let writing: Vec<String> = jobs(WORKFLOW)

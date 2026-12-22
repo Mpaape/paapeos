@@ -593,7 +593,10 @@ fn wg_easy_answer(_fake: &Fake, seen: &Seen) -> (StatusCode, Value) {
         ("POST", "/api/client") => (StatusCode::OK, json!({"success": true, "clientId": 6})),
         ("GET", "/api/client/5/configuration") => (StatusCode::OK, json!(WG_CONFIG)),
         ("GET", "/api/client/6/configuration") => (StatusCode::INTERNAL_SERVER_ERROR, Value::Null),
-        ("DELETE", "/api/client/1" | "/api/client/6") => (StatusCode::OK, json!({"success": true})),
+        // The same for a client that is not there.
+        ("DELETE", path) if path.starts_with("/api/client/") => {
+            (StatusCode::OK, json!({"success": true}))
+        }
         _ => (StatusCode::NOT_FOUND, Value::Null),
     }
 }
@@ -624,6 +627,11 @@ async fn wg_easy_lists_enrols_with_a_configuration_and_revokes() {
     assert!(tunnel.enrol("broken").await.is_err());
     assert!(fake.paths().contains(&"DELETE /api/client/6".to_string()));
     tunnel.revoke("1").await.unwrap();
+    assert!(fake.paths().contains(&"DELETE /api/client/1".to_string()));
+    assert!(matches!(
+        tunnel.revoke("99").await,
+        Err(ProviderError::NotFound(_))
+    ));
     let endpoint = tunnel.endpoint().await.unwrap().unwrap();
     assert_eq!(
         endpoint.addresses,

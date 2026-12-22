@@ -166,6 +166,9 @@ pub fn exposure(zones: &[Zone], rules: &[FirewallRule], forwards: &[PortForward]
                 from: forward.source.clone(),
                 to: if forward.target_port.is_empty() {
                     forward.target.clone()
+                } else if forward.target.contains(':') {
+                    // An IPv6 address, told apart from the port.
+                    format!("[{}]:{}", forward.target, forward.target_port)
                 } else {
                     format!("{}:{}", forward.target, forward.target_port)
                 },
@@ -355,7 +358,7 @@ mod tests {
             rule("ssh", RuleAction::Pass, &["wan"], "198.51.100.7"),
             rule("floating", RuleAction::Pass, &[], "0.0.0.0/0"),
         ];
-        let forwards = vec![PortForward {
+        let web = PortForward {
             id: "f1".into(),
             enabled: true,
             zone: "wan".into(),
@@ -365,8 +368,13 @@ mod tests {
             target: "192.0.2.20".into(),
             target_port: "8443".into(),
             description: "web".into(),
-        }];
-        let open = exposure(&zones, &rules, &forwards);
+        };
+        let six = PortForward {
+            target: "2001:db8::20".into(),
+            ..web.clone()
+        };
+        assert_eq!(exposure(&zones, &[], &[six])[0].to, "[2001:db8::20]:8443");
+        let open = exposure(&zones, &rules, &[web]);
         let ids: Vec<&str> = open.iter().map(|o| o.id.as_str()).collect();
         assert_eq!(ids, vec!["f1", "ssh", "floating"]);
         assert_eq!(open[0].to, "192.0.2.20:8443");

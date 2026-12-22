@@ -3,10 +3,11 @@
 Writes the files a release publishes for package managers, from the
 release's `SHA256SUMS` ([ADR 43](../../docs/adr/0043-installers.md)):
 
-- the **winget** manifest of the agent's MSI (version, installer and
+- the **winget** manifests of the agent's and the desktop program's MSI (version, installer and
   `en-US` locale files, schema 1.6), to submit to `winget-pkgs`;
 - the **Homebrew** formulas `paapeos.rb` and `paapeos-agent.rb`, for macOS
-  and Linux on Intel and ARM, to copy into a tap.
+  and Linux on Intel and ARM, and `paapeos-desktop.rb`, for macOS, to copy
+  into a tap.
 
 It is run by `.github/workflows/release.yml`, in the job `manifests`, which
 has no signing token and no cache (its test `tests/workflow.rs` keeps cargo
