@@ -615,6 +615,10 @@ impl Updates {
             &item.to_string(),
             true,
             async {
+                let updater = self.updater_for(item);
+                if let Some(why) = updater.and_then(|updater| updater.never_returns()) {
+                    return Err(refused(RefusalKind::Conflict, why));
+                }
                 let last = self
                     .runs(Some(item), 50)
                     .await?

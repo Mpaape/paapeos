@@ -527,7 +527,7 @@ Your own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messag
 - `paapeos study answer <card> <grade>`: the same for one card, for scripts.
 - `paapeos study delete-deck <deck> [--yes]`, `paapeos study delete-card <card> [--yes]`: remove; ask first.
 
-### `paapeos updates [list|show|runs|scan|apply|postpone|skip|pin|unpin|restore|auto|schedule|resume]`
+### `paapeos updates [list|show|runs|scan|apply|postpone|skip|pin|unpin|restore|auto|schedule|resume|index|install]`
 
 Updates of the lab ([ADR 34](../adr/0034-updates.md)): what is installed, what newer version each item could take, the known vulnerabilities (and whether they were checked at all), and when each update is applied. Reading needs a viewer; every action is an operator's, runs through the action catalog and is audited.
 
@@ -539,6 +539,8 @@ Updates of the lab ([ADR 34](../adr/0034-updates.md)): what is installed, what n
 - `paapeos updates postpone <item> [--days N]`, `skip <item>`, `pin <item>`, `unpin <item>`, `auto <item> on|off|rules`: a person's choices about one item.
 - `paapeos updates schedule [--week N] [--weekday sun] [--start HH:MM] [--hours N] [--night-start HH:MM] [--night-end HH:MM]`: the monthly window and the quiet nights, in UTC.
 - `paapeos updates resume`: apply again after a failure stopped updates.
+- `paapeos updates index add <address>`, `paapeos updates index remove <id> [--yes]`: start and stop looking at an index of apps and programs somebody else publishes, which is not signed ([install apps from an index](../how-to/install-apps-from-an-index.md)). Removing asks first. `paapeos updates` lists the indexes and what each offers.
+- `paapeos updates install <index> <key> [--endpoint URL] [--service ID] [--yes]`: installs an app an index lists, granting it nothing; asks first. `--endpoint` is where an app served over HTTP runs, `--service` the service a native app talks to. Prints the app's secret once.
 
 ### `paapeos messages [show|read|reply]`
 

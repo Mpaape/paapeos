@@ -5,7 +5,8 @@ vulnerable, and how it applies updates. The design is
 [ADR 34](../adr/0034-updates.md); setting it up is
 [Keep the lab patched](../how-to/keep-the-lab-patched.md).
 Apps and programs get their newer versions from an index, one JSON file:
-[the update index](update-index.md) ([ADR 59](../adr/0059-updates-of-apps-and-programs.md)).
+[the update index](update-index.md) ([ADR 59](../adr/0059-updates-of-apps-and-programs.md));
+using one is [Install apps from an index](../how-to/install-apps-from-an-index.md).
 
 ## Items
 
@@ -81,7 +82,8 @@ tracks only `none` counts, and offers nothing. What is applied is written
 ## Looking at the indexes
 
 An index is looked at only when `[updates.sources] index` (the project's) or
-`[[updates.indexes]]` names it. A scan looks at each one whose last look is
+`[[updates.indexes]]` names it, or an operator [added it](#apps-from-an-index).
+Of two with the same id the configuration's counts. A scan looks at each one whose last look is
 `[updates] index_hours` old (12), and `updates_scan`, asked by a person, at
 all of them at once. A look that fails counts as one: it is not tried again
 before its time, and the last good read stays. So does it when the index says
@@ -89,6 +91,41 @@ it is another one, lowers a version or changes the files of one; the reason
 names the entry. Each index is a source of the scan, `index:<id>`. Why it
 could not be read may name an address inside the network, so only operators
 see it.
+
+## Apps from an index
+
+| Action | Does | Refused when |
+|---|---|---|
+| `updates_index_add` (`address`) | reads the index now and, when it can, keeps its id and address and looks at it from then on | it cannot be read or does not check; its id is `paapeos` or `hand`; an index with its id is here already, at this address or another; 32 were added already |
+| `updates_index_remove` (`index`) | forgets an index an operator added; what came from it stays, and is offered nothing | the configuration names it, or nobody added it |
+| `updates_install` (`index`, `key`, `endpoint`, `service`) | installs an app the last look found, granting it nothing | see below |
+
+All three are an operator's and audited; the last two ask first. Installing
+needs `[app_platform] enabled`, and updating what was installed also
+`[updates] apply`.
+
+A manifest is used, to install or to update, only when all of this holds; the
+refusal says which did not:
+
+1. the entry is an `app` whose range includes this server's version;
+2. its bytes have the size and the SHA-256 the index gives (both sums are in
+   the reason);
+3. it is a valid [manifest](app-manifest.md) whose `app.id` is the entry's
+   `key` and whose `app.version` is the entry's `version`;
+4. everything an app installed or updated by hand has to pass: its section,
+   the service it talks to, an `endpoint` in `[app_platform] allowed_hosts`
+   that answers as that app, a version that does not go back.
+
+An update also needs the index to offer still the version the run is for, at
+the address the app came from; otherwise it asks to look again. It keeps the
+grants the new manifest still asks for, and the app's `origin` gets the
+digest of the new entry. A failed one ends `failed` and changes nothing.
+
+An app is not put back to an earlier version: `updates_restore` is refused
+for one. Every manifest it had is kept with it
+(`GET /api/v1/apps/installed/{id}`), for a person to remove the app and
+install one by hand. Updating by hand an app that came from an index leaves
+it following that index.
 
 ## Coverage
 
@@ -192,7 +229,8 @@ itself is not healthy.
 
 | Action | When |
 |---|---|
-| `updates.scan`, `updates.apply`, `updates.restore`, `updates.postpone`, `updates.skip`, `updates.pin`, `updates.auto`, `updates.schedule`, `updates.resume` | an operator's action: refused once, else `requested` then its result |
+| `updates.scan`, `updates.apply`, `updates.restore`, `updates.postpone`, `updates.skip`, `updates.pin`, `updates.auto`, `updates.schedule`, `updates.resume`, `updates.index.add`, `updates.index.remove`, `updates.install` | an operator's action: refused once, else `requested` then its result |
+| `app.install`, `app.update` | the app itself, when it comes from an index: by the operator who installs it, and by `updates` for a run |
 | `updates.run.<state>` | every step of a run; the actor is the person who asked, or `updates` for the window and the nights |
 
 ## Configuration
@@ -208,7 +246,7 @@ itself is not healthy.
 | `GET /api/v1/updates/ui` | the same as a screen |
 | `GET /api/v1/updates/runs?item=&limit=` | runs, newest first |
 | `POST /api/v1/ui/open` with `{"kind": "updates_item", "item": "..."}` | one item as a screen |
-| `POST /api/v1/actions/updates_*` | the actions: `updates_scan`, `updates_apply`, `updates_postpone`, `updates_skip`, `updates_pin`, `updates_restore`, `updates_auto`, `updates_schedule`, `updates_resume` |
+| `POST /api/v1/actions/updates_*` | the actions: `updates_scan`, `updates_apply`, `updates_postpone`, `updates_skip`, `updates_pin`, `updates_restore`, `updates_auto`, `updates_schedule`, `updates_resume`, `updates_index_add`, `updates_index_remove`, `updates_install` |
 
 MCP: the read tool `updates` and one tool per action. Command line:
 [`paapeos updates`](cli.md).

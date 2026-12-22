@@ -1263,6 +1263,49 @@ pub enum UpdatesCommand {
     },
     /// Let updates be applied again after a failure stopped them.
     Resume,
+    /// Add or remove somebody else's index of apps and programs;
+    /// `paapeos updates` lists them, with what each offers.
+    Index {
+        /// What to do.
+        #[command(subcommand)]
+        command: UpdatesIndexCommand,
+    },
+    /// Install an app an index lists. An index that is not signed is
+    /// trusted only for its address and the sums it gives.
+    Install {
+        /// The index's id.
+        index: String,
+        /// The app's key in it.
+        key: String,
+        /// The address the app runs at, for one served over HTTP.
+        #[arg(long)]
+        endpoint: Option<String>,
+        /// The service it talks to, for a native app.
+        #[arg(long)]
+        service: Option<String>,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+}
+
+/// What `paapeos updates index` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum UpdatesIndexCommand {
+    /// Read an index now, and keep looking at it.
+    Add {
+        /// Where its `index.json` is: https, or http to the server's own
+        /// machine.
+        address: String,
+    },
+    /// Stop looking at one added before; what came from it stays.
+    Remove {
+        /// The index's id.
+        id: String,
+        /// Do not ask first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
 }
 
 /// What `paapeos study` does.

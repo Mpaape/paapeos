@@ -7,7 +7,9 @@
 //!   state store, so a restart shows it at once.
 //! - [`Updates::look`] reads the indexes of apps and programs (ADR 59)
 //!   every twelve hours, or at once when a person scans; [`Looks`] is what
-//!   it found, for whoever installs from them.
+//!   it found, for whoever installs from them. [`Updates::index_add`] and
+//!   [`Updates::install`] add an index and install an app of one, and
+//!   [`AppUpdater`] updates it.
 //! - [`Updates::tick`] is called every few seconds by the server: it scans
 //!   when one is due and, while `[updates] apply` is on and nothing stopped
 //!   it, applies what is due in the quiet night or the monthly window.
@@ -18,6 +20,7 @@
 
 mod apply;
 mod indexes;
+mod install;
 mod lab;
 mod notify;
 mod scan;
@@ -25,6 +28,7 @@ mod scan;
 mod tests;
 
 pub use indexes::{Looked, Looks, Offered};
+pub use install::{AppUpdater, IndexInstall};
 pub use lab::{AppsInventory, PoolPackages, ProvidersLab, ServerInventory};
 
 use crate::comms::Comms;
@@ -65,6 +69,12 @@ pub mod actions {
     pub const SCHEDULE: &str = "updates.schedule";
     /// Applying resumed after a failure stopped it.
     pub const RESUME: &str = "updates.resume";
+    /// Somebody else's index added.
+    pub const INDEX_ADD: &str = "updates.index.add";
+    /// An index a person added, removed.
+    pub const INDEX_REMOVE: &str = "updates.index.remove";
+    /// An app installed from an index.
+    pub const INSTALL: &str = "updates.install";
     /// One step of a run: `updates.run.<state>`.
     pub const RUN: &str = "updates.run";
 }

@@ -467,7 +467,7 @@ An [index of apps and programs](update-index.md) that somebody else publishes. N
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `id` | slug | required | The id the index's file says, unique, never `paapeos`. |
+| `id` | slug | required | The id the index's file says, unique, never `paapeos` nor `hand`. |
 | `address` | string | required | Where the file is: `https://`, or `http://` to this computer, with no credentials. |
 
 ### `[updates.window]` and `[updates.nights]`
