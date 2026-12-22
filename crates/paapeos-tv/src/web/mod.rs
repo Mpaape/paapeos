@@ -5,16 +5,21 @@
 //! the return key leads is [`crate::nav`], what a screen becomes is
 //! [`crate::page`] and [`crate::draw`].
 
+mod detail;
+mod follow;
+mod games;
+mod home;
 mod js;
 mod media;
 mod net;
+mod pictures;
 mod probe;
 mod requests;
 
-use crate::artwork::Artwork;
+use crate::catalog::Library;
 use crate::diagnosis::{Check, Frames, Probe};
-use crate::draw::{self, Band};
-use crate::focus::{Focus, Key, Outcome, Position};
+use crate::draw::{self, Band, Tab};
+use crate::focus::{self, Focus, Key, Outcome, Position};
 use crate::media::{Control, Target as MediaTarget};
 use crate::nav::{Account, Back, Entry, History, Whoami};
 use crate::page::{module_place, Leads, Page, Part};
@@ -26,6 +31,8 @@ use paapeos_core::session::{
     DeviceAuthorization, DeviceCredential, DeviceRefusal, DeviceRefusalBody,
 };
 use std::cell::RefCell;
+use std::future::Future;
+use std::pin::Pin;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Document, HtmlElement, KeyboardEvent};
@@ -46,12 +53,22 @@ const SLOW_DOWN_SECS: u64 = 5;
 /// A place of the application.
 #[derive(Debug, Clone, PartialEq)]
 enum Place {
-    /// The menu, and what the household watches.
+    /// What the household watches.
     Home,
+    /// The second menu.
     More,
     Search,
     Results(String),
-    Group(crate::page::Row),
+    /// The titles asked for that are on their way.
+    Requests,
+    /// The games of the house.
+    Games,
+    /// The page of a series, a season, a film or an episode.
+    Title {
+        source: String,
+        item: String,
+        title: String,
+    },
     Details(crate::page::Item),
     /// A place of the server, sent back to it as a screen carried it.
     Screen(Target),
@@ -71,9 +88,11 @@ enum Ask {
     SignIn(u32, String),
     Search(u32, String, String, Option<String>),
     Media(u32, String, MediaTarget, Option<String>),
+    /// What a place does by itself, with its own module.
+    Work(Pin<Box<dyn Future<Output = ()>>>),
 }
 
-/// The application's own menu, on the home screen.
+/// The sentence in the viewer's language.
 fn tr(en: &'static str, pt: &'static str) -> &'static str {
     if web_sys::window()
         .and_then(|w| w.document())
@@ -87,25 +106,20 @@ fn tr(en: &'static str, pt: &'static str) -> &'static str {
     }
 }
 
-/// The same entries drive rendering and remote control activation: those
-/// the signed-in account may open.
-fn menu(place: &Place, account: &Account) -> Vec<(&'static str, Place)> {
-    let entries = match place {
-        Place::Home => account.home(),
-        Place::More => account.more(),
-        _ => Vec::new(),
-    };
-    entries.into_iter().map(offer).collect()
-}
+/// How many libraries the bar of places has room for.
+const LIBRARIES: usize = 4;
 
 /// What a menu entry says, and where it leads.
 fn offer(entry: Entry) -> (&'static str, Place) {
     match entry {
+        Entry::Home => (tr("Home", "Início"), Place::Home),
+        Entry::Games => (tr("Games", "Jogos"), Place::Games),
+        Entry::Requests => (tr("Requests", "Pedidos"), Place::Requests),
         Entry::Library => (
             tr("Library", "Biblioteca"),
             Place::Media(MediaTarget::Catalog),
         ),
-        Entry::Request => (tr("Request a title", "Pedir título"), Place::Search),
+        Entry::Request => (tr("Search", "Buscar"), Place::Search),
         Entry::Apps => ("Apps", Place::Screen(module_place(Module::Apps))),
         Entry::More => (tr("More", "Mais"), Place::More),
         Entry::Activity => (
@@ -122,10 +136,13 @@ fn offer(entry: Entry) -> (&'static str, Place) {
 
 struct App {
     document: Document,
-    artwork: Artwork,
     settings: Settings,
     /// What the signed-in account may open, as far as the server said.
     account: Account,
+    /// The libraries the server named, for the bar of places.
+    libraries: Vec<Library>,
+    /// The page of a title, and the source and library the title is in.
+    within: Option<(Place, String, String)>,
     history: History<Place>,
     title: String,
     query: String,
@@ -186,6 +203,10 @@ fn now() -> f64 {
 /// What the centre key does on the thing in focus.
 enum Act {
     Go(Place),
+    /// A place of the bar: what was opened before is left.
+    Turn(Place),
+    /// Another season of the series on the screen.
+    Season(String, String),
     Say(String),
     Run(Probe),
     Retry,
@@ -263,6 +284,7 @@ impl App {
     /// Draws what the server sent for the current place. Rows that are
     /// already on the screen stay as they are, focus included.
     fn arrived(&mut self, bands: Vec<Band>) {
+        let bands = self.framed(bands);
         self.mark("busy", false);
         self.waiting = false;
         self.recalled = false;
@@ -272,8 +294,15 @@ impl App {
         }
         let wrong = |band: &Band| matches!(band, Band::Message { wrong: true, .. });
         let place = self.history.current().clone();
-        if matches!(place, Place::Home | Place::Screen(_) | Place::Media(_))
-            && !matches!(place, Place::Media(MediaTarget::Film { .. }))
+        if matches!(
+            place,
+            Place::Home
+                | Place::Screen(_)
+                | Place::Media(_)
+                | Place::Title { .. }
+                | Place::Requests
+                | Place::Games
+        ) && !matches!(place, Place::Media(MediaTarget::Film { .. }))
             && !self.bands.iter().any(wrong)
         {
             self.kept.retain(|(kept, ..)| *kept != place);
@@ -299,28 +328,139 @@ impl App {
         true
     }
 
-    /// Prepend a menu only on the home screen and its More page.
-    fn framed(&self, bands: Vec<Band>) -> Vec<Band> {
-        let mut framed = Vec::new();
-        let entries = menu(self.history.current(), &self.account);
-        if !entries.is_empty() {
-            framed.push(Band::Menu(
-                entries.iter().map(|(name, _)| (*name).to_owned()).collect(),
-            ));
+    /// The entries of the bar of places, with where each leads.
+    fn places(&self) -> Vec<(Tab, Place)> {
+        let mut places = Vec::new();
+        for entry in self.account.bar() {
+            match entry {
+                Entry::Library if !self.libraries.is_empty() => {
+                    for library in self.libraries.iter().take(LIBRARIES) {
+                        let tab = Tab {
+                            name: library.title.clone(),
+                            ..Tab::default()
+                        };
+                        places.push((tab, Place::Media(library.target())));
+                    }
+                }
+                Entry::Games if !games::OFFERED => {}
+                Entry::Requests if !follow::OFFERED => {}
+                entry => {
+                    let (name, place) = offer(entry);
+                    let tab = Tab {
+                        name: name.to_owned(),
+                        search: entry == Entry::Request,
+                        ..Tab::default()
+                    };
+                    places.push((tab, place));
+                }
+            }
         }
-        framed.extend(bands);
-        framed
+        if let Some(here) = self.here(&places) {
+            places[here].0.here = true;
+        }
+        places
+    }
+
+    /// Which entry of the bar the person is in: the library of the title on
+    /// the screen, else the nearest place behind it that is in the bar.
+    fn here(&self, places: &[(Tab, Place)]) -> Option<usize> {
+        let of = |source: &str, library: &str| {
+            places.iter().position(|(_, place)| {
+                matches!(place, Place::Media(MediaTarget::Library { source: s, library: l, .. })
+                    if s == source && l == library)
+            })
+        };
+        if let Some((page, source, library)) = &self.within {
+            if page == self.history.current() {
+                if let Some(at) = of(source, library) {
+                    return Some(at);
+                }
+            }
+        }
+        self.history.trail().find_map(|behind| match behind {
+            Place::Media(MediaTarget::Library {
+                source, library, ..
+            }) => of(source, library),
+            _ => places.iter().position(|(_, place)| place == behind),
+        })
+    }
+
+    /// The second menu, with what the bar has no room for.
+    fn more(&self) -> Vec<(&'static str, Place)> {
+        let beyond = (self.libraries.len() > LIBRARIES).then_some(Entry::Library);
+        beyond
+            .into_iter()
+            .chain(self.account.more())
+            .map(offer)
+            .collect()
+    }
+
+    /// Puts the bar of places, and the name of a place that has one, over
+    /// its bands; over a film, nothing. Bands that have them get them anew.
+    fn framed(&self, mut bands: Vec<Band>) -> Vec<Band> {
+        bands.retain(|band| !matches!(band, Band::Bar(_) | Band::Heading(_)));
+        let place = self.history.current();
+        if matches!(place, Place::Media(MediaTarget::Film { .. })) {
+            return bands;
+        }
+        let named = matches!(
+            place,
+            Place::More
+                | Place::Search
+                | Place::Results(_)
+                | Place::Requests
+                | Place::Games
+                | Place::Screen(_)
+                | Place::Media(_)
+                | Place::Diagnosis
+        ) && !self.title.is_empty()
+            && !matches!(bands.first(), Some(Band::Part(Part::Row(row))) if row.title == self.title);
+        if named {
+            bands.insert(0, Band::Heading(self.title.clone()));
+        }
+        let tabs = self.places().into_iter().map(|(tab, _)| tab).collect();
+        bands.insert(0, Band::Bar(tabs));
+        bands
+    }
+
+    /// The place on the screen, for the style of the page.
+    fn place(&self) -> &'static str {
+        match self.history.current() {
+            Place::Home => "home",
+            Place::More => "more",
+            Place::Search | Place::Results(_) => "search",
+            Place::Requests => "requests",
+            Place::Games => "games",
+            Place::Title { .. } => "title",
+            Place::Details(_) => "details",
+            Place::Screen(_) => "screen",
+            Place::SignIn => "sign-in",
+            Place::Diagnosis => "diagnosis",
+            Place::Media(MediaTarget::Film { .. }) => "film",
+            Place::Media(_) => "library",
+        }
     }
 
     /// Draws new bands. `arrived` is false for the sentence shown while the
     /// server is asked, which must not use up where focus should return.
     fn put(&mut self, bands: Vec<Band>, fresh: bool, arrived: bool) {
+        let bands = self.framed(bands);
         let lengths = draw::lengths(&bands);
         self.bands = bands;
         self.drawn = self.shown;
         self.waiting = false;
         self.focus = if fresh || self.restore.is_some() {
-            Focus::new(&lengths)
+            let mut focus = match self.bands.first() {
+                Some(bar @ Band::Bar(_)) => Focus::under_bar(&lengths, bar.start()),
+                _ => Focus::new(&lengths),
+            };
+            for (row, band) in self.bands.iter().enumerate() {
+                focus.enter_at(Position {
+                    row,
+                    column: band.start(),
+                });
+            }
+            focus
         } else {
             self.focus.resized(&lengths)
         };
@@ -332,11 +472,27 @@ impl App {
         self.render();
     }
 
+    /// Makes focus enter a row that just came at what is in use in it.
+    fn enter(&mut self, row: usize) {
+        let Some(column) = self.bands.get(row).map(Band::start) else {
+            return;
+        };
+        let at = Position { row, column };
+        self.focus.enter_at(at);
+        self.slide(at);
+        self.show_focus();
+    }
+
     fn render(&mut self) {
+        if let Some(root) = self.document.document_element() {
+            let _ = root.set_attribute("data-place", self.place());
+        }
+        if let Some(places) = self.element("places") {
+            places.set_inner_html(&draw::bar_html(&self.bands));
+        }
         if let Some(bands) = self.element("bands") {
             bands.set_inner_html(&draw::html(&self.bands));
         }
-        self.apply_artwork();
         if let Some(title) = self.element("title") {
             title.set_text_content(Some(&self.title));
         }
@@ -344,61 +500,42 @@ impl App {
             place.set_text_content(Some(self.settings.server.as_deref().unwrap_or("no server")));
         }
         self.focused = None;
+        // Every row stands where it was left.
+        for row in 0..self.bands.len() {
+            let column = self.focus.column_of(row);
+            if column > 0 {
+                self.slide(Position { row, column });
+            }
+        }
         self.show_focus();
+        pictures::fill(self);
     }
 
-    /// Match local art to the media title, independently of row order or
-    /// provider. Episodes may reuse the series poster before the separator.
-    fn apply_artwork(&self) {
-        if let Place::Details(item) = self.history.current() {
-            if let Some(band) = self.element("band-0") {
-                let _ = band.class_list().add_1("synopsis");
-                self.decorate(&band, item);
-            }
+    /// Slides a row sideways so that a thing of it is on the screen.
+    fn slide(&self, at: Position) {
+        let last = self.bands.get(at.row).map_or(0, Band::length);
+        let thing = |column| self.element(&draw::item_id(Position { column, ..at }));
+        let (Some(track), Some(view), Some(last)) = (
+            self.element(&draw::track_id(at.row)),
+            self.element("view"),
+            thing(last.saturating_sub(1)),
+        ) else {
             return;
-        }
-        if !matches!(
-            self.history.current(),
-            Place::Home
-                | Place::Media(_)
-                | Place::Results(_)
-                | Place::Group(crate::page::Row {
-                    shape: crate::page::Shape::Poster,
-                    ..
-                })
-                | Place::Screen(Target::Module {
-                    module: Module::Media
-                })
-        ) {
-            return;
-        }
-        for (row, band) in self.bands.iter().enumerate() {
-            let Band::Part(Part::Row(part)) = band else {
-                continue;
-            };
-            for (column, item) in part.items.iter().enumerate() {
-                if let Some(tile) = self.element(&draw::item_id(Position { row, column })) {
-                    self.decorate(&tile, item);
-                }
-            }
-        }
-    }
-
-    fn decorate(&self, tile: &HtmlElement, item: &crate::page::Item) {
-        let specific = item
-            .eyebrow
-            .as_ref()
-            .map(|year| format!("{} ({year})", item.title));
-        if let Some((_, file)) = specific
-            .as_deref()
-            .and_then(|title| self.artwork.lookup(title))
-            .or_else(|| self.artwork.lookup(&item.title))
-        {
-            let _ = tile
-                .style()
-                .set_property("--cover", &format!("url(\"{file}\")"));
-            let _ = tile.class_list().add_1("illustrated");
-        }
+        };
+        let before = at
+            .column
+            .checked_sub(1)
+            .and_then(thing)
+            .map_or(0, |item| item.offset_left());
+        let margins = view.client_width() / 10;
+        let shift = focus::slide_along(
+            before,
+            last.offset_left() + last.offset_width(),
+            view.client_width() - margins,
+        );
+        let _ = track
+            .style()
+            .set_property("transform", &format!("translateX(-{shift}px)"));
     }
 
     /// Marks the element in focus and slides its band and the page so it is
@@ -431,62 +568,95 @@ impl App {
             return;
         }
 
-        let margin = view.client_width() / 20;
-        if let Some(track) = self.element(&draw::track_id(at.row)) {
-            let beyond = item.offset_left() + item.offset_width() + margin - view.client_width();
-            let _ = track
-                .style()
-                .set_property("transform", &format!("translateX(-{}px)", beyond.max(0)));
-        }
-        if let Some(band) = self.element(&draw::band_id(at.row)) {
-            let beyond = band.offset_top() + band.offset_height() + margin - view.client_height();
-            let shift = beyond.clamp(0, band.offset_top().max(0));
-            let _ = bands
-                .style()
-                .set_property("transform", &format!("translateY(-{shift}px)"));
-        }
+        self.slide(at);
+        // The bar of places does not move, and is over the first row.
+        let shift = if self.focus.in_bar() {
+            0
+        } else {
+            let rows: Vec<HtmlElement> = (0..=at.row)
+                .filter_map(|row| self.element(&draw::band_id(row)))
+                .collect();
+            let tops: Vec<i32> = rows.iter().map(HtmlElement::offset_top).collect();
+            let bottom = rows
+                .last()
+                .map_or(0, |band| band.offset_top() + band.offset_height());
+            focus::slide_up(
+                &tops,
+                bottom,
+                view.client_height(),
+                view.client_width() / 20,
+                bands.offset_height(),
+            )
+        };
+        let _ = bands
+            .style()
+            .set_property("transform", &format!("translateY(-{shift}px)"));
+        self.mark("deep", shift > 0);
     }
 
     fn act(&self, at: Position) -> Act {
-        match self.bands.get(at.row) {
-            Some(Band::Menu(_)) => menu(self.history.current(), &self.account)
+        let Some(band) = self.bands.get(at.row) else {
+            return Act::Nothing;
+        };
+        if let Some(item) = band.items().get(at.column) {
+            return self.lead(item, band.at_once());
+        }
+        match band {
+            Band::Bar(_) => self
+                .places()
+                .into_iter()
+                .nth(at.column)
+                .map_or(Act::Nothing, |(_, place)| Act::Turn(place)),
+            Band::Menu(_) => self
+                .more()
                 .into_iter()
                 .nth(at.column)
                 .map_or(Act::Nothing, |(_, place)| Act::Go(place)),
-            Some(Band::Part(Part::Row(row))) => {
-                match row.items.get(at.column).map(|item| &item.leads) {
-                    Some(Leads::Group(group)) => Act::Go(Place::Group(group.clone())),
-                    Some(Leads::Place(target)) => Act::Go(Place::Screen(target.clone())),
-                    Some(Leads::Search) => Act::Search,
-                    Some(Leads::Back) => Act::Back,
-                    Some(Leads::Request { .. } | Leads::Media(MediaTarget::Film { .. }))
-                        if !matches!(self.history.current(), Place::Details(_)) =>
-                    {
-                        Act::Go(Place::Details(row.items[at.column].clone()))
-                    }
-                    Some(request @ Leads::Request { .. }) => Act::Request(request.clone()),
-                    Some(Leads::Media(target)) => Act::Go(Place::Media(target.clone())),
-                    Some(Leads::Playback(control)) => Act::Playback(control.clone()),
-                    Some(Leads::Address(address)) => {
-                        if let Some(bridge) = js::android_bridge() {
-                            let _ = js::call(&bridge, "openUrl", &[address.clone().into()]);
-                            Act::Say(format!("Opening {address} in another application."))
-                        } else {
-                            Act::Say(format!(
-                                "This leads to {address}, which a television does not open by itself."
-                            ))
-                        }
-                    }
-                    Some(Leads::Nowhere) => Act::Go(Place::Details(row.items[at.column].clone())),
-                    None => Act::Nothing,
-                }
-            }
-            Some(Band::Check(check)) => Act::Run(check.probe),
+            Band::Check(check) => Act::Run(check.probe),
             // A live or queued request already has a polling task.
-            Some(Band::Message { wrong: true, .. }) if *self.history.current() == Place::SignIn => {
+            Band::Message { wrong: true, .. } if *self.history.current() == Place::SignIn => {
                 Act::Retry
             }
             _ => Act::Nothing,
+        }
+    }
+
+    /// Where a thing leads. A film chosen where there are only words shows
+    /// its details first, unless it is watched `at_once`.
+    fn lead(&self, item: &crate::page::Item, at_once: bool) -> Act {
+        match &item.leads {
+            Leads::Place(target) => Act::Go(Place::Screen(target.clone())),
+            Leads::Title {
+                source,
+                item,
+                title,
+            } => Act::Go(Place::Title {
+                source: source.clone(),
+                item: item.clone(),
+                title: title.clone(),
+            }),
+            Leads::Season { source, item } => Act::Season(source.clone(), item.clone()),
+            Leads::Search => Act::Search,
+            Leads::Back => Act::Back,
+            Leads::Request { .. } | Leads::Media(MediaTarget::Film { .. })
+                if !at_once && !matches!(self.history.current(), Place::Details(_)) =>
+            {
+                Act::Go(Place::Details(item.clone()))
+            }
+            request @ Leads::Request { .. } => Act::Request(request.clone()),
+            Leads::Media(target) | Leads::Afresh(target) => Act::Go(Place::Media(target.clone())),
+            Leads::Playback(control) => Act::Playback(control.clone()),
+            Leads::Address(address) => {
+                if let Some(bridge) = js::android_bridge() {
+                    let _ = js::call(&bridge, "openUrl", &[address.clone().into()]);
+                    Act::Say(format!("Opening {address} in another application."))
+                } else {
+                    Act::Say(format!(
+                        "This leads to {address}, which a television does not open by itself."
+                    ))
+                }
+            }
+            Leads::Nowhere => Act::Go(Place::Details(item.clone())),
         }
     }
 
@@ -516,8 +686,8 @@ fn show() {
         let target = match app.history.current().clone() {
             Place::More => {
                 app.title = tr("More", "Mais").to_owned();
-                let bands = app.framed(Vec::new());
-                app.put(bands, true, true);
+                let names = app.more().into_iter().map(|(name, _)| name.to_owned());
+                app.put(vec![Band::Menu(names.collect())], true, true);
                 app.say(tr("Return goes back.", "Voltar para a tela anterior"));
                 return None;
             }
@@ -552,33 +722,13 @@ fn show() {
                 requests::details(app, item);
                 return None;
             }
-            Place::Group(group) => {
-                app.title = group.title.clone();
-                let rows = if group.shape == crate::page::Shape::Poster {
-                    group
-                        .items
-                        .chunks(7)
-                        .enumerate()
-                        .map(|(i, items)| {
-                            Band::Part(Part::Row(crate::page::Row {
-                                title: if i == 0 {
-                                    group.title.clone()
-                                } else {
-                                    String::new()
-                                },
-                                note: if i == 0 { group.note.clone() } else { None },
-                                items: items.to_vec(),
-                                shape: group.shape,
-                            }))
-                        })
-                        .collect()
-                } else {
-                    vec![Band::Part(Part::Row(group))]
-                };
-                app.put(rows, true, true);
-                app.say(tr("Return goes back.", "Voltar para a tela anterior"));
-                return None;
-            }
+            Place::Requests => return follow::show(app),
+            Place::Games => return games::show(app),
+            Place::Title {
+                source,
+                item,
+                title,
+            } => return detail::show(app, source, item, title),
             Place::Diagnosis => {
                 app.title = tr("Diagnosis", "Diagnóstico").to_owned();
                 app.put(app.check_bands(), true, true);
@@ -690,6 +840,7 @@ fn show() {
         Some(Ask::Media(shown, server, target, credential)) => {
             spawn_local(load_media(shown, server, target, credential))
         }
+        Some(Ask::Work(work)) => spawn_local(work),
         None => {}
     }
 }
@@ -795,6 +946,7 @@ fn open_film(shown: u32, server: &str, title: &str, answer: Result<Vec<Band>, ne
 fn sign_out(app: &mut App, server: &str) {
     app.settings.credential = None;
     app.account = Account::default();
+    app.libraries.clear();
     app.kept.clear();
     forget_credential(server);
     app.history.open(Place::SignIn, Position::default());
@@ -856,6 +1008,9 @@ async fn load(shown: u32, server: String, target: Target, credential: Option<Str
             }
             !app.account.may_open(Entry::Activity)
         });
+        if home::load(shown, &server, credential.as_deref()).await {
+            return;
+        }
         if catalogue_only == Some(true) {
             catalogue_home(shown, server, credential).await;
             return;
@@ -920,31 +1075,11 @@ async fn load(shown: u32, server: String, target: Target, credential: Option<Str
         let bands = match answer {
             Ok(screen) => {
                 let mut page = Page::from_screen(&screen);
-                if matches!(
-                    app.history.current(),
-                    Place::Home
-                        | Place::Screen(Target::Module {
-                            module: Module::Media
-                        })
-                ) {
-                    if home && !live.is_empty() {
-                        let bands = app.framed(live);
-                        app.arrived(bands);
-                        app.say("");
-                        return false;
-                    }
-                    for part in &mut page.parts {
-                        if let Part::Row(row) = part {
-                            app.artwork.group(row);
-                            if row.shape == crate::page::Shape::Poster {
-                                if let Some(data) =
-                                    app.element("tv-libraries").and_then(|e| e.text_content())
-                                {
-                                    crate::artwork::attach_libraries(&data, row);
-                                }
-                            }
-                        }
-                    }
+                if home && !live.is_empty() {
+                    let bands = app.framed(live);
+                    app.arrived(bands);
+                    app.say("");
+                    return false;
                 }
                 if home {
                     requests::home_shelves(&mut page);
@@ -1489,6 +1624,14 @@ fn activate(at: Position) {
             with(|app| app.history.open(place, at));
             show();
         }
+        Some(Act::Turn(place)) => {
+            with(|app| {
+                let left_at = app.focus.on_place();
+                app.restore = app.history.turn(place, left_at);
+            });
+            show();
+        }
+        Some(Act::Season(source, season)) => detail::turn(source, season),
         Some(Act::Say(text)) => {
             with(|app| app.say(&text));
         }
@@ -1542,9 +1685,9 @@ fn on_click(event: web_sys::Event) {
     };
     let at = Position { row, column };
     if with(|app| {
-        app.focus.restore(at);
+        let there = app.focus.go(at);
         app.show_focus();
-        app.focus.position() == Some(at)
+        there
     }) == Some(true)
     {
         activate(at);
@@ -1636,6 +1779,20 @@ fn on_frame(at: f64) {
     }
 }
 
+/// Keeps the clock beside the bar of places.
+async fn tell_the_time() {
+    loop {
+        let time = js_sys::Date::new_0();
+        with(|app| {
+            if let Some(clock) = app.element("clock") {
+                let text = format!("{:02}:{:02}", time.get_hours(), time.get_minutes());
+                clock.set_text_content(Some(&text));
+            }
+        });
+        js::sleep(5_000).await;
+    }
+}
+
 /// Starts the application when the module is loaded.
 #[wasm_bindgen(start)]
 fn start() {
@@ -1669,17 +1826,13 @@ fn start() {
     click.forget();
     ON_FRAME.with(|slot| *slot.borrow_mut() = Some(Closure::new(on_frame)));
 
-    let artwork = document
-        .get_element_by_id("tv-artwork")
-        .and_then(|element| element.text_content())
-        .map(|data| Artwork::read(&data))
-        .unwrap_or_default();
     APP.with(|app| {
         *app.borrow_mut() = Some(App {
             document,
-            artwork,
             settings,
             account: Account::default(),
+            libraries: Vec::new(),
+            within: None,
             history,
             title: String::new(),
             query: String::new(),
@@ -1702,6 +1855,7 @@ fn start() {
         });
     });
     ask_for_the_players_keys();
+    spawn_local(tell_the_time());
     show();
     report(probe::load(running_ms, now()));
     report(Frames::default().check());

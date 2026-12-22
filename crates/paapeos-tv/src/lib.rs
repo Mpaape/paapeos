@@ -9,8 +9,9 @@
 //!
 //! - the rules, which know no browser and are tested wherever the workspace
 //!   is: [`focus`] (the arrows), [`nav`] (the return key and what the menus
-//!   offer), [`page`] (a screen of the server as rows), [`player`] (the
-//!   keys over a film) and [`diagnosis`] (what is measured);
+//!   offer), [`page`] (a screen of the server as rows), [`catalog`] (what
+//!   the media servers hold, as shelves and pages), [`player`] (the keys over
+//!   a film) and [`diagnosis`] (what is measured);
 //! - the half that draws and measures, compiled only for
 //!   `wasm32-unknown-unknown`, with `wasm-bindgen` and the standard Rust
 //!   toolchain.
@@ -18,8 +19,6 @@
 //! Nothing is made up: the rows come from the server's API, and without a
 //! server the screen says so.
 
-#[cfg(any(test, target_arch = "wasm32"))]
-mod artwork;
 pub mod catalog;
 pub mod diagnosis;
 pub mod draw;

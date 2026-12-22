@@ -196,10 +196,9 @@ impl Focus {
         } else {
             self.row
         };
-        let last = self.lengths.get(row).map_or(0, |n| n.saturating_sub(1));
         Position {
             row,
-            column: self.columns.get(row).map_or(0, |column| *column.min(&last)),
+            column: self.column_of(row),
         }
     }
 
@@ -211,6 +210,13 @@ impl Focus {
             self.columns[at.row] = at.column;
         }
         there
+    }
+
+    /// Where a row was left, or is entered.
+    #[must_use]
+    pub fn column_of(&self, row: usize) -> usize {
+        let last = self.lengths.get(row).map_or(0, |n| n.saturating_sub(1));
+        self.columns.get(row).map_or(0, |column| *column.min(&last))
     }
 
     /// Makes focus enter a row at this thing, without moving it.

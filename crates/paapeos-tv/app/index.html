@@ -11,10 +11,12 @@
 <link rel="stylesheet" href="tv.css">
 </head>
 <body>
+<div id="ground"></div>
+<div id="backdrop"></div>
 <object id="native-video" type="application/avplayer"></object>
 <video id="browser-video" playsinline hidden></video>
 <div id="subtitle" aria-live="polite"></div>
-<header id="top"><b>paapeOS</b><span id="title"></span><span id="where"></span></header>
+<header id="top"><b>paapeOS</b><nav id="places"></nav><span id="title"></span><span id="where"></span><span id="clock"></span></header>
 <main id="view"><h1 id="film-title"></h1><div id="film"><span id="film-at"></span><div id="film-line"><div id="film-done"></div></div><span id="film-length"></span></div><div id="bands"><section class="band notice"><p class="text" id="boot">Starting&hellip;</p></section></div></main>
 <footer id="hint"></footer>
 <!-- The television's own interfaces (the player). A browser finds nothing there, and the diagnosis page says so. -->

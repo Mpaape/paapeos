@@ -175,8 +175,6 @@ pub enum Leads {
         /// The season's identifier.
         item: String,
     },
-    /// The original entries behind a single cover on the home screen.
-    Group(Row),
     /// A title that may be requested from a configured provider.
     Request {
         /// Stable service identifier.
