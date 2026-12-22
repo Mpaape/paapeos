@@ -1,0 +1,27 @@
+name: branch
+
+# The checks of `ci` on Linux for a branch that has no pull request yet:
+#
+#   git push -f origin HEAD:refs/heads/check/all/<name>
+#
+# They run side by side on hosted runners, so whoever works on several
+# branches does not wait for one computer to compile them all. Delete the
+# check/ branch when it has answered. Nothing requires this workflow: the pull
+# request runs everything again, on every system.
+on:
+  push:
+    branches: ["check/all/**"]
+
+permissions: {}
+
+concurrency:
+  group: branch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      check-only: true

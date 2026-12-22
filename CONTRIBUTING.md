@@ -39,7 +39,9 @@ pull requests with green checks. Cut one short-lived branch per change from
 the latest `main` (`feat/<topic>`, `fix/<topic>`, `docs/<topic>`,
 `chore/<topic>`), commit every step that builds, open a pull request, and
 merge it when CI passes; the branch is deleted after the merge. CI runs on
-pull requests and on `main`, not on bare branch pushes. A release is a
+pull requests and on `main`, not on bare branch pushes; to run the Linux
+checks before there is a pull request, push the branch as
+`check/all/<name>` too (`.github/workflows/branch.yml`). A release is a
 `vX.Y.Z` tag on `main`.
 
 ## Before you open a pull request
