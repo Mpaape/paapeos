@@ -11,7 +11,8 @@ BIN=$PWD/target/debug
 ROAMING=$(cygpath -u "$APPDATA")
 WINDOW=$(native "$PWD/.github/live/desktop/_window.ps1")
 
-window() { powershell -NoProfile -ExecutionPolicy Bypass -File "$WINDOW" "$@" | tr -d '\r'; }
+# What is typed is no path: Git Bash must not turn `/` into one.
+window() { MSYS_NO_PATHCONV=1 powershell -NoProfile -ExecutionPolicy Bypass -File "$WINDOW" "$@" | tr -d '\r'; }
 
 desk_config() { echo "$ROAMING/paapeos/config.toml"; }
 desk_entry() {

@@ -72,7 +72,7 @@ desk_type() {
   events 'set frontmost to true' > /dev/null
   if [ "$1" = "{enter}" ]; then events 'key code 36'; else events "keystroke \"$1\""; fi
 }
-desk_close() { events 'click (first button of window 1 whose subrole is "AXCloseButton")'; }
+desk_close() { events 'click (first button of window 1 whose subrole is "AXCloseButton")' > /dev/null; }
 desk_stop() { kill "$(desk_pid)"; }
 smoke_png() { sips -s format png "$1" --out "$2" > /dev/null; }
 
