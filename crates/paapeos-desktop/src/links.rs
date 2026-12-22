@@ -122,6 +122,16 @@ pub enum Destination {
         /// The address to open in its window.
         address: Url,
     },
+    /// Play on a gaming computer: the server's page
+    /// `/games/computers/{id}/play?app=N`. It names what to play by the
+    /// computer's id and the app's place in its list, never a host or a
+    /// command; the program reads those from the API.
+    Play {
+        /// The computer's id.
+        computer: String,
+        /// The app's place among the computer's apps.
+        app: usize,
+    },
     /// The system's browser (or mail program).
     Browser(Url),
     /// Nothing: not an address a person should be sent to.
@@ -176,7 +186,7 @@ pub fn decide(address: &str, server: &Url, local: &Url, declared: &Declared) -> 
             path.push('?');
             path.push_str(query);
         }
-        return Destination::Shell(path);
+        return play_of(&path).unwrap_or(Destination::Shell(path));
     }
     match url.scheme() {
         "http" | "https" => {}
@@ -193,6 +203,26 @@ pub fn decide(address: &str, server: &Url, local: &Url, declared: &Declared) -> 
         },
         None => Destination::Browser(url),
     }
+}
+
+/// The play page's path, with an app, as a [`Destination::Play`]. Without an
+/// app there is nothing to start, and the page itself is shown.
+fn play_of(path: &str) -> Option<Destination> {
+    let (path, query) = path.split_once('?')?;
+    let computer = path
+        .strip_prefix("/games/computers/")?
+        .strip_suffix("/play")?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    if computer.is_empty() || !computer.chars().all(plain) {
+        return None;
+    }
+    let app = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("app="))?;
+    Some(Destination::Play {
+        computer: computer.to_string(),
+        app: app.parse().ok()?,
+    })
 }
 
 /// How the engine asked to show an address in a service's window.
@@ -294,8 +324,11 @@ pub fn in_service(
         };
     }
     Step::Open(match decide(address, server, local, declared) {
-        Destination::Shell(_) if same_origin(&url, local) => Destination::Refused,
-        Destination::Shell(_) => Destination::Browser(url),
+        // A service's page starts no program.
+        Destination::Shell(_) | Destination::Play { .. } if same_origin(&url, local) => {
+            Destination::Refused
+        }
+        Destination::Shell(_) | Destination::Play { .. } => Destination::Browser(url),
         other => other,
     })
 }

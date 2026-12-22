@@ -19,7 +19,7 @@ pub(crate) fn failure(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"error": message}))).into_response()
 }
 
-pub(crate) fn refused(error: ProviderError) -> Response {
+pub(super) fn refused(error: ProviderError) -> Response {
     let status = match error {
         ProviderError::Unauthorized(_) => StatusCode::FORBIDDEN,
         ProviderError::NotFound(_) => StatusCode::NOT_FOUND,
