@@ -4,8 +4,8 @@
 //!
 //! | What | Call |
 //! |---|---|
-//! | The conversations | `GET /_matrix/client/v3/sync?timeout=0&filter=...`, an inline filter that keeps one timeline event per room and the state events `m.room.name`, `m.room.canonical_alias` and `m.room.encryption`; `unread_notifications` gives what is unread |
-//! | One conversation | `GET /_matrix/client/v3/rooms/{roomId}/messages?dir=b&limit=..`, `GET .../state/m.room.encryption` and `.../state/m.room.name` (404: none), `GET /_matrix/client/v3/account/whoami` |
+//! | The conversations | `GET /_matrix/client/v3/sync?timeout=0&use_state_after=true&filter=...`, the state as it is now and an inline filter that keeps one timeline event per room and the state events `m.room.name`, `m.room.canonical_alias` and `m.room.encryption`; `unread_notifications` gives what is unread |
+//! | One conversation | `GET /_matrix/client/v3/rooms/{roomId}/messages?dir=b&limit=..`, `GET .../state/m.room.encryption` and `.../state/m.room.name` (404: none), `GET /_matrix/client/v3/account/whoami`; for a room without a name, `.../state/m.room.canonical_alias` and `.../joined_members` |
 //! | Mark read | `POST /_matrix/client/v3/rooms/{roomId}/read_markers` with `m.fully_read` and `m.read` |
 //! | Reply | `PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/{txnId}` with `msgtype` `m.text` |
 //!
@@ -32,6 +32,10 @@ const MAX_BODY: usize = 8 * 1024 * 1024;
 pub const MAX_CONVERSATIONS: usize = 200;
 /// The most characters of a message's text kept.
 pub const TEXT_MAX: usize = 4000;
+
+/// How many people name a room that has no name: as many as the summary of
+/// a sync gives.
+const HEROES: usize = 5;
 
 /// The filter of the inbox's sync: one timeline event per room, the state
 /// that names a room and says whether it is encrypted, nothing else.
@@ -94,6 +98,36 @@ impl Matrix {
             Err(error) => Err(error),
         }
     }
+
+    /// What to call a room that has no name, as [`room_name`] does: its
+    /// alias, then the other people in it, then its id.
+    async fn unnamed(&self, room: &str, me: Option<&str>) -> String {
+        let alias = self.state(room, "m.room.canonical_alias").await;
+        if let Some(alias) = alias.ok().flatten().and_then(|content| {
+            let alias = content.get("alias")?.as_str()?;
+            (!alias.trim().is_empty()).then(|| alias.to_string())
+        }) {
+            return alias;
+        }
+        let path = format!("/rooms/{}/joined_members", encode(room));
+        let members = self.get(&path).await.unwrap_or_default();
+        others(&members, me).unwrap_or_else(|| room.to_string())
+    }
+}
+
+/// The first people of `GET .../joined_members` who are not `me`.
+fn others(members: &Value, me: Option<&str>) -> Option<String> {
+    let me = me?;
+    let mut names: Vec<&str> = members
+        .get("joined")?
+        .as_object()?
+        .keys()
+        .map(String::as_str)
+        .filter(|name| *name != me)
+        .collect();
+    names.sort_unstable();
+    names.truncate(HEROES);
+    (!names.is_empty()).then(|| names.join(", "))
 }
 
 /// `text` with every byte that is not unreserved (RFC 3986) escaped, for one
@@ -266,7 +300,13 @@ impl InboxProvider for Matrix {
     }
 
     async fn inbox(&self) -> ProviderResult<Inbox> {
-        let path = format!("/sync?timeout=0&filter={}", encode(SYNC_FILTER));
+        // Without `use_state_after` (specification v1.16) the state is a mix
+        // of the one before and after the last message: a room renamed since
+        // may come with its old name.
+        let path = format!(
+            "/sync?timeout=0&use_state_after=true&filter={}",
+            encode(SYNC_FILTER)
+        );
         let (sync, me) = futures::join!(self.get(&path), self.get("/account/whoami"),);
         let me = me.ok();
         parse_sync(
@@ -319,15 +359,19 @@ impl InboxProvider for Matrix {
         if encrypted {
             messages.clear();
         }
+        let name = name
+            .ok()
+            .flatten()
+            .and_then(|content| content.get("name")?.as_str().map(str::to_string))
+            .filter(|name| !name.trim().is_empty());
+        let name = match name {
+            Some(name) => name,
+            None => self.unnamed(conversation, me).await,
+        };
         Ok(Thread {
             conversation: Conversation {
                 id: conversation.to_string(),
-                name: name
-                    .ok()
-                    .flatten()
-                    .and_then(|content| content.get("name")?.as_str().map(str::to_string))
-                    .filter(|name| !name.trim().is_empty())
-                    .unwrap_or_else(|| conversation.to_string()),
+                name,
                 unread: 0,
                 mentions: 0,
                 encrypted,

@@ -12,7 +12,10 @@
 //!   entity, its area's name and its device's id (the template functions
 //!   `areas`, `area_name` and `device_id`). The REST API has no other way
 //!   to the areas; when the template cannot be rendered, devices show
-//!   without an area instead of the home failing.
+//!   without an area instead of the home failing. Home Assistant renders
+//!   templates for administrators only: it answers 401 to anyone else, and
+//!   counts that as a failed sign-in, so a token it refused is not used to
+//!   ask again.
 //!
 //! An action is `POST /api/services/<domain>/<service>` with
 //! `{"entity_id": ...}` and the service's data (`brightness_pct`,
@@ -27,8 +30,9 @@ use paapeos_core::home::{
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use reqwest::Client;
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 const PROVIDER: &str = "home-assistant";
 /// The largest answer read from `/api/states` or the template.
@@ -46,6 +50,8 @@ pub struct HomeAssistant {
     url: String,
     name: String,
     token_file: PathBuf,
+    /// The token that may read the states but not render the template.
+    no_areas: Mutex<Option<String>>,
 }
 
 impl HomeAssistant {
@@ -63,11 +69,32 @@ impl HomeAssistant {
             url: base(url),
             name: name.unwrap_or("Home").to_string(),
             token_file,
+            no_areas: Mutex::new(None),
         }
     }
 
     async fn token(&self) -> ProviderResult<String> {
         secret(&self.token_file, "access token").await
+    }
+
+    fn no_areas(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        self.no_areas
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    async fn places(&self, token: &str) -> ProviderResult<Places> {
+        if self.no_areas().as_deref() == Some(token) {
+            return Ok(Places::default());
+        }
+        let template = self
+            .client
+            .post(format!("{}/api/template", self.url))
+            .bearer_auth(token)
+            .json(&json!({ "template": AREAS_TEMPLATE }));
+        json_capped(template, PROVIDER, MAX_BODY)
+            .await
+            .map(|value| parse_places(&value))
     }
 }
 
@@ -83,26 +110,15 @@ impl HomeProvider for HomeAssistant {
             .client
             .get(format!("{}/api/states", self.url))
             .bearer_auth(&token);
-        let template = self
-            .client
-            .post(format!("{}/api/template", self.url))
-            .bearer_auth(&token)
-            .json(&json!({ "template": AREAS_TEMPLATE }));
-        let (states, places) = futures::join!(
-            json_capped(states, PROVIDER, MAX_BODY),
-            json_capped(template, PROVIDER, MAX_BODY),
-        );
+        let (states, places) =
+            futures::join!(json_capped(states, PROVIDER, MAX_BODY), self.places(&token));
+        // A token the server does not know is refused here too.
         let states = states?;
-        // A server that refuses the token refuses both; any other failure
-        // of the template only costs the areas.
-        let places = match places {
-            Ok(value) => parse_places(&value),
-            Err(ProviderError::Unauthorized(message)) => {
-                return Err(ProviderError::Unauthorized(message))
-            }
-            Err(_) => Places::default(),
-        };
-        parse_home(&states, &places)
+        // A failure of the template only costs the areas.
+        if matches!(places, Err(ProviderError::Unauthorized(_))) {
+            *self.no_areas() = Some(token);
+        }
+        parse_home(&states, &places.unwrap_or_default())
     }
 
     async fn act(&self, device: &Device, command: &HomeCommand) -> ProviderResult<()> {
@@ -201,6 +217,8 @@ fn kind_of(domain: &str, device_class: Option<&str>) -> Option<DeviceKind> {
 
 fn state_of(kind: DeviceKind, state: &str) -> DeviceState {
     match (kind, state) {
+        // A scene's state is when it last ran: unknown until it does.
+        (DeviceKind::Scene, "unknown") => DeviceState::Idle,
         (_, "unavailable" | "unknown") => DeviceState::Unavailable,
         (DeviceKind::Scene, _) => DeviceState::Idle,
         (DeviceKind::Climate, "off") => DeviceState::Off,
@@ -249,9 +267,8 @@ pub fn parse_home(states: &Value, places: &Places) -> ProviderResult<HomeState> 
         ProviderError::Invalid(format!("{PROVIDER}: unexpected response, no state list"))
     })?;
     let empty = Map::new();
-    // Batteries reported by a sensor of their own, by device id.
-    let mut batteries: HashMap<&str, u8> = HashMap::new();
-    let mut lone_batteries = Vec::new();
+    // Batteries reported by a sensor of their own, with their device's id.
+    let mut batteries: Vec<(&str, u8, Device)> = Vec::new();
     let mut devices = Vec::new();
     for entry in entries {
         let Some(id) = entry.get("entity_id").and_then(Value::as_str) else {
@@ -283,8 +300,10 @@ pub fn parse_home(states: &Value, places: &Places) -> ProviderResult<HomeState> 
             let Some(level) = state.parse::<f64>().ok().and_then(percent) else {
                 continue;
             };
-            if device_id.is_empty() {
-                lone_batteries.push(Device {
+            batteries.push((
+                device_id,
+                level,
+                Device {
                     id: id.to_string(),
                     name,
                     kind: DeviceKind::Sensor,
@@ -297,10 +316,8 @@ pub fn parse_home(states: &Value, places: &Places) -> ProviderResult<HomeState> 
                     battery: Some(level),
                     sensitive: false,
                     actions: Vec::new(),
-                });
-            } else {
-                batteries.insert(device_id, level);
-            }
+                },
+            ));
             continue;
         }
         let Some(kind) = kind_of(domain, class) else {
@@ -331,11 +348,24 @@ pub fn parse_home(states: &Value, places: &Places) -> ProviderResult<HomeState> 
             },
         ));
     }
+    let levels: HashMap<&str, u8> = batteries
+        .iter()
+        .filter(|(device_id, ..)| !device_id.is_empty())
+        .map(|(device_id, level, _)| (*device_id, *level))
+        .collect();
+    // A battery whose device shows nothing else (a thermometer, a motion
+    // sensor) is listed by itself.
+    let shown: HashSet<&str> = devices.iter().map(|(device_id, _)| *device_id).collect();
+    let lone_batteries: Vec<Device> = batteries
+        .into_iter()
+        .filter(|(device_id, ..)| device_id.is_empty() || !shown.contains(device_id))
+        .map(|(_, _, battery)| battery)
+        .collect();
     let mut devices: Vec<Device> = devices
         .into_iter()
         .map(|(device_id, mut device)| {
             if device.battery.is_none() {
-                device.battery = batteries.get(device_id).copied();
+                device.battery = levels.get(device_id).copied();
             }
             device
         })

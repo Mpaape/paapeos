@@ -103,7 +103,9 @@ async fn home_assistant() {
         (device(&home, "climate.hvac").target == Some(23.0)).then_some(())
     };
     live::eventually("the target", Duration::from_secs(20), target).await;
+    // A scene that never ran is not a device out of reach.
     let movie = device(&home, "scene.movie_night");
+    assert_eq!(movie.state, DeviceState::Idle);
     owner.act(movie, &HomeCommand::RunScene).await.expect("run");
     becomes("light.kitchen_lights", DeviceState::Off, None).await;
 

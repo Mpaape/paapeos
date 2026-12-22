@@ -55,9 +55,12 @@ say "$plain" m.room.message '{"msgtype": "m.text", "body": "Ana, dinner at 8?", 
 
 # What the server really says, to renew the fixtures from.
 mkdir -p live-artifacts
+filter='{"room":{"timeline":{"limit":1,"types":["m.room.message","m.room.encrypted"]},"state":{"types":["m.room.name","m.room.canonical_alias","m.room.encryption"],"lazy_load_members":true},"ephemeral":{"not_types":["*"]}},"presence":{"not_types":["*"]}}'
 for after in false true; do
-  api ana GET "/sync?timeout=0&use_state_after=$after" | jq . > "live-artifacts/sync-$after.json"
+  api ana GET "/sync?timeout=0&use_state_after=$after&filter=$(jq -rn --arg filter "$filter" '$filter | @uri')" |
+    jq . > "live-artifacts/sync-$after.json"
 done
+api ana GET "/rooms/$encrypted/joined_members" | jq . > live-artifacts/joined-members.json
 
 live_export URL "$url"
 live_export TOKEN_FILE "$LIVE_DIR/ana-token"
