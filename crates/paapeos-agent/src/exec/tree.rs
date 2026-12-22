@@ -45,7 +45,7 @@ pub fn terminate(pid: u32) {
 /// about a second on a busy machine.
 pub async fn kill(pid: u32) {
     #[cfg(unix)]
-    signal_group(pid, nix::sys::signal::Signal::SIGKILL);
+    kill_group(pid);
     #[cfg(windows)]
     {
         // Twice: a process may start a child while the first pass runs.
@@ -91,6 +91,12 @@ pub async fn kill(pid: u32) {
             }
         }
     }
+}
+
+/// Kills the process group `pid` leads.
+#[cfg(unix)]
+pub(crate) fn kill_group(pid: u32) {
+    signal_group(pid, nix::sys::signal::Signal::SIGKILL);
 }
 
 #[cfg(unix)]

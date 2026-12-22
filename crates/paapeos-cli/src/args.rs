@@ -2146,7 +2146,8 @@ pub struct RunArgs {
     /// The architecture it must run on: amd64, arm64, arm, x86, riscv64...
     #[arg(long)]
     pub arch: Option<Arch>,
-    /// The system it must run on: linux, macos, windows or freebsd.
+    /// The system it must run on: linux, macos, windows, freebsd or
+    /// android.
     #[arg(long)]
     pub os: Option<Os>,
     /// How many GPUs it needs; each is reserved by device id.

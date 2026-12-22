@@ -195,7 +195,7 @@ fn joined(pieces: &[&str]) -> Vec<u8> {
 /// # Examples
 ///
 /// ```
-/// use paapeos_providers::releases::sigstore::{verify_blob, Expected};
+/// use paapeos_provenance::sigstore::{verify_blob, Expected};
 ///
 /// let expected = Expected {
 ///     identity: "https://example.org/workflow",

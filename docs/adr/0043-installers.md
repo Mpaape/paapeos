@@ -180,6 +180,15 @@ that rule.
 - The release workflow grows: RPM, MSI, winget and Homebrew files are
   built from the binaries already made, and checked where a runner can.
 
+## Amendment: upgrades of the agent
+
+The check is `paapeos-provenance`, a crate without HTTP, so the agent can
+link what the server runs. `[pool.upgrade]` makes the heartbeat's answer name
+the installers' version to machines that run an older one, inside a night
+window and a few at a time, and only after the server checked that release.
+The name is a request, not proof: an agent that upgrades itself has to check
+the release's signature before it runs anything from it.
+
 ## Alternatives
 
 - **`curl | sh` with HTTPS only.** Common, and unchecked: a script cut in

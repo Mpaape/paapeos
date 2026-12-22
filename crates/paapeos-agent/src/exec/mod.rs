@@ -553,8 +553,18 @@ pub fn base_env(scratch: &std::path::Path) -> Vec<(String, String)> {
         "NUMBER_OF_PROCESSORS",
         "PROCESSOR_ARCHITECTURE",
     ];
+    // Termux: its programs live under PREFIX, and the library it preloads
+    // makes a script's `#!/usr/bin/env` find them. Android's own tools need
+    // the other two.
+    const ANDROID: &[&str] = &["PREFIX", "LD_PRELOAD", "ANDROID_ROOT", "ANDROID_DATA"];
+    let android = if cfg!(target_os = "android") {
+        ANDROID
+    } else {
+        &[]
+    };
     let mut env: Vec<(String, String)> = KEEP
         .iter()
+        .chain(android)
         .filter_map(|name| {
             std::env::var(name)
                 .ok()
