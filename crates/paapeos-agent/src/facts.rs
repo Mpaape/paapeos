@@ -3,6 +3,7 @@
 //! [`Sample`]).
 
 use crate::exec::tree;
+use crate::power::{PowerSource, Sysfs};
 use paapeos_core::pool::{
     limits, validate_name, validate_self_labels, Allocatable, Arch, AttemptKey, Gpu, Os,
     Registration, Runner, Sample, Usage, SELF_LABEL_PREFIX,
@@ -27,6 +28,8 @@ pub struct Announce {
     pub storage_group: Option<String>,
     /// The GPUs the operator declared, for those the agent cannot detect.
     pub gpus: Vec<Gpu>,
+    /// Whether the machine is a phone, as the operator said.
+    pub phone: bool,
 }
 
 /// The registration of this machine: `announce`, what the system says
@@ -63,6 +66,7 @@ pub fn registration(announce: &Announce, runners: Vec<Runner>, work_dir: &Path) 
         allocatable,
         storage_group: announce.storage_group.clone(),
         agent_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+        phone: announce.phone,
         packages: crate::packages::report(
             Path::new("/"),
             SystemTime::now()
@@ -170,6 +174,7 @@ pub struct Sampler {
     work_dir: PathBuf,
     seq: u64,
     load: Load,
+    power: Box<dyn PowerSource>,
 }
 
 /// What the agent announces as the machine's free processor time and
@@ -177,13 +182,14 @@ pub struct Sampler {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Load {
     /// Measured on the machine at each sample: what every other program
-    /// leaves free. What `paapeos-agent` always does.
+    /// leaves free, and its power. What `paapeos-agent` always does.
     #[default]
     Measured,
     /// Always the same: for machines that share one host and must not see
     /// each other's load as their own, such as the agents of the end-to-end
     /// tests, which run beside every other test on one computer. Scratch
-    /// disk and what each attempt uses are still measured.
+    /// disk and what each attempt uses are still measured; no power is
+    /// reported, so a test computer says nothing of its own battery.
     Fixed {
         /// Free processor time, in thousandths of a processor.
         cpu_free_millis: u64,
@@ -220,7 +226,15 @@ impl Sampler {
             work_dir,
             seq,
             load: Load::Measured,
+            power: Box::new(Sysfs::default()),
         }
+    }
+
+    /// The same sampler, reading the machine's power from `source`.
+    #[must_use]
+    pub fn with_power(mut self, source: Box<dyn PowerSource>) -> Sampler {
+        self.power = source;
+        self
     }
 
     /// The same sampler, announcing `load`.
@@ -291,6 +305,10 @@ impl Sampler {
             } => (cpu_free_millis, memory_free_bytes),
         };
         Sample {
+            power: match self.load {
+                Load::Measured => self.power.read(),
+                Load::Fixed { .. } => None,
+            },
             interfaces,
             seq: self.seq,
             received_unix: 0,
@@ -335,6 +353,7 @@ mod tests {
             max_tasks: Some(2),
             storage_group: Some("nas".into()),
             gpus: vec![crate::gpu::parse_declared("id=declared-0,vendor=amd").unwrap()],
+            phone: true,
         };
         let runners = vec![Runner {
             kind: RunnerKind::Process,
@@ -345,6 +364,7 @@ mod tests {
         registration.validate().unwrap();
         assert_eq!(registration.arch, Arch::current());
         assert_eq!(registration.allocatable().max_tasks, 2);
+        assert!(registration.phone);
         assert!(registration.memory_bytes > 0);
     }
 

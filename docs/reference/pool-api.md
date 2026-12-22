@@ -265,6 +265,12 @@ the values the server knows of, on a best-effort basis.
 | `stale` | | its newest sample is too old |
 | `not_reconciled` | | it has not reported since the server started |
 | `draining` | | an operator drains it |
+| `on_battery` | `percent` | it is not plugged in, and `[pool.power]` refuses that |
+| `low_battery` | `percent`, `min` | its charge is under `min_battery_percent`, or has not risen far enough above it again; `min` is the charge from which it takes work again |
+| `hot` | `millicelsius` | it is at `max_temperature_celsius` or more, still cooling, or slowed down by heat |
+| `power_unknown` | | a phone that does not say whether it is plugged in |
+| `phone` | | a phone, and the task's profile leaves phones out |
+| `not_phone` | | not a phone, and the task's profile runs on phones only |
 | `arch`, `os` | `wanted`, `has` | not the architecture or system the task needs, compared with what the runner that would run it runs on (`has`): a runner's `platform` when it has one (a container engine that runs Linux in a virtual machine on macOS or Windows), else the machine's own |
 | `runner` | | no runner of it carries out the spec (or fetches the task's inputs: the cluster runner fetches none), or none the task accepts |
 | `isolation` | `missing` | the task requires limits no fitting runner enforces |
@@ -422,6 +428,20 @@ The agent omits loopback, link-local, unspecified, multicast and broadcast
 addresses. Each entry carries an IPv4 or IPv6 prefix length. Older samples
 without this field yield an empty list. The lab map uses the last sample
 to connect the machine to its interfaces, addresses and subnets.
+
+A machine with a battery can include `sample.power`, as
+`{"battery_percent": 58, "charging": false, "temperature_millicelsius": 31000,
+"throttled": false}`, every field optional: the charge from 0 to 100,
+whether it is on external power (charging, or full and plugged in), the
+battery's temperature and whether the system slowed its processors down for
+heat. The server refuses a charge over 100 or a temperature outside -50 °C
+to 200 °C (`invalid`). What `[pool.power]` makes of it keeps new tasks from
+the machine; the limits it went past are in the machine's view as
+`resting` (`hot`, `low`).
+
+A registration of a phone says `"phone": true` (`paapeos-agent join
+--phone`). A task's `requirements.phones` is written by its profile,
+whatever a request says.
 
 `seq` goes up by one each time; a sample that is not newer than the one
 the server has is ignored (`sample_ignored`). Freshness is judged by when

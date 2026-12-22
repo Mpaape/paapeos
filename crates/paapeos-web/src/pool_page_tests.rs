@@ -309,6 +309,7 @@ async fn join(pool: &Pool, name: &str) -> MachineId {
                 disk_free_bytes: 100 << 30,
                 usage: Vec::new(),
                 interfaces: Vec::new(),
+                power: None,
             },
             held: Vec::new(),
         },

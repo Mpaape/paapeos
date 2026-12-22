@@ -653,6 +653,63 @@ impl InterfaceAddress {
     }
 }
 
+/// What a machine says of its power and its heat, as it measured them. An
+/// agent sends it for a machine with a battery; whatever the system does not
+/// say is left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub struct Power {
+    /// Charge left, 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery_percent: Option<u8>,
+    /// Whether it is on external power: charging, or full and plugged in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charging: Option<bool>,
+    /// The battery's temperature, in thousandths of a degree Celsius.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature_millicelsius: Option<i32>,
+    /// Whether the system slowed its processors down because of the heat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub throttled: bool,
+}
+
+impl Power {
+    /// Whether the report is one a machine can give: a charge of at most
+    /// 100 and a temperature between -50 °C and 200 °C.
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        self.battery_percent.is_none_or(|percent| percent <= 100)
+            && self
+                .temperature_millicelsius
+                .is_none_or(|t| (-50_000..=200_000).contains(&t))
+    }
+
+    /// A temperature in whole degrees Celsius, as a person reads it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::pool::Power;
+    ///
+    /// assert_eq!(Power::celsius(30_600), 31);
+    /// ```
+    #[must_use]
+    pub fn celsius(millicelsius: i32) -> i32 {
+        millicelsius.saturating_add(500).div_euclid(1000)
+    }
+}
+
+/// The limits of `[pool.power]` a machine went past and has not come back
+/// from by the margin, so that one near a limit does not flap
+/// ([`PowerSettings::resting`](super::PowerSettings::resting)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Resting {
+    /// Too hot, and not cool enough again.
+    pub hot: bool,
+    /// Too low on charge, and not charged enough again.
+    pub low: bool,
+}
+
 /// How busy a machine is, as it measured itself.
 ///
 /// Samples are numbered by the machine, one higher each time; the server
@@ -677,6 +734,10 @@ pub struct Sample {
     /// Optional for agents predating the infrastructure map.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub interfaces: Vec<InterfaceAddress>,
+    /// Its power and heat; `None` for a machine without a battery, and
+    /// from agents that do not report it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power: Option<Power>,
 }
 
 /// What a machine announces when it joins or when its agent starts: what it
@@ -745,6 +806,10 @@ pub struct Registration {
     /// The version of the agent that sent it.
     #[serde(default)]
     pub agent_version: Option<String>,
+    /// Whether it is a phone, as its agent was told: `[pool.power]` rules
+    /// it, and only profiles that allow phones give it work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub phone: bool,
     /// The system's packages, as the agent read them from the package
     /// database when it started, for updates (ADR 34). `None` from an
     /// older agent, or a system whose database it does not read. The
@@ -826,6 +891,7 @@ impl Registration {
             allocatable: None,
             storage_group: None,
             agent_version: None,
+            phone: false,
             packages: None,
         }
     }
@@ -1042,6 +1108,12 @@ pub struct Machine {
     pub last_seen_unix: u64,
     /// The version of its agent, when it runs one.
     pub agent_version: Option<String>,
+    /// Whether it is a phone, as it registered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub phone: bool,
+    /// The power limits it is still resting from.
+    #[serde(default)]
+    pub resting: Resting,
     /// The record's version, one higher on every change. A reservation is
     /// committed only if the machine is still at the version the scheduler
     /// saw.
@@ -1078,8 +1150,16 @@ impl Machine {
             joined_unix: now,
             last_seen_unix: now,
             agent_version: registration.agent_version,
+            phone: registration.phone,
+            resting: Resting::default(),
             version: 1,
         }
+    }
+
+    /// The power and heat of its newest sample.
+    #[must_use]
+    pub fn power(&self) -> Option<Power> {
+        self.sample.as_ref().and_then(|sample| sample.power)
     }
 
     /// The operator's labels: every label not under `self.`.
