@@ -611,6 +611,11 @@ fn refusal(all: &[Site], site: &Site) -> Option<Refusal> {
         if other.dials().iter().any(|dial| dials.contains(dial)) {
             return shared(&other.name);
         }
+        // A name inside this site with something of its own: the handler
+        // would stand in front of that too.
+        if other.path.starts_with(&format!("{}/", site.path)) {
+            return shared(&other.name);
+        }
         // One that comes first may answer in its place.
         let first = other.server == site.server
             && at.is_some_and(|at| index < at)

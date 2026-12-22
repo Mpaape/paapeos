@@ -183,7 +183,7 @@ Each site is a route: the innermost route that names hosts, or a route of a serv
 
 Applying a reach (only with `[exposure] apply = true`) inserts one handler with the `@id` `paapeos-reach-<service>` at the start of the site: it answers 403 to addresses outside the list. Before writing, paapeOS reads the configuration again: when the route is no longer for the same hosts, or the configuration changes before the write arrives (`412`), nothing is written. Undoing deletes the handler, or puts the earlier list back, and leaves the rest as it is. **A reload from a Caddyfile drops the change**: the plan says so (`until_reload`), and the next look shows the service open again.
 
-It refuses a host with a wildcard, a site that sends to several places or to one made from the request, a service behind several sites (the same one on `http://` and `https://` counts as two), and a site another one before it answers for.
+It refuses a host with a wildcard, a site that sends to several places or to one made from the request, a site with another name's own destination inside it, a service behind several sites (the same one on `http://` and `https://` counts as two), and a site another one before it answers for.
 
 ## docker
 

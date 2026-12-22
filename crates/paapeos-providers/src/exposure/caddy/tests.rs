@@ -243,6 +243,15 @@ fn what_one_handler_cannot_stand_in_front_of_is_refused() {
         json!([site(WIKI, to("a:80")), site(WIKI, to("b:80"))]),
         WIKI,
     );
+    // A name with a service of its own inside the site: the handler would
+    // stand in front of that one too.
+    let inside = json!([{ "handler": "subroute", "routes": [
+        { "match": [{ "host": ["b.example.org"] }], "handle": to("b:80"), "group": "g" },
+        { "handle": to("a:80"), "group": "g" },
+    ] }]);
+    let mut both = site(WIKI, inside);
+    both["match"][0]["host"] = json!([WIKI, "b.example.org"]);
+    shared(json!([both]), WIKI);
     // After it, a wildcard takes only what is left.
     let after = json!([
         site(WIKI, to("a:80")),
