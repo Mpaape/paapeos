@@ -261,14 +261,14 @@ pub enum IndexRule {
         /// The entry's key.
         key: String,
         /// The version published before.
-        was: Version,
+        was: String,
     },
     /// Other files under a version already published.
     Changed {
         /// The entry's key.
         key: String,
         /// The version.
-        version: Version,
+        version: String,
     },
 }
 
@@ -548,7 +548,7 @@ impl Index {
                 || format!("entries[{position}].version"),
                 IndexRule::Lowered {
                     key: entry.key.clone(),
-                    was: old.version.clone(),
+                    was: old.version.to_string(),
                 },
             )?;
             refuse(
@@ -556,7 +556,7 @@ impl Index {
                 || format!("entries[{position}].files"),
                 IndexRule::Changed {
                     key: entry.key.clone(),
-                    version: entry.version.clone(),
+                    version: entry.version.to_string(),
                 },
             )?;
         }
