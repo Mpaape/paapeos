@@ -141,6 +141,12 @@ pub trait Updater: Send + Sync {
     fn settles(&self) -> bool {
         true
     }
+
+    /// Why it never puts an item back to the version it had, for a person
+    /// who asks; `None` when it does.
+    fn never_returns(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 /// What snapshots an item's data before a change. A **write** port.

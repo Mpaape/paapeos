@@ -179,6 +179,12 @@ impl Updates {
         };
         let read = self
             .audited(principal, actions::INDEX_ADD, target, false, async {
+                if !is_index_address(address) {
+                    return Err(refused(
+                        RefusalKind::Invalid,
+                        "an index is read from an https address (http only to the server's own machine) without credentials",
+                    ));
+                }
                 let _guard = self.look_lock.lock().await;
                 let place = IndexPlace::Other {
                     address: address.to_string(),
@@ -382,7 +388,7 @@ impl AppUpdater {
 }
 
 /// Why an app does not go back to an earlier version.
-pub(super) const NOT_BACK: &str = "an app is not put back to an earlier version here: every manifest it had is kept with it, for a person to remove the app and install one by hand";
+const NOT_BACK: &str = "an app is not put back to an earlier version here: every manifest it had is kept with it, for a person to remove the app and install one by hand";
 
 #[paapeos_core::async_trait]
 impl Updater for AppUpdater {
@@ -419,5 +425,9 @@ impl Updater for AppUpdater {
 
     fn settles(&self) -> bool {
         false
+    }
+
+    fn never_returns(&self) -> Option<&'static str> {
+        Some(NOT_BACK)
     }
 }

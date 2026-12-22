@@ -8,7 +8,7 @@ use paapeos_core::updates::policy::When;
 use paapeos_core::updates::run::{recover, Recovery, Run, RunState, Trigger};
 use paapeos_core::updates::slots;
 use paapeos_core::updates::view::{ItemStatus, Refusal, RefusalKind};
-use paapeos_core::updates::{ImageRef, ItemHealth, ItemKind, ItemRef, ProposedChange, Updater};
+use paapeos_core::updates::{ImageRef, ItemHealth, ItemRef, ProposedChange, Updater};
 use std::sync::Arc;
 
 impl Updates {
@@ -615,8 +615,9 @@ impl Updates {
             &item.to_string(),
             true,
             async {
-                if item.kind == ItemKind::App {
-                    return Err(refused(RefusalKind::Conflict, super::install::NOT_BACK));
+                let updater = self.updater_for(item);
+                if let Some(why) = updater.and_then(|updater| updater.never_returns()) {
+                    return Err(refused(RefusalKind::Conflict, why));
                 }
                 let last = self
                     .runs(Some(item), 50)
