@@ -51,7 +51,8 @@ pub struct Asked {
     pub id: String,
     /// Display name.
     pub name: String,
-    /// Why it has no shelves, when it did not answer.
+    /// Why it has no shelves, or not all of them, when something of it did
+    /// not answer.
     #[serde(default)]
     pub error: Option<String>,
 }
@@ -530,9 +531,18 @@ pub fn home(home: &Home, tr: Tr) -> Vec<Band> {
         bands.insert(0, Band::Hero(hero(home, chosen, tr)));
     }
     for asked in home.sources.iter().filter(|asked| asked.error.is_some()) {
+        // The server says so too when only one of its shelves failed.
+        let text = if home.shelves.iter().any(|shelf| shelf.source == asked.id) {
+            tr(
+                "Part of it is not answering now.",
+                "Uma parte não está respondendo agora.",
+            )
+        } else {
+            tr("It is not answering now.", "Não está respondendo agora.")
+        };
         bands.push(Band::Message {
             title: asked.name.clone(),
-            text: tr("It is not answering now.", "Não está respondendo agora.").to_owned(),
+            text: text.to_owned(),
             detail: None,
             wrong: false,
         });
@@ -984,8 +994,17 @@ mod tests {
         let last = bands.last().expect("a band");
         assert!(
             matches!(last, Band::Message { title, text, detail: None, wrong: false }
-                if title == "Attic" && !text.contains("192.0.2.7")),
+                if title == "Attic" && text == "It is not answering now."),
             "{last:?}"
+        );
+        // One of its shelves failed, and the others are on the screen.
+        house.sources.pop();
+        house.sources[0].error = Some("timed out".into());
+        let bands = home(&house, en);
+        assert!(
+            matches!(bands.last(), Some(Band::Message { text, .. })
+                if text == "Part of it is not answering now."),
+            "{bands:?}"
         );
         house.shelves.clear();
         assert_eq!(home(&house, en), []);
