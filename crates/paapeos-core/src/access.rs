@@ -1,7 +1,7 @@
 //! Who in the house may discover, open, read or operate one service, one
 //! app or one link (ADR 49).
 //!
-//! A role ([`Role`](crate::model::Role)) says what somebody may do everywhere. The rules here
+//! A role ([`Role`]) says what somebody may do everywhere. The rules here
 //! say it for one resource: a rule **replaces** the role for the resource it
 //! names, for everyone, an operator included; a resource with no rule is
 //! decided by the role, exactly as before there were rules. What a rule does
