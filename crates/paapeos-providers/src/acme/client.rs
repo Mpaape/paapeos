@@ -331,6 +331,7 @@ impl AcmeClient {
 
         // All the records first: a domain and its wildcard share a name, and
         // a resolver may keep an answer that has only one of them.
+        let mut wanted = Vec::new();
         let mut authorizations = order.authorizations();
         while let Some(authorization) = authorizations.next().await {
             let mut authorization = authorization.map_err(told)?;
@@ -349,13 +350,15 @@ impl AcmeClient {
             if !self.settings.names.iter().any(|n| bare(n) == name) {
                 return Err(refused("the authority asks about a name not ordered"));
             }
-            records.push((
+            wanted.push((
                 format!("_acme-challenge.{name}"),
                 challenge.key_authorization().dns_value(),
             ));
         }
-        for (name, value) in records.iter() {
-            self.dns.present(name, value).await?;
+        for (name, value) in wanted {
+            // Kept first: one that fails may have been written all the same.
+            records.push((name.clone(), value.clone()));
+            self.dns.present(&name, &value).await?;
         }
         for (name, value) in records.iter() {
             propagated(self.settings.resolver, name, value, SEEN_LIMIT, SEEN_PAUSE).await?;
