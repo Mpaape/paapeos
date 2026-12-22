@@ -66,14 +66,15 @@ ended() { # <invocation before>: a new run of the one-shot is over
     case $(systemctl show -p ActiveState --value "$unit.service") in inactive | failed) ;; *) false ;; esac
 }
 refuses() { # <what it must say> <command that writes the request, as the agent's account...>
-  local what=$1 last run
+  local what=$1 last cursor
   shift
   last=$(systemctl show -p InvocationID --value "$unit.service")
+  cursor=$(sudo journalctl -n 0 --show-cursor | sed -n 's/^-- cursor: //p')
   sudo -u paapeos-agent "$@"
   live_until 60 "the one-shot ($what)" ended "$last"
-  run=$(systemctl show -p InvocationID --value "$unit.service")
   sudo journalctl --sync
-  sudo journalctl --no-pager -o json "_SYSTEMD_INVOCATION_ID=$run" > "$LIVE_DIR/said.json"
+  sudo journalctl --no-pager -o json -u "$unit.service" --after-cursor "$cursor" |
+    jq -c 'select(._TRANSPORT == "stdout")' > "$LIVE_DIR/said.json"
   jq -r .MESSAGE "$LIVE_DIR/said.json"
   jq -r .MESSAGE "$LIVE_DIR/said.json" | grep -F "$what" > /dev/null || live_die "it did not say: $what"
   [ "$(jq -r ._UID "$LIVE_DIR/said.json" | sort -u)" = 0 ] || live_die "it did not run as root"
