@@ -734,3 +734,36 @@ async fn a_person_cannot_take_a_reserved_name() {
             .is_err());
     }
 }
+
+#[test]
+fn a_route_is_added_replaced_and_removed_by_its_number() {
+    let file: toml::Table =
+        toml::from_str("[comms]\nenabled = true\n[[comms.routes]]\nchannels = [\"mail\"]\n")
+            .unwrap();
+    let route = |channel: &str| Route {
+        kinds: Vec::new(),
+        min_priority: paapeos_core::comms::Priority::Low,
+        channels: vec![channel.into()],
+        digest: false,
+    };
+    let channels = |index, change| {
+        edited_routes(&file, index, change).map(|routes| {
+            routes
+                .into_iter()
+                .flat_map(|route| route.channels)
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(channels(None, Some(route("b"))).unwrap(), ["mail", "b"]);
+    assert_eq!(channels(Some(1), Some(route("b"))).unwrap(), ["b"]);
+    assert!(channels(Some(1), None).unwrap().is_empty());
+    for index in [0, 2] {
+        assert!(matches!(
+            channels(Some(index), None),
+            Err(SettingsError::NotFound(_))
+        ));
+    }
+    assert!(channels(None, None).is_err());
+    let off = toml::from_str("[comms]\n").unwrap();
+    assert!(edited_routes(&off, None, Some(route("b"))).is_err());
+}

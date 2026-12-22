@@ -6,6 +6,7 @@ use crate::people::last_way_in;
 use crate::settings::{Edit, LinkKind, SettingsError};
 use crate::Service;
 use paapeos_core::api::actions::{DryRun, ErrorBody, ErrorKind};
+use paapeos_core::comms::Route;
 use paapeos_core::config::ResolverEntry;
 use paapeos_core::model::Principal;
 use paapeos_core::model::Role;
@@ -17,7 +18,7 @@ use std::collections::BTreeMap;
 use super::catalog::{
     PEOPLE_ADD, PEOPLE_END_SESSION, PEOPLE_LINK, PEOPLE_REMOVE, PEOPLE_SET, SETTINGS_DISABLE,
     SETTINGS_INTERFACE, SETTINGS_NETWORK, SETTINGS_REMOVE, SETTINGS_RESET, SETTINGS_RESTORE,
-    SETTINGS_SERVICE,
+    SETTINGS_ROUTE, SETTINGS_ROUTE_REMOVE, SETTINGS_SERVICE,
 };
 
 /// The envelope of a refusal of the settings use cases.
@@ -68,6 +69,20 @@ fn resolvers(value: &Value) -> Result<Vec<ResolverEntry>, ErrorBody> {
         }
         _ => Err(bad("a list of {name, address}, or lines of text")),
     }
+}
+
+/// The route `settings_comms_route_set` describes. A kind that does not
+/// exist is refused by the check of the whole configuration.
+fn route(arguments: &Map<String, Value>) -> Result<Route, ErrorBody> {
+    let mut fields = arguments.clone();
+    fields.remove("index");
+    for name in ["kinds", "channels"] {
+        if let Some(value) = fields.get(name) {
+            let list = names(value).map_err(|error| error.needs(name))?;
+            fields.insert(name.to_string(), json!(list));
+        }
+    }
+    read(&fields)
 }
 
 /// `names` as a list, or one per line.
@@ -163,6 +178,14 @@ fn edit(id: &str, arguments: &Map<String, Value>) -> Result<(Edit, u64), ErrorBo
             resolvers: rest.get("resolvers").map(resolvers).transpose()?,
             names: rest.get("names").map(names).transpose()?,
         },
+        SETTINGS_ROUTE | SETTINGS_ROUTE_REMOVE => {
+            let index = rest
+                .get("index")
+                .and_then(Value::as_u64)
+                .map(|index| usize::try_from(index).unwrap_or(usize::MAX));
+            let route = (id == SETTINGS_ROUTE).then(|| route(&rest)).transpose()?;
+            Edit::Routes { index, route }
+        }
         PEOPLE_ADD | PEOPLE_SET => Edit::Person {
             name: text("name")?,
             display: rest

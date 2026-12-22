@@ -42,13 +42,14 @@ use paapeos_core::api::comms::{
     OutboxList, Published, Skipped,
 };
 use paapeos_core::comms::{
-    fixed_address, AddressKind, CommsSettings, Delivery, DeliveryId, DeliveryState, Message,
-    MessageKind, NewDelivery, NewMessage, OutboxQuery, Outcome, Priority, Reason, Recipient,
+    fixed_address, route_through, AddressKind, CommsSettings, Delivery, DeliveryId, DeliveryState,
+    Message, MessageKind, NewDelivery, NewMessage, OutboxQuery, Outcome, Priority, Reason,
+    Recipient, Route,
 };
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
 use paapeos_core::ports::{AuditLog, Channel, Clock, OutboxStore, ProviderError};
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 use tokio::sync::Notify;
 
@@ -115,6 +116,8 @@ pub struct Comms {
     audit: Arc<dyn AuditLog>,
     clock: Arc<dyn Clock>,
     settings: CommsSettings,
+    /// `comms.routes`, the one part of the settings changed while running.
+    routes: RwLock<Vec<Route>>,
     channels: BTreeMap<String, Arc<dyn Channel>>,
     wake: Notify,
     /// Every operator action is audited, refusals included, so each
@@ -136,7 +139,7 @@ impl Comms {
         store: Arc<dyn OutboxStore>,
         audit: Arc<dyn AuditLog>,
         clock: Arc<dyn Clock>,
-        settings: CommsSettings,
+        mut settings: CommsSettings,
         channels: BTreeMap<String, Arc<dyn Channel>>,
     ) -> Result<Comms, String> {
         for name in settings.channels.keys() {
@@ -153,6 +156,7 @@ impl Comms {
             store,
             audit,
             clock,
+            routes: RwLock::new(std::mem::take(&mut settings.routes)),
             settings,
             channels,
             wake: Notify::new(),
@@ -161,7 +165,22 @@ impl Comms {
         })
     }
 
-    /// The `[comms]` settings.
+    /// The routes in force.
+    #[must_use]
+    pub fn routes(&self) -> Vec<Route> {
+        self.routes
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Routes messages published from now on by `routes` (ADR 30). The caller
+    /// has checked them against the channels of the configuration.
+    pub fn set_routes(&self, routes: Vec<Route>) {
+        *self.routes.write().unwrap_or_else(PoisonError::into_inner) = routes;
+    }
+
+    /// The `[comms]` settings, without the routes: see [`Comms::routes`].
     #[must_use]
     pub fn settings(&self) -> &CommsSettings {
         &self.settings
@@ -299,7 +318,7 @@ impl Comms {
         let now = self.clock.now_unix();
         let mut planned = Vec::new();
         let mut skipped = Vec::new();
-        for routed in self.settings.route(message.kind, message.priority) {
+        for routed in route_through(&self.routes(), message.kind, message.priority) {
             let Some(channel) = self.channels.get(&routed.channel) else {
                 continue;
             };
