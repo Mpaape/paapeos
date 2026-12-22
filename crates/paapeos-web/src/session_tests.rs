@@ -676,6 +676,16 @@ async fn the_page_reads_the_ticket_from_the_fragment_and_posts_it() {
     let page = call(&router, "GET", ENROL_PAGE, &[], "").await.body;
     assert!(page.contains("data-enrol=\"\""));
     assert!(page.contains("disabled"));
+    // The Android application is offered hidden; the script shows it, with
+    // the ticket where only the phone reads it (tests/shell_browser.rs of
+    // paaped runs it).
+    assert!(page.contains("data-enrol-app=\"org.paapeos.android\" hidden"));
+    assert!(page.contains("Open in the paapeOS application"));
+    assert!(
+        !page.contains("intent:"),
+        "the server builds no such address"
+    );
+    assert!(script.contains("scheme=paapeos;package="));
     // Only the body counts: a ticket in the address, or none at all, is
     // the same as an unknown one, and leaves the invitation unspent.
     let ticket = invite(&router).await;

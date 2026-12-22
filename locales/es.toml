@@ -841,6 +841,8 @@
 "device.enrol_lead" = "Abriste una invitación. Todavía no pasó nada: entra solo si este es el dispositivo para el que se hizo. Vale una vez."
 "device.enrol_missing" = "No se encontró una invitación en esta dirección, o este navegador no ejecuta scripts. Abre el enlace completo que te dieron, tal cual, en un navegador con JavaScript."
 "device.enrol_button" = "Entrar con este dispositivo"
+"device.enrol_app" = "Abrir en la aplicación paapeOS"
+"device.enrol_app_note" = "Requiere la aplicación instalada en este teléfono. Vuelve a preguntar antes de entrar."
 "device.enrol_gone" = "Esta invitación no es válida: ya se usó, expiró o el servidor se reinició. Pide una nueva."
 "device.enrol_signed_in" = "Este navegador ya tiene una sesión. Sal antes de usar una invitación."
 "device.invite_title" = "Invitar un dispositivo"

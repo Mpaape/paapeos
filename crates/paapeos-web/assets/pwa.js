@@ -13,7 +13,8 @@
 //    ticket from the link's fragment, which no server ever sees, into the
 //    form, takes it off the address and enables the button
 //    (docs/adr/0040-device-enrolment.md). Nothing is sent until the button
-//    is pressed.
+//    is pressed. On Android it also offers to hand the ticket to the
+//    paapeOS application (docs/adr/0041-android-client.md).
 "use strict";
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", function () {
@@ -114,5 +115,16 @@ if ("serviceWorker" in navigator) {
   var missing = document.querySelector("[data-enrol-missing]");
   if (missing) {
     missing.hidden = true;
+  }
+  // An address only Android understands, and only for the package it names:
+  // the browser opens the application with it and asks no server for it. Its
+  // fragment is the instruction to Android, so the ticket goes in the path.
+  // The application takes servers over HTTPS only.
+  var app = document.querySelector("[data-enrol-app]");
+  if (app && /Android/.test(navigator.userAgent) && window.location.protocol === "https:") {
+    app.querySelector("a").href =
+      "intent://" + window.location.host + window.location.pathname + "/" + ticket +
+      "#Intent;scheme=paapeos;package=" + app.getAttribute("data-enrol-app") + ";end";
+    app.hidden = false;
   }
 })();

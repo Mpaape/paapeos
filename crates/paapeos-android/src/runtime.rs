@@ -161,6 +161,20 @@ fn open_in_system(webview: &wry::WebView, url: &Url, failed: String) {
     });
 }
 
+/// What to put in the form for the addresses Android opened the application
+/// with. Android hands the same one over again when it recreates the
+/// application, so an invitation this device already used is passed over.
+fn opened(urls: &[Url]) -> Option<String> {
+    let entry = urls
+        .iter()
+        .find_map(|url| crate::entry::parse(url.as_str()).ok())?;
+    let used = entry.ticket().is_some_and(|ticket| {
+        AndroidVault::from_android_context()
+            .is_ok_and(|vault| crate::place::was_used(vault.directory(), ticket))
+    });
+    (!used).then(|| entry.link())
+}
+
 fn register_android_bindings() {
     tao::android_binding!(org_paapeos, android, Rust, android_setup, run_shell);
     wry::android_binding!(org_paapeos, android);
@@ -219,10 +233,12 @@ async fn sign_in(
         reason: error.to_string(),
     })?;
     if let Some(ticket) = entry.ticket() {
-        return crate::auth::redeem_invitation(server, ticket, &vault)
+        let credential = crate::auth::redeem_invitation(server, ticket, &vault)
             .await
-            .map(Some)
-            .map_err(|error| Problem::finish(server, &error));
+            .map_err(|error| Problem::finish(server, &error))?;
+        // Not remembering it only means seeing the form once more.
+        let _ = crate::place::used(vault.directory(), ticket);
+        return Ok(Some(credential));
     }
     match crate::auth::next(Some(server), asked, &vault).await {
         Next::Shell(credential) => Ok(credential),
@@ -558,17 +574,14 @@ fn run_shell() {
         let mut service = None;
         match event {
             Event::Opened { urls } => {
-                if let Some(address) = urls
-                    .iter()
-                    .find(|url| crate::entry::parse(url.as_str()).is_ok())
-                {
+                if let Some(value) = opened(&urls) {
                     // Never inject an invitation into the server's shell. Load the
                     // native connection form and let the person confirm redemption.
                     state.leave();
                     state.show(
                         &webview,
                         &Screen::Address {
-                            value: address.to_string(),
+                            value,
                             problem: None,
                         },
                     );
