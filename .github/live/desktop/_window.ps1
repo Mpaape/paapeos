@@ -38,12 +38,14 @@ switch ($Do) {
         [Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
         $image.Save($What, [Drawing.Imaging.ImageFormat]::Bmp)
     }
-    'type' {
+    'search' {
         # The page in the window: the window itself takes no focus.
         $page = New-Object Windows.Automation.PropertyCondition $element::ControlTypeProperty, ([Windows.Automation.ControlType]::Document)
         $window.FindFirst($scope::Descendants, $page).SetFocus()
-        Start-Sleep -Milliseconds 300
-        [Windows.Forms.SendKeys]::SendWait($What)
+        foreach ($keys in '/', $What, '{ENTER}') {
+            Start-Sleep -Seconds 1
+            [Windows.Forms.SendKeys]::SendWait($keys)
+        }
     }
     'close' {
         $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()

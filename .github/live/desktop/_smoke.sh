@@ -11,7 +11,8 @@
 #   desk_titles         prints the titles of its windows, one per line
 #   desk_texts          prints what its first window shows, one text per line
 #   desk_shot <bmp>     takes a picture of its first window
-#   desk_type <text>    types into its first window, `{enter}` as the key
+#   desk_search <text>  types `/`, the text and Enter into its first window: the
+#                       shell's search, and its first result
 #   desk_close          closes its first window, as a person does
 #   desk_stop           ends the program
 #   smoke_png <bmp> <png>   writes the picture as PNG
@@ -187,11 +188,7 @@ smoke() {
   smoke_picture 3-second-start
 
   echo "== the service in its own window"
-  desk_type "/"
-  sleep 1
-  desk_type "$SMOKE_SERVICE"
-  sleep 1
-  desk_type "{enter}"
+  desk_search "$SMOKE_SERVICE"
   live_until 60 "the service's window" smoke_service_window
   live_until 60 "the service's page in it" grep -q 'GET /opened.svg' "$LIVE_DIR/service.log"
   desk_titles | tee -a "$SMOKE_OUT/titles.txt"

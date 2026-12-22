@@ -68,9 +68,13 @@ desk_shot() {
       return (x as text) & "," & y & "," & w & "," & h')
   screencapture -x -t bmp -R "$area" "$1"
 }
-desk_type() {
-  events 'set frontmost to true' > /dev/null
-  if [ "$1" = "{enter}" ]; then events 'key code 36'; else events "keystroke \"$1\""; fi
+desk_search() {
+  events "set frontmost to true
+      keystroke \"/\"
+      delay 1
+      keystroke \"$1\"
+      delay 1
+      key code 36"
 }
 desk_close() { events 'click (first button of window 1 whose subrole is "AXCloseButton")' > /dev/null; }
 desk_stop() { kill "$(desk_pid)"; }
