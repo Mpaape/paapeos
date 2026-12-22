@@ -1,6 +1,7 @@
 //! Worker-only bindings. No access to browser cookies or persistent storage.
+use crate::film::{Dial, Film};
 use crate::http;
-use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+use rustls::{CipherSuite, ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use rustls_pki_types::{pem::PemObject, CertificateDer, ServerName};
 use serde::Deserialize;
 use std::io::{self, Read, Write};
@@ -14,6 +15,10 @@ extern "C" {
     fn localPort(fd: i32) -> Result<u16, JsValue>;
     #[wasm_bindgen(catch)]
     fn acceptLocal(fd: i32) -> Result<i32, JsValue>;
+    #[wasm_bindgen(catch)]
+    fn anotherWaits(fd: i32) -> Result<bool, JsValue>;
+    #[wasm_bindgen(catch)]
+    fn takesMore(fd: i32, ms: i32) -> Result<bool, JsValue>;
     #[wasm_bindgen(catch, js_namespace = ["tizentvwasm", "SocketsManager"])]
     fn recv(fd: i32, buf: &mut [u8], flags: i32) -> Result<i32, JsValue>;
     #[wasm_bindgen(catch, js_namespace = ["tizentvwasm", "SocketsManager"])]
@@ -23,6 +28,12 @@ extern "C" {
     #[wasm_bindgen(catch)]
     fn connectServer(name: &str, port: u16) -> Result<i32, JsValue>;
 }
+
+/// How often a player that takes nothing is looked at, in milliseconds, and
+/// how many times before its connection is given up: a paused film is asked
+/// for again from where it was.
+const LOOK_MS: i32 = 100;
+const LOOKS: u32 = 100;
 
 struct Tcp(i32);
 
@@ -54,6 +65,15 @@ impl Drop for Tcp {
     }
 }
 
+fn chacha(suite: CipherSuite) -> bool {
+    matches!(
+        suite,
+        CipherSuite::TLS13_CHACHA20_POLY1305_SHA256
+            | CipherSuite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256
+            | CipherSuite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+    )
+}
+
 #[derive(Deserialize)]
 struct Server {
     origin: String,
@@ -73,7 +93,13 @@ impl Server {
         // The ring backend targets wasm32-unknown-unknown. The default AWS-LC
         // provider with post-quantum support does not target this web runtime.
         #[allow(deprecated)]
-        let provider = rustls::crypto::ring::default_provider();
+        let mut provider = rustls::crypto::ring::default_provider();
+        // WebAssembly has no instructions for AES: without them ChaCha20 is
+        // several times faster, which is what a 3840x2160 film needs. A
+        // server that weighs both sides follows the one that puts it first.
+        provider
+            .cipher_suites
+            .sort_by_key(|suite| !chacha(suite.suite()));
         let config = ClientConfig::builder_with_provider(provider.into())
             .with_safe_default_protocol_versions()?
             .with_root_certificates(roots)
@@ -129,24 +155,42 @@ pub fn exchange(settings: &str, args: &str) -> Result<String, JsError> {
     Ok(serde_json::to_string(&answer)?)
 }
 
+impl Dial for Server {
+    type Link = StreamOwned<ClientConnection, Tcp>;
+
+    fn dial(&mut self) -> io::Result<Self::Link> {
+        self.connect()
+            .map_err(|_| io::Error::other("cannot reach TLS server"))
+    }
+}
+
+/// Every how many quiet turns, of half a second, the connection to the
+/// server is used so that it is not closed.
+const KEEP_EVERY: u32 = 40;
+
 fn playback(server: Server, ask: Request<'_>) -> Result<String, JsError> {
     use crate::relay;
     // Validate the ticket before opening a local socket.
-    relay::RelayRequest {
-        method: "HEAD".into(),
-        range: None,
-    }
-    .upstream(&server.origin, &ask.url, &ask.cookie)?;
+    let request = relay::upstream(&server.origin, &ask.url, &ask.cookie)?;
+    let mut film = Film::new(server, request);
     let error = |_| JsError::new("loopback unavailable");
     let listener = Tcp(listenLocal().map_err(error)?);
     let port = localPort(listener.0).map_err(error)?;
+    let mut quiet = 0;
     // One player owns this worker. The UI terminates it on stop, exit or
     // replacement. Polling lets the runtime interrupt an idle worker.
     loop {
         let fd = acceptLocal(listener.0).map_err(error)?;
         if fd < 0 {
+            // Nobody waits: the moment to leave the connection ready.
+            film.drop_rest();
+            quiet += 1;
+            if quiet % KEEP_EVERY == 0 {
+                film.keep();
+            }
             continue;
         }
+        quiet = 0;
         let mut client = Tcp(fd);
         let request = http::read_head(
             &mut std::io::BufReader::new(&mut client),
@@ -159,14 +203,22 @@ fn playback(server: Server, ask: Request<'_>) -> Result<String, JsError> {
             );
             continue;
         };
-        let bytes = request.upstream(&server.origin, &ask.url, &ask.cookie)?;
-        let Ok(mut tls) = server.connect() else {
-            continue;
+        // A film is read in parts, and a player asks for the next one before
+        // it closes the last: moving in a film, or only opening one, takes
+        // several. The newest is the one it waits for.
+        let player = client.0;
+        let ready = || {
+            let failed = |_| io::Error::other("TCP socket error");
+            for _ in 0..LOOKS {
+                if anotherWaits(listener.0).map_err(failed)? {
+                    return Err(io::ErrorKind::ConnectionReset.into());
+                }
+                if takesMore(player, LOOK_MS).map_err(failed)? {
+                    return Ok(());
+                }
+            }
+            Err(io::ErrorKind::TimedOut.into())
         };
-        if tls.write_all(&bytes).is_err() || tls.flush().is_err() {
-            continue;
-        }
-        // A seek closes the previous range. Discard just this connection.
-        let _ = http::stream(tls, client, request.method == "HEAD");
+        let _ = film.serve(&request, client, ready);
     }
 }
