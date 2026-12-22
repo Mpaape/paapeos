@@ -1,9 +1,14 @@
 // Appended to the worker's wasm-bindgen glue when the WGT is made.
 // Tizen exposes the socket manager and synchronous DNS to workers only.
+// The name is asked once for each worker. It is the browser that answers it,
+// and while the television's player moves in a film it holds the browser until
+// the new part comes: asked then, the answer came after 30 seconds, when the
+// player had given up.
+let serverAddresses;
 function connectServer(name, port) {
   const t = self.tizentvwasm, m = t.SocketsManager;
-  const addresses = new t.HostResolverSync().getHostByName(name).getAddrList();
-  for (const a of addresses) {
+  serverAddresses ||= new t.HostResolverSync().getHostByName(name).getAddrList();
+  for (const a of serverAddresses) {
     const fd = m.create(a.family, 'sock_stream', 0);
     try {
       const timeout = new t.SockOptTimeVal(10, 0);
@@ -15,6 +20,7 @@ function connectServer(name, port) {
       m.close(fd);
     }
   }
+  serverAddresses = undefined;
   throw Error('No address answered');
 }
 
@@ -42,12 +48,26 @@ function acceptLocal(server) {
   const fd = m.accept4(server, 0);
   try {
     m.setSockOpt(fd, 'sol_socket', 'so_rcvtimeo', new t.SockOptTimeVal(2, 0));
-    m.setSockOpt(fd, 'sol_socket', 'so_sndtimeo', new t.SockOptTimeVal(3, 0));
+    // Short: a write starts only when the player takes more (takesMore), and
+    // then gives back what it took.
+    m.setSockOpt(fd, 'sol_socket', 'so_sndtimeo', new t.SockOptTimeVal(0, 200000));
     return fd;
   } catch (error) {
     m.close(fd);
     throw error;
   }
+}
+
+// Whether the player asked for another part of the film meanwhile.
+function anotherWaits(server) {
+  const t = self.tizentvwasm;
+  return !!t.SocketsManager.poll([new t.PollFd(server, t.PollFlags.POLLIN)], 0);
+}
+
+// Whether the player takes more of this part, waiting so many milliseconds.
+function takesMore(client, ms) {
+  const t = self.tizentvwasm;
+  return !!t.SocketsManager.poll([new t.PollFd(client, t.PollFlags.POLLOUT)], ms);
 }
 
 self.onmessage = ({data}) => {

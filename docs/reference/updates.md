@@ -5,7 +5,8 @@ vulnerable, and how it applies updates. The design is
 [ADR 34](../adr/0034-updates.md); setting it up is
 [Keep the lab patched](../how-to/keep-the-lab-patched.md).
 Apps and programs get their newer versions from an index, one JSON file:
-[the update index](update-index.md) ([ADR 59](../adr/0059-updates-of-apps-and-programs.md)).
+[the update index](update-index.md) ([ADR 59](../adr/0059-updates-of-apps-and-programs.md));
+using one is [Install apps from an index](../how-to/install-apps-from-an-index.md).
 
 ## Items
 
@@ -16,7 +17,9 @@ An item is one thing that can be updated, written
 |---|---|---|---|
 | `image` | `image:cluster/web/site/app` | the image of one container of a workload | each `[[services]]` of adapter `kubernetes`: Deployments, StatefulSets and DaemonSets, with the digest their pods run |
 | `packages` | `packages:pool/machines/nas` | the system packages of one machine of the pool | the machine's agent, read from `os-release` and the dpkg or apk database when the agent starts, and again with the pending updates when the database changes and once a day |
-| `paapeos` | `paapeos:paapeos/server/paaped` | this server | the server's own version; newer ones from `[updates] self_image` |
+| `paapeos` | `paapeos:paapeos/server/paaped` | this server | the server's own version; newer ones from `[updates] self_image`, or, without it, from the entry `server` of the project's index. Nothing here applies them |
+| `app` | `app:apps/paapeos/bookmarks` | one installed app; the middle part is the id of the index it came from, or `hand` | the apps an operator installed, while `[app_platform]` is on |
+| `program` | `program:programs/paapeos/android` | one program the server keeps for the house's devices, and the index it came from | the programs an operator asked the server to keep |
 
 Traits an adapter tells: `stateful` (a StatefulSet, or a workload with any
 volume but `configMap`, `secret`, `projected`, `downwardAPI` and
@@ -32,13 +35,50 @@ changing nothing: `apt-get -s dist-upgrade` on Debian and Ubuntu, where an
 update from a security archive counts as a security one, and `apk version` on
 Alpine, which marks none, so advisories decide there. The answer is only as
 new as the package lists, which `apt-get update` or `apk update` refreshes
-with root: the report says when that was (`lists_refreshed_at`, `0` when
-unknown). The agent does not refresh them. `can_apply` in the report says
-whether the machine's administrator lets paapeOS install them.
+with root: the agent's report says when that was (`lists_refreshed_at`, `0`
+when there are none), and no screen shows it yet. The agent does not refresh
+them; an update of the machine does ([below](#packages-of-a-machine)).
+`can_apply` in the report says whether the machine's administrator lets paapeOS
+install them. When the package manager fails or has no lists, the item says that newer
+versions could not be looked for, and what waits is unknown.
+
+An `app` or a `program` gets newer versions only from the index it came
+from, by id **and** address. One installed by hand is never offered any, even
+when an index has an entry with its key; when the index of that id is read
+from another address, the item says so and is offered nothing. An app that its audience or a rule of
+[`[access]`](configuration.md) keeps from somebody is no item to them, nor
+are its runs, and nobody updates one they are not granted to operate.
 
 A machine's package report is kept under a key of its own in the state
 store, written only when it changed and only while `[updates]` is on; it is
 never part of the machine's record or of `GET /api/v1/pool/machines`.
+
+## Programs kept for devices
+
+An operator chooses a program of an index (`updates_keep`), and the server
+keeps it for the house's devices
+([how to](../how-to/offer-programs-to-devices.md)). There is one per key,
+from one index; to take it from another, forget it first. An entry of kind
+`app`, the server itself, and one whose range leaves this server out are
+refused.
+
+- **Where**: the record is in the state store, the files in
+  `<[state] path>.programs/<key>/<version>/`. Without `[state] path`, keeping
+  is refused. The version offered and the one before are kept.
+- **A version** is offered only once every file is there with the size and
+  the SHA-256 the index lists; the record is written last. After a failure
+  the old version is still the one offered. At start, before unfinished runs
+  are looked at, the server removes unfinished downloads and what no record
+  names.
+- **Names**: each file keeps the last name of its address, which must be a
+  plain name, and no other file's in the entry.
+- **Update and restore** are runs of its item. A version still on the disk is
+  offered again without a download; any other must be the one its own index,
+  at the same address, lists now.
+- **Health**: ready when the files are there with their sizes. When they are
+  gone, `updates_keep` downloads the version its index lists now.
+- **Who reads**: any signed-in device, members included. Operators keep and
+  forget.
 
 ## Versions
 
@@ -60,6 +100,60 @@ is never offered to a stable tag; any other suffix is a variant (`alpine`,
 tags of the same number of numbers and the same `v`. A tag that is not a
 version (`latest`) is floating: the offer is to pin it to the digest it
 runs. Every update is written as an exact tag and digest.
+
+An app or a program is offered its index's entry when that is a higher
+version ([SemVer](https://semver.org) order), whatever its size; of the
+tracks only `none` counts, and offers nothing. What is applied is written
+`<key>:<version>@sha256:<digest>`, the digest being the one of
+[the entry's files](update-index.md).
+
+## Looking at the indexes
+
+An index is looked at only when `[updates.sources] index` (the project's) or
+`[[updates.indexes]]` names it, or an operator [added it](#apps-from-an-index).
+Of two with the same id the configuration's counts. A scan looks at each one whose last look is
+`[updates] index_hours` old (12), and `updates_scan`, asked by a person, at
+all of them at once. A look that fails counts as one: it is not tried again
+before its time, and the last good read stays. So does it when the index says
+it is another one, lowers a version or changes the files of one; the reason
+names the entry. Each index is a source of the scan, `index:<id>`. Why it
+could not be read may name an address inside the network, so only operators
+see it.
+
+## Apps from an index
+
+| Action | Does | Refused when |
+|---|---|---|
+| `updates_index_add` (`address`) | reads the index now and, when it can, keeps its id and address and looks at it from then on | it cannot be read or does not check; its id is `paapeos` or `hand`; an index with its id is here already, at this address or another; 32 were added already |
+| `updates_index_remove` (`index`) | forgets an index an operator added; what came from it stays, and is offered nothing | the configuration names it, or nobody added it |
+| `updates_install` (`index`, `key`, `endpoint`, `service`) | installs an app the last look found, granting it nothing | see below |
+
+All three are an operator's and audited; the last two ask first. Installing
+needs `[app_platform] enabled`, and updating what was installed also
+`[updates] apply`.
+
+A manifest is used, to install or to update, only when all of this holds; the
+refusal says which did not:
+
+1. the entry is an `app` whose range includes this server's version;
+2. its bytes have the size and the SHA-256 the index gives (both sums are in
+   the reason);
+3. it is a valid [manifest](app-manifest.md) whose `app.id` is the entry's
+   `key` and whose `app.version` is the entry's `version`;
+4. everything an app installed or updated by hand has to pass: its section,
+   the service it talks to, an `endpoint` in `[app_platform] allowed_hosts`
+   that answers as that app, a version that does not go back.
+
+An update also needs the index to offer still the version the run is for, at
+the address the app came from; otherwise it asks to look again. It keeps the
+grants the new manifest still asks for, and the app's `origin` gets the
+digest of the new entry. A failed one ends `failed` and changes nothing.
+
+An app is not put back to an earlier version: `updates_restore` is refused
+for one. Every manifest it had is kept with it
+(`GET /api/v1/apps/installed/{id}`), for a person to remove the app and
+install one by hand. Updating by hand an app that came from an index leaves
+it following that index.
 
 ## Coverage
 
@@ -88,10 +182,15 @@ AlmaLinux, by `os-release` `ID` and `VERSION_ID`.
 | `tonight` (the next quiet night) | `exploited` (known exploited, CISA KEV), `critical_exposed` (critical, exposed or exposure unknown), `likely_exploited` (high, EPSS ≥ 0.5) |
 | `window` (the next monthly window) | `routine`, or `managed` (proposed in git then) |
 | `manual` (a person) | `major`, `database`, `floating`, `no_snapshot`, `auto_off`, `no_updater`, `runs_paapeos`, `ordered_start` |
-| `held` | `pinned`, `skipped`, `postponed` |
+| `held` | `server_too_old` (it needs a newer paapeOS than this server), `server_too_new` (it works only with an older one), `pinned`, `skipped`, `postponed` |
 | `up_to_date` | `up_to_date` |
 
-Read in this order: a person's choices, then what is never automatic,
+An `app` or a `program` waits for a person (`auto_off`) unless a rule or a
+person says `auto`. One that does not work with this server's version is held
+back, whatever anybody chose: a person who asks for it is refused, and what
+is installed stays as it is. The screen lists those apart.
+
+Read in this order: whether it works with this server, a person's choices, then what is never automatic,
 then risk. `urgent` is set whenever an advisory the update fixes is urgent,
 even when the update waits for a person.
 
@@ -137,6 +236,10 @@ choices as they are then, just before it starts. References are compared by
 what they name, so `nginx:1.25` in the cluster is
 `docker.io/library/nginx:1.25` in the inventory.
 
+An app or a program goes through the same journal, the same checks and the
+same recovery. It does not settle: the run ends at the first healthy read
+after the change. An unhealthy lab holds it as it holds an image.
+
 At start, the server finishes or undoes every run it finds unfinished,
 asking the cluster what the item runs now:
 
@@ -181,7 +284,8 @@ itself is not healthy.
 
 | Action | When |
 |---|---|
-| `updates.scan`, `updates.apply`, `updates.restore`, `updates.postpone`, `updates.skip`, `updates.pin`, `updates.auto`, `updates.schedule`, `updates.resume` | an operator's action: refused once, else `requested` then its result |
+| `updates.scan`, `updates.apply`, `updates.restore`, `updates.postpone`, `updates.skip`, `updates.pin`, `updates.auto`, `updates.schedule`, `updates.resume`, `updates.index.add`, `updates.index.remove`, `updates.install`, `updates.keep`, `updates.forget` | an operator's action: refused once, else `requested` then its result |
+| `app.install`, `app.update` | the app itself, when it comes from an index: by the operator who installs it, and by `updates` for a run |
 | `updates.run.<state>` | every step of a run; the actor is the person who asked, or `updates` for the window and the nights |
 
 ## Configuration
@@ -193,11 +297,14 @@ itself is not healthy.
 
 | Route | |
 |---|---|
-| `GET /api/v1/updates` | `Overview`: `enabled`, `apply`, `stopped`, `window` and `night` (start, end), `scan` (`at`, `items`, `sources`), `running` |
+| `GET /api/v1/updates` | `Overview`: `enabled`, `apply`, `stopped`, `window` and `night` (start, end), `scan` (`at`, `items`, `sources`), `running`, `indexes` (each index looked at: `id`, `name`, `address`, `trust`, `looked_at`, `error`, `added`, and its `entries`, each with `fit` and the `item` and version `installed` from it) |
 | `GET /api/v1/updates/ui` | the same as a screen |
 | `GET /api/v1/updates/runs?item=&limit=` | runs, newest first |
+| `GET /api/v1/updates/programs` | `Offers`: `programs`, each an `Offer`: `key`, `name`, `index`, `version`, `page` and `files` (`platform`, `name`, `url` on this server, `size`, `sha256`); none while updates are off |
+| `GET /api/v1/updates/programs/{key}` | one `Offer`; `404` when it is not kept |
+| `GET /api/v1/updates/programs/{key}/files/{platform}` | the file, as a download; `404` when the program is not kept or has no such platform, `503` when it is not whole on the disk |
 | `POST /api/v1/ui/open` with `{"kind": "updates_item", "item": "..."}` | one item as a screen |
-| `POST /api/v1/actions/updates_*` | the actions: `updates_scan`, `updates_apply`, `updates_postpone`, `updates_skip`, `updates_pin`, `updates_restore`, `updates_auto`, `updates_schedule`, `updates_resume` |
+| `POST /api/v1/actions/updates_*` | the actions: `updates_scan`, `updates_apply`, `updates_postpone`, `updates_skip`, `updates_pin`, `updates_restore`, `updates_auto`, `updates_schedule`, `updates_resume`, `updates_index_add`, `updates_index_remove`, `updates_install`, `updates_keep`, `updates_forget` |
 
 MCP: the read tool `updates` and one tool per action. Command line:
 [`paapeos updates`](cli.md).
@@ -208,4 +315,6 @@ Through `[comms]`, to the users of `[updates] notify`: one `digest` after
 each monthly window (updated, proposed, undone, not started, and what waits
 for a person), and an `alert` once per item and advisory for a known
 exploited vulnerability that will not be fixed alone, and when a run is
-undone or broken, or fails where nothing can be put back.
+undone or broken, or fails where nothing can be put back. A newer version of an app or a program is one `notice` per
+item and version, which says why when it is held back; a skipped version is
+not told, and the next one is.

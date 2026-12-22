@@ -159,7 +159,10 @@ Media tab with a server that supports playback for that.
 ## Browse, play and request a title
 
 Open Library and select a film or episode. Check the title, synopsis and
-duration, then choose Play. Return stops playback, and a second Return
+duration, then choose Play. Over the film, the centre key pauses and shows
+the controls: the time, back and forward, and the sound and subtitles by
+name; left and right jump, and the remote's play, pause, back and forward
+keys work as well. Return hides the controls, then stops playback, and
 restores the selected title. Open **More → Activity** for queues and request status.
 The server reads the original file in ranges. Decoding happens on the
 device, with no server transcoding. On Tizen the native player handles

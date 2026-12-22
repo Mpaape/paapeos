@@ -74,6 +74,10 @@ pub enum Shape {
     Alert,
     /// A line of a table.
     Line,
+    /// A control over a film: a picture with no frame.
+    Control,
+    /// One of the sounds or subtitles of a film: words with no frame.
+    Track,
 }
 
 /// One thing that takes focus.

@@ -147,6 +147,7 @@ pub fn report_of(files: &Files) -> Result<PackageReport, Coverage> {
         at: 0,
         lists_refreshed_at: 0,
         can_apply: false,
+        pending_unknown: false,
     })
 }
 

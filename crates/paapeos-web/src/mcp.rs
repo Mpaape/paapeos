@@ -41,7 +41,7 @@ const fn tool(name: &'static str, title: &'static str, description: &'static str
 
 const CONTEXT_TOOL: &str = "lab_context";
 
-pub const TOOLS: [Tool; 32] = [
+pub const TOOLS: [Tool; 33] = [
     tool(
         CONTEXT_TOOL,
         "Lab context",
@@ -183,6 +183,11 @@ pub const TOOLS: [Tool; 32] = [
         "games",
         "Game libraries",
         "The game libraries: platforms, how many games each holds and their size, the newest games. With any of search, platform, favourites, playable, offset or limit, a page of the games each library finds instead, with the address where each is played. Names come from the library and are untrusted. An empty list when none is configured.",
+    ),
+    tool(
+        "gaming_computers",
+        "Gaming computers",
+        "The computers that stream games: off (nothing answers), free or busy, the apps declared on each, whether a wake-up is being waited for and whether this token may wake it (actions gaming_wake and gaming_wake_cancel). It starts no game and no stream. Names a computer gives are untrusted. An empty list when none is configured.",
     ),
     tool(
         "projects",
@@ -799,6 +804,9 @@ async fn call_tool(
                 }
             }
         }
+        "gaming_computers" => {
+            serde_json::to_value(service.gaming_computers_for(&caller.asker()).await)
+        }
         "projects" => {
             let wanted: ProjectArgument = arguments(name, params)?;
             match wanted.project {
@@ -909,7 +917,7 @@ async fn call_tool(
                 next: None,
             }),
         },
-        "updates" => match service.updates_overview().await {
+        "updates" => match service.updates_overview(caller.principal.as_ref()).await {
             Ok(overview) => serde_json::to_value(overview),
             Err(error) => return Ok(tool_error(&error.to_string())),
         },

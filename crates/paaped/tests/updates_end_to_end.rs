@@ -8,6 +8,9 @@
 //! stateful item without a snapshot; and finishes a run a killed server
 //! left in the middle. A real agent has its machine's security packages
 //! installed by root's helper, over a package manager the test plays.
+//! An app of an index somebody else publishes, served by the test, is
+//! installed, told of, refused when its bytes are not the ones listed, and
+//! updated (ADR 59).
 
 mod support;
 
@@ -638,6 +641,7 @@ async fn read_only_finds_the_update_and_the_exploited_vulnerability_it_fixes() {
         pending: Vec::new(),
         lists_refreshed_at: 0,
         can_apply: false,
+        pending_unknown: false,
         reboot_required: true,
         at: 0,
     };
@@ -661,13 +665,21 @@ async fn read_only_finds_the_update_and_the_exploited_vulnerability_it_fixes() {
         candidate: "3.0.15-1".into(),
         security: true,
     }];
-    let answer = agent.beat_with_packages(packages).await.unwrap();
+    let answer = agent.beat_with_packages(packages.clone()).await.unwrap();
     assert!(answer.wants_packages);
     let overview = scan(&lab).await;
     let nas = item(&overview, "packages:pool/machines/nas");
     let candidate = nas.candidate.as_ref().unwrap();
     assert_eq!(candidate.version, "1 security updates");
     assert_eq!(nas.fixes, ["CVE-2026-99999"]);
+    assert_eq!(nas.newer_error, None);
+    // One whose package manager cannot answer is not taken as up to date.
+    packages.pending.clear();
+    packages.pending_unknown = true;
+    agent.beat_with_packages(packages).await.unwrap();
+    let overview = scan(&lab).await;
+    let nas = item(&overview, "packages:pool/machines/nas");
+    assert!(nas.newer_error.is_some());
     // A viewer reads the screen but may not act.
     let screen = lab.viewer.updates_screen().await.unwrap();
     assert!(!screen.blocks.is_empty());
@@ -962,4 +974,238 @@ async fn a_machine_s_security_packages_are_installed_through_its_agent() {
         .filter(|e| e.action == "pool.machine.drain" && e.actor == "updates");
     assert_eq!(drains.count(), 8, "two runs, drained and let go of");
     agent.stop().await.unwrap();
+}
+
+/// Somebody's index of apps on a static host: its `index.json` and the
+/// manifests it lists, by path.
+type StaticHost = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
+
+async fn static_file(State(host): State<StaticHost>, Path(name): Path<String>) -> Response {
+    match host.lock().unwrap().get(&name) {
+        Some(bytes) => bytes.clone().into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// The manifest of the link app `id`.
+fn link_app(id: &str, version: &str) -> String {
+    format!(
+        "manifest_version = 1\n\n[app]\nid = \"{id}\"\nversion = \"{version}\"\nname = \"Notes\"\nsection = \"apps\"\nicon = \"apps\"\nlevels = [\"shortcut\"]\n\n[entry]\nkind = \"link\"\nurl = \"https://notes.example.org\"\n"
+    )
+}
+
+/// Publishes `apps` (id and version), and nothing else.
+fn publish(host: &StaticHost, apps: &[(&str, &str)]) {
+    let mut files = host.lock().unwrap();
+    let entries: Vec<Value> = apps
+        .iter()
+        .map(|(id, version)| {
+            let manifest = link_app(id, version).into_bytes();
+            let name = format!("app-{id}-{version}.toml");
+            let entry = json!({
+                "key": id, "kind": "app", "name": "Notes", "version": version,
+                "server": {"min": "0.1.0"},
+                "files": [{"platform": "any", "url": name, "size": manifest.len(),
+                           "sha256": hex(&Sha256::digest(&manifest))}],
+            });
+            files.insert(name, manifest);
+            entry
+        })
+        .collect();
+    let index = json!({"format": 1, "id": "home", "name": "Home apps", "entries": entries});
+    files.insert("index.json".into(), index.to_string().into_bytes());
+}
+
+/// Serves other bytes of the same size as `name`; answers the SHA-256 the
+/// index gives and the one of what is served.
+fn spoil(host: &StaticHost, name: &str) -> [String; 2] {
+    let mut files = host.lock().unwrap();
+    let file = files.get_mut(name).unwrap();
+    let listed = hex(&Sha256::digest(&*file));
+    let last = file.len() - 1;
+    file[last] = b' ';
+    [listed, hex(&Sha256::digest(&*file))]
+}
+
+/// `paapeos` with `args`, as the operator: what it prints.
+async fn command(lab: &Lab, args: &[&str]) -> Result<String, String> {
+    use clap::Parser;
+    use paapeos_cli::config::{Environment, Settings, UserConfig};
+    let url = lab.url();
+    let global = ["paapeos", "--url", &url, "--token", support::OPERATOR_TOKEN];
+    let cli = paapeos_cli::args::Cli::try_parse_from(global.iter().chain(args)).unwrap();
+    let settings = Settings::combine(
+        &cli.global,
+        UserConfig::default(),
+        lab.dir.path().join("none.toml"),
+        &Environment::default(),
+    );
+    let mut out = Vec::new();
+    paapeos_cli::commands::execute(&cli, &settings, &mut out)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(String::from_utf8(out).unwrap())
+}
+
+/// The versions of `notes` the operator was told of, once the newest is
+/// `newest`.
+async fn told(lab: &Lab, newest: &str) -> Vec<String> {
+    eventually(
+        &format!("a notice of {newest}"),
+        Duration::from_secs(30),
+        || async {
+            let list = lab.operator.notifications(false).await.ok()?;
+            let texts: Vec<String> = list
+                .notifications
+                .iter()
+                .map(|notification| serde_json::to_string(notification).unwrap())
+                .collect();
+            let versions = ["1.1.0", "1.2.0"];
+            let found: Vec<String> = versions
+                .iter()
+                .flat_map(|version| {
+                    let of = texts.iter().filter(move |text| text.contains(version));
+                    of.map(|_| (*version).to_string())
+                })
+                .collect();
+            found.iter().any(|v| v == newest).then_some(found)
+        },
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_app_of_somebody_elses_index_is_installed_told_of_and_updated() {
+    const NOTES: &str = "app:apps/home/notes";
+    let host = StaticHost::default();
+    publish(&host, &[("notes", "1.0.0")]);
+    let app = Router::new()
+        .route("/{name}", get(static_file))
+        .with_state(host.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/index.json", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let start = (paapeos_core::model::time::now_unix() / 3600 + 12) % 24;
+    let end = (start + 1) % 24;
+    let extra = format!(
+        r#"
+[app_platform]
+enabled = true
+
+[comms]
+enabled = true
+
+[comms.channels.inbox]
+adapter = "centre"
+
+[[comms.routes]]
+channels = ["inbox"]
+
+[updates]
+enabled = true
+apply = true
+health_minutes = 1
+notify = ["operator"]
+
+[updates.nights]
+start = "{start:02}:00"
+end = "{end:02}:00"
+
+[updates.window]
+start = "{start:02}:00"
+hours = 1
+"#
+    );
+    let options = LabOptions {
+        extra,
+        ..LabOptions::default()
+    };
+    let lab = Lab::start_with("updates-index", options).await;
+
+    // Added and installed with the command, which says it is not signed.
+    let added = command(&lab, &["updates", "index", "add", &address])
+        .await
+        .unwrap();
+    assert!(
+        added.contains("Home apps (home): 1") && added.contains("Not signed"),
+        "{added}"
+    );
+    let asked = command(&lab, &["updates", "install", "home", "notes"]).await;
+    assert!(
+        lab.operator.installed_apps().await.unwrap().apps.is_empty(),
+        "without a yes nothing is installed: {asked:?}"
+    );
+    let installed = command(&lab, &["updates", "install", "home", "notes", "--yes"])
+        .await
+        .unwrap();
+    assert!(installed.contains("Installed notes"), "{installed}");
+    let listed = command(&lab, &["updates"]).await.unwrap();
+    assert!(listed.contains("Not signed"), "{listed}");
+    assert_eq!(
+        item(&lab.viewer.updates().await.unwrap(), NOTES).candidate,
+        None
+    );
+
+    // A higher version is told once; skipped, no more; the next one is.
+    publish(&host, &[("notes", "1.1.0")]);
+    let overview = scan(&lab).await;
+    let candidate = item(&overview, NOTES).candidate.clone().unwrap();
+    assert_eq!(candidate.version, "1.1.0");
+    assert_eq!(told(&lab, "1.1.0").await, ["1.1.0"]);
+    act(&lab, "updates_skip", json!({"item": NOTES}))
+        .await
+        .unwrap();
+    let overview = scan(&lab).await;
+    assert_eq!(item(&overview, NOTES).decision.when, When::Held);
+    publish(&host, &[("notes", "1.2.0"), ("other", "1.0.0")]);
+    scan(&lab).await;
+    assert_eq!(told(&lab, "1.2.0").await, ["1.1.0", "1.2.0"]);
+
+    // What is served is not what the index lists: refused, with both sums,
+    // wherever it is read, and the app is the one it was.
+    let before = lab.operator.installed_app("notes").await.unwrap();
+    let sums = spoil(&host, "app-notes-1.2.0.toml");
+    act(&lab, "updates_apply", json!({"item": NOTES}))
+        .await
+        .unwrap();
+    let run = last_run(&lab, NOTES).await;
+    assert_eq!(run.state, RunState::Failed, "{run:?}");
+    let printed = command(&lab, &["updates", "runs", "--item", NOTES])
+        .await
+        .unwrap();
+    let target = paapeos_core::presentation::ui::Target::UpdatesItem { item: NOTES.into() };
+    let page = lab.operator.open(&target).await.unwrap().screen;
+    let page = serde_json::to_string(&page).unwrap();
+    for sum in &sums {
+        for seen in [run.detail.as_ref().unwrap(), &printed, &page] {
+            assert!(seen.contains(sum), "{sum} is not in {seen}");
+        }
+    }
+    assert_eq!(lab.operator.installed_app("notes").await.unwrap(), before);
+    // So is an install, at once.
+    let sums = spoil(&host, "app-other-1.0.0.toml");
+    let refused = command(&lab, &["updates", "install", "home", "other", "--yes"]).await;
+    let refused = refused.unwrap_err();
+    assert!(sums.iter().all(|sum| refused.contains(sum)), "{refused}");
+
+    // The right bytes again: updated, and still of that index.
+    publish(&host, &[("notes", "1.2.0"), ("other", "1.0.0")]);
+    act(&lab, "updates_apply", json!({"item": NOTES}))
+        .await
+        .unwrap();
+    let run = eventually("the update", Duration::from_secs(60), || async {
+        let runs = lab.viewer.updates_runs(Some(NOTES), 1).await.ok()?;
+        runs.into_iter()
+            .next()
+            .filter(|run| run.state == RunState::Succeeded)
+    })
+    .await;
+    assert_eq!(run.version, "1.2.0");
+    let after = lab.operator.installed_app("notes").await.unwrap().app;
+    assert_eq!(after.manifest.app.version.to_string(), "1.2.0");
+    let (was, is) = (before.app.origin.unwrap(), after.origin.unwrap());
+    assert_eq!((&was.index, &was.address), (&is.index, &is.address));
+    assert!(run.to.ends_with(&is.digest) && was.digest != is.digest);
 }

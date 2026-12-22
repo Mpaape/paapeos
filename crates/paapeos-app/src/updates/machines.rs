@@ -129,6 +129,10 @@ impl Updater for MachineUpdater {
         })
     }
 
+    fn never_returns(&self) -> Option<&'static str> {
+        Some("its previous version cannot be put back")
+    }
+
     fn can_restore(&self) -> bool {
         false
     }

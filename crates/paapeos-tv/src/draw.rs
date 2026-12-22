@@ -203,15 +203,23 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         Shape::Panel => "panel",
         Shape::Alert => "alert",
         Shape::Line => "line",
+        Shape::Control => "control",
+        Shape::Track => "choice",
     };
-    let _ = write!(out, r#"<section class="band row" id="{}">"#, band_id(row));
+    let band = match part.shape {
+        Shape::Control => "band row controls",
+        Shape::Track => "band row choices",
+        _ => "band row",
+    };
+    let _ = write!(out, r#"<section class="{band}" id="{}">"#, band_id(row));
     tag(out, "h2", "", &part.title);
     tag(out, "p", "note", part.note.as_deref().unwrap_or(""));
     let _ = write!(out, r#"<div class="track" id="{}">"#, track_id(row));
     for (column, item) in part.items.iter().enumerate() {
         let _ = write!(
             out,
-            r#"<article class="item {shape}" id="{}">"#,
+            r#"<article class="item {shape}{}" id="{}">"#,
+            picture(&item.leads),
             item_id(Position { row, column })
         );
         if matches!(
@@ -230,6 +238,21 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         out.push_str("</article>");
     }
     out.push_str("</div></section>");
+}
+
+/// The class that gives a control over a film its picture.
+fn picture(leads: &crate::page::Leads) -> &'static str {
+    use crate::media::Control;
+    match leads {
+        crate::page::Leads::Playback(control) => match control {
+            Control::Toggle | Control::Pause | Control::Resume => " toggle",
+            Control::Jump(by) if *by < 0 => " back",
+            Control::Jump(_) => " on",
+            Control::Choose => " choose",
+            Control::Audio(_) | Control::Subtitle(_) | Control::NoSubtitles => "",
+        },
+        _ => "",
+    }
 }
 
 fn item_html(out: &mut String, item: &Item) {
@@ -397,5 +420,56 @@ mod tests {
             html(&bands),
             r#"<section class="band row" id="band-0"><div class="track" id="track-0"><article class="item panel" id="item-0-0"></article></div></section>"#
         );
+    }
+
+    #[test]
+    fn the_controls_of_a_film_have_pictures_and_no_frame() {
+        use crate::media::Control;
+        let control = |title: &str, control| Item {
+            title: title.to_owned(),
+            leads: crate::page::Leads::Playback(control),
+            ..Item::default()
+        };
+        let row = |shape, items| {
+            Band::Part(Part::Row(Row {
+                title: String::new(),
+                note: None,
+                shape,
+                items,
+            }))
+        };
+        let html = html(&[
+            row(
+                Shape::Control,
+                vec![
+                    control("Back 10 s", Control::Jump(-10_000)),
+                    control("Pause / resume", Control::Toggle),
+                    control("On 30 s", Control::Jump(30_000)),
+                    control("Sound and subtitles", Control::Choose),
+                ],
+            ),
+            row(
+                Shape::Track,
+                vec![control("English 5.1", Control::Audio(1))],
+            ),
+        ]);
+        for class in [
+            "band row controls",
+            "item control back",
+            "item control toggle",
+            "item control on",
+            "item control choose",
+            "band row choices",
+            "item choice\"",
+        ] {
+            assert!(html.contains(class), "{class}: {html}");
+        }
+        // Each is still named, for who does not see the picture.
+        assert!(html.contains("<h3>Back 10 s</h3>"), "{html}");
+        // Every picture the page asks for is in its style.
+        let style = include_str!("../app/tv.css");
+        for picture in ["back", "toggle", "on", "choose"] {
+            assert!(style.contains(&format!(".control.{picture}")), "{picture}");
+        }
     }
 }
