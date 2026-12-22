@@ -176,6 +176,8 @@ You may have to do this once, in the media server's application:
 When the server finds no player in time, the application stays open and you
 choose the title there. When it finds several that could be this television,
 paapeOS asks which one it is, and remembers the answer on this television.
+The server keeps this for ten minutes: back after a whole film, the screen
+only says that the application was opened.
 
 The player inside paapeOS is used when there is no application for this
 kind of television (a browser, for instance), when it is not installed, or

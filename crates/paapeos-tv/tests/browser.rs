@@ -615,6 +615,15 @@ fn handing_over(browser: &mut Browser, page: &str, server: &str, posted: &Posted
     let key = format!("localStorage.getItem('paapeos-tv-player:{server}|source-a')");
     assert_eq!(browser.evaluate(&key), "p1");
 
+    // Back again after the film: the server no longer keeps the request.
+    browser.evaluate("sessionStorage.setItem('paapeos-tv-watch', 'w_gone')");
+    browser.evaluate(back_in_front);
+    browser.wait_for("the application was opened, and no failure", |document| {
+        document.contains(
+            "<h1>Films app was opened. What came of the title there is no longer known.</h1>",
+        )
+    });
+
     // Return is in focus where it plays already: it leads to the details.
     browser.press(13);
     browser.wait_for("the details again", |document| {

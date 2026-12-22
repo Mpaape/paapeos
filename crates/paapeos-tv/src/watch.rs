@@ -258,6 +258,17 @@ pub fn words(state: State, reason: Option<&str>, application: &str) -> Words {
     words_of(en, pt, application)
 }
 
+/// What the screen says when the server no longer keeps the request: it does
+/// for some minutes only, and a film is longer.
+#[must_use]
+pub fn forgotten_words(application: &str) -> Words {
+    words_of(
+        "{application} was opened. What came of the title there is no longer known.",
+        "O {application} foi aberto. O que houve com o título lá já não se sabe.",
+        application,
+    )
+}
+
 /// Why the film plays here, as the screen says it.
 #[must_use]
 pub fn why_words(why: &Why, application: &str) -> Words {
@@ -465,6 +476,12 @@ mod tests {
             assert!(!pt.is_empty() && pt != en && !pt.contains('{'), "{pt}");
             assert_eq!(status.several(), sentence.starts_with("Which"));
         }
+        let (en, pt) = forgotten_words("Films");
+        assert!(
+            en.starts_with("Films was opened.") && !en.contains("playing"),
+            "{en}"
+        );
+        assert!(pt.starts_with("O Films foi aberto."), "{pt}");
         // A state this build does not know is not read as another.
         assert!(serde_json::from_str::<Status>(r#"{"state":"paused"}"#).is_err());
         // Nothing to choose from is no question.

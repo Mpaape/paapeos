@@ -114,8 +114,8 @@ fn button(choice: Choice, label: &str) -> (Choice, Item) {
     (choice, item)
 }
 
-/// Play here and Return; Return first where the film already plays, so that
-/// the centre key does not start it twice.
+/// Play here and Return; Return first where the film already plays, or did,
+/// so that the centre key does not start it twice.
 fn ways(playing: bool) -> (String, Vec<(Choice, Item)>) {
     let mut ways = vec![
         button(Choice::Here, tr("Play here", "Reproduzir aqui")),
@@ -534,6 +534,13 @@ async fn what_happened(handed: Handed, looking: u32) {
         }
         let status = match answer {
             Ok(status) => status,
+            // Back after the film: the server kept the request for a while
+            // only. That is no failure, and Return comes first.
+            Err(net::Failure::Status(404, _)) => {
+                let heading = said(rules::forgotten_words(&handed.application));
+                with(|app| told(app, heading, &handed.title, true));
+                return;
+            }
             Err(failure) => {
                 return unanswered(handed.shown, &handed.server, &handed.title, &failure)
             }
