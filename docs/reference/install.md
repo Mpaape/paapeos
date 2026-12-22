@@ -130,7 +130,6 @@ readable by other local users.
 
 Planned separately (ADR 43), and not done by this release:
 
-- an APT or DNF repository, so upgrades come with the system's own;
 - an agent that upgrades itself when the server is upgraded;
 - a signed macOS package (`.pkg`);
 - an MSI of the desktop application (there is none yet; only the agent has

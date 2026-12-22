@@ -161,7 +161,6 @@ publishes its release without them, and the notes say so.
 
 ### Left for later
 
-- An APT (and DNF) repository, so upgrades come with the system's own.
 - The agent upgrading itself when the server is upgraded.
 - Packages for televisions.
 - A signed macOS package (it needs a paid Apple developer account).
