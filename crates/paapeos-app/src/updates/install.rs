@@ -20,9 +20,13 @@ use paapeos_core::updates::{
     Updater,
 };
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Most indexes a person may add.
 const ADDED_MAX: usize = 32;
+/// How long an answer waits for the scan that shows what it changed: less
+/// than a client waits, or an app's secret, answered once, would be lost.
+const SHOWN_WITHIN: Duration = Duration::from_secs(3);
 
 /// Which app to install from which index.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,12 +143,17 @@ impl Updates {
     }
 
     /// Scans, without looking at the indexes before their time, so that
-    /// what was just changed shows at once. What was changed stands if it
-    /// fails: the next scan shows it.
-    async fn show_the_change(&self) {
-        if let Err(error) = self.scan_all(false).await {
-            tracing::warn!(%error, "[updates]: the scan after a change failed");
-        }
+    /// what was just changed shows at once. A scan that takes long goes on
+    /// after the answer. What was changed stands if it fails: the next scan
+    /// shows it.
+    async fn show_the_change(self: &Arc<Self>) {
+        let this = self.clone();
+        let scan = tokio::spawn(async move {
+            if let Err(error) = this.scan_all(false).await {
+                tracing::warn!(%error, "[updates]: the scan after a change failed");
+            }
+        });
+        let _ = tokio::time::timeout(SHOWN_WITHIN, scan).await;
     }
 
     /// Whether anything of the last scan came from the index `id`.
@@ -166,7 +175,7 @@ impl Updates {
     /// A [`Refusal`]: not an operator, off, an index that cannot be read,
     /// or one whose id another index has here already.
     pub async fn index_add(
-        &self,
+        self: &Arc<Self>,
         principal: &Principal,
         address: &str,
     ) -> Result<ReadIndex, Refusal> {
@@ -243,7 +252,11 @@ impl Updates {
     ///
     /// A [`Refusal`]: not an operator, off, no such index, or one the
     /// configuration names.
-    pub async fn index_remove(&self, principal: &Principal, id: &str) -> Result<(), Refusal> {
+    pub async fn index_remove(
+        self: &Arc<Self>,
+        principal: &Principal,
+        id: &str,
+    ) -> Result<(), Refusal> {
         self.audited(principal, actions::INDEX_REMOVE, id, false, async {
             let _guard = self.look_lock.lock().await;
             let removed = self
@@ -287,7 +300,7 @@ impl Updates {
     /// this server's version holds back, a manifest that is not the one the
     /// index lists, or what [`Apps::install`] refuses.
     pub async fn install(
-        &self,
+        self: &Arc<Self>,
         principal: &Principal,
         apps: &Apps,
         request: IndexInstall,

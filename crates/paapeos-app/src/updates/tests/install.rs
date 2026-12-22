@@ -135,8 +135,23 @@ struct Place {
     updates: Arc<Updates>,
 }
 
+/// A source of installed things that does not answer.
+struct Silent;
+
+#[async_trait]
+impl Inventory for Silent {
+    async fn installed(&self) -> ProviderResult<Vec<InstalledItem>> {
+        std::future::pending().await
+    }
+}
+
 impl Place {
     fn new() -> Place {
+        Place::beside(Vec::new())
+    }
+
+    /// With `others` scanned too.
+    fn beside(others: Vec<(String, Arc<dyn Inventory>)>) -> Place {
         let hosts = Arc::new(Hosts::default());
         let store = Arc::new(MemoryStore::default());
         let clock = Arc::new(ManualClock::new(NOON));
@@ -167,8 +182,10 @@ impl Place {
         let mut settings = settings(true);
         settings.sources.registries = false;
         let looks = Looks::new(store.clone(), SERVER);
+        let mut inventories = others;
+        inventories.push(("apps".into(), Arc::new(AppsInventory::new(apps.clone()))));
         let adapters = Adapters {
-            inventories: vec![("apps".into(), Arc::new(AppsInventory::new(apps.clone())))],
+            inventories,
             indexes: Some(hosts.clone()),
             updaters: vec![Arc::new(AppUpdater::new(
                 apps.clone(),
@@ -351,6 +368,18 @@ async fn an_app_is_installed_granted_nothing_and_becomes_an_item() {
         let outcomes: Vec<_> = outcomes.iter().map(|(_, outcome)| *outcome).collect();
         assert_eq!(outcomes, ["requested", "succeeded"], "{action}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_install_answers_before_a_client_gives_up_on_a_long_scan() {
+    let place = Place::beside(vec![("silent".into(), Arc::new(Silent))]);
+    let listed = [("notes app 1.0.0 0.10.0 -", &*link("notes", "1.0.0"))];
+    place.hosts.publish(HOME, "home", &listed);
+    place.updates.index_add(&operator(), HOME).await.unwrap();
+    // The command waits 10 seconds, and the secret is answered once.
+    let install = place.install("notes", None);
+    let installed = tokio::time::timeout(Duration::from_secs(10), install).await;
+    installed.expect("the scan is not waited for").unwrap();
 }
 
 #[tokio::test]
@@ -557,7 +586,7 @@ async fn an_index_of_the_configuration_is_not_removed_here() {
         id: "home".into(),
         address: HOME.into(),
     }];
-    let updates = Updates::new(
+    let updates = Arc::new(Updates::new(
         settings,
         Adapters {
             indexes: Some(place.hosts.clone()),
@@ -566,7 +595,7 @@ async fn an_index_of_the_configuration_is_not_removed_here() {
         place.store.clone(),
         place.store.clone(),
         Arc::new(ManualClock::new(NOON)),
-    );
+    ));
     let refused = updates.index_remove(&operator(), "home").await.unwrap_err();
     assert_eq!(refused.kind, RefusalKind::Conflict);
     assert!(refused.message.contains("configuration"), "{refused:?}");
