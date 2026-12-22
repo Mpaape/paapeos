@@ -147,7 +147,7 @@ An internal authority kept as files: its certificate (`authority_file`, required
 | Token | Optional: sent as a bearer token, for a proxy that asks for one |
 | Options | none |
 
-Read-only: it never starts, stops or changes a container, so its workloads declare only `diagnose` and `logs`. A container is a `unit`; its scope is its Compose project (`com.docker.compose.project`), or `_` outside any project. A container that exited with code 0 is wanted by no one (`desired` 0); one whose health check fails is not ready. An OOM kill is out of memory, a container that keeps restarting a crash loop, an engine error about a mount or an image the volume or the image.
+Read-only: it never starts, stops or changes a container, so its workloads declare only `diagnose` and `logs`. A container is a `unit`; its scope is its Compose project (`com.docker.compose.project`), or `_` outside any project. A container that exited with code 0 is wanted by no one (`desired` 0); one whose health check fails is not ready. An OOM kill is out of memory, a container that keeps restarting a crash loop, an engine error about a mount or an image the volume or the image. The events of a diagnosis are those of the container's life (`create`, `start`, `die`, `oom`, `health_status`...), not the commands run in it, which include every health check. Tried against Docker Engine **29.10.2**.
 
 The Engine API listens on a Unix socket; expose it read-only over HTTP with a socket proxy that allows only `GET` on `info`, `containers` and `events`, and point `url` at it:
 
@@ -437,7 +437,7 @@ An image generator on a ComfyUI server, written from its server routes ([docs.co
 
 ## adguard-home
 
-A DNS filter served by AdGuard Home ([ADR 28](../adr/0028-network-services.md)). Written from the API's OpenAPI description, `openapi/openapi.yaml` of the AdGuard Home repository as released with **v1.0.2**; every call used has been the same since v0.107.79.
+A DNS filter served by AdGuard Home ([ADR 28](../adr/0028-network-services.md)). Written from the API's OpenAPI description, `openapi/openapi.yaml` of the AdGuard Home repository as released with **v1.0.2**; every call used has been the same since v0.107.79. Tried against **v1.0.3**.
 
 | | |
 |---|---|
@@ -449,11 +449,11 @@ A DNS filter served by AdGuard Home ([ADR 28](../adr/0028-network-services.md)).
 
 ## pihole
 
-A DNS filter served by Pi-hole **6** (the REST API of FTL; Pi-hole 5's `admin/api.php` is not supported). Written from the OpenAPI description in the FTL repository (`src/api/docs/content/specs`, API 6.0 as shipped with **FTL v6.9**) and docs.pi-hole.net/api.
+A DNS filter served by Pi-hole **6** (the REST API of FTL; Pi-hole 5's `admin/api.php` is not supported). Written from the OpenAPI description in the FTL repository (`src/api/docs/content/specs`, API 6.0 as shipped with **FTL v6.9**) and docs.pi-hole.net/api. Tried against Pi-hole **2026.12.0** (FTL v6.9.1).
 
 | | |
 |---|---|
-| Session | `POST /api/auth` `{password}` gives a `sid`, sent as `X-FTL-SID`; every operation signs in and out (`DELETE /api/auth`), because sessions are few (16 by default). Without `token_file` no session is opened, for a Pi-hole without a password |
+| Session | `POST /api/auth` `{password}` gives a `sid`, sent as `X-FTL-SID`; every operation signs in and out (`DELETE /api/auth`), because sessions are few (16 by default). One operation signs in at a time: Pi-hole answers 429 to the fourth password it is asked to check at once. Without `token_file` no session is opened, for a Pi-hole without a password |
 | Reads | `GET /api/dns/blocking` (`blocking`, `timer` in seconds), `GET /api/stats/summary` (`queries.total`, `queries.blocked`), `GET /api/stats/top_domains?blocked=true&count=N`, `GET /api/config/dns/hosts`, `GET /api/domains` (exact names only), `GET /api/config/dhcp/active` and `GET /api/dhcp/leases` |
 | Changes | `POST /api/dns/blocking` `{blocking, timer}`, `PUT` and `DELETE /api/config/dns/hosts/{IP NAME}`, `POST /api/domains/{allow\|deny}/exact` and `DELETE /api/domains/{allow\|deny}/exact/{name}` |
 | `token_file` | The web password, or better an application password (Settings → Web interface / API). Changing records and lists with an application password needs `webserver.api.app_sudo = true` on the Pi-hole |
@@ -534,9 +534,12 @@ Every adapter is tested against answers written from its product's documentation
 
 | Adapter | Product version | Date | How |
 |---|---|---|---|
+| `adguard-home` | 1.0.3 | 2026-12-22 | [`network/adguard-home`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/adguard-home.sh): a local record added, answered over DNS and removed; a name blocked, counted, allowed and taken off, with the owner's own rule kept; a pause and its end; twenty calls in a row and five at once; a wrong password |
+| `docker` | Docker Engine 29.10.2 | 2026-12-22 | [`network/docker`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/docker.sh): a healthy container and one that failed: the node, both workloads, the exit code, the events, the logs of both outputs |
 | `firefly-iii` | 6.7.23 | 2026-12-22 | [`personal/firefly-iii`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/firefly-iii.sh): 105 accounts on two pages, one closed, a balance after a payment, totals in two currencies, a wrong token |
 | `home-assistant` | 2026.12.3 | 2026-12-22 | [`house/home-assistant`](https://github.com/Mpaape/paapeos/blob/main/.github/live/house/home-assistant.sh): the `demo` integration; areas, devices and a battery; a light switched, dimmed and read back, a thermostat set, a scene run; a person who is not an administrator, a wrong token |
 | `kavita` | 0.9.2 | 2026-12-22 | [`personal/kavita`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/kavita.sh): a library scanned from one comic archive, two of its five pages read, wrong keys |
 | `matrix` | Synapse 1.167.1 | 2026-12-22 | [`house/matrix`](https://github.com/Mpaape/paapeos/blob/main/.github/live/house/matrix.sh): two people and three rooms; unread and mentions, a thread, a reply the other person receives, mark read, a renamed room; a reply to an encrypted room refused, a wrong token |
 | `miniflux` | 2.3.6 | 2026-12-22 | [`personal/miniflux`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/miniflux.sh): two feeds, three unread entries, a feed that fails to refresh, a wrong key |
+| `pihole` | Pi-hole 2026.12.0 (FTL 6.9.1) | 2026-12-22 | [`network/pihole`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/pihole.sh): a local record added, answered over DNS and removed; a name blocked, counted, allowed and taken off, with the owner's own rule kept; a pause and its end; twenty calls in a row and five at once; a wrong password |
 | `wger` | 2.7 | 2026-12-22 | [`personal/wger`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/wger.sh): the 30 newest of 31 weighings and the 20 newest of 21 workouts, a wrong key. The same once on 2.6.0, whose workouts have a day instead of a start |

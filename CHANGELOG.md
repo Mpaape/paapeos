@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The house is read with the Home Assistant token of someone who is not an administrator, without the areas; before, it failed as if the token were wrong.
   - The battery of a device that shows nothing else, such as a thermometer or a motion sensor, is listed.
   - A Home Assistant scene that never ran is no longer said to be unavailable.
+- Docker and Pi-hole were tried against the real products, and repaired; AdGuard Home was tried too and needed nothing ([#46](https://github.com/Mpaape/paapeos/issues/46)):
+  - Why a Docker container is not running shows what happened to it. The commands of its own health check filled the list of events and hid when it started, failed or became unhealthy.
+  - A Pi-hole with a password shows all its details. Read at once, some of them failed with "HTTP 429", because Pi-hole refuses more than three sign-ins at the same time.
 - **The Android client remembers its server, notices a revoked device and speaks the person's language** ([#72](https://github.com/Mpaape/paapeos/issues/72)): the next start goes straight to the server instead of asking for the address again; a device ended in the server's device list forgets its credential and returns to the form with the reason, while a network failure keeps it; the connection pages, which were in Portuguese only, follow the system's language (English, Spanish or Portuguese).
 
 ### Security
