@@ -159,7 +159,15 @@ impl Service {
         let (would_run, reason) = match &answer.outcome {
             ApplyOutcome::Planned => (
                 true,
-                format!("it would write {} object(s)", answer.plan.changes.len()),
+                format!(
+                    "it would write {} object(s){}",
+                    answer.plan.changes.len(),
+                    if answer.plan.until_reload {
+                        "; the change is lost when the proxy loads its own configuration file again"
+                    } else {
+                        ""
+                    }
+                ),
             ),
             ApplyOutcome::Nothing => (false, "nothing would change".to_string()),
             ApplyOutcome::Refused { refusal } => (false, refusal.slug().to_string()),
