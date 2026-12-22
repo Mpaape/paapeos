@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Controls over a film on the television**: pause, back and forward, the time, and the sound and subtitles by their names, in a light bar that leaves by itself; the remote's own play, pause, back and forward keys work too.
 - Configuration keys for updates of apps and programs: `[updates.sources] index` will switch on reading the project's index, `[[updates.indexes]]` will name indexes somebody else publishes (not signed), `[updates] index_hours` will say how often they are looked at and `[updates.limits] file_mib` how large a downloaded file may be. They are checked now; nothing reads an index yet ([#115](https://github.com/Mpaape/paapeos/issues/115)).
 - The server has what it needs to read an index over HTTP, though nothing asks it to yet: the project's is believed only when the signed checksums of its release list it, and `[pool.install] releases` can name a mirror of it. A downloaded file is kept only when its size and SHA-256 are the ones listed ([#115](https://github.com/Mpaape/paapeos/issues/115), [the update index](docs/reference/update-index.md#what-a-reader-checks)).
 - The format of the update index, one JSON file that says which apps and programs exist, at which version and with which files, is described in [the update index](docs/reference/update-index.md) ([ADR 59](docs/adr/0059-updates-of-apps-and-programs.md)).
@@ -53,6 +54,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- What a real television showed of a film from a household's library, repaired ([#43](https://github.com/Mpaape/paapeos/issues/43), [#44](https://github.com/Mpaape/paapeos/issues/44)):
+  - The picture fills the screen and keeps its shape; it was drawn in a smaller part of it.
+  - A jump takes about half a second. It could wait 30 seconds and end in an error, because the relay opened a new connection while the player held the page.
+  - A subtitle stays as long as the file says and shows only its words, without `<br>` and other marks.
+  - Moving between places keeps the last one on the screen until the next is ready, instead of an empty page.
 - The History page of Settings no longer names the people of the house to viewers and programs, as the API already did not.
 - The `wger` adapter asks a server older than wger 2.7 for its newest workouts too. Such a server ignored the order it was asked for, so with more than 20 workouts the oldest 20 were shown.
 - A program approved by a device that was let in for a person is treated as a program, no longer as that person.

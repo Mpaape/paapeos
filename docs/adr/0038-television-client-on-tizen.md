@@ -246,16 +246,24 @@ other models or firmware.
 | Way around it | 2026-12-21 | the Rust TLS worker of [ADR 47](0047-tizen-https.md), with the authority given at packaging, verified chain and name; device approval, the signed-in home screen and the session kept after reopening were confirmed |
 | Playback from the server | 2026-12-21 | synthetic HEVC through the loopback relay, over verified HTTPS to a real `paaped` backed by a disposable Plex fixture: one video, two audio and two subtitle tracks, byte ranges and session revocation verified |
 
+Measured again on 2026-12-22, with the installed application, a deployed
+server and a household's own library:
+
+| Question | Answer on that television |
+|---|---|
+| Where the picture goes | `setDisplayRect` counts in 1920x1080 whatever the panel; with `PLAYER_DISPLAY_MODE_LETTER_BOX` a test picture showed its four edges and a round circle. The black bars of a wide film are the film's |
+| Subtitles | `onsubtitlechange` gives how long a line stays as text, not as a number, and the words with `<br>`, carriage returns and a closing NUL |
+| While it seeks | AVPlay blocks the page: a name to resolve or a new connection waited 30 seconds, so the relay keeps one connection open. A jump then takes about half a second |
+| A 1080p H.264 episode | plays in real time, with its sound |
+| A 3840x2160 HEVC film of about 90 Mbit/s | does **not** play in real time over the wire: 84 to 87 of every 100 seconds. The television's wired port is 100 Mbit/s, whatever the cable |
+
 Still not known:
 
 - How long an installation made in developer mode stays. It needs that
   television and elapsed time; the first signed installation was reported on
   2026-12-20. Stopped working on: not yet seen.
-- Whether the installed application works against a deployed server with a
-  household's real library.
 - Whether public privileges alone would have been enough: the measured
   package was signed at partner level.
-- A large or 3840x2160 file: the one measured was short and 1080p.
 
 ## Consequences
 

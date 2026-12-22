@@ -771,6 +771,8 @@ fn open_film(shown: u32, server: &str, title: &str, answer: Result<Vec<Band>, ne
                 sign_out(app, server);
                 Next::SignIn
             }
+            // Why the film cannot play here, in its own words.
+            Err(net::Failure::Unreadable(why)) => Next::Refused(why),
             Err(failure) => Next::Refused(failure.words().0),
         }
     });
