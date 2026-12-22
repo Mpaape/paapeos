@@ -36,7 +36,8 @@ let a program of theirs read their messages, photos, decks or files.
    program approved by a device that was itself let in for a person: it is
    not that person, and reads only what they tick. A grant means what it
    means for a credential: `messages` includes marking read and replying in
-   the person's inboxes.
+   the person's inboxes, and `study` making, reviewing and removing their
+   decks and cards.
 
 5. **It ends with what it rests on.** The grant is kept in the session's
    record, so revoking the device ends it, as does everything that ends a

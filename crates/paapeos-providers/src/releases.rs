@@ -1,15 +1,15 @@
 //! Releases of paapeOS, read over HTTP and proven signed (ADR 43): the
 //! adapter behind [`Releases`]. It reads `<source>/v<version>/SHA256SUMS`
-//! and its Sigstore bundle, and verifies the bundle offline against the
-//! trust root compiled in, for the release workflow of the repository.
+//! and its Sigstore bundle; `paapeos-provenance` verifies the bundle offline
+//! against the trust root compiled in, for the release workflow of the
+//! repository.
 //!
 //! The source is the project's releases unless the operator names a mirror;
 //! the signature is required either way.
 
-pub mod sigstore;
-mod trust_root;
-
-use paapeos_core::pool::{parse_sums, CheckedRelease, ReleaseError, Releases};
+use paapeos_core::pool::{CheckedRelease, ReleaseError, Releases};
+use paapeos_provenance::workflow_identity;
+pub use paapeos_provenance::{check, sigstore};
 use std::time::Duration;
 
 /// The repository this build comes from, as `owner/name`.
@@ -120,49 +120,6 @@ impl SignedReleases {
     }
 }
 
-/// The identity of `repository`'s release workflow run for the tag
-/// `v<version>`.
-fn workflow_identity(repository: &str, version: &str) -> String {
-    format!("https://github.com/{repository}/.github/workflows/release.yml@refs/tags/v{version}")
-}
-
-/// Checks `sums` against `bundle` for `version`, signed by the release
-/// workflow of `repository` (`owner/name`) when the tag `v<version>` was
-/// pushed.
-///
-/// # Errors
-///
-/// [`ReleaseError::NotTrusted`] when the signature or the file does not hold.
-pub fn check(
-    version: &str,
-    source: &str,
-    repository: &str,
-    sums: &[u8],
-    bundle: &[u8],
-) -> Result<CheckedRelease, ReleaseError> {
-    let identity = workflow_identity(repository, version);
-    let repository_uri = format!("https://github.com/{repository}");
-    let git_ref = format!("refs/tags/v{version}");
-    let expected = sigstore::Expected {
-        identity: &identity,
-        issuer: sigstore::GITHUB_ACTIONS_ISSUER,
-        repository: &repository_uri,
-        git_ref: &git_ref,
-        trigger: "push",
-    };
-    let signer =
-        sigstore::verify_blob(sums, bundle, &expected).map_err(ReleaseError::NotTrusted)?;
-    let text = std::str::from_utf8(sums)
-        .map_err(|_| ReleaseError::NotTrusted("SHA256SUMS is not text".into()))?;
-    let sums = parse_sums(text).map_err(ReleaseError::NotTrusted)?;
-    Ok(CheckedRelease {
-        version: version.to_string(),
-        source: source.to_string(),
-        signer,
-        sums,
-    })
-}
-
 #[paapeos_core::async_trait]
 impl Releases for SignedReleases {
     async fn checked(&self, version: &str) -> Result<CheckedRelease, ReleaseError> {
@@ -180,8 +137,9 @@ mod tests {
     use super::*;
     use axum::routing::get;
 
-    const SUMS: &[u8] = include_bytes!("releases/fixtures/SHA256SUMS-0.12.0");
-    const BUNDLE: &[u8] = include_bytes!("releases/fixtures/SHA256SUMS-0.12.0.sigstore.json");
+    const SUMS: &[u8] = include_bytes!("../../paapeos-provenance/src/fixtures/SHA256SUMS-0.12.0");
+    const BUNDLE: &[u8] =
+        include_bytes!("../../paapeos-provenance/src/fixtures/SHA256SUMS-0.12.0.sigstore.json");
 
     #[test]
     fn the_project_is_the_default_signer() {

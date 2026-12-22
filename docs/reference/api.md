@@ -138,7 +138,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/pool/enrol` | page | read | Form that creates a single-use enrolment token for a machine (operators) |
 | `GET` | `/pool/tasks/new` | page | read | Form that submits a task to the pool (operators) |
 | `GET` | `/studio/{part}` | page | read | One part of the Studio (photos, images, videos, games), with its details (ADR 29) |
-| `GET` | `/settings` | page | act | Settings: services, network, certificates, people, interface and history, changed here over the configuration file (ADR 30) |
+| `GET` | `/settings` | page | act | Settings: services, network, certificates, people, communications, interface and history, changed here over the configuration file (ADR 30) |
 | `GET` | `/settings/{part}` | page | act | One part of the settings, with where each value comes from and, for operators, its forms |
 | `GET` | `/settings/{part}/{item}` | page | act | One item of the settings: a service, or the form that adds one of an adapter |
 | `GET` | `/pool/tasks/{id}` | page | read | One task of the pool: its attempts, how the scheduler saw each machine, its output |
@@ -358,6 +358,10 @@ The game libraries, read only ([ADR 26](../adr/0026-smart-home-actions-and-priva
 |---|---|---|---|---|
 | `GET` | `/api/v1/games` | api | read | The game libraries: platforms, how many games each holds and their size, the newest games (ADR 26) |
 | `GET` | `/api/v1/games/ui` | api | read | The game libraries as a screen of generic blocks, translated |
+| `GET` | `/api/v1/games/library` | api | read | A page of the games each library finds: `?search=`, `platform=`, `favourites=`, `playable=`, `offset=`, `limit=` (at most 60) ([ADR 50](../adr/0050-playing-games.md)) |
+| `GET` | `/api/v1/games/library/ui` | api | read | What a search of the game libraries found as a screen of generic blocks, each title a link to the game's page |
+
+The parameters of `/api/v1/games/library` all hold together. `search` is text the library searches its names for; `platform` is a platform's short name, such as `snes`; `favourites=true` keeps the favourites of the account that owns the library's token, and `playable=true` what the library can play in a browser. A page holds 30 games unless `limit` says otherwise, and never more than 60; `next_offset` is the `offset` of the following one. A text with control characters or longer than 100 characters answers `422`, an unknown parameter `400`. Each game carries `url`, its page in the library, where it is played; `favourite` and `playable` are `null` when the library was not asked about them.
 
 ### Files
 
@@ -986,7 +990,8 @@ For a program, `"reads": ["messages"]` lets it read those of your own things:
 `messages`, `photos`, `study` or `files`, nothing when absent
 ([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)). The grant reads
 for the token's holder, never for a name in the request, and is audited with
-the approval. With `messages` the program may also mark read and reply. A
+the approval. With `messages` the program may also mark read and reply, and
+with `study` make, review and remove decks and cards. A
 kind of your own that does not exist, a grant to a browser and a grant with
 `person` are refused with 403.
 

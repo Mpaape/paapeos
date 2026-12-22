@@ -1,8 +1,9 @@
-//! The game libraries' screen (ADR 26): how many games on how many
-//! platforms first, then the platforms and the newest games.
+//! The game libraries' screens (ADR 26, ADR 50): how many games on how
+//! many platforms first, then the platforms and the newest games; and what
+//! a search found. A title leads to the game's page in its library.
 
 use super::Texts;
-use paapeos_core::games::GamesView;
+use paapeos_core::games::{GameBrowse, GameQuery, GamesView};
 use paapeos_core::model::{Health, Module};
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{Block, Cell, Column, Fact, Screen};
@@ -81,7 +82,7 @@ pub fn games_blocks(tx: &Texts, view: &GamesView) -> Vec<Block> {
                     .iter()
                     .map(|game| {
                         vec![
-                            Cell::text(game.name.clone()),
+                            Cell::link(game.name.clone(), game.url.as_deref()),
                             Cell::text(game.platform.clone()),
                             Cell::optional(game.added.as_deref()),
                         ]
@@ -103,10 +104,64 @@ pub fn games(tx: &Texts, view: &GamesView) -> Screen {
     }
 }
 
+/// What a search found, one table per library (`GET
+/// /api/v1/games/library/ui`).
+#[must_use]
+pub fn games_library(tx: &Texts, view: &GameBrowse, query: &GameQuery) -> Screen {
+    let title = tx.t("games.library");
+    let mut blocks = Vec::new();
+    if view.libraries.is_empty() {
+        blocks.push(tx.not_configured(title.clone(), GAMES_HINT.to_string()));
+    }
+    for library in &view.libraries {
+        let page = match &library.page {
+            Section::Ready(page) => page,
+            Section::NotConfigured => continue,
+            Section::Failed(failure) => {
+                blocks.push(tx.failed(library.name.clone(), failure));
+                continue;
+            }
+        };
+        let mut note = vec![tx.count("games.found", page.total)];
+        if let Some(next) = page.next_offset {
+            note.push(tx.t("games.more").replace("{offset}", &next.to_string()));
+        }
+        // The library is read with one token, so its favourites are too.
+        if query.favourites {
+            note.push(tx.t("games.favourites_note"));
+        }
+        blocks.push(Block::Table {
+            title: library.name.clone(),
+            note: Some(note.join(" ")),
+            columns: vec![
+                Column::text(tx.t("games.col.game")),
+                Column::text(tx.t("games.col.platform")),
+                Column::number(tx.t("games.size")),
+            ],
+            rows: page
+                .games
+                .iter()
+                .map(|game| {
+                    vec![
+                        Cell::link(game.name.clone(), game.url.as_deref()),
+                        Cell::text(game.platform.clone()),
+                        Cell::text(format::bytes(tx.lang, game.bytes)),
+                    ]
+                })
+                .collect(),
+        });
+    }
+    Screen {
+        module: Module::Apps,
+        title,
+        blocks,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paapeos_core::games::{Library, LibraryEntry, Platform};
+    use paapeos_core::games::{Game, GamePage, Library, LibraryEntry, LibraryPage, Platform};
     use paapeos_core::presentation::i18n::{I18n, Lang};
 
     #[test]
@@ -143,5 +198,57 @@ mod tests {
         let blocks = games_blocks(&tx, &view);
         assert!(matches!(&blocks[0], Block::Hero { headline, .. } if headline == "3 games"));
         assert_eq!(blocks.len(), 2);
+    }
+
+    #[test]
+    fn a_search_links_each_title_and_says_whose_favourites() {
+        let i18n = I18n::load().unwrap();
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "lab",
+            adapters: &[],
+            caller: None,
+            asker: &paapeos_core::people::NOBODY,
+        };
+        let view = GameBrowse {
+            libraries: vec![LibraryPage {
+                id: "romm".into(),
+                name: "RomM".into(),
+                page: Section::Ready(GamePage {
+                    games: vec![Game {
+                        id: 7,
+                        name: "Tetris".into(),
+                        platform: "Game Boy".into(),
+                        bytes: 32,
+                        added: None,
+                        platform_slug: Some("gb".into()),
+                        favourite: Some(true),
+                        playable: None,
+                        url: Some("http://romm.example.org/rom/7".into()),
+                        has_cover: false,
+                    }],
+                    total: 2,
+                    offset: 0,
+                    next_offset: Some(1),
+                }),
+            }],
+        };
+        let query = GameQuery {
+            favourites: true,
+            ..GameQuery::default()
+        };
+        let screen = games_library(&tx, &view, &query);
+        let Block::Table { note, rows, .. } = &screen.blocks[0] else {
+            panic!("a table: {screen:?}");
+        };
+        let note = note.as_deref().unwrap();
+        assert!(note.contains("2 games found"), "{note}");
+        assert!(note.contains("offset 1"), "{note}");
+        assert!(note.contains("account that owns"), "{note}");
+        assert!(matches!(
+            &rows[0][0],
+            Cell::Link { url, .. } if url == "http://romm.example.org/rom/7"
+        ));
     }
 }

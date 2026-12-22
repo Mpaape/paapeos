@@ -26,6 +26,11 @@ pub(super) const REFUSED_JOINS_EVERY_SECONDS: u64 = 60;
 /// The actor of what a caller who proved nothing did.
 const ANONYMOUS: &str = "anonymous";
 
+/// How long a machine asked to upgrade holds one of the `at_once` places.
+pub(super) const UPGRADE_SECONDS: u64 = 30 * 60;
+/// When a machine that did not upgrade is asked again: the next night.
+pub(super) const UPGRADE_AGAIN_SECONDS: u64 = 20 * 3600;
+
 /// What the read API shows of a machine's physical identity: enough to
 /// tell two apart, not the identity itself.
 pub(super) fn identity_fingerprint(identity: &str) -> String {
@@ -486,6 +491,7 @@ impl Pool {
             connectivity: machine.connectivity(now, &self.settings.timing),
             available: availability(machine, machines, holdings),
             attempts: u32::try_from(attempts).unwrap_or(u32::MAX),
+            wanted_agent_version: self.wanted_version(machine),
         }
     }
 
@@ -835,9 +841,59 @@ impl Pool {
                 cancel: beat.cancel,
                 sample_ignored: beat.ignored_sample.is_some(),
                 timing: self.agent_timing(),
+                upgrade: self.ask_upgrade(&beat.machine, now),
             });
         }
         Err(conflict())
+    }
+
+    /// The version `[pool.upgrade]` wants `machine` to run: newer than its
+    /// own, as far as the mode goes, from a release that passed the
+    /// signature check.
+    fn wanted_version(&self, machine: &Machine) -> Option<String> {
+        let installers = self.installers.as_ref()?;
+        self.settings
+            .upgrade
+            .allows(machine.agent_version.as_deref(), installers.version())
+            .then(|| installers.checked_version().map(str::to_string))
+            .flatten()
+    }
+
+    /// The version to name in the answer to `machine`'s heartbeat at `now`:
+    /// the wanted one, inside the night, at most `at_once` machines at a
+    /// time. A machine that did not upgrade in [`UPGRADE_SECONDS`] gives up
+    /// its place, and is asked again after [`UPGRADE_AGAIN_SECONDS`].
+    fn ask_upgrade(&self, machine: &Machine, now: u64) -> Option<String> {
+        let wanted = self.wanted_version(machine);
+        let mut asked = self
+            .upgrades
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(wanted) = wanted else {
+            // Upgraded, or nothing to upgrade to.
+            asked.remove(&machine.id);
+            return None;
+        };
+        let mine = asked
+            .get(&machine.id)
+            .map(|&since| now.saturating_sub(since));
+        if mine.is_some_and(|age| (UPGRADE_SECONDS..UPGRADE_AGAIN_SECONDS).contains(&age)) {
+            return None;
+        }
+        let others = asked
+            .iter()
+            .filter(|&(&id, &since)| {
+                id != machine.id && now.saturating_sub(since) < UPGRADE_SECONDS
+            })
+            .count();
+        let current = machine.agent_version.as_deref();
+        if !self.settings.upgrade.asks(current, &wanted, now, others) {
+            return None;
+        }
+        if mine.is_none_or(|age| age >= UPGRADE_AGAIN_SECONDS) {
+            asked.insert(machine.id, now);
+        }
+        Some(wanted)
     }
 
     /// Whether the scheduler would place work on `machine` at `now`, as far

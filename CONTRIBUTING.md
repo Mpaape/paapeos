@@ -55,6 +55,7 @@ check.
 gh workflow run live.yml --ref <branch> -f only=personal/miniflux   # or a target, or nothing: everything
 gh workflow run live.yml --ref <branch> -f latest=true              # the products' moving image tags
 git push origin HEAD:check/linux/<task>                             # compile and lint a branch on Linux
+git push origin HEAD:live/check/android/<task>                      # the agent, for Android
 git push origin HEAD:live/personal/miniflux                         # the same as `only`, while live.yml is not on main
 ```
 
