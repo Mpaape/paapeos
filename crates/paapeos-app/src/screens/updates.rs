@@ -773,3 +773,103 @@ pub fn item(
         blocks,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_core::presentation::i18n::{I18n, Lang};
+    use paapeos_core::updates::index::ServerRange;
+    use paapeos_core::updates::policy::{Candidate, Decision, ItemPrefs, Why};
+    use paapeos_core::updates::version::ChangeClass;
+    use paapeos_core::updates::view::Scan;
+    use paapeos_core::updates::{InstalledItem, Traits};
+
+    /// The app `name` with a newer version that `fit`s this server or not.
+    fn app(name: &str, fit: Fit) -> ItemStatus {
+        let (when, why) = match fit {
+            Fit::Fits => (When::Manual, Why::AutoOff),
+            Fit::ServerTooOld => (When::Held, Why::ServerTooOld),
+            Fit::ServerTooNew => (When::Held, Why::ServerTooNew),
+        };
+        ItemStatus {
+            installed: InstalledItem {
+                item: format!("app:apps/home/{name}").parse().unwrap(),
+                installed: Installed::App {
+                    version: "1.0.0".into(),
+                    exact: format!("{name}:1.0.0"),
+                    index: None,
+                    address: None,
+                },
+                traits: Traits::default(),
+                health: None,
+            },
+            candidate: Some(Candidate {
+                class: ChangeClass::Minor,
+                version: "1.2.0".into(),
+                target: format!("{name}:1.2.0"),
+                beyond: None,
+                server: Some(ServerRange {
+                    min: "0.14.0".parse().unwrap(),
+                    before: Some("0.20.0".parse().unwrap()),
+                }),
+            }),
+            fit,
+            advisories: Vec::new(),
+            fixes: Vec::new(),
+            coverage: Coverage::NotChecked,
+            newer_error: None,
+            decision: Decision {
+                when,
+                why,
+                urgent: false,
+            },
+            next: None,
+            appliable: true,
+            managed: false,
+            prefs: ItemPrefs::default(),
+        }
+    }
+
+    fn sentence(items: Vec<ItemStatus>) -> (String, Health) {
+        let overview = Overview {
+            enabled: true,
+            scan: Some(Scan {
+                items,
+                ..Scan::default()
+            }),
+            ..Overview::default()
+        };
+        let i18n = I18n::load().unwrap();
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "Home lab",
+            adapters: &[],
+            caller: None,
+            asker: &paapeos_core::people::NOBODY,
+        };
+        match updates_blocks(&tx, &Ok(overview)).swap_remove(0) {
+            Block::Hero {
+                headline, health, ..
+            } => (headline, health),
+            other => panic!("the sentence comes first: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_sentence_counts_apart_what_the_servers_version_holds_back() {
+        let old = || app("notes", Fit::ServerTooOld);
+        let new = || app("lists", Fit::ServerTooNew);
+        let free = || app("player", Fit::Fits);
+        let (both, health) = sentence(vec![free(), old(), new()]);
+        assert_eq!(
+            both,
+            "1 update needs you · 2 newer versions held back by the version of paapeOS"
+        );
+        assert_eq!(health, Health::Degraded);
+        let (held, health) = sentence(vec![old()]);
+        assert_eq!(held, "1 newer version held back by the version of paapeOS");
+        assert_eq!(health, Health::Up, "nobody has to do anything here");
+        assert_eq!(sentence(vec![free()]).0, "1 update needs you");
+    }
+}

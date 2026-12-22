@@ -762,13 +762,13 @@ async fn read_only_shows_what_would_be_applied() {
     assert_eq!(refused.kind, RefusalKind::ReadOnly);
 }
 
-#[tokio::test]
-async fn installed_apps_are_items_named_by_where_they_came_from() {
+/// The apps `notes`, from the index `home`, and `plain`, installed by hand,
+/// for whoever is in `audience`.
+async fn installed_apps(audience: &str) -> Arc<Apps> {
     let store = Arc::new(MemoryStore::default());
-    let digest = "ab".repeat(32);
     for (id, origin) in [("notes", true), ("plain", false)] {
         let manifest = format!(
-            "manifest_version = 1\n[app]\nid = \"{id}\"\nversion = \"1.2.0\"\nname = \"App\"\nsection = \"apps\"\nicon = \"apps\"\nlevels = [\"shortcut\"]\n[entry]\nkind = \"link\"\nurl = \"https://example.org\"\n"
+            "manifest_version = 1\n[app]\nid = \"{id}\"\nversion = \"1.2.0\"\nname = \"App\"\nsection = \"apps\"\nicon = \"apps\"\naudience = \"{audience}\"\nlevels = [\"shortcut\"]\n[entry]\nkind = \"link\"\nurl = \"https://example.org\"\n"
         );
         let app = InstalledApp {
             manifest: Manifest::from_toml(&manifest).unwrap(),
@@ -785,7 +785,7 @@ async fn installed_apps_are_items_named_by_where_they_came_from() {
             origin: origin.then(|| Origin {
                 index: "home".into(),
                 address: HOME.into(),
-                digest: digest.clone(),
+                digest: "ab".repeat(32),
             }),
         };
         let secret = "s".to_string();
@@ -794,9 +794,9 @@ async fn installed_apps_are_items_named_by_where_they_came_from() {
             .await
             .unwrap());
     }
-    let apps = Apps::new(
+    Arc::new(Apps::new(
         store.clone(),
-        store.clone(),
+        store,
         Arc::new(ManualClock::new(NOON)),
         AppsSettings {
             platform: Default::default(),
@@ -807,36 +807,95 @@ async fn installed_apps_are_items_named_by_where_they_came_from() {
             limit: Duration::from_secs(1),
             action_limit: ActionLimit::default(),
         },
-    );
-    let items = AppsInventory::new(Arc::new(apps))
-        .installed()
-        .await
-        .unwrap();
+    ))
+}
+
+#[tokio::test]
+async fn installed_apps_are_items_named_by_where_they_came_from() {
+    let inventory = AppsInventory::new(installed_apps("operator").await);
+    let items = inventory.installed().await.unwrap();
     let written: Vec<(String, &Installed)> = items
         .iter()
         .map(|item| (item.item.to_string(), &item.installed))
         .collect();
+    let from_home = Installed::App {
+        version: "1.2.0".into(),
+        exact: format!("notes:1.2.0@sha256:{}", "ab".repeat(32)),
+        index: Some("home".into()),
+        address: Some(HOME.into()),
+    };
+    let by_hand = Installed::App {
+        version: "1.2.0".into(),
+        exact: "plain:1.2.0".into(),
+        index: None,
+        address: None,
+    };
     assert_eq!(
         written,
         [
-            (
-                APP.to_string(),
-                &Installed::App {
-                    version: "1.2.0".into(),
-                    exact: format!("notes:1.2.0@sha256:{digest}"),
-                    index: Some("home".into()),
-                    address: Some(HOME.into()),
-                }
-            ),
-            (
-                "app:apps/hand/plain".to_string(),
-                &Installed::App {
-                    version: "1.2.0".into(),
-                    exact: "plain:1.2.0".into(),
-                    index: None,
-                    address: None,
-                }
-            ),
+            (APP.to_string(), &from_home),
+            ("app:apps/hand/plain".to_string(), &by_hand),
         ]
     );
+}
+
+#[tokio::test]
+async fn an_app_kept_from_a_person_is_not_an_item_they_see() {
+    let house = House::new().serves(&["notes app 1.2.0 0.13.0 -"]);
+    let updates = house.at("0.13.0");
+    updates.scan().await.unwrap();
+    let app: ItemRef = APP.parse().unwrap();
+    updates.apply_now(&operator(), &app).await.unwrap();
+    until_ended(&updates).await;
+    let viewer = Principal {
+        name: "bia".into(),
+        role: Role::Viewer,
+    };
+    // By its audience, when no rule names it; by its rule when one does,
+    // for an operator too.
+    for (audience, rules, who, sees) in [
+        ("operator", "", &viewer, false),
+        ("viewer", "", &viewer, true),
+        ("operator", "", &operator(), true),
+        (
+            "viewer",
+            "[apps.notes]\npeople = { ana = \"read\" }\n",
+            &viewer,
+            false,
+        ),
+        (
+            "viewer",
+            "[apps.notes]\npeople = { bia = \"read\" }\n",
+            &operator(),
+            false,
+        ),
+        (
+            "operator",
+            "[apps.notes]\npeople = { bia = \"read\" }\n",
+            &viewer,
+            true,
+        ),
+    ] {
+        let service = Arc::new(
+            crate::Service::new(
+                crate::Providers::default(),
+                Vec::new(),
+                Duration::from_secs(1),
+            )
+            .with_updates(updates.clone())
+            .with_apps(installed_apps(audience).await)
+            .with_access(toml::from_str(rules).unwrap()),
+        );
+        let subject = paapeos_core::access::Subject::person(who);
+        let view = service.viewed(&service.visible_to(&subject));
+        let case = format!("{audience} {rules} {}", who.name);
+        let overview = view.updates_overview(Some(who)).await.unwrap();
+        let item = overview.indexes[0].entries[0].item.clone();
+        assert_eq!(item.is_some(), sees, "{case}");
+        let scan = overview.scan.unwrap();
+        let listed = scan.items.iter().any(|status| status.installed.item == app);
+        assert_eq!(listed, sees, "{case}");
+        let runs = view.updates_runs(Some(who), None, 10).await.unwrap();
+        assert_eq!(runs.len(), usize::from(sees), "{case}");
+    }
 }

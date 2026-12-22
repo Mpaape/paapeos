@@ -12,6 +12,7 @@ use paapeos_core::service::Capability;
 use paapeos_core::updates::run::Run;
 use paapeos_core::updates::view::{Overview, Refusal, RefusalKind, Scan};
 use paapeos_core::updates::{Installed, InstalledItem, Inventory, ItemKind, ItemRef};
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 /// The lab's health as the providers tell it.
@@ -99,11 +100,76 @@ impl Inventory for ServerInventory {
     }
 }
 
+/// The ids of the apps a role reaches; all of them when `None`.
+struct Audiences(Option<BTreeSet<String>>);
+
+impl Audiences {
+    fn admit(&self, item: &ItemRef) -> bool {
+        item.kind != ItemKind::App || self.0.as_ref().is_none_or(|apps| apps.contains(&item.name))
+    }
+}
+
+/// Takes the items `shown` refuses off the entries they came from.
+fn cut_entries(overview: &mut Overview, shown: impl Fn(&ItemRef) -> bool) {
+    for entry in overview.indexes.iter_mut().flat_map(|i| &mut i.entries) {
+        if entry.item.as_ref().is_some_and(|item| !shown(item)) {
+            entry.item = None;
+            entry.installed = None;
+        }
+    }
+}
+
+/// Why updates are stopped, which names the item that failed, unless
+/// `shown` refuses it.
+fn cut_reason(reason: String, shown: impl Fn(&ItemRef) -> bool) -> String {
+    let hidden = reason
+        .split_whitespace()
+        .filter_map(|word| word.trim_end_matches(':').parse::<ItemRef>().ok())
+        .any(|item| !shown(&item));
+    if hidden {
+        "an update of something you are not shown failed".to_string()
+    } else {
+        reason
+    }
+}
+
 impl crate::Service {
     /// Whether this caller gets as far as `level` with `item` (ADR 49): an
-    /// image is what the service that reports it holds.
+    /// image is what the service that reports it holds, an app has its own
+    /// rule. Who has none sees an app by its [audience](Self::audiences).
     fn grants_item(&self, item: &ItemRef, level: Level) -> bool {
-        item.kind != ItemKind::Image || self.grants(&item.source, Some(Capability::Cluster), level)
+        match item.kind {
+            ItemKind::Image => self.grants(&item.source, Some(Capability::Cluster), level),
+            ItemKind::App => self.grants_app(&item.name, level),
+            ItemKind::Packages | ItemKind::Paapeos | ItemKind::Program => true,
+        }
+    }
+
+    /// The installed apps whose audience, and whose section's, `caller` is
+    /// in (ADR 22), or that a rule grants them. Whoever may act is in all.
+    async fn audiences(&self, caller: Option<&Principal>) -> Audiences {
+        if caller.is_some_and(|caller| caller.role.may_act()) {
+            return Audiences(None);
+        }
+        let apps = match &self.apps {
+            Some(apps) => apps.list(caller).await.unwrap_or_default(),
+            None => Vec::new(),
+        };
+        Audiences(Some(apps.iter().map(|app| app.id().to_string()).collect()))
+    }
+
+    /// `overview` without what the audiences of apps keep from its reader.
+    fn cut_audiences(&self, mut overview: Overview, audiences: &Audiences) -> Overview {
+        if let Some(scan) = &mut overview.scan {
+            scan.items
+                .retain(|status| audiences.admit(&status.installed.item));
+        }
+        overview.running = overview.running.filter(|run| audiences.admit(&run.item));
+        cut_entries(&mut overview, |item| audiences.admit(item));
+        overview.stopped = overview
+            .stopped
+            .map(|reason| cut_reason(reason, |item| audiences.admit(item)));
+        overview
     }
 
     /// `scan` without the items and the sources hidden from this caller, and
@@ -129,18 +195,10 @@ impl crate::Service {
         overview.running = overview
             .running
             .filter(|run| self.grants_item(&run.item, Level::Read));
-        // The reason names the item that failed.
-        overview.stopped = overview.stopped.map(|reason| {
-            let hidden = reason
-                .split_whitespace()
-                .filter_map(|word| word.trim_end_matches(':').parse::<ItemRef>().ok())
-                .any(|item| !self.grants_item(&item, Level::Read));
-            if hidden {
-                "an update of something you are not shown failed".to_string()
-            } else {
-                reason
-            }
-        });
+        cut_entries(&mut overview, |item| self.grants_item(item, Level::Read));
+        overview.stopped = overview
+            .stopped
+            .map(|reason| cut_reason(reason, |item| self.grants_item(item, Level::Read)));
         overview
     }
 
@@ -155,7 +213,8 @@ impl crate::Service {
         let Some(updates) = self.updates() else {
             return Ok(Overview::default());
         };
-        let mut overview = self.cut_overview(updates.overview().await?);
+        let overview = self.cut_overview(updates.overview().await?);
+        let mut overview = self.cut_audiences(overview, &self.audiences(caller).await);
         if !caller.is_some_and(|caller| caller.role.may_act()) {
             let sources = overview.scan.iter_mut().flat_map(|scan| &mut scan.sources);
             let reasons = sources
@@ -169,7 +228,7 @@ impl crate::Service {
         Ok(overview)
     }
 
-    /// The runs this caller may see, newest first, at most `limit`; only
+    /// The runs `caller` may see, newest first, at most `limit`; only
     /// `item`'s when given. None while updates are off.
     ///
     /// # Errors
@@ -177,20 +236,23 @@ impl crate::Service {
     /// When the state store cannot be read.
     pub async fn updates_runs(
         &self,
+        caller: Option<&Principal>,
         item: Option<&ItemRef>,
         limit: usize,
     ) -> Result<Vec<Run>, Refusal> {
         let Some(updates) = self.updates() else {
             return Ok(Vec::new());
         };
-        // Only a view leaves some out, and then the next ones count.
-        let read = if self.view.is_some() {
+        let audiences = self.audiences(caller).await;
+        // A view or an audience leaves some out, and then the next ones
+        // count.
+        let read = if self.view.is_some() || audiences.0.is_some() {
             usize::MAX
         } else {
             limit
         };
         let mut runs = updates.runs(item, read).await?;
-        runs.retain(|run| self.grants_item(&run.item, Level::Read));
+        runs.retain(|run| self.grants_item(&run.item, Level::Read) && audiences.admit(&run.item));
         runs.truncate(limit);
         Ok(runs)
     }
@@ -253,7 +315,8 @@ impl crate::Service {
                 false,
             ));
         };
-        let status = if self.grants_item(&item, Level::Read) {
+        let audiences = self.audiences(tx.caller).await;
+        let status = if self.grants_item(&item, Level::Read) && audiences.admit(&item) {
             updates.item(&item).await.map(|mut status| {
                 status.appliable &= self.grants_item(&item, Level::Operate);
                 status
@@ -261,7 +324,10 @@ impl crate::Service {
         } else {
             Err(super::no_item(&item))
         };
-        let runs = self.updates_runs(Some(&item), 20).await.unwrap_or_default();
+        let runs = self
+            .updates_runs(tx.caller, Some(&item), 20)
+            .await
+            .unwrap_or_default();
         Some(crate::screens::updates::item(
             tx,
             &status,
@@ -330,7 +396,7 @@ impl AppsInventory {
 #[paapeos_core::async_trait]
 impl Inventory for AppsInventory {
     async fn installed(&self) -> ProviderResult<Vec<InstalledItem>> {
-        let apps = self.apps.list().await.map_err(|error| {
+        let apps = self.apps.every().await.map_err(|error| {
             paapeos_core::ports::ProviderError::Unreachable(format!("the apps: {error}"))
         })?;
         Ok(apps

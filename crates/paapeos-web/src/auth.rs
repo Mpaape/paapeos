@@ -42,6 +42,7 @@ use paapeos_app::device_login::{
 };
 use paapeos_app::sessions::{Checked, NewSession, Policy, Renewal, SessionError, Sessions};
 use paapeos_app::sso::{LogoutTarget, SignedIn, Sso};
+use paapeos_core::access::Subject;
 use paapeos_core::credentials::{
     split_token, ActorKind, CredentialRecord, IssuedCredential, NewCredential, CREDENTIAL_PREFIX,
 };
@@ -348,6 +349,26 @@ impl Caller {
             kind: self.kind,
             grant: self.grant.clone(),
             generation: self.generation,
+        }
+    }
+
+    /// Who asks, for the rules of `[access]` (ADR 49); `None` for a caller
+    /// who only reaches what is public, or a machine's own routes.
+    #[must_use]
+    pub fn subject(&self) -> Option<Subject<'_>> {
+        if self.machine.is_some() {
+            return None;
+        }
+        match &self.principal {
+            None => (self.mode == AuthMode::Open).then(Subject::nobody),
+            Some(principal) => Some(match self.kind {
+                Some(ActorKind::Person) => Subject::person(principal),
+                kind => Subject::program(
+                    principal,
+                    kind.unwrap_or(ActorKind::Unknown),
+                    self.owner.as_deref(),
+                ),
+            }),
         }
     }
 

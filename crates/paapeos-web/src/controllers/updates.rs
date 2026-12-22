@@ -59,7 +59,11 @@ pub(crate) struct RunsQuery {
 }
 
 /// `GET /api/v1/updates/runs`: the runs, newest first, of one item or all.
-pub(crate) async fn runs(State(state): State<Shared>, Query(query): Query<RunsQuery>) -> Response {
+pub(crate) async fn runs(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    Query(query): Query<RunsQuery>,
+) -> Response {
     let item = match query.item.as_deref().map(str::parse::<ItemRef>) {
         Some(Ok(item)) => Some(item),
         Some(Err(error)) => return refusal(Refusal::new(RefusalKind::Invalid, error.to_string())),
@@ -68,7 +72,12 @@ pub(crate) async fn runs(State(state): State<Shared>, Query(query): Query<RunsQu
     // Off, there is no run: an empty list, as every list of a module that
     // is off.
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
-    match state.service.updates_runs(item.as_ref(), limit).await {
+    let caller = caller.principal.as_ref();
+    match state
+        .service
+        .updates_runs(caller, item.as_ref(), limit)
+        .await
+    {
         Ok(runs) => Json(runs).into_response(),
         Err(refused) => refusal(refused),
     }

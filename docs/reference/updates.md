@@ -32,7 +32,9 @@ its own pod or `[updates] self_image`: only a person updates it) or
 An `app` or a `program` gets newer versions only from the index it came
 from, by id **and** address. One installed by hand is never offered any, even
 when an index has an entry with its key; when the index of that id is read
-from another address, the item says so and is offered nothing.
+from another address, the item says so and is offered nothing. An app that its audience or a rule of
+[`[access]`](configuration.md) keeps from somebody is no item to them, nor
+are its runs, and nobody updates one they are not granted to operate.
 
 A machine's package report is kept under a key of its own in the state
 store, written only when it changed and only while `[updates]` is on; it is
