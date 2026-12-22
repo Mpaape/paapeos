@@ -161,6 +161,7 @@ impl Pool {
         let id = TaskId(tasks.iter().map(|task| task.id.0).max().unwrap_or(0) + 1);
         tasks.push(Task::new(id, request, requirements, &actor.name, now));
         let timing = self.settings.timing;
+        let power = self.settings.power;
         let reconciled_since = self.reconciled_since;
         let decided = tokio::task::spawn_blocking(move || {
             let view = PoolView {
@@ -168,6 +169,7 @@ impl Pool {
                 holdings: &holdings,
                 now,
                 timing: &timing,
+                power: &power,
                 reconciled_since,
             };
             plan(&tasks, &view)

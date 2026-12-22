@@ -7,7 +7,7 @@
 //! machines it uses must have, and the secrets it may refer to. Running
 //! any command at all needs a profile that says `free_form = true`.
 
-use super::machine::RunnerKind;
+use super::machine::{Power, Resting, RunnerKind};
 use super::task::{steers_program, Isolation, NetworkAccess, Requirements, TaskRequest, TaskSpec};
 use super::timing::Timing;
 use super::validate::{limits, validate_name, validate_operator_labels, ValidationError};
@@ -62,6 +62,8 @@ pub struct PoolSettings {
     pub profiles: BTreeMap<String, Profile>,
     /// `[pool.install]`: the one-line installers (ADR 43).
     pub install: super::InstallSettings,
+    /// `[pool.power]`: batteries and heat.
+    pub power: PowerSettings,
 }
 
 impl Default for PoolSettings {
@@ -74,6 +76,7 @@ impl Default for PoolSettings {
             enrolment_ttl_seconds: limits::ENROLMENT_TTL_DEFAULT_SECONDS,
             profiles: BTreeMap::new(),
             install: super::InstallSettings::default(),
+            power: PowerSettings::default(),
         }
     }
 }
@@ -108,6 +111,7 @@ impl PoolSettings {
             ));
         }
         self.install.validate()?;
+        self.power.validate()?;
         for (name, profile) in &self.profiles {
             validate_name("profile", name)
                 .and_then(|()| profile.validate())
@@ -173,6 +177,145 @@ pub struct Profile {
     pub isolation: Option<Isolation>,
     /// Whether its tasks may use the network (they may unless `false`).
     pub network: Option<bool>,
+    /// Whether its tasks may run on phones: `never` (the default),
+    /// `allowed` or `only`. With `max_cpu_millis` and the other limits,
+    /// `allowed` in a profile of small tasks gives phones only small work.
+    pub phones: PhoneUse,
+}
+
+/// Whether a task may run on a phone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneUse {
+    /// On other machines only.
+    #[default]
+    Never,
+    /// On phones and other machines.
+    Allowed,
+    /// On phones only.
+    Only,
+}
+
+/// Which machines `[pool.power]` rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PowerScope {
+    /// Phones only.
+    #[default]
+    Phones,
+    /// Phones, and every machine that reports a battery.
+    Battery,
+}
+
+/// What a machine running on its battery may be given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum OnBattery {
+    /// No new task.
+    #[default]
+    Refuse,
+    /// Tasks, while its charge is above `min_battery_percent`.
+    Allow,
+}
+
+/// How far a temperature has to fall below the limit before a machine that
+/// reached it takes work again, in degrees.
+const COOLING_MARGIN: i32 = 3;
+
+/// How far a charge has to rise above the least before a machine that fell
+/// under it takes work again, in percent.
+const CHARGE_MARGIN: u8 = 5;
+
+/// `[pool.power]`: when a machine's battery or heat keeps new tasks away
+/// from it. What it already runs goes on.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::pool::{Power, PowerSettings, Resting};
+///
+/// let rules = PowerSettings::default();
+/// let at = |celsius: i32| Power {
+///     temperature_millicelsius: Some(celsius * 1000),
+///     ..Power::default()
+/// };
+/// let hot = rules.resting(Resting::default(), Some(&at(45)));
+/// assert!(hot.hot);
+/// // Not until it is 3 degrees under the limit again.
+/// assert!(rules.resting(hot, Some(&at(43))).hot);
+/// assert!(!rules.resting(hot, Some(&at(42))).hot);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct PowerSettings {
+    /// Which machines these rules are for.
+    pub apply_to: PowerScope,
+    /// Whether an unplugged one takes work.
+    pub on_battery: OnBattery,
+    /// The charge under which it takes none, plugged in or not.
+    pub min_battery_percent: u8,
+    /// The temperature from which it takes none.
+    pub max_temperature_celsius: u8,
+}
+
+impl Default for PowerSettings {
+    fn default() -> Self {
+        PowerSettings {
+            apply_to: PowerScope::Phones,
+            on_battery: OnBattery::Refuse,
+            min_battery_percent: 20,
+            max_temperature_celsius: 45,
+        }
+    }
+}
+
+impl PowerSettings {
+    /// Checks the limits.
+    ///
+    /// # Errors
+    ///
+    /// A sentence that names the key at fault.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.min_battery_percent > 100 {
+            return Err("pool.power.min_battery_percent must be at most 100".to_string());
+        }
+        if !(20..=100).contains(&self.max_temperature_celsius) {
+            return Err(
+                "pool.power.max_temperature_celsius must be between 20 and 100".to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    /// The limits a machine that was resting from `before` is resting from
+    /// after it reported `power`. A throttled machine is hot. The same
+    /// report again gives the same answer.
+    #[must_use]
+    pub fn resting(&self, before: Resting, power: Option<&Power>) -> Resting {
+        let Some(power) = power else {
+            return Resting::default();
+        };
+        let max = i32::from(self.max_temperature_celsius);
+        Resting {
+            hot: power.throttled
+                || power.temperature_millicelsius.is_some_and(|t| {
+                    t >= max * 1000 || (before.hot && t > (max - COOLING_MARGIN) * 1000)
+                }),
+            low: power.battery_percent.is_some_and(|percent| {
+                percent < self.min_battery_percent
+                    || (before.low && percent < self.enough_battery_percent())
+            }),
+        }
+    }
+
+    /// The charge from which a machine that fell under
+    /// `min_battery_percent` takes work again.
+    #[must_use]
+    pub fn enough_battery_percent(&self) -> u8 {
+        self.min_battery_percent
+            .saturating_add(CHARGE_MARGIN)
+            .min(100)
+    }
 }
 
 /// Why a task was refused by its profile.
@@ -458,6 +601,7 @@ impl Profile {
         if self.isolation == Some(Isolation::Required) {
             requirements.isolation = Isolation::Required;
         }
+        requirements.phones = self.phones;
         Ok(requirements)
     }
 }
@@ -746,5 +890,52 @@ mod tests {
         let short_lease: PoolSettings = toml::from_str("[timing]\nlease_seconds = 5\n").unwrap();
         assert!(short_lease.validate().is_err());
         assert!(toml::from_str::<PoolSettings>("enable = true\n").is_err());
+    }
+
+    #[test]
+    fn the_profile_says_whether_phones_take_its_tasks() {
+        let mut request = process("cargo");
+        // What a request says does not widen the profile.
+        request.requirements.phones = PhoneUse::Only;
+        assert_eq!(builds().admit(&request).unwrap().phones, PhoneUse::Never);
+        for (written, phones) in [("allowed", PhoneUse::Allowed), ("only", PhoneUse::Only)] {
+            let profile: Profile =
+                toml::from_str(&format!("commands = [\"cargo\"]\nphones = \"{written}\"\n"))
+                    .unwrap();
+            assert_eq!(profile.admit(&process("cargo")).unwrap().phones, phones);
+        }
+        assert!(toml::from_str::<Profile>("phones = \"sometimes\"\n").is_err());
+    }
+
+    #[test]
+    fn the_power_rules_are_checked_and_have_a_margin() {
+        let rules: PoolSettings = toml::from_str(
+            "[power]\napply_to = \"battery\"\non_battery = \"allow\"\nmin_battery_percent = 30\n",
+        )
+        .unwrap();
+        rules.validate().unwrap();
+        assert_eq!(rules.power.apply_to, PowerScope::Battery);
+        assert_eq!(rules.power.max_temperature_celsius, 45);
+        let charge = |percent| Power {
+            battery_percent: Some(percent),
+            ..Power::default()
+        };
+        let low = rules.power.resting(Resting::default(), Some(&charge(29)));
+        assert!(low.low);
+        assert!(rules.power.resting(low, Some(&charge(34))).low);
+        assert!(!rules.power.resting(low, Some(&charge(35))).low);
+        assert!(
+            !rules
+                .power
+                .resting(Resting::default(), Some(&charge(30)))
+                .low
+        );
+        for wrong in [
+            "[power]\nmin_battery_percent = 101\n",
+            "[power]\nmax_temperature_celsius = 5\n",
+        ] {
+            let settings: PoolSettings = toml::from_str(wrong).unwrap();
+            assert!(settings.validate().is_err(), "{wrong}");
+        }
     }
 }

@@ -153,6 +153,11 @@ struct Describe {
     /// declared GPU replaces a detected one of the same id.
     #[arg(long = "gpu", value_name = "SPEC")]
     gpus: Vec<String>,
+    /// The machine is a phone: the server's `[pool.power]` rules it (no
+    /// work while unplugged, hot or low), and only tasks of a profile that
+    /// allows phones run on it.
+    #[arg(long)]
+    phone: bool,
 }
 
 impl Describe {
@@ -187,6 +192,9 @@ impl Describe {
         }
         for gpu in &self.gpus {
             push("--gpu", gpu.clone());
+        }
+        if self.phone {
+            args.push("--phone".to_string());
         }
         Ok(args)
     }
@@ -543,6 +551,7 @@ async fn join(paths: &AgentPaths, args: JoinArgs) -> anyhow::Result<()> {
             ca_pem,
             identity: describe.identity,
             gpus: describe.gpus,
+            phone: describe.phone,
         },
     )
     .await?;
@@ -798,6 +807,7 @@ async fn registration_for_facts(paths: &AgentPaths) -> Registration {
             max_tasks: None,
             storage_group: None,
             gpus: Vec::new(),
+            phone: false,
         },
     };
     let executors = setup::executors(EngineChoice::Auto.kinds(), Duration::from_secs(10)).await;
@@ -855,6 +865,7 @@ mod tests {
             "zone=attic",
             "--max-tasks",
             "2",
+            "--phone",
             "--dry-run",
         ])
         .unwrap();
@@ -865,7 +876,7 @@ mod tests {
         assert_eq!(args.url.as_deref(), Some("https://paapeos.example.org"));
         assert_eq!(
             args.describe.to_args().unwrap(),
-            ["--label", "zone=attic", "--max-tasks", "2"]
+            ["--label", "zone=attic", "--max-tasks", "2", "--phone"]
         );
         // The token never becomes an argument of the join.
         let cli =

@@ -279,6 +279,18 @@ against both stores), A3 (restart at each crash point, with the redb file
 reopened), A4 on the server side (a refused input fails the task), and one
 test per edge case of the review.
 
+### Amendment: batteries and phones
+
+A sample may carry the machine's power (charge, external power, battery
+temperature, throttling), and a registration says whether the machine is a
+phone, as its operator told the agent: there is no guessing from the
+hardware. `[pool.power]` filters a machine out for new tasks; nothing is
+preempted. By default it rules phones alone, so that laptops that take work
+today still do. A limit a machine went past is remembered on the machine
+until it is left by a margin, which keeps the scheduler a pure function. A
+profile's `phones` (`never` by default) is written into the task's
+requirements when it is admitted, so the scheduler knows no profile.
+
 ## Consequences
 
 - Any machine that can run the agent joins the pool, whatever cluster it is

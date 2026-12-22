@@ -1033,6 +1033,11 @@ impl Scripted {
         free.disk_free_bytes = disk_bytes;
     }
 
+    /// Sets what its samples say of its battery and heat.
+    pub fn set_power(&self, power: Option<paapeos_core::pool::Power>) {
+        self.free.lock().unwrap().power = power;
+    }
+
     /// Sends a heartbeat with the next sample number.
     pub async fn beat(&self) -> Result<HeartbeatResponse, ClientError> {
         let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;

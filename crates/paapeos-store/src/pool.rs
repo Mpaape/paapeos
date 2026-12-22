@@ -920,6 +920,7 @@ pub(crate) mod contract {
             disk_free_bytes: 0,
             usage: Vec::new(),
             interfaces: Vec::new(),
+            power: None,
         };
         let next = machine.with_sample(sample, now).unwrap().seen(now);
         store
@@ -951,6 +952,7 @@ pub(crate) mod contract {
             holdings: &holdings,
             now,
             timing: &timing,
+            power: &paapeos_core::pool::PowerSettings::default(),
             reconciled_since: 0,
         };
         let Decision::Place(placement) = schedule(&task, &view) else {

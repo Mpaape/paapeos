@@ -9,7 +9,7 @@ mod support;
 
 use paapeos_core::api::pool::PoolRefusalKind;
 use paapeos_core::pool::{
-    Connectivity, Gpu, GpuRequest, Isolation, MachineId, Priority, Reason, Resource, TaskId,
+    Connectivity, Gpu, GpuRequest, Isolation, MachineId, Power, Priority, Reason, Resource, TaskId,
     TaskState,
 };
 use std::collections::BTreeMap;
@@ -571,4 +571,47 @@ async fn an_idempotency_key_sent_again_returns_the_first_task() {
         .unwrap()
         .tasks;
     assert_eq!(tasks.len(), 1, "{tasks:#?}");
+}
+
+/// A hot phone is given nothing and the task says why; once it has cooled
+/// it takes the task.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hot_phone_waits_with_why_and_runs_once_it_is_cool() {
+    let program = support::toml_string(&support::program_path());
+    let options = LabOptions {
+        extra: format!("[pool.profiles.small]\ncommands = [{program}]\nphones = \"allowed\"\n"),
+        ..LabOptions::default()
+    };
+    let lab = Lab::start_with("hot-phone", options).await;
+    let mut registration = support::registration("phone");
+    registration.phone = true;
+    let machine = Scripted::join(&lab, registration).await;
+    let at = |celsius: i32| Power {
+        battery_percent: Some(80),
+        charging: Some(true),
+        temperature_millicelsius: Some(celsius * 1000),
+        throttled: false,
+    };
+    machine.set_power(Some(at(47)));
+    let _beating = machine.keep_beating();
+    online(&lab, machine.machine).await;
+
+    let mut request = Program::default().task("small");
+    request.profile = "small".into();
+    let task = lab.submit(&request).await;
+    let waiting = lab
+        .until_task(task, "waits for the phone to cool", SOON, |detail| {
+            detail.task.waiting.is_some() && !detail.why.is_empty()
+        })
+        .await;
+    assert_eq!(
+        waiting.why[0].reasons,
+        [Reason::Hot {
+            millicelsius: Some(47_000)
+        }]
+    );
+    assert!(machine.work(0).await.unwrap().is_none());
+
+    machine.set_power(Some(at(30)));
+    assert_eq!(machine.next_work(SOON).await.attempt.task, task);
 }

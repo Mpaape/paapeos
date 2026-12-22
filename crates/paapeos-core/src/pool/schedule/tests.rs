@@ -2,8 +2,8 @@ use super::*;
 use crate::pool::availability;
 use crate::pool::testing::{machine, online, task, timing, view, with_gpus, Cases, NOW};
 use crate::pool::{
-    Allocatable, ContainerSpec, Enforcement, GpuRequest, Isolation, NetworkAccess, Platform,
-    Priority, Runner, TaskSpec,
+    Allocatable, ContainerSpec, Enforcement, GpuRequest, Isolation, NetworkAccess, OnBattery,
+    PhoneUse, Platform, Power, PowerScope, PowerSettings, Priority, Runner, TaskSpec,
 };
 
 const GIB: u64 = 1 << 30;
@@ -1128,4 +1128,146 @@ fn a_pass_over_a_large_pool_is_quick() {
         took < std::time::Duration::from_secs(10),
         "a pass took {took:?}"
     );
+}
+
+/// A phone, online, whose newest sample reports `power`.
+fn phone(id: u64, power: Option<Power>) -> Machine {
+    let mut machine = online(machine(id));
+    machine.phone = true;
+    machine.sample.as_mut().unwrap().power = power;
+    machine
+}
+
+/// A phone's report: `percent`, plugged in or not, at `celsius`.
+fn power(percent: u8, charging: bool, celsius: i32) -> Option<Power> {
+    Some(Power {
+        battery_percent: Some(percent),
+        charging: Some(charging),
+        temperature_millicelsius: Some(celsius * 1000),
+        throttled: false,
+    })
+}
+
+/// A task whose profile allows phones.
+fn for_phones(id: u64) -> Task {
+    let mut task = task(id, 1000, GIB);
+    task.requirements.phones = PhoneUse::Allowed;
+    task
+}
+
+#[test]
+fn a_phone_that_is_unplugged_hot_or_silent_takes_nothing_new() {
+    let timing = timing();
+    let mut throttled = power(80, true, 30);
+    throttled.as_mut().unwrap().throttled = true;
+    let machines = vec![
+        phone(1, power(80, true, 30)),
+        phone(2, power(61, false, 30)),
+        phone(3, power(80, true, 47)),
+        phone(4, throttled),
+        phone(5, power(10, true, 30)),
+        phone(6, None),
+    ];
+    let decision = schedule(&for_phones(1), &view(&machines, &[], &timing));
+    assert_eq!(placed(&decision), MachineId(1));
+    assert_eq!(
+        reasons_of(&decision, 2),
+        [Reason::OnBattery { percent: Some(61) }]
+    );
+    assert_eq!(
+        reasons_of(&decision, 3),
+        [Reason::Hot {
+            millicelsius: Some(47_000)
+        }]
+    );
+    assert_eq!(
+        reasons_of(&decision, 4),
+        [Reason::Hot {
+            millicelsius: Some(30_000)
+        }]
+    );
+    assert_eq!(
+        reasons_of(&decision, 5),
+        [Reason::LowBattery {
+            percent: 10,
+            min: 25
+        }]
+    );
+    assert_eq!(reasons_of(&decision, 6), [Reason::PowerUnknown]);
+
+    // Over the least but not by the margin yet, it says the charge it
+    // really takes work from.
+    let mut charging = vec![phone(1, power(22, true, 30))];
+    charging[0].resting.low = true;
+    let decision = schedule(&for_phones(1), &view(&charging, &[], &timing));
+    assert_eq!(
+        reasons_of(&decision, 1),
+        [Reason::LowBattery {
+            percent: 22,
+            min: 25
+        }]
+    );
+
+    // A machine that stopped reporting says why it is left out, not what
+    // its battery read back then.
+    let gone = PoolView {
+        now: NOW + timing.offline_after_seconds + 1,
+        ..view(&machines, &[], &timing)
+    };
+    let decision = schedule(&for_phones(1), &gone);
+    assert_eq!(reasons_of(&decision, 2), [Reason::Offline]);
+}
+
+#[test]
+fn a_laptop_is_ruled_only_when_the_operator_says() {
+    let timing = timing();
+    let mut laptop = phone(1, power(10, false, 50));
+    laptop.phone = false;
+    let machines = vec![laptop];
+    let decision = schedule(&task(1, 1000, GIB), &view(&machines, &[], &timing));
+    assert_eq!(placed(&decision), MachineId(1));
+    let rules = PowerSettings {
+        apply_to: PowerScope::Battery,
+        ..PowerSettings::default()
+    };
+    let ruled = PoolView {
+        power: &rules,
+        ..view(&machines, &[], &timing)
+    };
+    assert_eq!(
+        waits(&schedule(&task(1, 1000, GIB), &ruled)).verdicts[0]
+            .reasons
+            .len(),
+        3
+    );
+    // Allowed on its battery, down to the least charge.
+    let rules = PowerSettings {
+        apply_to: PowerScope::Battery,
+        on_battery: OnBattery::Allow,
+        ..PowerSettings::default()
+    };
+    let machines = vec![phone(1, power(50, false, 30))];
+    let allowed = PoolView {
+        power: &rules,
+        ..view(&machines, &[], &timing)
+    };
+    assert_eq!(placed(&schedule(&for_phones(1), &allowed)), MachineId(1));
+}
+
+#[test]
+fn a_profile_keeps_phones_out_lets_them_in_or_takes_only_them() {
+    let timing = timing();
+    let machines = vec![phone(1, power(80, true, 30)), online(machine(2))];
+    let decide = |phones| {
+        let mut task = task(1, 1000, GIB);
+        task.requirements.phones = phones;
+        schedule(&task, &view(&machines, &[], &timing))
+    };
+    let never = decide(PhoneUse::Never);
+    assert_eq!(placed(&never), MachineId(2));
+    assert_eq!(reasons_of(&never, 1), [Reason::Phone]);
+    assert!(reasons_of(&decide(PhoneUse::Allowed), 1).is_empty());
+    let only = decide(PhoneUse::Only);
+    assert_eq!(placed(&only), MachineId(1));
+    assert_eq!(reasons_of(&only, 2), [Reason::NotPhone]);
 }

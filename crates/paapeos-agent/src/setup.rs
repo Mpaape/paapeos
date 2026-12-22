@@ -65,6 +65,9 @@ pub struct JoinOptions {
     /// `id=ID[,name=TEXT][,vendor=TEXT][,memory=SIZE]`
     /// ([`gpu::parse_declared`](crate::gpu::parse_declared)).
     pub gpus: Vec<String>,
+    /// Whether the machine is a phone: `[pool.power]` rules it, and only
+    /// profiles that allow phones give it work.
+    pub phone: bool,
 }
 
 impl JoinOptions {
@@ -81,6 +84,7 @@ impl JoinOptions {
             ca_pem: None,
             identity: None,
             gpus: Vec::new(),
+            phone: false,
         }
     }
 }
@@ -97,6 +101,7 @@ impl std::fmt::Debug for JoinOptions {
             .field("ca_pem", &self.ca_pem.as_ref().map(|_| "[set]"))
             .field("identity", &self.identity)
             .field("gpus", &self.gpus)
+            .field("phone", &self.phone)
             .finish()
     }
 }
@@ -185,6 +190,7 @@ pub fn announce(state: &State) -> Announce {
         max_tasks: state.max_tasks,
         storage_group: state.storage_group.clone(),
         gpus: state.gpus.clone(),
+        phone: state.phone,
     }
 }
 
@@ -240,6 +246,7 @@ pub async fn join(paths: &AgentPaths, options: JoinOptions) -> anyhow::Result<St
         max_tasks: options.max_tasks,
         storage_group: options.storage_group.clone(),
         gpus: gpus.clone(),
+        phone: options.phone,
     };
     let executors = executors(&RunOptions::default().engines, Duration::from_secs(10)).await;
     let registration = facts::registration(&announce, executors.runners(), &paths.work_dir());
@@ -283,6 +290,7 @@ pub async fn join(paths: &AgentPaths, options: JoinOptions) -> anyhow::Result<St
         storage_group: options.storage_group,
         ca_pem: options.ca_pem,
         gpus,
+        phone: options.phone,
     };
     state.save(&paths.state_file())?;
     Ok(state)
