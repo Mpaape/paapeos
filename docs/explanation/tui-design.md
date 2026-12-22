@@ -34,7 +34,8 @@ It is built on [ratatui](https://ratatui.rs) 0.30 with the crossterm backend, so
 | `↑` `↓`, `j` `k` | In the module list, open the previous or next module; in the panel, move the highlight. |
 | `←` `→`, `h` `l` | Move the focus to the module list or to the panel. |
 | `Tab`, `Shift-Tab` | Next or previous module, wherever the focus is. |
-| `Enter` | In the module list, move to the panel. In the panel: on a row with `↻`, open the restart dialog; on a card that leads to another module, open it. |
+| `Enter` | In the module list, move to the panel. In the panel: on a row with `↻`, open the restart dialog; on a card that leads to another module, open it; on a conversation or a deck, open it over the tab. |
+| `Esc`, `Backspace` | From a task, a machine, a conversation or a deck: back to where it was opened, the highlight where it was. |
 | `PgUp` `PgDn`, `g` `G`, `Home` `End` | Move the highlight by ten lines, to the top, to the bottom. |
 | `r` | Load the open module again. |
 | `R` | Load every module already opened, and who you are, again. |
@@ -45,11 +46,15 @@ It is built on [ratatui](https://ratatui.rs) 0.30 with the crossterm backend, so
 
 The keys are also listed in the `//!` documentation of `paapeos_cli::tui`.
 
+## Opened places
+
+A conversation, a deck and a review are screens the server draws for a place (`POST /api/v1/ui/open`), stacked over their tab: `Enter` goes on, `Esc` goes back one, `r` loads again and `y` copies `paapeos messages show` or `paapeos study cards` or `review`. A button that says where to go once done leads there, so a review runs card by card; one that leads nowhere, such as deleting the deck, goes back to where the place was opened; on a card's front the highlight starts on the way to the answer. A row with several buttons, such as the grades, is drawn one button a line. An answer that arrives for a place already left is ignored. The interface has no text box: writing a reply or a card stays a command.
+
 ## Invariants
 
 1. **Never blocks on the network.** Keys are read on a thread of their own; every request (a screen, `whoami`, a restart) runs in a task and comes back as a message on a channel. The open module is refreshed every `--interval` seconds (15), and a module already loading is not asked again.
 2. **A failure keeps what was there.** When a load fails, the lines already shown stay and the status line says why (`✖ Could not load: …`).
-3. **Nothing changes without a yes.** A restart always opens a dialog that names the kind, the namespace and the name; only `y` or `Enter` confirms, and `n`, `Esc` or `q` cancel. The server checks the role and audits the attempt either way; the outcome (`Restarted`, `Refused`, `Failed`) shows on the status line and the module is loaded again.
+3. **Nothing changes without a yes.** A button that asks a question opens a dialog with it; a restart always opens one that names the kind, the namespace and the name; only `y` or `Enter` confirms, and `n`, `Esc` or `q` cancel. The server checks the role and audits the attempt either way; the outcome (`Restarted`, `Refused`, `Failed`) shows on the status line and the module is loaded again.
 4. **Actions come only from the screen.** A row can restart only when the kernel put a `↻` command on it, which it does only for an operator and an allowed namespace. The interface adds no action of its own.
 5. **Colour is never the only sign.** Every state has its symbol: `●` up, `▲` degraded, `✖` down or failed, `○` unknown, empty or not configured, `↻` an action. With `--no-color`, `NO_COLOR` or `color = false`, the interface keeps weight, underline, dim and reverse video, and the symbols.
 6. **Text from the server is cleaned.** Control characters and bidirectional overrides from providers are shown escaped, never sent to the terminal.

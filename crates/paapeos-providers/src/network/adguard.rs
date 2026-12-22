@@ -3,7 +3,8 @@
 //!
 //! Written from the API's OpenAPI description, `openapi/openapi.yaml` of
 //! the AdGuard Home repository, as released with v1.0.2 (the API has been
-//! the same since v0.107.79 for every call used here):
+//! the same since v0.107.79 for every call used here), and tried against
+//! v1.0.3:
 //!
 //! - `GET /control/status` (`protection_enabled`, and
 //!   `protection_disabled_duration` in milliseconds while paused) and

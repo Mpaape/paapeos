@@ -86,7 +86,7 @@ impl ShellKind {
 }
 
 /// Text as one word of a shell, whatever it holds.
-fn quote(text: &str) -> String {
+pub(crate) fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 

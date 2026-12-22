@@ -95,8 +95,7 @@ Not promises; the order the work makes sense in. What has shipped is in
    node lists without Kubernetes, Proxmox and libvirt (virtual machines),
    Jellyfin (media), TrueNAS.
 5. **The household, further.** A member giving their own agent their own
-   things (only operators issue credentials today), and the terminal
-   interface opening a conversation and a deck.
+   things (only operators issue credentials today).
 6. **Native clients** (Android) in Rust, on top of
    `/api/v1/` and the block contract; the desktop and Android TV ones are
    in place. Next for the desktop: the shell's preferences of the person who

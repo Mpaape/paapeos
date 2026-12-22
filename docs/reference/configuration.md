@@ -430,7 +430,7 @@ One channel. `<name>` is 1 to 64 letters, digits and `- _ .`. Every table has `a
 | `topics` | list of strings | required | `health`, `actions`, `apps`, `tasks` or `app:<id>`. |
 | `kind` | string | `"notice"` | The messages' kind. |
 | `priority` | string | `"normal"` | Their priority. |
-| `to` | list of strings | required | User names, or e-mail addresses (with `@`). |
+| `to` | list of strings | required | User names, or e-mail addresses (with `@`). An event about something with a rule of [`[access]`](#access) goes only to the users it is granted to, never to an address. |
 
 How to: [send your first message](../tutorials/send-your-first-message.md), [set up e-mail, push and webhooks](../how-to/set-up-communications.md).
 
@@ -891,9 +891,10 @@ Who reaches one service, one installed app or one link
 decides, so a viewer reads every service, an operator operates them and a
 member sees none.
 
-The server enforces the rules of services and links on every page, route, MCP
-tool and action: what somebody is not granted does not exist for them. Rules of
-installed apps are read and checked, and not enforced yet; `--check` says so.
+The server enforces the rules on every page, route, MCP tool and action: what
+somebody is not granted does not exist for them. Events, notifications and the
+messages of [`[[comms.events]]`](#commsevents) follow them too
+([how](../how-to/follow-events-and-notifications.md#what-the-rules-of-access-leave-out)).
 What a rule cannot hide is in the
 [security model](../explanation/security.md#what-a-rule-of-access-cuts-and-what-it-cannot).
 
@@ -912,7 +913,7 @@ household = "open"
 | Table | What it is about |
 |---|---|
 | `access.services.<id>` | The `[[services]]` entry with that id, also where it is listed among the apps. |
-| `access.apps.<id>` | The installed app with that id. |
+| `access.apps.<id>` | The installed app with that id. Its rule replaces the audience of its manifest and its section. |
 | `access.links.<slug>` | The `[[apps]]` entry whose name gives that slug: the name in lowercase, with a hyphen for each run of anything but letters and digits. |
 
 Each table takes:
@@ -939,7 +940,8 @@ A grant is one of these words, each including the ones before it, or
   does not grant is not granted; an empty table grants nobody anything.
 - For now `operate` gives nobody more than their role: an action still asks for
   the role it always asked for besides. An operator who is granted less does not
-  act on that service.
+  act on that service. Asking for titles is the exception: whoever is granted
+  `operate` on a request service asks, a member too.
 - Operators read every service in Settings, which they administer, also those a
   rule hides from them everywhere else.
 - A program approved for a person (a television, a telephone) gets what that

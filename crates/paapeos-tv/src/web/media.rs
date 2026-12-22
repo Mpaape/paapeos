@@ -138,10 +138,8 @@ pub(super) async fn browse(
 
 /// Offer only server-backed play targets. A missing catalogue on older
 /// servers leaves the signed, read-only package as a browsing fallback.
-pub(super) async fn home(server: &str, token: Option<&str>) -> Vec<Band> {
-    let Ok(mut bands) = browse(server, &Target::Catalog, token).await else {
-        return Vec::new();
-    };
+pub(super) async fn home(server: &str, token: Option<&str>) -> Result<Vec<Band>, net::Failure> {
+    let mut bands = browse(server, &Target::Catalog, token).await?;
     let first = bands
         .iter()
         .filter_map(|b| match b {
@@ -162,11 +160,11 @@ pub(super) async fn home(server: &str, token: Option<&str>) -> Vec<Band> {
             bands.extend(rows.into_iter().take(1));
         }
     }
-    if bands.iter().any(|band| band.length() > 0) {
+    Ok(if bands.iter().any(|band| band.length() > 0) {
         bands
     } else {
         Vec::new()
-    }
+    })
 }
 
 pub(super) async fn ticket(
