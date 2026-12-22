@@ -32,7 +32,9 @@ as there is a second:
 **1. Same ports, one adapter each.** A proxy or a tunnel outside a
 cluster is a source of `PublishedRoutes`, and of `ReachEnforcer` when its
 product has a way to write an allow-list that can be taken back whole. A
-tunnel is observed, never changed.
+tunnel is observed, never changed. Where the product holds the change only
+until it loads its own file again, the plan says so before it is written,
+and the comparison shows the service open again after.
 
 **2. The enforcer is the one of the routes' own source.** Applying a
 reach picks the enforcer whose source reported the routes that lead to
