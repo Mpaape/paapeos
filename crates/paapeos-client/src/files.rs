@@ -3,13 +3,9 @@
 //! [`ClientError`] with the status and the server's sentence.
 
 use crate::apps::encode;
-use crate::{describe, Client, ClientError};
+use crate::{Client, ClientError};
 use paapeos_core::files::{FileSearch, FilesView, Folder, Item};
 use paapeos_core::presentation::ui::Screen;
-use std::time::Duration;
-
-/// How long a download may take before the client gives up.
-const DOWNLOAD_LIMIT: Duration = Duration::from_secs(24 * 3600);
 
 impl Client {
     /// `GET /api/v1/files`: the caller's roots.
@@ -126,35 +122,6 @@ impl Client {
             encode(source),
             encode(path)
         );
-        let mut response = self
-            .http
-            .get(self.url(&route)?)
-            .timeout(DOWNLOAD_LIMIT)
-            .send()
-            .await
-            .map_err(|error| describe(&error, &route))?;
-        let status = response.status();
-        if !status.is_success() {
-            let text = response.text().await.unwrap_or_default();
-            return Err(ClientError::from_status(status.as_u16(), &route, &text));
-        }
-        let expected = response.content_length();
-        let mut written = 0u64;
-        while let Some(piece) = response
-            .chunk()
-            .await
-            .map_err(|error| describe(&error, &route))?
-        {
-            out.write_all(&piece)
-                .map_err(|error| ClientError::Config(format!("cannot write the file: {error}")))?;
-            written += piece.len() as u64;
-        }
-        if expected.is_some_and(|expected| expected != written) {
-            return Err(ClientError::Status {
-                status: status.as_u16(),
-                message: "the download was cut before its end".into(),
-            });
-        }
-        Ok(written)
+        self.download(&route, out).await
     }
 }
