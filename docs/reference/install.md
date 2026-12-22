@@ -120,6 +120,12 @@ it as root to sign in, for example with
 systemd gives the service its own credential copy; the root-only file is not
 readable by other local users.
 
+## The Android client
+
+| System | What to run | What it installs | How to remove it |
+|---|---|---|---|
+| Android 9 or later, 64 bits | open the release's `paapeos-android-<version>-arm64-v8a.apk` on the phone (`-x86_64.apk` for Intel and AMD) ([how-to](../how-to/install-android-client.md)) | the application paapeOS | as any application; its sign-in goes too |
+
 ## Not yet
 
 Planned separately (ADR 43), and not done by this release:
@@ -133,5 +139,4 @@ Planned separately (ADR 43), and not done by this release:
   them, filled in from a release it checked;
 - a published Homebrew tap and a winget entry: the release carries the
   files, and submitting them is the maintainers' choice;
-- packages for Android (the agent has an archive and the script) and
-  televisions.
+- packages for televisions.

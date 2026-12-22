@@ -345,16 +345,47 @@ fn android_package(given: Option<&str>) -> Result<String, PackError> {
     Ok(id.to_owned())
 }
 
-/// The numeric version code of a dotted version: `0.12.0` is `1200`.
+/// The number Android compares to tell a newer package, the same as
+/// `versionCodeOf` in `packaging/android/build.gradle`: `1.2.3` is
+/// `1020399`, and its pre-releases come before it (`1.2.3-rc.1` is
+/// `1020361`). Both are held to `packaging/android/version-codes.txt`.
 fn version_code(version: &str) -> Result<u32, PackError> {
-    let mut parts = [0_u32; 3];
-    for (slot, part) in parts.iter_mut().zip(version.split('.')) {
-        let digits: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
-        *slot = digits
-            .parse()
-            .map_err(|_| PackError::Setting(format!("\"{version}\" is not a dotted version")))?;
-    }
-    Ok((parts[0] * 10_000 + parts[1] * 100 + parts[2]).max(1))
+    let refused = || {
+        PackError::Setting(format!(
+            "\"{version}\" has no Android version code: it is major.minor.patch, minor and patch \
+             at most 99, then nothing, -alpha.N or -beta.N (N at most 29) or -rc.N (N at most 38)"
+        ))
+    };
+    let number = |text: &str, most: u32| {
+        text.parse::<u32>()
+            .ok()
+            .filter(|number| *number <= most && text.bytes().all(|b| b.is_ascii_digit()))
+            .ok_or_else(refused)
+    };
+    let (numbers, stage) = match version.split_once('-') {
+        None => (version, 99),
+        Some((numbers, stage)) => {
+            let (name, count) = stage.split_once('.').unwrap_or((stage, "0"));
+            let stage = match name {
+                "alpha" => number(count, 29)?,
+                "beta" => 30 + number(count, 29)?,
+                "rc" => 60 + number(count, 38)?,
+                _ => return Err(refused()),
+            };
+            (numbers, stage)
+        }
+    };
+    let parts: Vec<&str> = numbers.split('.').collect();
+    let [major, minor, patch] = parts[..] else {
+        return Err(refused());
+    };
+    // Android's highest code is 2100000000.
+    let code = number(major, 2099)? * 1_000_000
+        + number(minor, 99)? * 10_000
+        + number(patch, 99)? * 100
+        + stage;
+    // Zero is no version code.
+    Ok(code.max(1))
 }
 
 /// Builds the Android TV application at `out`, with the SDK's own tools
@@ -1127,6 +1158,68 @@ mod tests {
     use flate2::read::DeflateDecoder;
     use std::io::Read;
 
+    #[test]
+    fn a_version_has_the_android_code_of_the_table() {
+        let table: Vec<(&str, u32)> = include_str!("../../../packaging/android/version-codes.txt")
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
+            .map(|line| {
+                let (version, code) = line.trim().split_once(' ').expect("two columns");
+                (version, code.parse().expect("a number"))
+            })
+            .collect();
+        for (version, code) in &table {
+            assert_eq!(version_code(version).expect(version), *code, "{version}");
+        }
+        assert!(
+            table
+                .iter()
+                .any(|(version, _)| *version == env!("CARGO_PKG_VERSION")),
+            "packaging/android/version-codes.txt has no line for this version"
+        );
+    }
+
+    #[test]
+    fn a_pre_release_comes_before_its_release_and_after_the_one_before() {
+        let codes: Vec<u32> = [
+            "1.2.2",
+            "1.2.3-alpha",
+            "1.2.3-alpha.29",
+            "1.2.3-beta",
+            "1.2.3-beta.29",
+            "1.2.3-rc",
+            "1.2.3-rc.38",
+            "1.2.3",
+            "1.3.0-alpha.1",
+            "2.0.0",
+        ]
+        .iter()
+        .map(|version| version_code(version).expect(version))
+        .collect();
+        assert!(codes.is_sorted_by(|a, b| a < b), "{codes:?}");
+    }
+
+    #[test]
+    fn a_version_whose_code_would_meet_another_is_refused() {
+        for version in [
+            "1.100.0",
+            "1.2.100",
+            "2100.0.0",
+            "1.2.3-alpha.30",
+            "1.2.3-beta.30",
+            "1.2.3-rc.39",
+            "1.2.3-nightly.1",
+            "1.2.3-rc.1.2",
+            "1.2.3+build",
+            "1.2.+3",
+            "1.2",
+            "1.2.3.4",
+            "",
+        ] {
+            assert!(version_code(version).is_err(), "{version}");
+        }
+    }
+
     fn temp(name: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("paapeos-tv-pack-{}-{name}", std::process::id()));
@@ -1389,7 +1482,7 @@ mod tests {
             "{manifest}"
         );
         assert!(
-            manifest.contains(r#"android:versionCode="10203""#),
+            manifest.contains(r#"android:versionCode="1020399""#),
             "{manifest}"
         );
         assert!(
