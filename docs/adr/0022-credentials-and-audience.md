@@ -1,6 +1,7 @@
 # 22. Credentials of programs, and who sees what
 
-Date: 2026-12-17. Status: proposed.
+Date: 2026-12-17. Status: proposed, amended by
+[ADR 49](0049-access-to-services.md).
 
 ## Context
 

@@ -526,3 +526,10 @@ Not services: the channels of `[comms.channels]` ([ADR 18](../adr/0018-communica
 | `webhook` | A JSON `POST` signed with HMAC-SHA256 | The HTTP status, typed |
 | `centre` | A notification in the recipient's notification centre | Delivered, in the same transaction |
 
+## Tried against live products
+
+Every adapter is tested against answers written from its product's documentation. These were also tried against the product itself, by the workflow [`live`](https://github.com/Mpaape/paapeos/blob/main/.github/workflows/live.yml) ([how](https://github.com/Mpaape/paapeos/blob/main/CONTRIBUTING.md#live-tests)). An adapter that is not here has not been, except `smb`, which `ci` tries against a real Samba on every change.
+
+| Adapter | Product version | Date | How |
+|---|---|---|---|
+| `miniflux` | 2.3.6 | 2026-12-22 | [`personal/miniflux`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/miniflux.sh): two feeds, three unread entries, a feed that fails to refresh, a wrong key |

@@ -706,6 +706,18 @@ machine_labels = { trust = "builds" }
 # role = "member"          # member, viewer or operator
 # display = "Ana"          # the name people read; "ana" stays her name
 
+# Who reaches one service, installed app or link (ADR 49). Read and checked
+# now, and to be enforced by the server from the same release; --check says
+# when a build does not enforce them yet. Without a rule the role decides; a
+# rule replaces it, for operators too. Levels: none, discover, open, read, operate.
+# [access.services.diary]                         # private: ana alone
+# people = { ana = "operate" }
+# [access.services.films]                         # the household's, but for bo
+# household = { may = "read", only = ["media"] }
+# people = { ana = "operate", bo = "none" }
+# [access.links.family-wiki]                      # [[apps]] name = "Family Wiki"
+# household = "open"
+
 # Settings changed from paapeOS itself (ADR 30): kept in [state], laid over
 # this file, never written into it. On by default; what may be changed and
 # from where is decided here only.

@@ -31,6 +31,7 @@ google-chrome) cargo test -p paaped --test shell_browser` (it builds on
 
 No test needs a network or a real service: parsing lives in pure functions
 tested against JSON fixtures, and the web layer is tested in memory.
+What only a real product can prove has [tests of its own](#live-tests).
 
 ## How a change reaches main
 
@@ -43,6 +44,55 @@ pull requests and on `main`, not on bare branch pushes; to run the Linux
 checks before there is a pull request, push the branch as
 `check/all/<name>` too (`.github/workflows/branch.yml`). A release is a
 `vX.Y.Z` tag on `main`.
+
+## Live tests
+
+The workflow `live` tries adapters against the real products, and code on
+systems its author does not have. It is not part of `ci` and never a required
+check.
+
+```sh
+gh workflow run live.yml --ref <branch> -f only=personal/miniflux   # or a target, or nothing: everything
+gh workflow run live.yml --ref <branch> -f latest=true              # the products' moving image tags
+git push origin HEAD:check/linux/<task>                             # compile and lint a branch on Linux
+git push origin HEAD:live/personal/miniflux                         # the same as `only`, while live.yml is not on main
+```
+
+It also runs every Monday, with the moving tags, and on a pull request, for
+the products whose script or test it changes. Delete a branch pushed to ask
+for a run once it has answered.
+
+To add a product, write two files; there is no list to edit.
+
+1. `.github/live/<target>/<product>.sh` starts it, waits for it, makes the
+   account through its own API or command, gives it something to read, and
+   appends what the test needs to `$GITHUB_ENV`: `PAAPEOS_LIVE_<PRODUCT>_URL`,
+   `PAAPEOS_LIVE_<PRODUCT>_TOKEN_FILE` and others of its own.
+   `.github/live/_lib/common.sh` has the helpers. Pin images by digest
+   (`LIVE_LATEST=1` asks for the moving tag of the product's own), publish
+   ports on `127.0.0.1` only, make passwords up in each run and never print
+   one.
+2. `crates/paapeos-providers/tests/live_<target>.rs` has a test named after
+   the product, with `_` for `-`. `tests/live/mod.rs` finds the product and
+   builds its adapter from a `[[services]]` entry, as the server does.
+   Without the product the test says it was skipped and passes; in the
+   workflow (`PAAPEOS_LIVE_REQUIRED`) that is a failure.
+
+A file or directory whose name starts with `_` is a shared helper. A script
+may leave files in `live-artifacts/` to be uploaded: never a secret. Comments
+at its top change the defaults:
+
+| Comment | Default |
+|---|---|
+| `# runs-on: <label>` | `ubuntu-latest` |
+| `# test: <package> <test target> <filter>` | `paapeos-providers live_<target> <product>`; `# test: none` when the script is the whole proof |
+| `# cache: <cache-key>-<job id>` | the cargo cache of the live jobs; this reads another job's |
+
+When a product answers what its adapter did not expect, repair the adapter in
+the same change, with the real answer, cleaned of anything private, as a
+fixture. Then give it a row in
+[the adapter reference](docs/reference/adapters.md#tried-against-live-products).
+These scripts are CI, not product, as `packaging/*/test.sh` are.
 
 ## Before you open a pull request
 

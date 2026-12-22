@@ -1,0 +1,137 @@
+name: live
+
+# Adapters against the real products, and work that needs a system the author
+# does not have. Each script of .github/live/<target>/<product>.sh is a job;
+# adding one touches no other file. The contract is in CONTRIBUTING.md,
+# "Live tests".
+#
+# Never a required check: a product that moved must not stop a merge. The
+# weekly run uses the products' moving tags, to find the one that did.
+on:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "What to run, as <target> or <target>/<product> (empty: everything)"
+        default: ""
+      latest:
+        description: Use the products' moving tags instead of the pinned images
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/live.yml
+      - .github/live/**
+      - crates/*/tests/live/**
+      - crates/*/tests/live_*.rs
+  # A branch with one of these names asks for a run before there is a pull
+  # request: check/linux/<task>, live/<target>/<product>[/<task>].
+  push:
+    branches:
+      - check/linux/**
+      - live/**
+
+permissions: {}
+
+concurrency:
+  group: live-${{ github.event_name }}-${{ github.ref }}-${{ inputs.only }}
+  cancel-in-progress: true
+
+env:
+  # The same as in ci.yml: the cargo cache is found by them.
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  list:
+    name: what to run
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The checkout of a pull request is the merge into its base: the
+          # first parent is the base.
+          fetch-depth: 2
+          persist-credentials: false
+      - id: list
+        env:
+          ONLY: ${{ inputs.only }}
+        # Named, so that pipefail is on: a diff that fails is no empty list.
+        shell: bash
+        run: |
+          list=.github/live/_lib/list.sh
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) git diff --name-only HEAD^1 HEAD | bash "$list" changed ;;
+            push)
+              case "$GITHUB_REF_NAME" in
+                check/linux/*) only=check/linux ;;
+                live/*) only=$(echo "$GITHUB_REF_NAME" | cut -d/ -f2,3) ;;
+              esac
+              bash "$list" only "$only" ;;
+            *) if [ -n "$ONLY" ]; then bash "$list" only "$ONLY"; else bash "$list" all; fi ;;
+          esac > "$RUNNER_TEMP/list"
+          tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/list"
+
+  live:
+    name: live (${{ matrix.target }}/${{ matrix.product }})
+    needs: list
+    # A pull request may change only what the scripts share.
+    if: needs.list.outputs.matrix != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.list.outputs.matrix) }}
+    runs-on: ${{ matrix.runs_on }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      SCRIPT: .github/live/${{ matrix.target }}/${{ matrix.product }}.sh
+      LIVE_LATEST: ${{ (github.event_name == 'schedule' || inputs.latest) && '1' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: live
+          shared-key: ${{ matrix.cache }}
+      - name: Run the script
+        run: |
+          export LIVE_DIR="$RUNNER_TEMP/live"
+          mkdir -p "$LIVE_DIR"
+          bash "$SCRIPT"
+      - name: Test against it
+        if: matrix.package != ''
+        env:
+          PAAPEOS_LIVE_REQUIRED: "1"
+          PACKAGE: ${{ matrix.package }}
+          SUITE: ${{ matrix.suite }}
+          FILTER: ${{ matrix.filter }}
+        run: |
+          run() { cargo test --locked -p "$PACKAGE" --test "$SUITE" -- "$FILTER" "$@"; }
+          run --list | tee "$RUNNER_TEMP/tests"
+          if ! grep -q ': test$' "$RUNNER_TEMP/tests"; then echo "::error::$SUITE has no test named $FILTER"; exit 1; fi
+          run --nocapture
+      - name: What the containers said
+        if: failure()
+        run: |
+          command -v docker > /dev/null || exit 0
+          docker ps -a
+          for name in $(docker ps -a --format '{{.Names}}'); do
+            echo "::group::$name"; docker logs --tail 300 "$name" 2>&1 || true; echo "::endgroup::"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: live-${{ matrix.target }}-${{ matrix.product }}
+          path: live-artifacts
+          if-no-files-found: ignore

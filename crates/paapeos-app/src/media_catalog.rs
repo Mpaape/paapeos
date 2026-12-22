@@ -50,7 +50,7 @@ impl Service {
             .media
             .iter()
             .find(|provider| provider.catalog_id() == Some(source))
-            .map(AsRef::as_ref)
+            .map(|provider| provider.provider.as_ref())
             .ok_or_else(|| ProviderError::NotFound("media source unavailable".into()))
     }
 

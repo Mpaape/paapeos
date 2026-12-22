@@ -1,6 +1,7 @@
 # 44. People, their sign-in and their devices, set from Settings
 
-Date: 2026-12-18. Status: accepted. Amends [ADR 30](0030-settings.md) (the
+Date: 2026-12-18. Status: accepted, amended by
+[ADR 49](0049-access-to-services.md). Amends [ADR 30](0030-settings.md) (the
 overlay gains the people) and [ADR 12](0012-remembered-devices.md) (a device
 may be let in for another person).
 

@@ -55,7 +55,7 @@ impl Service {
             .inboxes
             .iter()
             .filter(|inbox| inbox.person() == person)
-            .cloned()
+            .map(|inbox| inbox.provider.clone())
             .collect()
     }
 
@@ -370,7 +370,7 @@ mod tests {
     use paapeos_core::messages::{Conversation, Inbox, Message, MessageKind};
     use paapeos_core::model::Role;
     use paapeos_core::people::OwnGrant;
-    use paapeos_core::ports::{AuditLog, ProviderResult};
+    use paapeos_core::ports::{AuditLog, ProviderResult, Sourced};
     use paapeos_store::MemoryStore;
     use std::sync::Mutex;
     use std::time::Duration;
@@ -451,7 +451,7 @@ mod tests {
         let inbox = Arc::new(FakeInbox::default());
         let store = Arc::new(MemoryStore::default());
         let providers = Providers {
-            inboxes: vec![inbox.clone()],
+            inboxes: vec![Sourced::new("chat", inbox.clone())],
             ..Providers::default()
         };
         (

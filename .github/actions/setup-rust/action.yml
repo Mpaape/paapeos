@@ -12,6 +12,12 @@ inputs:
     description: Extra key for the cargo cache, so jobs that build different targets do not share one.
     required: false
     default: ""
+  shared-key:
+    description: >
+      Read the cache of another job instead, by the name it has there
+      (<its cache-key>-<its job id>). Wins over cache-key.
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -29,6 +35,7 @@ runs:
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         key: ${{ inputs.cache-key }}
+        shared-key: ${{ inputs.shared-key }}
         # Only the main branch writes the cache. Every pull request used to
         # write its own copy, the repository went over its cache allowance,
         # and the copies the next run needed were the ones thrown away.
