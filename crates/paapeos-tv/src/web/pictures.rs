@@ -94,7 +94,8 @@ fn keep(picture: &PictureRef, address: Option<String>) {
 }
 
 /// Asks for pictures, group after group from the top of the screen, for as
-/// long as the screen that needs them is there.
+/// long as the screen that needs them is there. The screen that came
+/// meanwhile took those left out for asked: it looks again for its own.
 async fn ask(shown: u32, server: String, credential: Option<String>, unknown: Vec<PictureRef>) {
     let mut gone = false;
     for group in catalog::groups(&unknown) {
@@ -132,6 +133,11 @@ async fn ask(shown: u32, server: String, credential: Option<String>, unknown: Ve
             Some(Err(_)) | None => {}
         }
     }
+    with(|app| {
+        if app.shown != shown {
+            fill(app);
+        }
+    });
 }
 
 async fn fetch(

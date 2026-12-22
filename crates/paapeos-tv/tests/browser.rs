@@ -34,6 +34,8 @@ enum Media {
     FlatForMember,
     /// All of a [`house`], with its shelves and its pictures.
     House,
+    /// The same, whose pictures take their time.
+    SlowHouse,
 }
 
 /// Serves the files of `dist` and the answers about media. Any other path
@@ -73,7 +75,12 @@ fn answer(mut stream: TcpStream, dist: &Path, media: Media) {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
     let media = match path {
-        _ if media == Media::House => house::answer(path),
+        _ if matches!(media, Media::House | Media::SlowHouse) => {
+            if media == Media::SlowHouse && path.contains("/pictures?") {
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            house::answer(path)
+        }
         "/api/v1/whoami" if media == Media::FlatForMember => {
             Some(r#"{"signed_in":true,"name":"kid","role":"member"}"#.to_owned())
         }
@@ -621,6 +628,34 @@ fn refused_and_said(browser: &mut Browser) {
     std::thread::sleep(Duration::from_millis(500));
     let still = browser.document();
     assert!(said(&still), "{still}");
+}
+
+/// Who leaves the home and is back before its first pictures have come finds
+/// all of them there in the end, those not asked for yet as well.
+#[test]
+fn pictures_left_behind_are_asked_for_again() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let port = serve(PathBuf::from(dist), Media::SlowHouse);
+    let mut browser = Browser::start(&chromium, "slow");
+    browser.open(&format!(
+        "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
+    ));
+    browser.wait_for("the shelves", |document| document.contains("See all"));
+    browser.on("item-1-0");
+    browser.go(RIGHT, "item-1-1");
+    browser.press(ENTER);
+    browser.wait_for("the series", |document| {
+        document.contains(r#"data-place="title""#)
+    });
+    browser.press(RETURN);
+    browser.wait_for("the home again", |document| {
+        document.contains(r#"data-place="home""#)
+    });
+    eventually("every picture of the home", || {
+        (pictures(&mut browser) == 12).then_some(())
+    });
 }
 
 #[test]
