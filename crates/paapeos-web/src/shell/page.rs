@@ -33,6 +33,10 @@ pub(crate) struct PageInput<'a> {
     pub theme: &'a Theme,
     /// The session's CSRF token, for writes; `None` without a session.
     pub csrf: Option<&'a str>,
+    /// Whether a person came with a bearer credential (a program such as
+    /// the desktop client), whose writes need no CSRF token. A mark only:
+    /// the page never holds the credential.
+    pub bearer: bool,
     /// Whether the person's preferences are kept.
     pub kept: bool,
     /// Whether the person has a notification centre: a person
@@ -360,6 +364,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                 meta name="color-scheme" content="light dark";
                 meta name="referrer" content="same-origin";
                 @if let Some(csrf) = input.csrf { meta name="csrf-token" content=(csrf); }
+                @if input.bearer { meta name="paapeos-bearer" content="true"; }
                 title { (input.site) }
                 link rel="icon" href="/assets/icon.svg" type="image/svg+xml";
                 link rel="stylesheet" href="/shell/assets/shell.css";
@@ -659,6 +664,7 @@ fn part_glyph(part: paapeos_core::settings::SettingsPart) -> &'static str {
         SettingsPart::Network => "network",
         SettingsPart::Certificates => "security",
         SettingsPart::People => "people",
+        SettingsPart::Comms => "messages",
         SettingsPart::Interface => "interface",
         SettingsPart::History => "history",
         _ => "settings",

@@ -67,6 +67,15 @@ work. **Drain** is an operator's decision, separate from connectivity: a
 draining machine finishes what it runs, takes nothing new, and stays
 draining through a restart of its agent.
 
+A sample also says what the **battery** does, on a machine that has one, and
+a machine says at registration whether it is a **phone**. A phone that is
+not plugged in, hot, low on charge or silent about its power gets no new
+work until a later sample says otherwise; a limit it went past must be left
+behind by a margin, so it does not flap. An operator can give laptops the
+same rules (`[pool.power] apply_to = "battery"`). Phones take only the tasks
+of profiles that allow them, so a profile of small tasks is how phones get
+small work and nothing else. What a machine already runs goes on.
+
 One machine per **physical identity**: enrolling the same identity again
 keeps the machine's id and drain, gives it a new credential and a new
 incarnation, and drops the labels an operator gave it. It never makes a
@@ -162,10 +171,10 @@ why not.
 flowchart TD
     task(["a queued task"]) --> filter
     subgraph filter["1. Filter: every reason is kept"]
-        f1["online, reconciled, not draining"]
+        f1["online, reconciled, not draining,<br/>within [pool.power] where it rules the machine"]
         f2["a runner for the spec the task accepts,<br/>on the architecture and system it asks for<br/>(a runner's platform: Linux containers on a Mac)"]
         f3["with isolation required, one that enforces every limit asked for"]
-        f4["required labels (an operator's, or self.* where the task asks for them)"]
+        f4["required labels (an operator's, or self.* where the task asks for them);<br/>a phone only if the profile's phones allows it"]
         f5["fits at all: allocatable ≥ request, enough matching GPUs"]
         f6["fits now: processor, memory, scratch disk, a slot,<br/>free GPU devices, after every commitment"]
         f1 --> f2 --> f3 --> f4 --> f5 --> f6

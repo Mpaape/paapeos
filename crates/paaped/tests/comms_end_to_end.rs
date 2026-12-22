@@ -13,8 +13,10 @@ use axum::response::IntoResponse;
 use axum::routing::post;
 use axum::Router;
 use paapeos_client::ClientError;
+use paapeos_core::api::actions::CallRequest;
 use paapeos_core::api::comms::CommsRefusalKind;
 use paapeos_core::comms::{DeliveryState, Message, MessageKind, Priority, Recipient};
+use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -258,4 +260,213 @@ async fn a_server_killed_mid_delivery_never_sends_it_twice() {
         received[0].0["x-paapeos-delivery"],
         received[1].0["x-paapeos-delivery"]
     );
+}
+
+async fn call(lab: &Lab, id: &str, args: serde_json::Value, dry_run: bool) -> Result<(), String> {
+    let request = CallRequest {
+        arguments: args.as_object().cloned().unwrap(),
+        dry_run,
+    };
+    lab.operator
+        .call_action(id, &request, None)
+        .await
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+async fn channels_of_an_alert(lab: &Lab, subject: &str) -> Vec<String> {
+    let sent = lab.operator.comms_send(&alert(subject)).await.unwrap();
+    let outbox = lab.operator.comms_outbox(None, None, 100).await.unwrap();
+    let mut channels: Vec<String> = outbox
+        .entries
+        .into_iter()
+        .filter(|entry| sent.deliveries.contains(&entry.delivery.id))
+        .map(|entry| entry.delivery.channel)
+        .collect();
+    channels.sort();
+    channels
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_route_changed_from_paapeos_applies_at_once_and_after_a_restart() {
+    let secrets = TempDir::new("comms-routes-secrets");
+    let (_receiver, port) = receiver().await;
+    let mut lab = lab("comms-routes", &secrets, port).await;
+    let only_inbox = |version: u64| json!({ "index": 1, "kinds": ["alert"], "channels": "inbox", "version": version });
+
+    // A dry run changes nothing, and a channel the file does not have is
+    // refused.
+    call(&lab, "settings_comms_route_set", only_inbox(0), true)
+        .await
+        .unwrap();
+    let unknown = json!({ "channels": ["pager"], "version": 0 });
+    let refused = call(&lab, "settings_comms_route_set", unknown, false)
+        .await
+        .unwrap_err();
+    assert!(refused.contains("pager"), "{refused}");
+    assert_eq!(channels_of_an_alert(&lab, "one").await, ["hook", "inbox"]);
+
+    call(&lab, "settings_comms_route_set", only_inbox(0), false)
+        .await
+        .unwrap();
+    assert_eq!(channels_of_an_alert(&lab, "two").await, ["inbox"]);
+    lab.restart().await;
+    assert_eq!(channels_of_an_alert(&lab, "three").await, ["inbox"]);
+
+    let remove = json!({ "index": 1, "version": 1 });
+    call(&lab, "settings_comms_route_remove", remove, false)
+        .await
+        .unwrap();
+    assert!(lab.operator.comms_send(&alert("four")).await.is_err());
+    let reset = json!({ "key": "comms.routes", "version": 2 });
+    call(&lab, "settings_reset", reset, false).await.unwrap();
+    assert_eq!(channels_of_an_alert(&lab, "five").await, ["hook", "inbox"]);
+}
+
+/// The session cookie of a browser that signed in with `token`.
+async fn browser(lab: &Lab, token: &str) -> String {
+    let response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+        .post(format!("{}/login", lab.url()))
+        .form(&[("token", token), ("next", "/")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 303);
+    response
+        .headers()
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| !value.contains("Max-Age=0"))
+        .and_then(|value| value.split(';').next())
+        .expect("a session cookie")
+        .to_string()
+}
+
+/// The page at `path` for the browser holding `cookie`.
+async fn page(lab: &Lab, path: &str, cookie: &str) -> (u16, String) {
+    let response = reqwest::Client::new()
+        .get(format!("{}/{path}", lab.url()))
+        .header(reqwest::header::COOKIE, cookie)
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    (status, response.text().await.unwrap())
+}
+
+/// The command that the page's own form or button posts: the first one of
+/// `action` whose arguments hold `wanted`.
+fn command_of(html: &str, action: &str, wanted: (&str, u64)) -> String {
+    html.split("name=\"command\" value=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .map(|value| {
+            value
+                .replace("&quot;", "\"")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&amp;", "&")
+        })
+        .find(|command| {
+            let command: serde_json::Value = serde_json::from_str(command).unwrap();
+            command["id"] == action && command["arguments"][wanted.0] == wanted.1
+        })
+        .unwrap_or_else(|| panic!("no {action} with {wanted:?} on the page: {html}"))
+}
+
+/// Posts `command` as the page at hand does, with its token and what was
+/// typed into the fields.
+async fn press(lab: &Lab, cookie: &str, html: &str, command: &str, fields: &[(&str, &str)]) -> u16 {
+    let csrf = html
+        .split("name=\"csrf\" value=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("a form");
+    let mut form = vec![("csrf", csrf), ("command", command)];
+    form.extend_from_slice(fields);
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+        .post(format!("{}/actions/command", lab.url()))
+        .header(reqwest::header::COOKIE, cookie)
+        .header(reqwest::header::ORIGIN, lab.url())
+        .form(&form)
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+/// Sends route 1 to `channel` with the form of its own page.
+async fn route_to(lab: &Lab, cookie: &str, channel: &str) {
+    let (status, html) = page(lab, "settings/comms/1", cookie).await;
+    assert_eq!(status, 200, "{html}");
+    let command = command_of(&html, "settings_comms_route_set", ("index", 1));
+    let fields = [
+        ("kinds", "alert"),
+        ("min_priority", "low"),
+        ("channels", channel),
+        ("digest", "false"),
+        ("dry_run", "false"),
+    ];
+    let status = press(lab, cookie, &html, &command, &fields).await;
+    assert_eq!(status, 200, "{}", lab.server_log());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_route_is_changed_from_the_page_and_undone_from_history() {
+    let secrets = TempDir::new("comms-screen-secrets");
+    let (_receiver, port) = receiver().await;
+    let mut lab = lab("comms-screen", &secrets, port).await;
+    let config = lab.dir.path().join("config.toml");
+    let before = std::fs::read_to_string(&config).unwrap();
+    let cookie = browser(&lab, support::OPERATOR_TOKEN).await;
+
+    // A alone, then B alone: each takes the next alert, and only it.
+    route_to(&lab, &cookie, "hook").await;
+    assert_eq!(channels_of_an_alert(&lab, "one").await, ["hook"]);
+    route_to(&lab, &cookie, "inbox").await;
+    assert_eq!(channels_of_an_alert(&lab, "two").await, ["inbox"]);
+    lab.restart().await;
+    assert_eq!(channels_of_an_alert(&lab, "three").await, ["inbox"]);
+
+    // A viewer reads the routes, gets no form or button, and is refused the
+    // action itself.
+    let viewer = browser(&lab, support::VIEWER_TOKEN).await;
+    let (status, seen) = page(&lab, "settings/comms", &viewer).await;
+    assert_eq!(status, 200, "{seen}");
+    assert!(seen.contains("inbox"), "{seen}");
+    assert!(!seen.contains("settings_comms_route"), "{seen}");
+    assert!(!seen.contains("comms_test"), "{seen}");
+    let refused = lab
+        .viewer
+        .call_action(
+            "settings_comms_route_remove",
+            &CallRequest {
+                arguments: json!({ "index": 1, "version": 2 })
+                    .as_object()
+                    .cloned()
+                    .unwrap(),
+                dry_run: false,
+            },
+            None,
+        )
+        .await;
+    assert!(refused.is_err(), "{refused:?}");
+
+    // History brings the version with A back.
+    let (status, history) = page(&lab, "settings/history", &cookie).await;
+    assert_eq!(status, 200, "{history}");
+    let restore = command_of(&history, "settings_restore", ("to", 1));
+    assert_eq!(press(&lab, &cookie, &history, &restore, &[]).await, 200);
+    assert_eq!(channels_of_an_alert(&lab, "four").await, ["hook"]);
+    lab.restart().await;
+    assert_eq!(channels_of_an_alert(&lab, "five").await, ["hook"]);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), before);
 }

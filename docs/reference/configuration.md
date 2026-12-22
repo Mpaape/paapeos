@@ -230,6 +230,22 @@ without that, no script is served and the page says why.
 | `repository` | string | the project's | `owner/name` of the repository whose release workflow must have signed. |
 | `version` | string | this server's | The version of the agent the scripts install. |
 
+### `[pool.power]`
+
+When a machine's battery or heat keeps new tasks away from it; what it
+already runs goes on. By default only phones (machines whose agent joined
+with `--phone`) are ruled, so a laptop that takes work today still does.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `apply_to` | `"phones"`, `"battery"` | `"phones"` | `battery` also rules every other machine that reports a battery, laptops included. |
+| `on_battery` | `"refuse"`, `"allow"` | `"refuse"` | Whether a machine that is not plugged in takes new tasks. |
+| `min_battery_percent` | integer, 0 to 100 | `20` | Under this charge it takes none, plugged in or not, and again only from 5 points above it. |
+| `max_temperature_celsius` | integer, 20 to 100 | `45` | From this battery temperature it takes none, and again only 3 degrees under it. A machine the system slows down for heat counts as hot. |
+
+A phone that says nothing about its power takes no new task, with the
+reason `power_unknown`.
+
 ### `[pool.profiles.<name>]`
 
 Every task names a profile and gets only what it allows. A profile without
@@ -249,6 +265,7 @@ Every task names a profile and gets only what it allows. A profile without
 | `secrets` | list of strings | `[]` | Secrets its tasks may refer to, by name. |
 | `isolation` | `"required"`, `"best_effort"` | the task's | `required` makes every task need its limits enforced by the runner. |
 | `network` | boolean | allowed | `false` forbids its tasks the network: they run only on a runner that cuts it (the container runner), whatever their isolation, and wait with the reason `isolation` where there is none. |
+| `phones` | `"never"`, `"allowed"`, `"only"` | `"never"` | Whether its tasks may run on phones. With `max_cpu_millis`, `max_memory_bytes` and `max_timeout_seconds`, a profile that says `allowed` gives phones only small tasks. |
 
 ### `[pool.kubernetes]`
 
@@ -901,9 +918,9 @@ A grant is one of these words, each including the ones before it, or
 - A rule **replaces** the role for what it names, for operators too. What it
   does not grant is not granted; an empty table grants nobody anything.
 - A program approved for a person (a television, a telephone) gets what that
-  person gets, `operate` included, whatever role it was let in with; so does an
-  agent or an app where `agents = true`. A machine, and a reader who did not sign in, get nothing of what
-  has a rule.
+  person gets; so does an agent or an app where `agents = true`. One that was
+  let in as a viewer reads and never acts, whatever its person was granted. A
+  machine, and a reader who did not sign in, get nothing of what has a rule.
 - Somebody who signs in with the identity provider and is not in `[people]`
   gets, of what has a rule, only what it names for them or for the household.
 - A rule does not widen what belongs to one person: `options.person`,
@@ -927,6 +944,7 @@ the `[state]` store, never in this file, and wins over it:
 |---|---|
 | `services.<id>` | The whole `[[services]]` entry with that id: it replaces the file's, or is added after the file's entries. A service can also be disabled (left out) without being forgotten. |
 | `network.resolvers`, `network.names` | The whole list. |
+| `comms.routes` | The whole list. It may name only channels of `[comms.channels]`. |
 | `server.default_lang`, `server.shell` | The value. |
 | `interface.theme`, `interface.sections.<id>` | The value; a section's `order` and `hidden` one by one. |
 | `people.<name>` | The person's `role` and `display`, the sections (among `[[sections]]` that name their `readers`) whose `readers.people` name them, or their removal, which also takes them out of every section's readers and every service's `person` and `readers` and every rule of `[access]` ([ADR 44](../adr/0044-people-in-settings.md)). A change that would leave no operator is refused. |
@@ -934,7 +952,7 @@ the `[state]` store, never in this file, and wins over it:
 Everything else stays in this file only: `[auth]` (but the people of
 `people.<name>`), `[state]`, `[http]`,
 `[server] listen`, `public_url`, `trusted_proxies` and `title`, `[pool]`,
-`[app_platform]`, `[comms]`, `[actions]`, `[home]`, `[studio]`, `[context]`,
+`[app_platform]`, `[comms]` (but its `routes`), `[actions]`, `[home]`, `[studio]`, `[context]`,
 `[network] remote_access` and `query_log`, `[[inventory]]`, `[[topology.links]]`, `[[apps]]`,
 `[[agents]]`, `[[sections]]`, `[events]`, `[access]` and `[settings]`.
 

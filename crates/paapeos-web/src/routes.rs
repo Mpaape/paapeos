@@ -718,7 +718,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/settings",
             Page,
-            "Settings: services, network, certificates, people, interface and history, changed here over the configuration file (ADR 30)",
+            "Settings: services, network, certificates, people, communications, interface and history, changed here over the configuration file (ADR 30)",
             || get(settings_pages::settings_index),
         )
         .with(Access::Act),
@@ -952,6 +952,22 @@ fn core_catalog() -> Vec<Route> {
         .with(Access::Public),
         route(
             "GET",
+            "/device/invite",
+            Page,
+            "Invite a person's device by QR code (`for`, operators): what it does and the form that asks for the operator's proof; makes nothing",
+            || get(device::invite_page),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/device/invite",
+            Page,
+            "Make a single-use invitation for a person of the roster (person, csrf, the operator's token or a fresh provider sign-in) and show its link and QR code once; audited",
+            || post(device::invite_make),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
             "/device",
             Page,
             "Approve a device (code): shows what asks to sign in; changes nothing",
@@ -1046,7 +1062,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/api/v1/device/invite",
             Api,
-            "Create a single-use device invitation with a personal operator token",
+            "Create a single-use device invitation with a personal operator token: of one's own ({name, role}), or of a person of the roster ({person}, ADR 44)",
             || post(device::api_invite),
         )
         .with(Access::Act),
@@ -1671,6 +1687,22 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "The game libraries as a screen of generic blocks, translated",
             || get(games::games_ui),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/games/library",
+            Api,
+            "A page of the games each library finds: ?search=, platform=, favourites=, playable=, offset=, limit= (at most 60) (ADR 50)",
+            || get(games::library),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/games/library/ui",
+            Api,
+            "What a search of the game libraries found as a screen of generic blocks, each title a link to the game's page",
+            || get(games::library_ui),
         )
         .for_members(),
         route(

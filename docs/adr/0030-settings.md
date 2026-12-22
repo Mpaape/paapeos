@@ -32,6 +32,7 @@ other key, the file. Precisely:
 | `services.<id>` | The whole `[[services]]` entry with that `id`: it replaces the file's entry with the same id, or is added after the file's entries. Fields are not merged one by one: a service is read from one place. |
 | `services.<id>` disabled | The service is left out of the result, whether it came from the file or from here. |
 | `network.resolvers`, `network.names` | The whole list replaces the file's list. |
+| `comms.routes` | The whole list replaces the file's list. Channels, their secrets, users and quiet hours stay in the file. |
 | `server.default_lang`, `server.shell` | The value replaces the file's. |
 | `interface.theme` | The value replaces the file's. |
 | `interface.sections.<id>.order`, `.hidden` | Each value replaces the file's for that section. |

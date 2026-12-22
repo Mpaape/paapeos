@@ -78,6 +78,7 @@ pub(crate) fn machine_view() -> MachineView {
                 disk_free_bytes: 80 << 30,
                 usage: Vec::new(),
                 interfaces: Vec::new(),
+                power: None,
             },
             1_000_096,
         )
@@ -386,6 +387,25 @@ fn output_joins_split_lines_and_cannot_drive_the_terminal() {
 }
 
 #[test]
+fn a_machine_s_power_is_part_of_its_state() {
+    let texts = en();
+    let mut view = machine_view();
+    view.machine.phone = true;
+    view.machine.sample.as_mut().unwrap().power = Some(paapeos_core::pool::Power {
+        battery_percent: Some(58),
+        charging: Some(false),
+        temperature_millicelsius: Some(30_600),
+        throttled: false,
+    });
+    let state = machine_state(&texts, &view);
+    assert_eq!(
+        state.label,
+        "Online · phone · battery 58% · not plugged in · 31 °C"
+    );
+    assert_eq!(state.health, Health::Up);
+}
+
+#[test]
 fn reasons_name_what_is_missing() {
     let texts = en();
     let arch = Reason::Arch {
@@ -553,6 +573,13 @@ fn every_text_of_the_pool_exists_in_every_language() {
         "stale",
         "not_reconciled",
         "draining",
+        "on_battery",
+        "low_battery",
+        "hot",
+        "throttled",
+        "power_unknown",
+        "phone",
+        "not_phone",
         "runner",
         "unknown",
     ] {

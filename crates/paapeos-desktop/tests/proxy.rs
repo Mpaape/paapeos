@@ -6,6 +6,7 @@ use paapeos_app::Service;
 use paapeos_client::Url;
 use paapeos_core::config::Config;
 use paapeos_core::presentation::i18n::I18n;
+use paapeos_core::presentation::ui::Command;
 use paapeos_desktop::proxy::{local_origin, Incoming, Proxy};
 use paapeos_store::MemoryStore;
 use paapeos_web::auth::{hash_token, Auth, AuthSettings};
@@ -23,7 +24,8 @@ async fn serve() -> String {
     .unwrap();
     let store = Arc::new(MemoryStore::default());
     let service = Service::new(Default::default(), Vec::new(), Duration::from_millis(500))
-        .with_audit(store.clone());
+        .with_audit(store.clone())
+        .with_study(store.clone());
     let app = router(AppState {
         service: Arc::new(service),
         adapters: Vec::new(),
@@ -133,6 +135,35 @@ async fn writes_carry_their_body() {
     let gone = self::proxy("http://127.0.0.1:9/", None);
     let answer = gone.forward(get("/shell")).await;
     assert_eq!(answer.status, 502);
+}
+
+#[tokio::test]
+async fn a_command_of_the_shell_is_carried_out_and_audited() {
+    let url = serve().await;
+    let proxy = proxy(&url, Some(OPERATOR));
+    let page = proxy.forward(get("/shell")).await;
+    let body = String::from_utf8(page.body).unwrap();
+    assert!(body.contains("name=\"paapeos-bearer\""), "{body}");
+    assert!(!body.contains(OPERATOR));
+    // As the shell's script sends a button: no CSRF token, no cookie.
+    let command = serde_json::json!({
+        "command": Command::call("study_new_deck", serde_json::json!({})),
+        "fields": { "name": "Birds" },
+    });
+    let answer = proxy
+        .forward(Incoming {
+            method: "POST".into(),
+            path: "/api/v1/commands".into(),
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            body: command.to_string().into_bytes(),
+        })
+        .await;
+    assert_eq!(answer.status, 200, "{:?}", String::from_utf8(answer.body));
+    let audit = proxy.forward(get("/api/v1/audit")).await;
+    assert_eq!(audit.status, 200);
+    let audit = String::from_utf8(audit.body).unwrap();
+    assert!(audit.contains("study.deck.create"), "{audit}");
+    assert!(audit.contains("owner"), "{audit}");
 }
 
 #[tokio::test]

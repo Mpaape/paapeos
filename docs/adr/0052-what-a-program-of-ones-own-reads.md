@@ -1,0 +1,76 @@
+# 52. What a program of one's own reads
+
+Date: 2026-12-22. Status: proposed. Amends
+[ADR 22](0022-credentials-and-audience.md) and
+[ADR 31](0031-household-people.md).
+
+## Context
+
+A program approved from another device (`ana/laptop`, RFC 8628) acts in
+its approver's name and reads none of their own things: ADR 31 let only an
+issued credential carry a grant, and left a grant at approval as future
+work. Only an operator issues credentials, so a member had no way at all to
+let a program of theirs read their messages, photos, decks or files.
+
+## Decision
+
+1. **The approval may carry a grant.** Approving a program, the person
+   ticks which of their own things it reads: `messages`, `photos`, `study`,
+   `files` (`paapeos_core::people::Own`). Nothing is ticked by default, on
+   the page `/device` and in `POST /api/v1/device/approve` (`reads`).
+
+2. **Only a person grants, and only what is theirs.** The approver is a
+   person signed in as themselves: a browser session, or their own token in
+   the API. A program's or an agent's credential approves nothing. The grant
+   reads for the approver, never for a name in the request. These are the
+   checks of an issued credential's `reads` (ADR 31), shared by both.
+
+3. **Only a program is granted.** A browser signs in as its approver and
+   reads what they read; a grant for one is refused. A device an operator
+   lets in for someone else (ADR 44) is granted nothing: what is another
+   person's is not the operator's to give.
+
+4. **The program stays a program.** It is a `client`, named
+   `<approver>/<name>`, with the grant `{ person, reads }`; every use case
+   asks `Asker::owner` as for an issued credential. This holds too for a
+   program approved by a device that was itself let in for a person: it is
+   not that person, and reads only what they tick. A grant means what it
+   means for a credential: `messages` includes marking read and replying in
+   the person's inboxes, and `study` making, reviewing and removing their
+   decks and cards.
+
+5. **It ends with what it rests on.** The grant is kept in the session's
+   record, so revoking the device ends it, as does everything that ends a
+   program's session. It also ends when the approver's access generation in
+   the roster changes (their role changed, they were removed, or removed and
+   added again), however they signed in.
+
+6. **It is seen.** The approval and the sign-in are audited with what is
+   read (`reading ana's messages`), and the devices list (the page, the
+   API's `reads`, `paapeos devices list`) shows it.
+
+A record kept before this has no grant: it loads, and reads nothing.
+
+## Consequences
+
+- A member can let a program of their own read their things without an
+  operator and without handing it their token.
+- A grant cannot be added to or taken from a session: revoke the device and
+  approve it again.
+- A copy of a signed-in browser's cookie can approve a program that keeps
+  reading after the browser session ends by itself. The copy reads those
+  things through the browser already, the approval is in the audit log and
+  the devices list, and revoking the device ends it. Granting operator still
+  asks for the approver's own proof.
+- `paapeos devices approve` grants nothing: ticking is on the page or in the
+  API.
+
+## Alternatives
+
+- **A program reads what its approver reads.** Rejected by ADR 31: a
+  program is not the person.
+- **Issue a credential instead.** It stays the way for an agent that cannot
+  show a code, and only operators issue one.
+- **Ask for the approver's token again to grant.** Not chosen: issuing a
+  credential with `reads` from a session asks for none, and the two should
+  not differ.

@@ -182,9 +182,8 @@ impl EventRelay {
         let Some(topic) = event.kind.topic() else {
             return Ok(0);
         };
-        let rules: Vec<(usize, &paapeos_core::comms::EventRule)> = self
-            .comms
-            .settings()
+        let settings = self.comms.settings();
+        let rules: Vec<(usize, &paapeos_core::comms::EventRule)> = settings
             .events
             .iter()
             .enumerate()

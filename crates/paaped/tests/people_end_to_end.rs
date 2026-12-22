@@ -7,6 +7,9 @@
 //! folder given to them, and they are removed, which ends their device. The
 //! last operator can never be removed, by themselves or by going back in
 //! the history.
+//!
+//! The same is walked once more as a browser does it, with nothing but
+//! pages and their forms, the device invited by QR code.
 
 mod support;
 
@@ -261,6 +264,241 @@ async fn a_person_is_added_let_in_given_their_things_and_removed_from_settings_a
         config
     };
     assert!(!config_before.contains("[people"));
+}
+
+/// The value of the hidden field `name` in the form `form`, as sent.
+fn hidden(form: &str, name: &str) -> Option<String> {
+    let after = form.split(&format!("name=\"{name}\" value=\"")).nth(1)?;
+    let value = after.split('"').next()?;
+    Some(
+        value
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&"),
+    )
+}
+
+/// Sends the form of the page at `path` whose text holds every one of
+/// `wanted`, as the browser holding `cookie` does: the page's own hidden
+/// fields, plus what a person `typed`. Its status and body.
+async fn submit(
+    lab: &Lab,
+    cookie: &str,
+    path: &str,
+    wanted: &[&str],
+    typed: &[(&str, &str)],
+) -> (u16, String) {
+    let (status, shown) = page(lab, path, cookie).await;
+    assert_eq!(status, 200, "{path}: {shown}");
+    let form = shown
+        .split("<form")
+        .skip(1)
+        .map(|rest| rest.split("</form>").next().unwrap_or(rest))
+        .find(|form| {
+            let form = form.replace("&quot;", "\"");
+            wanted.iter().all(|part| form.contains(part))
+        })
+        .unwrap_or_else(|| panic!("no form with {wanted:?} on {path}: {shown}"));
+    let action = form
+        .split("action=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("a form's action");
+    let mut fields: Vec<(&str, String)> = ["csrf", "command", "person", "ticket"]
+        .into_iter()
+        .filter_map(|name| Some((name, hidden(form, name)?)))
+        .filter(|(name, _)| !typed.iter().any(|(other, _)| other == name))
+        .collect();
+    fields.extend(
+        typed
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_string())),
+    );
+    let response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+        .post(format!("{}{action}", lab.url()))
+        .header(reqwest::header::COOKIE, cookie)
+        .header(reqwest::header::ORIGIN, lab.url())
+        .form(&fields)
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    let set = response
+        .headers()
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .filter_map(|value| value.split(';').next())
+        .collect::<Vec<_>>()
+        .join("; ");
+    // A sign-in answers with its cookie and no page.
+    let body = if set.is_empty() {
+        response.text().await.unwrap()
+    } else {
+        set
+    };
+    (status, body)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_is_invited_by_qr_code_from_the_screens_alone() {
+    let folders = TempDir::new("people-qr-folders");
+    let ana_folder = folders.path().join("ana");
+    std::fs::create_dir_all(&ana_folder).unwrap();
+    std::fs::write(ana_folder.join("notes.txt"), "ana's notes").unwrap();
+    let section = |id: &str, order: u32, extra: &str| {
+        format!(
+            "[[sections]]\nid = \"{id}\"\nicon = \"apps\"\norder = {order}\naudience = \"member\"\nnames = {{ en = \"{id}\", es = \"{id}\", pt = \"{id}\" }}\n{extra}\n"
+        )
+    };
+    let extra = format!(
+        "[comms]\nenabled = true\n[comms.channels.inbox]\nadapter = \"centre\"\n[[comms.routes]]\nkinds = [\"transactional\"]\nchannels = [\"inbox\"]\n\n[[services]]\nid = \"ana-files\"\nadapter = \"folder\"\n[services.options]\npath = {path}\nreaders = [\"viewer\"]\n\n{files}{games}",
+        path = toml_string(&ana_folder.display().to_string()),
+        files = section("files", 17, ""),
+        games = section("games", 15, "[sections.readers]\npeople = []"),
+    );
+    let lab = Lab::start_with(
+        "people-qr",
+        LabOptions {
+            extra,
+            ..LabOptions::default()
+        },
+    )
+    .await;
+    let config = std::fs::read_to_string(lab.dir.path().join("config.toml")).unwrap();
+    let cookie = browser(&lab, support::OPERATOR_TOKEN).await;
+    let saved = |status: u16, body: &str| {
+        assert!(status == 303 || status == 200, "{status}: {body}");
+    };
+
+    // ---- Added, given a section and her folder, with the screens' forms.
+    let (status, body) = submit(
+        &lab,
+        &cookie,
+        "settings/people",
+        &["people_add"],
+        &[
+            ("name", "ana"),
+            ("display", "Ana"),
+            ("role", "member"),
+            ("dry_run", "false"),
+        ],
+    )
+    .await;
+    saved(status, &body);
+    let person = "settings/people/ana";
+    let (status, body) = submit(&lab, &cookie, person, &["people_set", "sees", "games"], &[]).await;
+    saved(status, &body);
+    let (status, body) = submit(
+        &lab,
+        &cookie,
+        person,
+        &["people_link", "ana-files", "reader"],
+        &[],
+    )
+    .await;
+    saved(status, &body);
+
+    // ---- Invited: her page links to the invitation, which asks who asks.
+    let (_, shown) = page(&lab, person, &cookie).await;
+    assert!(shown.contains("href=\"/device/invite?for=ana\""), "{shown}");
+    let invite = "device/invite?for=ana";
+    let (status, refused) = submit(
+        &lab,
+        &cookie,
+        invite,
+        &["/device/invite"],
+        &[("token", "not the token")],
+    )
+    .await;
+    assert_eq!(status, 403, "a session's cookie alone invites nobody");
+    assert!(!refused.contains("/device/enrol#"), "{refused}");
+    let (status, made) = submit(
+        &lab,
+        &cookie,
+        invite,
+        &["/device/invite"],
+        &[("token", support::OPERATOR_TOKEN)],
+    )
+    .await;
+    assert_eq!(status, 200, "{made}");
+    assert!(made.contains("<svg"), "a QR code: {made}");
+    let ticket: String = made
+        .split_once("/device/enrol#")
+        .expect("the link")
+        .1
+        .chars()
+        .take(64)
+        .collect();
+    assert_eq!(ticket.len(), 64);
+
+    // ---- Her phone opens the link and presses the button.
+    let (status, ana) = submit(
+        &lab,
+        "",
+        "device/enrol",
+        &["/device/enrol"],
+        &[("ticket", &ticket)],
+    )
+    .await;
+    assert_eq!(status, 303, "{ana}");
+    let (status, again) = submit(
+        &lab,
+        "",
+        "device/enrol",
+        &["/device/enrol"],
+        &[("ticket", &ticket)],
+    )
+    .await;
+    assert_eq!(status, 410, "once: {again}");
+
+    // ---- She sees her sections and her folder, and was told.
+    let (status, files) = page(&lab, "sections/files", &ana).await;
+    assert_eq!(status, 200, "{files}");
+    assert!(files.contains("ana-files"), "{files}");
+    let (status, sections) = page(&lab, "api/v1/sections", &ana).await;
+    assert_eq!(status, 200, "{sections}");
+    assert!(sections.contains("\"games\""), "{sections}");
+    let (status, _) = page(&lab, person, &ana).await;
+    assert_eq!(status, 403);
+    // The bell's own request: her cookie and the token of one of her pages.
+    let (_, devices) = page(&lab, "sessions", &ana).await;
+    let csrf = hidden(&devices, "csrf").expect("a form on her devices page");
+    let response = reqwest::Client::new()
+        .get(format!("{}/api/v1/notifications", lab.url()))
+        .header(reqwest::header::COOKIE, &ana)
+        .header("x-csrf-token", csrf)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let notes = response.text().await.unwrap();
+    assert!(notes.contains("let a device in as you"), "{notes}");
+    assert!(!notes.contains(&ticket));
+
+    // ---- Removed from her page: her device is signed out.
+    let (status, body) = submit(&lab, &cookie, person, &["people_remove"], &[]).await;
+    saved(status, &body);
+    let (status, _) = page(&lab, "api/v1/sections", &ana).await;
+    assert_eq!(status, 401);
+
+    // The ticket is nowhere but in the link; the file was never edited.
+    let audit = lab.audit().await;
+    assert!(audit
+        .iter()
+        .any(|e| e.action == "device.invite" && e.target.contains("for ana")));
+    assert!(audit
+        .iter()
+        .any(|e| e.action == "device.enrol" && e.actor == "ana"));
+    assert!(!serde_json::to_string(&audit).unwrap().contains(&ticket));
+    assert!(!lab.server_log().contains(&ticket));
+    let after = std::fs::read_to_string(lab.dir.path().join("config.toml")).unwrap();
+    assert_eq!(after, config);
 }
 
 /// Signs in to the web pages with `token`: the session cookie.

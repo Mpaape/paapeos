@@ -216,7 +216,8 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
     )
 }
 
-const STYLE: &str = "\
+/// The style of the program's own pages, which the phone's client draws too.
+pub const STYLE: &str = "\
 :root{color-scheme:light dark;--bg:#f6f7f9;--fg:#16181d;--muted:#5b6270;--accent:#0e7490;--bad:#b42318}\
 @media (prefers-color-scheme:dark){:root{--bg:#111318;--fg:#e8eaee;--muted:#a3a9b5;--accent:#2dd4bf;--bad:#f97066}}\
 html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}\
@@ -229,7 +230,9 @@ input{font:inherit;padding:.6rem .75rem;border:1px solid var(--muted);border-rad
 button{font:inherit;padding:.6rem 1.25rem;border:0;border-radius:.5rem;background:var(--accent);color:#fff;cursor:pointer;margin-top:1rem}\
 button.plain{background:transparent;color:var(--accent)}";
 
-const SCRIPT: &str = "\
+/// What makes a page's form (`#address`, its field `#url`) and its
+/// `data-send` buttons post a [`Message`].
+pub const SCRIPT: &str = "\
 (function(){var send=function(m){window.ipc.postMessage(JSON.stringify(m));};\
 var f=document.getElementById('address');if(f){f.addEventListener('submit',function(e){e.preventDefault();\
 send({kind:'address',value:document.getElementById('url').value});});}\

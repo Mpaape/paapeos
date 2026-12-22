@@ -355,6 +355,8 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
             } else {
                 Some(ActorKind::Client)
             };
+            // What its approver let it read of their own things (ADR 52).
+            grant = session.as_ref().and_then(|session| session.grant.clone());
         }
         let principal = if issued {
             // A credential of the internal database, checked at every

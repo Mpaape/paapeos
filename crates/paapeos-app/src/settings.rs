@@ -21,6 +21,7 @@
 //! interleave; one process opens the store.
 
 use paapeos_core::async_trait;
+use paapeos_core::comms::Route;
 use paapeos_core::config::{ResolverEntry, ServiceEntry};
 use paapeos_core::credentials::ActorKind;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Health, Principal, Role};
@@ -170,6 +171,13 @@ pub enum Edit {
         /// The names, whole, when given.
         names: Option<Vec<String>>,
     },
+    /// The communications routes (`comms.routes`), saved as a whole list.
+    Routes {
+        /// The route, counted from 1; `None` adds one at the end.
+        index: Option<usize>,
+        /// What it becomes; `None` removes it.
+        route: Option<Route>,
+    },
     /// The interface everyone starts from.
     Interface {
         /// The default language.
@@ -238,6 +246,46 @@ impl LinkKind {
             LinkKind::Reader => "readers",
         }
     }
+}
+
+/// The routes of `merged` with one added, replaced or removed.
+fn edited_routes(
+    merged: &toml::Table,
+    index: Option<usize>,
+    route: Option<Route>,
+) -> Result<Vec<Route>, SettingsError> {
+    let comms = merged.get("comms").and_then(toml::Value::as_table);
+    let on = comms
+        .and_then(|comms| comms.get("enabled"))
+        .and_then(toml::Value::as_bool);
+    if on != Some(true) {
+        return Err(SettingsError::Invalid(
+            "there is nothing to route: [comms] enabled = false in the file".into(),
+        ));
+    }
+    let mut routes: Vec<Route> = match comms.and_then(|comms| comms.get("routes")) {
+        Some(list) => list
+            .clone()
+            .try_into()
+            .map_err(|error| SettingsError::Invalid(format!("comms.routes: {error}")))?,
+        None => Vec::new(),
+    };
+    let at = match index {
+        Some(number) if number == 0 || number > routes.len() => {
+            return Err(SettingsError::NotFound(format!("no route number {number}")))
+        }
+        Some(number) => Some(number - 1),
+        None => None,
+    };
+    match (at, route) {
+        (Some(at), Some(route)) => routes[at] = route,
+        (Some(at), None) => {
+            routes.remove(at);
+        }
+        (None, Some(route)) => routes.push(route),
+        (None, None) => return Err(SettingsError::Invalid("give the route's index".into())),
+    }
+    Ok(routes)
 }
 
 /// What a save, or its dry run, answers.
@@ -794,6 +842,9 @@ impl Settings {
                 if names.is_some() {
                     next.names = names;
                 }
+            }
+            Edit::Routes { index, route } => {
+                next.routes = Some(edited_routes(merged, index, route)?);
             }
             Edit::Interface {
                 default_lang,
