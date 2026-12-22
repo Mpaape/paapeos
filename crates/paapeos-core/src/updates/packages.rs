@@ -1,7 +1,9 @@
 //! The package databases a system or an image keeps, read without running
 //! anything: `etc/os-release`, the Debian-style `var/lib/dpkg/status` and
 //! the Alpine-style `lib/apk/db/installed`. These are file formats, read
-//! the same way by the machine agent and by the reader of image layers.
+//! the same way by the machine agent and by the reader of image layers. The
+//! latter also lists the application libraries it finds, in the same
+//! [`PackageReport`].
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -26,6 +28,21 @@ pub struct OsRelease {
     pub pretty: String,
 }
 
+/// Where an application's library is published: an advisory source has its
+/// own name for each.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Ecosystem {
+    /// A Python distribution.
+    Python,
+    /// A Node package.
+    Node,
+    /// A Rust crate.
+    Rust,
+}
+
 /// One installed package.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 pub struct Package {
@@ -37,6 +54,10 @@ pub struct Package {
     /// distribution advisories name).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// The ecosystem of an application's library; `None` for a package of
+    /// the system.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ecosystem: Option<Ecosystem>,
 }
 
 /// An update the system's package manager would install.
@@ -81,6 +102,10 @@ pub struct PackageReport {
     /// is only as new as; `0` when it is not known.
     #[serde(default)]
     pub lists_refreshed_at: u64,
+    /// What is installed and was not read, so that checking this report is
+    /// not a full check; `None` when all the reporter reads was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread: Option<String>,
 }
 
 fn clean(text: &str) -> String {
@@ -219,6 +244,7 @@ pub fn parse_dpkg_status(text: &str) -> Vec<Package> {
                     source: source.filter(|s| *s != name),
                     name,
                     version,
+                    ecosystem: None,
                 });
             }
         }
@@ -257,6 +283,7 @@ pub fn parse_apk_installed(text: &str) -> Vec<Package> {
                     source: origin.filter(|o| *o != name),
                     name,
                     version,
+                    ecosystem: None,
                 });
             }
         }

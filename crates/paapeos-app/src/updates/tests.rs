@@ -1010,9 +1010,13 @@ async fn an_images_contents_are_read_once_per_digest_and_forgotten_when_unused()
         "a second scan, even by a restarted server, reads nothing again"
     );
     *world.lab.current.lock().unwrap() = image("2.0.0", Some(C));
+    // What an earlier reader kept of an image is not what this one reads.
+    let old = format!("updates.contents/{C}");
+    world.store.put(&old, b"{}".to_vec()).await.unwrap();
     make().scan().await.unwrap();
+    assert_eq!(*contents.reads.lock().unwrap(), [A, C]);
     let kept = world.store.keys("updates.contents/").await.unwrap();
-    assert_eq!(kept, [format!("updates.contents/{C}")]);
+    assert_eq!(kept, [format!("updates.contents/v2/{C}")]);
 }
 
 /// The view of `ana` of a server whose updates are `updates`, where she is

@@ -1,13 +1,18 @@
 //! The packages inside an image, read from its layers: the manifest for
-//! the platform, then each gzip layer, in order, kept only for the files
-//! that matter (`etc/os-release`, `var/lib/dpkg/status`,
-//! `var/lib/dpkg/status.d/*`, `lib/apk/db/installed`) and their whiteouts.
-//! Each layer is checked against its digest, and nothing larger than the
-//! limits is downloaded.
+//! the platform, then each gzip layer, in order, kept only for what matters
+//! and its whiteouts. The system's packages come from `etc/os-release`,
+//! `var/lib/dpkg/status`, `var/lib/dpkg/status.d/*` and
+//! `lib/apk/db/installed`; the libraries of applications from Python's
+//! `*.dist-info/METADATA`, the `package.json` of each package under
+//! `node_modules` and the list of crates `cargo auditable` leaves inside an
+//! executable. Each layer is checked against its digest, nothing larger than
+//! the limits is downloaded, and a file above its own limit is left out and
+//! said so.
 
 use super::oci::OciRegistry;
 use paapeos_core::updates::packages::{
-    parse_apk_installed, parse_dpkg_status, parse_os_release, PackageReport,
+    parse_apk_installed, parse_dpkg_status, parse_os_release, Ecosystem, Package, PackageReport,
+    FIELD_MAX, MAX_PACKAGES,
 };
 use paapeos_core::updates::{Coverage, ImageContents, ImageRef};
 use serde_json::Value;
@@ -18,6 +23,15 @@ use std::sync::Arc;
 
 /// The largest package database file kept.
 const FILE_MAX: u64 = 64 * 1024 * 1024;
+/// The largest `METADATA` or `package.json` read.
+const MANIFEST_MAX: u64 = 4 * 1024 * 1024;
+/// The largest executable read for the crates it was built from.
+const EXECUTABLE_MAX: u64 = 256 * 1024 * 1024;
+/// The largest list of crates unpacked from one executable.
+const AUDIT_MAX: usize = 8 * 1024 * 1024;
+/// The most libraries kept from the files of one image, before those that
+/// repeat are dropped.
+const LIBRARIES_MAX: usize = 100_000;
 /// The most layers read.
 const LAYERS_MAX: usize = 128;
 
@@ -35,37 +49,234 @@ fn failed(reason: impl Into<String>) -> Coverage {
     }
 }
 
-/// The files of the databases, as each layer leaves them: `None` is a
-/// whiteout.
-type Files = BTreeMap<String, Option<Vec<u8>>>;
+/// What is kept of one file.
+#[derive(Clone)]
+enum Content {
+    /// A file of a package database.
+    Database(Vec<u8>),
+    /// The libraries a file names.
+    Libraries(Vec<Package>),
+    /// A file that should have been read and was not, and why.
+    Unread(&'static str),
+}
 
-fn wanted(path: &str) -> bool {
-    matches!(
+/// The files that say something, as the layers leave them.
+type Files = BTreeMap<String, Content>;
+
+/// What a file may say, by its path and mode.
+#[derive(Clone, Copy)]
+enum Wanted {
+    Database,
+    Python,
+    Node,
+    /// An executable, which may list the crates it was built from.
+    Executable,
+}
+
+/// Whether `dir` is where a package installed under `node_modules` begins:
+/// what lies deeper in a package is its own business, and the
+/// application's own manifest is not under `node_modules`.
+fn node_package(dir: &str) -> bool {
+    let mut parts = dir.rsplit('/');
+    let (name, parent) = (parts.next(), parts.next());
+    match parent {
+        Some("node_modules") => name.is_some_and(|n| !n.starts_with('@')),
+        Some(scope) => scope.starts_with('@') && parts.next() == Some("node_modules"),
+        None => false,
+    }
+}
+
+fn wanted(path: &str, mode: u32) -> Option<Wanted> {
+    if matches!(
         path,
         "etc/os-release" | "usr/lib/os-release" | "var/lib/dpkg/status" | "lib/apk/db/installed"
     ) || path.starts_with("var/lib/dpkg/status.d/")
+    {
+        return Some(Wanted::Database);
+    }
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    if name == "METADATA" && dir.ends_with(".dist-info") {
+        Some(Wanted::Python)
+    } else if name == "package.json" && node_package(dir) {
+        Some(Wanted::Node)
+    } else if mode & 0o111 != 0 {
+        Some(Wanted::Executable)
+    } else {
+        None
+    }
+}
+
+/// A Python distribution's name as indexes and advisories compare it
+/// (PEP 503): lower case, with `-`, `_` and `.` all one `-`.
+pub(super) fn python_name(name: &str) -> String {
+    name.to_ascii_lowercase()
+        .split(['-', '_', '.'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+fn library(ecosystem: Ecosystem, name: &str, version: &str) -> Option<Package> {
+    let (name, version) = (name.trim(), version.trim());
+    let plain = |t: &str| !t.is_empty() && t.len() <= FIELD_MAX && !t.chars().any(char::is_control);
+    (plain(name) && plain(version)).then(|| Package {
+        name: name.to_string(),
+        version: version.to_string(),
+        source: None,
+        ecosystem: Some(ecosystem),
+    })
+}
+
+/// The distribution a `METADATA` file is of: its headers, which end at the
+/// first empty line.
+fn python_library(metadata: &[u8]) -> Option<Package> {
+    let text = String::from_utf8_lossy(metadata);
+    let header = |key: &str| {
+        text.lines()
+            .take_while(|line| !line.is_empty())
+            .find_map(|line| line.strip_prefix(key))
+    };
+    library(
+        Ecosystem::Python,
+        &python_name(header("Name:")?),
+        header("Version:")?,
+    )
+}
+
+/// The package a `package.json` is of; one with no version is left out.
+fn node_library(manifest: &[u8]) -> Option<Package> {
+    let manifest = manifest.strip_prefix(b"\xef\xbb\xbf").unwrap_or(manifest);
+    let manifest: Value = serde_json::from_slice(manifest).ok()?;
+    library(
+        Ecosystem::Node,
+        manifest.get("name")?.as_str()?,
+        manifest.get("version")?.as_str()?,
+    )
+}
+
+/// The list `cargo auditable` puts in an executable.
+#[derive(serde::Deserialize)]
+struct Audit {
+    packages: Vec<Crate>,
+}
+
+#[derive(serde::Deserialize)]
+struct Crate {
+    name: String,
+    version: String,
+    source: String,
+    /// `build` for what only built it; left out for what is inside.
+    #[serde(default)]
+    kind: String,
+    /// The program itself.
+    #[serde(default)]
+    root: bool,
+}
+
+/// The crates of crates.io inside an executable: a build tool is not in it,
+/// and a crate from elsewhere is not the one an advisory names.
+fn crates(list: &str) -> Vec<Package> {
+    serde_json::from_str::<Audit>(list)
+        .map(|audit| audit.packages)
+        .unwrap_or_default()
+        .iter()
+        .filter(|c| c.source == "crates.io" && c.kind != "build" && !c.root)
+        .filter_map(|c| library(Ecosystem::Rust, &c.name, &c.version))
+        .collect()
+}
+
+/// What one regular file says, if anything.
+///
+/// # Errors
+///
+/// When it cannot be read, or a package database is too large.
+fn read_file<R: Read>(
+    entry: &mut tar::Entry<'_, R>,
+    path: &str,
+) -> Result<Option<Content>, String> {
+    let Some(kind) = wanted(path, entry.header().mode().unwrap_or(0)) else {
+        return Ok(None);
+    };
+    let size = entry.size();
+    let mut bytes = Vec::new();
+    let mut read = |bytes: &mut Vec<u8>, most: u64| {
+        entry
+            .by_ref()
+            .take(most)
+            .read_to_end(bytes)
+            .map_err(|e| e.to_string())
+    };
+    let found = match kind {
+        Wanted::Database => {
+            if size > FILE_MAX {
+                return Err(format!("{path} is too large"));
+            }
+            read(&mut bytes, FILE_MAX)?;
+            return Ok(Some(Content::Database(bytes)));
+        }
+        Wanted::Python | Wanted::Node => {
+            if size > MANIFEST_MAX {
+                return Ok(Some(Content::Unread("over 4 MiB")));
+            }
+            read(&mut bytes, MANIFEST_MAX)?;
+            let library = match kind {
+                Wanted::Python => python_library(&bytes),
+                _ => node_library(&bytes),
+            };
+            library.into_iter().collect()
+        }
+        Wanted::Executable => {
+            read(&mut bytes, 4)?;
+            if bytes != b"\x7fELF" {
+                return Ok(None);
+            }
+            if size > EXECUTABLE_MAX {
+                return Ok(Some(Content::Unread("an executable over 256 MiB")));
+            }
+            read(&mut bytes, EXECUTABLE_MAX)?;
+            match auditable_info::json_from_slice(&bytes, AUDIT_MAX) {
+                Ok(list) => crates(&list),
+                Err(auditable_info::Error::OutputLimitExceeded) => {
+                    return Ok(Some(Content::Unread("its list of crates is over 8 MiB")));
+                }
+                // Built without `cargo auditable`, or not by Rust at all.
+                Err(_) => Vec::new(),
+            }
+        }
+    };
+    Ok((!found.is_empty()).then_some(Content::Libraries(found)))
 }
 
 /// Reads one layer (a gzip tar) into `files`, applying its whiteouts.
 ///
 /// # Errors
 ///
-/// When it is not a gzip tar.
-pub fn read_layer(layer: impl Read, files: &mut Files) -> Result<(), String> {
+/// When it is not a gzip tar, or a package database is too large.
+fn read_layer(layer: impl Read, files: &mut Files) -> Result<(), String> {
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(layer));
     let entries = archive.entries().map_err(|e| e.to_string())?;
+    let clean =
+        |path: &std::path::Path| path.to_string_lossy().trim_start_matches("./").to_string();
+    // What this layer adds, kept apart until its end: its whiteouts hide
+    // only what the layers below hold. `None` is a file that replaces one of
+    // theirs and says nothing.
+    let mut added: BTreeMap<String, Option<Content>> = BTreeMap::new();
+    let count = |content: &Content| match content {
+        Content::Libraries(found) => found.len(),
+        _ => 0,
+    };
+    let mut libraries: usize = files.values().map(count).sum();
     for entry in entries {
         let mut entry = entry.map_err(|e| e.to_string())?;
-        let path = entry.path().map_err(|e| e.to_string())?;
-        let path = path.to_string_lossy().trim_start_matches("./").to_string();
+        let path = clean(&entry.path().map_err(|e| e.to_string())?);
         let (dir, name) = path.rsplit_once('/').unwrap_or(("", path.as_str()));
         if name == ".wh..wh..opq" {
-            let prefix = format!("{dir}/");
-            for (key, value) in files.iter_mut() {
-                if key.starts_with(&prefix) {
-                    *value = None;
-                }
-            }
+            let prefix = if dir.is_empty() {
+                String::new()
+            } else {
+                format!("{dir}/")
+            };
+            files.retain(|key, _| !key.starts_with(&prefix));
             continue;
         }
         if let Some(gone) = name.strip_prefix(".wh.") {
@@ -75,71 +286,123 @@ pub fn read_layer(layer: impl Read, files: &mut Files) -> Result<(), String> {
                 format!("{dir}/{gone}")
             };
             let prefix = format!("{gone}/");
-            for (key, value) in files.iter_mut() {
-                if *key == gone || key.starts_with(&prefix) {
-                    *value = None;
-                }
-            }
+            files.retain(|key, _| *key != gone && !key.starts_with(&prefix));
             continue;
         }
-        if !wanted(&path) || !entry.header().entry_type().is_file() {
+        let kind = entry.header().entry_type();
+        if kind.is_dir() {
             continue;
         }
-        if entry.size() > FILE_MAX {
-            return Err(format!("{path} is too large"));
+        let mut content = if kind.is_file() {
+            read_file(&mut entry, &path)?
+        } else if kind.is_hard_link() {
+            // The same file as one seen before, or as one that was passed
+            // over (a package store's), which is then said.
+            let mode = entry.header().mode().unwrap_or(0);
+            let target = entry.link_name().map_err(|e| e.to_string())?;
+            let target = target.map(|t| clean(&t)).unwrap_or_default();
+            added
+                .get(&target)
+                .cloned()
+                .flatten()
+                .or_else(|| files.get(&target).cloned())
+                .or_else(|| {
+                    let manifest = matches!(
+                        wanted(&path, mode),
+                        Some(Wanted::Python | Wanted::Node | Wanted::Database)
+                    );
+                    (manifest && wanted(&target, mode).is_none())
+                        .then_some(Content::Unread("a hard link to a file not read"))
+                })
+        } else {
+            None
+        };
+        libraries += content.as_ref().map_or(0, count);
+        if libraries > LIBRARIES_MAX {
+            content = content.map(|c| match c {
+                Content::Libraries(_) => Content::Unread("more libraries than are kept"),
+                other => other,
+            });
         }
-        let mut bytes = Vec::new();
-        entry
-            .by_ref()
-            .take(FILE_MAX)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        files.insert(path, Some(bytes));
+        if content.is_some() || files.contains_key(&path) || added.contains_key(&path) {
+            added.insert(path, content);
+        }
+    }
+    for (path, content) in added {
+        match content {
+            Some(content) => files.insert(path, content),
+            None => files.remove(&path),
+        };
     }
     Ok(())
 }
 
-/// The packages the files say, or why they cannot be told.
+/// The packages the files say, or why they cannot be told: the system's
+/// first, then the libraries.
 ///
 /// # Errors
 ///
-/// A [`Coverage`] when no database this reader knows is there.
-pub fn report_of(files: &Files) -> Result<PackageReport, Coverage> {
-    let text = |key: &str| {
-        files
-            .get(key)
-            .and_then(Option::as_ref)
-            .map(|b| String::from_utf8_lossy(b).to_string())
+/// A [`Coverage`] when no database and no library this reader knows is
+/// there.
+fn report_of(files: &Files) -> Result<PackageReport, Coverage> {
+    let text = |key: &str| match files.get(key) {
+        Some(Content::Database(bytes)) => Some(String::from_utf8_lossy(bytes).to_string()),
+        _ => None,
     };
-    let os = text("etc/os-release")
-        .or_else(|| text("usr/lib/os-release"))
-        .map(|t| parse_os_release(&t))
-        .unwrap_or_default();
+    let release = text("etc/os-release").or_else(|| text("usr/lib/os-release"));
     let mut dpkg: Vec<_> = text("var/lib/dpkg/status")
         .map(|t| parse_dpkg_status(&t))
         .unwrap_or_default();
-    for (key, value) in files {
-        if key.starts_with("var/lib/dpkg/status.d/") {
-            if let Some(bytes) = value {
+    let mut libraries = Vec::new();
+    let mut unread = Vec::new();
+    for (path, content) in files {
+        match content {
+            Content::Database(bytes) if path.starts_with("var/lib/dpkg/status.d/") => {
                 dpkg.extend(parse_dpkg_status(&String::from_utf8_lossy(bytes)));
             }
+            Content::Database(_) => {}
+            Content::Libraries(found) => libraries.extend(found.iter().cloned()),
+            Content::Unread(why) => unread.push((path, why)),
         }
     }
-    let (format, packages) = if !dpkg.is_empty() {
-        ("dpkg", dpkg)
-    } else if let Some(apk) = text("lib/apk/db/installed") {
-        ("apk", parse_apk_installed(&apk))
+    let system = if dpkg.is_empty() {
+        text("lib/apk/db/installed").map(|t| ("apk", parse_apk_installed(&t)))
     } else {
-        return Err(Coverage::Unsupported {
-            reason: "no package database this build reads (a static or distroless-static image?)"
-                .to_string(),
-        });
+        Some(("dpkg", dpkg))
     };
-    let mut packages = packages;
+    let mut lacks = Vec::new();
+    // A system that says what it is and keeps its packages some other way.
+    if system.is_none() && release.is_some() {
+        lacks.push("the system's packages were not read (no dpkg or apk database)".to_string());
+    }
+    if let Some((path, why)) = unread.first() {
+        let path: String = path.chars().filter(|c| !c.is_control()).take(80).collect();
+        lacks.push(format!(
+            "{} file(s) not read, such as {path} ({why})",
+            unread.len()
+        ));
+    }
+    if system.is_none() && libraries.is_empty() {
+        let mut reason = "no package database and no Python, Node or Rust library this build \
+                          reads (a static or distroless-static image?)"
+            .to_string();
+        if !unread.is_empty() {
+            reason = format!("{reason}; {}", lacks.join("; "));
+        }
+        return Err(Coverage::Unsupported { reason });
+    }
+    let (format, mut packages) = system.unwrap_or_default();
     packages.sort();
     packages.dedup();
+    libraries.sort();
+    libraries.dedup();
+    packages.append(&mut libraries);
+    if packages.len() > MAX_PACKAGES {
+        packages.truncate(MAX_PACKAGES);
+        lacks.push(format!("more than {MAX_PACKAGES} packages"));
+    }
     Ok(PackageReport {
-        os,
+        os: release.map(|t| parse_os_release(&t)).unwrap_or_default(),
         format: format.to_string(),
         packages,
         pending: Vec::new(),
@@ -147,6 +410,7 @@ pub fn report_of(files: &Files) -> Result<PackageReport, Coverage> {
         at: 0,
         lists_refreshed_at: 0,
         pending_unknown: false,
+        unread: (!lacks.is_empty()).then(|| lacks.join("; ").chars().take(FIELD_MAX).collect()),
     })
 }
 
@@ -314,7 +578,7 @@ impl ImageContents for LayerReader {
 mod tests {
     use super::*;
 
-    /// A gzip tar of `files` (path, content).
+    /// A gzip tar of `files` (path, content); an ELF file is executable.
     pub(crate) fn layer(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
             Vec::new(),
@@ -323,7 +587,11 @@ mod tests {
         for (path, content) in files {
             let mut header = tar::Header::new_gnu();
             header.set_size(content.len() as u64);
-            header.set_mode(0o644);
+            header.set_mode(if content.starts_with(b"\x7fELF") {
+                0o755
+            } else {
+                0o644
+            });
             header.set_cksum();
             builder.append_data(&mut header, path, *content).unwrap();
         }
@@ -379,5 +647,162 @@ mod tests {
         )
         .unwrap();
         assert_eq!(report_of(&distroless).unwrap().packages.len(), 1);
+    }
+
+    /// A 64-bit ELF executable whose `.dep-v0` section holds `list`, as
+    /// `cargo auditable` leaves it: zlib-compressed JSON.
+    fn auditable(list: &str) -> Vec<u8> {
+        use std::io::Write;
+        let mut zlib = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        zlib.write_all(list.as_bytes()).unwrap();
+        let data = zlib.finish().unwrap();
+        let names = b"\0.dep-v0\0.shstrtab\0";
+        let (data_at, names_at) = (64, 64 + data.len());
+        let mut elf = vec![0_u8; 64];
+        elf[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        // Where the section headers are, their size and number, and which
+        // one names them.
+        elf[40..48].copy_from_slice(&((names_at + names.len()) as u64).to_le_bytes());
+        elf[58..60].copy_from_slice(&64_u16.to_le_bytes());
+        elf[60..62].copy_from_slice(&3_u16.to_le_bytes());
+        elf[62..64].copy_from_slice(&2_u16.to_le_bytes());
+        elf.extend_from_slice(&data);
+        elf.extend_from_slice(names);
+        for (name, at, size) in [
+            (0_u32, 0, 0),
+            (1, data_at, data.len()),
+            (9, names_at, names.len()),
+        ] {
+            let mut header = [0_u8; 64];
+            header[..4].copy_from_slice(&name.to_le_bytes());
+            header[24..32].copy_from_slice(&(at as u64).to_le_bytes());
+            header[32..40].copy_from_slice(&(size as u64).to_le_bytes());
+            elf.extend_from_slice(&header);
+        }
+        elf
+    }
+
+    fn libraries(files: &Files) -> Vec<(Ecosystem, String, String)> {
+        report_of(files)
+            .unwrap()
+            .packages
+            .into_iter()
+            .filter_map(|p| Some((p.ecosystem?, p.name, p.version)))
+            .collect()
+    }
+
+    const CRATES: &str = r#"{"packages":[
+        {"name":"cc","version":"1.0.0","source":"crates.io","kind":"build"},
+        {"name":"mine","version":"0.1.0","source":"local","root":true},
+        {"name":"forked","version":"0.2.0","source":"git"},
+        {"name":"time","version":"0.1.45","source":"crates.io","dependencies":[0]}]}"#;
+
+    #[test]
+    fn python_node_and_rust_libraries_are_found() {
+        let mut files = Files::new();
+        let program = auditable(CRATES);
+        read_layer(
+            &layer(&[
+                (
+                    "usr/lib/python3/site-packages/Django_X-4.2.dist-info/METADATA",
+                    b"Metadata-Version: 2.1\r\nName: Django_X\r\nVersion: 4.2\r\n\r\nName: not this\r\n",
+                ),
+                (
+                    "app/node_modules/express/package.json",
+                    br#"{"name":"express","version":"4.18.0"}"#,
+                ),
+                (
+                    "app/node_modules/express/node_modules/@babel/core/package.json",
+                    b"\xef\xbb\xbf{\"name\":\"@babel/core\",\"version\":\"7.0.0\"}",
+                ),
+                (
+                    "app/node_modules/express/test/package.json",
+                    br#"{"name":"fixture","version":"1.0.0"}"#,
+                ),
+                (
+                    "app/node_modules/untold/package.json",
+                    br#"{"name":"untold"}"#,
+                ),
+                ("app/package.json", br#"{"name":"the-app","version":"1.0.0"}"#),
+                ("usr/local/bin/server", &program),
+                ("usr/local/bin/script", b"#!/bin/sh\n"),
+            ])[..],
+            &mut files,
+        )
+        .unwrap();
+        let found = |e, n: &str, v: &str| (e, n.to_string(), v.to_string());
+        assert_eq!(
+            libraries(&files),
+            [
+                found(Ecosystem::Node, "@babel/core", "7.0.0"),
+                found(Ecosystem::Python, "django-x", "4.2"),
+                found(Ecosystem::Node, "express", "4.18.0"),
+                found(Ecosystem::Rust, "time", "0.1.45"),
+            ]
+        );
+        // No system at all: what there is was read.
+        assert_eq!(report_of(&files).unwrap().unread, None);
+    }
+
+    #[test]
+    fn what_a_later_layer_removes_or_replaces_is_gone() {
+        let mut files = Files::new();
+        let program = auditable(CRATES);
+        let package = br#"{"name":"left-pad","version":"1.0.0"}"#;
+        read_layer(
+            &layer(&[
+                ("a/node_modules/left-pad/package.json", package),
+                ("b/x.dist-info/METADATA", b"Name: x\nVersion: 1\n"),
+                ("opt/node_modules/left-pad/package.json", package),
+                ("usr/bin/server", &program),
+            ])[..],
+            &mut files,
+        )
+        .unwrap();
+        assert_eq!(libraries(&files).len(), 3);
+        read_layer(
+            &layer(&[
+                ("a/node_modules/.wh.left-pad", b""),
+                // What the layer itself adds beside its whiteout stays.
+                ("b/y.dist-info/METADATA", b"Name: y\nVersion: 2\n"),
+                ("b/.wh..wh..opq", b""),
+                ("opt/.wh.node_modules", b""),
+                // Rebuilt without the list.
+                ("usr/bin/server", b"\x7fELF and no more"),
+            ])[..],
+            &mut files,
+        )
+        .unwrap();
+        assert_eq!(
+            libraries(&files),
+            [(Ecosystem::Python, "y".to_string(), "2".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_huge_file_is_left_out_and_said() {
+        let mut files = Files::new();
+        let huge = vec![b' '; usize::try_from(MANIFEST_MAX).unwrap() + 1];
+        read_layer(
+            &layer(&[
+                ("etc/os-release", b"ID=fedora\nVERSION_ID=40\n"),
+                ("app/node_modules/big/package.json", &huge),
+                (
+                    "app/node_modules/small/package.json",
+                    br#"{"name":"small","version":"1.0.0"}"#,
+                ),
+            ])[..],
+            &mut files,
+        )
+        .unwrap();
+        let report = report_of(&files).unwrap();
+        assert_eq!(report.packages.len(), 1);
+        let unread = report.unread.unwrap();
+        assert!(unread.contains("no dpkg or apk database"), "{unread}");
+        assert!(unread.contains("big/package.json (over 4 MiB)"), "{unread}");
+        // Removed by a later layer, it is no longer missed.
+        read_layer(&layer(&[("app/node_modules/.wh.big", b"")])[..], &mut files).unwrap();
+        let unread = report_of(&files).unwrap().unread.unwrap();
+        assert!(!unread.contains("big"), "{unread}");
     }
 }

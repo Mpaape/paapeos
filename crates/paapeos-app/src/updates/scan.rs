@@ -8,11 +8,16 @@ use paapeos_core::updates::ports::PackageQuery;
 use paapeos_core::updates::slots;
 use paapeos_core::updates::version::{self, ChangeClass, Track};
 use paapeos_core::updates::view::{ItemStatus, Refusal, Scan, SourceOutcome};
-use paapeos_core::updates::{Advisory, Coverage, ImageRef, Installed, InstalledItem};
+use paapeos_core::updates::{
+    Advisory, Coverage, ImageRef, Installed, InstalledItem, SCOPE_LIBRARIES,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Where what an image holds is kept, by digest.
 const CONTENTS_PREFIX: &str = "updates.contents/";
+/// The same, for what this version of the reader reads: what an older one
+/// kept is read again, and forgotten.
+const CONTENTS_KEPT: &str = "updates.contents/v2/";
 
 /// What reading an image's contents gave, as it is kept.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -195,7 +200,7 @@ impl Updates {
         }
         // An image's contents never change under one digest: what a scan
         // read is kept, so the layers are downloaded once.
-        let key = format!("{CONTENTS_PREFIX}{digest}");
+        let key = format!("{CONTENTS_KEPT}{digest}");
         if let Ok(Some(Kept::Read(result))) = self.read::<Kept>(&key).await {
             pass.contents.insert(digest.to_string(), result.clone());
             return result;
@@ -212,25 +217,29 @@ impl Updates {
         result
     }
 
-    /// Forgets the contents of images no item runs or could become.
+    /// Forgets the contents of images no item runs or could become, and
+    /// those an older reader kept.
     async fn forget_contents(&self, used: &BTreeSet<String>) {
         let Ok(keys) = self.state.keys(CONTENTS_PREFIX).await else {
             return;
         };
         for key in keys {
-            if !used.contains(&key[CONTENTS_PREFIX.len()..]) {
+            if !key
+                .strip_prefix(CONTENTS_KEPT)
+                .is_some_and(|digest| used.contains(digest))
+            {
                 let _ = self.state.delete(&key).await;
             }
         }
     }
 
-    /// The advisories affecting the packages of `report`, or why they
-    /// could not be told.
+    /// The advisories affecting the packages of `report` and, when they are
+    /// not all there may be, why; or why they could not be told.
     async fn affecting(
         &self,
         pass: &mut Pass,
         report: &PackageReport,
-    ) -> Result<(Vec<Advisory>, bool), Coverage> {
+    ) -> Result<(Vec<Advisory>, Option<String>), Coverage> {
         if !self.settings.sources.osv {
             return Err(Coverage::NotChecked);
         }
@@ -244,10 +253,12 @@ impl Updates {
             .iter()
             .map(|p| PackageQuery {
                 os: report.os.clone(),
+                ecosystem: p.ecosystem,
                 name: p.source.clone().unwrap_or_else(|| p.name.clone()),
                 version: p.version.clone(),
             })
-            .filter(|q| seen.insert((q.name.clone(), q.version.clone())))
+            // An image of Node's repeats the same library many times over.
+            .filter(|q| seen.insert((q.ecosystem, q.name.clone(), q.version.clone())))
             .collect();
         if queries.is_empty() {
             return Err(Coverage::Unsupported {
@@ -257,22 +268,28 @@ impl Updates {
         match source.affecting(&queries).await {
             Ok(answers) => {
                 pass.note("osv", Ok(()));
+                let uncovered = format!(
+                    "the advisory source does not cover {} {}",
+                    report.os.id, report.os.version_id
+                );
                 if answers.iter().all(Option::is_none) {
-                    return Err(Coverage::Unsupported {
-                        reason: format!(
-                            "the advisory source does not cover {} {}",
-                            report.os.id, report.os.version_id
-                        ),
-                    });
+                    return Err(Coverage::Unsupported { reason: uncovered });
                 }
-                let complete = answers.iter().flatten().all(|f| f.complete);
+                let mut lacks: Vec<String> = report.unread.iter().map(|u| clean(u)).collect();
+                // Only libraries were answered for.
+                if answers.iter().any(Option::is_none) {
+                    lacks.push(format!("{uncovered}: its system packages were not checked"));
+                }
+                if !answers.iter().flatten().all(|f| f.complete) {
+                    lacks.push("the advisory source had more than one scan reads".to_string());
+                }
                 let mut found: Vec<Advisory> = Vec::new();
                 for advisory in answers.into_iter().flatten().flat_map(|f| f.advisories) {
                     if !found.iter().any(|a| a.id == advisory.id) {
                         found.push(advisory);
                     }
                 }
-                Ok((found, complete))
+                Ok((found, (!lacks.is_empty()).then(|| lacks.join("; "))))
             }
             Err(error) => {
                 pass.note("osv", Err(error.to_string()));
@@ -283,19 +300,18 @@ impl Updates {
         }
     }
 
-    /// The coverage of a check that read every advisory, or not.
-    fn checked(&self, complete: bool) -> Coverage {
+    /// The coverage of a check of `scope`, full unless something `lacks`.
+    fn checked(&self, scope: &str, lacks: Option<String>) -> Coverage {
         let at = self.clock.now_unix();
-        if complete {
-            Coverage::Checked {
+        match lacks {
+            None => Coverage::Checked {
                 at,
-                scope: "os_packages".to_string(),
-            }
-        } else {
-            Coverage::Partial {
+                scope: scope.to_string(),
+            },
+            Some(reason) => Coverage::Partial {
                 at,
-                reason: "the advisory source had more than one scan reads".to_string(),
-            }
+                reason: clean(&reason),
+            },
         }
     }
 
@@ -387,8 +403,8 @@ impl Updates {
                     Err(coverage) => Err(coverage),
                 };
                 match now {
-                    Ok((advisories, complete)) => {
-                        status.coverage = self.checked(complete);
+                    Ok((advisories, lacks)) => {
+                        status.coverage = self.checked(SCOPE_LIBRARIES, lacks);
                         status.advisories = advisories;
                     }
                     Err(coverage) => status.coverage = coverage,
@@ -400,7 +416,7 @@ impl Updates {
                             if let Ok(report) =
                                 self.image_packages(pass, &target, &new_digest).await
                             {
-                                if let Ok((after, true)) = self.affecting(pass, &report).await {
+                                if let Ok((after, None)) = self.affecting(pass, &report).await {
                                     status.fixes = status
                                         .advisories
                                         .iter()
@@ -415,8 +431,8 @@ impl Updates {
             }
             Installed::Packages(report) => {
                 match self.affecting(pass, report).await {
-                    Ok((advisories, complete)) => {
-                        status.coverage = self.checked(complete);
+                    Ok((advisories, lacks)) => {
+                        status.coverage = self.checked("os_packages", lacks);
                         status.advisories = advisories;
                     }
                     Err(coverage) => status.coverage = coverage,

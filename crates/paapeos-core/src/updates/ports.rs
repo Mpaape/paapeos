@@ -2,7 +2,7 @@
 //! `paapeos-providers`; the use case never knows which.
 
 use super::index::{Index, IndexError, IndexFile};
-use super::packages::PackageReport;
+use super::packages::{Ecosystem, PackageReport};
 use super::{Advisory, Coverage, ImageRef, InstalledItem, ItemHealth, ItemRef};
 use crate::ports::ProviderResult;
 use async_trait::async_trait;
@@ -48,6 +48,9 @@ pub struct PackageQuery {
     /// The system it is from (`os-release` `ID` and `VERSION_ID`); the
     /// adapter maps it to its own names.
     pub os: super::packages::OsRelease,
+    /// The ecosystem of an application's library, which then says where to
+    /// look instead of `os`.
+    pub ecosystem: Option<Ecosystem>,
     /// The package (the source package, when it has one).
     pub name: String,
     /// The version installed.
@@ -68,7 +71,7 @@ pub struct Found {
 #[async_trait]
 pub trait Advisories: Send + Sync {
     /// For each query, in order, what was found; `None` for a system the
-    /// source does not cover.
+    /// source does not cover (a library's query is always answered).
     ///
     /// # Errors
     ///
@@ -100,8 +103,8 @@ pub trait ExploitSignals: Send + Sync {
 /// What is inside an image. A **read** port, outbound.
 #[async_trait]
 pub trait ImageContents: Send + Sync {
-    /// The system packages of `image` at `digest`, or why they cannot be
-    /// told.
+    /// The system packages and application libraries of `image` at `digest`,
+    /// or why they cannot be told.
     async fn packages(&self, image: &ImageRef, digest: &str) -> Result<PackageReport, Coverage>;
 }
 
