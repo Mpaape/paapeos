@@ -10,6 +10,7 @@ mod media;
 mod net;
 mod probe;
 mod requests;
+mod watch;
 
 use crate::artwork::Artwork;
 use crate::diagnosis::{Check, Frames, Probe};
@@ -193,6 +194,8 @@ enum Act {
     Back,
     Request(Leads),
     Playback(Control),
+    /// What the hand-over screen offers.
+    Watch(Position),
     Nothing,
 }
 
@@ -273,7 +276,7 @@ impl App {
         let wrong = |band: &Band| matches!(band, Band::Message { wrong: true, .. });
         let place = self.history.current().clone();
         if matches!(place, Place::Home | Place::Screen(_) | Place::Media(_))
-            && !matches!(place, Place::Media(MediaTarget::Film { .. }))
+            && !matches!(place, Place::Media(MediaTarget::Here { .. }))
             && !self.bands.iter().any(wrong)
         {
             self.kept.retain(|(kept, ..)| *kept != place);
@@ -423,7 +426,7 @@ impl App {
         self.focused = Some(id);
         if matches!(
             self.history.current(),
-            Place::Media(MediaTarget::Film { .. })
+            Place::Media(MediaTarget::Here { .. })
         ) {
             // Over a film nothing slides: what there is to choose shows
             // while focus is in it.
@@ -448,6 +451,12 @@ impl App {
     }
 
     fn act(&self, at: Position) -> Act {
+        if matches!(
+            self.history.current(),
+            Place::Media(MediaTarget::Film { .. })
+        ) {
+            return Act::Watch(at);
+        }
         match self.bands.get(at.row) {
             Some(Band::Menu(_)) => menu(self.history.current(), &self.account)
                 .into_iter()
@@ -510,7 +519,7 @@ fn show() {
         app.shown += 1;
         app.waiting = false;
         app.recalled = false;
-        for class in ["playing", "quiet", "paused", "choosing", "busy"] {
+        for class in ["playing", "quiet", "paused", "choosing", "busy", "handover"] {
             app.mark(class, false);
         }
         let target = match app.history.current().clone() {
@@ -617,9 +626,9 @@ fn show() {
             Place::Media(target) => {
                 app.title = match &target {
                     MediaTarget::Catalog => tr("Library", "Biblioteca").into(),
-                    MediaTarget::Library { title, .. } | MediaTarget::Film { title, .. } => {
-                        title.clone()
-                    }
+                    MediaTarget::Library { title, .. }
+                    | MediaTarget::Film { title, .. }
+                    | MediaTarget::Here { title, .. } => title.clone(),
                 };
                 let Some(server) = app.settings.server.clone() else {
                     app.put(
@@ -629,8 +638,10 @@ fn show() {
                     );
                     return None;
                 };
-                if matches!(target, MediaTarget::Film { .. }) {
-                    app.wait(tr("Getting the film ready…", "Preparando o filme…"));
+                if let MediaTarget::Film { title, .. } = &target {
+                    watch::opening(app, title);
+                } else if let MediaTarget::Here { title, .. } = &target {
+                    watch::preparing(app, title);
                 } else if app.recall() {
                     app.say(tr("Return goes back.", "Voltar para a tela anterior"));
                 } else {
@@ -695,7 +706,11 @@ fn show() {
 }
 
 async fn load_media(shown: u32, server: String, target: MediaTarget, credential: Option<String>) {
-    if let MediaTarget::Film { title, .. } = &target {
+    if let MediaTarget::Film { .. } = &target {
+        watch::hand_over(shown, server, target, credential).await;
+        return;
+    }
+    if let MediaTarget::Here { title, .. } = &target {
         let title = title.clone();
         let answer = match media::ticket(&server, &target, credential.as_deref()).await {
             Ok(ticket) => media::start(&server, ticket, shown)
@@ -758,6 +773,7 @@ fn open_film(shown: u32, server: &str, title: &str, answer: Result<Vec<Band>, ne
         match answer {
             Ok(bands) => {
                 app.controls = Controls::shown(now());
+                app.mark("handover", false);
                 app.mark("playing", true);
                 if let Some(element) = app.element("film-title") {
                     element.set_text_content(Some(title));
@@ -765,6 +781,7 @@ fn open_film(shown: u32, server: &str, title: &str, answer: Result<Vec<Band>, ne
                 app.restore = Some(media::PAUSE);
                 app.arrived(bands);
                 app.say("");
+                watch::said_over_the_film(app);
                 Next::Play
             }
             Err(net::Failure::Status(401, _)) => {
@@ -783,6 +800,7 @@ fn open_film(shown: u32, server: &str, title: &str, answer: Result<Vec<Band>, ne
         }
         Some(Next::SignIn) => show(),
         Some(Next::Refused(why)) => {
+            let why = watch::with_reason(why);
             back();
             with(|app| app.say(&why));
         }
@@ -1411,7 +1429,7 @@ fn on_key(event: &KeyboardEvent) {
     if with(|app| {
         matches!(
             app.history.current(),
-            Place::Media(MediaTarget::Film { .. })
+            Place::Media(MediaTarget::Here { .. })
         ) && !app.waiting
     })
     .unwrap_or(false)
@@ -1518,6 +1536,7 @@ fn activate(at: Position) {
         Some(Act::Search) => requests::submit_search(),
         Some(Act::Request(request)) => requests::submit(request),
         Some(Act::Retry) => show(),
+        Some(Act::Watch(at)) => watch::choose(at),
         Some(Act::Nothing) | None => {}
     }
 }
@@ -1555,7 +1574,7 @@ fn back() {
     if with(|app| {
         matches!(
             app.history.current(),
-            Place::Media(MediaTarget::Film { .. })
+            Place::Media(MediaTarget::Here { .. })
         )
     })
     .unwrap_or(false)
@@ -1667,6 +1686,7 @@ fn start() {
     let click = Closure::<dyn FnMut(web_sys::Event)>::new(on_click);
     let _ = document.add_event_listener_with_callback("click", click.as_ref().unchecked_ref());
     click.forget();
+    watch::listen(&document);
     ON_FRAME.with(|slot| *slot.borrow_mut() = Some(Closure::new(on_frame)));
 
     let artwork = document

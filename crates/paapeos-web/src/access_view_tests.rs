@@ -559,6 +559,101 @@ async fn an_operator_acts_only_as_far_as_the_rule_lets_them() {
     }
 }
 
+#[tokio::test]
+async fn a_device_watches_on_itself_and_an_operator_on_any_player() {
+    let server = cinema(&Arc::new(MemoryStore::default()), "");
+    let token = television(&server).await;
+    let watch = "/api/v1/media/catalog/media/watch";
+    let here =
+        json!({"item": "2", "player": "p1", "own": true, "platform": "tizen", "resume": true});
+    let there = json!({"item": "2", "player": "p1", "own": false});
+
+    let players = get_as(&server, "/api/v1/media/players", &token)
+        .await
+        .unwrap();
+    assert_eq!(players.status, StatusCode::OK, "{}", players.body);
+    let expected = json!({"sources": [{
+        "id": "media", "name": "Fixture", "error": null,
+        "players": [{"id": "p1", "name": "Living room", "product": "Fixture for TV",
+                     "platform": "tizen", "controllable": true}],
+        "apps": [{"platform": "tizen", "id": "example.app"}]
+    }]});
+    assert_eq!(players.json(), expected);
+
+    // The device itself, on the player it remembers.
+    let answer = device_post(&server, watch, &token, here.clone()).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let playing = answer.json();
+    assert_eq!(playing["state"], "playing");
+    assert_eq!(
+        playing["player"],
+        json!({"id": "p1", "name": "Living room"})
+    );
+    assert_eq!(
+        playing["app"],
+        json!({"platform": "tizen", "id": "example.app"})
+    );
+    let path = format!("/api/v1/media/watch/{}", playing["watch"].as_str().unwrap());
+    let status = get_as(&server, &path, &token).await.unwrap();
+    assert_eq!(
+        status.json(),
+        json!({"state": "playing", "player": {"id": "p1", "name": "Living room"},
+               "reason": null, "players": []})
+    );
+    // Nobody else reads it.
+    let other = get_as(&server, &path, OPERATOR).await.unwrap();
+    assert_eq!(other.status, StatusCode::NOT_FOUND, "{}", other.body);
+
+    // It remembers none: the server looks for the one that appears.
+    let first = json!({"item": "2", "own": true, "platform": "tizen", "resume": true});
+    let answer = device_post(&server, watch, &token, first).await;
+    assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    let waiting = answer.json();
+    assert_eq!(waiting["state"], "waiting");
+    assert_eq!(waiting["player"], Value::Null);
+    assert_eq!(waiting["wait_secs"], 25);
+    let path = format!("/api/v1/media/watch/{}", waiting["watch"].as_str().unwrap());
+    let status = get_as(&server, &path, &token).await.unwrap();
+    assert_eq!(status.json()["state"], "waiting", "{}", status.body);
+
+    // A token without a device session has no device of its own, a viewer
+    // does not play on another's, an operator does.
+    for (reader, body, expected) in [
+        (OPERATOR, here.clone(), StatusCode::FORBIDDEN),
+        (token.as_str(), there.clone(), StatusCode::FORBIDDEN),
+        (OPERATOR, there, StatusCode::OK),
+        // The player does not take this title.
+        (
+            OPERATOR,
+            json!({"item": "3", "player": "p1", "own": false}),
+            StatusCode::ACCEPTED,
+        ),
+        (
+            OPERATOR,
+            json!({"item": "2", "own": false}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let answer = device_post(&server, watch, reader, body.clone()).await;
+        assert_eq!(answer.status, expected, "{body}: {}", answer.body);
+        if !expected.is_success() {
+            assert!(answer.json()["error"].is_string(), "{}", answer.body);
+        }
+    }
+    let nowhere = "/api/v1/media/catalog/nowhere/watch";
+    let answer = device_post(&server, nowhere, &token, here.clone()).await;
+    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
+    let anonymous = call(
+        &server,
+        "POST",
+        watch,
+        &[("content-type", "application/json")],
+        &here.to_string(),
+    )
+    .await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+}
+
 /// A server with the wiki of [`file`], one media server `films` and one
 /// request manager `seerr`, and the rules `rules`.
 fn household(store: &Arc<MemoryStore>, rules: &str) -> Router {

@@ -17,6 +17,15 @@ pub(super) fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"error":message}))).into_response()
 }
 
+pub(super) fn too_many(retry_after: std::time::Duration) -> Response {
+    let mut response = error(StatusCode::TOO_MANY_REQUESTS, "request limit exceeded");
+    response.headers_mut().insert(
+        header::RETRY_AFTER,
+        axum::http::HeaderValue::from(retry_after.as_secs().max(1)),
+    );
+    response
+}
+
 #[derive(Deserialize)]
 pub(crate) struct Search {
     q: String,
@@ -92,14 +101,7 @@ pub(super) fn refused(why: RequestError) -> Response {
         RequestError::Upstream => {
             error(StatusCode::BAD_GATEWAY, "request not confirmed by provider")
         }
-        RequestError::Action(ActionError::TooMany { retry_after }) => {
-            let mut response = error(StatusCode::TOO_MANY_REQUESTS, "request limit exceeded");
-            response.headers_mut().insert(
-                header::RETRY_AFTER,
-                axum::http::HeaderValue::from(retry_after.as_secs().max(1)),
-            );
-            response
-        }
+        RequestError::Action(ActionError::TooMany { retry_after }) => too_many(retry_after),
         RequestError::Action(_) => {
             error(StatusCode::SERVICE_UNAVAILABLE, "request audit unavailable")
         }

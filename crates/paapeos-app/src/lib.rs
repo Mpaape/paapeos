@@ -42,6 +42,7 @@ pub mod household;
 pub mod media_catalog;
 pub mod media_requests;
 pub mod media_subtitles;
+pub mod media_watch;
 pub mod messages;
 pub mod network;
 pub mod people;
@@ -348,6 +349,9 @@ pub struct Service {
     actions: Actions,
     audit_log: Option<Arc<dyn AuditLog>>,
     media_request_sessions: Vec<String>,
+    /// What was asked of the players of the media servers (ADR 62).
+    watches: Arc<media_watch::Watches>,
+    watch_wait: media_watch::Wait,
     health_history: Option<Arc<dyn HealthHistory>>,
     retention: Option<Duration>,
     declared_apps: Vec<AppEntry>,
@@ -505,6 +509,8 @@ impl Service {
             actions: Actions::default(),
             audit_log: None,
             media_request_sessions: Vec::new(),
+            watches: Arc::default(),
+            watch_wait: media_watch::Wait::default(),
             health_history: None,
             retention: None,
             declared_apps,
