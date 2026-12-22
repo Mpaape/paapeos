@@ -99,38 +99,41 @@ pub fn opens(target: &Target) -> bool {
 }
 
 /// The same blocks with one button a line: a row with several, such as the
-/// grades of a card, becomes one row for each, since Enter presses the one
-/// of its line.
+/// grades of a card, becomes its text and then a row for each button, since
+/// Enter presses the one of its line. The columns that only held buttons go,
+/// so the text in the last one left, the answer of a card, is not cut.
 #[must_use]
 pub fn one_button_a_line(mut blocks: Vec<Block>) -> Vec<Block> {
+    let button = |cell: &Cell| matches!(cell, Cell::Command { .. });
     for block in &mut blocks {
-        let Block::Table { rows, .. } = block else {
+        let Block::Table { rows, columns, .. } = block else {
             continue;
         };
+        if !rows
+            .iter()
+            .any(|row| row.iter().filter(|cell| button(cell)).count() > 1)
+        {
+            continue;
+        }
         *rows = std::mem::take(rows)
             .into_iter()
             .flat_map(|mut row| {
-                let mut buttons = row
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, cell)| matches!(cell, Cell::Command { .. }))
-                    .map(|(index, _)| index);
-                let Some(first) = buttons.next() else {
-                    return vec![row];
-                };
-                let others: Vec<usize> = buttons.collect();
-                let width = row.len();
-                let below: Vec<Vec<Cell>> = others
-                    .into_iter()
-                    .map(|index| {
-                        let mut line = vec![Cell::text(""); width];
-                        line[first] = std::mem::replace(&mut row[index], Cell::text(""));
-                        line
-                    })
-                    .collect();
-                std::iter::once(row).chain(below).collect()
+                let mut lines = Vec::new();
+                if row.iter().filter(|cell| button(cell)).count() > 1 {
+                    for cell in row.iter_mut().filter(|cell| button(cell)) {
+                        lines.push(vec![std::mem::replace(cell, Cell::Empty)]);
+                    }
+                    while matches!(row.last(), Some(Cell::Empty)) {
+                        row.pop();
+                    }
+                }
+                if !row.is_empty() {
+                    lines.insert(0, row);
+                }
+                lines
             })
             .collect();
+        columns.truncate(rows.iter().map(Vec::len).max().unwrap_or(0));
     }
     blocks
 }

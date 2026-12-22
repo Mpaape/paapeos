@@ -930,6 +930,12 @@ impl App {
                     .and_then(|then| serde_json::from_value::<Target>(then).ok())
                     .filter(render::opens)
                     .filter(|_| call.from == self.here());
+                // One that says nowhere to go did away with what is open, such
+                // as a deck: loading that again would only find it missing.
+                let gone = result.is_ok()
+                    && call.command["then"].is_null()
+                    && call.from.1.is_some()
+                    && call.from == self.here();
                 self.status = Some(match result {
                     Ok(None) => (
                         format!("● {}: {}", self.texts.t("tui.call.done"), call.label),
@@ -940,6 +946,7 @@ impl App {
                 });
                 match then {
                     Some(target) => self.go_to(target),
+                    None if gone => self.close_detail(),
                     None => self.load(self.view()),
                 }
             }

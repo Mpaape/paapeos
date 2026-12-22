@@ -539,6 +539,8 @@ fn a_review_goes_from_card_to_card() {
     // The highlight is already on the way to the answer.
     assert_eq!(app.equivalent_command(), "paapeos study review 3");
     app.update(key(KeyCode::Enter));
+    // An answer longer than a column is read whole before it is graded.
+    let long = format!("{}end", "a word ".repeat(10));
     let grade = |label: &str| Cell::Command {
         label: label.into(),
         command: Command::call("study_review", serde_json::json!({ "card": 7 })).then(front()),
@@ -547,11 +549,12 @@ fn a_review_goes_from_card_to_card() {
         1,
         answer(7),
         Ok(table(vec![vec![
-            Cell::text("ir"),
+            Cell::text(&long),
             grade("Again"),
             grade("Good"),
         ]])),
     ));
+    assert!(app.visible().iter().any(|line| line.plain() == long));
     // Each grade has a line of its own.
     highlight(&mut app, "Good");
     let effects = app.update(key(KeyCode::Enter));
@@ -590,4 +593,31 @@ fn a_late_answer_for_a_place_left_is_ignored() {
     app.update(Msg::Opened(0, chat("a"), Ok(table(vec![link("x", DECK)]))));
     assert!(app.page().is_none());
     assert!(app.loading.contains(&View::Opened(0)));
+}
+
+#[test]
+fn a_deck_deleted_from_its_own_screen_goes_back_to_the_list() {
+    let mut app = list_app(Place::Study, vec![link("Verbs", DECK)]);
+    highlight(&mut app, "Verbs");
+    app.update(key(KeyCode::Enter));
+    let delete = Cell::Command {
+        label: "Delete".into(),
+        command: Command::call("study_delete_deck", serde_json::json!({ "deck": 3 }))
+            .confirmed("Delete Verbs?"),
+    };
+    app.update(Msg::Opened(0, DECK, Ok(table(vec![vec![delete]]))));
+    highlight(&mut app, "Delete");
+    app.update(key(KeyCode::Enter));
+    let effects = app.update(key(KeyCode::Char('y')));
+    let [Effect::Call(call)] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    // Refused, the deck is still there.
+    app.update(Msg::Called(call.clone(), Err("no".into())));
+    assert_eq!(app.view(), View::Opened(0));
+    // Done, it is not: the server answers with a sentence and no place.
+    let effects = app.update(Msg::Called(call.clone(), Ok(Some("Deleted".into()))));
+    assert_eq!(effects, vec![Effect::Load(View::Place(Place::Study))]);
+    assert_eq!(app.view(), View::Place(Place::Study));
+    assert!(app.opened.is_empty());
 }

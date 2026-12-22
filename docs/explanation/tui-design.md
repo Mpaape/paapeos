@@ -48,7 +48,7 @@ The keys are also listed in the `//!` documentation of `paapeos_cli::tui`.
 
 ## Opened places
 
-A conversation, a deck and a review are screens the server draws for a place (`POST /api/v1/ui/open`), stacked over their tab: `Enter` goes on, `Esc` goes back one, `r` loads again and `y` copies `paapeos messages show` or `paapeos study cards` or `review`. A button that says where to go once done leads there, so a review runs card by card; on a card's front the highlight starts on the way to the answer. A row with several buttons, such as the grades, is drawn one button a line. An answer that arrives for a place already left is ignored. The interface has no text box: writing a reply or a card stays a command.
+A conversation, a deck and a review are screens the server draws for a place (`POST /api/v1/ui/open`), stacked over their tab: `Enter` goes on, `Esc` goes back one, `r` loads again and `y` copies `paapeos messages show` or `paapeos study cards` or `review`. A button that says where to go once done leads there, so a review runs card by card; one that leads nowhere, such as deleting the deck, goes back to where the place was opened; on a card's front the highlight starts on the way to the answer. A row with several buttons, such as the grades, is drawn one button a line. An answer that arrives for a place already left is ignored. The interface has no text box: writing a reply or a card stays a command.
 
 ## Invariants
 
