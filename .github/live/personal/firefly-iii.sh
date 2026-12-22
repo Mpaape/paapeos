@@ -14,9 +14,10 @@ docker run -d --name firefly-iii -p 127.0.0.1:18080:8080 \
   "$(live_image fireflyiii/core version-6.7.23@sha256:7dcdf25e2cbed5370c4e42ddd641835f04e30fd11818befc88a3831b08214613)"
 live_wait "$url/health" 300
 
-# Its own command, which works only when the environment says testing. It
-# prints the password, which nothing here needs.
-docker exec -e APP_ENV=testing firefly-iii php artisan system:create-first-user owner@example.org \
+# Its own command, which works only when the environment says testing, and the
+# image has cached its configuration. It prints the password, which nothing
+# here needs.
+docker exec -e APP_ENV=testing -e APP_CONFIG_CACHE=/tmp/no-config.php firefly-iii php artisan system:create-first-user owner@example.org \
   > "$LIVE_DIR/first-user" || live_die "no first user: $(cat "$LIVE_DIR/first-user")"
 # What the page Options, Profile, OAuth does; the image has no tinker.
 token=$(docker exec -i firefly-iii php <<'PHP'
