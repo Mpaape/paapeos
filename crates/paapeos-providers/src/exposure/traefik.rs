@@ -131,14 +131,17 @@ fn ours_for(router: &Value, service: &str) -> bool {
 }
 
 /// Whether nothing reaches `router` any more, because paapeOS's `copy` of
-/// it takes every request first.
+/// it takes every request first. On one entry point, a router with TLS and
+/// one without it never take each other's.
 fn shadows(copy: &Value, router: &Value) -> bool {
     let entries = names(copy, "/entryPoints");
+    let tls = |router: &Value| router.get("tls").is_some_and(|tls| !tls.is_null());
     ours(copy)
         && !ours(router)
         && works(copy)
         && text(copy, "/rule") == text(router, "/rule")
         && service_of(copy) == service_of(router)
+        && tls(copy) == tls(router)
         && priority_of(copy) > priority_of(router)
         && names(router, "/entryPoints")
             .iter()

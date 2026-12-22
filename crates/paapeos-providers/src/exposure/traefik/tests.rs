@@ -315,6 +315,7 @@ fn a_router_shadowed_by_the_copy_is_one_route_not_two() {
     };
     assert_eq!(changed("priority", json!(900)), 2);
     assert_eq!(changed("entryPoints", json!(["web", "websecure"])), 2);
+    assert_eq!(changed("tls", json!({ "certResolver": "house" })), 2);
     assert_eq!(
         changed(
             "rule",
