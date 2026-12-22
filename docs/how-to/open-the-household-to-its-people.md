@@ -108,7 +108,37 @@ people = ["ana"]
 `ana` gets a button on each light, switch and scene. A lock, an alarm or a
 door stays an operator's, and its button always asks first.
 
-## 5. Check
+## 5. Grant services, apps and films
+
+A member sees no service, no link and no film until a rule of access names
+them ([ADR 49](../adr/0049-access-to-services.md), [`[access]`](../reference/configuration.md#access)):
+
+```toml
+[access.services.films]                 # the media server's id
+people = { ana = "read" }               # ana browses and plays it
+
+[access.services.requests]              # the request service's id
+people = { ana = "operate" }            # ana asks for titles
+
+[access.services.wiki]
+household = "open"                      # everyone signed in opens it
+
+[access.links.family-photos]            # the [[apps]] entry "Family Photos"
+household = "open"
+```
+
+`read` lists and plays a media server, and searches a request service;
+`operate` on a request service also lets her ask for a title. With `open`
+she has a tile that leads to the product, which still decides by itself who
+gets in; with `discover`, a tile with its name and state that opens nothing.
+On the home screen a tile joins the member's section whose id or name is the
+app's category, and otherwise is under "All apps".
+
+Her television, approved from her account, has what she has: its menu is the
+library, the title search and the diagnosis. Playing needs a device
+approved this way, over HTTPS.
+
+## 6. Check
 
 ```sh
 paaped --check

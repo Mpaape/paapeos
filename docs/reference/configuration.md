@@ -937,7 +937,8 @@ A grant is one of these words, each including the ones before it, or
   does not grant is not granted; an empty table grants nobody anything.
 - For now `operate` gives nobody more than their role: an action still asks for
   the role it always asked for besides. An operator who is granted less does not
-  act on that service.
+  act on that service. Asking for titles is the exception: whoever is granted
+  `operate` on a request service asks, a member too.
 - Operators read every service in Settings, which they administer, also those a
   rule hides from them everywhere else.
 - A program approved for a person (a television, a telephone) gets what that
