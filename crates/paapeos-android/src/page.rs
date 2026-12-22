@@ -8,7 +8,10 @@
 
 use crate::auth::FinishError;
 use crate::entry::Refusal;
+use crate::update::Failure;
 use paapeos_client::ClientError;
+use paapeos_core::apps::Version;
+use paapeos_core::presentation::format::bytes;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_desktop::page::{escape, SCRIPT, STYLE};
 use paapeos_desktop::signin::SignInError;
@@ -120,7 +123,45 @@ pub enum Screen {
         /// Seconds until the code expires.
         expires_in: u64,
     },
+    /// About a newer version of this client.
+    Update(UpdatePage),
 }
+
+/// A page about a newer version of this client.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdatePage {
+    /// There is one: whether to install it.
+    Offer {
+        /// The version the server offers.
+        version: Version,
+        /// The version of this client.
+        current: Version,
+        /// The package's size in bytes.
+        size: u64,
+    },
+    /// It is being downloaded. The page's function `paapeosProgress(done,
+    /// total)` moves its bar.
+    Downloading {
+        /// The version.
+        version: Version,
+    },
+    /// It did not go ahead.
+    Refused {
+        /// Why.
+        reason: Failure,
+        /// The release's page, to get the package by hand.
+        page: Option<String>,
+    },
+    /// A person looked, and there is nothing newer.
+    Nothing {
+        /// The version of this client.
+        current: Version,
+    },
+}
+
+/// What moves the bar of [`UpdatePage::Downloading`].
+const PROGRESS: &str = "<script>function paapeosProgress(done,total){\
+var bar=document.getElementById('progress');if(bar&&total>0){bar.max=total;bar.value=done;}}</script>";
 
 /// The language of the system's locale tag, such as `pt-BR`; English when
 /// there is none or paapeOS does not speak it.
@@ -144,20 +185,100 @@ pub fn language(tag: Option<&str>) -> Lang {
 /// ```
 #[must_use]
 pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
+    draw(screen, i18n, lang, false)
+}
+
+/// [`render`] for a client that remembers a server: its address page also
+/// has a button to look there for a newer version of the client.
+#[must_use]
+pub fn render_remembering(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
+    draw(screen, i18n, lang, true)
+}
+
+/// A button that sends the message `kind`.
+fn button(kind: &str, plain: bool, text: &str) -> String {
+    let class = if plain { " class=\"plain\"" } else { "" };
+    format!("<button{class} data-send=\"{kind}\">{text}</button>")
+}
+
+/// The address `uri`, as a link when it is one a browser opens: never a
+/// script.
+fn link(uri: &str, text: &str, schemes: &[&str]) -> Option<String> {
+    schemes
+        .iter()
+        .any(|scheme| uri.starts_with(scheme))
+        .then(|| format!("<a href=\"{}\">{}</a>", escape(uri), escape(text)))
+}
+
+fn update(page: &UpdatePage, i18n: &I18n, lang: Lang) -> String {
     let t = |key: &str| escape(i18n.t(lang, key));
-    let change = || {
-        format!(
-            "<button class=\"plain\" data-send=\"change_address\">{}</button>",
-            t("desktop.problem.address")
-        )
-    };
+    match page {
+        UpdatePage::Offer {
+            version,
+            current,
+            size,
+        } => format!(
+            "<h1>{}</h1><p>{}</p><p class=\"quiet\">{}</p>{}{}{}",
+            t("android.update.title"),
+            escape(
+                &i18n
+                    .t(lang, "android.update.lead")
+                    .replace("{version}", &version.to_string())
+                    .replace("{size}", &bytes(lang, *size))
+                    .replace("{current}", &current.to_string())
+            ),
+            t("android.update.permission"),
+            button("update_start", false, &t("android.update.start")),
+            button("update_later", true, &t("android.update.later")),
+            button("update_silence", true, &t("android.update.silence")),
+        ),
+        UpdatePage::Downloading { version } => {
+            let title = escape(
+                &i18n
+                    .t(lang, "android.update.downloading")
+                    .replace("{version}", &version.to_string()),
+            );
+            format!(
+                "<h1 id=\"what\">{title}</h1>\
+                 <progress id=\"progress\" aria-labelledby=\"what\" max=\"1\" value=\"0\"></progress>\
+                 <p>{}</p>{PROGRESS}",
+                button("update_cancel", true, &t("android.update.cancel")),
+            )
+        }
+        UpdatePage::Refused { reason, page } => format!(
+            "<h1>{}</h1><p class=\"problem\" role=\"alert\">{}</p>{}{}{}",
+            t("android.update.stopped"),
+            escape(&reason.text(i18n, lang)),
+            page.as_deref()
+                .and_then(|page| link(page, i18n.t(lang, "android.update.page"), &["https://"]))
+                .map(|link| format!("<p>{link}</p>"))
+                .unwrap_or_default(),
+            button("update_retry", false, &t("desktop.problem.retry")),
+            button("update_later", true, &t("android.update.later")),
+        ),
+        UpdatePage::Nothing { current } => format!(
+            "<h1>{}</h1><p>{}</p>{}",
+            t("android.update.nothing"),
+            escape(
+                &i18n
+                    .t(lang, "android.update.nothing.lead")
+                    .replace("{current}", &current.to_string())
+            ),
+            button("update_later", false, &t("android.update.back")),
+        ),
+    }
+}
+
+fn draw(screen: &Screen, i18n: &I18n, lang: Lang, remembering: bool) -> String {
+    let t = |key: &str| escape(i18n.t(lang, key));
+    let change = || button("change_address", true, &t("desktop.problem.address"));
     let body = match screen {
         Screen::Address { value, problem } => format!(
             "<h1>{}</h1><p>{}</p>\
              <form id=\"address\"><label for=\"url\">{}</label>\
              <input id=\"url\" name=\"url\" type=\"text\" inputmode=\"url\" autocomplete=\"url\" \
              autocapitalize=\"none\" spellcheck=\"false\" required value=\"{}\">{}\
-             <button type=\"submit\">{}</button></form>",
+             <button type=\"submit\">{}</button></form>{}",
             t("desktop.address.title"),
             t("android.address.lead"),
             t("desktop.address.label"),
@@ -170,6 +291,11 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
                 ))
                 .unwrap_or_default(),
             t("desktop.address.open"),
+            if remembering {
+                button("update_look", true, &t("android.update.look"))
+            } else {
+                String::new()
+            },
         ),
         Screen::Connecting { url } => format!(
             "<p class=\"quiet\">{}</p>{}",
@@ -181,15 +307,8 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
             verification_uri,
             expires_in,
         } => {
-            let uri = escape(verification_uri);
-            // Only a web address is ever a link: never a script.
-            let place = if verification_uri.starts_with("https://")
-                || verification_uri.starts_with("http://")
-            {
-                format!("<a href=\"{uri}\">{uri}</a>")
-            } else {
-                uri
-            };
+            let place = link(verification_uri, verification_uri, &["https://", "http://"])
+                .unwrap_or_else(|| escape(verification_uri));
             format!(
                 "<h1>{}</h1><p>{}<br>{place}</p><p class=\"code\">{}</p><p>{}</p>\
                  <p class=\"quiet\">{}</p>{}",
@@ -205,11 +324,12 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
                 change(),
             )
         }
+        Screen::Update(page) => update(page, i18n, lang),
     };
     format!(
         "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>paapeOS</title><style>{STYLE}a{{overflow-wrap:anywhere}}</style></head>\
+         <title>paapeOS</title><style>{STYLE}a{{overflow-wrap:anywhere}}progress{{width:100%}}</style></head>\
          <body><main>{body}</main><script>{SCRIPT}</script></body></html>",
         lang.code()
     )
@@ -218,6 +338,7 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::update;
 
     fn every_screen() -> Vec<Screen> {
         let url = || "https://paapeos.example.org/".to_owned();
@@ -252,6 +373,39 @@ mod tests {
             verification_uri: url(),
             expires_in: 600,
         });
+        let newer = || "1.3.0".parse().unwrap();
+        let current = || "1.2.0".parse().unwrap();
+        screens.push(Screen::Update(UpdatePage::Offer {
+            version: newer(),
+            current: current(),
+            size: 31_000_000,
+        }));
+        screens.push(Screen::Update(UpdatePage::Downloading { version: newer() }));
+        screens.push(Screen::Update(UpdatePage::Nothing { current: current() }));
+        screens.extend(
+            [
+                Failure::Look(reason()),
+                Failure::Download(reason()),
+                Failure::Cancelled,
+                Failure::Size,
+                Failure::Sum,
+                Failure::File(reason()),
+                Failure::Unreadable,
+                Failure::Installer,
+                Failure::Refused(update::Refusal::Package),
+                Failure::Refused(update::Refusal::Version),
+                Failure::Refused(update::Refusal::Code),
+                Failure::Refused(update::Refusal::Certificate),
+                Failure::Refused(update::Refusal::Unsigned),
+            ]
+            .into_iter()
+            .map(|reason| {
+                Screen::Update(UpdatePage::Refused {
+                    reason,
+                    page: Some(url()),
+                })
+            }),
+        );
         screens
     }
 
@@ -259,10 +413,19 @@ mod tests {
     fn every_text_of_every_page_is_there_in_three_languages() {
         let i18n = I18n::load().unwrap();
         for screen in every_screen() {
-            let pages = Lang::ALL.map(|lang| render(&screen, &i18n, lang));
+            let pages = Lang::ALL.map(|lang| render_remembering(&screen, &i18n, lang));
             for (page, lang) in pages.iter().zip(Lang::ALL) {
                 assert!(page.contains(&format!("lang=\"{}\"", lang.code())));
-                for missing in ["android.", "desktop.", "{url}", "{reason}", "{minutes}"] {
+                for missing in [
+                    "android.",
+                    "desktop.",
+                    "{url}",
+                    "{reason}",
+                    "{minutes}",
+                    "{version}",
+                    "{current}",
+                    "{size}",
+                ] {
                     // The example address holds none of these.
                     assert!(!page.contains(missing), "{lang:?} {screen:?}: {missing}");
                 }
@@ -291,6 +454,10 @@ mod tests {
                 verification_uri: format!("https://example.org/{hostile}"),
                 expires_in: 60,
             },
+            Screen::Update(UpdatePage::Refused {
+                reason: Failure::Download(hostile.clone()),
+                page: Some(format!("https://example.org/{hostile}")),
+            }),
         ] {
             let page = render(&screen, &i18n, Lang::En);
             assert!(!page.contains("<script>alert"), "{page}");
@@ -306,6 +473,40 @@ mod tests {
             Lang::En,
         );
         assert!(!script.contains("href="));
+        for page in ["javascript:alert(1)", "http://example.org/"] {
+            let refused = Screen::Update(UpdatePage::Refused {
+                reason: Failure::Sum,
+                page: Some(page.into()),
+            });
+            assert!(!render(&refused, &i18n, Lang::En).contains("href="));
+        }
+    }
+
+    #[test]
+    fn every_button_about_updates_sends_a_message_the_client_reads() {
+        let i18n = I18n::load().unwrap();
+        let mut sent = std::collections::BTreeSet::new();
+        for screen in every_screen() {
+            let page = render_remembering(&screen, &i18n, Lang::En);
+            for kind in page.split("data-send=\"update_").skip(1) {
+                let kind = kind.split('"').next().unwrap();
+                let message = format!("{{\"kind\":\"update_{kind}\"}}");
+                assert!(update::read_message(&message).is_some(), "{kind}");
+                sent.insert(kind.to_owned());
+            }
+        }
+        assert_eq!(sent.len(), 6);
+    }
+
+    #[test]
+    fn only_a_client_that_remembers_a_server_can_look_there() {
+        let i18n = I18n::load().unwrap();
+        let screen = Screen::Address {
+            value: String::new(),
+            problem: None,
+        };
+        assert!(render_remembering(&screen, &i18n, Lang::En).contains("update_look"));
+        assert!(!render(&screen, &i18n, Lang::En).contains("update_look"));
     }
 
     #[test]
