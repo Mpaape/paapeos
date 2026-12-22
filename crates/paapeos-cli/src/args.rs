@@ -769,7 +769,8 @@ pub enum ShellCommand {
 #[derive(Debug, Clone, Subcommand)]
 pub enum AgentsCommand {
     /// Issue a credential for a program, with a name of its own in the
-    /// audit log; prints its token once. Operators only; audited.
+    /// audit log; prints its token once. Audited. An operator issues any; anyone
+    /// else, at most eight, to an agent or a client of their own.
     New {
         /// The program's name: letters, digits, - _ .
         name: String,
@@ -791,7 +792,8 @@ pub enum AgentsCommand {
         reason: Option<String>,
     },
     /// Every credential of a program: name, kind, role, who issued it,
-    /// when it ends. Never a token. Operators only.
+    /// when it ends. Never a token. Only your own, unless you are an
+    /// operator.
     #[command(visible_alias = "ls")]
     List,
     /// Revoke a credential: its next request is refused. Audited.

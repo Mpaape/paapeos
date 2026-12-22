@@ -502,6 +502,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             button role="menuitem" data-act="settings" { span { (tx.t("shell.settings")) } (line("chev")) }
                             a role="menuitem" href="/" { span { (tx.t("shell.classic")) } (line("arrow")) }
                             @if input.csrf.is_some() {
+                                a role="menuitem" href="/credentials" { span { (tx.t("credentials.title")) } (line("arrow")) }
                                 form method="post" action="/logout" {
                                     input type="hidden" name="csrf" value=[input.csrf];
                                     button role="menuitem" type="submit" { span { (tx.t("shell.sign_out")) } (line("out")) }

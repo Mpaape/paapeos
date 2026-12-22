@@ -6,7 +6,8 @@
 //! a front end has: the API, the pages, the section and shell screens, the
 //! action catalog, MCP, search, notifications and the event stream. An
 //! agent reads a person's things only when its credential was granted them
-//! by that person, and then only theirs.
+//! by that person, and then only theirs. A member issues such a credential
+//! herself (ADR 52).
 
 mod support;
 
@@ -481,6 +482,104 @@ person = "ana"
         decks.contains("Operator deck") && !decks.contains(ANA_DECK),
         "{decks}"
     );
+
+    // ---- ana gives an agent of her own her messages, with no operator.
+    let ask = |role: &str, name: &str| json!({"name": name, "kind": "agent", "role": role, "reads": ["messages"]});
+    let (status, refused) = post_as(
+        &lab,
+        "api/v1/credentials",
+        ANA_TOKEN,
+        ask("viewer", "above-her"),
+    )
+    .await;
+    assert_eq!(status, 403, "{refused}");
+    let (status, issued) = post_as(
+        &lab,
+        "api/v1/credentials",
+        ANA_TOKEN,
+        ask("member", "ana-agent"),
+    )
+    .await;
+    assert_eq!(status, 201, "{issued}");
+    let issued: Value = serde_json::from_str(&issued).unwrap();
+    let agent = issued["token"].as_str().unwrap();
+    let agent_id = issued["credential"]["id"].as_str().unwrap();
+
+    // It reads her messages, over the API and MCP.
+    let (status, inbox) = get_as(&lab, "api/v1/messages", agent).await;
+    assert_eq!(status, 200, "{inbox}");
+    assert!(inbox.contains("Family"), "{inbox}");
+    let (status, read) = get_as(&lab, &thread, agent).await;
+    assert_eq!(status, 200, "{read}");
+    assert!(read.contains(SECRET), "{read}");
+    let conversation = json!({"inbox": "ana-matrix", "conversation": FAMILY});
+    let answer = tool(&lab, agent, "messages_thread", conversation).await;
+    assert!(answer.contains(SECRET), "{answer}");
+    let answer = tool(&lab, agent, "messages", json!({})).await;
+    assert!(answer.contains("Family"), "{answer}");
+
+    // Nothing else of hers, and nothing of anyone else.
+    for path in [
+        "api/v1/study".to_string(),
+        format!("api/v1/study/decks/{deck_id}/cards"),
+    ] {
+        let (_, body) = get_as(&lab, &path, agent).await;
+        assert!(
+            !body.contains(ANA_CARD) && !body.contains("Operator deck"),
+            "{path}: {body}"
+        );
+    }
+    let answer = tool(&lab, agent, "study_due", json!({"deck": deck_id})).await;
+    assert!(answer.contains("not shown to a member"), "{answer}");
+    for path in ["api/v1/inventory", "api/v1/audit", "context.md"] {
+        assert_eq!(get_as(&lab, path, agent).await.0, 403, "{path}");
+    }
+    let (status, _) = post_as(
+        &lab,
+        "api/v1/credentials",
+        agent,
+        ask("member", "second-hand"),
+    )
+    .await;
+    assert_eq!(status, 403);
+
+    // She sees and revokes hers alone, and bo not even that.
+    let (status, hers) = get_as(&lab, "api/v1/credentials", ANA_TOKEN).await;
+    assert_eq!(status, 200, "{hers}");
+    assert!(hers.contains("ana-agent"), "{hers}");
+    assert!(
+        !hers.contains("helper") && !hers.contains("scribe"),
+        "{hers}"
+    );
+    let (status, his) = get_as(&lab, "api/v1/credentials", BO_TOKEN).await;
+    assert_eq!(status, 200, "{his}");
+    assert!(!his.contains("ana-agent"), "{his}");
+    for (who, id) in [
+        (ANA_TOKEN, helper.credential.id.as_str()),
+        (BO_TOKEN, agent_id),
+    ] {
+        let path = format!("api/v1/credentials/{id}");
+        let (status, body) = call(&lab, reqwest::Method::DELETE, &path, who, None).await;
+        assert_eq!(status, 404, "{body}");
+    }
+    assert_eq!(get_as(&lab, "api/v1/whoami", agent).await.0, 200);
+
+    // Removing her ends it.
+    let (_, settings) = get_as(&lab, "api/v1/settings", support::OPERATOR_TOKEN).await;
+    let version = serde_json::from_str::<Value>(&settings).unwrap()["version"]
+        .as_u64()
+        .unwrap();
+    let (status, removed) = post_as(
+        &lab,
+        "api/v1/actions/people_remove",
+        support::OPERATOR_TOKEN,
+        json!({"arguments": {"name": "ana", "version": version}}),
+    )
+    .await;
+    assert_eq!(status, 200, "{removed}");
+    assert_eq!(get_as(&lab, "api/v1/whoami", agent).await.0, 401);
+    let (_, left) = get_as(&lab, "api/v1/credentials", support::OPERATOR_TOKEN).await;
+    assert!(!left.contains("ana-agent"), "{left}");
 
     // Nothing of ana's reached the audit log or the server's log.
     for event in lab.audit().await {

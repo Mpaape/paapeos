@@ -162,11 +162,11 @@ The audit log, newest first: who did what, to what, when, through which front en
 
 ### `paapeos agents new <name> [--kind agent|client|machine|app] [--role member|viewer|operator] [--expires-in-days N] [--reads messages,photos,study] [--reason TEXT]`
 
-Issues a credential for a program, kept in the server's internal database (ADR 22): the program gets a name of its own in the audit log, and its token is printed once, alone on the last line, to copy or pipe. The role is viewer by default and never above your own. `--reads` grants it your own messages, photos, study decks or files (ADR 31, 36), nothing by default; only you, signed in as yourself, can grant what is yours. Operators only; audited, with the reason given. Without a subcommand, `paapeos agents` is the Agents module as before. `--json`: `POST /api/v1/credentials`.
+Issues a credential for a program, kept in the server's internal database (ADR 22): the program gets a name of its own in the audit log, and its token is printed once, alone on the last line, to copy or pipe. The role is viewer by default and never above your own. `--reads` grants it your own messages, photos, study decks or files (ADR 31, 36), nothing by default; only you, signed in as yourself, can grant what is yours. An operator issues any; anyone else signed in as themselves issues, for an `agent` or a `client` of their own, at most eight, and a member passes `--role member` ([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)). Audited, with the reason given. Without a subcommand, `paapeos agents` is the Agents module as before. `--json`: `POST /api/v1/credentials`.
 
 ### `paapeos agents list`
 
-Every credential of a program: id, name and role, kind, who issued it, when it ends. Never a token. Operators only. `--json`: `GET /api/v1/credentials`.
+Every credential of a program: id, name and role, kind, who issued it, when it ends. Never a token. An operator sees every one, anyone else their own. `--json`: `GET /api/v1/credentials`.
 
 ### `paapeos agents revoke <id> [--reason TEXT]`
 

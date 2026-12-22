@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `[pool.upgrade]` says which newer agent version the machines are asked to run (`patch`, `minor` or `any`), in which night hours and how many at once; off by default. The version comes only from a release whose signature was checked, and the Pool screen and `paapeos pool` show it; agents do not upgrade themselves yet ([issue 75](https://github.com/Mpaape/paapeos/issues/75)).
 - **Invite a person's first device with a QR code** ([#74](https://github.com/Mpaape/paapeos/issues/74)): from a person's page in Settings, or with `paapeos people invite <name>`, an operator gets a link and QR code that signs the new device in as that person. It works once, for ten minutes, asks for the operator's own proof, and the person is told.
 - **Choose what a program reads when you approve it** ([#51](https://github.com/Mpaape/paapeos/issues/51)): approving a program from another device, you may tick which of your own messages, photos, study decks and files it reads (`reads` in the API). Nothing is ticked by default, only you grant what is yours, and the Devices list and the audit log show it ([ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)).
+- **A program of your own, with a credential of its own** ([#51](https://github.com/Mpaape/paapeos/issues/51)): anyone signed in as themselves, members included, may issue a credential for an agent or a client, up to their own role, on the Programs page (`/credentials`) or with `POST /api/v1/credentials`, tick what of their own it reads, and see and revoke only their own, at most eight. Over MCP, a member's program is offered the sections and the reads it was granted ([ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)).
 
 ### Changed
 
@@ -27,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (Rust API):** the eighteen lists of `Providers` now say which service each provider came from.
 - **Breaking (Rust API):** `Game` says its platform's short name, whether it is a favourite or playable when that was asked, its page and whether it has a cover; `romm::parse_roms` takes the server's address.
 - The TV home menu keeps Library, Request a title and Apps in front. Open More for Activity, System and Diagnosis. Return restores the previous selection at each level.
+- **Breaking (Rust API):** `Credentials::list` and `Credentials::revoke` of `paapeos-app` also take what proves a person's credentials are theirs, and `CredentialError` has the variant `OwnFull`.
 
 ### Fixed
 

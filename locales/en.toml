@@ -1863,6 +1863,7 @@
 "credentials.unavailable" = "The credentials cannot be shown"
 "credentials.none" = "No program has a credential yet."
 "credentials.never" = "never"
+"credentials.reads_hint" = "Nothing unless you tick it. The program reads it as you would, from your own accounts, until the credential is revoked or ends, or your own access changes. With Messages it can also reply as you."
 "device.program_name" = "Name of the program (optional)"
 "device.program_name_hint" = "It acts as {approver}/<name>, an actor of its own in the audit log. Letters, digits, - _ ."
 "audience.not_shown" = "This is not shown to your role."
