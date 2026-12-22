@@ -7,11 +7,11 @@
 //! - **A bundle** is a tar archive named by its SHA-256. The agent looks it
 //!   up in its bundle directory (`bundles/` in its own directory, or the one
 //!   given to `run --bundles`, such as a shared mount), as a file named
-//!   `sha256-<64 hexadecimal digits>.tar`, copies it into the scratch
-//!   directory while hashing the copy, and refuses the attempt when the
-//!   digest does not match, before unpacking or running anything. The
-//!   protocol has no route to download a bundle from the server yet; until
-//!   it does, bundles reach a machine by that directory.
+//!   `sha256-<64 hexadecimal digits>.tar`; a bundle that is not there is
+//!   downloaded from the server, with the machine's credential. Either way
+//!   the agent copies it beside the scratch directory while hashing the
+//!   copy, and refuses the attempt when the digest does not match, before
+//!   unpacking or running anything.
 //! - **A git commit** is fetched with the machine's `git` (run directly,
 //!   never through a shell, only over `https`, `http`, `ssh` and `git`) and
 //!   checked out by its full id; the agent refuses the attempt when the
@@ -19,19 +19,22 @@
 
 use crate::exec::{directory_inside, Refusal};
 use crate::identity::hex;
+use paapeos_client::Client;
 use paapeos_core::pool::{Digest, Input, RefusalKind};
 use sha2::{Digest as _, Sha256};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The longest a git fetch of one input may take.
-const GIT_TIMEOUT: Duration = Duration::from_secs(600);
+/// The longest the fetch of one input may take, from a git repository or
+/// from the server; the attempt's lease bounds it too.
+const FETCH_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Where the agent gets inputs from.
 #[derive(Debug, Clone)]
 pub struct Inputs {
     bundles: PathBuf,
+    server: Option<Client>,
     git: Option<PathBuf>,
     local_git: bool,
 }
@@ -43,9 +46,18 @@ impl Inputs {
     pub fn new(bundles: PathBuf, git: Option<PathBuf>) -> Inputs {
         Inputs {
             bundles,
+            server: None,
             git,
             local_git: false,
         }
+    }
+
+    /// Downloads a bundle the bundle directory does not have from the
+    /// server `client` calls with the machine's credential.
+    #[must_use]
+    pub fn with_server(mut self, client: Client) -> Inputs {
+        self.server = Some(client);
+        self
     }
 
     /// Also fetches git inputs from local paths and `file://` URLs (for
@@ -56,7 +68,8 @@ impl Inputs {
         self
     }
 
-    /// The file a bundle with `digest` is read from.
+    /// The file in the bundle directory a bundle with `digest` is read
+    /// from, when it is there.
     #[must_use]
     pub fn bundle_path(&self, digest: &Digest) -> PathBuf {
         self.bundles
@@ -76,9 +89,18 @@ impl Inputs {
             match input {
                 Input::Bundle { digest, path } => {
                     let target = target(scratch, path.as_deref())?;
-                    let source = self.bundle_path(digest);
+                    let mut source = self.bundle_path(digest);
                     let digest = digest.clone();
                     let staging = staging_dir(scratch);
+                    // Removed however this ends, also when the attempt is
+                    // stopped in the middle of the download.
+                    let mut _downloaded = None;
+                    if let Some(server) = &self.server {
+                        if matches!(source.try_exists(), Ok(false)) {
+                            let staged = _downloaded.insert(Staged(staging.clone()));
+                            source = download(server, &digest, &staged.0).await?;
+                        }
+                    }
                     tokio::task::spawn_blocking(move || {
                         place_bundle(&source, &digest, &staging, &target)
                     })
@@ -205,6 +227,34 @@ fn staging_dir(scratch: &Path) -> PathBuf {
         .join(format!("{name}.inputs"))
 }
 
+/// A staging directory, removed when dropped.
+struct Staged(PathBuf);
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Writes what the server sends for the bundle `digest` into a file in
+/// `staging`, unchecked: [`place_bundle`] reads it as it reads any other.
+async fn download(server: &Client, digest: &Digest, staging: &Path) -> Result<PathBuf, Refusal> {
+    let unavailable = |what: String| Refusal::new(RefusalKind::InputUnavailable, what);
+    std::fs::create_dir_all(staging).map_err(|error| unavailable(error.to_string()))?;
+    let path = staging.join(format!("{}.download", digest.sha256_hex()));
+    let mut file = std::fs::File::create(&path).map_err(|error| unavailable(error.to_string()))?;
+    server
+        .pool_get_bundle(digest, &mut file, FETCH_TIMEOUT)
+        .await
+        .map_err(|error| {
+            unavailable(format!(
+                "bundle {digest} is not on this machine and could not be downloaded from the \
+                 server: {error}"
+            ))
+        })?;
+    Ok(path)
+}
+
 /// Copies the bundle at `source` to `staging` while hashing the copy,
 /// checks the digest, then unpacks the copy (never the original, which
 /// could change meanwhile) into `target`.
@@ -298,7 +348,7 @@ impl Git {
     }
 
     async fn output(&self, args: &[&str]) -> Result<String, Refusal> {
-        let output = tokio::time::timeout(GIT_TIMEOUT, self.command(args).output())
+        let output = tokio::time::timeout(FETCH_TIMEOUT, self.command(args).output())
             .await
             .map_err(|_| Refusal::new(RefusalKind::InputUnavailable, "git took too long"))?
             .map_err(|error| {
@@ -515,6 +565,30 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(no_git.kind, RefusalKind::InputUnavailable);
+    }
+
+    /// A server that cannot be reached leaves the bundle unavailable, and
+    /// nothing of the download behind.
+    #[tokio::test]
+    async fn a_download_that_fails_is_unavailable_and_leaves_nothing() {
+        let dir = TempDir::new("unreachable");
+        let client =
+            Client::new(paapeos_client::ClientConfig::new("http://127.0.0.1:1").unwrap()).unwrap();
+        let inputs = inputs(&dir).with_server(client);
+        let scratch = dir.0.join("scratch");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let (_, digest) = bundle(&[("a", "b")]);
+        let refusal = inputs
+            .place(&[Input::Bundle { digest, path: None }], &scratch)
+            .await
+            .unwrap_err();
+        assert_eq!(refusal.kind, RefusalKind::InputUnavailable);
+        assert!(
+            refusal.reason.contains("could not be downloaded"),
+            "{}",
+            refusal.reason
+        );
+        assert!(!staging_dir(&scratch).exists());
     }
 
     #[tokio::test]

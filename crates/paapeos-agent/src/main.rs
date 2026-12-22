@@ -299,7 +299,8 @@ struct RunArgs {
     #[arg(long, value_enum, default_value_t = EngineChoice::Auto)]
     container_engine: EngineChoice,
     /// Where input bundles are looked up (`sha256-<digest>.tar`); `bundles`
-    /// in the agent's directory when not given.
+    /// in the agent's directory when not given. A bundle that is not there
+    /// is downloaded from the server.
     #[arg(long)]
     bundles: Option<PathBuf>,
     /// The most output of one attempt kept waiting for the server.
