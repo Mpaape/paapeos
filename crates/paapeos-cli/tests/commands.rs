@@ -354,7 +354,7 @@ async fn adding_a_service_never_sends_the_operators_credential_to_it() {
             &config,
         )
         .await
-        .map_or_else(|error| error.to_string(), |text| text)
+        .unwrap_or_else(|error| error.to_string())
     };
     let answer = tokio::select! {
         answer = command => answer,
