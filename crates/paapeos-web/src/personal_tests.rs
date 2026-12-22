@@ -7,7 +7,7 @@ use axum::body::Body;
 use axum::http::Request;
 use axum::routing::get;
 use paapeos_app::Providers;
-use paapeos_core::ports::FinanceProvider;
+use paapeos_core::ports::{FinanceProvider, Sourced};
 use paapeos_providers::firefly::Firefly;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -79,7 +79,7 @@ async fn lab(mode: &str, audience: &str) -> Router {
     let store = Arc::new(paapeos_store::MemoryStore::default());
     let service = Service::new(
         Providers {
-            finance: vec![provider],
+            finance: vec![Sourced::new("money", provider)],
             ..Providers::default()
         },
         Vec::new(),
@@ -327,7 +327,7 @@ async fn health_lab(audience: &str) -> Router {
         ));
     let service = Service::new(
         Providers {
-            fitness: vec![provider],
+            fitness: vec![Sourced::new("gym", provider)],
             ..Providers::default()
         },
         Vec::new(),
@@ -424,7 +424,7 @@ async fn reading_lab(mode: &str, audience: &str) -> Router {
         ));
     let service = Service::new(
         Providers {
-            reading: vec![provider],
+            reading: vec![Sourced::new("library", provider)],
             ..Providers::default()
         },
         Vec::new(),
@@ -539,7 +539,7 @@ async fn a_news_section_shows_unread_entries_and_never_the_feeds_credentials() {
     let router = router(AppState {
         service: Arc::new(Service::new(
             Providers {
-                news: vec![provider],
+                news: vec![Sourced::new("feeds", provider)],
                 ..Providers::default()
             },
             Vec::new(),

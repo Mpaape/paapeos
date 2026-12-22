@@ -140,7 +140,7 @@ mod tests {
     use crate::Providers;
     use paapeos_core::model::Role;
     use paapeos_core::personal::finance::Finance;
-    use paapeos_core::ports::{FinanceProvider, ProviderResult};
+    use paapeos_core::ports::{FinanceProvider, ProviderResult, Sourced};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
@@ -168,7 +168,7 @@ mod tests {
     fn service() -> (Service, Arc<Counted>) {
         let counted = Arc::new(Counted(AtomicUsize::new(0)));
         let providers = Providers {
-            finance: vec![counted.clone()],
+            finance: vec![Sourced::new("money", counted.clone())],
             ..Providers::default()
         };
         (
