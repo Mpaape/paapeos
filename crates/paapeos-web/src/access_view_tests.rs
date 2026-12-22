@@ -486,3 +486,69 @@ async fn an_issued_agent_reaches_what_its_issuer_does_where_the_rule_says_agents
         assert!(services.body.contains(MARK), "no rule hides these");
     }
 }
+
+/// A request manager that takes everything.
+struct Takes;
+
+#[async_trait]
+impl paapeos_core::ports::RequestProvider for Takes {
+    fn name(&self) -> String {
+        "Requests".into()
+    }
+    fn request_id(&self) -> Option<&str> {
+        Some("films")
+    }
+    async fn requests(&self) -> ProviderResult<paapeos_core::model::Requests> {
+        Err(paapeos_core::ports::ProviderError::Unsupported(
+            "none".into(),
+        ))
+    }
+    async fn search_titles(
+        &self,
+        _: &str,
+    ) -> ProviderResult<Vec<paapeos_core::media_requests::Match>> {
+        Ok(Vec::new())
+    }
+    async fn request_title(
+        &self,
+        _: paapeos_core::media_requests::Kind,
+        _: u64,
+    ) -> ProviderResult<paapeos_core::media_requests::Availability> {
+        Ok(paapeos_core::media_requests::Availability::Requested)
+    }
+}
+
+#[tokio::test]
+async fn an_operator_acts_only_as_far_as_the_rule_lets_them() {
+    let selection = json!({"id": 5, "kind": "tv", "confirm": true, "all_seasons": true});
+    for (grant, status, can_request) in [
+        ("operate", StatusCode::OK, true),
+        ("read", StatusCode::FORBIDDEN, false),
+        ("none", StatusCode::NOT_FOUND, false),
+    ] {
+        let store = Arc::new(MemoryStore::default());
+        let mut state = state(&store, "");
+        let providers = Providers {
+            requests: vec![Sourced::new("seerr", Arc::new(Takes))],
+            ..Providers::default()
+        };
+        let rules = format!("[services.seerr]\npeople = {{ phone = \"{grant}\" }}\n");
+        state.service = Arc::new(
+            Service::new(providers, Vec::new(), Duration::from_millis(200))
+                .with_audit(store.clone())
+                .with_access(toml::from_str(&rules).unwrap()),
+        );
+        let server = router(state);
+        let path = "/api/v1/media/requests/films";
+        let answer = device_post(&server, path, OPERATOR, selection.clone()).await;
+        assert_eq!(answer.status, status, "{grant}: {}", answer.body);
+        let path = "/api/v1/media/requests/search?q=film";
+        let found = get_as(&server, path, OPERATOR).await.unwrap();
+        assert_eq!(
+            found.json()["can_request"],
+            can_request,
+            "{grant}: {}",
+            found.body
+        );
+    }
+}

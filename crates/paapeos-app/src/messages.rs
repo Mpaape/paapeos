@@ -557,6 +557,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_inbox_granted_for_reading_is_not_written_to() {
+        let (service, inbox, _store) = service();
+        let rules = toml::from_str("[services.chat]\npeople = { ana = \"read\" }\n").unwrap();
+        let service = Arc::new(service.with_access(rules));
+        let ana = who("ana", Role::Viewer);
+        let subject = paapeos_core::access::Subject::person(ana.principal().unwrap());
+        let view = service.viewed(&service.visible_to(&subject));
+        assert_eq!(view.messages(&ana).await.inboxes.len(), 1);
+        let conversation = "!family:example.org".to_string();
+        let reply = ReplyRequest {
+            conversation: conversation.clone(),
+            text: "hi".into(),
+        };
+        let read = ReadRequest {
+            conversation,
+            message: Some("$one".into()),
+        };
+        for refused in [
+            view.reply(&ana, "ana-matrix", &reply).await.unwrap_err(),
+            view.mark_read(&ana, "ana-matrix", &read).await.unwrap_err(),
+        ] {
+            assert_eq!(refused.message, READ_ONLY);
+        }
+        assert!(inbox.sent.lock().unwrap().is_empty());
+        // Whoever no rule holds writes as before.
+        service.reply(&ana, "ana-matrix", &reply).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn an_encrypted_conversation_is_not_written_to_but_can_be_marked_read() {
         let (service, inbox, _store) = service();
         let ana = who("ana", Role::Viewer);
