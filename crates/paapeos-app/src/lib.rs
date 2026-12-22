@@ -41,6 +41,7 @@ pub mod home;
 pub mod household;
 pub mod media_catalog;
 pub mod media_requests;
+pub mod media_subtitles;
 pub mod messages;
 pub mod network;
 pub mod people;
@@ -370,6 +371,8 @@ pub struct Service {
     follow: actions::Follow,
     /// The wake-ups of gaming computers being waited for (ADR 50).
     wakes: Arc<gaming::Wakes>,
+    /// The subtitles asked for lately.
+    subtitle_asks: Arc<media_subtitles::Asks>,
     apps: Option<Arc<apps::Apps>>,
     notifier: Option<Arc<events::Notifier>>,
     events: Option<Arc<dyn EventSink>>,
@@ -524,6 +527,7 @@ impl Service {
             operations: Arc::default(),
             follow: actions::Follow::default(),
             wakes: Arc::default(),
+            subtitle_asks: Arc::default(),
             apps: None,
             notifier: None,
             events: None,
@@ -564,6 +568,7 @@ impl Service {
         self.operations = previous.operations.clone();
         self.throttle = previous.throttle.clone();
         self.wakes = previous.wakes.clone();
+        self.subtitle_asks = previous.subtitle_asks.clone();
         if let (Ok(mut mine), Ok(theirs)) = (self.last_health.lock(), previous.last_health.lock()) {
             mine.clone_from(&theirs);
         }

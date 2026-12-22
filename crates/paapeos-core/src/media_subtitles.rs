@@ -23,7 +23,7 @@ pub struct Work {
     /// TVDB id of the film, or of the episode's series.
     #[serde(default)]
     pub tvdb: Option<u64>,
-    /// IMDb id (`tt0133093`) of the film, or of the episode's series.
+    /// `IMDb` id (`tt0133093`) of the film, or of the episode's series.
     #[serde(default)]
     pub imdb: Option<String>,
     /// Season of an episode; 0 holds the specials.
