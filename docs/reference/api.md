@@ -58,6 +58,71 @@ device session ends or another playback is started by the same device.
 The source's credentials stay on the server. The initial implementation
 supports direct play of supported movie and episode files from Plex.
 
+### Watching in the media server's own application
+
+paapeOS tells the application of the media server to play
+([ADR 62](../adr/0062-the-house-around-the-players.md)); `play`, above, is
+for a device that has no such application.
+
+`GET /api/v1/media/players` lists, for each source of the catalogue, the
+players there now and the application to open on each kind of device:
+
+```json
+{ "sources": [ { "id": "films", "name": "Films", "error": null,
+  "players": [ { "id": "p1", "name": "Living room", "product": "Player for TV",
+                 "platform": "tizen", "controllable": true } ],
+  "apps": [ { "platform": "tizen", "id": "<application id>" } ] } ] }
+```
+
+`platform` is `tizen`, `android-tv`, `android`, `webos` or `desktop`, and
+absent when the source does not say.
+
+`POST /api/v1/media/catalog/{source}/watch` asks for a title:
+
+```json
+{ "item": "812", "player": "p1", "own": true, "platform": "tizen", "resume": true }
+```
+
+- `own: true`: on the caller's own device, which is about to open the
+  application. It takes an approved device's credential, as `play` does,
+  and `platform`; `player` is the one the device remembers, if any. Whoever
+  browses the source may.
+- `own: false` (the default): on the device `player` names. An operator, or
+  whom a rule grants `operate` on the source.
+- `resume` goes on from where the title was left; `true` when absent.
+
+It answers `200` when the named player took the title at once, else `202`:
+
+```json
+{ "watch": "w_3f9a1c0d2e4b5a67", "state": "waiting",
+  "app": { "platform": "tizen", "id": "<application id>" },
+  "player": null, "wait_secs": 25 }
+```
+
+The server then looks once a second, for `wait_secs`. It takes the player
+that was named or, for the caller's own device, the one of its platform that
+appears; one that was already there only after ten seconds, when it is the
+only one. The title is started once. A newer request for the same device
+replaces one that still waits.
+
+`GET /api/v1/media/watch/{id}` says where it stands, to the caller that
+asked, on the device that asked; anybody else gets `404`:
+
+```json
+{ "state": "open", "player": null, "reason": "several", "players": [ ] }
+```
+
+| `state` | Means |
+|---|---|
+| `waiting` | The server looks for the player |
+| `playing` | The player took the title: `player` is its `id`, to remember, and `name` |
+| `open` | No player was found: the person chooses in the application. `reason` is `no_player`, or `several` with the `players` to choose from |
+| `failed` | `reason` is `refused` (the player did not take it) or `unreachable` (the media server could not be asked). Also in the answer to the request, when it failed at once |
+
+Every attempt is limited and audited as `media.watch`, with ids and no title.
+Watches are kept in memory for ten minutes, 64 at most. `422` is a request
+that breaks a rule, or a source without players.
+
 ### Media requests
 
 Whoever signed in can search with `GET /api/v1/media/requests/search?q=…`; a
@@ -103,7 +168,9 @@ use case: a person's own, never anyone else's. And what a rule of access
 grants them is read through `GET /api/v1/services`, `GET /api/v1/apps`, the
 media catalogue (`GET /api/v1/media/catalog`,
 `GET /api/v1/media/catalog/{source}/{library}` and
-`POST /api/v1/media/catalog/{source}/play`) and the media requests
+`POST /api/v1/media/catalog/{source}/play`), its players
+(`GET /api/v1/media/players`, `POST /api/v1/media/catalog/{source}/watch` and
+`GET /api/v1/media/watch/{id}`) and the media requests
 (`GET /api/v1/media/requests/search` and
 `POST /api/v1/media/requests/{source}`): a member is answered from a
 [view](../adr/0049-access-to-services.md) that holds nothing else, so without
@@ -228,6 +295,9 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/media/catalog` | api | act | Libraries available for direct playback |
 | `GET` | `/api/v1/media/catalog/{source}/{library}` | api | act | A page of playable media |
 | `POST` | `/api/v1/media/catalog/{source}/play` | api | act | Open a direct-play stream with a device-scoped authorization |
+| `GET` | `/api/v1/media/players` | api | act | The devices that can play for each media source, and its applications |
+| `POST` | `/api/v1/media/catalog/{source}/watch` | api | act | Play a title in the media server's own application, on this device or another |
+| `GET` | `/api/v1/media/watch/{id}` | api | act | Where a title asked for with watch stands, for whoever asked |
 | `GET` | `/api/v1/media/stream/{id}` | api | public | Media bytes; requires the stream-specific authorization cookie |
 | `GET` | `/api/v1/code` | api | read | Code hosts and their repositories |
 | `GET` | `/api/v1/agents` | api | read | Agents with workload and health |
@@ -712,13 +782,13 @@ a new build.
 | `confirm` | The question a person answers first, with `{param}` placeholders |
 | `destructive` | Whether it changes or removes something not easily put back |
 | `dry_run` | Whether it can be tried without changing anything |
-| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready) |
+| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready; `media_watch`, until the player took the title) |
 | `source` | `{"kind": "native"}` or `{"kind": "app", "app": "<id>"}` |
 
 The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `pool_cancel`, `pool_retry`, `pool_drain`, `app_install`, `app_update`,
 `app_remove`, `app_enable`, `app_disable`, `comms_send`, `comms_test`,
-`comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `gaming_wake`, `gaming_wake_cancel`, `messages_read`, `messages_reply`,
+`comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `gaming_wake`, `gaming_wake_cancel`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
 `studio_build`, `notifications_read` and the fourteen `updates_*` actions
