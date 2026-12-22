@@ -176,6 +176,7 @@ struct Ready {
     state: AppState,
     notes: Vec<String>,
     people: paapeos_core::roster::Roster,
+    routes: Vec<paapeos_core::comms::Route>,
 }
 
 #[async_trait]
@@ -189,6 +190,10 @@ impl Prepared for Ready {
         // finds who they are now (ADR 44); then what those who left or
         // changed held is ended, not only refused.
         self.runtime.auth.set_roster(self.people);
+        // Here and never in `assemble`, which dry runs call too.
+        if let Some(comms) = &self.runtime.comms {
+            comms.set_routes(self.routes);
+        }
         self.runtime.serve(self.state);
         self.runtime.auth.reconcile_roster_access("settings").await;
     }
@@ -242,6 +247,7 @@ impl Apply for Applier {
         Ok(Box::new(Ready {
             runtime: self.0.clone(),
             people: settings.people.clone(),
+            routes: settings.config.comms.routes.clone(),
             state,
             notes,
         }))

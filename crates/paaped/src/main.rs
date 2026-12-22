@@ -439,7 +439,8 @@ async fn serve(
                 stores.outbox.clone(),
                 tagged_audit.clone(),
                 Arc::new(SystemClock),
-                config.comms.clone(),
+                // With the routes changed from paapeOS (ADR 30).
+                effective.config.comms.clone(),
                 channels,
             )
             .map_err(anyhow::Error::msg)?,
@@ -456,7 +457,7 @@ async fn serve(
         }
         tracing::info!(
             channels = config.comms.channels.len(),
-            routes = config.comms.routes.len(),
+            routes = comms.settings().routes.len(),
             "the communications layer is on"
         );
         tokio::spawn(deliver_messages(comms.clone()));
