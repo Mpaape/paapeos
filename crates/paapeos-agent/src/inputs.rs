@@ -93,12 +93,11 @@ impl Inputs {
                     let digest = digest.clone();
                     let staging = staging_dir(scratch);
                     // Removed however this ends, also when the attempt is
-                    // stopped in the middle of the download.
-                    let mut _downloaded = None;
+                    // stopped in the middle of a download.
+                    let _staged = Staged(staging.clone());
                     if let Some(server) = &self.server {
                         if matches!(source.try_exists(), Ok(false)) {
-                            let staged = _downloaded.insert(Staged(staging.clone()));
-                            source = download(server, &digest, &staged.0).await?;
+                            source = download(server, &digest, &staging).await?;
                         }
                     }
                     tokio::task::spawn_blocking(move || {
