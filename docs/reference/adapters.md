@@ -15,6 +15,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `docker` | cluster (read only) | required | optional, bearer | – | none |
 | `cert-manager` | certificates | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `authority_file`, `authority_config_map` | own |
 | `certificate-files` | certificates | – | refused | `authority_file` (required), `issued_dir` | shared |
+| `traefik` | routes | required | optional, bearer, or the password (with `username`), HTTP Basic | `addresses`, `sees_clients`, `dynamic_dir`, `username` | none |
 | `vaultwarden` | vault | required | refused | – | own |
 | `openai` | models | required | optional, bearer (API key) | – | unknown |
 | `hf-hub` | models | optional (`https://huggingface.co`) | optional, bearer | `author` | unknown |
@@ -54,7 +55,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 
 - `own`: the product has accounts of its own, so people can sign in separately there. In `wg-easy`, accounts created through a provider are all administrators.
 - `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers), or no address of its own at all (`folder`, `certificate-files`, and `newpipe`, an application on a person's device). paapeOS reads it with one credential, or nothing at all, and shows only what is granted.
-- `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus and Bazarr can be told to ask for a login; ComfyUI has none; whoever reaches a Docker Engine controls its machine.
+- `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus, Bazarr and Traefik's API can be told to ask for a login; ComfyUI has none; whoever reaches a Docker Engine controls its machine.
 - `unknown`: not known. `openai`, `hf-hub` and `web` talk to several products, which differ; for `hangar` it could not be confirmed.
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -146,6 +147,25 @@ Needs `list` on `certificates`, `issuers` and `clusterissuers` of `cert-manager.
 ## certificate-files
 
 An internal authority kept as files: its certificate (`authority_file`, required) and, optionally, a directory of the public certificates it issued (`issued_dir`, `.pem`, `.crt` or `.cer`). A file that holds a private key is refused and its content dropped; paapeOS never reads, keeps or returns a key.
+
+## traefik
+
+A Traefik that runs outside a cluster ([ADR 55](../adr/0055-certificates-and-proxies-outside-a-cluster.md)): what it publishes and, when told where to write, applying a reach through its [file provider](https://doc.traefik.io/traefik/providers/file/). In a cluster, use `kubernetes`. Written for Traefik 3; a reach needs 2.11 or later, the first with `ipAllowList`.
+
+| | |
+|---|---|
+| Reads | `GET /api/http/routers`, `/api/http/services`, `/api/http/middlewares` and `/api/entrypoints`, a hundred at a time, following `X-Next-Page` up to 50 pages |
+| `url` | Where the API answers (`http://192.0.2.30:8080`), without `/api` |
+| `token_file`, `username` | Optional: what a sign-in in front of the API asks for. With `username` it is HTTP Basic, without it a bearer token |
+| `addresses` | The IP addresses the proxy answers on. Default: the address in `url`, when it is an IP and not `127.0.0.1`; otherwise how far its routes reach is not known. With a port (`"192.0.2.30:443"`) only a firewall opening to that port counts as an opening to the proxy; without one, any opening to that machine does. The API gives the ports Traefik listens on, which a container publishes under others, so they are not used |
+| `sees_clients` | `true` says that Traefik sees each client's own address: no NAT, tunnel or other proxy in front rewrites it. Unset is not known, and then no reach is applied and no allow-list counts ([the proxy trap](../how-to/keep-services-in-the-house.md#the-proxy-trap)) |
+| `dynamic_dir` | The absolute path, on paapeOS's machine, of a directory Traefik's file provider watches. Without it paapeOS only reads |
+
+Every HTTP router that is not disabled is a route, except Traefik's own (`@internal`): its hosts (each `Host(...)` of the rule), where it sends (the servers of its service, or of the services it is made of), whether a `forwardAuth`, `basicAuth` or `digestAuth` is in front (a plugin counts as not known), and who its `ipAllowList` lets in. The middlewares of chains and entry points are read too. An allow-list with an `ipStrategy` judges a header, so it is not counted. TCP and UDP routers are not read.
+
+Applying a reach (only with `[exposure] apply = true`) writes one file, `paapeos-reach-<service>.toml`: a copy of the router with the same rule, entry points, TLS and middlewares, one step of priority above the original and with an `ipAllowList` before them. The router you wrote is not changed: it stays under the copy, and removing the file gives it back. paapeOS writes over and removes only files that carry its name and start with `# Written by paapeOS`. The apply is done once the API lists the copy, within `[http] timeout_seconds`, and is put back when it does not. The copy is not renewed by itself. A new rule, service, entry point or higher priority of your router is no longer covered, and Security shows it as a route again; a change of its middlewares, such as a sign-in you add, has no effect while the copy stands. Apply again after changing the router.
+
+It refuses a router that leads to a service of Traefik's own (`@internal`), one under a parent router, a host whose routers lead to several services, a service made of several, and a service with routers of different rules. The routers Traefik makes of one router with several entry points count as one.
 
 ## docker
 
@@ -579,6 +599,7 @@ Every adapter is tested against answers written from its product's documentation
 | `miniflux` | 2.3.6 | 2026-12-22 | [`personal/miniflux`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/miniflux.sh): two feeds, three unread entries, a feed that fails to refresh, a wrong key |
 | `pihole` | Pi-hole 2026.12.0 (FTL 6.9.1) | 2026-12-22 | [`network/pihole`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/pihole.sh): a local record added, answered over DNS and removed; a name blocked, counted, allowed and taken off, with the owner's own rule kept; a pause and its end; twenty calls in a row and five at once; a wrong password |
 | `romm` | 5.5.2 | 2026-12-22 | [`studio/romm`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/romm.sh): two versions of a homebrew game and a file for Windows, without metadata providers; search, platform, pages, favourites and what a browser plays; an uploaded cover, a game without one |
+| `traefik` | 3.8.3 | 2026-12-22 | [`reach/traefik`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/traefik.sh): the file provider and two entry points; a reach applied to a plain router and to one with a sign-in on both entry points: 200 from the house's network, 403 from another, one route instead of two; widened to the VPN; undone to the first state, with the owner's file untouched. An API behind a sign-in, and other providers (Docker labels), were not |
 | `wg-easy` | 15.5.0 | 2026-12-22 | [`access/wg-easy`](https://github.com/Mpaape/paapeos/blob/main/.github/live/access/wg-easy.sh): a device brings its tunnel up with the configuration enrolling gives, the DNS line aside, is seen connected, and is taken out, after which nothing answers it; a device that is not there, a wrong password |
 | `wger` | 2.7 | 2026-12-22 | [`personal/wger`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/wger.sh): the 30 newest of 31 weighings and the 20 newest of 21 workouts, a wrong key. The same once on 2.6.0, whose workouts have a day instead of a start |
 
