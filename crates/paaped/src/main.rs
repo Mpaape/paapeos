@@ -261,6 +261,23 @@ async fn serve(
     // service of the right adapter stops `--check` and the start.
     let updates_built = paapeos_providers::updates::build(&config.updates, &config.services, &http)
         .map_err(anyhow::Error::msg)?;
+    // The project's index is proven by the release that carries it, whether
+    // or not the installers are on (ADR 59). Nothing is called until asked.
+    let install = &config.pool.install;
+    let index_releases = paapeos_providers::releases::SignedReleases::trusting(
+        install.releases.as_deref(),
+        install.repository.as_deref(),
+        &http.extra_ca_files,
+    )
+    .map_err(|error| anyhow::anyhow!("[pool.install]: {error}"))?;
+    let updates_indexes = paapeos_providers::updates::index::build(
+        &config.updates,
+        install.releases.as_deref(),
+        install.repository.as_deref(),
+        Arc::new(index_releases),
+        &http,
+    )
+    .map_err(|error| anyhow::anyhow!("[updates]: {error}"))?;
     let warnings = config_warnings(&config, &services);
     for warning in &warnings {
         tracing::warn!("{}: {warning}", cli.config.display());
@@ -563,7 +580,7 @@ async fn serve(
         let adapters = paapeos_app::updates::Adapters {
             inventories,
             registry: built.registry,
-            indexes: None,
+            indexes: updates_indexes,
             contents: built.contents,
             advisories: built.advisories,
             signals: built.signals,

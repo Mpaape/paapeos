@@ -20,6 +20,15 @@ pub fn own_repository() -> &'static str {
         .trim_end_matches('/')
 }
 
+/// Where the release files are: `source` without its last `/`, else the
+/// releases of `repository`.
+pub(crate) fn source_of(source: Option<&str>, repository: &str) -> String {
+    source.map_or_else(
+        || format!("https://github.com/{repository}/releases/download"),
+        |source| source.trim_end_matches('/').to_string(),
+    )
+}
+
 /// Most bytes read for `SHA256SUMS` or its bundle.
 const MAX_BYTES: usize = 1 << 20;
 
@@ -66,10 +75,7 @@ impl SignedReleases {
         extra_cas: &[std::path::PathBuf],
     ) -> Result<SignedReleases, String> {
         let repository = repository.unwrap_or(own_repository()).to_string();
-        let source = source.map_or_else(
-            || format!("https://github.com/{repository}/releases/download"),
-            |source| source.trim_end_matches('/').to_string(),
-        );
+        let source = source_of(source, &repository);
         // Release files are often served from another host (a CDN) after
         // a redirect; nothing secret is sent, and an https source never
         // follows to http.
