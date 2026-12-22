@@ -2,6 +2,7 @@
 
 use crate::links::Listing;
 use paapeos_client::{Client, ClientConfig, ClientError};
+use paapeos_core::gaming::ComputersView;
 use paapeos_core::Section;
 use paapeos_desktop::{signin, vault::Vault};
 
@@ -145,17 +146,31 @@ pub async fn request_approval(server: &str) -> Result<Approval, AuthError> {
 /// Returns a client error if the address is invalid or the service registry
 /// cannot be read.
 pub async fn declared(server: &str, credential: Option<&str>) -> Result<Listing, AuthError> {
-    let mut config = ClientConfig::new(server)?;
-    if let Some(credential) = credential {
-        config = config.with_token(credential.to_owned());
-    }
-    let client = Client::new(config)?;
+    let client = signed(server, credential)?;
     let services = client.services().await?;
     let apps = match client.apps().await {
         Ok(Section::Ready(apps)) => apps,
         _ => Vec::new(),
     };
     Ok(Listing { services, apps })
+}
+
+/// Reads the gaming computers the server shows this device.
+///
+/// # Errors
+/// Returns a client error when the address is invalid or the server does not
+/// answer or refuses.
+pub async fn computers(server: &str, credential: Option<&str>) -> Result<ComputersView, AuthError> {
+    signed(server, credential)?.gaming_computers().await
+}
+
+/// A client of `server` that says who it is, when it was signed in.
+fn signed(server: &str, credential: Option<&str>) -> Result<Client, AuthError> {
+    let mut config = ClientConfig::new(server)?;
+    if let Some(credential) = credential {
+        config = config.with_token(credential.to_owned());
+    }
+    Client::new(config)
 }
 
 /// Redeems a single-use invitation and stores the returned device credential.
@@ -355,6 +370,47 @@ mod tests {
         assert_eq!(listing.services[0].service.id, "demo");
         assert!(listing.apps.is_empty());
         assert!(declared(&nobody().await, None).await.is_err());
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn the_gaming_computers_are_read_as_this_device() {
+        use axum::http::{HeaderMap, StatusCode};
+        use axum::{routing::get, Json, Router};
+        use paapeos_core::gaming::{ComputerEntry, ComputerState};
+
+        let app = Router::new().route(
+            "/api/v1/games/computers",
+            get(|headers: HeaderMap| async move {
+                if headers.get("authorization").map(|value| value.as_bytes())
+                    != Some(b"Bearer fake-device-token")
+                {
+                    return Err(StatusCode::UNAUTHORIZED);
+                }
+                Ok(Json(ComputersView {
+                    computers: vec![ComputerEntry {
+                        id: "tower".into(),
+                        name: "Tower".into(),
+                        address: "192.0.2.40:47989".into(),
+                        program: "Moonlight".into(),
+                        apps: vec!["Desktop".into()],
+                        state: Section::Ready(ComputerState::off()),
+                        may_wake: false,
+                        waking: false,
+                    }],
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}/", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let view = computers(&server, Some("fake-device-token")).await.unwrap();
+        assert_eq!(view.computers[0].id, "tower");
+        assert!(matches!(
+            computers(&server, None).await,
+            Err(ClientError::Unauthorized(_))
+        ));
         task.abort();
     }
 }

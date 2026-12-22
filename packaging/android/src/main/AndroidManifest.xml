@@ -10,6 +10,11 @@
         <intent>
             <action android:name="android.media.action.VIDEO_CAPTURE" />
         </intent>
+        <!-- The applications links are handed to: src/video.rs and
+             src/streaming.rs. -->
+        <package android:name="org.schabi.newpipe" />
+        <package android:name="net.newpipe.app" />
+        <package android:name="com.limelight" />
     </queries>
 
     <application
