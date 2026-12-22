@@ -51,6 +51,8 @@ crate documentation.
 - [Set up files](how-to/set-up-files.md): each person's folders and the shared ones, from a folder of the machine or an SMB 3 share, read only
 - [Follow your projects](how-to/follow-your-projects.md): roadmaps, tasks, pull requests and releases read from GitHub, Forgejo or Gitea, with what waits for you on top
 - [Keep the lab patched](how-to/keep-the-lab-patched.md): newer versions and vulnerabilities, fixed at night or once a month, put back when worse
+- [Install apps from an index](how-to/install-apps-from-an-index.md): add one, see what it offers, install and update from it, publish your own
+- [Offer programs to your devices](how-to/offer-programs-to-devices.md): the Android client kept by your server, updated when you say
 - [Set up the Studio](how-to/set-up-the-studio.md): each person's photos, image generation, video jobs and game builds on the machine pool
 - [Build a native widget](how-to/build-a-native-widget.md) ([português](how-to/build-a-native-widget.pt-BR.md))
 - [Use the command line and terminal interface](how-to/use-the-cli.md) on Linux, macOS and Windows

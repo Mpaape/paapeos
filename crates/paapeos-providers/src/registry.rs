@@ -17,6 +17,7 @@ use crate::gatus::Gatus;
 use crate::home_assistant::HomeAssistant;
 use crate::http::{self, HttpSettings};
 use crate::immich::Immich;
+use crate::jellyfin::Jellyfin;
 use crate::kavita::Kavita;
 use crate::kubernetes::{Kubernetes, KubernetesSettings};
 use crate::matrix::Matrix;
@@ -135,6 +136,9 @@ pub struct Plug {
     pub routes: Option<Arc<dyn PublishedRoutes>>,
     /// What applies a reach; comes with the routes it reads.
     pub enforcer: Option<Arc<dyn ReachEnforcer>>,
+    /// Video links are handed to a video application (ADR 54): nothing is
+    /// read, so there is no provider to plug.
+    pub video_links: bool,
 }
 
 impl Plug {
@@ -173,6 +177,7 @@ impl Plug {
             (Capability::Firewall, self.firewall.is_some()),
             (Capability::Certificates, self.issuer.is_some()),
             (Capability::Routes, self.routes.is_some()),
+            (Capability::VideoLinks, self.video_links),
         ];
         present
             .into_iter()
@@ -324,6 +329,16 @@ pub const ADAPTERS: &[Adapter] = &[
         token: TokenUse::Required,
         accounts: Accounts::Own,
         build: plex,
+    },
+    Adapter {
+        name: "jellyfin",
+        summary: "Libraries and current playback of a Jellyfin server",
+        capabilities: &[Capability::Media],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        accounts: Accounts::Own,
+        build: jellyfin,
     },
     Adapter {
         name: "sonarr",
@@ -586,6 +601,16 @@ pub const ADAPTERS: &[Adapter] = &[
         build: certificate_files,
     },
     Adapter {
+        name: "newpipe",
+        summary: "Video links open in NewPipe on the person's Android device; the server reads nothing and needs no address",
+        capabilities: &[Capability::VideoLinks],
+        needs_url: false,
+        options: &[],
+        token: TokenUse::None,
+        accounts: Accounts::Shared,
+        build: newpipe,
+    },
+    Adapter {
         name: "web",
         summary: "Any service with an address: it is mapped and checked, nothing is read from it",
         capabilities: &[],
@@ -831,6 +856,19 @@ fn plex(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             .with_catalog_id(&entry.id)
             .with_players(player_url.as_deref(), player_apps.as_deref())?,
         )),
+        ..Plug::default()
+    })
+}
+
+fn jellyfin(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let token_file = required_token(entry)?;
+    Ok(Plug {
+        media: Some(Arc::new(Jellyfin::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            token_file,
+        ))),
         ..Plug::default()
     })
 }
@@ -1345,6 +1383,13 @@ fn opnsense(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn newpipe(_: &ServiceEntry, _: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        video_links: true,
+        ..Plug::default()
+    })
+}
+
 fn web(_entry: &ServiceEntry, _cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug::default())
 }
@@ -1704,6 +1749,7 @@ mod tests {
             "vaultwarden",
             "forgejo",
             "plex",
+            "jellyfin",
             "sonarr",
             "seerr",
             "prowlarr",
@@ -1741,7 +1787,7 @@ mod tests {
         assert_eq!(ids(&p.models), ["openai"]);
         assert_eq!(p.vault.map(|v| v.source).as_deref(), Some("vaultwarden"));
         assert_eq!(ids(&p.code), ["forgejo"]);
-        assert_eq!(ids(&p.media), ["plex"]);
+        assert_eq!(ids(&p.media), ["plex", "jellyfin"]);
         assert_eq!(ids(&p.downloads), ["sonarr"]);
         assert_eq!(ids(&p.wanted), ["sonarr"]);
         assert_eq!(ids(&p.requests), ["seerr"]);
@@ -2084,6 +2130,22 @@ mod tests {
         assert_eq!(providers.reading.len(), 1);
         assert_eq!(services[0].capabilities, vec![Capability::Reading]);
         assert!(services[0].modules.is_empty());
+    }
+
+    #[test]
+    fn a_video_application_needs_no_address_and_takes_no_token() {
+        let raw = "[[services]]\nid = \"videos\"\nadapter = \"newpipe\"\n";
+        let (_, services) = built(raw).expect("builds without url");
+        assert_eq!(services.len(), 1);
+        assert_eq!(services[0].capabilities, vec![Capability::VideoLinks]);
+        assert_eq!(
+            services[0].modules,
+            vec![paapeos_core::model::Module::Media]
+        );
+        assert_eq!(services[0].health_url, None);
+        let token = format!("{raw}token_file = \"/run/t\"\n");
+        let error = built(&token).err().expect("refused");
+        assert!(error.contains("sends no token"), "{error}");
     }
 
     #[test]

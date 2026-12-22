@@ -175,6 +175,8 @@ something is no action of the catalog.
 | `study_delete_deck` | Remove a study deck | `DELETE /api/v1/study/decks/{id}`: `deck`. Its cards go with it. |
 | `study_delete_card` | Remove a card | `DELETE /api/v1/study/cards/{id}`: `card`. |
 | `study_review` | Answer a card | `POST /api/v1/study/cards/{id}/review`: `card`, `grade` (`again`, `hard`, `good`, `easy`). |
+| `updates_keep` | Keep a program for the house's devices | `POST /api/v1/actions/updates_keep`: `index`, `key`. Downloads and checks its files; needs `[state] path`; may take minutes. Operators; audited. |
+| `updates_forget` | Stop keeping a program | `POST /api/v1/actions/updates_forget`: `key`. Removes its files from the server. Operators; audited. |
 | `updates_scan` | Look for updates | `POST /api/v1/actions/updates_scan`. Calls only the sources `[updates.sources]` turns on. Operators; audited. |
 | `updates_apply` | Update one item now | `POST /api/v1/actions/updates_apply`: `item`. Needs `[updates] apply`; checked after and put back when worse. Operators; audited step by step. |
 | `updates_postpone` | Postpone an update | `POST /api/v1/actions/updates_postpone`: `item`, `days` (0 lifts it). Operators; audited. |
@@ -184,6 +186,9 @@ something is no action of the catalog.
 | `updates_auto` | Automatic updates of an item | `POST /api/v1/actions/updates_auto`: `item`, `auto` (`on`, `off`, `rules`). Operators; audited. |
 | `updates_schedule` | Choose when updates happen | `POST /api/v1/actions/updates_schedule`: `week`, `weekday`, `start`, `hours`, `night_start`, `night_end` (UTC). Operators; audited. |
 | `updates_resume` | Resume updates | `POST /api/v1/actions/updates_resume`. Needs `[updates] apply`. Operators; audited. |
+| `updates_index_add` | Add an index of apps | `POST /api/v1/actions/updates_index_add`: `address`. Reads somebody else's index now and keeps looking at it; it is not signed. Operators; audited. |
+| `updates_index_remove` | Remove an index of apps | `POST /api/v1/actions/updates_index_remove`: `index`. What came from it stays. Operators; audited. |
+| `updates_install` | Install an app from an index | `POST /api/v1/actions/updates_install`: `index`, `key`, `endpoint`, `service`. Checks the manifest's size and SHA-256, grants nothing, answers the app's secret once. Needs `[app_platform] enabled`. Operators; audited. |
 | `settings_service_set` | Add or change a service | `id`, `adapter` (a new one), `name`, `url`, `token_file`, `runs_on`, `category`, `health_path`, `options`, `private_to` (a new one), `version` ([ADR 30](../adr/0030-settings.md)). `token_file` must be given again when `url` or `adapter` changes. With `dry_run`, what would change and whether the service answers. Operators; an agent only when `[settings] agents` names it. A new service is private to whoever adds it, or to `private_to`, which a program must give ([ADR 49](../adr/0049-access-to-services.md)). |
 | `settings_service_disable` | Disable or enable a service | `id`, `disabled`, `version`. |
 | `settings_service_remove` | Remove a service | `id`, `version`: one added from paapeOS. |
