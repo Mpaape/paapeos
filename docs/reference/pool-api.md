@@ -179,7 +179,7 @@ The task never names a machine: it says what it needs.
 | `requirements.disk_bytes` | `0` | scratch disk |
 | `requirements.timeout_seconds` | `3600` | at most 7 days |
 | `requirements.arch` | any | `amd64`, `arm64`, `arm`, `x86`, `riscv64`, `ppc64le`, `s390x`, `loongarch64` |
-| `requirements.os` | any | `linux`, `macos`, `windows`, `freebsd` |
+| `requirements.os` | any | `linux`, `macos`, `windows`, `freebsd`, `android` |
 | `requirements.gpu` | none | `{"count", "vendor", "min_memory_bytes"}`; each device reserved by id |
 | `requirements.labels` | none | the machine must have each, with this value; keys under `self.` match what machines say of themselves; keys under `self.cluster.` (a node's name) are refused, since they would name one machine |
 | `requirements.preferred_labels` | none | only break a tie between machines that score the same |
@@ -440,7 +440,8 @@ the machine; the limits it went past are in the machine's view as
 `resting` (`hot`, `low`).
 
 A registration of a phone says `"phone": true` (`paapeos-agent join
---phone`). A task's `requirements.phones` is written by its profile,
+--phone`); one whose `os` is `android` is a phone without saying so. A
+task's `requirements.phones` is written by its profile,
 whatever a request says.
 
 `seq` goes up by one each time; a sample that is not newer than the one

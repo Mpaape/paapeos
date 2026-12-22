@@ -53,7 +53,8 @@ the CI checks, then:
 - builds the `paapeos` command as `paapeos-X.Y.Z-<target>.tar.gz` for
   `x86_64`/`aarch64-unknown-linux-musl` and `x86_64`/`aarch64-apple-darwin`,
   and `paapeos-X.Y.Z-x86_64-pc-windows-msvc.zip`, and the machine agent the
-  same way, as `paapeos-agent-X.Y.Z-<target>.tar.gz` and `.zip`;
+  same way, as `paapeos-agent-X.Y.Z-<target>.tar.gz` and `.zip`, for
+  `aarch64-linux-android` too;
 - packs the same Linux binaries as Debian packages, `paapeos`,
   `paapeos-server` and `paapeos-agent` (`packaging/debian/build.sh`), and
   installs them on Debian and Ubuntu before publishing; packs them again as

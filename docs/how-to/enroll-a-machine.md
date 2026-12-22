@@ -56,7 +56,8 @@ Each release has the agent ready to run, from 0.10.0 on:
 `paapeos-agent-<version>-<target>.tar.gz` for Linux
 (`x86_64`/`aarch64-unknown-linux-musl`, static) and macOS
 (`x86_64`/`aarch64-apple-darwin`), and
-`paapeos-agent-<version>-x86_64-pc-windows-msvc.zip` for Windows. Check it
+`paapeos-agent-<version>-x86_64-pc-windows-msvc.zip` for Windows. For a phone
+see [An Android phone](#variations) below. Check it
 against `SHA256SUMS` ([verify a release](verify-a-release.md)) and unpack
 it. Or build it with Rust (1.90 or newer):
 
@@ -145,6 +146,13 @@ paapeos pool label 3 trust=builds
 
 ## Variations
 
+- **An Android phone**, without root: in Termux, with its add-ons
+  Termux:Boot and Termux:API and the package `termux-api`, unpack
+  `paapeos-agent-<version>-aarch64-linux-android.tar.gz` and run
+  `./paapeos-agent install --url https://paapeos.example.org` with the token
+  in `PAAPEOS_ENROLMENT_TOKEN`, as above but without `sudo`. It takes tasks
+  only of profiles that allow phones, while it is plugged in
+  ([what differs](../reference/agent.md#android)).
 - **More than one agent per host**, or a test: give each its own `--dir`.
 - **Cloned virtual machines** often share the system's id: give each
   `--identity <any unique text>` on `join`, or the second is refused as

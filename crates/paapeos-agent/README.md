@@ -1,10 +1,10 @@
 # paapeos-agent
 
 The paapeOS machine agent: one small binary that runs on any machine
-(Linux, macOS, Windows; any architecture) and makes it part of the pool. It
-announces what the machine is and how loaded it is, takes the attempts the
-scheduler places on it, runs them, sends their output and reports how they
-ended. The protocol it speaks is fixed in
+(Linux, macOS, Windows, any architecture; a phone with Android) and makes
+it part of the pool. It announces what the machine is and how loaded it is,
+takes the attempts the scheduler places on it, runs them, sends their output
+and reports how they ended. The protocol it speaks is fixed in
 [ADR 10](../../docs/adr/0010-agent-protocol.md); the pool and the scheduler
 are explained in [ADR 9](../../docs/adr/0009-machine-pool-and-scheduler.md).
 

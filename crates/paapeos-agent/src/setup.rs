@@ -66,7 +66,8 @@ pub struct JoinOptions {
     /// ([`gpu::parse_declared`](crate::gpu::parse_declared)).
     pub gpus: Vec<String>,
     /// Whether the machine is a phone: `[pool.power]` rules it, and only
-    /// profiles that allow phones give it work.
+    /// profiles that allow phones give it work. A machine on Android is one
+    /// without saying so.
     pub phone: bool,
 }
 
@@ -170,8 +171,13 @@ pub fn warn_if_plain(server: &str) {
 }
 
 /// The runners this machine offers: processes always, and containers with
-/// the first of `engines` that answers.
+/// the first of `engines` that answers. On Android no engine is looked for.
 pub async fn executors(engines: &[EngineKind], grace: Duration) -> Executors {
+    let engines = if cfg!(target_os = "android") {
+        &[]
+    } else {
+        engines
+    };
     let mut executors: Vec<Arc<dyn Executor>> = vec![Arc::new(ProcessExecutor::default())];
     if let Some(engine) = Engine::detect(engines).await {
         tracing::info!(
@@ -235,14 +241,13 @@ pub async fn join(paths: &AgentPaths, options: JoinOptions) -> anyhow::Result<St
         .map(|spec| crate::gpu::parse_declared(spec))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| anyhow::anyhow!("--gpu: {error}"))?;
-    let identity = match (options.identity, existing.as_ref()) {
-        (Some(text), _) => identity::derive(&text),
-        (None, Some(existing)) => existing.identity.clone(),
-        (None, None) => match identity::from_system().await {
-            Some(identity) => identity,
-            None => identity::generated(),
-        },
+    let kept = existing.as_ref().map(|existing| existing.identity.as_str());
+    let system = if options.identity.is_none() && kept.is_none() {
+        identity::from_system().await
+    } else {
+        None
     };
+    let identity = identity::choose(options.identity.as_deref(), kept, system);
     let announce = Announce {
         name,
         identity: identity.clone(),
@@ -257,6 +262,7 @@ pub async fn join(paths: &AgentPaths, options: JoinOptions) -> anyhow::Result<St
     registration.validate().map_err(|error| {
         anyhow::anyhow!("this machine cannot be described to the pool: {error}")
     })?;
+    let phone = registration.phone;
     warn_if_plain(&options.url);
     let client = client(&options.url, None, options.ca_pem.as_deref())?;
     // Joining again from this directory proves the machine with the
@@ -294,7 +300,8 @@ pub async fn join(paths: &AgentPaths, options: JoinOptions) -> anyhow::Result<St
         storage_group: options.storage_group,
         ca_pem: options.ca_pem,
         gpus,
-        phone: options.phone,
+        // As announced: `true` on Android whatever the options say.
+        phone,
     };
     state.save(&paths.state_file())?;
     Ok(state)

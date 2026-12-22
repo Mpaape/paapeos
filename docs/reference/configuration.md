@@ -234,7 +234,7 @@ without that, no script is served and the page says why.
 
 When a machine's battery or heat keeps new tasks away from it; what it
 already runs goes on. By default only phones (machines whose agent joined
-with `--phone`) are ruled, so a laptop that takes work today still does.
+with `--phone`, or runs on Android) are ruled, so a laptop that takes work today still does.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|

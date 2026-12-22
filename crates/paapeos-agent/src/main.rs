@@ -3,6 +3,7 @@
 
 use anyhow::{bail, Context as _};
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
+use paapeos_agent::android::{self, Refused, Termux};
 use paapeos_agent::exec::EngineKind;
 use paapeos_agent::facts::{self, Announce};
 use paapeos_agent::setup::{self, client, JoinOptions, RunOptions};
@@ -60,9 +61,12 @@ enum Command {
     /// Install this agent as a service of this system (systemd or `OpenRC`
     /// on Linux, launchd on macOS, a Windows service), join the pool and
     /// start it. Running it again upgrades it. As root or administrator.
+    /// On Android, in Termux and without root: join the pool and write the
+    /// script Termux:Boot runs when the phone starts.
     Install(InstallArgs),
     /// Remove the service and its binary; the credential and the account
-    /// stay unless `--purge` is given. As root or administrator.
+    /// stay unless `--purge` is given. As root or administrator. On Android
+    /// remove the script Termux:Boot runs.
     Uninstall {
         /// Also delete the agent's directory (its credential) and its
         /// account.
@@ -215,7 +219,7 @@ struct Describe {
     gpus: Vec<String>,
     /// The machine is a phone: the server's `[pool.power]` rules it (no
     /// work while unplugged, hot or low), and only tasks of a profile that
-    /// allows phones run on it.
+    /// allows phones run on it. On Android it is one without saying so.
     #[arg(long)]
     phone: bool,
 }
@@ -317,9 +321,13 @@ fn main() {
 /// code.
 fn program() -> i32 {
     let cli = Cli::parse();
+    // Android has no service manager: there `dispatch` installs.
+    let service_manager = !cfg!(target_os = "android");
     let cli = match cli.command {
-        Command::Install(args) => std::process::exit(install(&args)),
-        Command::Uninstall { purge, dry_run } => std::process::exit(uninstall(purge, dry_run)),
+        Command::Install(args) if service_manager => std::process::exit(install(&args)),
+        Command::Uninstall { purge, dry_run } if service_manager => {
+            std::process::exit(uninstall(purge, dry_run))
+        }
         Command::Service(args) => std::process::exit(service(cli.dir, args)),
         Command::Upgrade(args) => std::process::exit(upgrade(&args)),
         command => Cli {
@@ -367,6 +375,8 @@ fn work(cli: Cli, stop: Stop) -> i32 {
             }
             if error.downcast_ref::<AgentError>().is_some() {
                 EXIT_REVOKED
+            } else if error.downcast_ref::<Refused>().is_some() {
+                paapeos_service::cli::EXIT_REFUSED
             } else {
                 1
             }
@@ -655,11 +665,121 @@ fn uninstall(purge: bool, dry_run: bool) -> i32 {
         &Action::Uninstall { purge },
     );
     if code == cli::EXIT_DONE && !dry_run {
-        println!(
-            "The machine stays in the pool until an operator removes it (paapeos pool remove <id>)."
-        );
+        println!("{STAYS_IN_THE_POOL}");
     }
     code
+}
+
+/// What an uninstall leaves on the server.
+const STAYS_IN_THE_POOL: &str =
+    "The machine stays in the pool until an operator removes it (paapeos pool remove <id>).";
+
+/// `paapeos-agent install` in `termux`: joins with the address and token
+/// given, then writes the script that starts `agent` with the phone.
+async fn install_in_termux(
+    termux: &Termux,
+    agent: &std::path::Path,
+    paths: &AgentPaths,
+    args: InstallArgs,
+) -> anyhow::Result<()> {
+    let boot = termux.boot_file();
+    if args.upgrades.is_some_and(|limit| limit != Limit::Off) {
+        bail!(Refused(
+            "--upgrades works only with systemd on Linux in this version: leave it out, and \
+             upgrade by replacing this program"
+                .into()
+        ));
+    }
+    let joining = match (args.url, args.token) {
+        (Some(url), Some(token)) => Some(JoinArgs {
+            url,
+            token,
+            describe: args.describe,
+        }),
+        (None, Some(_)) => bail!(Refused("give --url with the enrolment token".into())),
+        (_, None) if State::load(&paths.state_file())?.is_some() => None,
+        (_, None) => bail!(Refused(format!(
+            "this machine has not joined a pool ({} does not exist): give --url and the \
+             enrolment token in {ENROLMENT_ENV}",
+            paths.state_file().display()
+        ))),
+    };
+    if args.dry_run {
+        if let Some(joining) = &joining {
+            println!(
+                "Would join {} and keep the credential in {}.",
+                joining.url,
+                paths.state_file().display()
+            );
+        }
+        println!("Would write {}:\n", boot.display());
+        print!("{}", termux.boot_script(agent, paths));
+        return Ok(());
+    }
+    if let Some(joining) = joining {
+        let state = join_pool(paths, joining).await?;
+        println!(
+            "Joined {} as {} (machine {}).",
+            state.server, state.name, state.machine
+        );
+    }
+    termux.install(agent, paths).with_context(|| {
+        format!(
+            "cannot write {} (the machine joined: run install again without a token)",
+            boot.display()
+        )
+    })?;
+    println!(
+        "Wrote {0}. Termux:Boot runs it when the phone starts: install that app and open it once.\n\
+         Start the agent now, or again after an upgrade, with: sh {0}\n\
+         Its log is {1}",
+        boot.display(),
+        android::log_file(paths).display()
+    );
+    Ok(())
+}
+
+/// `paapeos-agent uninstall` in `termux`.
+fn uninstall_in_termux(
+    termux: &Termux,
+    paths: &AgentPaths,
+    purge: bool,
+    dry_run: bool,
+) -> anyhow::Result<()> {
+    let boot = termux.boot_file();
+    if dry_run {
+        println!("Would remove {}.", boot.display());
+        if purge {
+            println!(
+                "Would delete the credential and everything else the agent keeps in {}.",
+                paths.root().display()
+            );
+        }
+        return Ok(());
+    }
+    // A running agent would write again what is deleted under it.
+    let _lock = if purge && paths.root().exists() {
+        Some(lock(paths).map_err(|error| Refused(format!("{error}: stop it first")))?)
+    } else {
+        None
+    };
+    if termux
+        .uninstall()
+        .with_context(|| format!("cannot remove {}", boot.display()))?
+    {
+        println!("Removed {}.", boot.display());
+    } else {
+        println!("There was no {}.", boot.display());
+    }
+    if purge {
+        android::purge(paths)
+            .with_context(|| format!("cannot delete all of {}", paths.root().display()))?;
+        println!("Deleted what the agent kept in {}.", paths.root().display());
+    } else {
+        println!("An agent that runs now goes on until it is stopped.");
+    }
+    println!("{STAYS_IN_THE_POOL}");
+    Ok(())
 }
 
 /// `paapeos-agent service`: what the Windows service control manager
@@ -743,16 +863,32 @@ async fn dispatch(cli: Cli, stop: Stop) -> anyhow::Result<()> {
             std::fs::create_dir_all(&dir)?;
             Ok(clap_mangen::generate_to(Cli::command(), &dir)?)
         }
-        Command::Install(_)
-        | Command::Uninstall { .. }
-        | Command::Service(_)
-        | Command::Upgrade(_) => {
-            bail!("this command does not run here")
+        // Only Android comes here with these two: see `program`.
+        Command::Install(args) => {
+            let agent = std::env::current_exe().context("cannot find this program's file")?;
+            install_in_termux(&Termux::current()?, &agent, &paths, args).await
         }
+        Command::Uninstall { purge, dry_run } => {
+            uninstall_in_termux(&Termux::current()?, &paths, purge, dry_run)
+        }
+        Command::Service(_) | Command::Upgrade(_) => bail!("this command does not run here"),
     }
 }
 
 async fn join(paths: &AgentPaths, args: JoinArgs) -> anyhow::Result<()> {
+    let state = join_pool(paths, args).await?;
+    println!(
+        "Joined {} as {} (machine {}). The credential is in {}.\nStart working with: paapeos-agent run",
+        state.server,
+        state.name,
+        state.machine,
+        paths.state_file().display()
+    );
+    Ok(())
+}
+
+/// Joins the pool as the options of the command line say.
+async fn join_pool(paths: &AgentPaths, args: JoinArgs) -> anyhow::Result<State> {
     let describe = args.describe;
     let ca_pem = match &describe.ca {
         Some(path) => Some(
@@ -761,7 +897,7 @@ async fn join(paths: &AgentPaths, args: JoinArgs) -> anyhow::Result<()> {
         ),
         None => None,
     };
-    let state = setup::join(
+    setup::join(
         paths,
         JoinOptions {
             url: args.url,
@@ -776,15 +912,7 @@ async fn join(paths: &AgentPaths, args: JoinArgs) -> anyhow::Result<()> {
             phone: describe.phone,
         },
     )
-    .await?;
-    println!(
-        "Joined {} as {} (machine {}). The credential is in {}.\nStart working with: paapeos-agent run",
-        state.server,
-        state.name,
-        state.machine,
-        paths.state_file().display()
-    );
-    Ok(())
+    .await
 }
 
 fn joined(paths: &AgentPaths) -> anyhow::Result<State> {
@@ -799,7 +927,7 @@ fn joined(paths: &AgentPaths) -> anyhow::Result<State> {
 /// The lock that keeps two `run`s from sharing one directory (they would
 /// take each other's session, and kill each other's work).
 fn lock(paths: &AgentPaths) -> anyhow::Result<std::fs::File> {
-    let path = paths.root().join("run.lock");
+    let path = paths.lock_file();
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -1113,6 +1241,90 @@ mod tests {
             .unwrap()
             .iter()
             .any(|a| a.contains("pe_enrol_x")));
+    }
+
+    fn install_args(args: &[&str]) -> InstallArgs {
+        let command = ["paapeos-agent", "install"].iter().chain(args);
+        match Cli::try_parse_from(command).unwrap().command {
+            Command::Install(args) => args,
+            _ => panic!("not install"),
+        }
+    }
+
+    /// What joining would leave, so that no server is needed.
+    fn state() -> State {
+        State {
+            server: "https://paapeos.example.org".into(),
+            machine: paapeos_core::pool::MachineId(3),
+            name: "phone".into(),
+            credential: "pe_machine_x".into(),
+            identity: identity::choose(None, None, None),
+            joined_unix: 1,
+            labels: Default::default(),
+            max_tasks: None,
+            storage_group: None,
+            ca_pem: None,
+            gpus: Vec::new(),
+            phone: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn in_termux_an_agent_that_joined_is_installed_and_removed_without_root() {
+        let home = std::env::temp_dir().join(format!("paapeos-termux-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let termux = Termux::new(&home, "/usr");
+        let paths = AgentPaths::new(home.join("agent"));
+        let agent = std::path::Path::new("/opt/paapeos-agent");
+        let refused = |result: anyhow::Result<()>| {
+            let error = result.unwrap_err();
+            assert!(error.downcast_ref::<Refused>().is_some(), "{error:#}");
+            error.to_string()
+        };
+
+        // Not joined, and nothing to join with.
+        let args = install_args(&["--url", "https://paapeos.example.org"]);
+        let why = refused(install_in_termux(&termux, agent, &paths, args).await);
+        assert!(why.contains(ENROLMENT_ENV), "{why}");
+        let args = install_args(&["--token", "pe_enrol_x"]);
+        refused(install_in_termux(&termux, agent, &paths, args).await);
+        let args = install_args(&["--upgrades", "patch"]);
+        let why = refused(install_in_termux(&termux, agent, &paths, args).await);
+        assert!(why.contains("only with systemd"), "{why}");
+        assert!(!home.exists(), "nothing was changed");
+
+        paths.create().unwrap();
+        state().save(&paths.state_file()).unwrap();
+        let args = install_args(&["--dry-run"]);
+        install_in_termux(&termux, agent, &paths, args)
+            .await
+            .unwrap();
+        assert!(!termux.boot_file().exists());
+        install_in_termux(&termux, agent, &paths, install_args(&[]))
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(termux.boot_file()).unwrap(),
+            termux.boot_script(agent, &paths)
+        );
+
+        // The credential goes only with --purge, and never under a running
+        // agent.
+        uninstall_in_termux(&termux, &paths, true, true).unwrap();
+        assert!(termux.boot_file().exists() && paths.state_file().exists());
+        let running = lock(&paths).unwrap();
+        refused(uninstall_in_termux(&termux, &paths, true, false));
+        assert!(termux.boot_file().exists() && paths.state_file().exists());
+        uninstall_in_termux(&termux, &paths, false, false).unwrap();
+        assert!(!termux.boot_file().exists() && paths.state_file().exists());
+        drop(running);
+        // Windows does not delete a file that is held open, as the lock is:
+        // Termux is never there.
+        if cfg!(unix) {
+            uninstall_in_termux(&termux, &paths, true, false).unwrap();
+            assert!(!paths.root().exists());
+        }
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
