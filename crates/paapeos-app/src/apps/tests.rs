@@ -275,8 +275,8 @@ async fn an_operator_installs_a_link_app_audited_and_published() {
         ]
     );
     assert_eq!(w.events().await, ["action_ran", "app_installed"]);
-    assert_eq!(w.apps.list().await.unwrap().len(), 1);
-    let detail = w.apps.detail("wiki").await.unwrap();
+    assert_eq!(w.apps.list(Some(&operator())).await.unwrap().len(), 1);
+    let detail = w.apps.detail("wiki", Some(&operator())).await.unwrap();
     assert_eq!(detail.manifests.len(), 1);
     // The same id twice is a conflict, recorded.
     let again = refusal(
@@ -306,7 +306,7 @@ async fn only_an_operator_installs_and_only_when_the_platform_is_on() {
             .unwrap_err(),
     );
     assert_eq!(refused.kind, AppRefusalKind::Off);
-    assert!(off.apps.list().await.unwrap().is_empty());
+    assert!(off.apps.list(Some(&operator())).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -439,7 +439,7 @@ async fn hostile_install_requests_are_refused_with_the_field() {
             .unwrap_err(),
     );
     assert_eq!(refused.field.as_deref(), Some("app.section"));
-    assert!(w.apps.list().await.unwrap().is_empty());
+    assert!(w.apps.list(Some(&operator())).await.unwrap().is_empty());
     assert!(w
         .audit()
         .await
@@ -505,7 +505,7 @@ async fn updates_move_forward_and_never_grant_more() {
     assert_eq!(narrowed.grants, Grants::default());
     assert_eq!(
         w.apps
-            .detail("personal-finance")
+            .detail("personal-finance", Some(&operator()))
             .await
             .unwrap()
             .manifests
@@ -866,7 +866,12 @@ async fn time_checks_health_and_reads_declared_events_once() {
     ], "next": "c-2"}));
     let tick = w.apps.tick().await.unwrap();
     assert_eq!((tick.checked, tick.changed, tick.events), (1, 1, 2));
-    let app = w.apps.detail("personal-finance").await.unwrap().app;
+    let app = w
+        .apps
+        .detail("personal-finance", Some(&operator()))
+        .await
+        .unwrap()
+        .app;
     assert_eq!(app.health, Some(Health::Up));
     assert_eq!(app.events_cursor.as_deref(), Some("c-2"));
     let page = w.store.read(0, 100).await.unwrap();
@@ -958,7 +963,7 @@ async fn nothing_is_installed_when_the_request_cannot_be_audited() {
     );
     let error = apps.install(&operator(), link_request()).await.unwrap_err();
     assert!(matches!(error, AppError::Unavailable(_)));
-    assert!(apps.list().await.unwrap().is_empty());
+    assert!(apps.list(Some(&operator())).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -1067,7 +1072,11 @@ async fn an_update_contacts_no_host_that_left_the_list() {
         narrowed.app.seen("/").is_empty(),
         "nothing was asked of the host"
     );
-    let kept = narrowed.apps.detail("personal-finance").await.unwrap();
+    let kept = narrowed
+        .apps
+        .detail("personal-finance", Some(&operator()))
+        .await
+        .unwrap();
     assert_eq!(kept.app.manifest.app.version.to_string(), "1.2.0");
 }
 
@@ -1149,7 +1158,7 @@ async fn a_change_whose_outcome_cannot_be_recorded_is_undone() {
         "{error:?}"
     );
     assert!(
-        w.apps.list().await.unwrap().is_empty(),
+        w.apps.list(Some(&operator())).await.unwrap().is_empty(),
         "nothing stays installed unaudited"
     );
     w.apps.install(&operator(), link_request()).await.unwrap();
@@ -1161,7 +1170,13 @@ async fn a_change_whose_outcome_cannot_be_recorded_is_undone() {
         matches!(&error, AppError::Unavailable(m) if m.contains("undone")),
         "{error:?}"
     );
-    assert!(w.apps.detail("wiki").await.unwrap().app.enabled());
+    assert!(w
+        .apps
+        .detail("wiki", Some(&operator()))
+        .await
+        .unwrap()
+        .app
+        .enabled());
     let narrower = UpdateRequest {
         grants: Some(Grants {
             notify: false,
@@ -1174,7 +1189,7 @@ async fn a_change_whose_outcome_cannot_be_recorded_is_undone() {
     assert!(apps.update(&operator(), "wiki", narrower).await.is_err());
     assert!(apps.remove(&operator(), "wiki").await.is_err());
     assert_eq!(
-        w.apps.list().await.unwrap().len(),
+        w.apps.list(Some(&operator())).await.unwrap().len(),
         1,
         "the removal was undone"
     );
@@ -1315,4 +1330,124 @@ async fn an_app_for_operators_vanishes_from_sections_search_and_screens_for_a_me
             .len(),
         1
     );
+}
+
+/// The apps of `w` as `who` has them under `rules`.
+fn ruled(w: &World, rules: &str, who: &Principal) -> Apps {
+    let policy: paapeos_core::access::AccessPolicy = toml::from_str(rules).unwrap();
+    let subject = paapeos_core::access::Subject::person(who);
+    w.apps.viewed(&Visible::new(&policy, &subject))
+}
+
+#[tokio::test]
+async fn an_app_hidden_by_a_rule_is_in_no_list_search_or_action() {
+    let w = world().await;
+    let manifest = Manifest::from_toml(HTTP).unwrap();
+    let action = manifest.actions[0].id.as_str().to_string();
+    let grants = Grants {
+        actions: vec![manifest.actions[0].id.clone()],
+        ..Grants::default()
+    };
+    w.install_http(grants).await;
+    w.app.json(
+        "/paapeos/v1/search",
+        json!({"results": [{"kind": "bill", "title": "Power", "url": "https://finance.example.com/p"}]}),
+    );
+    let id = "personal-finance";
+    let (owner, guest) = (operator(), viewer());
+    let as_ = |who| Texts {
+        caller: Some(who),
+        asker: &paapeos_core::people::NOBODY,
+        ..w.tx()
+    };
+    let calls = w.app.seen("/").len();
+
+    // For somebody else: also an operator does not see it.
+    let hidden = ruled(
+        &w,
+        "[apps.personal-finance.people]\nana = \"operate\"\n",
+        &owner,
+    );
+    assert!(hidden.list(Some(&owner)).await.unwrap().is_empty());
+    assert!(hidden.operable().await.unwrap().is_empty());
+    assert!(hidden
+        .search("power", &as_(&owner))
+        .await
+        .unwrap()
+        .hits
+        .is_empty());
+    let section = hidden
+        .section_screen("finance", &as_(&owner))
+        .await
+        .unwrap();
+    assert!(cards_of(&section).is_empty());
+    for error in [
+        hidden.detail(id, Some(&owner)).await.unwrap_err(),
+        hidden.screen(id, "budget", &as_(&owner)).await.unwrap_err(),
+        hidden
+            .run_action(&owner, id, &action, Map::new(), "en")
+            .await
+            .unwrap_err(),
+    ] {
+        let refusal = refusal(error);
+        assert_eq!(refusal.kind, AppRefusalKind::NotFound);
+        assert_eq!(refusal.message, format!("no app \"{id}\" is installed"));
+    }
+    assert_eq!(w.app.seen("/").len(), calls, "it was not even asked");
+
+    // Known by name: listed without its address, and nothing it holds.
+    let known = ruled(
+        &w,
+        "[apps.personal-finance]\nhousehold = \"discover\"\n",
+        &guest,
+    );
+    let list = known.list(Some(&guest)).await.unwrap();
+    assert_eq!((list.len(), &list[0].endpoint), (1, &None));
+    assert!(known.detail(id, Some(&guest)).await.is_err());
+    assert!(known
+        .search("power", &as_(&guest))
+        .await
+        .unwrap()
+        .hits
+        .is_empty());
+    let section = known.section_screen("finance", &as_(&guest)).await.unwrap();
+    assert_eq!(cards_of(&section).len(), 1);
+    assert_eq!(w.app.seen("/").len(), calls);
+
+    // Read without operate: an operator reads it and does not act on it.
+    let read = ruled(
+        &w,
+        "[apps.personal-finance]\nhousehold = \"read\"\n",
+        &owner,
+    );
+    assert_eq!(
+        read.search("power", &as_(&owner)).await.unwrap().hits.len(),
+        1
+    );
+    assert!(read.operable().await.unwrap().is_empty());
+    let refused = read
+        .run_action(&owner, id, &action, Map::new(), "en")
+        .await
+        .unwrap_err();
+    assert_eq!(refusal(refused).kind, AppRefusalKind::Forbidden);
+}
+
+#[tokio::test]
+async fn a_rule_replaces_the_audience_of_an_app() {
+    let w = world().await;
+    let manifest = LINK.replace(
+        "section = \"apps\"",
+        "section = \"apps\"\naudience = \"operator\"",
+    );
+    let request = InstallRequest {
+        manifest: Some(manifest),
+        ..InstallRequest::default()
+    };
+    w.apps.install(&operator(), request).await.unwrap();
+    let kid = member();
+    assert!(w.apps.list(Some(&kid)).await.unwrap().is_empty());
+    assert!(w.apps.list(Some(&viewer())).await.unwrap().is_empty());
+    let granted = ruled(&w, "[apps.wiki.people]\nkid = \"open\"\n", &kid);
+    assert_eq!(granted.list(Some(&kid)).await.unwrap().len(), 1);
+    assert!(granted.detail("wiki", Some(&kid)).await.is_ok());
 }

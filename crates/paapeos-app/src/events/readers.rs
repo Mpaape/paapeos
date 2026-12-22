@@ -1,0 +1,223 @@
+//! Whom an event may be told to (ADR 49).
+//!
+//! An event names what it is about, so the rules of `[access]` are asked
+//! about it wherever somebody is told of one: the event log and its stream,
+//! the notification centre when it delivers and when it is read, and the
+//! relay into messages. They all ask [`Readers`], which holds the rules in
+//! force now: a rule saved in Settings applies to the next event, also of a
+//! stream opened before it.
+
+use crate::access::Visible;
+use paapeos_core::access::{AccessPolicy, Level, Subject};
+use paapeos_core::events::{Event, EventKind};
+use paapeos_core::model::{Audience, Principal, Role};
+use paapeos_core::ports::{AppStore, ProviderResult};
+use paapeos_core::roster::Roster;
+use std::collections::HashMap;
+use std::sync::{Arc, PoisonError, RwLock};
+
+/// The rules and the people of the house, as they are now.
+#[derive(Default)]
+pub struct Readers {
+    policy: RwLock<Arc<AccessPolicy>>,
+    roster: Option<Arc<RwLock<Roster>>>,
+    apps: Option<Arc<dyn AppStore>>,
+}
+
+/// One reader of events, with what they see of the house.
+pub(crate) struct Reader {
+    visible: Visible,
+    /// The name their own actions carry.
+    name: Option<String>,
+    /// `None` when nobody here knows it: then no audience refuses them.
+    role: Option<Role>,
+}
+
+/// The audience of each installed app some events are about.
+type Audiences = HashMap<String, Audience>;
+
+/// The installed app `event` is about, and how far somebody has to get with
+/// it to be told.
+fn app_of(event: &EventKind) -> Option<(&str, Level)> {
+    match event {
+        EventKind::HealthChanged { subject, .. } => {
+            Some((subject.strip_prefix("app:")?, Level::Discover))
+        }
+        EventKind::AppInstalled { app, .. }
+        | EventKind::AppUpdated { app, .. }
+        | EventKind::AppRemoved { app, .. }
+        | EventKind::AppStateChanged { app, .. } => Some((app.as_str(), Level::Discover)),
+        // What the app wrote is what it holds.
+        EventKind::AppEvent { app, .. } => Some((app.as_str(), Level::Read)),
+        _ => None,
+    }
+}
+
+impl Reader {
+    fn shows(&self, event: &EventKind, audiences: &Audiences) -> bool {
+        if let Some((app, level)) = app_of(event) {
+            return match self.visible.app(app) {
+                Some(granted) => granted >= level,
+                None => {
+                    // One removed since has no audience left to ask.
+                    let audience = audiences.get(app).copied().unwrap_or_default();
+                    self.role.is_none_or(|role| role.reaches(audience))
+                }
+            };
+        }
+        match event {
+            EventKind::HealthChanged { subject, .. } => {
+                self.visible.allows(subject, None, Level::Discover)
+            }
+            // The target is free text that names services and apps in many
+            // ways, so it is not guessed whether a hidden one is in it.
+            EventKind::ActionRan { actor, .. } => {
+                !self.visible.hides() || self.name.as_deref() == Some(actor)
+            }
+            // About no service or app; and a private notice or a message is
+            // already its one reader's.
+            _ => true,
+        }
+    }
+}
+
+impl Readers {
+    /// Readers with no rules yet: `roster` says who the people are, and
+    /// `apps` what audience an installed app has.
+    #[must_use]
+    pub fn new(roster: Option<Arc<RwLock<Roster>>>, apps: Option<Arc<dyn AppStore>>) -> Readers {
+        Readers {
+            policy: RwLock::default(),
+            roster,
+            apps,
+        }
+    }
+
+    /// The rules from now on.
+    pub fn set_access(&self, policy: AccessPolicy) {
+        *self.policy.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(policy);
+    }
+
+    fn policy(&self) -> Arc<AccessPolicy> {
+        self.policy
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Who asks with a request.
+    pub(super) fn caller(&self, subject: &Subject<'_>) -> Reader {
+        Reader {
+            visible: Visible::new(&self.policy(), subject),
+            name: subject.principal().map(|who| who.name.clone()),
+            role: Some(subject.principal().map_or(Role::Viewer, |who| who.role)),
+        }
+    }
+
+    /// The person `name` of the roster, when that is who has `generation`.
+    /// Anybody else is a stranger: people who sign in with the identity
+    /// provider are not in the roster, and what the provider says of them
+    /// is only known while they are signed in.
+    fn person(&self, name: &str, generation: Option<u64>) -> Option<Reader> {
+        let roster = self.roster.as_ref()?;
+        let roster = roster.read().unwrap_or_else(PoisonError::into_inner);
+        let person = roster.get(name)?;
+        if generation.is_some_and(|generation| generation != person.generation) {
+            return Some(Reader {
+                visible: Visible::of_a_stranger(&self.policy(), None),
+                name: None,
+                role: None,
+            });
+        }
+        Some(self.caller(&Subject::person(&Principal {
+            name: name.to_string(),
+            role: person.role,
+        })))
+    }
+
+    fn stranger(&self, name: Option<&str>) -> Reader {
+        Reader {
+            visible: Visible::of_a_stranger(&self.policy(), name),
+            name: name.map(str::to_string),
+            role: None,
+        }
+    }
+
+    /// The owner of a notification centre, by their
+    /// [`state_key`](paapeos_core::roster::state_key).
+    pub(super) fn subscriber(&self, key: &str) -> Reader {
+        let recycled = key
+            .rsplit_once('#')
+            .and_then(|(name, generation)| Some((name, generation.parse().ok()?)));
+        recycled
+            .and_then(|(name, generation)| self.person(name, Some(generation)))
+            .or_else(|| self.person(key, Some(0)))
+            .unwrap_or_else(|| self.stranger(Some(key)))
+    }
+
+    /// Who a message goes to: a person by name, or nobody known (`None`) at
+    /// the end of an address.
+    pub(crate) fn recipient(&self, name: Option<&str>) -> Reader {
+        name.and_then(|name| self.person(name, None))
+            .unwrap_or_else(|| self.stranger(name))
+    }
+
+    /// Whether `reader` may be told of `event`.
+    ///
+    /// # Errors
+    ///
+    /// When it is about an app and the app store cannot be read.
+    pub(crate) async fn tells(&self, reader: &Reader, event: &EventKind) -> ProviderResult<bool> {
+        let audiences = self.audiences([event]).await?;
+        Ok(reader.shows(event, &audiences))
+    }
+
+    /// Those of `items` that `reader` may be told of, each about the event
+    /// `of` it.
+    pub(super) async fn keep<T>(
+        &self,
+        reader: &Reader,
+        mut items: Vec<T>,
+        of: fn(&T) -> &EventKind,
+    ) -> ProviderResult<Vec<T>> {
+        let audiences = self.audiences(items.iter().map(of)).await?;
+        items.retain(|item| reader.shows(of(item), &audiences));
+        Ok(items)
+    }
+
+    /// Those of `events` that `subject` may read, by the rules of now.
+    ///
+    /// # Errors
+    ///
+    /// When some are about apps and the app store cannot be read.
+    pub async fn shown(
+        &self,
+        subject: &Subject<'_>,
+        events: Vec<Event>,
+    ) -> ProviderResult<Vec<Event>> {
+        self.keep(&self.caller(subject), events, |event| &event.kind)
+            .await
+    }
+
+    /// The audiences of the installed apps, when an event is about one.
+    async fn audiences<'a>(
+        &self,
+        events: impl IntoIterator<Item = &'a EventKind>,
+    ) -> ProviderResult<Audiences> {
+        let Some(apps) = &self.apps else {
+            return Ok(Audiences::new());
+        };
+        if !events.into_iter().any(|event| app_of(event).is_some()) {
+            return Ok(Audiences::new());
+        }
+        Ok(apps
+            .apps()
+            .await?
+            .into_iter()
+            .map(|record| {
+                let app = &record.app.manifest.app;
+                (app.id.as_str().to_string(), app.audience)
+            })
+            .collect())
+    }
+}

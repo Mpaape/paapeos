@@ -339,6 +339,12 @@ impl<'a> Subject<'a> {
         }
     }
 
+    /// Who they are signed in as, when they are.
+    #[must_use]
+    pub fn principal(&self) -> Option<&'a Principal> {
+        self.principal
+    }
+
     /// A program of `kind` signed in as `principal`, acting for the person
     /// `owner`: who approved the device, or who issued the credential.
     #[must_use]

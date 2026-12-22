@@ -16,6 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use paapeos_app::apps::{AppError, Apps};
 use paapeos_app::events::{Notifier, StreamsFull, STREAMS_MAX, STREAMS_PER_HOLDER};
+use paapeos_core::access::Subject;
 use paapeos_core::api::apps::{
     ActionRequest, AppList, AppRefusal, AppRefusalKind, InstallRequest, MarkRead, Marked,
     NotificationList, Sections, Subscriptions, UpdateRequest,
@@ -222,14 +223,20 @@ pub(crate) async fn section_page(
 // -------------------------------------------------------------------- apps
 
 /// `GET /api/v1/apps/installed`.
-pub(crate) async fn list(State(state): State<Shared>) -> Answer {
+pub(crate) async fn list(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Answer {
     let Some(apps) = state.service.installed_apps() else {
         return Ok(ok(AppList {
             enabled: false,
             apps: Vec::new(),
         }));
     };
-    let list = apps.list().await.map_err(failure)?;
+    let list = apps
+        .list(caller.principal.as_ref())
+        .await
+        .map_err(failure)?;
     Ok(ok(AppList {
         enabled: apps.enabled(),
         apps: list,
@@ -237,8 +244,16 @@ pub(crate) async fn list(State(state): State<Shared>) -> Answer {
 }
 
 /// `GET /api/v1/apps/installed/{id}`.
-pub(crate) async fn detail(State(state): State<Shared>, Path(id): Path<String>) -> Answer {
-    apps(&state)?.detail(&id).await.map(ok).map_err(failure)
+pub(crate) async fn detail(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    Path(id): Path<String>,
+) -> Answer {
+    apps(&state)?
+        .detail(&id, caller.principal.as_ref())
+        .await
+        .map(ok)
+        .map_err(failure)
 }
 
 /// `POST /api/v1/apps/installed`.
@@ -419,16 +434,22 @@ pub(crate) struct EventsQuery {
     limit: Option<usize>,
 }
 
-/// `GET /api/v1/events?after=&limit=`: a page of the event log.
+/// Who reads events, for the rules (ADR 49): nobody, when it is not said.
+fn reader(caller: &Caller) -> Subject<'_> {
+    caller.subject().unwrap_or_else(Subject::nobody)
+}
+
+/// `GET /api/v1/events?after=&limit=`: a page of the event log, without what
+/// the caller may not be told of.
 pub(crate) async fn events(
     State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
     Query(query): Query<EventsQuery>,
 ) -> Answer {
     let notifier = notifier(&state)?;
     let after = query.after.unwrap_or(0);
     notifier
-        .bus()
-        .read(after, query.limit.unwrap_or(100))
+        .read(&reader(&caller), after, query.limit.unwrap_or(100))
         .await
         .map(ok)
         .map_err(|error| failure(AppError::Unavailable(error.to_string())))
@@ -504,6 +525,7 @@ pub(crate) async fn stream(
     Query(query): Query<EventsQuery>,
 ) -> Answer {
     let bus = notifier(&state)?.bus().clone();
+    let readers = notifier(&state)?.readers().clone();
     let credential = Credential::of(&caller, &headers);
     // Callers are counted by name; everyone without one (open mode)
     // shares one name, so they cannot take what signed-in callers need.
@@ -535,8 +557,8 @@ pub(crate) async fn stream(
     let subscription = bus.subscribe(after);
     let until = tokio::time::Instant::now() + STREAM_LIFETIME;
     let stream = futures::stream::unfold(
-        (subscription, slot, state, credential),
-        move |(mut subscription, slot, state, credential)| async move {
+        (subscription, slot, state, credential, readers, caller),
+        move |(mut subscription, slot, state, credential, readers, caller)| async move {
             loop {
                 // A stream ends at its lifetime, and before sending anything
                 // once its caller is no longer signed in; the client comes
@@ -548,11 +570,15 @@ pub(crate) async fn stream(
                 }
                 match next {
                     None => return None,
-                    Some(Ok(page)) => {
+                    Some(Ok(mut page)) => {
+                        // By the rules of now, not of when it was opened. If
+                        // they cannot be asked, the client comes back with
+                        // the last event it was sent.
+                        page.events = readers.shown(&reader(&caller), page.events).await.ok()?;
                         let events = sse_events(&page);
                         return Some((
                             futures::stream::iter(events),
-                            (subscription, slot, state, credential),
+                            (subscription, slot, state, credential, readers, caller),
                         ));
                     }
                     // The log could not be read: try again shortly; the
@@ -592,7 +618,12 @@ pub(crate) async fn notifications(
     let who = principal(&caller, &headers)?;
     let owner = paapeos_core::roster::state_key(&who.name, caller.generation);
     let (notifications, unread) = notifier(&state)?
-        .list(&owner, query.unread, query.limit.unwrap_or(50))
+        .list_for(
+            &reader(&caller),
+            &owner,
+            query.unread,
+            query.limit.unwrap_or(50),
+        )
         .await
         .map_err(|error| failure(AppError::Unavailable(error.to_string())))?;
     Ok(ok(NotificationList {
