@@ -29,16 +29,19 @@ fn canonical(text: &str) -> Option<Url> {
 /// is damaged, which is never an error: the client asks again.
 #[must_use]
 pub fn load(directory: &Path) -> Option<Url> {
+    canonical(&read(directory, FILE, MAX_BYTES)?)
+}
+
+/// The text of the file `name` in `directory`, when it is there and holds
+/// at most `most` bytes.
+pub(crate) fn read(directory: &Path, name: &str, most: usize) -> Option<String> {
     let mut text = String::new();
-    File::open(directory.join(FILE))
+    File::open(directory.join(name))
         .ok()?
-        .take(MAX_BYTES as u64 + 1)
+        .take(most as u64 + 1)
         .read_to_string(&mut text)
         .ok()?;
-    if text.len() > MAX_BYTES {
-        return None;
-    }
-    canonical(&text)
+    (text.len() <= most).then_some(text)
 }
 
 /// Keeps `server` in `directory`, replacing the file as a whole.
@@ -68,8 +71,8 @@ pub fn was_used(directory: &Path, ticket: &str) -> bool {
     fs::read(directory.join(USED)).is_ok_and(|kept| kept[..] == Sha256::digest(ticket)[..])
 }
 
-/// Writes the file `name` of `directory` as a whole.
-fn replace(directory: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+/// Writes the file `name` in `directory`, replacing it as a whole.
+pub(crate) fn replace(directory: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
     fs::create_dir_all(directory)?;
     let path = directory.join(name);
     let temporary = path.with_extension("new");

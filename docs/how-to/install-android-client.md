@@ -100,6 +100,43 @@ admitted. End the device from the server's device list to revoke it: at its
 next request the app confirms this with the server, forgets the credential
 and asks to sign in again. A network failure does not erase it.
 
+## Updates
+
+When the shell opens, at most once every twelve hours, the app asks the
+server it is signed in to whether it offers a newer version of the Android
+client. It asks no other server, and downloads nothing before you say so. A
+server that keeps no Android client, or is too old to offer one, changes
+nothing in the app.
+
+When there is a newer version, a page says which one and how large it is:
+
+- **Update** downloads it and opens Android's installer. The download can be
+  cancelled, and tried again when it fails. You stay signed in.
+- **Later** opens the shell. The app offers it again at a later look.
+- **Do not remind me of this version** silences that version. The one after
+  it is offered again.
+
+The first time, Android asks you to allow paapeOS to install applications:
+allow it in the screen it leads to and go back. If nothing is installed,
+press **Update** again. You may take the permission away afterwards.
+
+To look by hand, press **Look for a newer version** on the page that asks for
+the server's address, which **Change the server** shows. It asks the server
+the app last signed in to, and also offers a version you silenced.
+
+Before it opens the installer, the app checks that the file:
+
+- has the size and the SHA-256 the server said;
+- is the paapeOS application, in the version offered, and newer than the one
+  installed;
+- is signed with the same key as the one installed.
+
+A file that fails a check is removed, and the page says which one failed,
+with a link to the release's page when there is one. From there you can
+[install the package yourself](#install-from-a-release). Android checks the
+key again when it installs. A debug build is signed with another key, so it
+cannot update to a release: remove it first.
+
 ## Build the APK from source
 
 What follows makes the debug build. The packages of a release are made by

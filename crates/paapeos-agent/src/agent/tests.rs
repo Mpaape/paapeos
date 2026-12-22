@@ -77,6 +77,10 @@ struct Script {
     conflicting_reports: Mutex<u32>,
     incarnation: AtomicU64,
     events: Mutex<Vec<Event>>,
+    /// The agent version heartbeats name.
+    upgrade: Mutex<Option<String>>,
+    /// How often work was asked for.
+    polls: AtomicU64,
     /// Lease two seconds ([`SHORT_LEASE`]) instead of [`LONG_LEASE`].
     short_lease: AtomicBool,
 }
@@ -231,7 +235,7 @@ async fn heartbeat(Axum(fake): Axum<Fake>, Json(body): Json<HeartbeatRequest>) -
         cancel,
         sample_ignored: false,
         timing: fake.timing(),
-        upgrade: None,
+        upgrade: fake.upgrade.lock().unwrap().clone(),
     })
     .into_response()
 }
@@ -240,6 +244,7 @@ async fn work(Axum(fake): Axum<Fake>, Json(body): Json<WorkRequest>) -> Response
     if fake.mode() == Mode::Unreachable {
         return unreachable();
     }
+    fake.polls.fetch_add(1, Ordering::SeqCst);
     let next = fake.work.lock().unwrap().pop_front();
     let work = match next {
         Some(mut dispatch) => {
@@ -348,6 +353,11 @@ impl Running {
 
     /// An agent whose machine has `git` (a program of the test's).
     async fn start_with_git(fake: Fake, git: Option<PathBuf>) -> Running {
+        Running::start_with(fake, git, UpgradeMode::Off).await
+    }
+
+    /// An agent whose owner lets it upgrade as far as `upgrades`.
+    async fn start_with(fake: Fake, git: Option<PathBuf>, upgrades: UpgradeMode) -> Running {
         let url = serve(fake.clone()).await;
         let dir = TempDir::new("agent");
         let paths = AgentPaths::new(dir.0.join("agent"));
@@ -382,6 +392,7 @@ impl Running {
             log_buffer_bytes: 1 << 20,
             hidden: vec![CREDENTIAL.into()],
             load: crate::facts::Load::Measured,
+            upgrades,
         });
         let (stop, shutdown) = watch::channel(false);
         let agent = tokio::spawn(agent.run(shutdown));
@@ -1090,4 +1101,56 @@ fn backoff_doubles_up_to_its_maximum() {
     }
     backoff.reset();
     assert!(backoff.wait() <= Duration::from_millis(1210));
+}
+
+/// How often work was asked for.
+fn polls(fake: &Script) -> u64 {
+    fake.polls.load(Ordering::SeqCst)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_upgrade_waits_for_what_runs_and_takes_no_more_work() {
+    let fake = Fake::default();
+    let running = Running::start_with(fake.clone(), None, UpgradeMode::Any).await;
+    let go = running.marker("go");
+    let request = running.dir.0.join("agent").join("upgrade.request");
+    fake.work.lock().unwrap().push_back(dispatch(shell(
+        "while [ ! -e \"$GO\" ]; do sleep 0.1; done",
+        vec![EnvVar::plain("GO", &go.display().to_string())],
+    )));
+    running
+        .until(15, "the start", |fake| fake.starts() == 1)
+        .await;
+    *fake.upgrade.lock().unwrap() = Some("999.0.0".into());
+    // Two heartbeats later the answer was read, and the last poll is over.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let asked = polls(&fake);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(polls(&fake), asked, "it asks for no more work");
+    assert!(!request.exists(), "an attempt still runs");
+    std::fs::write(&go, "").unwrap();
+    running.until(15, "the request", |_| request.exists()).await;
+    assert_eq!(fake.reports().len(), 1, "what ran was reported first");
+    assert_eq!(std::fs::read_to_string(&request).unwrap(), "999.0.0");
+    // Nobody takes it: it is withdrawn, not asked again, and work goes on.
+    running
+        .until(15, "work again", |fake| polls(fake) > asked)
+        .await;
+    assert!(!request.exists());
+    running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_machine_that_did_not_opt_in_ignores_the_version_named() {
+    let fake = Fake::default();
+    *fake.upgrade.lock().unwrap() = Some("999.0.0".into());
+    let running = Running::start(fake.clone()).await;
+    running.online().await;
+    let asked = polls(&fake);
+    running
+        .until(15, "more polls", |fake| polls(fake) > asked + 5)
+        .await;
+    assert!(!running.dir.0.join("agent").join("upgrade.request").exists());
+    running.stop().await.unwrap();
 }

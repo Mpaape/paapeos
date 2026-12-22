@@ -181,7 +181,7 @@ pub fn plan(system: System, places: &Places, exe: &Path) -> Plan {
                 items: vec![
                     Item::File {
                         path: icon.clone(),
-                        contents: ico(ICON_PNG),
+                        contents: windows_icon(),
                     },
                     Item::Shortcut {
                         path: places.start_menu.join(format!("{NAME}.lnk")),
@@ -292,6 +292,13 @@ fn info_plist() -> String {
 </dict>\n\
 </plist>\n"
     )
+}
+
+/// The program's icon as a Windows icon file (`.ico`), which the MSI
+/// carries for its shortcut.
+#[must_use]
+pub fn windows_icon() -> Vec<u8> {
+    ico(ICON_PNG)
 }
 
 /// An icon file holding one PNG image (Windows Vista and later read it).

@@ -10,6 +10,13 @@ paapeOS does not do this for them, and it is not an identity provider
 itself ([ADR 17](../adr/0017-single-sign-on.md) says why): each app trusts
 the provider directly. There are two ways; pick per app.
 
+Single sign-on keeps identities separate: each person enters each app as
+themselves. Hiding an app from somebody in paapeOS does not do that; the app
+still decides who gets in at its own address. The column "Accounts" of [the
+adapters reference](../reference/adapters.md#summary) says which products have
+accounts of their own. One that has a single login, or none, can only be
+closed to a person by the reverse proxy (way 2 below).
+
 ## Choose a way
 
 | The app… | Use |

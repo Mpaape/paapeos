@@ -1,9 +1,12 @@
 //! Android entry point for the native Wry shell.
 
+mod updates;
+
 use crate::auth::Next;
 use crate::entry::Entry;
 use crate::links::{self, Listing, Step, View};
-use crate::page::{render, Problem, Screen};
+use crate::page::{render, render_remembering, Problem, Screen};
+use crate::update::{self, Answer, Cancel, Failure};
 use crate::vault::AndroidVault;
 use jni::objects::{JObject, JString, JValue};
 use jni::JNIEnv;
@@ -18,7 +21,7 @@ use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::android::WindowBuilderExtAndroid;
 use tao::window::WindowBuilder;
-use wry::{NewWindowResponse, WebViewBuilder, WebViewExtAndroid};
+use wry::{NewWindowResponse, PageLoadEvent, WebViewBuilder, WebViewExtAndroid};
 
 #[allow(unsafe_code)]
 fn android_setup(
@@ -46,6 +49,14 @@ enum ShellEvent {
     Link(String),
     /// What an attempt's server declares, read for the link at this address.
     Listed(u64, String, Result<Listing, ClientError>),
+    /// What a page about updates asks.
+    Update(update::Message),
+    /// What an attempt's look for a newer version ended in.
+    Looked(u64, updates::Source, Answer),
+    /// A script for the page of a download, while nobody cancels it.
+    Script(Cancel, String),
+    /// How a download ended.
+    Fetched(Cancel, Result<std::path::PathBuf, Failure>),
 }
 
 /// The shell that is open.
@@ -328,11 +339,16 @@ struct State {
     listing: Option<(Instant, Listing)>,
     /// Screens and browser tabs open at a bounded pace.
     pace: Pace,
+    updating: updates::Updating,
 }
 
 impl State {
     fn page(&self, screen: &Screen) -> String {
-        render(screen, &self.i18n, self.lang)
+        if matches!(screen, Screen::Address { .. }) && updates::remembered().is_some() {
+            render_remembering(screen, &self.i18n, self.lang)
+        } else {
+            render(screen, &self.i18n, self.lang)
+        }
     }
 
     /// Withdraws the shell, its credential and any attempt under way.
@@ -340,6 +356,7 @@ impl State {
         self.attempt += 1;
         *self.session.lock().unwrap_or_else(PoisonError::into_inner) = None;
         self.listing = None;
+        self.updating = updates::Updating::default();
         self.bridge = None;
         self.own_page.store(true, Ordering::SeqCst);
     }
@@ -439,6 +456,13 @@ impl State {
         None
     }
 
+    /// Loads the shell drawn from `local`.
+    fn load_shell(&self, webview: &wry::WebView, local: &Url) {
+        let url = local.join("shell").unwrap_or_else(|_| local.clone());
+        self.own_page.store(false, Ordering::SeqCst);
+        let _ = webview.load_url(url.as_str());
+    }
+
     async fn open(&mut self, webview: &wry::WebView, server: Url, credential: Option<String>) {
         // The bridge calls this from its own tasks.
         let proxy = Mutex::new(self.proxy.clone());
@@ -454,19 +478,15 @@ impl State {
                 if let Ok(vault) = AndroidVault::from_android_context() {
                     let _ = crate::place::save(vault.directory(), &server);
                 }
-                let url = next
-                    .local()
-                    .join("shell")
-                    .unwrap_or_else(|_| next.local().clone())
-                    .to_string();
+                let local = next.local().clone();
                 *self.session.lock().unwrap_or_else(PoisonError::into_inner) = Some(Session {
                     server,
-                    local: next.local().clone(),
+                    local: local.clone(),
                     credential: kept,
                 });
                 self.bridge = Some(next);
-                self.own_page.store(false, Ordering::SeqCst);
-                let _ = webview.load_url(&url);
+                self.load_shell(webview, &local);
+                self.look(false);
             }
             Err(reason) => self.show(
                 webview,
@@ -501,6 +521,7 @@ fn run_shell() {
         .ok()
         .and_then(|vault| crate::place::load(vault.directory()))
         .and_then(|server| crate::entry::parse(server.as_str()).ok());
+    updates::clean();
     let mut state = State {
         i18n: I18n::load().expect("the embedded translations"),
         lang: crate::page::language(system_language().as_deref()),
@@ -513,6 +534,7 @@ fn run_shell() {
         runtime: runtime.handle().clone(),
         listing: None,
         pace: links::pace(),
+        updating: updates::Updating::default(),
     };
     // The first run asks for the address; later ones go to the server.
     let first = match &remembered {
@@ -540,6 +562,22 @@ fn run_shell() {
                 stays
             }
         })
+        // Android's Back returns from a page about an update to the shell
+        // without asking anybody: the page that starts says whose it is.
+        // Otherwise the shell's links would leave for the browser, with the
+        // shell's private origin.
+        .with_on_page_load_handler({
+            let session = session.clone();
+            let own_page = own_page.clone();
+            move |event, address| {
+                if matches!(event, PageLoadEvent::Started) {
+                    let shell = current(&session)
+                        .zip(Url::parse(&address).ok())
+                        .is_some_and(|(open, page)| links::is_shell(&page, &open.local));
+                    own_page.store(!shell, Ordering::SeqCst);
+                }
+            }
+        })
         // Android's web view has one window and navigates it instead; should
         // it ever ask for another, the same rules answer.
         .with_new_window_req_handler({
@@ -551,12 +589,17 @@ fn run_shell() {
         })
         .with_ipc_handler({
             let proxy = proxy.clone();
-            move |request| {
-                // The server's pages never move the client elsewhere.
-                if !own_page.load(Ordering::SeqCst) {
+            move |request: wry::http::Request<String>| {
+                // The server's pages never move the client elsewhere, nor
+                // while a page of the client's own takes the shell's place.
+                let from_shell = current(&session)
+                    .is_some_and(|open| request.uri().host() == open.local.host_str());
+                if from_shell || !own_page.load(Ordering::SeqCst) {
                     return;
                 }
-                if let Some(message) = read_message(request.body()) {
+                if let Some(message) = update::read_message(request.body()) {
+                    let _ = proxy.send_event(ShellEvent::Update(message));
+                } else if let Some(message) = read_message(request.body()) {
                     let _ = proxy.send_event(ShellEvent::Message(message));
                 }
             }
@@ -588,6 +631,18 @@ fn run_shell() {
                 }
             }
             Event::UserEvent(ShellEvent::Message(message)) => state.message(&webview, message),
+            Event::UserEvent(ShellEvent::Update(message)) => state.update(&webview, message),
+            Event::UserEvent(ShellEvent::Looked(attempt, source, answer))
+                if attempt == state.attempt =>
+            {
+                state.looked(&webview, source, answer);
+            }
+            Event::UserEvent(ShellEvent::Script(download, script)) if !download.is_cancelled() => {
+                let _ = webview.evaluate_script(&script);
+            }
+            Event::UserEvent(ShellEvent::Fetched(download, result)) if !download.is_cancelled() => {
+                state.fetched(&webview, result);
+            }
             Event::UserEvent(ShellEvent::Link(address)) => {
                 service = state.follow(&webview, &address);
             }

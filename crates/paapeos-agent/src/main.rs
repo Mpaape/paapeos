@@ -10,7 +10,7 @@ use paapeos_agent::setup::{self, client, JoinOptions, RunOptions};
 use paapeos_agent::status::Status;
 use paapeos_agent::{identity, AgentError, AgentPaths, State};
 use paapeos_core::model::time::{now_unix, rfc3339};
-use paapeos_core::pool::Registration;
+use paapeos_core::pool::{InstallSettings, Registration, UpgradeMode};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -79,6 +79,10 @@ enum Command {
     /// Run as a Windows service (the service control manager starts this).
     #[command(hide = true)]
     Service(RunArgs),
+    /// Do the upgrade this machine's agent asked for, as root: what
+    /// `paapeos-agent-upgrade.service` runs (Linux with systemd).
+    #[command(hide = true)]
+    Upgrade(UpgradeArgs),
     /// Write the manual pages, one per command, into a directory.
     Man {
         /// The directory; made when it does not exist.
@@ -118,9 +122,65 @@ struct InstallArgs {
     /// How the machine describes itself, as with `join`.
     #[command(flatten)]
     describe: Describe,
+    /// How far the agent may upgrade itself when the server asks for it:
+    /// `patch` within its minor version, `minor` within its major version,
+    /// `any` to any newer release; only to releases the project signed.
+    /// `off` on a first install; left as it was when not given. Linux with
+    /// systemd only.
+    #[arg(long, value_enum)]
+    upgrades: Option<Limit>,
+    /// Where upgrades are downloaded from, one directory per version
+    /// (`URL/v1.2.3/`): a mirror of the project's releases, which must
+    /// carry the same signature. The project's releases when not given.
+    #[arg(long, value_name = "URL", requires = "upgrades")]
+    upgrades_from: Option<String>,
     /// Print the plan and change nothing.
     #[arg(long)]
     dry_run: bool,
+}
+
+/// How far an upgrade may go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum Limit {
+    /// No upgrades.
+    Off,
+    /// Newer patches of the minor version it runs.
+    Patch,
+    /// Newer minor versions and patches of the major version it runs.
+    Minor,
+    /// Any newer release.
+    Any,
+}
+
+impl Limit {
+    fn mode(self) -> UpgradeMode {
+        match self {
+            Limit::Off => UpgradeMode::Off,
+            Limit::Patch => UpgradeMode::Patch,
+            Limit::Minor => UpgradeMode::Minor,
+            Limit::Any => UpgradeMode::Any,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Limit::Off => "off",
+            Limit::Patch => "patch",
+            Limit::Minor => "minor",
+            Limit::Any => "any",
+        }
+    }
+}
+
+/// Options of `upgrade`, which root's unit holds.
+#[derive(clap::Args)]
+struct UpgradeArgs {
+    /// How far from the installed version an upgrade may go.
+    #[arg(long, value_enum)]
+    within: Limit,
+    /// Where the release files are; the project's releases when not given.
+    #[arg(long, value_name = "URL")]
+    from: Option<String>,
 }
 
 /// How a joining machine describes itself (`join` and `install`).
@@ -269,6 +329,7 @@ fn program() -> i32 {
             std::process::exit(uninstall(purge, dry_run))
         }
         Command::Service(args) => std::process::exit(service(cli.dir, args)),
+        Command::Upgrade(args) => std::process::exit(upgrade(&args)),
         command => Cli {
             dir: cli.dir,
             command,
@@ -336,6 +397,10 @@ fn service_description() -> paapeos_service::Description {
         openrc_script: include_str!("../../../deploy/agent/paapeos-agent.openrc"),
         launchd_plist: include_str!("../../../deploy/agent/paapeos-agent.plist"),
         systemd_dynamic_user: false,
+        upgrade: Some(paapeos_service::UpgradeUnits {
+            path: include_str!("../../../deploy/agent/paapeos-agent-upgrade.path"),
+            service: include_str!("../../../deploy/agent/paapeos-agent-upgrade.service"),
+        }),
         config: None,
         marker: Some("state.toml"),
         stop_timeout: Duration::from_secs(60),
@@ -367,12 +432,166 @@ fn after_install(layout: &paapeos_service::Layout) -> Vec<String> {
     )]
 }
 
+/// The address of a mirror, without its last slash, if it may be written
+/// into a unit.
+fn mirror(option: &str, url: Option<&str>) -> anyhow::Result<Option<String>> {
+    let Some(url) = url else { return Ok(None) };
+    let checked = InstallSettings {
+        releases: Some(url.to_string()),
+        ..InstallSettings::default()
+    };
+    checked
+        .validate()
+        .map_err(|error| anyhow::anyhow!(error.replace("pool.install.releases", option)))?;
+    Ok(Some(url.trim_end_matches('/').to_string()))
+}
+
+/// What `install` was told about upgrades, with the arguments of the
+/// helper's unit.
+fn upgrades(args: &InstallArgs) -> anyhow::Result<paapeos_service::Upgrades> {
+    use paapeos_service::Upgrades;
+    let from = mirror("--upgrades-from", args.upgrades_from.as_deref())?;
+    Ok(match args.upgrades {
+        None => Upgrades::Keep,
+        Some(Limit::Off) => Upgrades::Off,
+        Some(limit) => {
+            let mut words = vec!["--within".to_string(), limit.name().to_string()];
+            if let Some(from) = from {
+                words.extend(["--from".to_string(), from]);
+            }
+            Upgrades::On(words)
+        }
+    })
+}
+
+/// How far the agent of `paths` may ask for upgrades: what the installed
+/// helper takes, if that is the installed agent's directory.
+fn installed_limit(paths: &AgentPaths) -> UpgradeMode {
+    let layout = paapeos_service::facts::system()
+        .map(|system| paapeos_service::Layout::new(&service_description(), &system, None));
+    let Ok(layout) = layout else {
+        return UpgradeMode::Off;
+    };
+    layout
+        .upgrade
+        .filter(|_| layout.data == paths.root())
+        .and_then(|units| units.installed())
+        .and_then(|args| {
+            let mut args = args.into_iter().skip_while(|arg| arg != "--within");
+            Limit::from_str(&args.nth(1)?, false).ok()
+        })
+        .map_or(UpgradeMode::Off, Limit::mode)
+}
+
+/// Runs `program install` with what this helper was given, for
+/// [`paapeos_agent::upgrade::Helper`].
+fn install_with(program: &std::path::Path, args: &[String]) -> paapeos_agent::upgrade::Installed {
+    use paapeos_agent::upgrade::Installed;
+    let ended = std::process::Command::new(program)
+        .arg("install")
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .status();
+    match ended {
+        // It never ran.
+        Err(error) => Installed::Refused(format!("cannot run {}: {error}", program.display())),
+        Ok(status) if status.success() => Installed::Done,
+        Ok(status) if status.code() == Some(paapeos_service::cli::EXIT_REFUSED) => {
+            Installed::Refused("its install refused, for the reason above".into())
+        }
+        Ok(status) => Installed::Failed(status.to_string()),
+    }
+}
+
+/// `paapeos-agent upgrade`: root's half of an upgrade (ADR 53).
+fn upgrade(args: &UpgradeArgs) -> i32 {
+    use paapeos_agent::upgrade::{Helper, UpgradeError};
+    use paapeos_service::cli::{EXIT_DONE, EXIT_FAILED, EXIT_REFUSED};
+    let refuse = |why: String| {
+        eprintln!("error: {why}; nothing was changed");
+        EXIT_REFUSED
+    };
+    let description = service_description();
+    let system = match paapeos_service::facts::system() {
+        Ok(system) => system,
+        Err(error) => return refuse(error),
+    };
+    let layout = paapeos_service::Layout::new(&description, &system, None);
+    let Some(units) = &layout.upgrade else {
+        return refuse(
+            "`paapeos-agent upgrade` works only with systemd on Linux in this version".into(),
+        );
+    };
+    let facts = paapeos_service::facts::gather(&description, &system, &layout);
+    if !facts.admin {
+        eprintln!(
+            "error: {}",
+            paapeos_service::plan::not_admin("paapeos-agent upgrade", system.os)
+        );
+        return EXIT_REFUSED;
+    }
+    if !facts.unit_exists || facts.current_exe != layout.binary {
+        return refuse(format!(
+            "this program is not the agent `paapeos-agent install` put at {} (a package's agent \
+             is upgraded from the package's repository)",
+            layout.binary.display()
+        ));
+    }
+    let from = match mirror("--from", args.from.as_deref()) {
+        Ok(from) => from,
+        Err(error) => return refuse(format!("{error:#}")),
+    };
+    let mut keep = vec!["--upgrades".to_string(), args.within.name().to_string()];
+    if let Some(from) = &from {
+        keep.extend(["--upgrades-from".to_string(), from.clone()]);
+    }
+    let repository = paapeos_provenance::own_repository();
+    let paths = AgentPaths::new(&layout.data);
+    let helper = Helper {
+        request: paths.upgrade_request(),
+        status: paths.status_file(),
+        state: units.state.clone(),
+        program: layout.binary.clone(),
+        installed: env!("CARGO_PKG_VERSION").to_string(),
+        within: args.within.mode(),
+        source: from
+            .unwrap_or_else(|| format!("https://github.com/{repository}/releases/download")),
+        repository: repository.to_string(),
+        trust: paapeos_provenance::sigstore::Trust::public_good(),
+        target: format!("{}-unknown-linux-musl", std::env::consts::ARCH),
+        download: Duration::from_secs(480),
+        patience: Duration::from_secs(300),
+        install: &|program| install_with(program, &keep),
+    };
+    let result = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime.block_on(helper.run()),
+        Err(error) => return refuse(format!("cannot start: {error}")),
+    };
+    match result {
+        Ok(version) => {
+            println!("The agent is now {version}, and reaches its server.");
+            EXIT_DONE
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            match error {
+                UpgradeError::Refused(_) => EXIT_REFUSED,
+                _ => EXIT_FAILED,
+            }
+        }
+    }
+}
+
 /// `paapeos-agent install`.
 fn install(args: &InstallArgs) -> i32 {
     use paapeos_service::cli::{self, Action, Request};
     use paapeos_service::{Refusal, Secret, Setup};
-    let extra = match args.describe.to_args() {
-        Ok(extra) => extra,
+    let told = args
+        .describe
+        .to_args()
+        .and_then(|extra| Ok((extra, upgrades(args)?)));
+    let (extra, upgrades) = match told {
+        Ok(told) => told,
         Err(error) => {
             eprintln!("error: {error:#}; nothing was changed");
             return cli::EXIT_REFUSED;
@@ -427,6 +646,7 @@ fn install(args: &InstallArgs) -> i32 {
         &Action::Install {
             setup: &setup,
             secrets: &secrets,
+            upgrades: &upgrades,
         },
     )
 }
@@ -464,6 +684,13 @@ async fn install_in_termux(
     args: InstallArgs,
 ) -> anyhow::Result<()> {
     let boot = termux.boot_file();
+    if args.upgrades.is_some_and(|limit| limit != Limit::Off) {
+        bail!(Refused(
+            "--upgrades works only with systemd on Linux in this version: leave it out, and \
+             upgrade by replacing this program"
+                .into()
+        ));
+    }
     let joining = match (args.url, args.token) {
         (Some(url), Some(token)) => Some(JoinArgs {
             url,
@@ -645,7 +872,7 @@ async fn dispatch(cli: Cli, stop: Stop) -> anyhow::Result<()> {
         Command::Uninstall { purge, dry_run } => {
             uninstall_in_termux(&Termux::current()?, &paths, purge, dry_run)
         }
-        Command::Service(_) => bail!("this command does not run here"),
+        Command::Service(_) | Command::Upgrade(_) => bail!("this command does not run here"),
     }
 }
 
@@ -728,6 +955,7 @@ async fn run(paths: &AgentPaths, args: RunArgs, stop_source: Stop) -> anyhow::Re
         engines: args.container_engine.kinds().to_vec(),
         bundles: args.bundles,
         log_buffer_bytes: args.log_buffer_bytes,
+        upgrades: installed_limit(paths),
         // A real machine announces what it measures.
         ..RunOptions::default()
     };
@@ -1061,6 +1289,9 @@ mod tests {
         assert!(why.contains(ENROLMENT_ENV), "{why}");
         let args = install_args(&["--token", "pe_enrol_x"]);
         refused(install_in_termux(&termux, agent, &paths, args).await);
+        let args = install_args(&["--upgrades", "patch"]);
+        let why = refused(install_in_termux(&termux, agent, &paths, args).await);
+        assert!(why.contains("only with systemd"), "{why}");
         assert!(!home.exists(), "nothing was changed");
 
         paths.create().unwrap();
@@ -1098,8 +1329,57 @@ mod tests {
     }
 
     #[test]
+    fn upgrades_are_opt_in_and_a_mirror_is_checked() {
+        use paapeos_service::Upgrades;
+        let read = |extra: &[&str]| {
+            let words = ["paapeos-agent", "install"].iter().chain(extra);
+            match Cli::try_parse_from(words).map(|cli| cli.command) {
+                Ok(Command::Install(args)) => upgrades(&args).map_err(|error| error.to_string()),
+                Ok(_) => panic!("not install"),
+                Err(error) => Err(error.to_string()),
+            }
+        };
+        let on = |words: &[&str]| Ok(Upgrades::On(words.iter().map(|w| w.to_string()).collect()));
+        assert_eq!(read(&[]), Ok(Upgrades::Keep));
+        assert_eq!(read(&["--upgrades", "off"]), Ok(Upgrades::Off));
+        assert_eq!(read(&["--upgrades", "patch"]), on(&["--within", "patch"]));
+        let from = "https://mirror.example.org/paapeos";
+        assert_eq!(
+            read(&["--upgrades", "any", "--upgrades-from", &format!("{from}/")]),
+            on(&["--within", "any", "--from", from])
+        );
+        assert!(read(&["--upgrades", "major"]).is_err());
+        assert!(read(&["--upgrades-from", from]).is_err());
+        let error = read(&["--upgrades", "any", "--upgrades-from", "file:///x"]).unwrap_err();
+        assert!(error.starts_with("--upgrades-from must be"), "{error}");
+    }
+
+    #[test]
+    fn the_units_of_the_upgrade_watch_what_the_agent_writes() {
+        let description = service_description();
+        let units = description.upgrade.unwrap();
+        let request = AgentPaths::new("/var/lib/paapeos-agent").upgrade_request();
+        let request = request.to_string_lossy().replace('\\', "/");
+        assert!(units.path.contains(&format!("\nPathExists={request}")));
+        // The one-shot's own arguments are ones this program takes.
+        let line = units
+            .service
+            .lines()
+            .find_map(|line| line.strip_prefix("ExecStart="))
+            .unwrap();
+        let cli = Cli::try_parse_from(line.split_whitespace()).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Upgrade(UpgradeArgs {
+                within: Limit::Patch,
+                from: None
+            })
+        ));
+    }
+
+    #[test]
     fn the_installed_units_are_those_of_deploy_with_the_paths_of_each_system() {
-        use paapeos_service::{plan, Facts, Layout, Manager, Os, Step, System};
+        use paapeos_service::{plan, Facts, Layout, Manager, Os, Step, System, Upgrades};
         let description = service_description();
         for (os, manager) in [
             (Os::Linux, Manager::Systemd),
@@ -1123,6 +1403,7 @@ mod tests {
                 taken_ids: Vec::new(),
                 binary_exists: false,
                 unit_exists: false,
+                upgrade_exists: false,
                 running: false,
                 vendor_unit: None,
                 data_exists: true,
@@ -1131,7 +1412,15 @@ mod tests {
                 ancestors: Vec::new(),
                 invoking_uid: None,
             };
-            let plan = plan::install(&description, &system, &layout, &facts, None).unwrap();
+            let plan = plan::install(
+                &description,
+                &system,
+                &layout,
+                &facts,
+                None,
+                &Upgrades::Keep,
+            )
+            .unwrap();
             let unit = plan
                 .steps
                 .iter()

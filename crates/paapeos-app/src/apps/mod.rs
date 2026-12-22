@@ -24,9 +24,11 @@ pub use sanitize::{
     ROWS_MAX, SCREEN_MAX_BYTES, SMALL_LIST_MAX, TEXT_MAX_BYTES,
 };
 
+use crate::access::Visible;
 use crate::pool::hash_secret;
 use crate::screens::Texts;
 use crate::{ActionLimit, Admission, Throttle};
+use paapeos_core::access::Level as Reach;
 use paapeos_core::api::apps::{
     ActionDone, AppDetail, AppRefusal, AppRefusalKind, InstallRequest, Installed, SearchFailure,
     SearchHit, SearchResults, UpdateRequest,
@@ -153,6 +155,7 @@ pub struct AppsTick {
 
 /// The apps' use cases. Built by the composition root over the store, the
 /// audit log, the app protocol's transport and the event bus.
+#[derive(Clone)]
 pub struct Apps {
     store: Arc<dyn AppStore>,
     audit: Arc<dyn AuditLog>,
@@ -160,15 +163,20 @@ pub struct Apps {
     events: Option<Arc<dyn EventSink>>,
     clock: Arc<dyn Clock>,
     settings: AppsSettings,
-    throttle: Throttle,
+    throttle: Arc<Throttle>,
     /// Widget answers by app, widget and language, with when they expire.
-    screens: Mutex<HashMap<WidgetKey, (Instant, Vec<Block>)>>,
+    screens: Arc<Mutex<Answers>>,
     /// When each app is next checked, and its events next read.
-    due: Mutex<HashMap<AppId, (u64, u64)>>,
+    due: Arc<Mutex<HashMap<AppId, (u64, u64)>>>,
+    /// What the rules of `[access]` say of installed apps for the caller
+    /// these are for (ADR 49); nothing for the whole.
+    visible: Visible,
 }
 
 /// A widget's answer in one language: app, widget, language code.
 type WidgetKey = (AppId, LocalId, String);
+/// Widgets' answers, each with when it expires.
+type Answers = HashMap<WidgetKey, (Instant, Vec<Block>)>;
 
 /// A refusal written to the audit log.
 struct Refusal {
@@ -195,9 +203,10 @@ impl Apps {
             events: None,
             clock,
             settings,
-            throttle: Throttle::default(),
-            screens: Mutex::new(HashMap::new()),
-            due: Mutex::new(HashMap::new()),
+            throttle: Arc::default(),
+            screens: Arc::default(),
+            due: Arc::default(),
+            visible: Visible::default(),
         }
     }
 
@@ -206,6 +215,15 @@ impl Apps {
     pub fn with_client(mut self, client: Arc<dyn AppClient>) -> Apps {
         self.client = Some(client);
         self
+    }
+
+    /// These apps as somebody who sees `visible` has them: the same store,
+    /// limits and answers kept.
+    pub(crate) fn viewed(&self, visible: &Visible) -> Apps {
+        Apps {
+            visible: visible.clone(),
+            ..self.clone()
+        }
     }
 
     /// Where events are published.
@@ -400,12 +418,23 @@ impl Apps {
 
     // ---------------------------------------------------------------- read
 
-    /// Every installed app, by id.
+    /// Every installed app `caller` sees, by id; without its addresses one
+    /// they only know is there.
     ///
     /// # Errors
     ///
     /// [`AppError::Unavailable`] when the store cannot be read.
-    pub async fn list(&self) -> Result<Vec<InstalledApp>, AppError> {
+    pub async fn list(&self, caller: Option<&Principal>) -> Result<Vec<InstalledApp>, AppError> {
+        Ok(self
+            .records(caller)
+            .await?
+            .into_iter()
+            .map(|record| record.app)
+            .collect())
+    }
+
+    /// Every installed app, whoever may see it: for who sets the rules.
+    pub(crate) async fn every(&self) -> Result<Vec<InstalledApp>, AppError> {
         Ok(self
             .store
             .apps()
@@ -416,28 +445,79 @@ impl Apps {
             .collect())
     }
 
-    async fn record(&self, id: &str) -> Result<AppRecord, AppError> {
-        let not_found = || {
-            AppError::refused(
-                AppRefusalKind::NotFound,
-                format!("no app \"{}\" is installed", clean_to(id, 64)),
-            )
-        };
-        let id = AppId::new(id).map_err(|_| not_found())?;
-        self.store
-            .app(&id)
-            .await
-            .map_err(unavailable)?
-            .ok_or_else(not_found)
+    /// Every installed app whose actions no rule keeps from this caller.
+    /// Who may ask for each is said besides, by its role and audience.
+    pub(crate) async fn operable(&self) -> Result<Vec<InstalledApp>, AppError> {
+        Ok(self
+            .every()
+            .await?
+            .into_iter()
+            .filter(|app| {
+                self.visible
+                    .app(app.id().as_str())
+                    .is_none_or(|level| level >= Reach::Operate)
+            })
+            .collect())
     }
 
-    /// One app and its manifest revisions.
+    /// The records of the apps `caller` sees, cut to what they may have.
+    async fn records(&self, caller: Option<&Principal>) -> Result<Vec<AppRecord>, AppError> {
+        Ok(self
+            .store
+            .apps()
+            .await
+            .map_err(unavailable)?
+            .into_iter()
+            .filter(|record| self.shown(record, caller, Reach::Discover))
+            .map(|mut record| {
+                if !self.shown(&record, caller, Reach::Open) {
+                    record.app.endpoint = None;
+                    record.app.service = None;
+                    withhold(&mut record.app.manifest);
+                }
+                record
+            })
+            .collect())
+    }
+
+    /// The app `id`, when `caller` sees it: a hidden one answers as one that
+    /// is not installed.
+    async fn seen(
+        &self,
+        id: &str,
+        caller: Option<&Principal>,
+        level: Reach,
+    ) -> Result<AppRecord, AppError> {
+        let record = self.record(id).await?;
+        if self.shown(&record, caller, level) {
+            Ok(record)
+        } else {
+            Err(not_installed(id))
+        }
+    }
+
+    async fn record(&self, id: &str) -> Result<AppRecord, AppError> {
+        let known = AppId::new(id).map_err(|_| not_installed(id))?;
+        self.store
+            .app(&known)
+            .await
+            .map_err(unavailable)?
+            .ok_or_else(|| not_installed(id))
+    }
+
+    /// One app and its manifest revisions, for a `caller` who has its
+    /// address.
     ///
     /// # Errors
     ///
-    /// [`AppRefusalKind::NotFound`], or [`AppError::Unavailable`].
-    pub async fn detail(&self, id: &str) -> Result<AppDetail, AppError> {
-        let record = self.record(id).await?;
+    /// [`AppRefusalKind::NotFound`], also for an app `caller` does not see,
+    /// or [`AppError::Unavailable`].
+    pub async fn detail(
+        &self,
+        id: &str,
+        caller: Option<&Principal>,
+    ) -> Result<AppDetail, AppError> {
+        let record = self.seen(id, caller, Reach::Open).await?;
         let manifests = self
             .store
             .manifests(record.app.id())
@@ -1254,14 +1334,9 @@ impl Apps {
     /// app not served over HTTP, [`AppRefusalKind::Unreachable`] when the
     /// app's answer could not be had or read.
     pub async fn screen(&self, id: &str, widget: &str, tx: &Texts<'_>) -> Result<Screen, AppError> {
-        let record = self.record(id).await?;
-        if !self.shown(&record, tx.caller) {
-            // Not said to exist to who is not in its audience (ADR 22).
-            return Err(AppError::refused(
-                AppRefusalKind::NotFound,
-                format!("no app \"{}\"", clean_to(id, 64)),
-            ));
-        }
+        // Not said to exist to who is not in its audience (ADR 22), nor
+        // granted to read it by its rule (ADR 49).
+        let record = self.seen(id, tx.caller, Reach::Read).await?;
         self.usable(&record)?;
         let Some(widget) = record.app.manifest.widget(widget) else {
             return Err(AppError::refused(
@@ -1366,11 +1441,15 @@ impl Apps {
         }
     }
 
-    /// Whether `caller` sees the app `record`: they are in its audience and
+    /// Whether `caller` gets as far as `level` with the app `record`: by its
+    /// rule when it has one (ADR 49); otherwise they are in its audience and
     /// in its section's (ADR 22). Anyone anonymous in open mode reads as a
-    /// viewer.
-    fn shown(&self, record: &AppRecord, caller: Option<&Principal>) -> bool {
+    /// viewer. The role an action asks for is asked besides.
+    fn shown(&self, record: &AppRecord, caller: Option<&Principal>, level: Reach) -> bool {
         let app = &record.app.manifest.app;
+        if let Some(granted) = self.visible.app(app.id.as_str()) {
+            return granted >= level;
+        }
         app.audience.admits(caller)
             && self
                 .settings
@@ -1392,15 +1471,11 @@ impl Apps {
     ) -> Result<Vec<Block>, AppError> {
         let lang = tx.lang.code();
         let records: Vec<AppRecord> = self
-            .store
-            .apps()
-            .await
-            .map_err(unavailable)?
+            .records(tx.caller)
+            .await?
             .into_iter()
             .filter(|record| {
-                record.app.enabled()
-                    && record.app.manifest.app.section == declaration.id
-                    && self.shown(record, tx.caller)
+                record.app.enabled() && record.app.manifest.app.section == declaration.id
             })
             .collect();
         let mut blocks = Vec::new();
@@ -1420,7 +1495,7 @@ impl Apps {
                             label: tx.t(health.text_key()),
                         }),
                         url: match &record.app.manifest.entry {
-                            Entry::Link { url } => Some(url.clone()),
+                            Entry::Link { url } => Some(url.clone()).filter(|url| !url.is_empty()),
                             _ => info.homepage.clone(),
                         },
                         ..Card::default()
@@ -1436,6 +1511,7 @@ impl Apps {
         for record in &records {
             if !matches!(record.app.manifest.entry, Entry::Http { .. })
                 || !self.settings.platform.enabled
+                || !self.shown(record, tx.caller, Reach::Read)
             {
                 continue;
             }
@@ -1486,7 +1562,7 @@ impl Apps {
     ) -> Result<ActionDone, AppError> {
         let fallback = format!("app.{}.{}", clean_to(id, 32), clean_to(action, 32));
         self.admit(actor, &fallback, &fallback).await?;
-        let record = match self.record(id).await {
+        let record = match self.seen(id, Some(actor), Reach::Discover).await {
             Ok(record) => record,
             Err(AppError::Refused(refusal)) => {
                 return Err(self
@@ -1534,6 +1610,13 @@ impl Apps {
                     "the action \"{action}\" of {id} is not shown to a {}",
                     actor.role.slug()
                 ),
+            );
+            return Err(self.refuse(actor, refused(refusal)).await);
+        }
+        if !self.shown(&record, Some(actor), Reach::Operate) {
+            let refusal = AppRefusal::new(
+                AppRefusalKind::Forbidden,
+                format!("the actions of {id} are not granted to you"),
             );
             return Err(self.refuse(actor, refused(refusal)).await);
         }
@@ -1603,7 +1686,7 @@ impl Apps {
             let Some(declared) = record.app.manifest.search.clone() else {
                 continue;
             };
-            if !self.shown(&record, tx.caller) {
+            if !self.shown(&record, tx.caller, Reach::Read) {
                 // Never asked, so it cannot even answer (ADR 22).
                 continue;
             }
@@ -1822,6 +1905,23 @@ impl Apps {
             self.publish(event).await;
         }
         Ok(count)
+    }
+}
+
+fn not_installed(id: &str) -> AppError {
+    AppError::refused(
+        AppRefusalKind::NotFound,
+        format!("no app \"{}\" is installed", clean_to(id, 64)),
+    )
+}
+
+/// Takes the addresses out of `manifest`, for who only knows the app is
+/// there.
+fn withhold(manifest: &mut Manifest) {
+    manifest.app.homepage = None;
+    manifest.health = None;
+    if let Entry::Link { url } = &mut manifest.entry {
+        url.clear();
     }
 }
 

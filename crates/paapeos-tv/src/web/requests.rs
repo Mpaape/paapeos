@@ -1,5 +1,6 @@
 //! TV title search, film details and explicit acquisition confirmation.
 use super::{message, net, show, tr, with, App, Band, Leads, MediaTarget, Part, Place, Position};
+use crate::nav::Entry;
 use crate::page::{Item, Page, Row, Shape};
 use serde::Deserialize;
 use wasm_bindgen::JsCast;
@@ -274,6 +275,9 @@ pub(super) async fn search(shown: u32, server: String, query: String, token: Opt
     with(|app| {
         if app.shown != shown {
             return;
+        }
+        if matches!(reply, Err(net::Failure::Status(403, _))) {
+            app.account.refuse(Entry::Request);
         }
         let bands = match reply {
             Ok(data) => results(data),

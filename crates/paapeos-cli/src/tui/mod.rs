@@ -2,7 +2,7 @@
 //!
 //! Keys: `q` `Esc` `Ctrl-C` quit · `↑↓` `j k` move · `←→` `h l` focus ·
 //! `Tab` `Shift-Tab` module · `Enter` open or act · `Esc` `Backspace` back
-//! from a task or a machine · `PgUp` `PgDn` `g` `G` scroll · `r` refresh ·
+//! from what `Enter` opened · `PgUp` `PgDn` `g` `G` scroll · `r` refresh ·
 //! `R` refresh all · `/` filter · `y` copy the equivalent command · `t`
 //! themes · `?` help. See `docs/explanation/tui-design.md`.
 //!
@@ -141,8 +141,22 @@ async fn settings(
 }
 
 /// Loads what a view shows, as the message that carries it.
-async fn load(client: &Client, view: View, section: Option<String>) -> Msg {
+async fn load(
+    client: &Client,
+    view: View,
+    section: Option<String>,
+    place: Option<paapeos_core::presentation::ui::Target>,
+) -> Msg {
     match view {
+        View::Opened(index) => {
+            let target = place.unwrap_or(paapeos_core::presentation::ui::Target::Unknown);
+            let result = client
+                .open(&target)
+                .await
+                .map(|opened| opened.screen)
+                .map_err(|e| e.to_string());
+            Msg::Opened(index, target, result)
+        }
         View::Section(index) => Msg::SectionScreen(
             index,
             match section {
@@ -223,8 +237,9 @@ async fn event_loop(
                 Effect::Load(view) => {
                     let (client, sender) = (client.clone(), sender.clone());
                     let section = app.section_id(view);
+                    let place = app.opened_target(view);
                     tokio::spawn(async move {
-                        let _ = sender.send(load(&client, view, section).await);
+                        let _ = sender.send(load(&client, view, section, place).await);
                     });
                 }
                 Effect::Sections => {

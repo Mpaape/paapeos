@@ -5,7 +5,7 @@
 use crate::exec::{execute, Options, Secret};
 use crate::facts::{self, Facts};
 use crate::layout::{Description, Layout};
-use crate::plan::{self, Refusal, Setup};
+use crate::plan::{self, Refusal, Setup, Upgrades};
 use std::path::Path;
 
 /// It was done (or, with `--dry-run`, planned).
@@ -28,6 +28,8 @@ pub enum Action<'a> {
         setup: &'a DecideSetup<'a>,
         /// The secrets a setup step may be handed.
         secrets: &'a [Secret<'a>],
+        /// Whether the service may upgrade itself.
+        upgrades: &'a Upgrades,
     },
     /// Remove; with `purge`, also the configuration, the data and the
     /// account.
@@ -65,8 +67,18 @@ pub fn run(request: &Request<'_>, action: &Action<'_>) -> i32 {
     let layout = Layout::new(description, &system, request.config);
     let facts = facts::gather(description, &system, &layout);
     let planned = match action {
-        Action::Install { setup, .. } => setup(&layout, &facts)
-            .and_then(|setup| plan::install(description, &system, &layout, &facts, setup.as_ref())),
+        Action::Install {
+            setup, upgrades, ..
+        } => setup(&layout, &facts).and_then(|setup| {
+            plan::install(
+                description,
+                &system,
+                &layout,
+                &facts,
+                setup.as_ref(),
+                upgrades,
+            )
+        }),
         Action::Uninstall { purge } => {
             plan::uninstall(description, &system, &layout, &facts, *purge)
         }

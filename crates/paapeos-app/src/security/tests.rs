@@ -4,11 +4,10 @@
 use super::*;
 use crate::{ActionLimit, Providers};
 use async_trait::async_trait;
-use paapeos_core::exposure::enforce::{Change, ReachEnforcer};
-use paapeos_core::exposure::reach::{PageProbe, PageProber, PublishedRoutes, Route, RouteKind};
+use paapeos_core::exposure::enforce::Change;
+use paapeos_core::exposure::reach::{PageProbe, PageProber, PublishedRoutes, RouteKind};
 use paapeos_core::exposure::Network;
 use paapeos_core::model::Role;
-use paapeos_core::network::Source;
 use paapeos_core::ports::{AuditLog, ProviderResult};
 use paapeos_core::service::ServiceInfo;
 use paapeos_store::MemoryStore;
@@ -132,6 +131,7 @@ fn route(client_address: Option<bool>, sign_in: Option<bool>) -> Route {
         hosts: vec!["player.home.example.org".into()],
         service: None,
         addresses: vec!["192.0.2.30".into()],
+        backends: vec![],
         public: None,
         sign_in,
         allow_list: vec![],
@@ -583,6 +583,121 @@ async fn a_change_left_unchecked_by_a_stop_is_put_back_at_start() {
     assert_eq!(*lab.enforcer.calls.lock().unwrap(), ["undo"]);
     assert!(lab.store.get(PENDING_KEY).await.unwrap().is_none());
     assert_eq!(actions(&lab.store).await, ["exposure.undo Succeeded"]);
+}
+
+/// A lab with a second source, `edge`, after `cluster`: what it publishes,
+/// and its enforcer when it has one.
+fn with_edge(lab: &mut Lab, routes: Vec<Route>, enforcer: Option<Arc<Enforcer>>) {
+    let providers = &mut lab.service.providers;
+    providers.routes.push(Source::new(
+        "edge",
+        "Edge",
+        Arc::new(Routes(routes)) as Arc<dyn PublishedRoutes>,
+    ));
+    if let Some(enforcer) = enforcer {
+        providers.enforcers.push(Source::new(
+            "edge",
+            "Edge",
+            enforcer as Arc<dyn ReachEnforcer>,
+        ));
+    }
+}
+
+/// A route of the cluster that leads to another service.
+fn elsewhere() -> Route {
+    Route {
+        hosts: vec!["wiki.home.example.org".into()],
+        ..route(Some(true), None)
+    }
+}
+
+#[tokio::test]
+async fn the_enforcer_of_the_routes_own_source_writes_and_undoes() {
+    let pages = Arc::new(Pages::default());
+    let mut lab = lab(true, elsewhere(), pages.clone(), false);
+    let edge = Arc::new(Enforcer {
+        breaks: Some(pages),
+        ..Enforcer::default()
+    });
+    with_edge(&mut lab, vec![route(Some(true), None)], Some(edge.clone()));
+    let answer = lab
+        .service
+        .apply_reach(&who(Role::Operator), &apply(true))
+        .await
+        .unwrap();
+    assert!(
+        matches!(answer.outcome, ApplyOutcome::Undone { restored: true, .. }),
+        "{answer:?}"
+    );
+    assert_eq!(*edge.calls.lock().unwrap(), ["apply", "undo"]);
+    assert!(lab.enforcer.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn after_a_restart_the_source_that_wrote_a_change_puts_it_back() {
+    let mut lab = lab(true, elsewhere(), Arc::default(), false);
+    let edge = Arc::new(Enforcer::default());
+    edge.unreachable.store(true, Ordering::SeqCst);
+    with_edge(&mut lab, vec![route(Some(true), None)], Some(edge.clone()));
+    // Neither written whole nor put back: it stays kept, with its source.
+    let answer = lab
+        .service
+        .apply_reach(&who(Role::Operator), &apply(true))
+        .await;
+    assert!(matches!(
+        answer.unwrap().outcome,
+        ApplyOutcome::Failed { .. }
+    ));
+
+    // Its source is gone from the configuration: no other one is asked.
+    let own = lab.service.providers.enforcers.pop().unwrap();
+    lab.service.recover_reach().await;
+    assert!(lab.enforcer.calls.lock().unwrap().is_empty());
+    assert!(lab.store.get(PENDING_KEY).await.unwrap().is_some());
+    // Whoever applies the next change is told which source it waits for.
+    let next = lab
+        .service
+        .apply_reach(&who(Role::Operator), &apply(true))
+        .await;
+    assert!(
+        matches!(&next, Err(ExposureError::Refused { reason, .. }) if reason.contains("\"edge\"")),
+        "{next:?}"
+    );
+
+    lab.service.providers.enforcers.push(own);
+    edge.unreachable.store(false, Ordering::SeqCst);
+    lab.service.recover_reach().await;
+    assert_eq!(*edge.calls.lock().unwrap(), ["apply", "undo", "undo"]);
+    assert!(lab.enforcer.calls.lock().unwrap().is_empty());
+    assert!(lab.store.get(PENDING_KEY).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn routes_of_two_sources_or_of_one_that_cannot_apply_are_refused() {
+    for (first, refusal) in [
+        (
+            route(Some(true), None),
+            Refusal::SeveralSources {
+                sources: vec!["cluster".into(), "edge".into()],
+            },
+        ),
+        (
+            elsewhere(),
+            Refusal::ProxyNotSupported {
+                route: "media/player".into(),
+            },
+        ),
+    ] {
+        let mut lab = lab(true, first, Arc::default(), false);
+        with_edge(&mut lab, vec![route(Some(true), None)], None);
+        let answer = lab
+            .service
+            .apply_reach(&who(Role::Operator), &apply(true))
+            .await
+            .unwrap();
+        assert_eq!(answer.outcome, ApplyOutcome::Refused { refusal });
+        assert!(lab.enforcer.calls.lock().unwrap().is_empty());
+    }
 }
 
 #[tokio::test]
