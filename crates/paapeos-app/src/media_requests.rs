@@ -1,10 +1,12 @@
-//! Media acquisition. An operator may delegate this one action to a
-//! particular viewer device session, never to a viewer name.
+//! Media acquisition. An operator asks; so does whom a rule of access grants
+//! the actions of a source (ADR 49). The older way, still read, delegates this
+//! one action to a particular viewer device session, never to a viewer name.
 use crate::{ActionError, Admission, Service};
 use futures::future::join_all;
 use paapeos_core::media_requests::{Availability, Kind, Search, Selection, Source};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
 use paapeos_core::ports::{ProviderError, ProviderResult};
+use paapeos_core::service::Capability;
 use std::time::Instant;
 
 /// Why a request could not be submitted.
@@ -24,7 +26,9 @@ pub enum RequestError {
 
 impl Service {
     /// Grant only media requests to these comma-separated device session
-    /// identifiers. The empty list denies all viewer writes.
+    /// identifiers. The empty list denies all viewer writes. A rule of
+    /// access that grants `operate` on a source does the same for a person,
+    /// with no list to keep (ADR 49).
     #[must_use]
     pub fn with_media_request_sessions(mut self, sessions: &str) -> Self {
         self.media_request_sessions = sessions
@@ -36,9 +40,12 @@ impl Service {
         self
     }
 
-    fn may_request(&self, who: &Principal, device: Option<&str>) -> bool {
+    /// Whether `who` asks the service `source` for titles, as far as they
+    /// go; a source that is not given to them is `None`.
+    fn may_request(&self, who: &Principal, device: Option<&str>, source: Option<&str>) -> bool {
         self.audit_log.is_some()
             && (who.role.may_act()
+                || source.is_some_and(|id| self.granted_to_act(id, Capability::Requests))
                 || (who.role == Role::Viewer
                     && device
                         .is_some_and(|id| self.media_request_sessions.iter().any(|v| v == id))))
@@ -49,15 +56,16 @@ impl Service {
     ///
     /// # Errors
     ///
-    /// Only media readers may search. The query must be short and nonempty.
+    /// Only who signed in may search, a member in their view. The query must
+    /// be short and nonempty.
     pub async fn search_media_requests(
         &self,
         who: &Principal,
         device: Option<&str>,
         query: &str,
     ) -> ProviderResult<Search> {
-        if !who.role.may_read() {
-            return Err(ProviderError::Unauthorized("media reader required".into()));
+        if !self.browses_media(who.role) {
+            return Err(ProviderError::Unauthorized("sign in first".into()));
         }
         let query = query.trim();
         if query.is_empty() || query.chars().count() > 120 || query.chars().any(char::is_control) {
@@ -82,7 +90,10 @@ impl Service {
         });
         Ok(Search {
             sources: join_all(sources).await,
-            can_request: self.may_request(who, device),
+            can_request: self.providers.requests.iter().any(|source| {
+                self.may_request(who, device, Some(&source.source))
+                    && self.operates(&source.source, Capability::Requests)
+            }),
         })
     }
 
@@ -140,8 +151,13 @@ impl Service {
                 return Err(RequestError::Action(ActionError::TooMany { retry_after }))
             }
         }
-        if !self.may_request(who, device) {
-            record(AuditOutcome::Refused("device not granted requests".into())).await?;
+        let provider = self
+            .providers
+            .requests
+            .iter()
+            .find(|p| p.request_id() == Some(source));
+        if !self.may_request(who, device, provider.map(|p| p.source.as_str())) {
+            record(AuditOutcome::Refused("requests not granted".into())).await?;
             return Err(RequestError::Forbidden);
         }
         if !selection.confirm
@@ -154,15 +170,14 @@ impl Service {
             .await?;
             return Err(RequestError::Invalid);
         }
-        let Some(provider) = self
-            .providers
-            .requests
-            .iter()
-            .find(|p| p.request_id() == Some(source))
-        else {
+        let Some(provider) = provider else {
             record(AuditOutcome::Refused("unknown source".into())).await?;
             return Err(RequestError::Missing);
         };
+        if !self.operates(&provider.source, Capability::Requests) {
+            record(AuditOutcome::Refused("source granted for reading".into())).await?;
+            return Err(RequestError::Forbidden);
+        }
         record(AuditOutcome::Requested).await?;
         match tokio::time::timeout(
             self.limit,

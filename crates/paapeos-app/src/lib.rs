@@ -25,6 +25,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
+pub mod access;
 pub mod actions;
 pub mod apps;
 pub mod audit;
@@ -395,6 +396,10 @@ pub struct Service {
     security: security::SecurityPart,
     /// The permits to read files' content (ADR 36).
     file_reads: files::Reads,
+    /// `[access]`: who reaches each service and link (ADR 49).
+    access: Arc<paapeos_core::access::AccessPolicy>,
+    /// What it was cut from, when this is the view of some callers.
+    view: Option<access::View>,
 }
 
 /// Runs one provider call with a time limit and turns the outcome into a section.
@@ -531,6 +536,8 @@ impl Service {
             certificates: None,
             security: security::SecurityPart::default(),
             file_reads: files::Reads::default(),
+            access: Arc::default(),
+            view: None,
         }
     }
 
@@ -1293,6 +1300,9 @@ impl Service {
                     find_workload(workloads.ready().map(Vec::as_slice), reference)
                 });
                 let from_workload = entry.workload.as_ref().map(|_| match workloads {
+                    Section::Ready(_) if workload.is_none() && self.hides_workloads() => {
+                        Health::Unknown
+                    }
                     Section::Ready(_) => workload.as_ref().map_or(Health::Down, Workload::health),
                     _ => Health::Unknown,
                 });
@@ -1507,6 +1517,18 @@ impl Service {
                 health: Health::Unknown,
             })
             .collect();
+        // Those this caller knows by name alone: asked at their address
+        // like the others, and shown without it.
+        let named = self.view.as_ref().map_or(&[][..], |view| &view.named);
+        let opened = apps.len();
+        apps.extend(named.iter().map(|entry| App {
+            name: entry.name.clone(),
+            url: entry.url.clone(),
+            category: entry.category.clone(),
+            source: AppSource::Declared,
+            health: Health::Unknown,
+        }));
+        let named = opened..apps.len();
         let (discovered, _) = joined(&self.providers.cluster, "apps", self.limit, |c| {
             c.exposed_apps()
         })
@@ -1514,6 +1536,9 @@ impl Service {
         match discovered {
             Section::Ready(found) => {
                 for app in found {
+                    if self.withholds(&app.url) {
+                        continue;
+                    }
                     if !apps.iter().any(|known| same_address(&known.url, &app.url)) {
                         apps.push(app);
                     }
@@ -1533,6 +1558,9 @@ impl Service {
             for (app, health) in apps.iter_mut().zip(results) {
                 app.health = health;
             }
+        }
+        for app in &mut apps[named] {
+            app.url.clear();
         }
         Section::Ready(apps)
     }
@@ -1700,7 +1728,12 @@ impl Service {
             Module::Network => {
                 let data = self.network().await;
                 let mut screen = screens::network(tx, &data);
-                let may_act = self.may_act_on_network(tx.caller);
+                // The buttons are on the rows of the filters.
+                let may_act = self.may_act_on_network(tx.caller)
+                    && data
+                        .filters
+                        .iter()
+                        .all(|filter| self.operates(&filter.id, Capability::DnsFilter));
                 let mut blocks =
                     screens::network::services(tx, &data.filters, &data.access, may_act);
                 let alone = blocks.is_empty();
@@ -1771,6 +1804,9 @@ impl Service {
     }
 
     async fn probe_services(&self) -> Vec<ServiceStatus> {
+        if let Some(read) = self.viewed_statuses() {
+            return read.await;
+        }
         let probes = self.services.iter().map(|service| async move {
             // A source of files answers when its root lists: it has no page
             // to ask for, whatever its address (`smb://`, or none).

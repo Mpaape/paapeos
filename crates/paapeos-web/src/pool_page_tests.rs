@@ -825,3 +825,45 @@ fn the_server_address_prefers_the_configuration_then_the_request() {
         Some("https://paapeos.example.org/lab")
     );
 }
+
+#[tokio::test]
+async fn the_phone_page_works_signed_out_and_holds_no_token() {
+    let lab = lab_with_public(true, "1.2.3", Some("https://paapeos.example.org"));
+    let page = call(
+        &lab,
+        "GET",
+        "/pool/phone?token=paapeos_enrol_0123456789abcdef",
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert_eq!(page.headers[header::REFERRER_POLICY], "no-referrer");
+    assert!(!page.body.contains("paapeos_enrol_"));
+    assert!(page.body.contains("PAAPEOS_ENROLMENT_TOKEN="));
+    assert!(page.body.contains("&lt;token&gt;"));
+    assert!(page.body.contains("https://paapeos.example.org/install"));
+    assert!(page.body.contains("data-phone=\"\""));
+    assert!(page.body.contains("disabled"));
+    // The apps open beside the page, which holds the token only while shown.
+    assert_eq!(page.body.matches("https://f-droid.org/").count(), 3);
+    assert_eq!(page.body.matches("target=\"_blank\"").count(), 3);
+
+    // Without a release to install from, the line is the one by hand.
+    let lab = lab_with_public(false, "1.2.3", Some("https://paapeos.example.org"));
+    let page = call(&lab, "GET", "/pool/phone", &[], "").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("./paapeos-agent install --url"));
+    assert!(!page.body.contains("/install&#39;"));
+
+    let script = call(&lab, "GET", "/assets/pwa.js", &[], "").await.body;
+    for part in [
+        "[data-phone]",
+        "window.location.hash",
+        "history.replaceState",
+        "paapeos_enrol_",
+        ".replace(\"<token>\", token)",
+    ] {
+        assert!(script.contains(part), "{part}");
+    }
+}

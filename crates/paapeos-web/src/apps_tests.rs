@@ -38,6 +38,17 @@ async fn lab_with(mode: &str, platform: bool) -> Lab {
 /// A lab whose apps are kept in `apps_store` (the lab's own store when
 /// `None`).
 async fn lab_on(mode: &str, platform: bool, apps_store: Option<Arc<dyn AppStore>>) -> Lab {
+    lab_ruled(mode, platform, apps_store, "").await
+}
+
+/// A lab with the rules `rules` of `[access]`.
+async fn lab_ruled(
+    mode: &str,
+    platform: bool,
+    apps_store: Option<Arc<dyn AppStore>>,
+    rules: &str,
+) -> Lab {
+    let rules: paapeos_core::access::AccessPolicy = toml::from_str(rules).unwrap();
     let raw = format!(
         "mode = \"{mode}\"\n\
          [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
@@ -84,7 +95,9 @@ async fn lab_on(mode: &str, platform: bool, apps_store: Option<Arc<dyn AppStore>
     let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
         .with_audit(store.clone())
         .with_apps(Arc::new(apps))
-        .with_notifier(notifier.clone());
+        .with_notifier(notifier.clone())
+        .with_access(rules.clone());
+    notifier.set_access(rules);
     let router = router(AppState {
         service: Arc::new(service),
         adapters: Vec::new(),
@@ -741,5 +754,95 @@ async fn the_mcp_events_tool_reads_on_from_its_cursor() {
             .as_u64()
             .unwrap()
             >= next
+    );
+}
+
+#[tokio::test]
+async fn a_stream_opened_before_a_revocation_stops_naming_the_service() {
+    use paapeos_core::events::EventKind;
+    use paapeos_core::model::Health;
+    use paapeos_core::ports::EventSink;
+    let lab = lab().await;
+    let down = |subject: &str| EventKind::HealthChanged {
+        subject: subject.into(),
+        from: Health::Up,
+        to: Health::Down,
+    };
+    let bus = lab.notifier.bus().clone();
+    let mut body = open_stream(&lab, VIEWER)
+        .await
+        .into_body()
+        .into_data_stream();
+    let mut next = async || {
+        let chunk = tokio::time::timeout(Duration::from_secs(5), body.next()).await;
+        let chunk = chunk.expect("an event comes").unwrap().unwrap();
+        String::from_utf8_lossy(&chunk).into_owned()
+    };
+    bus.publish(down("diary")).await.unwrap();
+    assert!(next().await.contains("diary"));
+    let rules = "[services.diary.people]\nphone = \"operate\"\n";
+    lab.notifier.set_access(toml::from_str(rules).unwrap());
+    bus.publish(down("diary")).await.unwrap();
+    bus.publish(down("wiki")).await.unwrap();
+    let after = next().await;
+    assert!(
+        after.contains("wiki") && !after.contains("diary"),
+        "{after}"
+    );
+    // The log and the tool of agents say the same.
+    let (_, page) = lab
+        .call("GET", "/api/v1/events?after=0", Some(VIEWER), None)
+        .await;
+    assert_eq!(page["events"].as_array().unwrap().len(), 1, "{page}");
+    assert_eq!(page["next"], 3);
+    let asked = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "events", "arguments": {}}});
+    let (_, told) = lab
+        .call("POST", "/mcp", Some(VIEWER), Some(asked.clone()))
+        .await;
+    assert!(!told.to_string().contains("diary"), "{told}");
+    let (_, told) = lab.call("POST", "/mcp", Some(OPERATOR), Some(asked)).await;
+    assert!(told.to_string().contains("diary"), "{told}");
+}
+
+#[tokio::test]
+async fn an_installed_app_hidden_by_a_rule_is_in_no_answer() {
+    let rules = "[apps.wiki.people]\nphone = \"operate\"\n";
+    let lab = lab_ruled("token", true, None, rules).await;
+    lab.install().await;
+    let tool = |name: &str| {
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": name, "arguments": {}}})
+    };
+    for (token, seen) in [(OPERATOR, true), (VIEWER, false)] {
+        for path in [
+            "/api/v1/apps/installed",
+            "/api/v1/sections/apps/apps",
+            "/api/v1/events?after=0",
+            "/api/v1/audit",
+        ] {
+            let (status, answer) = lab.call("GET", path, Some(token), None).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            let named = answer.to_string().to_lowercase().contains("wiki");
+            assert_eq!(named, seen, "{path}: {answer}");
+        }
+        for name in ["installed_apps", "events"] {
+            let (_, answer) = lab
+                .call("POST", "/mcp", Some(token), Some(tool(name)))
+                .await;
+            let named = answer.to_string().to_lowercase().contains("wiki");
+            assert_eq!(named, seen, "{name}: {answer}");
+        }
+    }
+    let ask = |id: &'static str| {
+        let path = format!("/api/v1/apps/installed/{id}");
+        let lab = &lab;
+        async move { lab.call("GET", &path, Some(VIEWER), None).await }
+    };
+    let (hidden, absent) = (ask("wiki").await, ask("absent").await);
+    assert_eq!(hidden.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        hidden.1.to_string().replace("wiki", "absent"),
+        absent.1.to_string()
     );
 }

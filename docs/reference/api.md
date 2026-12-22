@@ -36,8 +36,10 @@ by the action itself, which records the refusal.
 
 ### Native media playback
 
-The media catalogue requires a signed-in media reader (`viewer` or
-`operator`). `GET /api/v1/media/catalog` lists the configured direct-play
+The media catalogue requires a signed-in person or their program: a viewer
+or an operator reads every source the [access rules](configuration.md#access)
+leave them, a member only those a rule grants them to read.
+`GET /api/v1/media/catalog` lists the configured direct-play
 sources and their libraries. `GET /api/v1/media/catalog/{source}/{library}`
 returns `items` with opaque ids and titles, and `next_offset` if another
 page is available. It accepts `offset` and `limit` (at most 100).
@@ -58,9 +60,12 @@ supports direct play of supported movie and episode files from Plex.
 
 ### Media requests
 
-A media reader can search with `GET /api/v1/media/requests/search?q=…`.
-An operator or an explicitly [enabled device](../how-to/try-the-tv-prototype.md)
-can submit a title with `POST /api/v1/media/requests/{source}`. Send the
+Whoever signed in can search with `GET /api/v1/media/requests/search?q=…`; a
+member finds only the request services a rule grants them to read, and none
+without one. A title is submitted with `POST /api/v1/media/requests/{source}`
+by an operator, by whom a rule grants `operate` on that source (a member
+too), or, the older way, by a viewer's explicitly
+[enabled device](../how-to/try-the-tv-prototype.md). Send the
 selected `id` and `kind` with `confirm: true`. For a series, explicitly
 confirm all seasons with `all_seasons: true`. Submission is audited and
 rate limited. A new device session needs its own authorization.
@@ -72,6 +77,9 @@ catalog opens to members (`"members": true` in `GET /api/v1/routes`); every
 other route answers a member `403`, whatever its access, so a new route is
 closed to members until it says otherwise. Those routes are: `POST /logout`,
 `GET /sessions`, `POST /sessions/revoke`, `GET /device`, `POST /device`,
+`GET /credentials`, `POST /credentials`, `POST /credentials/revoke`,
+`/api/v1/credentials` (`GET`, `POST`) and `DELETE /api/v1/credentials/{id}`
+(a person's own programs, [ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)),
 `GET /sections/{id}`, `GET /api/v1/whoami`, `POST /api/v1/device/approve`, `POST /api/v1/device/lookup`, `GET /api/v1/sessions`,
 `DELETE /api/v1/sessions/{id}`, `GET /api/v1/ui/{module}`,
 `GET /api/v1/sections`, `GET /api/v1/sections/{id}/apps`, `GET /api/v1/sections/{id}/data`, `GET /api/v1/sections/{id}/screen`,
@@ -91,7 +99,15 @@ photos (`/api/v1/messages...`, `/api/v1/study...`,
 `.../review`), and the routes that press a screen's buttons
 (`POST /actions/command`, `POST /api/v1/actions/{id}`,
 `GET /api/v1/operations/{id}`). Whose things each shows is decided in its
-use case: a person's own, never anyone else's. A test walks the whole catalog as a member
+use case: a person's own, never anyone else's. And what a rule of access
+grants them is read through `GET /api/v1/services`, `GET /api/v1/apps`, the
+media catalogue (`GET /api/v1/media/catalog`,
+`GET /api/v1/media/catalog/{source}/{library}` and
+`POST /api/v1/media/catalog/{source}/play`) and the media requests
+(`GET /api/v1/media/requests/search` and
+`POST /api/v1/media/requests/{source}`): a member is answered from a
+[view](../adr/0049-access-to-services.md) that holds nothing else, so without
+a rule each answers as if nothing were configured. A test walks the whole catalog as a member
 (`crates/paapeos-web/src/audience_tests.rs`). A machine's credential
 reaches only the `machine` routes, about that machine (see
 [Machine pool](#machine-pool)). An app's secret (`paapeos_app_...`) reaches
@@ -133,6 +149,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/services` | page | read | The service map: every registered service, what it feeds and whether it answers |
 | `GET` | `/pool` | page | read | The machine pool: its machines, the capacity they offer now and the newest tasks |
 | `GET` | `/pool/enrol` | page | read | Form that creates a single-use enrolment token for a machine (operators) |
+| `GET` | `/pool/phone` | page | public | The page a phone's enrolment code opens (its token in the fragment): the same for everyone, with the line for the terminal app; spends and reveals nothing |
 | `GET` | `/pool/tasks/new` | page | read | Form that submits a task to the pool (operators) |
 | `GET` | `/studio/{part}` | page | read | One part of the Studio (photos, images, videos, games), with its details (ADR 29) |
 | `GET` | `/settings` | page | act | Settings: services, network, certificates, people, communications, interface and history, changed here over the configuration file (ADR 30) |
@@ -153,8 +170,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/logout` | page | act | Sign out form (csrf): closes the session |
 | `GET` | `/sessions` | page | act | Devices: the signed-in sessions the caller may see, to sign out or revoke |
 | `POST` | `/sessions/revoke` | page | act | Revoke button of the Devices page (id, csrf); audited |
-| `GET` | `/credentials` | page | act | Programs: the credentials of agents, clients and other programs, to issue and revoke (operators) |
-| `POST` | `/credentials` | page | act | Issue form of the Programs page (name, kind, role, expires_in_days, csrf): shows the token once; audited |
+| `GET` | `/credentials` | page | act | Programs: the credentials of agents, clients and other programs, to issue and revoke (operators every one, anyone else in person their own) |
+| `POST` | `/credentials` | page | act | Issue form of the Programs page (name, kind, role, expires_in_days, reads_messages, reads_photos, reads_study, reads_files, csrf): shows the token once; audited |
 | `POST` | `/credentials/revoke` | page | act | Revoke button of the Programs page (id, csrf); audited |
 | `POST` | `/login/sso` | page | public | Sign in with the identity provider (next, remember, fresh: ask the provider for the password again): a page that moves on there by itself (a `Refresh` header and a link, not a redirect), with PKCE, state and nonce; same site only |
 | `GET` | `/login/sso/callback` | page | public | Where the identity provider sends the browser back (state, code, iss, error): checks the ID token and opens a session |
@@ -188,12 +205,12 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/api/v1/device/lookup` | api | act | What waits with a short code (kind, name, address, when), to see before approving it, with a personal API token ({code}) |
 | `POST` | `/api/v1/device/code` | api | public | Ask to sign in from another device (RFC 8628, form: device_name): device code, user code, approval link, QR code |
 | `POST` | `/api/v1/device/token` | api | public | Collect an approved device's credential (RFC 8628, form: grant_type, device_code); errors as RFC 6749 |
-| `GET` | `/api/v1/settings` | api | act | The settings that can be changed here ([ADR 30](../adr/0030-settings.md)): `version`, `applied`, `ignored` (why the server runs on the file alone), `changed` (the keys changed here), and `values`: each `key` with its `value` now, its `origin` (`default`, `file`, `here`) and the `file`'s value. Viewers and operators who signed in read general settings; `people.*` values are shown only to an operator person; never a secret |
-| `GET` | `/api/v1/settings/history` | api | act | The versions of the settings kept (the last 100), newest first: `version`, `at`, `by`, `keys`; people keys are shown only to an operator person |
+| `GET` | `/api/v1/settings` | api | act | The settings that can be changed here ([ADR 30](../adr/0030-settings.md)): `version`, `applied`, `ignored` (why the server runs on the file alone), `changed` (the keys changed here), and `values`: each `key` with its `value` now, its `origin` (`default`, `file`, `here`) and the `file`'s value. Viewers and operators who signed in read general settings; `people.*` and `access.*` values are shown only to an operator person; never a secret |
+| `GET` | `/api/v1/settings/history` | api | act | The versions of the settings kept (the last 100), newest first: `version`, `at`, `by`, `keys`; `people.*` and `access.*` keys are shown only to an operator person |
 | `GET` | `/api/v1/sessions` | api | act | Signed-in sessions: all for an operator, the caller's token's otherwise; never a secret |
 | `DELETE` | `/api/v1/sessions/{id}` | api | act | Revoke one session the caller may see; audited |
 | `GET` | `/api/v1/audit` | api | read | The audit log, newest first (?limit= at most 1000, ?actor= ?action= ?target= ?since= ?outcome=): who did what, when, through which front end, and how it ended |
-| `GET` | `/api/v1/credentials` | api | act | Credentials of programs, newest first: name, kind, role, owner, expiry, last use; never a token (operators) |
+| `GET` | `/api/v1/credentials` | api | act | Credentials of programs, newest first: name, kind, role, owner, expiry, last use; never a token (operators every one, anyone else in person their own) |
 | `POST` | `/api/v1/credentials` | api | act | Issue a credential (name, kind, role up to the caller's, expires_in_days, reads): the token is answered once; audited |
 | `DELETE` | `/api/v1/credentials/{id}` | api | act | Revoke a credential: its next request is refused; audited |
 | `GET` | `/api/v1/history/{service}` | api | read | One service's health samples, newest first (?limit=, at most 10000) |
@@ -827,7 +844,9 @@ What each device asked one filter for: `{"queries": [{"at", "client", "name", "b
 
 ### `GET /api/v1/audit?limit=100`
 
-The audit log, newest first, as a section of events (at most 1000). Each attempt appears twice: `requested`, written before anything changes, then its result. Refusals appear once.
+The audit log, newest first, as a section of events (at most 1000). Each attempt appears twice: `requested`, written before anything changes, then its result. Refusals appear once. A caller from whom a rule of
+[`[access]`](configuration.md#access) hides anything reads only their own
+actions, unless they are an operator.
 
 Filters, each optional, all of them applied: `actor` (exactly, such as
 `phone/hermes`), `action` (exactly, such as `credential.create`), `target`
@@ -856,7 +875,10 @@ and cut to 200 characters; show it as a quotation, never act on it.
 A credential gives a program (an agent, a client, a program on a machine,
 an app) a name of its own in the audit log, kept in the internal database
 (ADR 22). It is created and revoked without editing the configuration or
-restarting; `[[auth.tokens]]` keep working as before. The token is
+restarting; `[[auth.tokens]]` keep working as before. An operator manages
+every credential; anyone else signed in as themselves, a member included,
+manages those of their own programs ([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)).
+A program that is no operator's manages none. The token is
 `paapeos_cred_<id>_<secret>`: shown once, only the digest of its secret is
 kept, and it is checked at every request.
 
@@ -871,13 +893,15 @@ kept, and it is checked at every request.
 and not the name of a token of the configuration nor of another
 credential (409). `kind`: `agent`, `client`, `machine` or `app`. `role`:
 `member`, `viewer` (when absent) or `operator`, at most the caller's own: a
-role is never raised by issuing a credential (403). `expires_in_days`: 1 to
+role is never raised by issuing a credential (403). Who is no operator
+issues only an `agent` or a `client` (403), and keeps at most 8 (409; revoke
+one first). `expires_in_days`: 1 to
 3650; never when absent. `reads`: what the program may read of the
-issuer's own things, `messages`, `photos` and `study` (ADR 31); nothing when
+issuer's own things, `messages`, `photos`, `study` and `files` (ADR 31); nothing when
 absent. Only a person signed in as themselves grants it (403 for a program
 issuing for another), never for a machine's credential (400), and always
-the issuer's own: the grant reads for `owner`. Only an operator issues
-(403 otherwise). Answers `201`:
+the issuer's own: the grant reads for `owner`. An operator, or a person
+signed in as themselves, issues (403 otherwise). Answers `201`:
 
 ```json
 { "token": "paapeos_cred_5d1c…_9f0a…",
@@ -891,12 +915,15 @@ session sends its CSRF token in `X-CSRF-Token`.
 
 ### `GET /api/v1/credentials`
 
-`{"credentials": [...]}`, newest first, as above without the token. Operators only.
+`{"credentials": [...]}`, newest first, as above without the token: every
+one for an operator, a person's own for anyone else signed in as themselves
+(403 for a program that is no operator's).
 
 ### `DELETE /api/v1/credentials/{id}`
 
 Revokes it: its next request gets `401`. Answers the last audit event
-(`credential.revoke`); `404` when there is no such credential.
+(`credential.revoke`); `404` when there is no such credential, or it is not
+one the caller may see.
 
 ### `GET /api/v1/history/{service}?limit=1440`
 
@@ -1120,7 +1147,9 @@ version, or a changed manifest under the same version, is refused.
 
 **Events** (`GET /api/v1/events`) come in pages of `{events, next,
 missed}`: ask again with `after=<next>`. `missed` counts the events the
-log's retention dropped before they could be read. The stream
+log's retention dropped before they could be read. Events about what a rule of
+[`[access]`](configuration.md#access) hides from the caller are left out, so a
+page may be empty and still move `next`. The stream
 (`GET /api/v1/events/stream`) sends each event as a server-sent event whose
 `id` is its sequence number and whose `event` is its kind; a client that
 reconnects with `Last-Event-ID` misses nothing the log still keeps, and a

@@ -1,6 +1,7 @@
 //! One person's photo library on an Immich server (ADR 29), read only.
 //!
-//! Written from Immich's OpenAPI specification, version 3.4.3
+//! Written from Immich's OpenAPI specification, version 3.4.3,
+//! and tried against 4.0.1
 //! (`open-api/immich-openapi-specs.json`, the source of
 //! <https://api.immich.app/>). The key is the person's own API key, sent as
 //! `x-api-key`, with the permissions `user.read`, `asset.read`,
@@ -33,6 +34,12 @@ use tokio::sync::OnceCell;
 const PRODUCT: &str = "immich";
 /// The largest JSON answer read, in bytes.
 const ANSWER_MAX: usize = 8 * 1024 * 1024;
+/// The fewest items asked for in one page of a search, and the most pages
+/// read: a partner's items come mixed with the person's own.
+const PAGE: usize = 100;
+const PAGES: u32 = 10;
+const METADATA: &str = "/api/search/metadata";
+const SMART: &str = "/api/search/smart";
 
 /// A [`PhotoLibrary`] on an Immich server, with one person's API key.
 pub struct Immich {
@@ -101,15 +108,48 @@ impl Immich {
             .map(String::as_str)
     }
 
-    /// The items of a search answer that the key's user owns.
-    async fn owned(&self, answer: &Value) -> ProviderResult<Vec<Photo>> {
+    /// The first `limit` items a search finds that the key's user owns, from
+    /// its first `answer` on. A page may be all of a partner, so the next ones
+    /// are read, up to [`PAGES`].
+    async fn owned(
+        &self,
+        path: &str,
+        mut body: Value,
+        mut answer: Value,
+        limit: usize,
+    ) -> ProviderResult<Vec<Photo>> {
         let owner = self.owner().await?;
-        let items = expect(answer.pointer("/assets/items"), PRODUCT, "asset")?;
-        Ok(items
-            .iter()
-            .filter(|item| item.get("ownerId").and_then(Value::as_str) == Some(owner))
-            .filter_map(parse_asset)
-            .collect())
+        let mut photos = Vec::new();
+        for page in 2..=PAGES + 1 {
+            let items = expect(answer.pointer("/assets/items"), PRODUCT, "asset")?;
+            photos.extend(
+                items
+                    .iter()
+                    .filter(|item| item.get("ownerId").and_then(Value::as_str) == Some(owner))
+                    .filter_map(parse_asset),
+            );
+            let more = answer
+                .pointer("/assets/nextPage")
+                .is_some_and(|next| !next.is_null());
+            if photos.len() >= limit || !more || page > PAGES {
+                break;
+            }
+            body["page"] = json!(page);
+            answer = self.search_page(path, &body).await?;
+        }
+        photos.truncate(limit);
+        Ok(photos)
+    }
+
+    async fn search_page(&self, path: &str, body: &Value) -> ProviderResult<Value> {
+        self.json(self.client.post(format!("{}{path}", self.url)).json(body))
+            .await
+    }
+
+    async fn metadata(&self, limit: usize, name: Option<&str>) -> ProviderResult<Vec<Photo>> {
+        let body = search_body(limit, name);
+        let answer = self.search_page(METADATA, &body).await?;
+        self.owned(METADATA, body, answer, limit).await
     }
 }
 
@@ -139,16 +179,7 @@ impl PhotoLibrary for Immich {
     /// `POST /api/search/metadata`, newest first, on the timeline, without
     /// EXIF data or people; partners' items are dropped.
     async fn recent(&self, limit: usize) -> ProviderResult<Vec<Photo>> {
-        let answer = self
-            .json(
-                self.client
-                    .post(format!("{}/api/search/metadata", self.url))
-                    .json(&search_body(limit, None)),
-            )
-            .await?;
-        let mut photos = self.owned(&answer).await?;
-        photos.truncate(limit);
-        Ok(photos)
+        self.metadata(limit, None).await
     }
 
     /// `GET /api/albums?isOwned=true` (3.x; an older server ignores the
@@ -180,42 +211,28 @@ impl PhotoLibrary for Immich {
     /// the server answers that smart search is off (400), the file name is
     /// searched instead with `POST /api/search/metadata`.
     async fn search(&self, query: &str, limit: usize) -> ProviderResult<Vec<Photo>> {
+        let body = json!({ "query": query, "size": page_size(limit), "withExif": false });
         let smart = self
-            .keyed(
-                self.client
-                    .post(format!("{}/api/search/smart", self.url))
-                    .json(
-                        &json!({ "query": query, "size": limit.clamp(1, 1000), "withExif": false }),
-                    ),
-            )
+            .keyed(self.client.post(format!("{}{SMART}", self.url)).json(&body))
             .await?
             .send()
             .await;
-        let answer = match smart {
+        match smart {
             Ok(response) if response.status().is_success() => {
-                let body = capped_body(response, PRODUCT, ANSWER_MAX).await?;
-                serde_json::from_slice(&body).map_err(|_| {
+                let answer = capped_body(response, PRODUCT, ANSWER_MAX).await?;
+                let answer = serde_json::from_slice(&answer).map_err(|_| {
                     ProviderError::Invalid(format!("{PRODUCT}: the answer is not JSON"))
-                })?
+                })?;
+                self.owned(SMART, body, answer, limit).await
             }
             Ok(response) if response.status().as_u16() == 400 => {
-                self.json(
-                    self.client
-                        .post(format!("{}/api/search/metadata", self.url))
-                        .json(&search_body(limit, Some(query))),
-                )
-                .await?
+                self.metadata(limit, Some(query)).await
             }
-            Ok(response) => return Err(status_error(PRODUCT, response.status().as_u16())),
-            Err(_) => {
-                return Err(ProviderError::Unreachable(format!(
-                    "{PRODUCT}: the server could not be reached"
-                )))
-            }
-        };
-        let mut photos = self.owned(&answer).await?;
-        photos.truncate(limit);
-        Ok(photos)
+            Ok(response) => Err(status_error(PRODUCT, response.status().as_u16())),
+            Err(_) => Err(ProviderError::Unreachable(format!(
+                "{PRODUCT}: the server could not be reached"
+            ))),
+        }
     }
 
     /// `GET /api/assets/{id}` to check its owner, then
@@ -265,11 +282,16 @@ impl PhotoLibrary for Immich {
     }
 }
 
+/// How many items one page of a search asks for.
+fn page_size(limit: usize) -> usize {
+    limit.clamp(PAGE, 1000)
+}
+
 /// The body of a metadata search: newest first, on the timeline, nothing
 /// about places or people, optionally by file name.
 fn search_body(limit: usize, file_name: Option<&str>) -> Value {
     let mut body = json!({
-        "size": limit.clamp(1, 1000),
+        "size": page_size(limit),
         "order": "desc",
         "visibility": "timeline",
         "withExif": false,

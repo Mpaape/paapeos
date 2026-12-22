@@ -709,6 +709,14 @@ fn core_catalog() -> Vec<Route> {
         ),
         route(
             "GET",
+            "/pool/phone",
+            Page,
+            "The page a phone's enrolment code opens (its token in the fragment): the same for everyone, with the line for the terminal app; spends and reveals nothing",
+            || get(pages::pool_phone),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
             "/pool/tasks/new",
             Page,
             "Form that submits a task to the pool (operators)",
@@ -874,18 +882,20 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/credentials",
             Page,
-            "Programs: the credentials of agents, clients and other programs, to issue and revoke (operators)",
+            "Programs: the credentials of agents, clients and other programs, to issue and revoke (operators every one, anyone else in person their own)",
             || get(credentials::page_list),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "POST",
             "/credentials",
             Page,
-            "Issue form of the Programs page (name, kind, role, expires_in_days, csrf): shows the token once; audited",
+            "Issue form of the Programs page (name, kind, role, expires_in_days, reads_messages, reads_photos, reads_study, reads_files, csrf): shows the token once; audited",
             || post(credentials::page_issue),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "POST",
             "/credentials/revoke",
@@ -893,7 +903,8 @@ fn core_catalog() -> Vec<Route> {
             "Revoke button of the Programs page (id, csrf); audited",
             || post(credentials::page_revoke),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "POST",
             "/login/sso",
@@ -1153,10 +1164,11 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/api/v1/credentials",
             Api,
-            "Credentials of programs, newest first: name, kind, role, owner, expiry; never a token (operators)",
+            "Credentials of programs, newest first: name, kind, role, owner, expiry; never a token (operators every one, anyone else in person their own)",
             || get(credentials::api_list),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "POST",
             "/api/v1/credentials",
@@ -1164,7 +1176,8 @@ fn core_catalog() -> Vec<Route> {
             "Issue a credential (name, kind, role up to the caller's, expires_in_days): the token is answered once; audited",
             || post(credentials::api_create),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "DELETE",
             "/api/v1/credentials/{id}",
@@ -1172,7 +1185,8 @@ fn core_catalog() -> Vec<Route> {
             "Revoke a credential: its next request is refused; audited",
             || delete(credentials::api_revoke),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/api/v1/history/{service}",
@@ -1241,7 +1255,8 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "Apps with URL, source and health",
             || get(api::api_apps),
-        ),
+        )
+        .for_members(),
         route(
             "GET",
             "/api/v1/media",
@@ -1249,11 +1264,11 @@ fn core_catalog() -> Vec<Route> {
             "Media servers: libraries and current playback",
             || get(api::api_media),
         ),
-        route("GET", "/api/v1/media/requests/search", Api, "Find films and series that may be requested", || get(media_requests::search)).with(Access::Act),
-        route("POST", "/api/v1/media/requests/{source}", Api, "Submit one confirmed media request", || post(media_requests::submit)).with(Access::Act),
-        route("GET", "/api/v1/media/catalog", Api, "Libraries available for direct playback", || get(media_catalog::catalog)).with(Access::Act),
-        route("GET", "/api/v1/media/catalog/{source}/{library}", Api, "A page of playable media", || get(media_catalog::items)).with(Access::Act),
-        route("POST", "/api/v1/media/catalog/{source}/play", Api, "Open a direct-play stream with a device-scoped authorization", || post(media_catalog::play)).with(Access::Act),
+        route("GET", "/api/v1/media/requests/search", Api, "Find films and series that may be requested", || get(media_requests::search)).with(Access::Act).for_members(),
+        route("POST", "/api/v1/media/requests/{source}", Api, "Submit one confirmed media request", || post(media_requests::submit)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/catalog", Api, "Libraries available for direct playback", || get(media_catalog::catalog)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/catalog/{source}/{library}", Api, "A page of playable media", || get(media_catalog::items)).with(Access::Act).for_members(),
+        route("POST", "/api/v1/media/catalog/{source}/play", Api, "Open a direct-play stream with a device-scoped authorization", || post(media_catalog::play)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/stream/{id}", Api, "Media bytes; requires the stream-specific authorization cookie", || get(media_catalog::stream)).with(Access::Public),
         route(
             "GET",
@@ -1360,7 +1375,8 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "Registered services: adapter, capabilities, modules fed, where each runs, health",
             || get(api::api_services),
-        ),
+        )
+        .for_members(),
         route(
             "GET",
             "/api/v1/inventory",

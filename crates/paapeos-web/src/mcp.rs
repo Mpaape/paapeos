@@ -10,6 +10,7 @@ use crate::context::Detail;
 use crate::{routes, AppState};
 use paapeos_app::actions::{CallError, Called};
 use paapeos_app::audit::AuditContext;
+use paapeos_core::access::Subject;
 use paapeos_core::api::actions::{
     ActionList, ActionSource, ActionSpec, CallRequest, ErrorBody, ErrorKind, OperationState,
 };
@@ -18,6 +19,7 @@ use paapeos_core::api::comms::{ChannelList, OutboxList};
 use paapeos_core::api::pool::{MachineList, TaskList};
 use paapeos_core::games::{GameBrowse, GameQuery, PAGE, PAGE_MAX, SEARCH_MAX};
 use paapeos_core::model::AuditVia;
+use paapeos_core::people::Own;
 use serde_json::{json, Value};
 
 /// Protocol revisions this server speaks, newest first.
@@ -619,9 +621,27 @@ fn read_schema(name: &str) -> Value {
 /// (and its use case may ask for more): a new tool is, until listed here.
 const FOR_MEMBERS: [&str; 1] = ["sections"];
 
-/// Whether `caller` may list and call the tool `name`.
+/// What of a person's own things the read `name` reads, when it is one.
+fn own_read(name: &str) -> Option<Own> {
+    match name {
+        "messages" | "messages_thread" => Some(Own::Messages),
+        "studio_photos" => Some(Own::Photos),
+        "study" | "study_due" => Some(Own::Study),
+        "files_list" | "files_search" | "files_read_text" => Some(Own::Files),
+        _ => None,
+    }
+}
+
+/// Whether `caller` may list and call the tool `name`: a member's program
+/// also has the personal reads its grant names (ADR 52).
 fn shown_to(caller: &Caller, name: &str) -> bool {
-    !caller.is_member() || FOR_MEMBERS.contains(&name)
+    !caller.is_member()
+        || FOR_MEMBERS.contains(&name)
+        || caller
+            .grant
+            .as_ref()
+            .zip(own_read(name))
+            .is_some_and(|(grant, own)| grant.reads.contains(&own))
 }
 
 /// The read tools whose whole answer paapeOS or the owner's configuration
@@ -823,7 +843,7 @@ async fn call_tool(
             .filter(|section| crate::controllers::personal::seen_by(section, caller))
             .collect::<Vec<_>>() })),
         "installed_apps" => match service.installed_apps() {
-            Some(apps) => match apps.list().await {
+            Some(apps) => match apps.list(caller.principal.as_ref()).await {
                 Ok(list) => serde_json::to_value(AppList {
                     enabled: apps.enabled(),
                     apps: list,
@@ -841,10 +861,11 @@ async fn call_tool(
             match service.notifier() {
                 Some(notifier) => {
                     let bus = notifier.bus();
+                    let reader = caller.subject().unwrap_or_else(Subject::nobody);
                     let after = page
                         .after
                         .unwrap_or_else(|| bus.last().saturating_sub(limit as u64));
-                    match bus.read(after, limit).await {
+                    match notifier.read(&reader, after, limit).await {
                         Ok(page) => serde_json::to_value(page),
                         Err(error) => return Ok(tool_error(&error.to_string())),
                     }
@@ -1016,7 +1037,9 @@ async fn notifications(
         ));
     };
     let owner = paapeos_core::roster::state_key(&principal.name, caller.generation);
-    Ok(match notifier.list(&owner, unread.unread, 50).await {
+    let reader = caller.subject().unwrap_or_else(Subject::nobody);
+    let listed = notifier.list_for(&reader, &owner, unread.unread, 50).await;
+    Ok(match listed {
         Ok((notifications, unread)) => structured(
             &marked(
                 serde_json::to_value(NotificationList {
@@ -1080,10 +1103,17 @@ async fn credential_tool(
             "Not signed in: send a person's API token as Authorization: Bearer.",
         ));
     };
+    // A person who is no operator manages their own on the Programs page
+    // and in the API (ADR 52), not through an agent.
+    if !principal.role.may_act() {
+        return Ok(tool_error(
+            "only an operator may manage credentials over MCP: use the Programs page for your own",
+        ));
+    }
     let result = match name {
         "credentials_list" => {
             let NoArguments {} = arguments(name, params)?;
-            state.auth.credentials(principal).await.map(|all| {
+            state.auth.credentials(principal, false).await.map(|all| {
                 let list: Vec<_> = all.iter().map(|record| record.info()).collect();
                 json!({ "credentials": list })
             })
@@ -1109,12 +1139,15 @@ async fn credential_tool(
         _ => {
             let revoke: RevokeCredential = arguments(name, params)?;
             let context = AuditContext::new(AuditVia::Mcp, revoke.reason.as_deref());
-            within(context, state.auth.revoke_credential(principal, &revoke.id))
-                .await
-                .map(|event| match event {
-                    Some(event) => serde_json::to_value(event).unwrap_or_default(),
-                    None => json!({ "revoked": false, "error": "no such credential" }),
-                })
+            within(
+                context,
+                state.auth.revoke_credential(principal, false, &revoke.id),
+            )
+            .await
+            .map(|event| match event {
+                Some(event) => serde_json::to_value(event).unwrap_or_default(),
+                None => json!({ "revoked": false, "error": "no such credential" }),
+            })
         }
     };
     Ok(match result {

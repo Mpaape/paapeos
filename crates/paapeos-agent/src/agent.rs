@@ -15,6 +15,9 @@
 //!   when it ends, its outcome is sent until the server answers. If its
 //!   lease runs out first, the agent kills its whole process tree and
 //!   reports it fenced, never as a success.
+//! - A heartbeat's answer may name a newer version of the agent. Where the
+//!   owner allows upgrades, it takes no more work, waits until it holds
+//!   nothing and asks root's helper for it ([`crate::upgrade`]).
 //! - The agent stops on a signal: it stops polling, asks what runs to stop,
 //!   kills what is left after the grace period, and reports it fenced.
 
@@ -25,13 +28,14 @@ use crate::logs::{self, LogBuffer, SharedLog};
 use crate::secrets::Secrets;
 use crate::state::AgentPaths;
 use crate::status::{AttemptStatus, Phase, Status};
+use crate::upgrade;
 use paapeos_client::{Client, ClientError};
 use paapeos_core::api::pool::{
     AgentTiming, Dispatch, HeartbeatRequest, LogsRequest, PoolRefusalKind, ReportRequest,
     SessionRequest, SessionResponse, StartRequest, WorkRequest,
 };
 use paapeos_core::pool::{
-    AttemptKey, AttemptRef, MachineId, Outcome, RefusalKind, Registration, Sample,
+    AttemptKey, AttemptRef, MachineId, Outcome, RefusalKind, Registration, Sample, UpgradeMode,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -66,7 +70,14 @@ pub struct Agent {
     pub hidden: Vec<String>,
     /// What it announces as free processor time and memory.
     pub load: crate::facts::Load,
+    /// How far the owner lets it ask for upgrades.
+    pub upgrades: UpgradeMode,
 }
+
+/// How long root's helper has to take a request for an upgrade.
+const UPGRADE_TAKEN: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
+/// How long it then has to replace this agent, which waits without work.
+const UPGRADE_DONE: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 600 });
 
 impl std::fmt::Debug for Agent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -291,6 +302,9 @@ struct Session {
     /// stopped answering: what waits to be sent goes at once, and the agent
     /// asks for work at once.
     answers_again: watch::Sender<u64>,
+    /// The version the last heartbeat's answer named, if this agent should
+    /// ask for it.
+    upgrade: Mutex<Option<String>>,
 }
 
 /// Aborts a task when dropped: what a task started for itself ends with it.
@@ -338,6 +352,7 @@ impl Session {
                 ..Contact::default()
             }),
             answers_again: watch::channel(0).0,
+            upgrade: Mutex::new(None),
         });
         session.write_status();
         let heartbeats = tokio::spawn(session.clone().heartbeats());
@@ -615,6 +630,7 @@ impl Session {
                     tracing::info!(attempt = %reference, "cancelled");
                     self.stop(reference.key(), Some(reference), Stop::Cancel);
                 }
+                self.consider_upgrade(answer.upgrade);
                 self.contact(Ok(()));
             }
             Err(error) => {
@@ -623,6 +639,63 @@ impl Session {
             }
         }
         self.write_status();
+    }
+
+    // ------------------------------------------------------------- upgrades
+
+    /// Keeps the version a heartbeat's answer named, or that it names none
+    /// any more: the server gives a machine a while, then another its turn.
+    fn consider_upgrade(&self, named: Option<String>) {
+        let limit = self.agent.upgrades;
+        let wanted =
+            named.filter(|version| upgrade::worth_asking(limit, &self.agent.paths, version));
+        let mut upgrade = self
+            .upgrade
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *upgrade != wanted {
+            match &wanted {
+                Some(version) => {
+                    tracing::info!(%version, "the server asks for an upgrade: no more work until what runs ends");
+                }
+                None => tracing::info!("no upgrade is waited for any more"),
+            }
+            *upgrade = wanted;
+        }
+    }
+
+    fn wanted_upgrade(&self) -> Option<String> {
+        self.upgrade
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Asks root's helper for `version` and waits, without work, to be
+    /// replaced by it. Returns when that did not happen.
+    async fn ask_upgrade(&self, version: &str) {
+        let paths = &self.agent.paths;
+        if let Err(error) = upgrade::ask(paths, version) {
+            tracing::warn!(%error, "cannot ask for the upgrade");
+            // The next answer names it again.
+            tokio::time::sleep(UPGRADE_TAKEN).await;
+            return;
+        }
+        tracing::info!(%version, "asked for the upgrade");
+        tokio::time::sleep(UPGRADE_TAKEN).await;
+        if paths.upgrade_request().exists() {
+            let _ = std::fs::remove_file(paths.upgrade_request());
+            tracing::warn!(
+                "nobody took the request for the upgrade (systemctl status \
+                 paapeos-agent-upgrade.path): working on"
+            );
+            return;
+        }
+        tokio::time::sleep(UPGRADE_DONE).await;
+        tracing::warn!(
+            %version,
+            "the upgrade did not happen (journalctl -u paapeos-agent-upgrade says why): working on"
+        );
     }
 
     // ---------------------------------------------------------------- work
@@ -638,6 +711,17 @@ impl Session {
             };
             if self.ended().is_some() {
                 return;
+            }
+            if let Some(version) = self.wanted_upgrade() {
+                drop(permit);
+                // Nothing else asks for work, so what is empty stays empty.
+                if self.lock_held().is_empty() {
+                    self.ask_upgrade(&version).await;
+                    self.consider_upgrade(None);
+                } else {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+                continue;
             }
             let request = WorkRequest {
                 incarnation: self.incarnation,

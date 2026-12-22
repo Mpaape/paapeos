@@ -311,11 +311,8 @@ async fn serve(
         Err(error) => (file_settings.clone(), Some(error)),
     };
     // A failed service or appearance overlay must never restore access.
-    if ignored.is_some() && !loaded.overlay.people.is_empty() {
-        let people_only = paapeos_core::settings::Overlay {
-            people: loaded.overlay.people.clone(),
-            ..Default::default()
-        };
+    let people_only = loaded.overlay.people_only();
+    if ignored.is_some() && !people_only.is_empty() {
         effective = merged_settings(&file, &people_only, &http).map_err(anyhow::Error::msg)?;
     }
     let mut auth = auth
@@ -373,11 +370,16 @@ async fn serve(
         .await
         .map_err(|error| anyhow::anyhow!("[events]: {error}"))?,
     );
-    let notifier = Arc::new(Notifier::new(
-        bus.clone(),
-        stores.notifications.clone(),
-        Some(stores.apps.clone()),
-    ));
+    let notifier = Arc::new(
+        Notifier::new(
+            bus.clone(),
+            stores.notifications.clone(),
+            Some(stores.apps.clone()),
+        )
+        .with_roster(auth.roster_handle()),
+    );
+    // Before anything is delivered (ADR 49).
+    notifier.set_access(effective.config.access.clone());
     tokio::spawn(notifier.clone().run(Duration::from_secs(5)));
     let app_client = HttpAppClient::new(&http, env!("CARGO_PKG_VERSION"))
         .map_err(|error| anyhow::anyhow!("[http]: {error}"))?;
@@ -461,12 +463,15 @@ async fn serve(
             "the communications layer is on"
         );
         tokio::spawn(deliver_messages(comms.clone()));
-        let relay = Arc::new(EventRelay::new(
-            comms.clone(),
-            bus.clone(),
-            stores.state.clone(),
-            Some(stores.apps.clone()),
-        ));
+        let relay = Arc::new(
+            EventRelay::new(
+                comms.clone(),
+                bus.clone(),
+                stores.state.clone(),
+                Some(stores.apps.clone()),
+            )
+            .with_readers(notifier.readers().clone()),
+        );
         tokio::spawn(relay.run(Duration::from_secs(5)));
         comms_built = Some(comms);
     }
@@ -960,12 +965,6 @@ fn config_warnings(
             ));
         }
     }
-    if !config.access.is_empty() {
-        warnings.push(
-            "[access] is read and checked, but not enforced yet: everyone still sees what their role shows"
-                .to_string(),
-        );
-    }
     for key in config.access.unmatched(&config.services, &config.apps) {
         warnings.push(format!(
             "[{key}] names nothing of this configuration: check how it is written"
@@ -1095,9 +1094,12 @@ mod tests {
         )
         .unwrap();
         let warnings = config_warnings(&config, &[]);
-        assert_eq!(warnings.len(), 2, "{warnings:?}");
-        assert!(warnings[0].contains("not enforced yet"));
-        assert!(warnings[1].contains("[access.services.diray]"));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("[access.services.diray]"));
+        // Installed apps are not in the configuration, so nothing tells a
+        // rule of one that is not there.
+        let config = Config::from_toml("[access.apps.garden]\n").unwrap();
+        assert!(config_warnings(&config, &[]).is_empty());
     }
 
     #[test]

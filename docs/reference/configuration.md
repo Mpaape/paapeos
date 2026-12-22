@@ -253,7 +253,9 @@ Which newer agent version the server asks the machines to run, and when
 install (`[pool.install] version`), so a `mode` other than `"off"` needs
 `[pool.install] enabled = true`. It is named only after the release passed the
 signature check, never an older one and never a pre-release. The server only
-asks: agents of this release do not upgrade themselves yet.
+asks: a machine upgrades its agent if its owner allowed it there, with
+[`paapeos-agent install --upgrades`](agent.md#upgrades), and no further than
+that allows.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
@@ -428,7 +430,7 @@ One channel. `<name>` is 1 to 64 letters, digits and `- _ .`. Every table has `a
 | `topics` | list of strings | required | `health`, `actions`, `apps`, `tasks` or `app:<id>`. |
 | `kind` | string | `"notice"` | The messages' kind. |
 | `priority` | string | `"normal"` | Their priority. |
-| `to` | list of strings | required | User names, or e-mail addresses (with `@`). |
+| `to` | list of strings | required | User names, or e-mail addresses (with `@`). An event about something with a rule of [`[access]`](#access) goes only to the users it is granted to, never to an address. |
 
 How to: [send your first message](../tutorials/send-your-first-message.md), [set up e-mail, push and webhooks](../how-to/set-up-communications.md).
 
@@ -889,9 +891,12 @@ Who reaches one service, one installed app or one link
 decides, so a viewer reads every service, an operator operates them and a
 member sees none.
 
-> The rules are read and checked now, and the server is to enforce them from
-> the same release. A build that does not enforce them yet says so at start and
-> in `--check`: until then everyone still sees what their role shows.
+The server enforces the rules on every page, route, MCP tool and action: what
+somebody is not granted does not exist for them. Events, notifications and the
+messages of [`[[comms.events]]`](#commsevents) follow them too
+([how](../how-to/follow-events-and-notifications.md#what-the-rules-of-access-leave-out)).
+What a rule cannot hide is in the
+[security model](../explanation/security.md#what-a-rule-of-access-cuts-and-what-it-cannot).
 
 ```toml
 [access.services.diary]          # private: ana alone
@@ -908,7 +913,7 @@ household = "open"
 | Table | What it is about |
 |---|---|
 | `access.services.<id>` | The `[[services]]` entry with that id, also where it is listed among the apps. |
-| `access.apps.<id>` | The installed app with that id. |
+| `access.apps.<id>` | The installed app with that id. Its rule replaces the audience of its manifest and its section. |
 | `access.links.<slug>` | The `[[apps]]` entry whose name gives that slug: the name in lowercase, with a hyphen for each run of anything but letters and digits. |
 
 Each table takes:
@@ -929,10 +934,16 @@ A grant is one of these words, each including the ones before it, or
 | `discover` | Know it is there: its name and its state. |
 | `open` | Have its address. |
 | `read` | Read in paapeOS what it holds. |
-| `operate` | Carry out its actions. |
+| `operate` | Carry out its actions, where their role lets them act too. |
 
 - A rule **replaces** the role for what it names, for operators too. What it
   does not grant is not granted; an empty table grants nobody anything.
+- For now `operate` gives nobody more than their role: an action still asks for
+  the role it always asked for besides. An operator who is granted less does not
+  act on that service. Asking for titles is the exception: whoever is granted
+  `operate` on a request service asks, a member too.
+- Operators read every service in Settings, which they administer, also those a
+  rule hides from them everywhere else.
 - A program approved for a person (a television, a telephone) gets what that
   person gets; so does an agent or an app where `agents = true`. One that was
   let in as a viewer reads and never acts, whatever its person was granted. A
@@ -946,6 +957,9 @@ A grant is one of these words, each including the ones before it, or
   misspelt `access.apps` id gives no warning. A capability or a word that does not exist is an
   error.
 - Removing a person in Settings takes their name out of every rule.
+- The rules can be changed without editing this file, in Settings, with
+  `paapeos people access` or with the action `access_set`. A service added in
+  Settings is private to whoever added it.
 - paapeOS decides what paapeOS shows. The product's own address is not behind
   it: whoever knows it reaches the product, which decides by itself who gets
   in.
@@ -964,13 +978,14 @@ the `[state]` store, never in this file, and wins over it:
 | `server.default_lang`, `server.shell` | The value. |
 | `interface.theme`, `interface.sections.<id>` | The value; a section's `order` and `hidden` one by one. |
 | `people.<name>` | The person's `role` and `display`, the sections (among `[[sections]]` that name their `readers`) whose `readers.people` name them, or their removal, which also takes them out of every section's readers and every service's `person` and `readers` and every rule of `[access]` ([ADR 44](../adr/0044-people-in-settings.md)). A change that would leave no operator is refused. |
+| `access.services.<id>`, `access.apps.<id>`, `access.links.<slug>` | The whole rule. Shown only to an operator person, as `people.*` is. |
 
 Everything else stays in this file only: `[auth]` (but the people of
 `people.<name>`), `[state]`, `[http]`,
 `[server] listen`, `public_url`, `trusted_proxies` and `title`, `[pool]`,
 `[app_platform]`, `[comms]` (but its `routes`), `[actions]`, `[home]`, `[studio]`, `[context]`,
 `[network] remote_access` and `query_log`, `[[inventory]]`, `[[topology.links]]`, `[[apps]]`,
-`[[agents]]`, `[[sections]]`, `[events]`, `[access]` and `[settings]`.
+`[[agents]]`, `[[sections]]`, `[events]` and `[settings]`.
 
 - Every value says where it comes from: **default**, **file** or **changed
   here**; "Back to the file's value" (`settings_reset`) forgets a change.

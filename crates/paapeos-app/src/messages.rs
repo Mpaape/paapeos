@@ -17,11 +17,14 @@ use paapeos_core::messages::{
 };
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
 use paapeos_core::people::{Asker, Own};
-use paapeos_core::ports::ProviderError;
+use paapeos_core::ports::{ProviderError, Sourced};
 use paapeos_core::section::Failure;
+use paapeos_core::service::Capability;
 use paapeos_core::Section;
-use std::sync::Arc;
 use std::time::Instant;
+
+/// Why an inbox granted for reading takes no reply and no mark (ADR 49).
+const READ_ONLY: &str = "you are granted to read this inbox, not to write in it";
 
 /// The audit name of a reply.
 pub const REPLY_ACTION: &str = "messages.reply";
@@ -47,7 +50,7 @@ fn failed(error: &ProviderError) -> MessagesRefusal {
 impl Service {
     /// The inboxes of the person whose messages `asker` reads, in
     /// configuration order; none for anyone else (ADR 31).
-    fn own_inboxes(&self, asker: &Asker) -> Vec<Arc<dyn InboxProvider>> {
+    fn own_inboxes(&self, asker: &Asker) -> Vec<Sourced<dyn InboxProvider>> {
         let Some(person) = asker.owner(Own::Messages) else {
             return Vec::new();
         };
@@ -55,7 +58,7 @@ impl Service {
             .inboxes
             .iter()
             .filter(|inbox| inbox.person() == person)
-            .map(|inbox| inbox.provider.clone())
+            .cloned()
             .collect()
     }
 
@@ -64,7 +67,7 @@ impl Service {
         &self,
         asker: &'a Asker,
         id: &str,
-    ) -> Result<(Arc<dyn InboxProvider>, &'a Principal), MessagesRefusal> {
+    ) -> Result<(Sourced<dyn InboxProvider>, &'a Principal), MessagesRefusal> {
         let (Some(who), Some(_)) = (asker.principal(), asker.owner(Own::Messages)) else {
             return Err(refused(
                 MessagesRefusalKind::Anonymous,
@@ -232,6 +235,9 @@ impl Service {
                 Err(refused(kind, reason))
             }
         };
+        if !self.operates(&provider.source, Capability::Messages) {
+            return refuse(MessagesRefusalKind::Invalid, READ_ONLY).await;
+        }
         let text = match clean_reply(&request.text) {
             Ok(text) => text,
             Err(reason) => return refuse(MessagesRefusalKind::Invalid, &reason).await,
@@ -294,6 +300,16 @@ impl Service {
     ) -> Result<(), MessagesRefusal> {
         let (provider, caller) = self.own_inbox(asker, inbox)?;
         self.admit_messages(caller, READ_ACTION, inbox).await?;
+        if !self.operates(&provider.source, Capability::Messages) {
+            self.audit_messages(
+                caller,
+                READ_ACTION,
+                inbox,
+                AuditOutcome::Refused(READ_ONLY.to_string()),
+            )
+            .await?;
+            return Err(refused(MessagesRefusalKind::Invalid, READ_ONLY));
+        }
         if !is_conversation_id(&request.conversation)
             || request
                 .message
@@ -370,9 +386,9 @@ mod tests {
     use paapeos_core::messages::{Conversation, Inbox, Message, MessageKind};
     use paapeos_core::model::Role;
     use paapeos_core::people::OwnGrant;
-    use paapeos_core::ports::{AuditLog, ProviderResult, Sourced};
+    use paapeos_core::ports::{AuditLog, ProviderResult};
     use paapeos_store::MemoryStore;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     const SECRET_TEXT: &str = "the spare key is under the blue pot";
@@ -538,6 +554,35 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn an_inbox_granted_for_reading_is_not_written_to() {
+        let (service, inbox, _store) = service();
+        let rules = toml::from_str("[services.chat]\npeople = { ana = \"read\" }\n").unwrap();
+        let service = Arc::new(service.with_access(rules));
+        let ana = who("ana", Role::Viewer);
+        let subject = paapeos_core::access::Subject::person(ana.principal().unwrap());
+        let view = service.viewed(&service.visible_to(&subject));
+        assert_eq!(view.messages(&ana).await.inboxes.len(), 1);
+        let conversation = "!family:example.org".to_string();
+        let reply = ReplyRequest {
+            conversation: conversation.clone(),
+            text: "hi".into(),
+        };
+        let read = ReadRequest {
+            conversation,
+            message: Some("$one".into()),
+        };
+        for refused in [
+            view.reply(&ana, "ana-matrix", &reply).await.unwrap_err(),
+            view.mark_read(&ana, "ana-matrix", &read).await.unwrap_err(),
+        ] {
+            assert_eq!(refused.message, READ_ONLY);
+        }
+        assert!(inbox.sent.lock().unwrap().is_empty());
+        // Whoever no rule holds writes as before.
+        service.reply(&ana, "ana-matrix", &reply).await.unwrap();
     }
 
     #[tokio::test]

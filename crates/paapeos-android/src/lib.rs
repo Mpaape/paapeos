@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod bridge;
 pub mod entry;
+pub mod links;
 pub mod page;
 pub mod place;
 pub mod vault;

@@ -56,13 +56,16 @@ The public key is exported from it by each release and served as
    - the image tag in `deploy/kubernetes/paapeos.yaml` and
      `deploy/compose/compose.yaml`;
    - the archive name in [Install without a registry](install-offline.md);
+   - `packaging/android/version-codes.txt`: a line with the version and its
+     Android version code, by the rule at the top of that file;
    - `CHANGELOG.md`: rename `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD`, add an
      empty `[Unreleased]` above it, and update the comparison links at the
      bottom. The release notes are this section, so write it for people;
      the release fails when the section is missing or empty.
 
    A test (`crates/paaped/tests/deploy_manifests.rs`) fails when a manifest
-   or the offline guide names another version than the crate.
+   or the offline guide names another version than the crate, and one of
+   `paapeos-cli` when the version has no Android version code.
 
 4. **Run the checks** locally:
 
@@ -107,6 +110,11 @@ the CI checks, then:
   starts it from the Start menu and removes it
   (`packaging/windows/test-desktop.ps1`). Nothing here is signed by Microsoft
   or Apple;
+- builds the Android client as `paapeos-android-X.Y.Z-arm64-v8a.apk` and
+  `-x86_64.apk` (`packaging/android/build.sh`), and signs them in another job
+  that builds nothing (`packaging/android/sign.sh`), with
+  [the project's key](#the-key-of-the-android-packages); without that key the
+  release has no Android package, and its notes say so;
 - pushes the multi-architecture image `ghcr.io/<owner>/paapeos:X.Y.Z` (and
   `latest`) with an SBOM and build provenance (`mode=max`), and signs it with
   cosign, keyless;
@@ -156,3 +164,46 @@ To try the desktop client's installer before a release:
    `manifests/p/paapeOS/Desktop/X.Y.Z/`; `paapeos.rb`, `paapeos-agent.rb` and
    `paapeos-desktop.rb` go to the `Formula/` directory of a
    tap. The workflow writes them and never publishes them.
+
+## The key of the Android packages
+
+Android installs a package over another only when the same key signed both. So
+the project has one key, made once and kept for as long as the application
+lives.
+
+1. Make it, on a computer you trust, with a JDK. It asks for a password:
+
+   ```sh
+   keytool -genkeypair -storetype PKCS12 -keystore paapeos-android.p12 \
+     -alias paapeos -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=paapeOS"
+   ```
+
+2. Give it to the repository as three secrets (the last two commands ask for
+   the value):
+
+   ```sh
+   base64 -w0 paapeos-android.p12 | gh secret set ANDROID_KEYSTORE_BASE64
+   gh secret set ANDROID_KEYSTORE_PASSWORD
+   gh secret set ANDROID_KEY_ALIAS      # paapeos
+   ```
+
+   On macOS, `base64 -i paapeos-android.p12` takes the place of the first
+   command.
+
+3. **Keep a copy of the file and its password offline**, in two places.
+   GitHub never shows a secret again. Without the key no package can be
+   installed over the ones people have: everyone would have to remove the
+   application, and sign in again, to install the next one.
+
+4. Write down the SHA-256 of its certificate, and compare it with the one in
+   the notes of the first release (the same digits, there in lower case and
+   without the colons):
+
+   ```sh
+   keytool -list -v -keystore paapeos-android.p12 -alias paapeos | grep SHA256:
+   ```
+
+Pull requests run the same two scripts with a key made up for the run (the
+job `release package for Android` of `ci.yml`), so they need no secret.
+`gh workflow run live.yml --ref <branch> -f only=android/release` does it for
+a branch.

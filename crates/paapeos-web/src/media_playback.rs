@@ -19,6 +19,7 @@ pub(crate) struct Ticket {
     pub(crate) session: String,
     pub(crate) expires: u64,
     pub(crate) content: MediaContent,
+    /// The whole service it was given by: gone once settings are applied.
     pub(crate) service: Weak<paapeos_app::Service>,
     pub(crate) reads: Arc<Semaphore>,
     pub(crate) active: Arc<AtomicBool>,
