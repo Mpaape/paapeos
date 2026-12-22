@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The configuration takes rules that say who may discover, open, read or operate one service, one installed app or one link: private to a person, shared with some, or the household's (`[access]`, [ADR 49](docs/adr/0049-access-to-services.md)). The rules are read and checked now, and the server is to enforce them from the same release; until it does, `paaped --check` says so. Without a rule nothing changes ([#111](https://github.com/Mpaape/paapeos/issues/111)).
+- **Invite a person's first device with a QR code** ([#74](https://github.com/Mpaape/paapeos/issues/74)): from a person's page in Settings, or with `paapeos people invite <name>`, an operator gets a link and QR code that signs the new device in as that person. It works once, for ten minutes, asks for the operator's own proof, and the person is told.
+
+### Fixed
+
+- Settings no longer offers to make an already shared folder or library one person's, which was always refused: it now offers to share it with them.
 
 ### Changed
 

@@ -11,7 +11,7 @@ use clap::CommandFactory;
 use paapeos_client::{Client, ClientConfig, ClientError, DevicePoll, RestartOutcome, ToolInfo};
 use paapeos_core::model::{AuditOutcome, Health, Module};
 use paapeos_core::presentation::ui::{Block, Cell, Column, Tone};
-use paapeos_core::session::{DeviceRefusal, SessionKind};
+use paapeos_core::session::{DeviceInvitation, DeviceRefusal, SessionKind};
 use paapeos_core::Section;
 use serde_json::{json, Value};
 use std::io::{IsTerminal, Write};
@@ -232,19 +232,7 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
         Command::Sessions { action } => match action.as_ref().unwrap_or(&SessionsAction::List) {
             SessionsAction::Invite { role, name } => {
                 let invitation = client.invite_device(name, *role).await?;
-                if ctx.json {
-                    ctx.json_value(&json!(invitation))
-                } else {
-                    let heading = ctx.texts.fill(
-                        "cli.devices.invited",
-                        &[
-                            ("id", &clean(&invitation.id)),
-                            ("seconds", &invitation.expires_in.to_string()),
-                        ],
-                    );
-                    let qr = invitation_qr(&invitation.url, ctx.paint.color)?;
-                    ctx.write(&format!("{heading}\n{}\n{qr}", clean(&invitation.url)))
-                }
+                show_invitation(&invitation, "cli.devices.invited", name, &mut ctx)
             }
             SessionsAction::Approve {
                 code,
@@ -1301,6 +1289,29 @@ pub(crate) fn describe_asking(
             ("when", &clean(&asking.requested_at)),
         ],
     )
+}
+
+/// An invitation just made: what the text `heading` says of it, its link
+/// and its QR code; `name` is whom or what it is for.
+pub(crate) fn show_invitation(
+    invitation: &DeviceInvitation,
+    heading: &str,
+    name: &str,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    if ctx.json {
+        return ctx.json_value(&json!(invitation));
+    }
+    let heading = ctx.texts.fill(
+        heading,
+        &[
+            ("id", &clean(&invitation.id)),
+            ("name", &clean(name)),
+            ("seconds", &invitation.expires_in.to_string()),
+        ],
+    );
+    let qr = invitation_qr(&invitation.url, ctx.paint.color)?;
+    ctx.write(&format!("{heading}\n{}\n{qr}", clean(&invitation.url)))
 }
 
 /// Each character encodes two rows of modules, with a four-module
