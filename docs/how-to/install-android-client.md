@@ -81,6 +81,10 @@ Links follow the [desktop client's rules](run-the-desktop-client.md):
 - A page under a service or web app the server declares (same scheme, host
   and port, under its path) opens in an Android activity of its own.
 - A page of the server opens in the shell.
+- A video link opens in the application for videos when the server says so: see
+  [open videos in an application](open-videos-in-an-application.md).
+- **Play**, on a gaming computer, opens Moonlight: see
+  [below](#play-a-gaming-computer).
 - Any other web or mail address goes to the phone's browser or mail program,
   as does the approval link of the sign-in page.
 - Anything else, such as an address with a user name in it or another kind of
@@ -92,6 +96,26 @@ activity stays on the service's own address: a link there that leads
 elsewhere does nothing, because the web view does not tell the app whether a
 person tapped it. When the list cannot be read, the service is not declared
 or nothing on the phone opens a link, a short message says so.
+
+## Play a gaming computer
+
+The Games section lists the computers that stream games
+([`sunshine`](../reference/adapters.md#sunshine)). To play one on the phone:
+
+1. Install [Moonlight](https://moonlight-stream.org) (`com.limelight`) on the
+   phone and pair it with the computer there, once. paapeOS does not pair, and
+   cannot tell whether the phone is paired.
+2. In paapeOS, press the app's name beside the computer. Moonlight opens on
+   that computer and starts the app.
+
+The app only starts Moonlight: from there on, Moonlight shows its own
+messages, for example when the computer is not paired or has no app of that
+name. When Moonlight is not installed, or the computer does not answer, paapeOS
+says so in a short message; wake the computer from the same section and press
+again. This uses an entry Moonlight keeps for its own shortcuts, read in
+version 12.2: a later version may change it.
+
+## The credential
 
 The server credential stays in the app's
 Android Keystore-backed storage and is used only for the paapeOS server.
