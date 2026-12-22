@@ -3340,13 +3340,16 @@ dependencies = [
  "paapeos-client",
  "paapeos-core",
  "paapeos-desktop",
+ "rcgen",
  "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
  "tao",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "wry",
 ]
 

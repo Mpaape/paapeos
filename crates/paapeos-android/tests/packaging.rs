@@ -1,0 +1,68 @@
+//! What the package tells Android about the network, and that every client of
+//! the application is configured in one place: no compiler checks either.
+
+use std::path::{Path, PathBuf};
+
+const MANIFEST: &str = include_str!("../../../packaging/android/src/main/AndroidManifest.xml");
+const NETWORK: &str =
+    include_str!("../../../packaging/android/src/main/res/xml/network_security_config.xml");
+
+/// `xml` without its comments and with one space between words.
+fn plain(xml: &str) -> String {
+    let mut out = String::new();
+    let mut rest = xml;
+    while let Some((before, comment)) = rest.split_once("<!--") {
+        out.push_str(before);
+        rest = comment.split_once("-->").expect("a comment ends").1;
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn the_web_views_trust_the_system_and_what_the_person_installed() {
+    let manifest = plain(MANIFEST);
+    assert!(manifest.contains("android:networkSecurityConfig=\"@xml/network_security_config\""));
+    // Android ignores it beside the file, so it would only mislead.
+    assert!(!manifest.contains("usesCleartextTraffic"));
+    // To the letter: nothing narrower, or the shell's own address, which is
+    // plain HTTP on this device, stops loading; and nothing wider.
+    assert_eq!(
+        plain(NETWORK),
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?> <network-security-config> \
+         <base-config cleartextTrafficPermitted=\"true\"> <trust-anchors> \
+         <certificates src=\"system\" /> <certificates src=\"user\" /> \
+         </trust-anchors> </base-config> </network-security-config>"
+    );
+}
+
+fn sources(directory: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            sources(&path, found);
+        // Test servers have no authority to trust.
+        } else if path.file_name().is_some_and(|name| name != "tests.rs") {
+            found.push(path);
+        }
+    }
+}
+
+#[test]
+fn every_client_is_configured_by_the_function_that_reads_the_authorities() {
+    let mut found = Vec::new();
+    sources(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut found,
+    );
+    let own: Vec<_> = found
+        .iter()
+        .filter(|path| {
+            std::fs::read_to_string(path)
+                .unwrap()
+                .contains("ClientConfig::new(")
+        })
+        .map(|path| path.file_name().unwrap().to_owned())
+        .collect();
+    assert_eq!(own, ["authorities.rs"], "use authorities::config");
+}
