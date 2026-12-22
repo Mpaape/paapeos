@@ -1715,8 +1715,6 @@
 "games.recent" = "Añadidos hace poco"
 "games.col.platform" = "Plataforma"
 "games.col.games" = "Juegos"
-"games.col.game" = "Juego"
-"games.col.added" = "Añadido"
 "games.library" = "Biblioteca de juegos"
 "games.found.one" = "{count} juego encontrado."
 "games.found.other" = "{count} juegos encontrados."

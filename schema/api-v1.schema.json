@@ -646,6 +646,14 @@
             "null"
           ]
         },
+        "image": {
+          "default": null,
+          "description": "A picture of what the card is about: a path on this server, such as a\ncover paapeOS serves, never another site's address. A front end draws\n[`Card::own_image`], and a card without one as it always did.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "lines": {
           "description": "Lines of text in the body, in order.",
           "items": {
