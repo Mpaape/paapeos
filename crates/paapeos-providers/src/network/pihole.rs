@@ -3,12 +3,14 @@
 //!
 //! Written from the API's OpenAPI description in the FTL repository
 //! (`src/api/docs/content/specs/*.yaml`, API 6.0 as shipped with FTL v6.9)
-//! and docs.pi-hole.net/api:
+//! and docs.pi-hole.net/api, and tried against Pi-hole 2026.12.0 (FTL
+//! v6.9.1):
 //!
 //! - `POST /api/auth` `{password}` answers `session.sid`, sent back as
 //!   `X-FTL-SID`; `DELETE /api/auth` ends the session. Sessions are a
 //!   limited resource (16 seats by default), so each operation signs in
-//!   and out. Without `token_file` (a Pi-hole without a password) no
+//!   and out, and one signs in at a time: a fourth password being checked
+//!   within a second answers 429. Without `token_file` (a Pi-hole without a password) no
 //!   session is needed. An application password works as the password;
 //!   changing lists and records with one needs `webserver.api.app_sudo`.
 //! - `GET /api/dns/blocking` (`blocking`, `timer` in seconds) and
@@ -35,6 +37,7 @@ use reqwest::{Client, Method, RequestBuilder, Url};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::Duration;
+use tokio::sync::Mutex;
 
 const PROVIDER: &str = "pihole";
 const SID_HEADER: &str = "X-FTL-SID";
@@ -44,6 +47,9 @@ pub struct PiHole {
     client: Client,
     url: String,
     password_file: Option<PathBuf>,
+    /// One sign-in at a time: Pi-hole counts the passwords it is checking,
+    /// right ones too until they are checked, and refuses the fourth.
+    signing_in: Mutex<()>,
 }
 
 /// A signed-in session, or none when the server has no password.
@@ -57,6 +63,7 @@ impl PiHole {
             client,
             url: base(url),
             password_file,
+            signing_in: Mutex::new(()),
         }
     }
 
@@ -65,6 +72,7 @@ impl PiHole {
             return Ok(Session(None));
         };
         let password = secret(file, "Pi-hole password").await?;
+        let _one = self.signing_in.lock().await;
         let body = json(
             self.client
                 .post(format!("{}/api/auth", self.url))
