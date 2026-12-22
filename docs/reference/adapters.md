@@ -21,7 +21,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `hangar` | models (and its download queue) | required | optional, bearer | – | unknown |
 | `forgejo` | code, projects | required | optional, `Authorization: token` | `repositories`, `decision_label` | own |
 | `github` | projects | optional (`https://api.github.com`) | optional, `Authorization: Bearer` | `repositories` (required), `decision_label` | own |
-| `plex` | media | required | **required**, `X-Plex-Token` | – | own |
+| `plex` | media | required | **required**, `X-Plex-Token` | `player_url`, `player_apps` | own |
 | `sonarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
 | `radarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
 | `qbittorrent` | downloads | required | optional, the password (needs `username`) | `username` | shared |
@@ -237,7 +237,24 @@ Projects on [GitHub](https://docs.github.com/en/rest), through its REST API (ver
 | | |
 |---|---|
 | Reads | `GET /library/sections`, `GET /library/sections/{key}/all` (count only) and `GET /status/sessions` |
-| `token_file` | **Required.** The Plex token, sent as `X-Plex-Token` |
+| Players | `GET /clients`: the Plex applications that are open now and say they are players, with their name, product and kind of device. One takes commands when its `protocolCapabilities` hold `playback`; Plexamp, which plays music only, is listed as not taking them |
+| Plays on a player | `GET /library/metadata/{item}` (the point reached), `GET /identity`, `POST /playQueues`, `POST /security/token?type=delegation&scope=all`, then `GET /player/playback/playMedia` on the server, with the player in `X-Plex-Target-Client-Identifier`. The server hands the command on; paapeOS never calls a player's own address, nor plex.tv |
+| `token_file` | **Required.** The Plex token, sent as `X-Plex-Token` to the server only, never in an address and never to a player |
+| `player_url` | Where **players** reach the server, which the command tells them: `http://` or `https://`, a host and a port, without a path. The service's `url` when absent; set it when that is a name only paapeOS resolves, `localhost`, or has a path |
+| `player_apps` | The application to open on a kind of device, as `"tizen=<id>,android-tv=<id>"`; the platforms are `tizen`, `android-tv`, `android`, `webos` and `desktop`. It replaces the defaults of the platforms it names |
+
+A film starts on a player with a **temporary token** the server makes for it: it has the access of the token in `token_file`, is valid for up to 48 hours and ends when the server restarts. When the server makes none, the command carries none and the player uses its own sign-in.
+
+The defaults of `player_apps`, each found in two independent public sources. Neither Samsung, LG nor Plex publishes the first two, so a television may want another: say it in the option.
+
+| Platform | Default | Read in |
+|---|---|---|
+| `tizen` | `kIciSQlYEM.plex` | [ha-samsungtv-smart](https://github.com/TheFab21/ha-samsungtv-smart/blob/master/docs/App_list.md), [homebridge-samsung-tizen-applications](https://github.com/blog-razrabotchika/homebridge-samsung-tizen-applications) |
+| `webos` | `cdp-30` | [Simple Control's forum](https://forum.simplecontrol.com/t/lg-webos-3-0-application-launch-parameters/2235), [the FHEM module for webOS](https://github.com/klein0r/fhem-docker/blob/master/fhem/core/FHEM/82_LGTV_WebOS.pm) |
+| `android-tv`, `android` | `com.plexapp.android` | [Google Play](https://play.google.com/store/apps/details?id=com.plexapp.android), [python-androidtv](https://github.com/JeffLIrion/python-androidtv/blob/master/androidtv/constants.py) |
+| `desktop` | none | Only with the option |
+
+**No player listed?** An application is there only while it is open, on a network the server sees, and while its own setting **Advertise as Player** is on (in the application's settings, under *Remote Control* or *Sharing* where it has those pages; Plex [describes it for one of them](https://support.plex.tv/articles/settings-plex-for-apple-tv/)). Not every version shows the setting. An empty list is a normal answer.
 
 ## sonarr, radarr
 

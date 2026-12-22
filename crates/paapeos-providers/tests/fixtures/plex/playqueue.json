@@ -1,0 +1,18 @@
+{
+  "MediaContainer": {
+    "size": 2,
+    "identifier": "com.plexapp.plugins.library",
+    "playQueueID": 9631,
+    "playQueueSelectedItemID": 2211762,
+    "playQueueSelectedItemOffset": 0,
+    "playQueueSelectedMetadataItemID": "812",
+    "playQueueShuffled": false,
+    "playQueueSourceURI": "server://0123456789abcdef0123456789abcdef/com.plexapp.plugins.library/library/metadata/812",
+    "playQueueTotalCount": 2,
+    "playQueueVersion": 1,
+    "Metadata": [
+      { "playQueueItemID": 2211762, "ratingKey": "812", "key": "/library/metadata/812", "type": "episode", "title": "The Second One" },
+      { "playQueueItemID": 2211763, "ratingKey": "813", "key": "/library/metadata/813", "type": "episode", "title": "The Third One" }
+    ]
+  }
+}

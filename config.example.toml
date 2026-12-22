@@ -171,6 +171,9 @@ url = "https://vault.example.internal"
 # name = "Plex"
 # url = "http://media.example.internal:32400"
 # token_file = "/etc/paapeos/plex-token"
+# [services.options]
+# player_url = "http://192.0.2.10:32400"   # where televisions reach it, when not at url
+# player_apps = "tizen=<id>,webos=<id>"    # the application to open there, when not the known one
 
 # Download queue and missing episodes (sonarr) or films (radarr). token_file
 # holds the API key (Settings > General); it is sent as X-Api-Key.
