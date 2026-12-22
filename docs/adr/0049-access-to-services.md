@@ -1,7 +1,12 @@
 # 49. Who reaches each service, app and link
 
-Date: 2026-12-22. Status: proposed. Amends [ADR 22](0022-credentials-and-audience.md)
-(a rule may replace the role for one resource).
+Date: 2026-12-22. Status: proposed. Amends
+[ADR 22](0022-credentials-and-audience.md) (a rule may replace the role for one
+resource), [ADR 25](0025-personal-modules.md) and
+[ADR 31](0031-household-people.md) (a section's readers and an account's person
+decide together with the rule of the service behind them) and
+[ADR 44](0044-people-in-settings.md) (removing a person also takes them out of
+the rules).
 
 ## Context
 
@@ -45,13 +50,14 @@ would be forgotten in one.
    operator whom the rule does not name does not see that service's data. They
    administer the house, so Settings still names the service to them and they
    may grant it to themselves; that is a change of settings, audited like any
-   other. An empty rule grants nobody anything.
+   other. An empty rule grants nobody anything. Somebody who signs in with the
+   identity provider and is not in the roster gets, of a resource with a rule,
+   only what the rule names for them or for the household.
 
 6. **Programs act for a person.** A client a person uses (a television or a
-   telephone approved from their account) gets what that person gets. An agent
-   or an app does too, but only where the rule says `agents = true`. None acts
-   beyond the role it was let in with: without the role of operator it gets
-   `read` at most. A program with nobody behind it, a machine, and a reader
+   telephone approved from their account, such as `ana/tv`) has that person's
+   level. An agent or an app has its owner's level only where the rule says
+   `agents = true`. A program with nobody behind it, a machine, and a reader
    who did not sign in get nothing of a resource that has a rule.
 
 7. **A rule never widens what is one person's.** Whose inbox, photos or
@@ -63,19 +69,23 @@ would be forgotten in one.
    or adding someone new under the same name, takes the name out of every rule
    of the file, as ADR 44 does for links to accounts.
 
-9. **What somebody is not granted does not exist for them**: the answer is
-   the one given for an id that was never there, and it will come from a view
-   of the service cut to the caller, not from a filter in each place.
+9. **A service added in Settings starts private** to the person who added it:
+   the same change writes its rule. A new integration is therefore never seen
+   by others before somebody grants it.
 
-10. **The product's own address is not paapeOS's.** paapeOS shows or hides a
-    link; whoever knows the address reaches the product, which decides by
-    itself who gets in. The documentation and the screens say so and never
-    call a link protected.
+10. **What somebody is not granted does not exist for them**: the answer is
+    the one given for an id that was never there, and it will come from a view
+    of the service cut to the caller, not from a filter in each place.
 
-This record is carried out in steps. The first one, with this record, brings
-the decision and the configuration; until the use cases ask it, the server
-reads and checks the rules, enforces none of them, and says so at start and in
-`--check`.
+11. **The product's own address is not paapeOS's.** paapeOS does not proxy a
+    product. It shows or hides a link; whoever knows the address reaches the
+    product, which decides by itself who gets in. The documentation and the
+    screens say so and never call a link protected.
+
+This record is carried out in steps, meant for one release. The first one, with
+this record, brings the decision and the configuration (points 1 to 8). Until
+the use cases ask it, the server reads and checks the rules, enforces none of
+them, and says so at start and in `--check`.
 
 ## Consequences
 
@@ -89,8 +99,9 @@ reads and checks the rules, enforces none of them, and says so at start and in
   and the warning says so.
 - A member may be granted `operate` on one service without becoming an
   operator of the house.
-- A program let in with less than its person's role may read but not act, even
-  where its person acts.
+- A client approved as a viewer acts on a resource where its person's grant is
+  `operate`, because the rule replaces the role there. Somebody who wants a
+  television that only reads grants `read`, or ends that device.
 
 ## Alternatives
 

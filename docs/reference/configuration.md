@@ -856,9 +856,9 @@ Who reaches one service, one installed app or one link
 decides, so a viewer reads every service, an operator operates them and a
 member sees none.
 
-> **Not enforced yet.** This version reads and checks the rules, but no
-> screen, API or agent follows them: everyone still sees what their role
-> shows. `paaped` says so at start and in `--check` when the file has a rule.
+> The rules are read and checked now, and the server is to enforce them from
+> the same release. A build that does not enforce them yet says so at start and
+> in `--check`: until then everyone still sees what their role shows.
 
 ```toml
 [access.services.diary]          # private: ana alone
@@ -901,8 +901,10 @@ A grant is one of these words, each including the ones before it, or
 - A rule **replaces** the role for what it names, for operators too. What it
   does not grant is not granted; an empty table grants nobody anything.
 - A program approved for a person (a television, a telephone) gets what that
-  person gets, and acts only when it was let in as an operator. A machine, and
-  a reader who did not sign in, get nothing of what has a rule.
+  person gets. A machine, and a reader who did not sign in, get nothing of what
+  has a rule.
+- Somebody who signs in with the identity provider and is not in `[people]`
+  gets, of what has a rule, only what it names for them or for the household.
 - A rule does not widen what belongs to one person: `options.person`,
   `options.readers` and a section's `readers` still decide.
 - A rule for a service or a link that is not in the configuration is a warning
