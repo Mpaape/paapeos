@@ -4,8 +4,9 @@
 (Tizen): one WebAssembly module in Rust, a home screen of rows drawn from
 the server's blocks, and a diagnosis page. It exists to answer, on a real
 television, what [ADR 38](../adr/0038-television-client-on-tizen.md) could
-not confirm. This page builds it, opens it in a browser, packs it, and says
-how the package is signed and installed with Samsung's tools.
+not confirm from documentation; [what one television showed](#what-one-television-showed)
+is below. This page builds it, opens it in a browser, packs it, and says how
+the package is signed and installed with Samsung's tools.
 
 ## Build the module
 
@@ -274,5 +275,24 @@ first, so the frame counter has something to count. Each line is a check:
 | Open another app | whether the application is installed; the centre key on this line opens it |
 
 The centre key on a line runs that check again (on Frames, it starts the
-count again). Note the date of installation too: how long an application
-installed in developer mode stays is one of the open questions.
+count again). Note the date of installation too, and the date it stops
+working.
+
+## What one television showed
+
+A Samsung QN90C with Tizen 8.0 (Chromium 108, a 1920x1080 page), on
+2026-12-20 unless another date is given. The whole list is in section 9 of
+[ADR 38](../adr/0038-television-client-on-tizen.md).
+
+| Check | Result |
+|---|---|
+| Engine | WebAssembly reference types and SIMD accepted |
+| Load time | first screen in 709 ms, WebAssembly start in 558 ms |
+| Frames while navigating | 56.5 per second |
+| Server | the web view refuses a private authority; the package's own TLS worker reached the server over verified HTTPS (2026-12-21) |
+| Player | a 20-second HEVC file at 1080p with two audio and two subtitle tracks played and changed track; first prepared in 564 ms |
+| Open another app | it opened, and paapeOS came back afterwards |
+
+Still open: how long an application installed in developer mode stays (the
+first signed installation was reported on 2026-12-20), and the installed
+application against a deployed server with a real library.

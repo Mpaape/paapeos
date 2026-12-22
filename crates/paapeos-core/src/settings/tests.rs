@@ -546,6 +546,41 @@ fn a_person_removed_here_leaves_their_sections_and_accounts() {
 }
 
 #[test]
+fn a_name_freed_takes_its_grants_with_it() {
+    use crate::access::AccessPolicy;
+    let mut file = people_file();
+    let rules = "[access.services.shared]\npeople = { tv = \"operate\" }\n\
+                 [access.links.wiki]\npeople = { tv = \"open\", ops = \"open\" }\n";
+    file.extend(toml::from_str::<toml::Table>(rules).unwrap());
+    let policy = |change: PersonChange| -> AccessPolicy {
+        let mut overlay = Overlay::default();
+        overlay.people.insert("tv".into(), change);
+        let merged = merge(&file, &overlay).unwrap();
+        merged["access"].clone().try_into().unwrap()
+    };
+    let renamed = policy(PersonChange {
+        display: Some("Living room".into()),
+        ..PersonChange::default()
+    });
+    assert!(renamed.services["shared"].of("tv").is_some());
+    let removed = PersonChange {
+        removed: true,
+        ..PersonChange::default()
+    };
+    let another = PersonChange {
+        role: Some(crate::model::Role::Member),
+        generation: Some(3),
+        ..PersonChange::default()
+    };
+    for change in [removed, another] {
+        let policy = policy(change);
+        assert!(policy.services["shared"].people.is_empty(), "still private");
+        assert!(policy.links["wiki"].of("tv").is_none());
+        assert!(policy.links["wiki"].of("ops").is_some());
+    }
+}
+
+#[test]
 fn a_person_sees_only_sections_that_name_their_readers() {
     let mut overlay = Overlay::default();
     overlay.people.insert(
