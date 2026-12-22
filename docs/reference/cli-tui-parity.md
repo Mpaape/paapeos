@@ -61,6 +61,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/services` | `paapeos services` | TUI | module **services** |
 | `GET` | `/pool` | `paapeos pool` | TUI | tab **pool** |
 | `GET` | `/pool/enrol` | `paapeos pool enroll` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
+| `GET` | `/pool/phone` | — | Gap | open it on the phone |
 | `GET` | `/pool/tasks/new` | `paapeos tasks run` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
 | `GET` | `/studio/{part}` | `paapeos studio` | TUI | tab **studio**: every part, one after the other |
 | `GET` | `/messages/{inbox}/thread` | `paapeos messages show` | Gap | the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one |
