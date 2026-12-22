@@ -16,7 +16,7 @@ use paapeos_core::api::pool::{
     StartRequest, StartResponse, TaskChanged, TaskDetail, TaskList, TaskLogs, TaskSubmitted,
     WorkRequest, WorkResponse,
 };
-use paapeos_core::pool::{LogCursor, MachineId, TaskId, TaskRequest};
+use paapeos_core::pool::{Digest, LogCursor, MachineId, TaskId, TaskRequest};
 use reqwest::Method;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -364,6 +364,106 @@ impl Client {
             return Err(ClientError::from_status(status.as_u16(), path, &text));
         }
         crate::decode(path, &text)
+    }
+
+    /// `PUT /api/v1/pool/bundles/{digest}` (operator): a piece of an input
+    /// bundle, the last one marked so.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; [`ClientError::Refused`] when refused.
+    pub async fn pool_put_bundle(
+        &self,
+        digest: &Digest,
+        piece: &paapeos_core::api::pool::BundlePiece,
+        bytes: Vec<u8>,
+    ) -> Result<paapeos_core::api::pool::BundleAnswer, ClientError> {
+        let path = format!("api/v1/pool/bundles/{digest}");
+        let response = self
+            .http
+            .put(self.url(&path)?)
+            .query(piece)
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .body(bytes)
+            .send()
+            .await
+            .map_err(|error| crate::describe(&error, &path))?;
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(|error| crate::describe(&error, &path))?;
+        if !status.is_success() {
+            return Err(ClientError::from_status(status.as_u16(), &path, &text));
+        }
+        crate::decode(&path, &text)
+    }
+
+    /// `GET /api/v1/pool/bundles`: the input bundles the server keeps.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn pool_bundles(&self) -> Result<paapeos_core::api::pool::BundleList, ClientError> {
+        self.get("api/v1/pool/bundles").await
+    }
+
+    /// `DELETE /api/v1/pool/bundles/{digest}` (operator).
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; [`ClientError::Refused`] while a task that is
+    /// not over names the bundle.
+    pub async fn pool_delete_bundle(
+        &self,
+        digest: &Digest,
+    ) -> Result<paapeos_core::api::pool::BundleRemoved, ClientError> {
+        let path = format!("api/v1/pool/bundles/{digest}");
+        let text = self.text(Method::DELETE, &path, None).await?;
+        decode(&path, &text)
+    }
+
+    /// `GET /api/v1/pool/attempts/bundles/{digest}` (machine): writes the
+    /// bundle to `into` as it arrives, within `timeout`. The caller checks
+    /// what was written against the digest: a download the server cut
+    /// short does not match it.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; [`ClientError::Refused`] when no current
+    /// attempt of the machine names the bundle;
+    /// [`ClientError::Config`] when `into` cannot be written.
+    pub async fn pool_get_bundle<W: std::io::Write>(
+        &self,
+        digest: &Digest,
+        into: &mut W,
+        timeout: Duration,
+    ) -> Result<(), ClientError> {
+        let path = format!("api/v1/pool/attempts/bundles/{digest}");
+        let mut response = self
+            .http
+            .get(self.url(&path)?)
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(|error| crate::describe(&error, &path))?;
+        let status = response.status();
+        if !status.is_success() {
+            let text = response
+                .text()
+                .await
+                .map_err(|error| crate::describe(&error, &path))?;
+            return Err(ClientError::from_status(status.as_u16(), &path, &text));
+        }
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|error| crate::describe(&error, &path))?
+        {
+            into.write_all(&chunk)
+                .map_err(|error| ClientError::Config(format!("the bundle: {error}")))?;
+        }
+        Ok(())
     }
 
     /// `GET /api/v1/tasks/{id}/artifacts`: the files a task's attempts left.
