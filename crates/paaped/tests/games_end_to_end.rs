@@ -222,6 +222,12 @@ names = {{ en = "Games", es = "Juegos", pt = "Jogos" }}
     assert_eq!(asked.get("search_term").map(String::as_str), Some("chrono"));
     assert_eq!(asked.get("limit").map(String::as_str), Some("1"));
     assert_eq!(asked.get("favorite"), None);
+    // Without arguments the overview; the first page is still a page.
+    let overview = mcp_games(&lab, json!({})).await;
+    assert!(overview.to_string().contains("recent"), "{overview}");
+    let first = mcp_games(&lab, json!({"offset": 0})).await;
+    assert!(first.to_string().contains("next_offset"), "{first}");
+    assert!(searches.lock().unwrap().pop().is_some());
 
     // The screen links each title to the game's page.
     let screen = lab

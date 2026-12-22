@@ -9,12 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- The configuration takes rules that say who may discover, open, read or operate one service, one installed app or one link: private to a person, shared with some, or the household's (`[access]`, [ADR 49](docs/adr/0049-access-to-services.md)). The rules are read and checked now, and the server is to enforce them from the same release; until it does, `paaped --check` says so. Without a rule nothing changes ([#111](https://github.com/Mpaape/paapeos/issues/111)).
+- **A games library to browse and play from** ([#108](https://github.com/Mpaape/paapeos/issues/108)): search a library by text, platform, favourites and what plays in a browser, a page at a time, over the API (`GET /api/v1/games/library`), the `games` MCP tool and `paapeos games --search --platform --favourites --playable`. Each title, the newest ones in the games section included, links to the game's page in the library, which plays it and keeps the saves ([ADR 50](docs/adr/0050-playing-games.md)). Favourites are those of the account that owns the library's token.
 - Communications routes can be added, replaced and removed without a restart, with the actions `settings_comms_route_set` and `settings_comms_route_remove`. Channels, their credentials, users and quiet hours stay in the configuration file.
+- Settings, Communications (`/settings/comms`) lists the routes, adds, changes and removes them, sends a test through each channel and leads to the outbox; `paapeos comms routes`, `routes set` and `routes remove` do the same from the terminal.
+- The configuration takes rules that say who may discover, open, read or operate one service, one installed app or one link: private to a person, shared with some, or the household's (`[access]`, [ADR 49](docs/adr/0049-access-to-services.md)). The rules are read and checked now, and the server is to enforce them from the same release; until it does, `paaped --check` says so. Without a rule nothing changes ([#111](https://github.com/Mpaape/paapeos/issues/111)).
 - A machine of the pool with a battery reports its charge, whether it is plugged in, the battery's temperature and whether heat slows it down (Linux); the Pool screen and `paapeos pool` show them beside the machine's state ([issue 70](https://github.com/Mpaape/paapeos/issues/70)).
 - Phones in the pool: `paapeos-agent join --phone` says a machine is one. `[pool.power]` gives it no new task while it is unplugged, hot, low on charge or silent about its power, and a profile's `phones` (`never` by default, `allowed`, `only`) says whether its tasks may run there. `apply_to = "battery"` applies the same rules to laptops.
-- **A games library to browse and play from** ([#108](https://github.com/Mpaape/paapeos/issues/108)): search a library by text, platform, favourites and what plays in a browser, a page at a time, over the API (`GET /api/v1/games/library`), the `games` MCP tool and `paapeos games --search --platform --favourites --playable`. Each title, the newest ones in the games section included, links to the game's page in the library, which plays it and keeps the saves ([ADR 50](docs/adr/0050-playing-games.md)). Favourites are those of the account that owns the library's token.
+- The machine agent for Android: a phone joins the pool from the terminal app Termux, without root, and runs plain tasks of the profiles that allow phones. `paapeos-agent install` joins and writes the script that starts it with the phone. It reports the battery through Termux:API. Update the server first: an older one refuses the system `android` ([issue 70](https://github.com/Mpaape/paapeos/issues/70), [ADR 51](docs/adr/0051-phones-as-machines.md)).
+- `[pool.upgrade]` says which newer agent version the machines are asked to run (`patch`, `minor` or `any`), in which night hours and how many at once; off by default. The version comes only from a release whose signature was checked, and the Pool screen and `paapeos pool` show it; agents do not upgrade themselves yet ([issue 75](https://github.com/Mpaape/paapeos/issues/75)).
 - **Invite a person's first device with a QR code** ([#74](https://github.com/Mpaape/paapeos/issues/74)): from a person's page in Settings, or with `paapeos people invite <name>`, an operator gets a link and QR code that signs the new device in as that person. It works once, for ten minutes, asks for the operator's own proof, and the person is told.
+- **Choose what a program reads when you approve it** ([#51](https://github.com/Mpaape/paapeos/issues/51)): approving a program from another device, you may tick which of your own messages, photos, study decks and files it reads (`reads` in the API). Nothing is ticked by default, only you grant what is yours, and the Devices list and the audit log show it ([ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)).
 
 ### Changed
 
@@ -25,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The `wger` adapter asks a server older than wger 2.7 for its newest workouts too. Such a server ignored the order it was asked for, so with more than 20 workouts the oldest 20 were shown.
+- A program approved by a device that was let in for a person is treated as a program, no longer as that person.
 - Settings no longer offers to make an already shared folder or library one person's, which was always refused: it now offers to share it with them.
 - Buttons of the visual shell that run a command now work in the desktop and Android clients, which sign in with their own credential; before, they asked for a browser session. A browser session still sends its CSRF token ([#71](https://github.com/Mpaape/paapeos/issues/71), [#72](https://github.com/Mpaape/paapeos/issues/72)).
 - The house and a person's messages were tried against a real Home Assistant and a real Matrix server (Synapse), and repaired ([#46](https://github.com/Mpaape/paapeos/issues/46)):
@@ -37,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Games, photos and image generation were tried against a real RomM, Immich and ComfyUI, and two defects repaired ([#46](https://github.com/Mpaape/paapeos/issues/46)):
   - A person's newest photos, and what a search finds, no longer come short or empty when a partner who shares their Immich timeline has newer ones.
   - An image job of ComfyUI that ends in the moment it is asked for is no longer said not to exist, nor listed twice.
+
+### Security
+
+- **`paapeos settings service` no longer takes the service's address for the server's.** With `--url` after `service`, as the reference shows it, the command connected to the service and sent it the operator's credential, and `--token-file` made it stop with an error. If you ran it so against a service you do not trust, revoke that credential. After `service` both options are the service's; the server's go before `settings`, in the environment or in the configuration. `--service-url` and `--service-token-file` say the same.
 
 ## [0.13.0] - 2026-12-21
 

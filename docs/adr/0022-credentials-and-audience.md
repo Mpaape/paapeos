@@ -1,7 +1,8 @@
 # 22. Credentials of programs, and who sees what
 
 Date: 2026-12-17. Status: proposed, amended by
-[ADR 49](0049-access-to-services.md).
+[ADR 49](0049-access-to-services.md) and
+[ADR 52](0052-what-a-program-of-ones-own-reads.md).
 
 ## Context
 

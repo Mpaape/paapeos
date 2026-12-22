@@ -765,7 +765,11 @@ async fn call_tool(
         "home" => serde_json::to_value(service.home(&caller.asker()).await),
         "games" => {
             let query: GameQuery = arguments(name, params)?;
-            if query == GameQuery::default() {
+            // Any argument asks for a page, one that repeats its default too.
+            let asked = params
+                .and_then(|params| params.get("arguments")?.as_object())
+                .is_some_and(|arguments| !arguments.is_empty());
+            if !asked {
                 serde_json::to_value(service.game_libraries_for(&caller.asker()).await)
             } else {
                 match service.browse_games_for(&caller.asker(), query).await {

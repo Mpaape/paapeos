@@ -2128,3 +2128,103 @@ async fn package_reports_stay_out_of_the_machine_record_and_are_written_only_whe
     let plain = Pool::new(store.clone(), store.clone(), clock, settings());
     assert!(plain.package_report(agent.id).await.is_none());
 }
+
+/// A release that is signed, or one that is not.
+struct Signed(bool);
+
+#[async_trait]
+impl paapeos_core::pool::Releases for Signed {
+    async fn checked(
+        &self,
+        version: &str,
+    ) -> Result<paapeos_core::pool::CheckedRelease, paapeos_core::pool::ReleaseError> {
+        if !self.0 {
+            return Err(paapeos_core::pool::ReleaseError::NotTrusted("no".into()));
+        }
+        Ok(paapeos_core::pool::CheckedRelease {
+            version: version.to_string(),
+            source: "https://mirror.example.org".to_string(),
+            signer: "release".to_string(),
+            sums: Vec::new(),
+        })
+    }
+}
+
+/// A pool under `[pool.upgrade]` that offers 1.2.0, at 03:00 UTC, with its
+/// release already read.
+async fn upgrading(signed: bool, mode: paapeos_core::pool::UpgradeMode) -> Lab {
+    let store = Arc::new(MemoryStore::default());
+    let night = T0 - T0 % 86_400 + 86_400 + 3 * 3600;
+    let clock = Arc::new(ManualClock::new(night));
+    let releases = Arc::new(Signed(signed));
+    let installers = Arc::new(install::Installers::new(releases, "1.2.0"));
+    assert_eq!(installers.scripts().await.is_ok(), signed);
+    let mut settings = settings();
+    settings.upgrade.mode = mode;
+    let pool = Pool::new(store.clone(), store.clone(), clock.clone(), settings)
+        .with_installers(installers);
+    Lab { clock, store, pool }
+}
+
+async fn running(pool: &Pool, name: &str, version: &str) -> Agent {
+    let mut registration = registration(name);
+    registration.agent_version = Some(version.to_string());
+    Agent::enrol_as(pool, registration).await
+}
+
+#[tokio::test]
+async fn a_heartbeat_names_a_newer_signed_version_to_a_few_at_a_time() {
+    let lab = upgrading(true, paapeos_core::pool::UpgradeMode::Any).await;
+    let mut first = running(&lab.pool, "first", "1.1.0").await;
+    let mut second = running(&lab.pool, "second", "1.1.0").await;
+    let mut newer = running(&lab.pool, "newer", "1.3.0").await;
+    let named = Some("1.2.0".to_string());
+
+    assert_eq!(first.beat(&lab.pool, &[]).await.upgrade, named);
+    // One at a time, and never a downgrade.
+    assert_eq!(second.beat(&lab.pool, &[]).await.upgrade, None);
+    assert_eq!(newer.beat(&lab.pool, &[]).await.upgrade, None);
+    assert_eq!(first.beat(&lab.pool, &[]).await.upgrade, named);
+    // Both want it, whoever's turn it is.
+    let view = lab.pool.machine(second.id).await.unwrap();
+    assert_eq!(view.wanted_agent_version, named);
+    let view = lab.pool.machine(newer.id).await.unwrap();
+    assert_eq!(view.wanted_agent_version, None);
+
+    // The first one upgraded: its place is free.
+    first.registration.agent_version = named.clone();
+    first.session(&lab.pool).await;
+    assert_eq!(first.beat(&lab.pool, &[]).await.upgrade, None);
+    assert_eq!(second.beat(&lab.pool, &[]).await.upgrade, named);
+}
+
+#[tokio::test]
+async fn a_machine_that_does_not_upgrade_gives_up_its_place() {
+    let lab = upgrading(true, paapeos_core::pool::UpgradeMode::Any).await;
+    let mut stuck = running(&lab.pool, "stuck", "1.1.0").await;
+    let mut waiting = running(&lab.pool, "waiting", "1.1.0").await;
+    assert!(stuck.beat(&lab.pool, &[]).await.upgrade.is_some());
+
+    lab.clock.advance(machines::UPGRADE_SECONDS);
+    assert_eq!(stuck.beat(&lab.pool, &[]).await.upgrade, None);
+    assert!(waiting.beat(&lab.pool, &[]).await.upgrade.is_some());
+
+    // The next night it is asked again.
+    lab.clock.advance(86_400 - machines::UPGRADE_SECONDS);
+    assert!(stuck.beat(&lab.pool, &[]).await.upgrade.is_some());
+    // And nothing outside the night.
+    lab.clock.advance(6 * 3600);
+    assert_eq!(stuck.beat(&lab.pool, &[]).await.upgrade, None);
+}
+
+#[tokio::test]
+async fn no_version_is_named_when_off_or_not_signed() {
+    use paapeos_core::pool::UpgradeMode;
+    for (signed, mode) in [(true, UpgradeMode::Off), (false, UpgradeMode::Any)] {
+        let lab = upgrading(signed, mode).await;
+        let mut agent = running(&lab.pool, "old", "1.1.0").await;
+        assert_eq!(agent.beat(&lab.pool, &[]).await.upgrade, None);
+        let view = lab.pool.machine(agent.id).await.unwrap();
+        assert_eq!(view.wanted_agent_version, None);
+    }
+}

@@ -80,6 +80,7 @@ fn machine_view() -> MachineView {
         connectivity: Connectivity::Online,
         available: Availability::default(),
         attempts: 0,
+        wanted_agent_version: None,
     }
 }
 
@@ -157,6 +158,7 @@ async fn heartbeat(
         cancel: Vec::new(),
         sample_ignored: body.sample.seq < 5,
         timing: timing(),
+        upgrade: None,
     })
     .into_response()
 }

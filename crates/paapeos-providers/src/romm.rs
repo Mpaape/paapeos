@@ -17,6 +17,7 @@
 
 use crate::http::{base, json_capped, secret};
 use async_trait::async_trait;
+use paapeos_core::apps::is_web_url;
 use paapeos_core::games::{Game, GameLibrary, GamePage, GameQuery, Library, Platform, RECENT};
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use reqwest::Client;
@@ -113,7 +114,8 @@ pub fn parse_roms(url: &str, body: &Value) -> ProviderResult<(Vec<Game>, u64)> {
                 platform_slug: text(item, "platform_slug"),
                 favourite: None,
                 playable: None,
-                url: Some(format!("{}/rom/{id}", base(url))),
+                // Never an address that carries a login.
+                url: Some(format!("{}/rom/{id}", base(url))).filter(|url| is_web_url(url)),
                 has_cover: text(item, "path_cover_small").is_some(),
             })
         })
@@ -284,6 +286,10 @@ mod tests {
         // Nothing the library did not say.
         assert_eq!((games[0].favourite, games[0].playable), (None, None));
         assert_eq!(games[1].platform_slug, None);
+        // A login in the server's address is not handed to who reads.
+        let body = json!({"items": [{"id": 7, "name": "Tetris"}], "total": 1});
+        let (games, _) = parse_roms("http://user:secret@romm.example.org", &body).unwrap();
+        assert_eq!(games[0].url, None);
     }
 
     const PLATFORMS: &str =

@@ -61,6 +61,7 @@ mod task;
 #[cfg(test)]
 pub(crate) mod testing;
 mod timing;
+mod upgrade;
 mod validate;
 
 pub use artifact::{
@@ -97,6 +98,7 @@ pub use task::{
     TaskRequest, TaskSpec, TaskState, REDACTED,
 };
 pub use timing::{Timing, TimingError};
+pub use upgrade::{UpgradeMode, UpgradeSettings};
 pub use validate::{
     is_self_label, limits, validate_labels, validate_name, validate_operator_labels,
     validate_self_labels, ValidationError, CLUSTER_LABEL_PREFIX, SELF_LABEL_PREFIX,

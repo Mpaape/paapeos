@@ -1,8 +1,9 @@
 //! `paapeos comms`: the channels, the outbox, and sending (ADR 18); and
 //! `paapeos command`, which runs a screen's command as any front end does.
 
+use crate::actions::RunOptions;
 use crate::apps::{ask, done, draw, json_of, table};
-use crate::args::CommsCommand;
+use crate::args::{CommsCommand, RoutesCommand};
 use crate::commands::Ctx;
 use crate::render::{Line, Role};
 use crate::text::clean;
@@ -12,6 +13,8 @@ use paapeos_core::api::commands::CommandAnswer;
 use paapeos_core::comms::{DeliveryId, Message, MessageKind, Outcome, Priority, Recipient};
 use paapeos_core::model::time;
 use paapeos_core::presentation::ui::{Cell, Command, Target};
+use paapeos_core::settings::SettingsPart;
+use serde_json::json;
 use std::collections::BTreeMap;
 
 /// A recipient as typed: an address when it holds `@`, a user otherwise.
@@ -208,6 +211,9 @@ pub(crate) async fn run(
                 .fill("cli.comms.tested", &[("channel", &clean(channel))]);
             done(ctx, &json_of(&sent), line)
         }
+        CommsCommand::Routes { command, version } => {
+            routes(client, command.as_ref(), *version, ctx).await
+        }
         CommsCommand::Retry { id, yes } => {
             let id_text = id.to_string();
             ask(
@@ -220,6 +226,67 @@ pub(crate) async fn run(
             done(ctx, &json_of(&delivery), line)
         }
     }
+}
+
+/// Runs `paapeos comms routes ...`: the list is the Settings →
+/// Communications screen; a change is an action of the catalog.
+async fn routes(
+    client: &Client,
+    command: Option<&RoutesCommand>,
+    expected_version: Option<u64>,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    let Some(command) = command else {
+        let opened = client
+            .open(&Target::Settings {
+                part: SettingsPart::Comms,
+                item: None,
+            })
+            .await?;
+        if ctx.json {
+            return ctx.json_value(&json_of(&opened.screen));
+        }
+        return ctx.lines(&crate::render::screen(&opened.screen));
+    };
+    let mut options = RunOptions {
+        dry_run: false,
+        key: None,
+        yes: false,
+        wait: false,
+    };
+    let (id, mut arguments) = match command {
+        RoutesCommand::Set {
+            index,
+            kinds,
+            min_priority,
+            channels,
+            digest,
+            test,
+        } => {
+            options.dry_run = *test;
+            let mut arguments = json!({ "kinds": kinds, "channels": channels, "digest": digest });
+            if let Some(index) = index {
+                arguments["index"] = json!(index);
+            }
+            if let Some(priority) = min_priority {
+                arguments["min_priority"] = json!(priority);
+            }
+            ("settings_comms_route_set", arguments)
+        }
+        RoutesCommand::Remove { index, yes } => {
+            options.yes = *yes;
+            ("settings_comms_route_remove", json!({ "index": index }))
+        }
+    };
+    let version = match expected_version {
+        Some(version) => version,
+        None => client.get_json("api/v1/settings").await?["version"]
+            .as_u64()
+            .unwrap_or_default(),
+    };
+    arguments["version"] = json!(version);
+    let json = arguments.to_string();
+    crate::actions::call(client, id, &[], Some(&json), &options, ctx).await
 }
 
 /// Runs `paapeos open <json>`: draws the screen of a place a screen leads

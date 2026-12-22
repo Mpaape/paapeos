@@ -9,7 +9,7 @@ use crate::text::{clean, clean_document};
 use crate::{CliError, Texts};
 use clap::CommandFactory;
 use paapeos_client::{Client, ClientConfig, ClientError, DevicePoll, RestartOutcome, ToolInfo};
-use paapeos_core::games::GameQuery;
+use paapeos_core::games::{GameQuery, PAGE};
 use paapeos_core::model::{AuditOutcome, Health, Module};
 use paapeos_core::presentation::ui::{Block, Cell, Column, Tone};
 use paapeos_core::session::{DeviceInvitation, DeviceRefusal, SessionKind};
@@ -61,7 +61,7 @@ where
     I: IntoIterator<Item = T>,
     T: Into<std::ffi::OsString> + Clone,
 {
-    let cli = match <Cli as clap::Parser>::try_parse_from(args) {
+    let cli = match Cli::read(args) {
         Ok(cli) => cli,
         Err(error) => error.exit(),
     };
@@ -321,7 +321,8 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
                 favourites: *favourites,
                 playable: *playable,
                 offset: offset.unwrap_or(0),
-                limit: *limit,
+                // `--offset 0` asks for the first page, not for the overview.
+                limit: limit.or(offset.map(|_| PAGE)),
             };
             crate::games::run(&client, &query, &mut ctx).await
         }
@@ -1390,6 +1391,19 @@ async fn sessions(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
             }
             if !tags.is_empty() {
                 device = format!("{device} ({})", tags.join(", "));
+            }
+            // What of their own a program's approver let it read (ADR 52).
+            if !session.reads.is_empty() {
+                let what: Vec<String> = session
+                    .reads
+                    .iter()
+                    .map(|own| ctx.t(&format!("own.{}", own.slug())))
+                    .collect();
+                let reads = ctx
+                    .t("sessions.reads")
+                    .replace("{person}", paapeos_core::credentials::holder(&session.name))
+                    .replace("{what}", &what.join(", "));
+                device = format!("{device} · {reads}");
             }
             vec![
                 Cell::code(&session.id),

@@ -664,6 +664,7 @@ fn part_glyph(part: paapeos_core::settings::SettingsPart) -> &'static str {
         SettingsPart::Network => "network",
         SettingsPart::Certificates => "security",
         SettingsPart::People => "people",
+        SettingsPart::Comms => "messages",
         SettingsPart::Interface => "interface",
         SettingsPart::History => "history",
         _ => "settings",
