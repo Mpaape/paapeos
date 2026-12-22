@@ -214,8 +214,6 @@ async fn caddy() {
         "reload",
         "--config",
         "/etc/caddy/Caddyfile",
-        "--address",
-        "127.0.0.1:2019",
     ]);
     assert!(reload.status.success(), "{reload:?}");
     assert_eq!(config(&url).await.0, first);

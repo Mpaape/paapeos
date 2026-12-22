@@ -492,6 +492,54 @@
               ]
             }
           ]
+        },
+        "srv2": {
+          "automatic_https": {
+            "disable": true
+          },
+          "listen": [
+            ":8082"
+          ],
+          "routes": [
+            {
+              "handle": [
+                {
+                  "handler": "authentication",
+                  "providers": {
+                    "http_basic": {
+                      "accounts": [
+                        {
+                          "password": "(left out)",
+                          "username": "paapeos"
+                        }
+                      ],
+                      "hash": {
+                        "algorithm": "bcrypt"
+                      },
+                      "hash_cache": {}
+                    }
+                  }
+                },
+                {
+                  "handler": "reverse_proxy",
+                  "headers": {
+                    "request": {
+                      "set": {
+                        "Host": [
+                          "localhost:2019"
+                        ]
+                      }
+                    }
+                  },
+                  "upstreams": [
+                    {
+                      "dial": "localhost:2019"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
         }
       }
     }

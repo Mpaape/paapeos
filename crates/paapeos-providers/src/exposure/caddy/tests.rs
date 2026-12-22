@@ -77,7 +77,7 @@ fn sites_become_routes_with_what_is_in_front_of_them() {
         let of = |r: &&Route| r.name == name;
         routes.iter().find(of).unwrap_or_else(|| panic!("{name}"))
     };
-    assert_eq!(routes.len(), 8, "neither a redirect nor a fixed answer");
+    assert_eq!(routes.len(), 9, "neither a redirect nor a fixed answer");
     let wiki = named("srv0/wiki.home.example.org");
     assert_eq!(wiki.hosts, [WIKI]);
     assert_eq!(wiki.backends, ["192.0.2.21:80"]);

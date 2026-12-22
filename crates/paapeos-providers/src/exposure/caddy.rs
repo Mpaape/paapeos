@@ -323,6 +323,8 @@ impl Walk<'_> {
         depth: usize,
     ) -> Passed {
         let mut groups: Vec<&str> = Vec::new();
+        // The groups of the routes that ask some requests to sign in.
+        let mut asked: Vec<Option<&str>> = Vec::new();
         for (index, route) in routes.iter().enumerate() {
             let group = route
                 .get("group")
@@ -352,6 +354,11 @@ impl Walk<'_> {
                 }
             };
             let mut inside = state.clone();
+            // What another route of its group asked, this one's did not go
+            // through.
+            if asked.iter().any(|other| other.is_none() || *other != group) {
+                inside.perhaps_signed_in();
+            }
             if let Some(networks) = only_set(route).and_then(|set| addresses(set, self.trusts)) {
                 inside.narrow(networks);
             }
@@ -364,8 +371,11 @@ impl Walk<'_> {
                     break;
                 }
             } else if !terminal && after.sign_in != Some(false) {
-                state.perhaps_signed_in();
+                asked.push(group);
             }
+        }
+        if !asked.is_empty() {
+            state.perhaps_signed_in();
         }
         state
     }
