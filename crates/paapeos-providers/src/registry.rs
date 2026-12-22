@@ -645,6 +645,26 @@ pub const ADAPTERS: &[Adapter] = &[
         build: caddy,
     },
     Adapter {
+        name: "cloudflared",
+        summary: "What a cloudflared tunnel publishes, from its metrics server; read only (ADR 55)",
+        capabilities: &[Capability::Routes],
+        needs_url: true,
+        options: &["machine"],
+        token: TokenUse::None,
+        accounts: Accounts::None,
+        build: cloudflared,
+    },
+    Adapter {
+        name: "frp",
+        summary: "What a frp client publishes, from its web server; read only (ADR 55)",
+        capabilities: &[Capability::Routes],
+        needs_url: true,
+        options: &["username", "machine"],
+        token: TokenUse::Optional,
+        accounts: Accounts::Shared,
+        build: frp,
+    },
+    Adapter {
         name: "web",
         summary: "Any service with an address: it is mapped and checked, nothing is read from it",
         capabilities: &[],
@@ -1333,6 +1353,58 @@ fn traefik(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
         routes: Some(proxy.clone()),
         enforcer: Some(proxy),
+        ..Plug::default()
+    })
+}
+
+/// `options.machine`: the address of a tunnel daemon's own machine.
+fn daemon_machine(entry: &ServiceEntry) -> Result<Option<std::net::IpAddr>, String> {
+    let Some(given) = entry.string("machine").map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    given
+        .parse::<std::net::IpAddr>()
+        .ok()
+        .filter(|address| !address.is_loopback() && !address.is_unspecified())
+        .map(Some)
+        .ok_or_else(|| {
+            format!("options.machine: {given:?} is not the IP address of a machine of the house")
+        })
+}
+
+fn cloudflared(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let daemon = crate::exposure::tunnels::Cloudflared::new(
+        cx.client.clone(),
+        url(entry),
+        daemon_machine(entry)?,
+    );
+    Ok(Plug {
+        routes: Some(Arc::new(daemon)),
+        ..Plug::default()
+    })
+}
+
+fn frp(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let username = entry.string("username").map_err(|e| e.to_string())?;
+    match (&username, &entry.token_file) {
+        (Some(_), None) => {
+            return Err("options.username needs a token_file with the password".into())
+        }
+        (None, Some(_)) => return Err("token_file (the password) needs options.username".into()),
+        _ => {}
+    }
+    let login = crate::exposure::traefik::Login {
+        username,
+        token_file: entry.token_file.clone(),
+    };
+    let daemon = crate::exposure::tunnels::Frp::new(
+        cx.client.clone(),
+        url(entry),
+        login,
+        daemon_machine(entry)?,
+    );
+    Ok(Plug {
+        routes: Some(Arc::new(daemon)),
         ..Plug::default()
     })
 }
@@ -2130,6 +2202,34 @@ mod tests {
             let error = proxy(wrong).err().expect(wrong);
             assert!(error.contains(says), "{error}");
         }
+    }
+
+    #[test]
+    fn a_tunnel_daemon_is_read_and_applies_nothing() {
+        for (adapter, options) in [
+            ("cloudflared", "machine = \"192.0.2.30\""),
+            ("frp", "machine = \"2001:db8::30\""),
+        ] {
+            let entry = |options: &str| {
+                built(&format!(
+                    "[[services]]\nid = \"tunnel\"\nadapter = \"{adapter}\"\n\
+                     url = \"http://127.0.0.1:7400\"\n[services.options]\n{options}\n"
+                ))
+            };
+            let (providers, services) = entry(options).unwrap();
+            assert_eq!(services[0].capabilities, vec![Capability::Routes]);
+            assert_eq!(providers.routes[0].id, "tunnel");
+            assert!(providers.enforcers.is_empty());
+            for wrong in ["machine = \"localhost\"", "machine = \"127.0.0.1\""] {
+                let error = entry(wrong).err().expect(wrong);
+                assert!(error.contains("options.machine"), "{error}");
+            }
+        }
+        let half = "[[services]]\nid = \"t\"\nadapter = \"frp\"\nurl = \"http://f:7400\"\n";
+        let user = format!("{half}[services.options]\nusername = \"ana\"\n");
+        assert!(built(&user).err().unwrap().contains("token_file"));
+        let password = format!("{half}token_file = \"/run/p\"\n");
+        assert!(built(&password).err().unwrap().contains("username"));
     }
 
     #[test]
