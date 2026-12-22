@@ -527,13 +527,16 @@ Your own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messag
 - `paapeos study answer <card> <grade>`: the same for one card, for scripts.
 - `paapeos study delete-deck <deck> [--yes]`, `paapeos study delete-card <card> [--yes]`: remove; ask first.
 
-### `paapeos updates [list|show|runs|scan|apply|postpone|skip|pin|unpin|restore|auto|schedule|resume]`
+### `paapeos updates [list|show|runs|programs|keep|forget|scan|apply|postpone|skip|pin|unpin|restore|auto|schedule|resume]`
 
 Updates of the lab ([ADR 34](../adr/0034-updates.md)): what is installed, what newer version each item could take, the known vulnerabilities (and whether they were checked at all), and when each update is applied. Reading needs a viewer; every action is an operator's, runs through the action catalog and is audited.
 
 - `paapeos updates`: one sentence, then what is available and when, then everything installed. `--json` (or `paapeos updates list --json`) gives the whole answer of `GET /api/v1/updates`.
 - `paapeos updates show <item>`: one item in detail; `<item>` is `kind:source/scope/name[/part]`, such as `image:cluster/web/site/app`.
 - `paapeos updates runs [--item <item>]`: what was applied, put back, proposed or not started, newest first.
+- `paapeos updates programs`: the programs the server keeps for the house's devices, each with its version, its index and the address of each file ([how to](../how-to/offer-programs-to-devices.md)).
+- `paapeos updates keep <index> <key>`: download a program of an index, check it, and offer it from the server, such as `paapeos updates keep paapeos android`. It answers when the download ends. Needs `[state] path`.
+- `paapeos updates forget <key> [--yes]`: stop keeping one and remove its files; asks first.
 - `paapeos updates scan`: look now, with the sources `[updates.sources]` turns on.
 - `paapeos updates apply <item> [--yes]`, `paapeos updates restore <item> [--yes]`: update now, or return to the version before the last update; ask first. Need `[updates] apply`.
 - `paapeos updates postpone <item> [--days N]`, `skip <item>`, `pin <item>`, `unpin <item>`, `auto <item> on|off|rules`: a person's choices about one item.

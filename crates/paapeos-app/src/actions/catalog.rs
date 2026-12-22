@@ -902,6 +902,7 @@ pub fn native() -> Vec<ActionSpec> {
         }
         .spec(),
         Native {
+            confirm: Some("Keep {key} of the index {index} for the house's devices? An index that is not signed is trusted only for its address and the sums it gives."),
             params: vec![
                 text("index", 64, "The index's id, as GET /api/v1/updates lists it"),
                 text("key", 64, "The program's key in that index, such as android"),

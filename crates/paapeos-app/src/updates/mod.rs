@@ -27,6 +27,7 @@ mod scan;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use indexes::SERVER_KEY;
 pub use indexes::{Looked, Looks, Offered};
 pub use lab::{AppsInventory, PoolPackages, ProvidersLab, ServerInventory};
 pub use programs::{Kept, KeptFile, KeptPrograms, KeptVersion, ProgramUpdater, Programs};

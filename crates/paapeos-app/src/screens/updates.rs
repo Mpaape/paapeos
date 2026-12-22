@@ -3,15 +3,17 @@
 //! advisories, its history and what can be done.
 
 use super::Texts;
+use crate::updates::SERVER_KEY;
 use paapeos_core::model::{time, Health, Module};
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{
     Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
 };
-use paapeos_core::updates::index::Fit;
+use paapeos_core::updates::index::{EntryKind, Fit, Offer, Offers, PROJECT};
 use paapeos_core::updates::policy::When;
 use paapeos_core::updates::run::{Run, RunState};
-use paapeos_core::updates::view::{ItemStatus, Overview, Refusal};
-use paapeos_core::updates::{Coverage, Installed, Severity};
+use paapeos_core::updates::view::{EntryView, IndexView, ItemStatus, Overview, Refusal};
+use paapeos_core::updates::{Coverage, Installed, Severity, Trust};
 use serde_json::{json, Value};
 
 /// What to write to turn updates on, read-only.
@@ -398,6 +400,167 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
         blocks.push(schedule_form(tx, overview));
     }
     blocks
+}
+
+fn programs_notice(tx: &Texts<'_>, tone: Tone, text: String, code: Option<String>) -> Block {
+    Block::Notice {
+        title: tx.t("updates.programs.title"),
+        tone,
+        text,
+        detail: None,
+        code,
+    }
+}
+
+/// Why the programs kept cannot be shown.
+pub(crate) fn failed_programs(tx: &Texts<'_>, refusal: &Refusal) -> Block {
+    programs_notice(
+        tx,
+        Tone::Failed,
+        tx.t("state.failed"),
+        Some(refusal.message.clone()),
+    )
+}
+
+/// The programs kept for the house's devices, each file a link a phone's
+/// browser downloads it from; then those the indexes list that could be
+/// kept. Nothing when no index is read and nothing is kept.
+pub(crate) fn programs(
+    tx: &Texts<'_>,
+    overview: &Overview,
+    offers: &Offers,
+    can_keep: bool,
+) -> Vec<Block> {
+    let kept = &offers.programs;
+    if overview.indexes.is_empty() && kept.is_empty() {
+        return Vec::new();
+    }
+    let acting = may_act(tx);
+    let mut blocks = Vec::new();
+    if !kept.is_empty() {
+        blocks.push(kept_table(tx, kept, acting));
+    }
+    if !can_keep {
+        blocks.push(programs_notice(
+            tx,
+            Tone::NotConfigured,
+            tx.t("updates.programs.no_directory"),
+            Some("[state]\npath = \"/var/lib/paapeos/state.redb\"".to_string()),
+        ));
+        return blocks;
+    }
+    let free: Vec<_> = overview
+        .indexes
+        .iter()
+        .flat_map(|index| index.entries.iter().map(move |view| (index, view)))
+        .filter(|(index, view)| {
+            view.entry.kind == EntryKind::Program
+                && view.fit == Fit::Fits
+                // The server itself is no program of a device.
+                && !(index.id == PROJECT && view.entry.key == SERVER_KEY)
+                && kept.iter().all(|offer| offer.key != view.entry.key)
+        })
+        .collect();
+    if free.is_empty() {
+        if kept.is_empty() {
+            let text = tx.t("updates.programs.none");
+            blocks.push(programs_notice(tx, Tone::Empty, text, None));
+        }
+        return blocks;
+    }
+    let mut columns = vec![
+        Column::text(tx.t("updates.programs.col.program")),
+        Column::text(tx.t("updates.programs.col.version")),
+        Column::text(tx.t("updates.programs.col.index")),
+    ];
+    if acting {
+        columns.push(Column::text(tx.t("updates.col.action")));
+    }
+    let row = |(index, view): (&IndexView, &EntryView)| {
+        let entry = &view.entry;
+        let name = entry.names.pick(&entry.name, tx.lang.code());
+        let unsigned = !matches!(index.trust, Some(Trust::Signed { .. }));
+        let mut row = vec![
+            Cell::text(name),
+            Cell::code(entry.version.to_string()),
+            if unsigned {
+                Cell::Warning {
+                    text: format!("{} · {}", index.id, tx.t("updates.programs.unsigned")),
+                }
+            } else {
+                Cell::code(index.id.clone())
+            },
+        ];
+        if acting {
+            let mut confirm = tx
+                .t("updates.programs.keep_confirm")
+                .replace("{program}", name)
+                .replace("{version}", &entry.version.to_string());
+            if unsigned {
+                confirm = format!("{confirm} {}", tx.t("updates.programs.unsigned_note"));
+            }
+            row.push(Cell::Command {
+                label: tx.t("updates.programs.keep"),
+                command: call("updates_keep", json!({"index": index.id, "key": entry.key}))
+                    .confirmed(confirm),
+            });
+        }
+        row
+    };
+    blocks.push(Block::Table {
+        title: tx.t("updates.programs.available"),
+        note: Some(tx.t("updates.programs.available_note")),
+        columns,
+        rows: free.into_iter().map(row).collect(),
+    });
+    blocks
+}
+
+fn kept_table(tx: &Texts<'_>, kept: &[Offer], acting: bool) -> Block {
+    let mut columns = vec![
+        Column::text(tx.t("updates.programs.col.program")),
+        Column::text(tx.t("updates.programs.col.version")),
+        Column::text(tx.t("updates.programs.col.index")),
+        Column::text(tx.t("updates.programs.col.download")),
+    ];
+    if acting {
+        columns.push(Column::text(tx.t("updates.col.action")));
+    }
+    let mut rows = Vec::new();
+    for offer in kept {
+        for (at, file) in offer.files.iter().enumerate() {
+            let mut row = vec![
+                Cell::link(offer.name.clone(), offer.page.as_deref()),
+                Cell::code(offer.version.to_string()),
+                Cell::code(offer.index.clone()),
+                Cell::Link {
+                    text: format!("{} · {}", file.platform, format::bytes(tx.lang, file.size)),
+                    url: file.url.clone(),
+                },
+            ];
+            if acting {
+                // Once for each program, on its first file.
+                row.push(if at == 0 {
+                    Cell::Command {
+                        label: tx.t("updates.programs.forget"),
+                        command: call("updates_forget", json!({"key": offer.key})).confirmed(
+                            tx.t("updates.programs.forget_confirm")
+                                .replace("{program}", &offer.name),
+                        ),
+                    }
+                } else {
+                    Cell::Empty
+                });
+            }
+            rows.push(row);
+        }
+    }
+    Block::Table {
+        title: tx.t("updates.programs.title"),
+        note: Some(tx.t("updates.programs.note")),
+        columns,
+        rows,
+    }
 }
 
 fn schedule_form(tx: &Texts<'_>, overview: &Overview) -> Block {

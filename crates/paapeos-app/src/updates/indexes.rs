@@ -18,7 +18,7 @@ use std::sync::Arc;
 /// Where what a look found is kept, by the index's id.
 const LOOKS_PREFIX: &str = "updates.index/";
 /// The entry of the project's index that is the server itself.
-const SERVER_KEY: &str = "server";
+pub(crate) const SERVER_KEY: &str = "server";
 
 /// An index a person added on a screen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

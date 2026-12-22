@@ -175,6 +175,8 @@ something is no action of the catalog.
 | `study_delete_deck` | Remove a study deck | `DELETE /api/v1/study/decks/{id}`: `deck`. Its cards go with it. |
 | `study_delete_card` | Remove a card | `DELETE /api/v1/study/cards/{id}`: `card`. |
 | `study_review` | Answer a card | `POST /api/v1/study/cards/{id}/review`: `card`, `grade` (`again`, `hard`, `good`, `easy`). |
+| `updates_keep` | Keep a program for the house's devices | `POST /api/v1/actions/updates_keep`: `index`, `key`. Downloads and checks its files; needs `[state] path`; may take minutes. Operators; audited. |
+| `updates_forget` | Stop keeping a program | `POST /api/v1/actions/updates_forget`: `key`. Removes its files from the server. Operators; audited. |
 | `updates_scan` | Look for updates | `POST /api/v1/actions/updates_scan`. Calls only the sources `[updates.sources]` turns on. Operators; audited. |
 | `updates_apply` | Update one item now | `POST /api/v1/actions/updates_apply`: `item`. Needs `[updates] apply`; checked after and put back when worse. Operators; audited step by step. |
 | `updates_postpone` | Postpone an update | `POST /api/v1/actions/updates_postpone`: `item`, `days` (0 lifts it). Operators; audited. |

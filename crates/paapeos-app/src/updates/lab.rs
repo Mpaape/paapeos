@@ -296,7 +296,11 @@ impl crate::Service {
         &self,
         tx: &crate::screens::Texts<'_>,
     ) -> paapeos_core::presentation::ui::Screen {
-        crate::screens::updates::updates(tx, &self.updates_overview(tx.caller).await)
+        paapeos_core::presentation::ui::Screen {
+            module: paapeos_core::model::Module::Infra,
+            title: tx.t("updates.title"),
+            blocks: self.updates_blocks(tx).await,
+        }
     }
 
     /// One item of updates as a screen; `None` when `item` is no item

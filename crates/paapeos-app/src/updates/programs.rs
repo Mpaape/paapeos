@@ -8,9 +8,11 @@
 //! record names; [`Programs::sweep`] removes what no record does.
 
 use super::{actions, refused, unavailable, Looks, Offered, Updates};
+use crate::screens::{updates as screen, Texts};
 use paapeos_core::apps::Version;
 use paapeos_core::model::{Principal, WorkloadRef};
 use paapeos_core::ports::{ProviderError, ProviderResult, StateStore};
+use paapeos_core::presentation::ui::Block;
 use paapeos_core::sections::is_slug;
 use paapeos_core::updates::index::{Entry, EntryKind, Fit, Offer, OfferFile, Offers};
 use paapeos_core::updates::view::{Refusal, RefusalKind};
@@ -717,6 +719,26 @@ impl crate::Service {
             Some(programs) => programs.offers().await,
             None => Ok(Offers::default()),
         }
+    }
+
+    /// The updates screen's blocks for `tx.caller`, the programs kept
+    /// included.
+    pub(crate) async fn updates_blocks(&self, tx: &Texts<'_>) -> Vec<Block> {
+        let overview = self.updates_overview(tx.caller).await;
+        let mut blocks = screen::updates_blocks(tx, &overview);
+        if let (Ok(overview), Some(updates)) = (&overview, self.updates()) {
+            let can_keep = updates.programs().is_some_and(|kept| kept.can_keep());
+            let programs = match self.program_offers().await {
+                Ok(offers) => screen::programs(tx, overview, &offers, can_keep),
+                Err(refusal) => vec![screen::failed_programs(tx, &refusal)],
+            };
+            // What is read comes before what is filled in.
+            let forms = blocks.iter().rev();
+            let forms = forms.take_while(|block| matches!(block, Block::Form { .. }));
+            let at = blocks.len() - forms.count();
+            blocks.splice(at..at, programs);
+        }
+        blocks
     }
 
     /// The programs kept, to read one of them.
