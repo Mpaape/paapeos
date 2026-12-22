@@ -24,16 +24,19 @@ fn canonical(text: &str) -> Option<Url> {
 /// is damaged, which is never an error: the client asks again.
 #[must_use]
 pub fn load(directory: &Path) -> Option<Url> {
+    canonical(&read(directory, FILE, MAX_BYTES)?)
+}
+
+/// The text of the file `name` in `directory`, when it is there and holds
+/// at most `most` bytes.
+pub(crate) fn read(directory: &Path, name: &str, most: usize) -> Option<String> {
     let mut text = String::new();
-    File::open(directory.join(FILE))
+    File::open(directory.join(name))
         .ok()?
-        .take(MAX_BYTES as u64 + 1)
+        .take(most as u64 + 1)
         .read_to_string(&mut text)
         .ok()?;
-    if text.len() > MAX_BYTES {
-        return None;
-    }
-    canonical(&text)
+    (text.len() <= most).then_some(text)
 }
 
 /// Keeps `server` in `directory`, replacing the file as a whole.
@@ -45,12 +48,17 @@ pub fn save(directory: &Path, server: &Url) -> std::io::Result<()> {
     if canonical(server.as_str()).is_none() {
         return Err(Error::new(ErrorKind::InvalidInput, "not a server address"));
     }
+    replace(directory, FILE, server.as_str().as_bytes())
+}
+
+/// Writes the file `name` in `directory`, replacing it as a whole.
+pub(crate) fn replace(directory: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
     fs::create_dir_all(directory)?;
-    let path = directory.join(FILE);
+    let path = directory.join(name);
     let temporary = path.with_extension("new");
     let result = (|| {
         let mut file = File::create(&temporary)?;
-        file.write_all(server.as_str().as_bytes())?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
         fs::rename(&temporary, &path)?;
