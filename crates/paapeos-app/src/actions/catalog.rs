@@ -50,6 +50,8 @@ pub const STUDIO_VIDEO: &str = "studio_video_submit";
 pub const STUDIO_BUILD: &str = "studio_build";
 /// Act on a device of the smart home.
 pub const HOME_ACT: &str = "home_act";
+/// Play a title on a player of a media source (ADR 62).
+pub const MEDIA_WATCH: &str = "media_watch";
 /// Mark a conversation of the caller's inbox read.
 pub const MESSAGES_READ: &str = "messages_read";
 /// Reply in a conversation of the caller's inbox.
@@ -817,6 +819,21 @@ pub fn native() -> Vec<ActionSpec> {
                 HOME_ACT,
                 "Act on a smart-home device",
                 "Turn a device on or off, dim a light, set a thermostat or run a scene. Only devices the owner allowed in [home] allow; what opens the house (locks, alarms, doors, garage doors, windows) only by its exact id there, and with confirm: true, only when the owner asked for exactly that. Use it only when the owner asked. Audited and limited.",
+            )
+        }
+        .spec(),
+        Native {
+            follows: true,
+            params: vec![
+                text("source", 64, "The media source's id, as the media catalogue lists it"),
+                text("item", 200, "The title's id in that source"),
+                text("player", 200, "The player's id, as GET /api/v1/media/players lists it"),
+                ActionParam::new("resume", ParamKind::Boolean, "Go on from where the title was left, the default; false starts it over").optional(),
+            ],
+            ..Native::operator(
+                MEDIA_WATCH,
+                "Watch on a player",
+                "Tell the media server's own application on a television or another device to play a title. If the player is not there yet, the server looks for it for a short while, and the operation ends when it plays or the time is over. It interrupts what that device shows: use it only when the person asked. Audited without the title's name, and limited.",
             )
         }
         .spec(),
