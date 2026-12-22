@@ -40,7 +40,8 @@
 //! request.requirements.labels.insert("self.tool.cargo".into(), "1.100".into());
 //! let task = Task::new(TaskId(1), request.clone(), request.requirements, "operator", now);
 //!
-//! let view = PoolView { machines: &machines, holdings: &[], now, timing: &timing, reconciled_since: 0 };
+//! let power = PowerSettings::default();
+//! let view = PoolView { machines: &machines, holdings: &[], now, timing: &timing, power: &power, reconciled_since: 0 };
 //! match schedule(&task, &view) {
 //!     Decision::Place(placement) => assert_eq!(placement.machine, MachineId(1)),
 //!     Decision::Wait(why) => panic!("{}", why.summary()),
@@ -76,10 +77,12 @@ pub use install::{
 pub use lifecycle::{AgentLease, Contact, NotCurrent, Start, TransitionError};
 pub use machine::{
     physical_identity, Allocatable, Arch, ArchError, Connectivity, Enforcement, Gpu,
-    InterfaceAddress, Limit, Machine, MachineId, Origin, Os, OsError, Platform, Registration,
-    Runner, RunnerKind, Sample, StaleSample, Usage,
+    InterfaceAddress, Limit, Machine, MachineId, Origin, Os, OsError, Platform, Power,
+    Registration, Resting, Runner, RunnerKind, Sample, StaleSample, Usage,
 };
-pub use policy::{PolicyError, PoolSettings, Profile};
+pub use policy::{
+    OnBattery, PhoneUse, PolicyError, PoolSettings, PowerScope, PowerSettings, Profile,
+};
 pub use records::{
     redact, Changes, Enrolment, EnrolmentError, Join, Joined, LogChunk, LogCursor, LogStream,
     SecretHash, SecretHashError, StoreError, StoreResult, Submission, Submitted, TaskQuery, Write,

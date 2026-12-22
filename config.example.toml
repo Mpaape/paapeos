@@ -439,6 +439,14 @@ lease_margin_seconds = 30        # after a lease ran out, before another attempt
 offline_after_seconds = 120
 poll_seconds = 25                # the longest an agent's request for work is held open
 
+# When a battery or heat keeps new tasks from a machine (these are the
+# defaults). Only phones are ruled unless apply_to = "battery".
+[pool.power]
+apply_to = "phones"
+on_battery = "refuse"            # "allow": work unplugged, down to the least charge
+min_battery_percent = 20
+max_temperature_celsius = 45
+
 # The one-line installers (ADR 43): /install and /install.ps1, and the line
 # on the enrolment page. The first request reads the release's SHA256SUMS and
 # checks its signature; the scripts install only what it lists.
@@ -455,6 +463,7 @@ max_cpu_millis = 8000            # 8 processors
 max_memory_bytes = 17179869184   # 16 GiB
 machine_labels = { trust = "builds" }
 # allowed_labels = ["zone", "self.tool.cargo"]   # labels its tasks may choose machines by
+# phones = "allowed"                              # "never" (the default), "allowed" or "only"
 
 # The server can run container tasks itself as Kubernetes Jobs: the cluster's
 # nodes join the pool as machines with the "cluster" runner, the scheduler
@@ -705,6 +714,18 @@ machine_labels = { trust = "builds" }
 # [people.ana]
 # role = "member"          # member, viewer or operator
 # display = "Ana"          # the name people read; "ana" stays her name
+
+# Who reaches one service, installed app or link (ADR 49). Read and checked
+# now, and to be enforced by the server from the same release; --check says
+# when a build does not enforce them yet. Without a rule the role decides; a
+# rule replaces it, for operators too. Levels: none, discover, open, read, operate.
+# [access.services.diary]                         # private: ana alone
+# people = { ana = "operate" }
+# [access.services.films]                         # the household's, but for bo
+# household = { may = "read", only = ["media"] }
+# people = { ana = "operate", bo = "none" }
+# [access.links.family-wiki]                      # [[apps]] name = "Family Wiki"
+# household = "open"
 
 # Settings changed from paapeOS itself (ADR 30): kept in [state], laid over
 # this file, never written into it. On by default; what may be changed and

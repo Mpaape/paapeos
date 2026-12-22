@@ -1,5 +1,6 @@
 use super::*;
 use crate::audit::{within, AuditContext};
+use paapeos_core::comms::CommsSettings;
 use paapeos_core::model::{AuditVia, Role};
 use paapeos_store::MemoryStore;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -47,6 +48,10 @@ impl Apply for Fake {
         if let Some(why) = self.refuse.lock().unwrap().clone() {
             return Err(why);
         }
+        if let Some(comms) = merged.get("comms") {
+            let comms: CommsSettings = comms.clone().try_into().map_err(|e| e.to_string())?;
+            comms.validate()?;
+        }
         Ok(Box::new(Ready {
             merged: merged.clone(),
             swapped: self.swapped.clone(),
@@ -69,12 +74,16 @@ fn operator() -> Principal {
 }
 
 fn setup(policy: Policy) -> (Settings, Arc<MemoryStore>, Arc<Fake>) {
+    setup_with(FILE, policy)
+}
+
+fn setup_with(file: &str, policy: Policy) -> (Settings, Arc<MemoryStore>, Arc<Fake>) {
     let store = Arc::new(MemoryStore::default());
     let fake = Arc::new(Fake::default());
     let settings = Settings::new(
         store.clone(),
         store.clone(),
-        toml::from_str(FILE).unwrap(),
+        toml::from_str(file).unwrap(),
         policy,
         fake.clone(),
         Version::empty(),
@@ -733,4 +742,85 @@ async fn a_person_cannot_take_a_reserved_name() {
             .await
             .is_err());
     }
+}
+
+#[test]
+fn a_route_is_added_replaced_and_removed_by_its_number() {
+    let file: toml::Table =
+        toml::from_str("[comms]\nenabled = true\n[[comms.routes]]\nchannels = [\"mail\"]\n")
+            .unwrap();
+    let route = |channel: &str| Route {
+        kinds: Vec::new(),
+        min_priority: paapeos_core::comms::Priority::Low,
+        channels: vec![channel.into()],
+        digest: false,
+    };
+    let channels = |index, change| {
+        edited_routes(&file, index, change).map(|routes| {
+            routes
+                .into_iter()
+                .flat_map(|route| route.channels)
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(channels(None, Some(route("b"))).unwrap(), ["mail", "b"]);
+    assert_eq!(channels(Some(1), Some(route("b"))).unwrap(), ["b"]);
+    assert!(channels(Some(1), None).unwrap().is_empty());
+    for index in [0, 2] {
+        assert!(matches!(
+            channels(Some(index), None),
+            Err(SettingsError::NotFound(_))
+        ));
+    }
+    assert!(channels(None, None).is_err());
+    let off = toml::from_str("[comms]\n").unwrap();
+    assert!(edited_routes(&off, None, Some(route("b"))).is_err());
+}
+
+#[tokio::test]
+async fn routes_are_added_changed_removed_and_undone() {
+    let file = "[comms]\nenabled = true\n[comms.channels.mail]\nadapter = \"email\"\n\
+                [comms.channels.inbox]\nadapter = \"centre\"\n\
+                [[comms.routes]]\nchannels = [\"mail\"]\n";
+    let (settings, _store, fake) = setup_with(file, Policy::default());
+    let edit = |index, channel: Option<&str>| Edit::Routes {
+        index,
+        route: channel.map(|channel| Route {
+            kinds: Vec::new(),
+            min_priority: paapeos_core::comms::Priority::Low,
+            channels: vec![channel.into()],
+            digest: false,
+        }),
+    };
+    let channels = || -> Vec<String> {
+        let comms: CommsSettings = settings.merged()["comms"].clone().try_into().unwrap();
+        comms.routes.into_iter().flat_map(|r| r.channels).collect()
+    };
+    let owner = operator();
+    let save = |version, change| settings.save(&owner, version, change, false);
+
+    let tried = settings
+        .save(&owner, 0, edit(None, Some("inbox")), true)
+        .await
+        .unwrap();
+    assert_eq!(tried.changes[0].key, "comms.routes");
+    assert!(fake.swapped.lock().unwrap().is_empty());
+    assert_eq!(channels(), ["mail"]);
+
+    let unknown = save(0, edit(None, Some("pager"))).await;
+    assert!(matches!(unknown, Err(SettingsError::Invalid(why)) if why.contains("pager")));
+
+    save(0, edit(None, Some("inbox"))).await.unwrap();
+    assert_eq!(channels(), ["mail", "inbox"]);
+    save(1, edit(Some(1), Some("inbox"))).await.unwrap();
+    assert_eq!(channels(), ["inbox", "inbox"]);
+    save(2, edit(Some(2), None)).await.unwrap();
+    assert_eq!(channels(), ["inbox"]);
+    save(3, Edit::Restore { version: 1 }).await.unwrap();
+    assert_eq!(channels(), ["mail", "inbox"]);
+    let reset = Edit::Reset {
+        key: "comms.routes".into(),
+    };
+    save(4, reset).await.unwrap();
+    assert_eq!(channels(), ["mail"]);
 }

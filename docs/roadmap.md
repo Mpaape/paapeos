@@ -105,7 +105,7 @@ Not promises; the order the work makes sense in. What has shipped is in
    browser session; the shell's preferences of the person who approved it
    rather than its own, packages per system that wrap the same binary, and
    notifications of the system.
-8. **paapeOS on Samsung TVs** (Tizen), under study. One app installed
+8. **paapeOS on Samsung TVs** (Tizen). One app installed
    once, from which the household opens everything it watches:
    - **Its own media plays inside the app.** Libraries, what is being
      watched, requests and photos come from the services paapeOS already
@@ -123,15 +123,17 @@ Not promises; the order the work makes sense in. What has shipped is in
      [ADR 12](adr/0012-remembered-devices.md), and is driven by the remote
      control alone.
 
-   A prototype decides it, on a real TV: the module runs and draws fast
-   enough; the player opens a large HEVC file and changes audio and
-   subtitles; another app opens from it; it reaches the server over a
-   certificate the TV accepts; and how long an installation made in
-   developer mode lasts. The prototype and the study behind it are in
-   the tree ([ADR 38](adr/0038-television-client-on-tizen.md),
-   [how to try it](how-to/try-the-tv-prototype.md)); what it shows on the
-   television is still to be recorded. The Android TV client (above)
-   shares everything but the player and the packaging.
+   A prototype on a real TV (a QN90C with Tizen 8.0, on 2026-12-20 and
+   2026-12-21) decided it: the module draws fast enough (first screen in
+   709 ms, 56.5 frames per second), the player plays HEVC at 1080p (first
+   prepared in 564 ms) and changes audio and subtitles, another
+   app opens from it, and it reaches a server with a private certificate
+   authority through its own TLS worker
+   ([ADR 38](adr/0038-television-client-on-tizen.md), section 9;
+   [how to try it](how-to/try-the-tv-prototype.md)). Still to be seen: how
+   long an installation made in developer mode lasts, and the installed
+   app against a deployed server with a real library. The Android TV client
+   (above) shares everything but the player and the packaging.
 9. **Updates, further.** Applying a machine's security packages through
    its agent (one machine at a time, never two control planes together,
    draining first), a snapshot adapter (CSI volume snapshots) so stateful

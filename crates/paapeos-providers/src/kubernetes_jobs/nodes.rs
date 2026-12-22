@@ -432,6 +432,7 @@ fn describe_node(
         allocatable: Some(offered),
         storage_group: None,
         agent_version: None,
+        phone: false,
         packages: None,
     };
     let base = Amounts {
@@ -466,6 +467,7 @@ fn describe_node(
             0
         },
         interfaces: Vec::new(),
+        power: None,
         usage: mine
             .iter()
             .map(|(attempt, used)| Usage {

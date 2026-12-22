@@ -10,12 +10,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **A games library to browse and play from** ([#108](https://github.com/Mpaape/paapeos/issues/108)): search a library by text, platform, favourites and what plays in a browser, a page at a time, over the API (`GET /api/v1/games/library`), the `games` MCP tool and `paapeos games --search --platform --favourites --playable`. Each title, the newest ones in the games section included, links to the game's page in the library, which plays it and keeps the saves ([ADR 50](docs/adr/0050-playing-games.md)). Favourites are those of the account that owns the library's token.
+- The configuration takes rules that say who may discover, open, read or operate one service, one installed app or one link: private to a person, shared with some, or the household's (`[access]`, [ADR 49](docs/adr/0049-access-to-services.md)). The rules are read and checked now, and the server is to enforce them from the same release; until it does, `paaped --check` says so. Without a rule nothing changes ([#111](https://github.com/Mpaape/paapeos/issues/111)).
+- Communications routes can be added, replaced and removed without a restart, with the actions `settings_comms_route_set` and `settings_comms_route_remove`. Channels, their credentials, users and quiet hours stay in the configuration file.
+- A machine of the pool with a battery reports its charge, whether it is plugged in, the battery's temperature and whether heat slows it down (Linux); the Pool screen and `paapeos pool` show them beside the machine's state ([issue 70](https://github.com/Mpaape/paapeos/issues/70)).
+- Phones in the pool: `paapeos-agent join --phone` says a machine is one. `[pool.power]` gives it no new task while it is unplugged, hot, low on charge or silent about its power, and a profile's `phones` (`never` by default, `allowed`, `only`) says whether its tasks may run there. `apply_to = "battery"` applies the same rules to laptops.
 
 ### Changed
 
+- The documents record what a real Samsung television showed: speed, direct playback, opening another application and HTTPS with a private authority ([ADR 38](docs/adr/0038-television-client-on-tizen.md)). How long a developer installation lasts is still open.
 - **Breaking (Rust API):** the eighteen lists of `Providers` now say which service each provider came from.
 - **Breaking (Rust API):** `Game` says its platform's short name, whether it is a favourite or playable when that was asked, its page and whether it has a cover; `romm::parse_roms` takes the server's address.
 - The TV home menu keeps Library, Request a title and Apps in front. Open More for Activity, System and Diagnosis. Return restores the previous selection at each level.
+
+### Fixed
+
+- Buttons of the visual shell that run a command now work in the desktop and Android clients, which sign in with their own credential; before, they asked for a browser session. A browser session still sends its CSRF token ([#71](https://github.com/Mpaape/paapeos/issues/71), [#72](https://github.com/Mpaape/paapeos/issues/72)).
 
 ## [0.13.0] - 2026-12-21
 

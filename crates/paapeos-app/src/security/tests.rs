@@ -459,14 +459,21 @@ async fn a_caller_that_gives_up_does_not_stop_the_check_or_the_undo() {
     )
     .await;
     assert!(gave_up.is_err(), "the caller gave up");
-    for _ in 0..100 {
-        if lab.enforcer.calls.lock().unwrap().len() == 2 {
-            break;
+    // What the undo needs is forgotten only after the undo, so waiting for
+    // the call alone would sometimes find it still there.
+    let settled = async {
+        loop {
+            let calls = lab.enforcer.calls.lock().unwrap().len();
+            if calls == 2 && lab.store.get(PENDING_KEY).await.unwrap().is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    };
+    tokio::time::timeout(Duration::from_secs(30), settled)
+        .await
+        .expect("the change is undone and nothing of it is left pending");
     assert_eq!(*lab.enforcer.calls.lock().unwrap(), ["apply", "undo"]);
-    assert!(lab.store.get(PENDING_KEY).await.unwrap().is_none());
 }
 
 #[tokio::test]

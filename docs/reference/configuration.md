@@ -42,6 +42,7 @@ comments, and a test parses it, so it always matches this page.
 | [`[interface]`](#interface) | `paapeos-core` | The default theme, the sections' order and visibility |
 | [`[settings]`](#settings) | `paaped` | What may be changed from paapeOS itself |
 | [`[people]`](#people) | `paaped`, `paapeos-web` | People with no token, and the role and name people read |
+| [`[access]`](#access) | `paapeos-core` | Who may discover, open, read or operate one service, app or link |
 | [`[providers]`](#providers-deprecated) | `paapeos-providers` | Deprecated; read as `[[services]]` |
 
 ## `[server]`
@@ -229,6 +230,22 @@ without that, no script is served and the page says why.
 | `repository` | string | the project's | `owner/name` of the repository whose release workflow must have signed. |
 | `version` | string | this server's | The version of the agent the scripts install. |
 
+### `[pool.power]`
+
+When a machine's battery or heat keeps new tasks away from it; what it
+already runs goes on. By default only phones (machines whose agent joined
+with `--phone`) are ruled, so a laptop that takes work today still does.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `apply_to` | `"phones"`, `"battery"` | `"phones"` | `battery` also rules every other machine that reports a battery, laptops included. |
+| `on_battery` | `"refuse"`, `"allow"` | `"refuse"` | Whether a machine that is not plugged in takes new tasks. |
+| `min_battery_percent` | integer, 0 to 100 | `20` | Under this charge it takes none, plugged in or not, and again only from 5 points above it. |
+| `max_temperature_celsius` | integer, 20 to 100 | `45` | From this battery temperature it takes none, and again only 3 degrees under it. A machine the system slows down for heat counts as hot. |
+
+A phone that says nothing about its power takes no new task, with the
+reason `power_unknown`.
+
 ### `[pool.profiles.<name>]`
 
 Every task names a profile and gets only what it allows. A profile without
@@ -248,6 +265,7 @@ Every task names a profile and gets only what it allows. A profile without
 | `secrets` | list of strings | `[]` | Secrets its tasks may refer to, by name. |
 | `isolation` | `"required"`, `"best_effort"` | the task's | `required` makes every task need its limits enforced by the runner. |
 | `network` | boolean | allowed | `false` forbids its tasks the network: they run only on a runner that cuts it (the container runner), whatever their isolation, and wait with the reason `isolation` where there is none. |
+| `phones` | `"never"`, `"allowed"`, `"only"` | `"never"` | Whether its tasks may run on phones. With `max_cpu_millis`, `max_memory_bytes` and `max_timeout_seconds`, a profile that says `allowed` gives phones only small tasks. |
 
 ### `[pool.kubernetes]`
 
@@ -848,6 +866,74 @@ display = "Ana"
 A person with no token gets in by a device an operator lets in for them
 (Settings → People → the person → Invite a device, or `/device?for=<name>`).
 
+## `[access]`
+
+Who reaches one service, one installed app or one link
+([ADR 49](../adr/0049-access-to-services.md)). Empty by default: the role
+decides, so a viewer reads every service, an operator operates them and a
+member sees none.
+
+> The rules are read and checked now, and the server is to enforce them from
+> the same release. A build that does not enforce them yet says so at start and
+> in `--check`: until then everyone still sees what their role shows.
+
+```toml
+[access.services.diary]          # private: ana alone
+people = { ana = "operate" }
+
+[access.services.films]          # the household's, but for bo
+household = { may = "read", only = ["media"] }
+people = { ana = "operate", bo = "none" }
+
+[access.links.family-wiki]       # the [[apps]] entry named "Family Wiki"
+household = "open"
+```
+
+| Table | What it is about |
+|---|---|
+| `access.services.<id>` | The `[[services]]` entry with that id, also where it is listed among the apps. |
+| `access.apps.<id>` | The installed app with that id. |
+| `access.links.<slug>` | The `[[apps]]` entry whose name gives that slug: the name in lowercase, with a hyphen for each run of anything but letters and digits. |
+
+Each table takes:
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `people` | table | none | What each person is granted, by the name they sign in with; at most 64. It wins over `household`, also when it is less. |
+| `household` | grant | none | What everyone signed in as a person is granted, members included. |
+| `agents` | boolean | `false` | Whether an agent or an app acting for a person gets what that person is granted. |
+
+A grant is one of these words, each including the ones before it, or
+`{ may = "<word>", only = ["<capability>"] }` to limit it to some
+[capabilities](adapters.md) of a service:
+
+| Word | Lets them |
+|---|---|
+| `none` | Nothing. For one person, takes them out of what the household has. |
+| `discover` | Know it is there: its name and its state. |
+| `open` | Have its address. |
+| `read` | Read in paapeOS what it holds. |
+| `operate` | Carry out its actions. |
+
+- A rule **replaces** the role for what it names, for operators too. What it
+  does not grant is not granted; an empty table grants nobody anything.
+- A program approved for a person (a television, a telephone) gets what that
+  person gets, `operate` included, whatever role it was let in with; so does an
+  agent or an app where `agents = true`. A machine, and a reader who did not sign in, get nothing of what
+  has a rule.
+- Somebody who signs in with the identity provider and is not in `[people]`
+  gets, of what has a rule, only what it names for them or for the household.
+- A rule does not widen what belongs to one person: `options.person`,
+  `options.readers` and a section's `readers` still decide.
+- A rule for a service or a link that is not in the configuration is a warning
+  in `--check`, not an error. Installed apps are not in the configuration, so a
+  misspelt `access.apps` id gives no warning. A capability or a word that does not exist is an
+  error.
+- Removing a person in Settings takes their name out of every rule.
+- paapeOS decides what paapeOS shows. The product's own address is not behind
+  it: whoever knows it reaches the product, which decides by itself who gets
+  in.
+
 ## Settings changed here
 
 These keys can be changed from paapeOS (the settings screens, `paapeos
@@ -858,16 +944,17 @@ the `[state]` store, never in this file, and wins over it:
 |---|---|
 | `services.<id>` | The whole `[[services]]` entry with that id: it replaces the file's, or is added after the file's entries. A service can also be disabled (left out) without being forgotten. |
 | `network.resolvers`, `network.names` | The whole list. |
+| `comms.routes` | The whole list. It may name only channels of `[comms.channels]`. |
 | `server.default_lang`, `server.shell` | The value. |
 | `interface.theme`, `interface.sections.<id>` | The value; a section's `order` and `hidden` one by one. |
-| `people.<name>` | The person's `role` and `display`, the sections (among `[[sections]]` that name their `readers`) whose `readers.people` name them, or their removal, which also takes them out of every section's readers and every service's `person` and `readers` ([ADR 44](../adr/0044-people-in-settings.md)). A change that would leave no operator is refused. |
+| `people.<name>` | The person's `role` and `display`, the sections (among `[[sections]]` that name their `readers`) whose `readers.people` name them, or their removal, which also takes them out of every section's readers and every service's `person` and `readers` and every rule of `[access]` ([ADR 44](../adr/0044-people-in-settings.md)). A change that would leave no operator is refused. |
 
 Everything else stays in this file only: `[auth]` (but the people of
 `people.<name>`), `[state]`, `[http]`,
 `[server] listen`, `public_url`, `trusted_proxies` and `title`, `[pool]`,
-`[app_platform]`, `[comms]`, `[actions]`, `[home]`, `[studio]`, `[context]`,
+`[app_platform]`, `[comms]` (but its `routes`), `[actions]`, `[home]`, `[studio]`, `[context]`,
 `[network] remote_access` and `query_log`, `[[inventory]]`, `[[topology.links]]`, `[[apps]]`,
-`[[agents]]`, `[[sections]]`, `[events]` and `[settings]`.
+`[[agents]]`, `[[sections]]`, `[events]`, `[access]` and `[settings]`.
 
 - Every value says where it comes from: **default**, **file** or **changed
   here**; "Back to the file's value" (`settings_reset`) forgets a change.

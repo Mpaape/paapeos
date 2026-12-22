@@ -188,6 +188,8 @@ something is no action of the catalog.
 | `settings_service_disable` | Disable or enable a service | `id`, `disabled`, `version`. |
 | `settings_service_remove` | Remove a service | `id`, `version`: one added from paapeOS. |
 | `settings_network_set` | Change the DNS servers and names | `resolvers` (`[{name, address}]`), `names`, `version`. |
+| `settings_comms_route_set` | Add or change a route | `index` (from 1; left out, adds), `kinds`, `min_priority`, `channels`, `digest`, `version`. The route is replaced whole. Needs `[comms] enabled`. |
+| `settings_comms_route_remove` | Remove a route | `index`, `version`. |
 | `settings_interface_set` | Change the interface | `default_lang`, `theme`, `shell`, `sections` (`{id: {order, hidden}}`), `version`. |
 | `settings_reset` | Back to the file's value | `key`, `version`. |
 | `settings_restore` | Go back to an earlier version | `to`, `version`. |

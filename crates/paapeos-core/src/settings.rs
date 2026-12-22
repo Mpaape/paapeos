@@ -11,7 +11,7 @@
 //!
 //! What wins: for a key the overlay sets, the overlay; for every other key,
 //! the file. A service is replaced whole, never field by field; a list
-//! (`network.resolvers`, `network.names`) is replaced whole.
+//! (`network.resolvers`, `network.names`, `comms.routes`) is replaced whole.
 //!
 //! # Examples
 //!
@@ -27,6 +27,7 @@
 //! assert_eq!(overlay.origin(&file, "server.default_lang"), Origin::Here);
 //! ```
 
+use crate::comms::Route;
 use crate::config::{ResolverEntry, ServiceEntry};
 use crate::sections::SectionDeclaration;
 use serde::{Deserialize, Serialize};
@@ -266,6 +267,10 @@ pub struct Overlay {
     /// `network.names`, whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub names: Option<Vec<String>>,
+    /// `comms.routes`, whole. Channels, their secrets, users and quiet hours
+    /// stay in the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routes: Option<Vec<Route>>,
     /// `server.default_lang`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_lang: Option<String>,
@@ -378,12 +383,13 @@ pub fn service_key(id: &str) -> String {
 }
 
 /// The keys the overlay may hold besides services and sections.
-pub const SCALAR_KEYS: [&str; 5] = [
+pub const SCALAR_KEYS: [&str; 6] = [
     "network.resolvers",
     "network.names",
     "server.default_lang",
     "server.shell",
     "interface.theme",
+    "comms.routes",
 ];
 
 impl Overlay {
@@ -431,6 +437,7 @@ impl Overlay {
             "server.default_lang" => self.default_lang.is_some(),
             "server.shell" => self.shell.is_some(),
             "interface.theme" => self.theme.is_some(),
+            "comms.routes" => self.routes.is_some(),
             _ => false,
         }
     }
@@ -464,6 +471,7 @@ impl Overlay {
                 "server.default_lang" => next.default_lang = None,
                 "server.shell" => next.shell = None,
                 "interface.theme" => next.theme = None,
+                "comms.routes" => next.routes = None,
                 _ => {}
             }
         }
@@ -555,6 +563,9 @@ pub fn merge(file: &toml::Table, overlay: &Overlay) -> Result<toml::Table, Strin
     if let Some(names) = &overlay.names {
         table_mut(&mut merged, "network")?.insert("names".into(), to_value(names)?);
     }
+    if let Some(routes) = &overlay.routes {
+        table_mut(&mut merged, "comms")?.insert("routes".into(), to_value(routes)?);
+    }
     if let Some(lang) = &overlay.default_lang {
         table_mut(&mut merged, "server")?.insert("default_lang".into(), to_value(lang)?);
     }
@@ -585,7 +596,7 @@ pub fn merge(file: &toml::Table, overlay: &Overlay) -> Result<toml::Table, Strin
 
 /// Lays one person's change over `merged` (ADR 44): their entry in
 /// `[people]`, the sections whose readers name them, and, when they are
-/// removed, every service's `person` and `readers`.
+/// removed, every service's `person` and `readers` and every access rule.
 fn merge_person(
     merged: &mut toml::Table,
     name: &str,
@@ -697,6 +708,19 @@ fn merge_person(
                 }
                 !before || named(options)
             });
+        }
+        // Nor a grant (ADR 49). The rule stays, so what was private to them
+        // is nobody's, not everyone's.
+        if let Some(access) = merged.get_mut("access").and_then(toml::Value::as_table_mut) {
+            let rules = access
+                .iter_mut()
+                .filter_map(|(_, kind)| kind.as_table_mut())
+                .flat_map(|kind| kind.iter_mut().filter_map(|(_, rule)| rule.as_table_mut()));
+            for rule in rules {
+                if let Some(people) = rule.get_mut("people").and_then(toml::Value::as_table_mut) {
+                    people.remove(name);
+                }
+            }
         }
     }
     Ok(())
