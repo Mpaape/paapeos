@@ -91,7 +91,7 @@ fn only_security_updates_are_installed_each_at_the_version_simulated() {
             format!(
                 "apt-get -y --no-remove --only-upgrade -o DPkg::Lock::Timeout=600 \
                  -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
-                 install {}",
+                 -o Dpkg::Use-Pty=0 install {}",
                 exact.join(" ")
             ),
             "apt-mark auto libssl3".into(),

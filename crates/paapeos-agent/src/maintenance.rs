@@ -199,6 +199,9 @@ impl Helper<'_> {
             "Dpkg::Options::=--force-confdef",
             "-o",
             "Dpkg::Options::=--force-confold",
+            // Its progress bars make the journal unreadable.
+            "-o",
+            "Dpkg::Use-Pty=0",
             "install",
         ];
         install.extend(exact.iter().map(String::as_str));
