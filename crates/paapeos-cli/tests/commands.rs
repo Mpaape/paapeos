@@ -329,6 +329,42 @@ async fn device_invite_and_approval_reach_the_server_from_the_terminal() {
 }
 
 #[tokio::test]
+async fn adding_a_service_never_sends_the_operators_credential_to_it() {
+    let url = serve_settings().await;
+    // The server is in the configuration, as after `paapeos login`.
+    let config = scratch("service-url").join("config.toml");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, format!("url = \"{url}\"\n")).unwrap();
+    let service = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", service.local_addr().unwrap());
+    let command = async {
+        run(
+            &[
+                "--token",
+                OPERATOR,
+                "settings",
+                "service",
+                "wiki",
+                "--adapter",
+                "web",
+                "--url",
+                &address,
+                "--json",
+            ],
+            &config,
+        )
+        .await
+        .map_or_else(|error| error.to_string(), |text| text)
+    };
+    let answer = tokio::select! {
+        answer = command => answer,
+        _ = service.accept() => panic!("the command called the service with the operator's credential"),
+    };
+    // The server answered, whatever it made of the service.
+    assert!(answer.contains("wiki"), "{answer}");
+}
+
+#[tokio::test]
 async fn explicit_versions_refuse_stale_settings_and_people_changes() {
     let url = serve_settings().await;
     let config = scratch("versions").join("config.toml");
@@ -451,8 +487,8 @@ async fn run(args: &[&str], config: &Path) -> Result<String, CliError> {
 
 /// Runs `paapeos <args>` and writes what it prints to `out` as it goes.
 async fn run_into(args: &[&str], config: &Path, out: &mut dyn Write) -> Result<(), CliError> {
-    let cli = Cli::try_parse_from(std::iter::once("paapeos").chain(args.iter().copied()))
-        .expect("arguments parse");
+    let cli =
+        Cli::read(std::iter::once("paapeos").chain(args.iter().copied())).expect("arguments parse");
     let file = UserConfig::load(config).unwrap();
     let settings = Settings::combine(
         &cli.global,
@@ -1220,7 +1256,7 @@ async fn agents_new_issues_a_credential_that_works_until_it_is_revoked() {
 #[tokio::test]
 async fn docs_reads_the_reference_compiled_in_without_a_server() {
     let run_docs = |args: &[&str]| {
-        let cli = Cli::try_parse_from(std::iter::once("paapeos").chain(args.iter().copied()))
+        let cli = Cli::read(std::iter::once("paapeos").chain(args.iter().copied()))
             .expect("arguments parse");
         async move {
             let mut out = Vec::new();

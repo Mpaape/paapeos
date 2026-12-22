@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A Home Assistant scene that never ran is no longer said to be unavailable.
 - **The Android client remembers its server, notices a revoked device and speaks the person's language** ([#72](https://github.com/Mpaape/paapeos/issues/72)): the next start goes straight to the server instead of asking for the address again; a device ended in the server's device list forgets its credential and returns to the form with the reason, while a network failure keeps it; the connection pages, which were in Portuguese only, follow the system's language (English, Spanish or Portuguese).
 
+### Security
+
+- **`paapeos settings service` no longer takes the service's address for the server's.** With `--url` after `service`, as the reference shows it, the command connected to the service and sent it the operator's credential, and `--token-file` made it stop with an error. If you ran it so against a service you do not trust, revoke that credential. After `service` both options are the service's; the server's go before `settings`, in the environment or in the configuration. `--service-url` and `--service-token-file` say the same.
+
 ## [0.13.0] - 2026-12-21
 
 ### Added

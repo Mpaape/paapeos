@@ -276,6 +276,10 @@ paapeos settings history
 paapeos settings restore 3
 ```
 
+After `service`, `--url` and `--token-file` are the service's
+(`--service-url` and `--service-token-file` say the same). The server's go
+before `settings`, in the environment or in the configuration.
+
 - `service` changes only the fields given. `--test` checks the whole
   configuration, asks the service, and changes nothing. Changing `--url`
   (or `--adapter`) of a service that has a credential file needs
