@@ -119,7 +119,7 @@ struct Browser {
     socket: Option<TcpStream>,
     sent: u64,
     problems: Vec<String>,
-    /// Every request the page made, as DevTools describes it.
+    /// Every request the page made, as `DevTools` describes it.
     requests: Vec<String>,
     /// The port of the server that answers in the place of [`PUBLIC`].
     behind: u16,
@@ -490,8 +490,10 @@ fn get(port: u16, path: &str) -> Option<String> {
     String::from_utf8(fetch(port, path)?.1).ok()
 }
 
+type Headers = Vec<(String, String)>;
+
 /// The headers and the body that answer a plain `GET` to `port`.
-fn fetch(port: u16, path: &str) -> Option<(Vec<(String, String)>, Vec<u8>)> {
+fn fetch(port: u16, path: &str) -> Option<(Headers, Vec<u8>)> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
     stream.set_read_timeout(Some(PATIENCE)).ok()?;
     write!(
