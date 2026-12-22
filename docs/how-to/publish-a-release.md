@@ -3,6 +3,42 @@
 A release is a tag `vX.Y.Z` on `main`. The release workflow builds and
 publishes everything from it; nothing is published from branches.
 
+## Once: the key of the package repositories
+
+The APT and DNF repositories ([install from
+them](install-on-debian.md#from-the-package-repository)) are signed with an
+OpenPGP key of the project, which only the owner makes. Without it a release
+is published as usual, with no repositories.
+
+1. On a computer of yours, make an RSA 4096 key that only signs, without a
+   passphrase (the workflow signs with nobody there to type one), in a
+   keyring of its own:
+
+   ```sh
+   export GNUPGHOME=$(mktemp -d)
+   gpg --batch --pinentry-mode loopback --passphrase '' \
+     --quick-generate-key 'paapeOS packages <packages@example.org>' rsa4096 sign never
+   gpg --armor --export-secret-keys > paapeos-repository.key
+   ```
+
+2. **Keep a backup** of `paapeos-repository.key` offline, encrypted (a
+   password manager, or a drive kept away). Every installed source trusts
+   this key and no other: if it is lost, each of them stops receiving updates
+   until its owner fetches the new public key by hand, and whoever takes it
+   can sign packages those machines accept.
+
+3. Give it to the release workflow, then delete the copy and the keyring:
+
+   ```sh
+   gh secret set PAAPEOS_REPO_SIGNING_KEY < paapeos-repository.key
+   rm -r paapeos-repository.key "$GNUPGHOME"; unset GNUPGHOME
+   ```
+
+The public key is exported from it by each release and served as
+`paapeos.asc`; it is not committed.
+
+## Each release
+
 1. **Make sure `main` is green**: the `ci` workflow passed on the commit you
    will tag (format, lint, tests, doc-tests, documentation, cargo-deny,
    minimum Rust, the builds on Linux, macOS and Windows). The release
@@ -20,13 +56,16 @@ publishes everything from it; nothing is published from branches.
    - the image tag in `deploy/kubernetes/paapeos.yaml` and
      `deploy/compose/compose.yaml`;
    - the archive name in [Install without a registry](install-offline.md);
+   - `packaging/android/version-codes.txt`: a line with the version and its
+     Android version code, by the rule at the top of that file;
    - `CHANGELOG.md`: rename `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD`, add an
      empty `[Unreleased]` above it, and update the comparison links at the
      bottom. The release notes are this section, so write it for people;
      the release fails when the section is missing or empty.
 
    A test (`crates/paaped/tests/deploy_manifests.rs`) fails when a manifest
-   or the offline guide names another version than the crate.
+   or the offline guide names another version than the crate, and one of
+   `paapeos-cli` when the version has no Android version code.
 
 4. **Run the checks** locally:
 
@@ -53,7 +92,8 @@ the CI checks, then:
 - builds the `paapeos` command as `paapeos-X.Y.Z-<target>.tar.gz` for
   `x86_64`/`aarch64-unknown-linux-musl` and `x86_64`/`aarch64-apple-darwin`,
   and `paapeos-X.Y.Z-x86_64-pc-windows-msvc.zip`, and the machine agent the
-  same way, as `paapeos-agent-X.Y.Z-<target>.tar.gz` and `.zip`;
+  same way, as `paapeos-agent-X.Y.Z-<target>.tar.gz` and `.zip`, for
+  `aarch64-linux-android` too;
 - packs the same Linux binaries as Debian packages, `paapeos`,
   `paapeos-server` and `paapeos-agent` (`packaging/debian/build.sh`), and
   installs them on Debian and Ubuntu before publishing; packs them again as
@@ -62,11 +102,20 @@ the CI checks, then:
 - builds the agent's MSI with the WiX Toolset 3.14
   (`packaging/windows/paapeos-agent.wxs`), installs it on Windows and removes
   it again;
+- builds the Android client as `paapeos-android-X.Y.Z-arm64-v8a.apk` and
+  `-x86_64.apk` (`packaging/android/build.sh`), and signs them in another job
+  that builds nothing (`packaging/android/sign.sh`), with
+  [the project's key](#the-key-of-the-android-packages); without that key the
+  release has no Android package, and its notes say so;
 - pushes the multi-architecture image `ghcr.io/<owner>/paapeos:X.Y.Z` (and
   `latest`) with an SBOM and build provenance (`mode=max`), and signs it with
   cosign, keyless;
 - copies the pushed image into `paapeos-image-X.Y.Z-amd64.tar` and
   `-arm64.tar` for offline installs;
+- with the secret `PAAPEOS_REPO_SIGNING_KEY`, indexes the Debian and RPM
+  packages and signs the indexes (`packaging/repo/build.sh`), as
+  `paapeos-repositories-X.Y.Z.tar.gz`, in a job with no cargo and no cache;
+  without it, says so in a notice and goes on;
 - writes the winget manifest of the MSI (`paapeOS.Agent*.yaml`) and the
   Homebrew formulas (`paapeos.rb`, `paapeos-agent.rb`) with `paapeos-release`,
   from the sums of the files they name, in a job of its own with read
@@ -87,9 +136,60 @@ the image is pushed, `id-token: write` only where something is signed,
 6. **Check the release**: follow [Verify a release](verify-a-release.md)
    once, for the image and for `SHA256SUMS`.
 
-7. **Package managers, if you keep them**: the release's
+7. **Check the package repositories**, when the release has them. The
+   `pages` workflow runs after `release`, from `main`: it verifies
+   `SHA256SUMS`, puts the packages of the newest release beside their signed
+   indexes and deploys them with the site (`gh run list --workflow pages`).
+   If it did not start, run it by hand: `gh workflow run pages.yml`. To try
+   the repositories before a release, without the project's key:
+   `gh workflow run live.yml --ref <branch> -f only=packages/repo`.
+
+8. **Package managers, if you keep them**: the release's
    `paapeOS.Agent.yaml`, `paapeOS.Agent.installer.yaml` and
    `paapeOS.Agent.locale.en-US.yaml` go to a pull request on
    `microsoft/winget-pkgs` under `manifests/p/paapeOS/Agent/X.Y.Z/`;
    `paapeos.rb` and `paapeos-agent.rb` go to the `Formula/` directory of a
    tap. The workflow writes them and never publishes them.
+
+## The key of the Android packages
+
+Android installs a package over another only when the same key signed both. So
+the project has one key, made once and kept for as long as the application
+lives.
+
+1. Make it, on a computer you trust, with a JDK. It asks for a password:
+
+   ```sh
+   keytool -genkeypair -storetype PKCS12 -keystore paapeos-android.p12 \
+     -alias paapeos -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=paapeOS"
+   ```
+
+2. Give it to the repository as three secrets (the last two commands ask for
+   the value):
+
+   ```sh
+   base64 -w0 paapeos-android.p12 | gh secret set ANDROID_KEYSTORE_BASE64
+   gh secret set ANDROID_KEYSTORE_PASSWORD
+   gh secret set ANDROID_KEY_ALIAS      # paapeos
+   ```
+
+   On macOS, `base64 -i paapeos-android.p12` takes the place of the first
+   command.
+
+3. **Keep a copy of the file and its password offline**, in two places.
+   GitHub never shows a secret again. Without the key no package can be
+   installed over the ones people have: everyone would have to remove the
+   application, and sign in again, to install the next one.
+
+4. Write down the SHA-256 of its certificate, and compare it with the one in
+   the notes of the first release (the same digits, there in lower case and
+   without the colons):
+
+   ```sh
+   keytool -list -v -keystore paapeos-android.p12 -alias paapeos | grep SHA256:
+   ```
+
+Pull requests run the same two scripts with a key made up for the run (the
+job `release package for Android` of `ci.yml`), so they need no secret.
+`gh workflow run live.yml --ref <branch> -f only=android/release` does it for
+a branch.

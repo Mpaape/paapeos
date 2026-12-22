@@ -179,7 +179,7 @@ The task never names a machine: it says what it needs.
 | `requirements.disk_bytes` | `0` | scratch disk |
 | `requirements.timeout_seconds` | `3600` | at most 7 days |
 | `requirements.arch` | any | `amd64`, `arm64`, `arm`, `x86`, `riscv64`, `ppc64le`, `s390x`, `loongarch64` |
-| `requirements.os` | any | `linux`, `macos`, `windows`, `freebsd` |
+| `requirements.os` | any | `linux`, `macos`, `windows`, `freebsd`, `android` |
 | `requirements.gpu` | none | `{"count", "vendor", "min_memory_bytes"}`; each device reserved by id |
 | `requirements.labels` | none | the machine must have each, with this value; keys under `self.` match what machines say of themselves; keys under `self.cluster.` (a node's name) are refused, since they would name one machine |
 | `requirements.preferred_labels` | none | only break a tie between machines that score the same |
@@ -440,7 +440,8 @@ the machine; the limits it went past are in the machine's view as
 `resting` (`hot`, `low`).
 
 A registration of a phone says `"phone": true` (`paapeos-agent join
---phone`). A task's `requirements.phones` is written by its profile,
+--phone`); one whose `os` is `android` is a phone without saying so. A
+task's `requirements.phones` is written by its profile,
 whatever a request says.
 
 `seq` goes up by one each time; a sample that is not newer than the one
@@ -456,10 +457,16 @@ attempt the agent holds.
   "fence": [],
   "cancel": [],
   "sample_ignored": false,
-  "timing": {"heartbeat_seconds": 10, "lease_seconds": 45, "poll_seconds": 25}
+  "timing": {"heartbeat_seconds": 10, "lease_seconds": 45, "poll_seconds": 25},
+  "upgrade": "1.2.4"
 }
 ```
 
+- `upgrade`: absent unless `[pool.upgrade]` asks this machine to run that
+  newer agent version now; its release passed the signature check. An agent
+  that does not upgrade itself ignores it. A machine of the pool's lists has
+  the same version in `wanted_agent_version` while it runs an older one the
+  policy would take there, whether or not it is its turn.
 - `renewed`: their leases now last `lease_seconds` more. The agent counts
   that from when it **sent** the heartbeat, so its deadline comes first.
   A dispatched attempt the agent still prepares (fetching its inputs) is

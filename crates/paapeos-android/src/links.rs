@@ -1,0 +1,431 @@
+//! Where a link of the client goes, by the desktop client's rules
+//! ([`paapeos_desktop::links`]): a page under a declared service opens in the
+//! service's screen, a path of the server in the shell, any other web or mail
+//! address in the system, and everything else nowhere.
+//!
+//! Android's web view knows whether a gesture started a navigation, but `wry`
+//! hands the program the address alone, as `WebKit` does to the desktop client.
+//! So the shell's screen opens things out at the desktop's bounded pace, and a
+//! service's screen never does.
+
+use paapeos_client::Url;
+use paapeos_core::model::App;
+use paapeos_core::service::ServiceStatus;
+use paapeos_desktop::links::{self, Ask, Declared, DeclaredApp, Destination, Gesture, Pace};
+use std::time::Duration;
+
+/// How long what the server declares is used before it is read again.
+pub const LIST_LASTS: Duration = Duration::from_secs(30);
+
+/// What the server listed: its services and its web apps.
+#[derive(Debug, Clone, Default)]
+pub struct Listing {
+    /// `GET /api/v1/services`.
+    pub services: Vec<ServiceStatus>,
+    /// `GET /api/v1/apps`.
+    pub apps: Vec<App>,
+}
+
+/// The page a link is followed on.
+#[derive(Debug, Clone, Copy)]
+pub enum View<'a> {
+    /// One of the client's own, before the shell opens.
+    Own,
+    /// The shell of `server`, drawn from the origin `local`.
+    Shell {
+        /// The server's address.
+        server: &'a Url,
+        /// The shell's private origin on this device.
+        local: &'a Url,
+    },
+}
+
+/// What the client does with an address its screen is asked to show.
+// A step is decided and used at once, never kept: its size does not matter.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// Show it where it was asked.
+    Stay,
+    /// Neither show it nor open it anywhere.
+    Refuse,
+    /// Show this address of the shell instead.
+    Load(Url),
+    /// Open it in the screen of a declared service.
+    Service {
+        /// The service.
+        app: DeclaredApp,
+        /// The address to open.
+        address: Url,
+    },
+    /// Hand it to the system: its browser or its mail program.
+    System(Url),
+    /// The shell asked for a service the server does not declare.
+    Undeclared,
+    /// Only what the server declares can tell: read it and decide again.
+    Ask,
+}
+
+/// The desktop client's pace of openings: more than a person taps, fewer than
+/// a page that opens them in a loop.
+#[must_use]
+pub fn pace() -> Pace {
+    Pace::new(5, Duration::from_secs(10))
+}
+
+/// What to do with `address`, followed on `view`. `listing` is what the
+/// server declares, when it is at hand: [`Step::Ask`] says it is needed.
+///
+/// The shell names a service by `/service/{id}` on its own origin. The
+/// client's own pages have one link, where the code is approved, and it opens
+/// in the browser.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_android::links::{decide, Step, View};
+///
+/// let approval = "https://paapeos.homelab.example/device?code=BCDF-GHJK";
+/// assert!(matches!(decide(approval, View::Own, None), Step::System(_)));
+/// assert_eq!(decide("file:///etc/passwd", View::Own, None), Step::Refuse);
+/// ```
+#[must_use]
+pub fn decide(address: &str, view: View<'_>, listing: Option<&Listing>) -> Step {
+    let View::Shell { server, local } = view else {
+        return match Url::parse(address.trim()) {
+            Ok(url)
+                if matches!(url.scheme(), "http" | "https")
+                    && url.username().is_empty()
+                    && url.password().is_none() =>
+            {
+                Step::System(url)
+            }
+            _ => Step::Refuse,
+        };
+    };
+    if let Ok(url) = Url::parse(address.trim()) {
+        if url.origin() == local.origin() {
+            return match url.path().strip_prefix("/service/") {
+                Some(rest) => named(
+                    rest.split('/').next().unwrap_or_default(),
+                    server,
+                    local,
+                    listing,
+                ),
+                None => Step::Stay,
+            };
+        }
+    }
+    let declared = declared(server, listing);
+    match links::decide(address, server, local, &declared) {
+        // Whether a web address is a service's only the list can tell.
+        Destination::Browser(url) if listing.is_none() && url.scheme() != "mailto" => Step::Ask,
+        other => step(other, local),
+    }
+}
+
+/// Whether the screen of `app` may show `address` itself: the desktop's rule
+/// for a service's window when the engine does not say who asked, so nothing
+/// leaves the service's origin.
+#[must_use]
+pub fn service_shows(app: &DeclaredApp, address: &str, server: &Url, local: &Url) -> bool {
+    links::in_service(
+        app,
+        address,
+        Ask::Navigation(Gesture::Unknown),
+        server,
+        local,
+        &Declared::default(),
+    ) == links::Step::Stay
+}
+
+fn declared(server: &Url, listing: Option<&Listing>) -> Declared {
+    listing.map_or_else(Declared::default, |listing| {
+        Declared::from_lists(server, &listing.services, &listing.apps)
+    })
+}
+
+/// The service the shell calls `id`: its address, decided as a link is.
+fn named(id: &str, server: &Url, local: &Url, listing: Option<&Listing>) -> Step {
+    if id.is_empty()
+        || id.len() > 128
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    {
+        return Step::Refuse;
+    }
+    let Some(listing) = listing else {
+        return Step::Ask;
+    };
+    let address = listing
+        .services
+        .iter()
+        .find(|status| status.service.id == id)
+        .and_then(|status| status.service.url.as_deref());
+    let Some(address) = address else {
+        return Step::Undeclared;
+    };
+    match links::decide(address, server, local, &declared(server, Some(listing))) {
+        // A service whose address cannot be used is as good as none.
+        Destination::Refused => Step::Undeclared,
+        other => step(other, local),
+    }
+}
+
+fn step(destination: Destination, local: &Url) -> Step {
+    match destination {
+        // Written after the origin, never joined: `//host` stays a path.
+        Destination::Shell(path) => Url::parse(&format!(
+            "{}/{}",
+            local.origin().ascii_serialization(),
+            path.trim_start_matches('/')
+        ))
+        .map_or(Step::Refuse, Step::Load),
+        Destination::App { app, address } => Step::Service { app, address },
+        Destination::Browser(url) => Step::System(url),
+        Destination::Refused => Step::Refuse,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_core::model::{AppSource, Health};
+    use paapeos_core::service::ServiceInfo;
+
+    fn url(text: &str) -> Url {
+        Url::parse(text).unwrap()
+    }
+
+    fn service(id: &str, name: &str, address: Option<&str>) -> ServiceStatus {
+        ServiceStatus {
+            service: ServiceInfo {
+                id: id.into(),
+                name: name.into(),
+                adapter: "web".into(),
+                capabilities: Vec::new(),
+                modules: Vec::new(),
+                url: address.map(Into::into),
+                runs_on: None,
+                health_url: None,
+            },
+            health: Health::Up,
+        }
+    }
+
+    const SERVER: &str = "https://paapeos.homelab.example/";
+    const LOCAL: &str = "http://0123456789abcdef.localhost:45678/";
+
+    /// The services of the desktop client's own tests, and two of hosts that
+    /// are written in more than one way.
+    fn lab() -> Listing {
+        Listing {
+            services: vec![
+                service(
+                    "grafana",
+                    "Grafana",
+                    Some("https://grafana.homelab.example"),
+                ),
+                service("code", "Forgejo", Some("https://homelab.example/git/")),
+                service("bare", "No address", None),
+                service("odd", "Odd", Some("ftp://files.homelab.example")),
+                service(
+                    "creds",
+                    "With a password",
+                    Some("https://user:secret@metrics.homelab.example"),
+                ),
+                service("self", "paapeOS", Some(SERVER)),
+                service("box", "Box", Some("http://192.0.2.10:8080/")),
+                service("books", "Books", Some("https://bücher.example/")),
+            ],
+            apps: vec![App {
+                name: "Media Server".into(),
+                url: "http://media.homelab.example:32400/web".into(),
+                category: "Media".into(),
+                source: AppSource::Declared,
+                health: Health::Up,
+            }],
+        }
+    }
+
+    fn in_shell(address: &str, listing: Option<&Listing>) -> Step {
+        let (server, local) = (url(SERVER), url(LOCAL));
+        let view = View::Shell {
+            server: &server,
+            local: &local,
+        };
+        decide(address, view, listing)
+    }
+
+    fn opens(address: &str) -> String {
+        match in_shell(address, Some(&lab())) {
+            Step::Service { app, .. } => app.name,
+            Step::System(_) => "system".into(),
+            Step::Load(to) => format!("shell {}", to.path()),
+            Step::Refuse => "nothing".into(),
+            other => format!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_desktops_table_of_addresses_is_decided_alike() {
+        for (address, expected) in [
+            ("https://grafana.homelab.example/d/abc?x=1", "Grafana"),
+            (
+                "http://media.homelab.example:32400/web/index.html",
+                "Media Server",
+            ),
+            ("https://homelab.example/git/me/repo", "Forgejo"),
+            ("https://HOMELAB.example/git", "Forgejo"),
+            // Look-alikes: another path, scheme, port or host.
+            ("https://homelab.example/other", "system"),
+            ("https://homelab.example/gitlab", "system"),
+            ("http://grafana.homelab.example/", "system"),
+            ("https://grafana.homelab.example:8443/", "system"),
+            ("http://media.homelab.example/web", "system"),
+            (
+                "https://evil.example/https://grafana.homelab.example/",
+                "system",
+            ),
+            ("https://grafana.homelab.example.evil.example/", "system"),
+            ("https://metrics.homelab.example/", "system"),
+            // The same host written otherwise, and hosts that only look it.
+            ("http://3221225994:8080/x", "Box"),
+            ("http://192.0.2.10.:8080/x", "Box"),
+            ("https://xn--bcher-kva.example/shelf", "Books"),
+            ("https://bucher.example/", "system"),
+            ("https://bu\u{0441}her.example/", "system"),
+            ("http://192.0.2.100:8080/x", "system"),
+            ("https://PAAPEOS.HomeLab.example/x", "shell /x"),
+            ("https://paapeos.homelab.example./x", "system"),
+            (
+                "https://paapeos.homelab.example/device?code=BCDF-GHJK",
+                "shell /device",
+            ),
+            // User names in addresses, and what is not the web or mail.
+            ("https://user:pw@example.org/", "nothing"),
+            ("https://user@grafana.homelab.example/", "nothing"),
+            ("ftp://files.homelab.example/", "nothing"),
+            ("file:///etc/passwd", "nothing"),
+            ("javascript:alert(1)", "nothing"),
+            ("data:text/html,x", "nothing"),
+            ("intent://scan/#Intent;scheme=zxing;end", "nothing"),
+            ("about:blank", "nothing"),
+            ("not a url", "nothing"),
+            ("mailto:someone@example.org", "system"),
+        ] {
+            assert_eq!(opens(address), expected, "{address}");
+        }
+    }
+
+    #[test]
+    fn mail_carries_only_its_subject_and_body() {
+        let step = in_shell("mailto:someone@example.org?attach=/x&subject=Hi", None);
+        assert_eq!(
+            step,
+            Step::System(url("mailto:someone@example.org?subject=Hi"))
+        );
+    }
+
+    #[test]
+    fn the_shells_own_addresses_stay_and_the_servers_load_in_it() {
+        let own = format!("{LOCAL}shell#settings");
+        assert_eq!(in_shell(&own, None), Step::Stay);
+        assert_eq!(
+            in_shell("https://paapeos.homelab.example/sessions?x=1", None),
+            Step::Load(url(&format!("{LOCAL}sessions?x=1")))
+        );
+        // A path that looks like another host stays on the shell's origin.
+        assert_eq!(
+            in_shell("https://paapeos.homelab.example//example.org/x", None),
+            Step::Load(url(&format!("{LOCAL}example.org/x")))
+        );
+        // Another name under `.localhost` is not the shell's origin.
+        assert_eq!(
+            in_shell("http://other.localhost:45678/shell", Some(&lab())),
+            Step::System(url("http://other.localhost:45678/shell"))
+        );
+    }
+
+    #[test]
+    fn the_list_is_asked_for_only_when_the_answer_depends_on_it() {
+        for address in [
+            "https://grafana.homelab.example/",
+            "https://example.org/",
+            &format!("{LOCAL}service/grafana"),
+        ] {
+            assert_eq!(in_shell(address, None), Step::Ask, "{address}");
+        }
+        assert_eq!(in_shell("file:///etc/passwd", None), Step::Refuse);
+    }
+
+    #[test]
+    fn the_shell_names_a_service_by_its_id() {
+        let listing = lab();
+        let at = |rest: &str| in_shell(&format!("{LOCAL}service/{rest}"), Some(&listing));
+        match at("code") {
+            Step::Service { app, address } => {
+                assert_eq!(app.name, "Forgejo");
+                assert_eq!(address.as_str(), "https://homelab.example/git/");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(at("self"), Step::Load(url(LOCAL)));
+        for unusable in ["missing", "bare", "odd", "creds"] {
+            assert_eq!(at(unusable), Step::Undeclared, "{unusable}");
+        }
+        for bad in ["", "a%20b", "x.y", &"a".repeat(129)] {
+            assert_eq!(at(bad), Step::Refuse, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_clients_own_pages_send_only_web_links_to_the_browser() {
+        let approval = "https://paapeos.homelab.example/device?code=BCDF-GHJK";
+        assert_eq!(
+            decide(approval, View::Own, None),
+            Step::System(url(approval))
+        );
+        for address in [
+            "https://user:pw@example.org/",
+            "mailto:someone@example.org",
+            "javascript:alert(1)",
+            "about:blank",
+        ] {
+            assert_eq!(decide(address, View::Own, None), Step::Refuse, "{address}");
+        }
+    }
+
+    #[test]
+    fn a_services_screen_lets_nothing_leave_its_origin() {
+        let (server, local) = (url(SERVER), url(LOCAL));
+        let Step::Service { app, .. } = in_shell("https://grafana.homelab.example/", Some(&lab()))
+        else {
+            panic!("grafana is declared");
+        };
+        for own in ["https://grafana.homelab.example/login", "about:blank"] {
+            assert!(service_shows(&app, own, &server, &local), "{own}");
+        }
+        for away in [
+            "https://example.org/",
+            "https://homelab.example/git/",
+            "https://grafana.homelab.example.evil.example/",
+            SERVER,
+            LOCAL,
+            "mailto:someone@example.org",
+            "intent://x",
+        ] {
+            assert!(!service_shows(&app, away, &server, &local), "{away}");
+        }
+    }
+
+    #[test]
+    fn openings_come_at_the_desktops_pace() {
+        let start = std::time::Instant::now();
+        let mut pace = pace();
+        assert!((0..5).all(|_| pace.allow(start)));
+        assert!(!pace.allow(start + Duration::from_secs(9)));
+        assert!(pace.allow(start + Duration::from_secs(10)));
+    }
+}

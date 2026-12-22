@@ -293,32 +293,32 @@ Latest speed test results of a [Speedtest Tracker](https://docs.speedtest-tracke
 
 ## firefly-iii
 
-Accounts and balances of a [Firefly III](https://www.firefly-iii.org/) personal finance manager, written from its official API specification, Firefly III API v6.7.8 (`firefly-iii-v6.7.8-v1.yaml`, at [api-docs.firefly-iii.org](https://api-docs.firefly-iii.org/)). Sensitive: a section that shows `finance` admits nobody until its owner names who ([ADR 25](../adr/0025-personal-modules.md)).
+Accounts and balances of a [Firefly III](https://www.firefly-iii.org/) personal finance manager, written from its official API specification, Firefly III API v6.7.8 (`firefly-iii-v6.7.8-v1.yaml`, at [api-docs.firefly-iii.org](https://api-docs.firefly-iii.org/)), and tried against Firefly III 6.7.23. Sensitive: a section that shows `finance` admits nobody until its owner names who ([ADR 25](../adr/0025-personal-modules.md)).
 
 | | |
 |---|---|
 | Reads | `GET /api/v1/accounts?type=asset&limit=100&page=N`, every page up to 20 (`meta.pagination.total_pages`) |
 | Token | A Personal Access Token (Options, Profile, OAuth), sent as `Authorization: Bearer`; `Accept: application/vnd.api+json` |
 | Shows | Active asset accounts: name, kind (from `account_role`), `current_balance` in `currency_code` with `currency_decimal_places`; a total per currency of the accounts with `include_net_worth`, never converted |
-| Exact | Every amount is read as decimal text (`"1234.560000000000"`); a JSON number is refused as invalid. |
+| Exact | Every amount is read as decimal text (`"1234.56"`, with as many zeros after it as the server writes); a JSON number is refused as invalid. |
 | Never | An error names the adapter and what was wrong, never an amount, an account's name or the answer's body. |
 | Health | The API specification documents no health route; the service map probes the service's `url`. |
 
 ## wger
 
-Body weight and workouts of a [wger Workout Manager](https://wger.de/), written from its official API documentation ([Using the API](https://wger.readthedocs.io/en/latest/api/api.html), REST API v2) and the serializers of wger 2.8. Sensitive: a section that shows `fitness` admits nobody until its owner names who ([ADR 25](../adr/0025-personal-modules.md)).
+Body weight and workouts of a [wger Workout Manager](https://wger.de/), written from its official API documentation ([Using the API](https://wger.readthedocs.io/en/latest/api/api.html), REST API v2) and the serializers of wger 2.7, and tried against that version. Sensitive: a section that shows `fitness` admits nobody until its owner names who ([ADR 25](../adr/0025-personal-modules.md)).
 
 | | |
 |---|---|
-| Reads | `GET /api/v2/userprofile/` (only `weight_unit`), `GET /api/v2/weightentry/?ordering=-date&limit=30`, `GET /api/v2/workoutsession/?ordering=-datetime_start&limit=20` |
+| Reads | `GET /api/v2/userprofile/` (only `weight_unit`), `GET /api/v2/weightentry/?ordering=-date&limit=30`, `GET /api/v2/workoutsession/?ordering=-datetime_start,-date&limit=20` |
 | Token | A permanent API key (User settings, API key), sent as `Authorization: Token` |
-| Shows | The newest weight and its change since the oldest of the 30 newest weighings; the weighings; the 20 newest workouts with their impression (good, neutral, bad). A session's `date` is read when `datetime_start` is absent (wger before 2.6). |
+| Shows | The newest weight and its change since the oldest of the 30 newest weighings; the weighings; the 20 newest workouts with their impression (good, neutral, bad). A session's `date` is read when `datetime_start` is absent (wger before 2.7). |
 | Exact | Weights are read as decimal text (`"80.10"`), in the profile's unit (`kg` or `lb`), never converted; a JSON number is refused. |
 | Never | Workout notes and every other field of the profile are not read. An error names the adapter and what was wrong, never a value or a date. |
 
 ## kavita
 
-Titles in progress and libraries of a [Kavita](https://www.kavitareader.com/) reading server, written from its official API description, version 0.9.1.35 (`openapi.json` in [Kareadita/Kavita](https://github.com/Kareadita/Kavita)). Not sensitive: a section that shows `reading` is seen by every reader, people and agents, unless its owner narrows it ([ADR 25](../adr/0025-personal-modules.md)).
+Titles in progress and libraries of a [Kavita](https://www.kavitareader.com/) reading server, written from its official API description, version 0.9.1.35 (`openapi.json` in [Kareadita/Kavita](https://github.com/Kareadita/Kavita)), and tried against Kavita 0.9.2. Not sensitive: a section that shows `reading` is seen by every reader, people and agents, unless its owner narrows it ([ADR 25](../adr/0025-personal-modules.md)).
 
 | | |
 |---|---|
@@ -363,7 +363,7 @@ One person's inbox on a Matrix homeserver, through the [Client-Server API](https
 
 ## romm
 
-A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/) (read for RomM 5.5.2; each server also serves its own reference at `/api/docs`). `token_file` holds a client API token (`rmm_` and 64 hex characters, made in RomM under your profile's API tokens), with only the scopes `platforms.read` and `roms.read`. Shown in the section `games` ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), at `GET /api/v1/games`, searched at `GET /api/v1/games/library` and with `paapeos games`.
+A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/) (read for and tried against RomM 5.5.2; each server also serves its own reference at `/api/docs`). `token_file` holds a client API token (`rmm_` and 64 hex characters, made in RomM under your profile's API tokens), with only the scopes `platforms.read` and `roms.read`. Shown in the section `games` ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), at `GET /api/v1/games`, searched at `GET /api/v1/games/library` and with `paapeos games`.
 
 | | |
 |---|---|
@@ -376,12 +376,12 @@ A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/)
 
 ## immich
 
-One person's photo library on an Immich server, read only, written from Immich's [OpenAPI specification](https://api.immich.app/) at version 3.4.3. `token_file` holds **that person's own** API key (Account settings, API keys) with the permissions `user.read`, `asset.read`, `asset.view`, `asset.statistics` and `album.read`, sent as `x-api-key`. `options.person` is the name of the person it belongs to, exactly as paapeOS knows them (an API token's `name`, or the name single sign-on gives): only a caller with that name ever sees it, operators included ([ADR 29](../adr/0029-studio.md)). One service per person; several are fine.
+One person's photo library on an Immich server, read only, written from Immich's [OpenAPI specification](https://api.immich.app/) at version 3.4.3 and tried against 4.0.1. `token_file` holds **that person's own** API key (Account settings, API keys) with the permissions `user.read`, `asset.read`, `asset.view`, `asset.statistics` and `album.read`, sent as `x-api-key`. `options.person` is the name of the person it belongs to, exactly as paapeOS knows them (an API token's `name`, or the name single sign-on gives): only a caller with that name ever sees it, operators included ([ADR 29](../adr/0029-studio.md)). One service per person; several are fine.
 
 | | |
 |---|---|
 | Reads | `GET /api/users/me` (the key's own user id, once), `GET /api/assets/statistics?isTrashed=false`, `POST /api/search/metadata` (newest first, `visibility: timeline`, `withExif: false`, `withPeople: false`), `GET /api/albums?isOwned=true`, `POST /api/search/smart` (or, when the server answers that smart search is off, `POST /api/search/metadata` by `originalFileName`), `GET /api/assets/{id}` and `GET /api/assets/{id}/thumbnail?size=thumbnail` |
-| Keeps | Only what the key's own user owns (`ownerId`): a partner's photos and shared albums are dropped, and a thumbnail is served only of the person's own asset |
+| Keeps | Only what the key's own user owns (`ownerId`): a partner's photos and shared albums are dropped (a search reads on, at most ten pages, until it has enough of the person's own), and a thumbnail is served only of the person's own asset |
 | Leaves out | Places (EXIF location), faces and people: never asked for, never read |
 | Thumbnails | Through the server (`GET /api/v1/studio/photos/{service}/{id}/thumbnail`), at most 2 MiB, only `image/*` types, `Cache-Control: private` and `Cross-Origin-Resource-Policy: same-origin` |
 | Logs | Nothing; an error names `immich` and the HTTP status, never a value |
@@ -426,7 +426,7 @@ reads it.
 
 ## comfyui
 
-An image generator on a ComfyUI server, written from its server routes ([docs.comfy.org](https://docs.comfy.org/development/comfyui-server/comms_routes) and `server.py` of release 0.49.2). It runs the workflows of [`[studio.images]`](configuration.md#studioimagesworkflows) ([ADR 29](../adr/0029-studio.md)). **ComfyUI has no authentication of its own**: keep it on a network only paapeOS reaches.
+An image generator on a ComfyUI server, written from its server routes ([docs.comfy.org](https://docs.comfy.org/development/comfyui-server/comms_routes) and `server.py` of release 0.49.2) and tried against 0.49.3. It runs the workflows of [`[studio.images]`](configuration.md#studioimagesworkflows) ([ADR 29](../adr/0029-studio.md)). **ComfyUI has no authentication of its own**: keep it on a network only paapeOS reaches.
 
 | | |
 |---|---|
@@ -534,6 +534,12 @@ Every adapter is tested against answers written from its product's documentation
 
 | Adapter | Product version | Date | How |
 |---|---|---|---|
+| `comfyui` | 0.49.3 | 2026-12-22 | [`studio/comfyui`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/comfyui.sh): built from its tag, on a processor alone; a job that saves an image, one that fails, one of another program, a workflow it refuses. No model was run |
+| `firefly-iii` | 6.7.23 | 2026-12-22 | [`personal/firefly-iii`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/firefly-iii.sh): 105 accounts on two pages, one closed, a balance after a payment, totals in two currencies, a wrong token |
 | `home-assistant` | 2026.12.3 | 2026-12-22 | [`house/home-assistant`](https://github.com/Mpaape/paapeos/blob/main/.github/live/house/home-assistant.sh): the `demo` integration; areas, devices and a battery; a light switched, dimmed and read back, a thermostat set, a scene run; a person who is not an administrator, a wrong token |
+| `immich` | 4.0.1 | 2026-12-22 | [`studio/immich`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/immich.sh): two photos, an album, a partner's newer photo and shared album that stay out, a thumbnail, and the search by file name with machine learning off. Smart search and videos were not |
+| `kavita` | 0.9.2 | 2026-12-22 | [`personal/kavita`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/kavita.sh): a library scanned from one comic archive, two of its five pages read, wrong keys |
 | `matrix` | Synapse 1.167.1 | 2026-12-22 | [`house/matrix`](https://github.com/Mpaape/paapeos/blob/main/.github/live/house/matrix.sh): two people and three rooms; unread and mentions, a thread, a reply the other person receives, mark read, a renamed room; a reply to an encrypted room refused, a wrong token |
 | `miniflux` | 2.3.6 | 2026-12-22 | [`personal/miniflux`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/miniflux.sh): two feeds, three unread entries, a feed that fails to refresh, a wrong key |
+| `romm` | 5.5.2 | 2026-12-22 | [`studio/romm`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/romm.sh): two versions of a homebrew game and a file for Windows, without metadata providers; search, platform, pages, favourites and what a browser plays. Covers were not |
+| `wger` | 2.7 | 2026-12-22 | [`personal/wger`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/wger.sh): the 30 newest of 31 weighings and the 20 newest of 21 workouts, a wrong key. The same once on 2.6.0, whose workouts have a day instead of a start |

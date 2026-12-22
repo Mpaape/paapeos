@@ -316,6 +316,20 @@ async fn the_pools_page_shows_its_machines_and_tasks_as_they_are() {
         [Command::DrainMachine { drain: true, .. }]
     ));
 
+    // The agent version `[pool.upgrade]` wants is part of the state.
+    let Section::Ready(machines) = &data.machines else {
+        panic!("the machines were read");
+    };
+    let mut view = machines.machines[0].clone();
+    view.wanted_agent_version = Some("1.2.4".into());
+    assert_eq!(
+        with(Lang::En, None, |tx| machine_status(tx, &view)),
+        Cell::Status {
+            health: Health::Up,
+            label: "Online · agent 1.2.4 wanted".into()
+        }
+    );
+
     // Every task opens its own page; the newest first.
     let (_, rows) = table(&screen, "Recent tasks");
     assert_eq!(
@@ -766,9 +780,9 @@ fn a_new_token_is_shown_once_with_the_command_that_joins_a_machine() {
         code: Some(code),
         detail: Some(detail),
         ..
-    }] = &screen.blocks[..]
+    }, Block::Secret { qr: true, .. }] = &screen.blocks[..]
     else {
-        panic!("one notice");
+        panic!("the join, then the phone's code");
     };
     assert_eq!(
         code,
@@ -834,6 +848,11 @@ fn a_new_token_comes_with_the_install_line_of_each_system() {
     assert!(codes[2].contains("shasum -a 256 -c"));
     assert!(!codes[3].starts_with(' '));
     assert!(codes[3].contains(&scripts.windows.sha256));
+    assert!(screen.blocks.iter().any(|block| matches!(
+        block,
+        Block::Secret { qr: true, text, .. }
+            if text == "https://paapeos.example.org/pool/phone#pe_0123456789"
+    )));
     for code in &codes[1..] {
         assert!(code.contains("https://paapeos.example.org/install"));
         assert!(code.contains("PAAPEOS_ENROLMENT_TOKEN"));

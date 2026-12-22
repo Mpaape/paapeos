@@ -147,6 +147,8 @@ impl ImageGenerator for ComfyUi {
         let mut finished = parse_history(&history);
         finished.sort_by_key(|job| std::cmp::Reverse(job.finished_ms));
         finished.truncate(limit);
+        // One that ended between the two answers is in both.
+        jobs.retain(|job| finished.iter().all(|ended| ended.id != job.id));
         jobs.extend(finished);
         Ok(jobs)
     }
@@ -155,14 +157,15 @@ impl ImageGenerator for ComfyUi {
         if !valid_job_id(id) {
             return Err(ProviderError::NotFound(format!("{PRODUCT}: no such job")));
         }
+        // The queue first: a job goes from it to the history, so one that ends
+        // between the two answers is still found.
+        if let Some(job) = self.queue().await?.into_iter().find(|job| job.id == id) {
+            return Ok(job);
+        }
         let history = self
             .json(self.client.get(format!("{}/history/{id}", self.url)))
             .await?;
-        if let Some(job) = parse_history(&history).into_iter().find(|job| job.id == id) {
-            return Ok(job);
-        }
-        self.queue()
-            .await?
+        parse_history(&history)
             .into_iter()
             .find(|job| job.id == id)
             .ok_or_else(|| ProviderError::NotFound(format!("{PRODUCT}: no such job")))

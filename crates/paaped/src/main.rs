@@ -311,11 +311,8 @@ async fn serve(
         Err(error) => (file_settings.clone(), Some(error)),
     };
     // A failed service or appearance overlay must never restore access.
-    if ignored.is_some() && !loaded.overlay.people.is_empty() {
-        let people_only = paapeos_core::settings::Overlay {
-            people: loaded.overlay.people.clone(),
-            ..Default::default()
-        };
+    let people_only = loaded.overlay.people_only();
+    if ignored.is_some() && !people_only.is_empty() {
         effective = merged_settings(&file, &people_only, &http).map_err(anyhow::Error::msg)?;
     }
     let mut auth = auth
@@ -960,9 +957,9 @@ fn config_warnings(
             ));
         }
     }
-    if !config.access.is_empty() {
+    if !config.access.apps.is_empty() {
         warnings.push(
-            "[access] is read and checked, but not enforced yet: everyone still sees what their role shows"
+            "[access.apps] is read and checked, but not enforced yet: installed apps are still shown by their section's audience"
                 .to_string(),
         );
     }
@@ -1095,9 +1092,12 @@ mod tests {
         )
         .unwrap();
         let warnings = config_warnings(&config, &[]);
-        assert_eq!(warnings.len(), 2, "{warnings:?}");
-        assert!(warnings[0].contains("not enforced yet"));
-        assert!(warnings[1].contains("[access.services.diray]"));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("[access.services.diray]"));
+        let config = Config::from_toml("[access.apps.garden]\n").unwrap();
+        let warnings = config_warnings(&config, &[]);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("[access.apps]"));
     }
 
     #[test]

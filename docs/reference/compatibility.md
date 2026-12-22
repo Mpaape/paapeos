@@ -29,6 +29,7 @@ is the API's JSON).
 | A new optional query parameter | yes |
 | A new variant of an enumeration with an `Unknown` fallback: a block, a cell, a command, a place, an event kind, a refusal kind, a tone | yes |
 | A new feature word in `/api/v1/version` | yes |
+| A new system or architecture a machine may register with; a server that does not know it refuses the registration (`invalid`), so update the server before such an agent, as for `android` | yes |
 | A new MCP tool or resource | yes |
 | Removing or renaming a field, a route, a variant, a tool | only after deprecation, see below |
 | Making an optional field required | no |

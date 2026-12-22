@@ -447,6 +447,15 @@ on_battery = "refuse"            # "allow": work unplugged, down to the least ch
 min_battery_percent = 20
 max_temperature_celsius = 45
 
+# Which newer agent version the machines are asked to run (the one of
+# [pool.install]), and when. Off by default.
+# [pool.upgrade]
+# mode = "patch"                 # "off", "patch", "minor" or "any"
+# at_once = 1                    # most machines asked together
+# [pool.upgrade.nights]          # UTC
+# start = "02:00"
+# end = "05:00"
+
 # The one-line installers (ADR 43): /install and /install.ps1, and the line
 # on the enrolment page. The first request reads the release's SHA256SUMS and
 # checks its signature; the scripts install only what it lists.
@@ -715,10 +724,9 @@ machine_labels = { trust = "builds" }
 # role = "member"          # member, viewer or operator
 # display = "Ana"          # the name people read; "ana" stays her name
 
-# Who reaches one service, installed app or link (ADR 49). Read and checked
-# now, and to be enforced by the server from the same release; --check says
-# when a build does not enforce them yet. Without a rule the role decides; a
-# rule replaces it, for operators too. Levels: none, discover, open, read, operate.
+# Who reaches one service, installed app or link (ADR 49). Without a rule the
+# role decides; with one, nobody gets more of it than the rule grants, an
+# operator included. Levels: none, discover, open, read, operate.
 # [access.services.diary]                         # private: ana alone
 # people = { ana = "operate" }
 # [access.services.films]                         # the household's, but for bo

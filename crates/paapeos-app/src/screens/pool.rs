@@ -482,6 +482,9 @@ fn machine_status(tx: &Texts, view: &MachineView) -> Cell {
             parts.push(tx.t("pool.reason.throttled"));
         }
     }
+    if let Some(version) = &view.wanted_agent_version {
+        parts.push(tx.fill("pool.wanted_version", &[("version", version)]));
+    }
     Cell::Status {
         health,
         label: parts.join(" · "),
@@ -1661,6 +1664,15 @@ pub fn enrolment(
             code: None,
         });
     }
+    // Without an address machines reach, a code would lead nowhere.
+    if let Some(server) = server {
+        blocks.push(Block::Secret {
+            title: tx.t("pool.enrol_phone"),
+            note: tx.t("pool.enrol_phone_note"),
+            text: created.phone_link(server),
+            qr: true,
+        });
+    }
     match install {
         None => {}
         Some(Ok(scripts)) => {
@@ -1679,6 +1691,8 @@ pub fn enrolment(
                     System::Linux => ("pool.install_linux", "pool.install_text"),
                     System::MacOs => ("pool.install_macos", "pool.install_text"),
                     System::Windows => ("pool.install_windows", "pool.install_text_windows"),
+                    // Not in `ALL`: a phone has the page of its own.
+                    System::Android => continue,
                 };
                 blocks.push(Block::Notice {
                     title: tx.t(title),

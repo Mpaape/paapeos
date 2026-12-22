@@ -119,6 +119,13 @@ or a poisoned cache never sees a token that could get a certificate in the
 workflow's name. A test of `paapeos-release` reads the workflow and holds
 that rule.
 
+The Android client follows the same rule with a key of its own, since
+Android installs an update only when the key is the same: one job builds the
+packages and leaves them unsigned, under a name the publishing job does not
+look for; another, which runs no Cargo, no Gradle and no cache, holds the
+keystore, signs them and reads them back. A repository without the key
+publishes its release without them, and the notes say so.
+
 ### What the line never does
 
 - **No `curl | sh`.** The script is written to a file and checked before it
@@ -154,9 +161,8 @@ that rule.
 
 ### Left for later
 
-- An APT (and DNF) repository, so upgrades come with the system's own.
 - The agent upgrading itself when the server is upgraded.
-- Packages for Android and televisions.
+- Packages for televisions.
 - A signed macOS package (it needs a paid Apple developer account).
 - An MSI of the desktop application, once there is one.
 - The install scripts as files of each release. A copy that carries no
@@ -179,6 +185,15 @@ that rule.
   paapeOS is needed when it does.
 - The release workflow grows: RPM, MSI, winget and Homebrew files are
   built from the binaries already made, and checked where a runner can.
+
+## Amendment: upgrades of the agent
+
+The check is `paapeos-provenance`, a crate without HTTP, so the agent can
+link what the server runs. `[pool.upgrade]` makes the heartbeat's answer name
+the installers' version to machines that run an older one, inside a night
+window and a few at a time, and only after the server checked that release.
+The name is a request, not proof: an agent that upgrades itself has to check
+the release's signature before it runs anything from it.
 
 ## Alternatives
 

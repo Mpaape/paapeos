@@ -240,3 +240,38 @@ fn old_durations_are_read() {
     assert_eq!(clock_ms("0:01:05.500000"), Some(65_500));
     assert_eq!(clock_ms("bad"), None);
 }
+
+/// What Immich 4.0.1 answered, a partner's photo first, given one item a page.
+const REAL: &str = include_str!("../../tests/fixtures/immich/search.json");
+
+#[tokio::test]
+async fn a_partners_newer_photos_do_not_hide_the_persons_own() {
+    let one_a_page = |Json(body): Json<Value>| async move {
+        let page = body["page"].as_u64().unwrap_or(1);
+        let mut answer: Value = serde_json::from_str(REAL).unwrap();
+        let items = answer["assets"]["items"].as_array().unwrap().clone();
+        let at = usize::try_from(page).unwrap() - 1;
+        answer["assets"]["items"] = json!([items[at]]);
+        if at + 1 < items.len() {
+            answer["assets"]["nextPage"] = json!((page + 1).to_string());
+        }
+        Json(answer)
+    };
+    let app = Router::new()
+        .route("/api/users/me", get(|| async { Json(json!({ "id": ME })) }))
+        .route("/api/search/metadata", post(one_a_page))
+        .route("/api/search/smart", post(one_a_page));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let immich = library(&url);
+    let names = |photos: Vec<Photo>| -> Vec<String> {
+        photos.into_iter().map(|photo| photo.name).collect()
+    };
+    assert_eq!(names(immich.recent(1).await.unwrap()), ["garden.png"]);
+    let all = ["garden.png", "harbour.png"];
+    assert_eq!(names(immich.recent(10).await.unwrap()), all);
+    assert_eq!(names(immich.search("x", 10).await.unwrap()), all);
+}

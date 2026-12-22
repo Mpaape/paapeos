@@ -40,6 +40,16 @@ impl Default for HomePart {
     }
 }
 
+impl HomePart {
+    /// The same settings, with nothing read yet.
+    pub(crate) fn for_a_view(&self) -> HomePart {
+        HomePart {
+            settings: self.settings.clone(),
+            ..HomePart::default()
+        }
+    }
+}
+
 impl Service {
     /// `[home]`: which devices may be acted on.
     #[must_use]
@@ -56,6 +66,9 @@ impl Service {
         let may = self.home.settings.may_act(asker, device.is_sensitive())
             && self.household_shows(asker, crate::household::HOME)
             && self.audit_log.is_some()
+            && self.providers.home.as_ref().is_none_or(|home| {
+                self.operates(&home.source, paapeos_core::service::Capability::Home)
+            })
             && self.home.settings.allows(&device.id, device.is_sensitive());
         if may {
             device.kind.fitting().to_vec()
@@ -188,6 +201,13 @@ impl Service {
         let Some(provider) = self.providers.home.clone() else {
             return refuse("no home is configured".to_string(), false).await;
         };
+        if !self.operates(&provider.source, paapeos_core::service::Capability::Home) {
+            return refuse(
+                "you are granted to see this home, not to act on it".to_string(),
+                false,
+            )
+            .await;
+        }
         // The device as the server reports it now, not as a client says.
         self.home.cache.clear();
         let device = match self.home_state().await {

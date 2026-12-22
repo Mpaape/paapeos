@@ -1,7 +1,8 @@
 //! Titles in progress and libraries of a Kavita reading server.
 //!
 //! Written from Kavita's official API description, version 0.9.1.35
-//! (`openapi.json` in <https://github.com/Kareadita/Kavita>):
+//! (`openapi.json` in <https://github.com/Kareadita/Kavita>), and tried
+//! against Kavita 0.9.2 (`.github/live/personal/kavita.sh`):
 //!
 //! - Authentication: the document's `AuthKey` scheme, the user's auth key
 //!   in the `x-api-key` header. A server that refuses it (one older than

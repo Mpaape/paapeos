@@ -114,6 +114,29 @@ pub struct EnrolmentCreated {
     pub expires_at: String,
 }
 
+impl EnrolmentCreated {
+    /// The address of the page that enrols a phone with this token, for a
+    /// server reached at `server`. The token is in the fragment, which a
+    /// browser never sends: it reaches no log.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let created = paapeos_core::api::pool::EnrolmentCreated {
+    ///     token: "paapeos_enrol_x".into(),
+    ///     expires_at: String::new(),
+    /// };
+    /// assert_eq!(
+    ///     created.phone_link("https://paapeos.example.org/"),
+    ///     "https://paapeos.example.org/pool/phone#paapeos_enrol_x"
+    /// );
+    /// ```
+    #[must_use]
+    pub fn phone_link(&self, server: &str) -> String {
+        format!("{}/pool/phone#{}", server.trim_end_matches('/'), self.token)
+    }
+}
+
 impl std::fmt::Debug for EnrolmentCreated {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EnrolmentCreated")
@@ -136,6 +159,10 @@ pub struct MachineView {
     pub available: Availability,
     /// How many attempts hold its capacity.
     pub attempts: u32,
+    /// The newer agent version `[pool.upgrade]` wants it to run, once the
+    /// release passed the signature check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wanted_agent_version: Option<String>,
 }
 
 /// `GET /api/v1/pool/machines`: every machine of the pool.
@@ -395,6 +422,10 @@ pub struct HeartbeatResponse {
     pub sample_ignored: bool,
     /// The server's clocks.
     pub timing: AgentTiming,
+    /// The agent version the server asks this machine to run now
+    /// (`[pool.upgrade]`), from a release whose signature it checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade: Option<String>,
 }
 
 /// `POST /api/v1/pool/work` (machine): ask for an attempt to run; the
@@ -967,6 +998,7 @@ mod tests {
             connectivity: Connectivity::Stale,
             available: Availability::default(),
             attempts: 0,
+            wanted_agent_version: None,
         };
         let json = serde_json::to_value(&view).unwrap();
         assert_eq!(json["name"], "node-1");

@@ -19,6 +19,7 @@ script. Paste it on the machine. The token is valid once, for one machine,
 | Linux, any distribution with systemd or OpenRC (`x86_64`, `aarch64`) | the Linux line of the enrolment page, in a terminal, as a user who may use `sudo` | `/usr/local/bin/paapeos-agent`; the account `paapeos-agent`; `/var/lib/paapeos-agent` (mode 700); `paapeos-agent.service` or `/etc/init.d/paapeos-agent`, enabled and started; the machine joined | the same line with `--uninstall` in place of the token and `--url` (below) |
 | macOS (Intel, Apple silicon) | the macOS line of the enrolment page, in Terminal, as an administrator | `/usr/local/bin/paapeos-agent`; the hidden account `_paapeos-agent`; `/Library/Application Support/paapeos-agent`; `/Library/LaunchDaemons/paapeos-agent.plist`, loaded; the machine joined | the same line with `--uninstall` |
 | Windows (`x64`; on Arm the `x64` agent runs through emulation) | the Windows line of the enrolment page, in a PowerShell opened **as administrator** | `C:\Program Files\paapeOS\paapeos-agent.exe`; the service `paapeos-agent`, run as `NT SERVICE\paapeos-agent`; `C:\ProgramData\paapeos-agent`; the machine joined | the same line with `-Uninstall` |
+| Android 7 and later (`aarch64`), in Termux, without root ([how-to](../how-to/use-a-phone-as-a-machine.md)) | the line of the page the phone's QR code opens (`paapeos pool enroll --phone`), in Termux | `$PREFIX/bin/paapeos-agent`; `~/.termux/boot/paapeos-agent`; the agent's directory; the machine joined, the agent not started | the same line with `--uninstall` |
 | Windows, with the MSI | `msiexec /i paapeos-agent-<version>-x86_64.msi`, then, as administrator, `paapeos-agent install --url <server>` with `PAAPEOS_ENROLMENT_TOKEN` set | `paapeos-agent.exe` and `paapeos.exe` in `C:\Program Files\paapeOS`, on the system's `PATH`; the service once `install` ran | *Apps and features*, or `msiexec /x paapeos-agent-<version>-x86_64.msi`: it runs `paapeos-agent uninstall --purge` first |
 | Windows, with winget | the release's `paapeOS.Agent*.yaml`, once submitted to winget-pkgs: `winget install paapeOS.Agent`; then `paapeos-agent install` as with the MSI | the MSI | `winget uninstall paapeOS.Agent` |
 | Debian, Ubuntu | `apt install ./paapeos-agent_<version>_<arch>.deb` ([how-to](../how-to/install-on-debian.md#a-machine-of-the-pool)) | `/usr/bin/paapeos-agent`, the account, its directory, `paapeos-agent.service` (not started until the machine joined) | `apt purge paapeos-agent` |
@@ -37,6 +38,9 @@ Linux (macOS: `shasum -a 256 -c` in place of `sha256sum -c`):
 ```sh
  f=$(mktemp) && curl --proto '=https' -fsSL -o "$f" 'https://paapeos.example.org/install' && echo '<sha256>  '"$f" | sha256sum -c && PAAPEOS_ENROLMENT_TOKEN='<token>' sh "$f" --url 'https://paapeos.example.org'; rm -f "$f"
 ```
+
+Android (Termux): the Linux line. The page `/pool/phone` gives it, with the
+token its own script takes from the address.
 
 The Linux and macOS lines begin with one space and contain the enrolment
 token. bash omits such lines from its history when
@@ -71,7 +75,7 @@ list until an operator removes it (`paapeos pool remove <id>`).
 
 | Script | Arguments | Environment |
 |---|---|---|
-| `/install` (`sh`) | `--url <server>`; `--uninstall`; `--dry-run` (prints the plan, changes nothing, needs no root); anything else goes to `paapeos-agent install` (`--label zone=attic`, `--name`, `--gpu`, ...) | `PAAPEOS_ENROLMENT_TOKEN`, kept through `sudo` |
+| `/install` (`sh`) | `--url <server>`; `--uninstall`; `--dry-run` (prints the plan, changes nothing, needs no root); anything else goes to `paapeos-agent install` (`--label zone=attic`, `--name`, `--gpu`, ...) | `PAAPEOS_ENROLMENT_TOKEN`, kept through `sudo`; on Android no `sudo`, and `uname -o` says which it is |
 | `/install.ps1` (PowerShell) | `-Url <server>`; `-Uninstall`; `-DryRun`; anything else goes to `paapeos-agent install` | `PAAPEOS_ENROLMENT_TOKEN` |
 
 Each refuses, changing nothing, when it does not know the system or the
@@ -116,11 +120,16 @@ it as root to sign in, for example with
 systemd gives the service its own credential copy; the root-only file is not
 readable by other local users.
 
+## The Android client
+
+| System | What to run | What it installs | How to remove it |
+|---|---|---|---|
+| Android 9 or later, 64 bits | open the release's `paapeos-android-<version>-arm64-v8a.apk` on the phone (`-x86_64.apk` for Intel and AMD) ([how-to](../how-to/install-android-client.md)) | the application paapeOS | as any application; its sign-in goes too |
+
 ## Not yet
 
 Planned separately (ADR 43), and not done by this release:
 
-- an APT or DNF repository, so upgrades come with the system's own;
 - an agent that upgrades itself when the server is upgraded;
 - a signed macOS package (`.pkg`);
 - an MSI of the desktop application (there is none yet; only the agent has
@@ -129,4 +138,4 @@ Planned separately (ADR 43), and not done by this release:
   them, filled in from a release it checked;
 - a published Homebrew tap and a winget entry: the release carries the
   files, and submitting them is the maintainers' choice;
-- packages for Android and televisions.
+- packages for televisions.

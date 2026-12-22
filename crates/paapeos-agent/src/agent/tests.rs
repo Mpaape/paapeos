@@ -231,6 +231,7 @@ async fn heartbeat(Axum(fake): Axum<Fake>, Json(body): Json<HeartbeatRequest>) -
         cancel,
         sample_ignored: false,
         timing: fake.timing(),
+        upgrade: None,
     })
     .into_response()
 }

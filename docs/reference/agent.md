@@ -3,7 +3,8 @@
 `paapeos-agent` makes a machine part of the pool: it announces what the
 machine is and how busy it is, takes the attempts the scheduler places on
 it, runs them, sends their output and reports how they ended. One binary,
-for Linux, macOS and Windows on any architecture Rust builds for. It only
+for Linux, macOS and Windows on any architecture Rust builds for, and for
+phones with [Android](#android). It only
 ever connects out to the server, so the machine needs no open port. How to
 put it on a machine: [enrol a machine](../how-to/enroll-a-machine.md). The
 protocol it speaks: [machine pool API](pool-api.md#machines-the-agents-protocol)
@@ -38,7 +39,7 @@ enough.
 | `--label KEY=VALUE` | | none | A label the machine announces, repeatable. Every key goes under `self.` (`zone=attic` is `self.zone`), and a policy never trusts it; only an operator gives the labels a profile may require. A tool is announced the same way: `tool.cargo=1.100` is `self.tool.cargo`. |
 | `--max-tasks` | | one per processor | The most attempts it runs at once (1 to 1024). |
 | `--storage-group` | | none | The group of machines whose scratch space is the same storage, so its free space is counted once. |
-| `--phone` | | no | The machine is a phone: `[pool.power]` rules it, and only tasks of a profile whose `phones` allows it run there. It is kept in the state file. |
+| `--phone` | | no; yes on Android | The machine is a phone: `[pool.power]` rules it, and only tasks of a profile whose `phones` allows it run there. It is kept in the state file. |
 | `--ca` | | none | A certificate authority (PEM file) to trust for the server, besides the usual ones. It is kept in the state file. |
 | `--identity` | | the system's | The machine's physical identity, any text (hashed), for systems whose own id is not unique, such as cloned virtual machines. |
 | `--gpu SPEC` | | none | A GPU the agent cannot detect (on Windows and macOS, or not NVIDIA's on Linux), repeatable: `id=0,name=TEXT,vendor=TEXT,memory=24GiB`; only `id` is required. It is kept in the state file and replaces a detected GPU of the same id. |
@@ -64,7 +65,8 @@ external power, the battery's temperature and whether the system slows the
 processors down for heat. Linux reads them from
 `/sys/class/power_supply` and `/sys/class/thermal`, leaving out the
 batteries of mice and other devices; the temperature is the battery's own,
-or that of a thermal zone named after it. Windows and macOS report nothing.
+or that of a thermal zone named after it. On Android they come from
+Termux:API ([below](#android)). Windows and macOS report nothing.
 What the server does with it is in `[pool.power]` of the
 [configuration](configuration.md#poolpower).
 
@@ -115,7 +117,7 @@ upgrades the agent and restarts it.
 | `--dry-run` | | Print the plan and change nothing (also without root). |
 
 What it does, per system (`--dir` is not used: the directory is the
-system's):
+system's; on Android it is another matter, [below](#android)):
 
 | System | Service | Account | Directory | Binary |
 |---|---|---|---|---|
@@ -149,7 +151,8 @@ Stops and removes the service and its binary, as root or administrator.
 The directory (with the machine's credential) and the account stay, for a
 later `install`; `--purge` deletes them too, only those of this agent, after
 printing the plan. The machine stays in the pool until an operator removes
-it (`paapeos pool remove`). `--dry-run` prints the plan. On Windows a
+it (`paapeos pool remove`). `--dry-run` prints the plan. On Android see
+[below](#android). On Windows a
 binary that is the program running `uninstall` cannot be deleted; it says
 so.
 
@@ -179,7 +182,7 @@ The directory is `--dir`, else:
 
 | System | Default |
 |---|---|
-| Linux and other Unix | `$XDG_DATA_HOME/paapeos-agent`, or `~/.local/share/paapeos-agent` |
+| Linux, Android and other Unix | `$XDG_DATA_HOME/paapeos-agent`, or `~/.local/share/paapeos-agent` |
 | macOS | `~/Library/Application Support/paapeos-agent` |
 | Windows | `%LOCALAPPDATA%\paapeos-agent` |
 
@@ -187,6 +190,7 @@ The directory is `--dir`, else:
 |---|---|
 | `state.toml` | The server, the machine's id and name, its identity and **its credential**. Written atomically, mode `0600` in a directory of mode `0700` on Unix; the agent refuses a state file others can read. On Windows it relies on the per-user directory's permissions. |
 | `status.json` | What `run` is doing, for `status`. |
+| `agent.log` | The log of an agent that Windows' service manager or the script of Termux:Boot started, from its last start. |
 | `run.lock` | Held while `run` works. |
 | `work/` | One scratch directory per attempt, removed when it ends, and all of them when `run` starts. |
 | `secrets/` | One file per secret a task may name: `secrets/<name>`, its value with a trailing line break dropped. On Unix a file others can read is refused. |
@@ -202,7 +206,8 @@ scratch directory of its own, after checking its inputs.
 `SystemDrive`, `windir`, `ComSpec`, `PATHEXT`, `USERPROFILE`, `USERNAME`,
 `APPDATA`, `LOCALAPPDATA`, `ProgramData`, `ProgramFiles`,
 `ProgramFiles(x86)`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`) when
-the agent has them; then the task's variables and secrets; then the
+the agent has them (on Android also `PREFIX`, `LD_PRELOAD`,
+`ANDROID_ROOT` and `ANDROID_DATA`); then the task's variables and secrets; then the
 agent's, which a task cannot override:
 
 | Variable | Value |
@@ -239,7 +244,7 @@ one the task encodes or transforms, gets through.
 | Runner | Offered when | Enforces | Notes |
 |---|---|---|---|
 | `process` | always | time | The program runs directly, never through a shell. On Unix it leads its own process group, and stopping it stops every process in it. On Windows the agent stops it by terminating it and every descendant it finds; there is no grace period for the task, and a process whose parent already exited is not found. |
-| `container` | `podman` or `docker` is on the `PATH`, answers, and runs Linux containers | processor, memory, time, network | It announces the system and architecture its containers run on, as the engine's `info` says (`linux/arm64` on a Mac with Apple silicon, for instance), and the scheduler compares a task's `--os` and `--arch` with those, not with the machine's; an engine whose `info` does not say is taken to run the machine's own. An engine set to Windows containers is not offered. The scratch directory is mounted at `/work`; `--cpus` and `--memory` from the task's requirements; `--network none` when it must have no network; the GPUs it holds. Variables reach it through an environment file only the agent's user can read, beside the scratch directory and removed with the attempt: never through the engine command's own environment (which runs on the machine, outside the container) nor its command line. A value with a line break is refused. Disk is not limited. |
+| `container` | `podman` or `docker` is on the `PATH`, answers, and runs Linux containers; never on Android | processor, memory, time, network | It announces the system and architecture its containers run on, as the engine's `info` says (`linux/arm64` on a Mac with Apple silicon, for instance), and the scheduler compares a task's `--os` and `--arch` with those, not with the machine's; an engine whose `info` does not say is taken to run the machine's own. An engine set to Windows containers is not offered. The scratch directory is mounted at `/work`; `--cpus` and `--memory` from the task's requirements; `--network none` when it must have no network; the GPUs it holds. Variables reach it through an environment file only the agent's user can read, beside the scratch directory and removed with the attempt: never through the engine command's own environment (which runs on the machine, outside the container) nor its command line. A value with a line break is refused. Disk is not limited. |
 
 A task whose isolation is `required` is refused (`limit_unavailable`) on a
 runner that cannot enforce every limit it asks for, and the scheduler does
@@ -258,6 +263,45 @@ required). The id is what a task holding the GPU finds in `PAAPEOS_GPUS`
 (and, for NVIDIA's, in `CUDA_VISIBLE_DEVICES`), so give the one its tools
 expect, such as the device's index. A machine with no GPU, detected or
 declared, takes no task that asks for one.
+
+## Android
+
+The agent for Android (`aarch64-linux-android`, Android 7 or later) runs in
+the terminal app Termux, without root, and runs plain programs only
+([ADR 51](../adr/0051-phones-as-machines.md)). Take Termux and its add-ons
+Termux:Boot and Termux:API from one source, F-Droid or their GitHub
+releases: add-ons from another one do not work with it. The whole way, from
+a QR code, is [use a phone as a machine](../how-to/use-a-phone-as-a-machine.md);
+the install script of a server puts the agent in `$PREFIX/bin` first.
+
+`install` needs no root there. It joins as `join` does, from the directory
+of `--dir` or the default one, and writes `~/.termux/boot/paapeos-agent`,
+which Termux:Boot runs when the phone starts (open that app once after
+installing it). The script takes a wake lock and runs the agent, from where
+its file is, in the foreground. `install` starts nothing itself: it prints
+the command that does. Outside a Termux session it refuses (exit code 4).
+`uninstall` removes the script; `--purge` also deletes what the agent keeps
+in its directory, and refuses while the agent runs. The agent's own file
+stays.
+
+What differs from Linux, because Android hides it from an app:
+
+| What | On Android |
+|---|---|
+| System | `android`, never `linux`: a task that asks for `linux` does not go there. The machine is always a phone, so a task goes there only when its profile's `phones` allows it, also when it names no system. |
+| Name | From the phone's model: every Android calls itself `localhost`. |
+| Identity | Android shows apps no id of its installation. One is made on the first `join` and kept in `state.toml`; joining again keeps it. When Termux's data is deleted the phone joins as another machine: remove the old one. |
+| Processors | Those the agent may use, when the list is hidden. |
+| Free processor time | When the machine's load is hidden, every processor less what the agent's own tasks use. What other apps use is **not** counted. |
+| Battery | From `termux-battery-status` (`pkg install termux-api`, and the app Termux:API), asked with every sample for at most 5 seconds. Without it the phone reports no power, and `[pool.power]` gives it no task (`power_unknown`). It does not say whether heat slows the processors down. |
+| Containers, GPUs | Not looked for. |
+
+Android 12 and later may end the processes an app started (its "phantom
+process" limit), and many makers' battery savers end apps in the background,
+**despite the wake lock**. Exempt Termux from battery optimisation. An
+attempt ended with its agent is lost like that of any machine that goes away
+([leases](#leases-signals-and-stopping)). An agent that was ended starts
+again with the phone, or by hand.
 
 ## Leases, signals and stopping
 
@@ -290,4 +334,5 @@ declared, takes no task that asks for one.
 | Linux (`x86_64`, `aarch64`) | CI on every push; the end-to-end tests of `crates/paaped/tests` run a real agent | rootless Podman preferred for containers |
 | macOS (`x86_64`, `aarch64`) | CI builds and runs the agent's tests | no GPU detection; launchd notes in [deploy/agent](../../deploy/agent/README.md) |
 | Windows (`x86_64`) | CI builds and runs the agent's tests | no process group: see the `process` runner; Task Scheduler notes in [deploy/agent](../../deploy/agent/README.md) |
+| Android 7 and later (`aarch64`) | CI builds it, and `x86_64` too, and runs none of it: no telephone has tried it yet | in Termux; see [Android](#android) |
 | FreeBSD and others | not built by CI | builds from source where its dependencies do |
