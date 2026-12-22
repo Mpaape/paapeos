@@ -11,6 +11,8 @@
   const DATA = JSON.parse($('#shell-data').textContent);
   const T = DATA.texts;
   const csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
+  /* the page came with a program's own credential: writes need no token */
+  const bearer = !!document.querySelector('meta[name="paapeos-bearer"]');
   const mqPhone = matchMedia('(max-width: 720px)');
   const mqDark = matchMedia('(prefers-color-scheme: dark)');
   const mqStill = matchMedia('(prefers-reduced-motion: reduce)');
@@ -542,7 +544,7 @@
     if (SHELL.back) SHELL.back();
   });
 
-  Object.assign(SHELL, { drawDots, h, api, layer, closeLayer, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, fmt });
+  Object.assign(SHELL, { drawDots, h, api, layer, closeLayer, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, bearer, fmt });
   fit();
   syncMotion();
 })();
@@ -705,7 +707,7 @@
     return b;
   }
   async function run(cmd, fields, ctx, from) {
-    if (!S.csrf) { S.toast(T.no_session); return; }
+    if (!S.csrf && !S.bearer) { S.toast(T.no_session); return; }
     const r = await api('POST', '/api/v1/commands', { command: cmd, fields }).catch(() => null);
     if (!r || !r.body) { S.toast(T.failed); return; }
     if (r.body.outcome === 'done') { S.toast(T.done); openPlace(r.body.target, ctx, true); return; }
