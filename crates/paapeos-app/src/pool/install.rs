@@ -630,4 +630,20 @@ mod tests {
         assert!(installers.scripts().await.is_err());
         assert_eq!(refused.0.load(Ordering::SeqCst), 1);
     }
+
+    #[tokio::test]
+    async fn the_checked_version_is_read_in_the_background() {
+        let releases = Arc::new(Counting(AtomicUsize::new(0), Ok(release())));
+        let installers = Arc::new(Installers::new(releases.clone(), "1.2.3"));
+        assert_eq!(installers.checked_version(), None, "not read yet");
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while installers.checked_version().is_none() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the release is read without anybody asking for a script");
+        assert_eq!(installers.checked_version(), Some("1.2.3"));
+        assert_eq!(releases.0.load(Ordering::SeqCst), 1);
+    }
 }

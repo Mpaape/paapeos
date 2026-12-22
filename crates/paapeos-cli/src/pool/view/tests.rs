@@ -476,6 +476,12 @@ fn a_machine_in_full() {
     assert!(shown.contains("self.zone  attic   the machine"), "{shown}");
     assert!(shown.contains("trust      builds  an operator"), "{shown}");
     assert!(shown.contains("sample #9"), "{shown}");
+    assert!(!shown.contains("wanted"), "{shown}");
+
+    let mut view = machine_view();
+    view.wanted_agent_version = Some("1.2.4".into());
+    let shown = text(&render::blocks(&machine_blocks(&en(), &view, NOW)));
+    assert!(shown.contains("agent 1.2.4 wanted"), "{shown}");
 }
 
 /// A runner whose tasks run on another platform than the machine (Linux

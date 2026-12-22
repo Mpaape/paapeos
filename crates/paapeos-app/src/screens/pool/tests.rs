@@ -316,6 +316,20 @@ async fn the_pools_page_shows_its_machines_and_tasks_as_they_are() {
         [Command::DrainMachine { drain: true, .. }]
     ));
 
+    // The agent version `[pool.upgrade]` wants is part of the state.
+    let Section::Ready(machines) = &data.machines else {
+        panic!("the machines were read");
+    };
+    let mut view = machines.machines[0].clone();
+    view.wanted_agent_version = Some("1.2.4".into());
+    assert_eq!(
+        with(Lang::En, None, |tx| machine_status(tx, &view)),
+        Cell::Status {
+            health: Health::Up,
+            label: "Online · agent 1.2.4 wanted".into()
+        }
+    );
+
     // Every task opens its own page; the newest first.
     let (_, rows) = table(&screen, "Recent tasks");
     assert_eq!(
