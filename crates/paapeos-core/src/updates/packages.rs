@@ -67,6 +67,10 @@ pub struct PackageReport {
     /// Updates waiting, when the reporter could ask the package manager.
     #[serde(default)]
     pub pending: Vec<PendingPackage>,
+    /// The package manager was asked and could not say what waits, so an
+    /// empty `pending` does not mean that nothing does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending_unknown: bool,
     /// Whether the system waits for a restart to finish an update.
     #[serde(default)]
     pub reboot_required: bool,

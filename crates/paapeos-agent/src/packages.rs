@@ -56,6 +56,7 @@ pub fn report(root: &Path, now: u64) -> Option<PackageReport> {
             || root.join("run/reboot-required").exists(),
         at: now,
         lists_refreshed_at: lists_refreshed_at(root, format),
+        pending_unknown: false,
     })
 }
 
@@ -63,18 +64,34 @@ fn modified(root: &Path, path: &str) -> Option<SystemTime> {
     std::fs::metadata(root.join(path)).ok()?.modified().ok()
 }
 
-/// When the package lists were last refreshed, in Unix seconds, or `0`.
+/// Whether the directory `path` holds a package list, not only what the
+/// package manager keeps beside them.
+fn holds_lists(root: &Path, path: &str) -> bool {
+    std::fs::read_dir(root.join(path)).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let name = entry.file_name();
+            name != "lock" && name != "partial" && name != "auxfiles"
+        })
+    })
+}
+
+/// When the package lists were last refreshed, in Unix seconds, or `0` when
+/// there are none.
 fn lists_refreshed_at(root: &Path, format: &str) -> u64 {
-    let paths: &[&str] = if format == "dpkg" {
-        &[
-            "var/lib/apt/periodic/update-success-stamp",
-            "var/lib/apt/lists",
-        ]
+    let (lists, stamps): (&[&str], &[&str]) = if format == "dpkg" {
+        (
+            &["var/lib/apt/lists"],
+            &["var/lib/apt/periodic/update-success-stamp"],
+        )
     } else {
-        &["var/cache/apk", "etc/apk/cache"]
+        (&["var/cache/apk", "etc/apk/cache"], &[])
     };
-    paths
+    if !lists.iter().any(|path| holds_lists(root, path)) {
+        return 0;
+    }
+    lists
         .iter()
+        .chain(stamps)
         .filter_map(|path| modified(root, path))
         .max()
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
@@ -98,9 +115,9 @@ pub(crate) fn due(
     sent.is_none_or(|(was, at)| was != changed || now.duration_since(at) >= DAY)
 }
 
-/// What the package manager of this machine would update; nothing when it
+/// What the package manager of this machine would update; `None` when it
 /// does not answer.
-async fn pending(format: &str) -> Vec<PendingPackage> {
+async fn pending(format: &str) -> Option<Vec<PendingPackage>> {
     let dpkg = format == "dpkg";
     let (program, args): (_, &[&str]) = if dpkg {
         (
@@ -111,11 +128,11 @@ async fn pending(format: &str) -> Vec<PendingPackage> {
         ("apk", &["version", "-l", "<"])
     };
     match crate::identity::tool_output(SIMULATION_LIMIT, program, args).await {
-        Some(text) if dpkg => parse_apt_simulation(&text),
-        Some(text) => parse_apk_version(&text),
+        Some(text) if dpkg => Some(parse_apt_simulation(&text)),
+        Some(text) => Some(parse_apk_version(&text)),
         None => {
             tracing::warn!(program, "cannot ask which updates are pending");
-            Vec::new()
+            None
         }
     }
 }
@@ -131,7 +148,10 @@ pub(crate) async fn current(root: &Path) -> Option<PackageReport> {
         .await
         .ok()??;
     if root == Path::new("/") {
-        report.pending = pending(&report.format).await;
+        let pending = pending(&report.format).await;
+        // Without lists it answers, and finds nothing.
+        report.pending_unknown = pending.is_none() || report.lists_refreshed_at == 0;
+        report.pending = pending.unwrap_or_default();
     }
     Some(report)
 }
@@ -164,19 +184,24 @@ mod tests {
 
     #[test]
     fn apt_s_simulation_names_the_security_updates() {
-        // Recorded on Debian 12 and Ubuntu 22.04.
+        // Lines printed by Debian 12 and by Ubuntu 26.04.
         let debian = "\
 Reading package lists...
-Inst libssl3 [3.0.11-1~deb12u2] (3.0.15-1~deb12u1 Debian-Security:12/stable-security [amd64])
-Inst base-files [12.4+deb12u5] (12.4+deb12u8 Debian:12.8/stable [amd64])
-Inst linux-image-6.1.0-28-amd64 (6.1.119-1 Debian-Security:12/stable-security [amd64])
-Inst libc6 [2.36-9] (2.36-9+deb12u9 Debian:12.8/stable, Debian-Security:12/stable-security [amd64]) [libc-bin:amd64 ]
-Conf libssl3 (3.0.15-1~deb12u1 Debian-Security:12/stable-security [amd64])
+Inst base-files [12.4+deb12u5] (12.4+deb12u15 Debian:12.15/oldstable [amd64])
+Conf base-files (12.4+deb12u15 Debian:12.15/oldstable [amd64])
+Inst gcc-12-base [12.2.0-14] (12.2.0-14+deb12u1 Debian:12.15/oldstable [amd64]) [libstdc++6:amd64 libgcc-s1:amd64 ]
+Inst libc6 [2.36-9+deb12u7] (2.36-9+deb12u15 Debian-Security:12/oldstable-security [amd64])
+Inst libgcrypt20 [1.10.1-3] (1.10.1-3+deb12u1 Debian:12.15/oldstable, Debian-Security:12/oldstable-security [amd64])
+Conf libgcrypt20 (1.10.1-3+deb12u1 Debian:12.15/oldstable, Debian-Security:12/oldstable-security [amd64])
 ";
         let ubuntu = "\
-Inst openssl [3.0.2-0ubuntu1.10] (3.0.2-0ubuntu1.18 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
-Inst tzdata [2024a-0ubuntu0.22.04] (2024a-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-updates [all])
+Inst perl [5.40.1-7ubuntu0.5] (5.40.1-7ubuntu0.7 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64]) []
+Inst login.defs [1:4.17.4-2ubuntu3.1] (1:4.17.4-2ubuntu3.2 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [all])
+Inst bpftool [7.7.0+7.0.0-48.48] (7.7.0+7.0.0-56.56 Ubuntu:26.04/resolute-updates [amd64])
 ";
+        // A package that is only new, written by hand: it updates nothing.
+        let new = "Inst linux-image-6.1.0-28-amd64 (6.1.119-1 Debian-Security:12/stable-security [amd64])\n";
+        assert_eq!(parse_apt_simulation(new), []);
         let seen = |text| {
             parse_apt_simulation(text)
                 .into_iter()
@@ -190,28 +215,52 @@ Inst tzdata [2024a-0ubuntu0.22.04] (2024a-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-up
         };
         assert_eq!(
             seen(debian),
-            named(&[("libssl3", true), ("base-files", false), ("libc6", true)])
+            named(&[
+                ("base-files", false),
+                ("gcc-12-base", false),
+                ("libc6", true),
+                ("libgcrypt20", true)
+            ])
         );
-        assert_eq!(seen(ubuntu), named(&[("openssl", true), ("tzdata", false)]));
+        assert_eq!(
+            seen(ubuntu),
+            named(&[("perl", true), ("login.defs", true), ("bpftool", false)])
+        );
         let first = &parse_apt_simulation(debian)[0];
-        assert_eq!(first.installed, "3.0.11-1~deb12u2");
-        assert_eq!(first.candidate, "3.0.15-1~deb12u1");
+        assert_eq!(first.installed, "12.4+deb12u5");
+        assert_eq!(first.candidate, "12.4+deb12u15");
     }
 
     #[test]
     fn apk_s_version_list_names_what_is_older() {
-        // Recorded on Alpine 3.19.
+        // Lines printed by Alpine 3.19.
         let text = "\
 Installed:                                Available:
-busybox-1.36.1-r15                      < 1.36.1-r20
-ca-certificates-bundle-20230506-r0      < 20240226-r0
+busybox-1.36.1-r15                      < 1.36.1-r21
+ca-certificates-bundle-20230506-r0      < 20261020-r0
 ";
         let pending = parse_apk_version(text);
         assert_eq!(pending.len(), 2);
         assert_eq!(pending[1].name, "ca-certificates-bundle");
         assert_eq!(pending[1].installed, "20230506-r0");
-        assert_eq!(pending[1].candidate, "20240226-r0");
+        assert_eq!(pending[1].candidate, "20261020-r0");
         assert!(!pending[1].security);
+    }
+
+    #[test]
+    fn the_time_of_the_lists_is_known_only_where_there_are_lists() {
+        let root = std::env::temp_dir().join(format!("paapeos-lists-{}", std::process::id()));
+        let lists = root.join("var/lib/apt/lists");
+        std::fs::create_dir_all(lists.join("partial")).unwrap();
+        std::fs::create_dir_all(root.join("var/cache/apk")).unwrap();
+        std::fs::write(lists.join("lock"), "").unwrap();
+        assert_eq!(lists_refreshed_at(&root, "dpkg"), 0);
+        assert_eq!(lists_refreshed_at(&root, "apk"), 0);
+        std::fs::write(lists.join("deb.example.org_dists_stable_InRelease"), "").unwrap();
+        std::fs::write(root.join("var/cache/apk/APKINDEX.0.tar.gz"), "").unwrap();
+        assert!(lists_refreshed_at(&root, "dpkg") > 0);
+        assert!(lists_refreshed_at(&root, "apk") > 0);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

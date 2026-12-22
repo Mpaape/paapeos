@@ -436,6 +436,8 @@ never started is abandoned, a running one becomes uncertain.
 the package database changed, and once a day. It is bounded as the one of a
 registration (20 000 packages, 200 characters a text); a larger one refuses
 the heartbeat (`invalid`), and so does a body over 2 MiB (HTTP 413).
+`"pending_unknown": true` says that the package manager could not tell what
+waits, so an empty `pending` does not mean that nothing does.
 
 An updated agent can include `sample.interfaces`, an array of up to 64
 entries such as `{"name":"eth0","address":"192.0.2.10","prefix":24}`.

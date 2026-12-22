@@ -2088,6 +2088,7 @@ fn report(version: &str) -> paapeos_core::updates::packages::PackageReport {
         reboot_required: false,
         at: 0,
         lists_refreshed_at: 0,
+        pending_unknown: false,
     }
 }
 

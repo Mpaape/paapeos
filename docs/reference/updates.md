@@ -30,8 +30,10 @@ changing nothing: `apt-get -s dist-upgrade` on Debian and Ubuntu, where an
 update from a security archive counts as a security one, and `apk version` on
 Alpine, which marks none, so advisories decide there. The answer is only as
 new as the package lists, which `apt-get update` or `apk update` refreshes
-with root: the report says when that was (`lists_refreshed_at`, `0` when
-unknown). The agent does not refresh them.
+with root: the agent's report says when that was (`lists_refreshed_at`, `0`
+when there are none), and no screen shows it yet. The agent does not refresh
+them. When the package manager fails or has no lists, the item says that newer
+versions could not be looked for, and what waits is unknown.
 
 A machine's package report is kept under a key of its own in the state
 store, written only when it changed and only while `[updates]` is on; it is

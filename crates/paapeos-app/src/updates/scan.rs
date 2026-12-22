@@ -413,6 +413,12 @@ impl Updates {
                     }
                     Err(coverage) => status.coverage = coverage,
                 }
+                if report.pending_unknown {
+                    status.newer_error = Some(
+                        "the machine's package manager could not say which updates wait: its lists were never refreshed, or it failed"
+                            .to_string(),
+                    );
+                }
                 let pending: Vec<_> = report.pending.iter().filter(|p| p.security).collect();
                 let fixable: Vec<String> = status
                     .advisories

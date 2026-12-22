@@ -634,6 +634,7 @@ async fn read_only_finds_the_update_and_the_exploited_vulnerability_it_fixes() {
         ),
         pending: Vec::new(),
         lists_refreshed_at: 0,
+        pending_unknown: false,
         reboot_required: true,
         at: 0,
     };
@@ -657,13 +658,21 @@ async fn read_only_finds_the_update_and_the_exploited_vulnerability_it_fixes() {
         candidate: "3.0.15-1".into(),
         security: true,
     }];
-    let answer = agent.beat_with_packages(packages).await.unwrap();
+    let answer = agent.beat_with_packages(packages.clone()).await.unwrap();
     assert!(answer.wants_packages);
     let overview = scan(&lab).await;
     let nas = item(&overview, "packages:pool/machines/nas");
     let candidate = nas.candidate.as_ref().unwrap();
     assert_eq!(candidate.version, "1 security updates");
     assert_eq!(nas.fixes, ["CVE-2026-99999"]);
+    assert_eq!(nas.newer_error, None);
+    // One whose package manager cannot answer is not taken as up to date.
+    packages.pending.clear();
+    packages.pending_unknown = true;
+    agent.beat_with_packages(packages).await.unwrap();
+    let overview = scan(&lab).await;
+    let nas = item(&overview, "packages:pool/machines/nas");
+    assert!(nas.newer_error.is_some());
     // A viewer reads the screen but may not act.
     let screen = lab.viewer.updates_screen().await.unwrap();
     assert!(!screen.blocks.is_empty());
