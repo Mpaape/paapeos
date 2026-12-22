@@ -4,12 +4,12 @@
 # runs-on: windows-latest
 # test: none
 . "$(dirname "$0")/../_lib/common.sh"
+PYTHON=python
 . "$(dirname "$0")/_smoke.sh"
 
 BIN=$PWD/target/debug
 ROAMING=$(cygpath -u "$APPDATA")
 WINDOW=$(native "$PWD/.github/live/desktop/_window.ps1")
-python3() { python "$@"; }
 
 window() { powershell -NoProfile -ExecutionPolicy Bypass -File "$WINDOW" "$@" | tr -d '\r'; }
 

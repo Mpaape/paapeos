@@ -28,16 +28,37 @@ desk_titles() {
       return (name of every window) as text'
 }
 desk_texts() {
-  events 'set shown to ""
-      repeat with part in (entire contents of window 1)
-        try
-          set shown to shown & (value of part as text) & linefeed
-        end try
-        try
-          set shown to shown & (description of part as text) & linefeed
-        end try
-      end repeat
-      return shown'
+  local pid
+  pid=$(desk_pid) || return 1
+  osascript - "$pid" << 'EOF'
+on told(part)
+  set shown to ""
+  tell application "System Events"
+    try
+      set said to value of part
+      if class of said is text then set shown to shown & said & linefeed
+    end try
+    try
+      set said to description of part
+      if class of said is text then set shown to shown & said & linefeed
+    end try
+    try
+      set parts to UI elements of part
+    on error
+      set parts to {}
+    end try
+  end tell
+  repeat with inner in parts
+    set shown to shown & my told(inner)
+  end repeat
+  return shown
+end told
+
+on run {pid}
+  tell application "System Events" to set front to window 1 of (first process whose unix id is (pid as integer))
+  return my told(front)
+end run
+EOF
 }
 desk_shot() {
   local area

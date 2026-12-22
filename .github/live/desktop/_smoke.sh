@@ -16,6 +16,7 @@
 #   desk_stop           ends the program
 #   smoke_png <bmp> <png>   writes the picture as PNG
 
+PYTHON=${PYTHON:-python3}
 SMOKE_URL=http://127.0.0.1:18741
 SMOKE_SERVICE_URL=http://127.0.0.1:18742/
 SMOKE_SERVICE="Smoke service"
@@ -41,7 +42,7 @@ smoke_end() {
 
 # smoke_colours <bmp>: how many different colours a picture has.
 smoke_colours() {
-  python3 - "$(native "$1")" << 'PY'
+  "$PYTHON" - "$(native "$1")" << 'PY'
 import struct, sys
 data = open(sys.argv[1], "rb").read()
 start, = struct.unpack_from("<I", data, 10)
@@ -73,7 +74,8 @@ smoke_has_code() {
   [ -n "$SMOKE_CODE" ]
 }
 smoke_signed_in() { [ -n "$(smoke_devices)" ]; }
-smoke_shell_shown() { desk_texts | grep -qi "$SMOKE_SERVICE"; }
+# The shell's dock, which none of the program's own pages has.
+smoke_shell_shown() { desk_texts | grep -qxF "All apps"; }
 smoke_gone() { ! desk_pid; }
 smoke_service_window() { desk_titles | grep -qxF "$SMOKE_SERVICE"; }
 
@@ -106,7 +108,15 @@ smoke_serve() {
 HTML
   echo '<svg xmlns="http://www.w3.org/2000/svg" width="99" height="99"><circle cx="50" cy="50" r="40"/></svg>' \
     > "$LIVE_DIR/service/opened.svg"
-  python3 -u -m http.server 18742 --bind 127.0.0.1 --directory "$(native "$LIVE_DIR/service")" \
+  # Bound as a plain TCP server: Python's own way asks the network for this
+  # machine's name, which is slow and opens a permission dialog on macOS.
+  "$PYTHON" -u -c '
+import os, sys
+from http.server import HTTPServer, SimpleHTTPRequestHandler
+from socketserver import TCPServer
+os.chdir(sys.argv[1])
+HTTPServer.server_bind = TCPServer.server_bind
+HTTPServer(("127.0.0.1", 18742), SimpleHTTPRequestHandler).serve_forever()' "$(native "$LIVE_DIR/service")" \
     > "$LIVE_DIR/service.log" 2>&1 &
 
   cat > "$LIVE_DIR/server.toml" << EOF
@@ -128,8 +138,7 @@ name = "$SMOKE_SERVICE"
 url = "$SMOKE_SERVICE_URL"
 EOF
   "$BIN/paaped" --config "$(native "$LIVE_DIR/server.toml")" > "$LIVE_DIR/server.log" 2>&1 &
-  # Python asks for this machine's name first, which macOS runners answer late.
-  live_wait "$SMOKE_SERVICE_URL" 120
+  live_wait "$SMOKE_SERVICE_URL" 30
   live_wait "$SMOKE_URL/login" 60
 }
 
