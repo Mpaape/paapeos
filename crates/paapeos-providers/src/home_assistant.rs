@@ -503,6 +503,73 @@ mod tests {
         assert_eq!(home.devices[0].id, "light.kitchen");
     }
 
+    /// What Home Assistant 2026.12.3 answered about its `demo` integration
+    /// (`.github/live/house/home-assistant.sh`), a few entities of it.
+    fn real_states() -> Value {
+        serde_json::from_str(include_str!("../tests/fixtures/home-assistant/states.json")).unwrap()
+    }
+
+    #[test]
+    fn reads_what_a_real_server_answers() {
+        let places = parse_places(&json!({
+            "areas": ["Living Room", "Kitchen", "Bedroom"],
+            "entities": [
+                ["light.ceiling_lights", "Living Room", "d1"],
+                ["sensor.outside_temperature", "Kitchen", "d2"],
+                ["sensor.outside_temperature_battery", "Kitchen", "d2"]
+            ]
+        }));
+        let home = parse_home(&real_states(), &places).unwrap();
+        let find = |id: &str| home.devices.iter().find(|d| d.id == id).unwrap();
+        assert_eq!(find("light.ceiling_lights").brightness, Some(71));
+        assert_eq!(find("climate.hvac").unit.as_deref(), Some("°C"));
+        assert_eq!(find("lock.front_door").state, DeviceState::Locked);
+        // A scene that never ran says "unknown".
+        assert_eq!(find("scene.movie_night").state, DeviceState::Idle);
+        // The thermometer is not listed, so its battery is, by itself.
+        let battery = find("sensor.outside_temperature_battery");
+        assert_eq!(battery.kind, DeviceKind::Sensor);
+        assert_eq!(battery.battery, Some(12));
+        assert_eq!(battery.area.as_deref(), Some("Kitchen"));
+        assert_eq!(home.devices.len(), 7);
+    }
+
+    #[tokio::test]
+    async fn a_token_that_is_not_an_administrators_costs_the_areas_and_is_asked_once() {
+        use axum::http::StatusCode;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let asked = std::sync::Arc::new(AtomicU64::new(0));
+        let count = asked.clone();
+        let app = axum::Router::new()
+            .route(
+                "/api/states",
+                axum::routing::get(|| async { axum::Json(real_states()) }),
+            )
+            .route(
+                "/api/template",
+                axum::routing::post(move || async move {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    (StatusCode::UNAUTHORIZED, "401: Unauthorized")
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let token = std::env::temp_dir().join(format!("paapeos-ha-{}", std::process::id()));
+        std::fs::write(&token, "a-reader").unwrap();
+        let house = HomeAssistant::new(Client::new(), &url, None, token.clone());
+        for _ in 0..2 {
+            let home = house.home().await.unwrap();
+            assert!(home.areas.is_empty() && !home.devices.is_empty());
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        // Another token is tried.
+        std::fs::write(&token, "someone-else").unwrap();
+        house.home().await.unwrap();
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+        std::fs::remove_file(token).ok();
+    }
+
     #[test]
     fn without_areas_the_home_still_reads() {
         let home = parse_home(&states(), &parse_places(&json!("no"))).unwrap();

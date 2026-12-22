@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The TV home menu keeps Library, Request a title and Apps in front. Open More for Activity, System and Diagnosis. Return restores the previous selection at each level.
 
+### Fixed
+
+- The house and a person's messages were tried against a real Home Assistant and a real Matrix server (Synapse), and repaired ([#46](https://github.com/Mpaape/paapeos/issues/46)):
+  - Messages show what is new at once. Synapse repeated its first answer for up to two minutes, so a conversation just read stayed unread and a new message did not appear.
+  - A room renamed since its last message shows its new name, and an open conversation without a name is called after the people in it, as in the list, instead of by its id.
+  - The house is read with the Home Assistant token of someone who is not an administrator, without the areas; before, it failed as if the token were wrong.
+  - The battery of a device that shows nothing else, such as a thermometer or a motion sensor, is listed.
+  - A Home Assistant scene that never ran is no longer said to be unavailable.
+
 ## [0.13.0] - 2026-12-21
 
 ### Added
