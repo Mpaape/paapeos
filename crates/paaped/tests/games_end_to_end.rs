@@ -236,6 +236,10 @@ names = {{ en = "Games", es = "Juegos", pt = "Jogos" }}
     );
     searches.lock().unwrap().clear();
 
+    // A misspelt parameter is refused rather than ignored.
+    let (status, body) = get_as(&lab, "api/v1/games/library?serach=x", VIEWER_TOKEN).await;
+    assert_eq!(status, 400, "{body}");
+
     // Control characters are refused and nothing is asked.
     let (status, body) = get_as(&lab, "api/v1/games/library?search=a%00b", VIEWER_TOKEN).await;
     assert_eq!(status, 422, "{body}");

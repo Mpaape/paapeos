@@ -172,7 +172,7 @@ pub trait GameLibrary: Send + Sync {
     ///
     /// # Errors
     ///
-    /// A [`ProviderError`](crate::ports::ProviderError) when it cannot be
+    /// A [`ProviderError`] when it cannot be
     /// asked or answers something unreadable.
     async fn library(&self) -> ProviderResult<Library>;
 
