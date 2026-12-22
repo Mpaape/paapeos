@@ -818,9 +818,9 @@ pub struct Registration {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub phone: bool,
     /// The system's packages, as the agent read them from the package
-    /// database when it started (later reports come with heartbeats), for updates (ADR 34). `None` from an
-    /// older agent, or a system whose database it does not read. The
-    /// server keeps it apart from the machine's record (see
+    /// database when it started, for updates (ADR 34); later reports come
+    /// with heartbeats. `None` from an older agent, or a system whose
+    /// database it does not read. The server keeps it apart from the machine's record (see
     /// `Pool::with_package_reports`), never in it: a machine's record is
     /// written on every heartbeat and listed by the API.
     #[serde(default, skip_serializing_if = "Option::is_none")]

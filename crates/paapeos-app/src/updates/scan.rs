@@ -437,10 +437,19 @@ impl Updates {
                         target: String::new(),
                         beyond: None,
                     });
+                    // Advisories name source packages, the package manager
+                    // the ones built from them.
+                    let names: BTreeSet<&str> = pending.iter().map(|p| p.name.as_str()).collect();
+                    let sources: BTreeSet<&str> = report
+                        .packages
+                        .iter()
+                        .filter(|p| names.contains(p.name.as_str()))
+                        .map(|p| p.source.as_ref().unwrap_or(&p.name).as_str())
+                        .collect();
                     status.fixes = status
                         .advisories
                         .iter()
-                        .filter(|a| pending.iter().any(|p| p.name == a.package))
+                        .filter(|a| sources.contains(a.package.as_str()))
                         .map(|a| a.name().to_string())
                         .collect();
                 }

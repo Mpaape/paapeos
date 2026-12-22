@@ -626,7 +626,7 @@ async fn read_only_finds_the_update_and_the_exploited_vulnerability_it_fixes() {
     assert!(audit.iter().any(|e| e.action == "updates.apply"));
     // A machine of the pool reports its packages: they are checked too.
     let mut machine = registration("nas");
-    machine.packages = Some(paapeos_core::updates::packages::PackageReport {
+    let mut packages = paapeos_core::updates::packages::PackageReport {
         os: paapeos_core::updates::packages::parse_os_release("ID=debian\nVERSION_ID=12\n"),
         format: "dpkg".into(),
         packages: paapeos_core::updates::packages::parse_dpkg_status(
@@ -636,8 +636,9 @@ async fn read_only_finds_the_update_and_the_exploited_vulnerability_it_fixes() {
         lists_refreshed_at: 0,
         reboot_required: true,
         at: 0,
-    });
-    let _agent = Scripted::join(&lab, machine).await;
+    };
+    machine.packages = Some(packages.clone());
+    let agent = Scripted::join(&lab, machine).await;
     let overview = scan(&lab).await;
     let nas = item(&overview, "packages:pool/machines/nas");
     assert!(nas.coverage.checked());
@@ -648,6 +649,21 @@ async fn read_only_finds_the_update_and_the_exploited_vulnerability_it_fixes() {
         When::Manual,
         "a machine's packages are not applied by paapeOS yet"
     );
+    // While it runs, a heartbeat brings what its package manager would
+    // update: the package, where the advisory names its source.
+    packages.pending = vec![paapeos_core::updates::packages::PendingPackage {
+        name: "libssl3".into(),
+        installed: "3.0.11-1".into(),
+        candidate: "3.0.15-1".into(),
+        security: true,
+    }];
+    let answer = agent.beat_with_packages(packages).await.unwrap();
+    assert!(answer.wants_packages);
+    let overview = scan(&lab).await;
+    let nas = item(&overview, "packages:pool/machines/nas");
+    let candidate = nas.candidate.as_ref().unwrap();
+    assert_eq!(candidate.version, "1 security updates");
+    assert_eq!(nas.fixes, ["CVE-2026-99999"]);
     // A viewer reads the screen but may not act.
     let screen = lab.viewer.updates_screen().await.unwrap();
     assert!(!screen.blocks.is_empty());

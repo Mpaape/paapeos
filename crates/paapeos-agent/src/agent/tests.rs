@@ -77,6 +77,8 @@ struct Script {
     /// Refuse this many starts, then reports, with a conflict.
     conflicting_starts: Mutex<u32>,
     conflicting_reports: Mutex<u32>,
+    /// Refuse this many heartbeats that carry the packages, with a conflict.
+    conflicting_packages: Mutex<u32>,
     incarnation: AtomicU64,
     events: Mutex<Vec<Event>>,
     /// The agent version heartbeats name.
@@ -213,6 +215,9 @@ async fn heartbeat(Axum(fake): Axum<Fake>, Json(body): Json<HeartbeatRequest>) -
     }
     if let Some(report) = &body.packages {
         fake.record(Event::Packages(report.packages.len()));
+        if take_one(&fake.conflicting_packages) {
+            return refuse(PoolRefusalKind::Conflict);
+        }
     }
     fake.record(Event::Heartbeat {
         incarnation: body.incarnation,
@@ -1144,7 +1149,9 @@ async fn the_packages_are_reported_when_they_change_not_on_every_beat() {
         .until(20, "more beats", |fake| beats(fake) >= seen + 3)
         .await;
     assert_eq!(reports(&running.fake), [1]);
-    // The database changes: its time moves, whatever the clock's grain.
+    // The database changes: its time moves, whatever the clock's grain. The
+    // server is asked again when it refuses the report with a conflict.
+    *running.fake.conflicting_packages.lock().unwrap() = 1;
     std::fs::write(&status, package("a") + &package("b")).unwrap();
     std::fs::File::options()
         .write(true)
@@ -1153,9 +1160,9 @@ async fn the_packages_are_reported_when_they_change_not_on_every_beat() {
         .set_modified(SystemTime::now() + Duration::from_secs(5))
         .unwrap();
     running
-        .until(20, "another report", |fake| reports(fake).len() == 2)
+        .until(20, "another report, twice", |fake| reports(fake).len() == 3)
         .await;
-    assert_eq!(reports(&running.fake), [1, 2]);
+    assert_eq!(reports(&running.fake), [1, 2, 2]);
     running.stop().await.unwrap();
 }
 
