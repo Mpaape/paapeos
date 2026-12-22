@@ -11,7 +11,8 @@ export HOMEBREW_NO_INSTALL_CLEANUP=1
 brew update --quiet
 brew tap mpaape/paapeos "$PWD"
 brew trust mpaape/paapeos
-for formula in paapeos paapeos-agent; do
+for file in Formula/*.rb; do
+  formula=$(basename "$file" .rb)
   brew install "mpaape/paapeos/$formula"
   brew test "mpaape/paapeos/$formula"
 done
