@@ -1010,3 +1010,74 @@ async fn an_images_contents_are_read_once_per_digest_and_forgotten_when_unused()
     let kept = world.store.keys("updates.contents/").await.unwrap();
     assert_eq!(kept, [format!("updates.contents/{C}")]);
 }
+
+/// The view of `ana` of a server whose updates are `updates`, where she is
+/// granted `may` of the cluster the item runs in.
+fn seen_by_ana(updates: &Arc<Updates>, may: &str) -> crate::Service {
+    let rules = format!("[services.cluster]\npeople = {{ ana = \"{may}\" }}\n");
+    let house = Arc::new(
+        crate::Service::new(
+            crate::Providers::default(),
+            Vec::new(),
+            Duration::from_secs(1),
+        )
+        .with_updates(updates.clone())
+        .with_access(toml::from_str(&rules).unwrap()),
+    );
+    let ana = operator();
+    house.viewed(&house.visible_to(&paapeos_core::access::Subject::person(&ana)))
+}
+
+#[tokio::test]
+async fn an_item_of_a_hidden_service_is_neither_shown_nor_changed() {
+    let world = World::new(&image("1.0.0", Some(A)));
+    let updates = world.updates(settings(true), None);
+    updates.scan().await.unwrap();
+    updates.apply_now(&operator(), &site()).await.unwrap();
+    until_ended(&updates).await;
+    updates
+        .change_meta(|meta| meta.stopped = Some(format!("run 1 broken on {}: why", site())))
+        .await
+        .unwrap();
+    let before = world.audit().await.len();
+    let refused = |view: crate::Service, id: &'static str| async move {
+        let mut request = serde_json::json!({"arguments": {"item": site().to_string()}});
+        if id == "updates_pin" {
+            request["arguments"]["pinned"] = true.into();
+        }
+        let request = serde_json::from_value(request).unwrap();
+        let ana = paapeos_core::people::Asker::person(operator());
+        let called = view.call(&ana, id, request, None, "en").await;
+        serde_json::to_value(called.unwrap_err().body).unwrap()
+    };
+
+    let hidden = seen_by_ana(&updates, "none");
+    let overview = hidden.updates_overview().await.unwrap();
+    let text = serde_json::to_string(&overview).unwrap();
+    assert!(overview.enabled && overview.stopped.is_some());
+    assert!(!text.contains("cluster"), "{text}");
+    assert!(hidden.updates_runs(None, 10).await.unwrap().is_empty());
+
+    let shown = seen_by_ana(&updates, "read");
+    let overview = shown.updates_overview().await.unwrap();
+    assert!(!overview.scan.unwrap().items[0].appliable);
+    assert!(overview.stopped.unwrap().contains("site"));
+    assert_eq!(shown.updates_runs(None, 10).await.unwrap().len(), 1);
+
+    for id in ["updates_apply", "updates_restore", "updates_pin"] {
+        let error = refused(seen_by_ana(&updates, "read"), id).await;
+        assert_eq!(error["kind"], "forbidden", "{id}: {error}");
+        let error = refused(seen_by_ana(&updates, "none"), id).await;
+        assert_eq!(error["kind"], "not_found", "{id}: {error}");
+    }
+    let audit = world.audit().await;
+    assert_eq!(audit.len(), before + 6);
+    assert!(audit[..6]
+        .iter()
+        .all(|event| matches!(event.outcome, AuditOutcome::Refused(_))));
+    assert!(audit.iter().any(|event| event.action == "updates.pin"));
+    assert_eq!(updates.runs(None, 10).await.unwrap().len(), 1);
+    let whole = seen_by_ana(&updates, "operate");
+    assert_eq!(whole.updates_runs(None, 10).await.unwrap().len(), 1);
+    assert!(whole.may_update(&operator(), "x", &site()).await.is_ok());
+}

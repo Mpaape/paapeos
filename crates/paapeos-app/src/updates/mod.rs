@@ -151,6 +151,10 @@ pub(crate) fn refused(kind: RefusalKind, message: impl Into<String>) -> Refusal 
     Refusal::new(kind, message)
 }
 
+fn no_item(item: &ItemRef) -> Refusal {
+    refused(RefusalKind::NotFound, format!("no item {item}"))
+}
+
 fn unavailable(what: &str, error: impl std::fmt::Display) -> Refusal {
     refused(RefusalKind::Unavailable, format!("{what}: {error}"))
 }
@@ -356,7 +360,7 @@ impl Updates {
         self.last_scan()
             .await?
             .and_then(|scan| scan.items.into_iter().find(|s| s.installed.item == *item))
-            .ok_or_else(|| refused(RefusalKind::NotFound, format!("no item {item}")))
+            .ok_or_else(|| no_item(item))
     }
 
     // ---- deciding ---------------------------------------------------------

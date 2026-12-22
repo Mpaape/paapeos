@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+mod access_view;
 pub mod auth;
 mod context;
 mod controllers;
@@ -191,6 +192,22 @@ impl AppState {
 /// ```
 pub fn router(state: AppState) -> Router {
     let shared: Shared = Arc::new(state);
+    let views = Arc::new(access_view::Views::new(shared.clone()));
+    // The caller is known before any route is chosen: what they may reach
+    // decides over which service the routes answer (ADR 49).
+    Router::new()
+        .fallback_service(tower::service_fn(move |request: Request| {
+            let views = views.clone();
+            async move { Ok::<_, std::convert::Infallible>(views.answer(request).await) }
+        }))
+        .layer(middleware::from_fn_with_state(shared, identify))
+        .layer(middleware::from_fn(secure_headers))
+        .layer(middleware::from_fn(answer_own_probes))
+}
+
+/// Every route of the catalog, each with its guard, over `shared`: for
+/// callers `identify` already found.
+fn routes_over(shared: Shared) -> Router {
     let mut router: Router<Shared> = Router::new();
     for route in routes::catalog() {
         let (access, kind, members) = (route.access, route.kind, route.members);
@@ -207,10 +224,7 @@ pub fn router(state: AppState) -> Router {
     }
     router
         .fallback(controllers::pages::not_found)
-        .layer(middleware::from_fn_with_state(shared.clone(), identify))
         .with_state(shared)
-        .layer(middleware::from_fn(secure_headers))
-        .layer(middleware::from_fn(answer_own_probes))
 }
 
 /// A router whose state is replaced while it serves: settings applied live
@@ -346,6 +360,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
         let issued = token.starts_with(paapeos_core::credentials::CREDENTIAL_PREFIX);
         let mut kind = Some(ActorKind::Person);
         let mut grant = None;
+        let mut owner = None;
         if device {
             session = state.auth.resume_credential(&token, arrived).await;
             // A program a person approved from another device; or, let in
@@ -357,15 +372,19 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
             };
             // What its approver let it read of their own things (ADR 52).
             grant = session.as_ref().and_then(|session| session.grant.clone());
+            owner = session.as_ref().map(|session| {
+                paapeos_core::credentials::holder(&session.principal.name).to_string()
+            });
         }
         let principal = if issued {
             // A credential of the internal database, checked at every
             // request: a revoked one is refused at once (ADR 22).
             match state.auth.verify_credential(&token, arrived).await {
-                Ok(Some((principal, of, granted))) => {
-                    kind = Some(of);
-                    grant = granted;
-                    Some(principal)
+                Ok(Some(verified)) => {
+                    kind = Some(verified.kind);
+                    grant = verified.grant;
+                    owner = Some(verified.owner);
+                    Some(verified.principal)
                 }
                 Ok(None) => None,
                 Err(error) => {
@@ -411,6 +430,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 mode,
                 machine: None,
                 kind,
+                owner,
                 grant,
                 generation,
             }
@@ -443,6 +463,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 mode,
                 machine: Some(machine.id),
                 kind: Some(ActorKind::Machine),
+                owner: None,
                 grant: None,
                 generation: 0,
             }
@@ -460,6 +481,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 mode,
                 machine: None,
                 kind: Some(ActorKind::Person),
+                owner: None,
                 grant: None,
                 generation: state
                     .auth

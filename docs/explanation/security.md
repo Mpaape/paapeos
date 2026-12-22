@@ -33,6 +33,7 @@ paapeOS is a control panel for one owner's lab. It is meant to be reached from a
 | A program's credential | anyone who reads the state file, a program that wants more | shown once, kept as a digest, checked at every request so a revocation takes effect at once; never a role above its issuer's ([ADR 22](../adr/0022-credentials-and-audience.md)) |
 | The devices of the house, through the internal authority they trust | whoever can get a certificate issued by it, someone on the path when a device fetches it | paapeOS never reads, keeps or returns the authority's private key; its name constraints are checked and their absence is something to look at; the Trust page and `paapeos trust` show the fingerprint to compare through a channel already trusted, and the command line refuses when it differs from the signed-in session's ([ADR 33](../adr/0033-certificates-and-reach.md)) |
 | Services that should stay in the house | anyone on the internet, through a route, a tunnel or a port forward nobody meant | every service is `house` unless an operator declares otherwise, with a reason, a confirmation, sign-in seen in front and an optional end; what publishes a service further is listed, and what paapeOS cannot read is "not known", never safe |
+| One service of the house that is private to a person or shared with some | another person of the house, their devices and agents, an operator who has no business in it | a rule in `[access]`: the caller is answered from a view of the server that was never given the service ([below](#what-a-rule-of-access-cuts-and-what-it-cannot), [ADR 49](../adr/0049-access-to-services.md)) |
 | The lab's machinery, seen by a household member | a member's device, a curious member | the `member` role: only the routes the catalog opens to members, and in them only what is in the member's audience; `403` from the inventory, the context for agents and the audit log |
 
 ### Open mode exposes everything it reads
@@ -51,6 +52,20 @@ Even in open mode, actions need an operator token.
 - Credentials of programs ([ADR 22](../adr/0022-credentials-and-audience.md)): an operator, or a person for an agent or a client of their own ([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)), issues one with a name of its own, a kind, a role up to their own and an optional expiry; the token `paapeos_cred_<id>_<secret>` is shown once, the internal database keeps the SHA-256 of the secret, compared in constant time at every request, so a revoked one is refused at its next request. One ends with its issuer when they leave the roster or their role in it changes; the credential of somebody who signs in with a provider and is not in the roster does not end with their sign-in, so an operator revokes it when they lose their group. Names cannot collide with a token of the configuration, another credential, a provider's `sso-` names or a device-approved program (`<approver>/<name>`). Issuing and revoking are audited, before and after. Audit events say through which front end they came (`via`) and carry the caller's reason, which is untrusted text: cleaned, cut to 200 characters, shown as a quotation.
 - Members: a member reaches only the routes the catalog opens to members; every other route answers `403`, so a new route is closed to them until opened on purpose, and a test walks the whole catalog as a member. The use cases then show a member only the sections and apps whose audience is `member`; an audience never lets anyone act who could not.
 - Every form that changes something carries a per-session CSRF token and is refused from another `Origin`. The JSON action endpoint accepts a browser session only with its CSRF token in `X-CSRF-Token`; the MCP action tool accepts bearer tokens only.
+
+### What a rule of access cuts, and what it cannot
+
+With rules under [`[access]`](../reference/configuration.md#access), each request is answered from a view of the server cut to its caller, chosen once, before any route: the providers, the registry, the apps and the agents the caller is not granted are not in it. A route or a tool added later is cut without knowing about it. A hidden id answers as one that does not exist, and actions need `operate` besides the role they always needed. Rules change with the settings: a saved change applies from the next request, and a stream of media that is running ends.
+
+A program has what its person has: a device approved from their account always, an agent or an app they issued a credential for where the rule says `agents = true`. A program of nobody, an installed app reading with its own secret and a reader of an open server get nothing of what has a rule.
+
+What a rule does **not** do:
+
+- **It does not close the product.** paapeOS does not stand in front of it. Whoever knows its address reaches it, and it decides by itself who gets in.
+- **It does not silence other services.** An alert, a health check, a workload, a container, a machine, a DNS record or an update may carry the name of a hidden service, because a service the reader does see says it. Hide that one too, or grant only some of its capabilities (`only`).
+- **It does not cut what the owner wrote**: the inventory, the links of `[topology]`, the names under `[network]` and the notes file are given whole to whoever reads the lab.
+- **It does not keep it from who administers the server.** Operators find every service in Settings and may change the rules, which is audited.
+- Not yet: installed apps, the event log, notifications and the audit log follow the role and the audience alone.
 
 ### Actions
 
@@ -92,6 +107,7 @@ Do not expose paapeOS to the internet.
 | Who the caller is (token, then session cookie) | `paapeos-web`, `auth` and the `identify` middleware |
 | Single sign-on: the flow and every check of the provider's answer | `paapeos_app::sso` (the network: `paapeos_providers::oidc`) |
 | Which routes need what (`public`, `read`, `act`) | `paapeos_web::routes::catalog`, listed in [the API reference](../reference/api.md#routes) |
+| Who reaches one service or link | `paapeos_core::access` (the rule), `paapeos_app::access` (the view), chosen in `paapeos-web`, `access_view` |
 | Who may act, where, and the audit | `paapeos_app::Service::restart` |
 | Security headers on every answer | `paapeos-web`, `lib.rs` (`CONTENT_SECURITY_POLICY`) |
 | Redirects only to the same host, never to `http` | `paapeos_providers::http::client` |

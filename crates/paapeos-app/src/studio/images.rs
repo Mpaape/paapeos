@@ -6,6 +6,7 @@ use super::{StudioError, StudioErrorKind};
 use crate::{section, Admission, Service};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
 use paapeos_core::ports::ProviderError;
+use paapeos_core::service::Capability;
 use paapeos_core::studio::images::{
     GenerateRequest, Generated, GeneratorEntry, GeneratorView, Image, ImageJob, ImagesView, JobTag,
     Workflow, WorkflowInfo, HISTORY,
@@ -180,6 +181,13 @@ impl Service {
             )
             .await;
         };
+        if !self.operates(&entry.service, Capability::Images) {
+            return refuse(
+                StudioErrorKind::Forbidden,
+                "you are granted to see this generator, not to use it".into(),
+            )
+            .await;
+        }
         let models = if request.model.is_some() {
             match self.ask(entry.generator.models()).await {
                 Ok(models) => models,
