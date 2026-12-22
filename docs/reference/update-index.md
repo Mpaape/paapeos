@@ -171,6 +171,56 @@ In this order; the first mistake refuses the whole index, naming the field
    each sum 64 lower-case hexadecimal digits, each address as above;
 7. no key appears twice.
 
+Then paapeOS checks who vouches for it.
+
+**The project's own index** is believed only through a signed release:
+
+1. its `id` is `paapeos` and its `release` is `v<version>`;
+2. the `SHA256SUMS` of that release is signed by the project's release
+   workflow, as for [the installers](install.md);
+3. those sums list `index.json` with the SHA-256 of the index that was read.
+
+**Any other index is not signed.** It is read over `https://` (or `http://`
+to this computer), and is refused if its `id` is `paapeos`.
+
+In both, every relative `url` is made absolute against the index's address.
+An `http://` address of this computer is accepted only in an index that was
+itself read over `http://`, so that another machine's index cannot send the
+server to its own services. One address that is not allowed refuses the whole
+index.
+
 An accepted index is then compared with the last one accepted from the same
-place, as [above](#a-newer-index). A downloaded file is used only when its
-size and SHA-256 are the ones listed.
+place, as [above](#a-newer-index).
+
+A file is refused before it is downloaded when it is above
+`[updates.limits] file_mib` or when the host announces another size. The
+download stops past the listed size, and nothing is kept unless the size and
+the SHA-256 are the ones listed; the reason gives both sums. A host that sends
+nothing for 30 seconds (`[http] timeout_seconds`, when that is longer) is
+given up. A redirect to
+another host is followed, never one from `https://` to `http://`. No
+credential is sent.
+
+## Where the project's index is, and a mirror of it
+
+`[pool.install] releases` says where the project's release files are, for the
+installers and for the index ([configuration](configuration.md#poolinstall)).
+
+| `releases` | The index | A release's files |
+|---|---|---|
+| not set, or an address that ends in `/releases/download` | `.../releases/latest/download/index.json` | `<releases>/v<version>/<file>` |
+| any other address: a mirror | `<releases>/index.json` | `<releases>/v<version>/<file>` |
+
+A mirror is a copy of the release directories with the newest release's
+`index.json` beside them:
+
+```text
+index.json
+v0.14.0/SHA256SUMS
+v0.14.0/SHA256SUMS.sigstore.json
+v0.14.0/paapeos-android-0.14.0-arm64-v8a.apk
+```
+
+The index is copied as it is, or its sum no longer holds: the files it lists
+below the project's own releases are read from the mirror. A mirror may be
+plain `http://`, because the signature and the sums are checked either way.
