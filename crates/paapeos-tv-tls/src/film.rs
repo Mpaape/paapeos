@@ -15,8 +15,9 @@ use std::io::{self, BufReader, Read, Write};
 /// a whole film.
 const PART: u64 = 4 * 1024 * 1024;
 
-/// How much is passed on at a time.
-const PIECE: usize = 64 * 1024;
+/// How much is passed on at a time: many TLS records, because each call to
+/// the player's side costs a television more than the copy it makes.
+const PIECE: usize = 256 * 1024;
 
 /// How many times a connection that ends early is opened again for one
 /// request of the player.
@@ -184,11 +185,21 @@ impl<D: Dial> Film<D> {
         })
     }
 
-    /// Reads some of the part on its way.
+    /// Reads a piece of the part on its way: a whole one, unless the part or
+    /// the connection ends before.
     fn read(&mut self, piece: &mut [u8]) -> io::Result<usize> {
         let link = self.link.as_mut().ok_or(io::ErrorKind::NotConnected)?;
         let most = usize::try_from(self.left).map_or(piece.len(), |left| left.min(piece.len()));
-        let read = link.read(&mut piece[..most])?;
+        let mut read = 0;
+        while read < most {
+            match link.read(&mut piece[read..most]) {
+                Ok(0) => break,
+                Ok(more) => read += more,
+                Err(error) if read == 0 => return Err(error),
+                // What came before it is passed on; it comes again.
+                Err(_) => break,
+            }
+        }
         if read == 0 {
             return Err(bad("truncated media"));
         }

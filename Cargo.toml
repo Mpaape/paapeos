@@ -109,3 +109,10 @@ inherits = "release"
 opt-level = "s"
 lto = "fat"
 panic = "abort"
+
+# Its worker opens a film of 80 Mbit/s and more without the processor's own
+# instructions for it: there speed matters, not size.
+[profile.tv.package.ring]
+opt-level = 3
+[profile.tv.package.rustls]
+opt-level = 3

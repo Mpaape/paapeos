@@ -48,6 +48,8 @@ pub enum Control {
     Subtitle(i32),
     /// Turn subtitles off.
     NoSubtitles,
+    /// Show the sounds and subtitles to choose from.
+    Choose,
 }
 
 #[cfg(target_arch = "wasm32")]

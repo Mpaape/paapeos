@@ -207,6 +207,20 @@ impl App {
         }
     }
 
+    /// Marks one of the sounds or subtitles as the one in use.
+    fn choose(&self, at: Position) {
+        let Some(Band::Part(Part::Row(row))) = self.bands.get(at.row) else {
+            return;
+        };
+        for column in 0..row.items.len() {
+            if let Some(item) = self.element(&draw::item_id(Position { column, ..at })) {
+                let _ = item
+                    .class_list()
+                    .toggle_with_force("chosen", column == at.column);
+            }
+        }
+    }
+
     /// Puts a class on the page, or takes it off.
     fn mark(&self, class: &str, on: bool) {
         if let Some(root) = self.document.document_element() {
@@ -407,6 +421,15 @@ impl App {
         };
         let _ = item.class_list().add_1("focus");
         self.focused = Some(id);
+        if matches!(
+            self.history.current(),
+            Place::Media(MediaTarget::Film { .. })
+        ) {
+            // Over a film nothing slides: what there is to choose shows
+            // while focus is in it.
+            self.mark("choosing", at.row > 0);
+            return;
+        }
 
         let margin = view.client_width() / 20;
         if let Some(track) = self.element(&draw::track_id(at.row)) {
@@ -487,7 +510,7 @@ fn show() {
         app.shown += 1;
         app.waiting = false;
         app.recalled = false;
-        for class in ["playing", "quiet", "paused", "busy"] {
+        for class in ["playing", "quiet", "paused", "choosing", "busy"] {
             app.mark(class, false);
         }
         let target = match app.history.current().clone() {
@@ -675,12 +698,12 @@ async fn load_media(shown: u32, server: String, target: MediaTarget, credential:
     if let MediaTarget::Film { title, .. } = &target {
         let title = title.clone();
         let answer = match media::ticket(&server, &target, credential.as_deref()).await {
-            Ok(ticket) => media::start(&server, ticket, &title, shown)
+            Ok(ticket) => media::start(&server, ticket, shown)
                 .await
                 .map_err(net::Failure::Unreadable),
             Err(failure) => Err(failure),
         };
-        open_film(shown, &server, answer);
+        open_film(shown, &server, &title, answer);
         return;
     }
     let answer = media::browse(&server, &target, credential.as_deref()).await;
@@ -721,7 +744,7 @@ async fn load_media(shown: u32, server: String, target: MediaTarget, credential:
 
 /// Shows a film that began, with its controls over it, or goes back to the
 /// page it was chosen from and says there why it did not.
-fn open_film(shown: u32, server: &str, answer: Result<Vec<Band>, net::Failure>) {
+fn open_film(shown: u32, server: &str, title: &str, answer: Result<Vec<Band>, net::Failure>) {
     enum Next {
         Nothing,
         Play,
@@ -736,11 +759,12 @@ fn open_film(shown: u32, server: &str, answer: Result<Vec<Band>, net::Failure>) 
             Ok(bands) => {
                 app.controls = Controls::shown(now());
                 app.mark("playing", true);
+                if let Some(element) = app.element("film-title") {
+                    element.set_text_content(Some(title));
+                }
+                app.restore = Some(media::PAUSE);
                 app.arrived(bands);
-                app.say(tr(
-                    "Left and right move in the film when the controls are away. Return leaves.",
-                    "Com os controles escondidos, as setas avançam e voltam. Voltar sai do filme.",
-                ));
+                app.say("");
                 Next::Play
             }
             Err(net::Failure::Status(401, _)) => {
@@ -751,7 +775,10 @@ fn open_film(shown: u32, server: &str, answer: Result<Vec<Band>, net::Failure>) 
         }
     });
     match next {
-        Some(Next::Play) => media::follow(shown),
+        Some(Next::Play) => {
+            media::mark_current();
+            media::follow(shown);
+        }
         Some(Next::SignIn) => show(),
         Some(Next::Refused(why)) => {
             back();
@@ -1434,6 +1461,7 @@ fn on_film_key(key: Key) {
             // The next time they come, the first control is in focus.
             with(|app| {
                 app.focus = Focus::new(&draw::lengths(&app.bands));
+                app.focus.restore(media::PAUSE);
                 app.show_focus();
             });
             Ok(())
@@ -1463,9 +1491,25 @@ fn activate(at: Position) {
             with(|app| app.say(&text));
         }
         Some(Act::Run(probe)) => run(probe),
+        Some(Act::Playback(Control::Choose)) => {
+            with(|app| {
+                app.focus.press(Key::Down);
+                app.show_focus();
+            });
+        }
         Some(Act::Playback(control)) => {
-            if let Err(why) = media::control(control) {
-                with(|app| app.say(&why));
+            let choice = matches!(
+                control,
+                Control::Audio(_) | Control::Subtitle(_) | Control::NoSubtitles
+            );
+            match media::control(control) {
+                Ok(()) if choice => {
+                    with(|app| app.choose(at));
+                }
+                Ok(()) => {}
+                Err(why) => {
+                    with(|app| app.say(&why));
+                }
             }
         }
         Some(Act::Back) => back(),

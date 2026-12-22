@@ -1,6 +1,7 @@
 //! Fetches catalogue pages and plays an authorized stream through `AVPlay`.
 use super::{js, net, tr};
 use crate::draw::Band;
+use crate::focus::Position;
 use crate::media::{Catalog, Control, Items, Target, Ticket};
 use crate::page::{Item, Leads, Part, Row, Shape};
 use crate::player;
@@ -393,22 +394,89 @@ pub(super) fn follow(shown: u32) {
     });
 }
 
-/// The controls every film has; the first one is in focus.
-fn transport(title: &str) -> Band {
-    row(
-        title.to_owned(),
-        [
-            (tr("Pause / resume", "Pausar / continuar"), Control::Toggle),
-            (
-                tr("Back 10 s", "Voltar 10 s"),
-                Control::Jump(-player::BACK_MS),
-            ),
-            (tr("On 30 s", "Avançar 30 s"), Control::Jump(player::ON_MS)),
-        ]
+fn shaped(title: String, shape: Shape, items: Vec<Item>) -> Band {
+    Band::Part(Part::Row(Row {
+        title,
+        note: None,
+        shape,
+        items,
+    }))
+}
+
+/// Where focus is when the controls come: on the one that pauses.
+pub(super) const PAUSE: Position = Position { row: 0, column: 1 };
+
+/// The controls of a film with these `tracks` to choose from.
+fn controls(tracks: Vec<Band>) -> Vec<Band> {
+    let mut items: Vec<Item> = [
+        (
+            tr("Back 10 s", "Voltar 10 s"),
+            Control::Jump(-player::BACK_MS),
+        ),
+        (tr("Pause / resume", "Pausar / continuar"), Control::Toggle),
+        (tr("On 30 s", "Avançar 30 s"), Control::Jump(player::ON_MS)),
+    ]
+    .into_iter()
+    .map(|(label, control)| link(label.to_owned(), Leads::Playback(control)))
+    .collect();
+    if !tracks.is_empty() {
+        items.push(link(
+            tr("Sound and subtitles", "Áudio e legendas").to_owned(),
+            Leads::Playback(Control::Choose),
+        ));
+    }
+    let mut bands = vec![shaped(String::new(), Shape::Control, items)];
+    bands.extend(tracks);
+    bands
+}
+
+/// Marks the sound and the subtitles the player uses now.
+pub(super) fn mark_current() {
+    let Ok(player) = avplay() else {
+        return;
+    };
+    let Ok(current) = js::call(&player, "getCurrentStreamInfo", &[]) else {
+        return;
+    };
+    let current: Vec<(String, i32)> = current
+        .dyn_ref::<Array>()
         .into_iter()
-        .map(|(label, control)| link(label.to_owned(), Leads::Playback(control)))
-        .collect(),
-    )
+        .flat_map(Array::iter)
+        .filter_map(|track| {
+            let index = js::member(&track, "index")?.as_f64()? as i32;
+            Some((js::text(&track, "type")?, index))
+        })
+        .collect();
+    super::with(|app| {
+        let used = |kind: &str, index: i32| current.iter().any(|(k, i)| k == kind && *i == index);
+        let chosen: Vec<Position> = app
+            .bands
+            .iter()
+            .enumerate()
+            .filter_map(|(row, band)| match band {
+                Band::Part(Part::Row(part)) => Some((row, part)),
+                _ => None,
+            })
+            .flat_map(|(row, part)| {
+                part.items
+                    .iter()
+                    .enumerate()
+                    .map(move |(column, item)| (Position { row, column }, &item.leads))
+            })
+            .filter(|(_, leads)| match leads {
+                Leads::Playback(Control::Audio(index)) => used("AUDIO", *index),
+                Leads::Playback(Control::Subtitle(index)) => used("TEXT", *index),
+                Leads::Playback(Control::NoSubtitles) => {
+                    !current.iter().any(|(kind, _)| kind == "TEXT")
+                }
+                _ => false,
+            })
+            .map(|(at, _)| at)
+            .collect();
+        for at in chosen {
+            app.choose(at);
+        }
+    });
 }
 
 /// A language as the viewer calls it, from the code a file carries (`eng`,
@@ -480,7 +548,7 @@ fn tracks(player: &JsValue) -> Vec<Band> {
     let mut bands = Vec::new();
     // One sound is no choice.
     if audio.len() > 1 {
-        bands.push(row(tr("Sound", "Áudio").into(), audio));
+        bands.push(shaped(tr("Sound", "Áudio").into(), Shape::Track, audio));
     }
     if !subtitles.is_empty() {
         subtitles.insert(
@@ -490,7 +558,11 @@ fn tracks(player: &JsValue) -> Vec<Band> {
                 Leads::Playback(Control::NoSubtitles),
             ),
         );
-        bands.push(row(tr("Subtitles", "Legendas").into(), subtitles));
+        bands.push(shaped(
+            tr("Subtitles", "Legendas").into(),
+            Shape::Track,
+            subtitles,
+        ));
     }
     bands
 }
@@ -499,7 +571,7 @@ fn cancelled() -> String {
     tr("Playback was cancelled.", "Reprodução cancelada.").to_owned()
 }
 
-async fn browser_play(ticket: &Ticket, title: &str, shown: u32) -> Result<Vec<Band>, String> {
+async fn browser_play(ticket: &Ticket, shown: u32) -> Result<Vec<Band>, String> {
     let video = video_element().ok_or_else(|| "Missing video surface.".to_owned())?;
     video.set_src(&ticket.path);
     let failed = || {
@@ -519,19 +591,14 @@ async fn browser_play(ticket: &Ticket, title: &str, shown: u32) -> Result<Vec<Ba
         return Err(failed());
     }
     video.set_hidden(false);
-    Ok(vec![transport(title)])
+    Ok(controls(Vec::new()))
 }
 
 /// Opens a film and gives its controls once it moves: until then the page it
 /// was chosen from stays on the screen, so there is no black in between.
-pub(super) async fn start(
-    server: &str,
-    ticket: Ticket,
-    title: &str,
-    shown: u32,
-) -> Result<Vec<Band>, String> {
+pub(super) async fn start(server: &str, ticket: Ticket, shown: u32) -> Result<Vec<Band>, String> {
     if ticket.cookie.is_empty() {
-        return browser_play(&ticket, title, shown).await;
+        return browser_play(&ticket, shown).await;
     }
     let here = || super::with(|app| app.shown == shown).unwrap_or(false);
     let player = avplay()?;
@@ -615,9 +682,7 @@ pub(super) async fn start(
         if !here() {
             return Err(cancelled());
         }
-        let mut bands = vec![transport(title)];
-        bands.extend(tracks(&player));
-        Ok(bands)
+        Ok(controls(tracks(&player)))
     }
     .await;
     if result.is_err() && here() {
@@ -663,7 +728,9 @@ pub(super) fn control(control: Control) -> Result<(), String> {
                 video.set_current_time(at.max(0.0));
                 return Ok(());
             }
-            Control::Audio(_) | Control::Subtitle(_) | Control::NoSubtitles => return Ok(()),
+            Control::Audio(_) | Control::Subtitle(_) | Control::NoSubtitles | Control::Choose => {
+                return Ok(())
+            }
         };
         if play {
             let _promise = video.play().map_err(|e| js::describe(&e))?;
@@ -695,6 +762,8 @@ pub(super) fn control(control: Control) -> Result<(), String> {
             js::call(&player, "setSilentSubtitle", &[true.into()])?;
             clear_subtitle();
         }
+        // Only moves focus, which is the application's.
+        Control::Choose => {}
     }
     Ok(())
 }

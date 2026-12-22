@@ -217,21 +217,58 @@ body:has(.menu) #title { margin-left: -0.55rem; }
 #native-video, #browser-video { border: 0; }
 html.playing, html.playing body { background: transparent; }
 html.playing body { padding: 0; }
+html.playing #bands { transform: none !important; }
 html.playing #native-video { display: block; position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; }
 #browser-video:not([hidden]) { display: block; position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; object-fit: contain; background: #000; }
 html.playing #top { display: none; }
-html.playing #view { position: fixed; left: 0; right: 0; bottom: 0; margin: 0; padding: 6rem 4.8rem 4rem;
-  background: linear-gradient(0deg, #050912f7 60%, #05091200); transition: opacity 0.25s ease-out; }
-html.playing #hint { position: fixed; left: 4.8rem; bottom: 1.3rem; transition: opacity 0.25s ease-out; }
-html.quiet #view, html.quiet #hint { opacity: 0; }
-html.playing #film { display: flex; align-items: center; gap: 1.4rem; margin-bottom: 0.7rem; font: 600 1.25rem "Consolas", monospace; }
-#film-line { flex: 1; height: 0.4rem; background: #ffffff33; }
-#film-done { width: 0; height: 100%; background: var(--accent); }
-html.paused #film-done { background: #ff3865; }
-html.playing .row .track { padding: 0.55rem 0; }
-html.playing .poster { width: auto; min-height: 0; padding: 0.75rem 1.5rem; background: var(--raised); }
-html.playing .poster h3 { font-size: 1.35rem; white-space: nowrap; }
-html.playing #subtitle { display: block; position: fixed; bottom: 32rem; left: 8vw; right: 8vw; text-align: center; font-size: 2.5rem; line-height: 1.25; color: white; text-shadow: 0 0 0.3rem black, 0.1rem 0.1rem 0.4rem black; white-space: pre-line; pointer-events: none; transition: bottom 0.25s ease-out; }
+/* The controls are light on the picture: a thin line, white pictures with no
+   frame, and nothing else until somebody asks for the sounds and subtitles. */
+html.playing::before { content: ""; position: fixed; inset: 0 0 auto 0; height: 13rem; pointer-events: none;
+  background: linear-gradient(180deg, #000000a6, #00000000); transition: opacity 0.3s ease-out; }
+html.playing #view { position: fixed; inset: auto 0 0 0; margin: 0; padding: 10rem 5.4rem 2.6rem; overflow: visible;
+  background: linear-gradient(0deg, #000000d4 0%, #00000085 48%, #00000000); transition: opacity 0.3s ease-out, transform 0.3s ease-out; }
+html.quiet #view { opacity: 0; transform: translateY(1.4rem); }
+html.quiet::before { opacity: 0; }
+html.playing #hint { position: fixed; left: 5.4rem; top: 6.4rem; color: #fff; }
+#film-title { display: none; }
+html.playing #film-title { display: block; position: fixed; left: 5.4rem; top: 2.7rem; font-size: 2.4rem; font-weight: 650;
+  letter-spacing: -0.02em; text-shadow: 0 0.1rem 0.7rem #000000b0; }
+html.quiet #film-title { opacity: 0; }
+html.playing #film { display: flex; align-items: center; gap: 1.5rem; font-size: 1.3rem; font-weight: 550; font-variant-numeric: tabular-nums; }
+#film-line { flex: 1; height: 0.3rem; border-radius: 1rem; background: #ffffff47; }
+#film-done { position: relative; width: 0; height: 100%; border-radius: 1rem; background: var(--accent); }
+#film-done::after { content: ""; position: absolute; right: -0.45rem; top: 50%; width: 0.95rem; height: 0.95rem; margin-top: -0.475rem;
+  border-radius: 50%; background: #fff; }
+.controls { padding: 0; }
+.controls .track { position: relative; justify-content: center; align-items: center; gap: 2.2rem; padding: 0.9rem 0 0.5rem; }
+.control { width: 4.4rem; height: 4.4rem; padding: 0; border-radius: 50%; background: none; color: #fff; overflow: visible;
+  transition: background-color 0.15s, color 0.15s, transform 0.15s; }
+.control h3 { font-size: 0; }
+.control::before { content: ""; position: absolute; inset: 0.95rem; background: currentColor;
+  -webkit-mask: var(--picture) center / contain no-repeat; mask: var(--picture) center / contain no-repeat; }
+.control.toggle { width: 5.4rem; height: 5.4rem; }
+.control.toggle::before { inset: 1.25rem; }
+.control.toggle { --picture: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='5' y='3' width='5' height='18' rx='1.2'/%3E%3Crect x='14' y='3' width='5' height='18' rx='1.2'/%3E%3C/svg%3E"); }
+html.paused .control.toggle { --picture: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 3.6v16.8a1 1 0 0 0 1.5.86l14-8.4a1 1 0 0 0 0-1.72l-14-8.4A1 1 0 0 0 6 3.6z'/%3E%3C/svg%3E"); }
+.control.back { --picture: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.5 1.5 4 5l3.500 3.500M4 5h8a8.500 8.500 0 1 1-8.500 8.500'/%3E%3Ctext x='12' y='17' text-anchor='middle' font-family='Arial' font-size='7.500' font-weight='700' fill='%23000' stroke='none'%3E10%3C/text%3E%3C/svg%3E"); }
+.control.on { --picture: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M16.500 1.500 20 5l-3.500 3.500M20 5h-8a8.500 8.500 0 1 0 8.500 8.500'/%3E%3Ctext x='12' y='17' text-anchor='middle' font-family='Arial' font-size='7.500' font-weight='700' fill='%23000' stroke='none'%3E30%3C/text%3E%3C/svg%3E"); }
+.control.choose { --picture: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 4h16a1.500 1.500 0 0 1 1.500 1.500v10a1.500 1.500 0 0 1-1.500 1.500h-8l-5 4v-4H4a1.500 1.500 0 0 1-1.500-1.500v-10A1.500 1.500 0 0 1 4 4zM6.500 12.500h5M14 12.500h3.500M6.500 8.800h3M12 8.800h5.500'/%3E%3C/svg%3E");
+  position: absolute; right: 0; width: auto; height: 3.6rem; border-radius: 2rem; padding: 0 1.5rem 0 4.1rem; display: flex; align-items: center; }
+.control.choose::before { inset: 0.85rem auto 0.85rem 1.3rem; width: 1.9rem; }
+.control.choose h3 { font-size: 1.3rem; font-weight: 600; white-space: nowrap; }
+.item.control.focus { background: #fff; color: #0a0e16; outline-color: transparent; box-shadow: none; transform: scale(1.06); }
+.choices { display: none; }
+html.choosing .choices { display: flex; align-items: baseline; gap: 1.6rem; padding: 0.35rem 0; }
+.choices h2 { flex: none; width: 8.5rem; font-size: 1.25rem; font-weight: 600; color: #ffffffa8; }
+.choices h2::before { display: none; }
+.choices .track { gap: 0.7rem; padding: 0; flex-wrap: wrap; }
+.choice { background: none; border-radius: 2rem; padding: 0.5rem 1.2rem; color: #ffffffcc; }
+.choice h3 { font-size: 1.3rem; font-weight: 550; white-space: nowrap; }
+.choice.chosen { color: var(--accent); }
+.choice.chosen h3::before { content: "\2713\00a0\00a0"; }
+.item.choice.focus { background: #fff; color: #0a0e16; outline-color: transparent; box-shadow: none; transform: none; }
+html.playing #subtitle { display: block; position: fixed; bottom: 14.5rem; left: 8vw; right: 8vw; text-align: center; font-size: 2.5rem; line-height: 1.25; color: white; text-shadow: 0 0 0.3rem black, 0.1rem 0.1rem 0.4rem black; white-space: pre-line; pointer-events: none; transition: bottom 0.25s ease-out; }
+html.choosing #subtitle { bottom: 21rem; }
 html.quiet #subtitle { bottom: 4rem; }
 
 /* The next screen is on its way: the one before it stays, under a line that

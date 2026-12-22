@@ -35,7 +35,29 @@ extern "C" {
 const LOOK_MS: i32 = 100;
 const LOOKS: u32 = 100;
 
-struct Tcp(i32);
+/// How much is taken from the network at once. The TLS library asks for 4 KB
+/// at a time, and a call out of WebAssembly costs a television as much as
+/// copying far more: a film of 80 Mbit/s came too slowly for that alone.
+const INBOX: usize = 256 * 1024;
+
+/// A socket, closed when it goes, and read in large pieces.
+struct Tcp {
+    fd: i32,
+    inbox: Vec<u8>,
+    from: usize,
+    to: usize,
+}
+
+impl Tcp {
+    fn new(fd: i32) -> Tcp {
+        Tcp {
+            fd,
+            inbox: Vec::new(),
+            from: 0,
+            to: 0,
+        }
+    }
+}
 
 fn size(result: Result<i32, JsValue>) -> io::Result<usize> {
     let n = result.map_err(|_| io::Error::other("TCP socket error"))?;
@@ -45,13 +67,21 @@ fn size(result: Result<i32, JsValue>) -> io::Result<usize> {
 
 impl Read for Tcp {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        size(recv(self.0, buf, 0))
+        if self.from == self.to {
+            self.inbox.resize(INBOX, 0);
+            self.from = 0;
+            self.to = size(recv(self.fd, &mut self.inbox, 0))?;
+        }
+        let read = buf.len().min(self.to - self.from);
+        buf[..read].copy_from_slice(&self.inbox[self.from..self.from + read]);
+        self.from += read;
+        Ok(read)
     }
 }
 
 impl Write for Tcp {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        size(send(self.0, buf, 0))
+        size(send(self.fd, buf, 0))
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -61,7 +91,7 @@ impl Write for Tcp {
 
 impl Drop for Tcp {
     fn drop(&mut self) {
-        let _ = close(self.0);
+        let _ = close(self.fd);
     }
 }
 
@@ -107,7 +137,7 @@ impl Server {
         let conn = ClientConnection::new(config.into(), ServerName::try_from(self.host.clone())?)?;
         let fd = connectServer(&self.host, self.port)
             .map_err(|_| JsError::new("cannot reach TLS server"))?;
-        Ok(StreamOwned::new(conn, Tcp(fd)))
+        Ok(StreamOwned::new(conn, Tcp::new(fd)))
     }
 }
 
@@ -174,13 +204,13 @@ fn playback(server: Server, ask: Request<'_>) -> Result<String, JsError> {
     let request = relay::upstream(&server.origin, &ask.url, &ask.cookie)?;
     let mut film = Film::new(server, request);
     let error = |_| JsError::new("loopback unavailable");
-    let listener = Tcp(listenLocal().map_err(error)?);
-    let port = localPort(listener.0).map_err(error)?;
+    let listener = Tcp::new(listenLocal().map_err(error)?);
+    let port = localPort(listener.fd).map_err(error)?;
     let mut quiet = 0;
     // One player owns this worker. The UI terminates it on stop, exit or
     // replacement. Polling lets the runtime interrupt an idle worker.
     loop {
-        let fd = acceptLocal(listener.0).map_err(error)?;
+        let fd = acceptLocal(listener.fd).map_err(error)?;
         if fd < 0 {
             // Nobody waits: the moment to leave the connection ready.
             film.drop_rest();
@@ -191,7 +221,7 @@ fn playback(server: Server, ask: Request<'_>) -> Result<String, JsError> {
             continue;
         }
         quiet = 0;
-        let mut client = Tcp(fd);
+        let mut client = Tcp::new(fd);
         let request = http::read_head(
             &mut std::io::BufReader::new(&mut client),
             relay::MAX_REQUEST,
@@ -206,11 +236,11 @@ fn playback(server: Server, ask: Request<'_>) -> Result<String, JsError> {
         // A film is read in parts, and a player asks for the next one before
         // it closes the last: moving in a film, or only opening one, takes
         // several. The newest is the one it waits for.
-        let player = client.0;
+        let player = client.fd;
         let ready = || {
             let failed = |_| io::Error::other("TCP socket error");
             for _ in 0..LOOKS {
-                if anotherWaits(listener.0).map_err(failed)? {
+                if anotherWaits(listener.fd).map_err(failed)? {
                     return Err(io::ErrorKind::ConnectionReset.into());
                 }
                 if takesMore(player, LOOK_MS).map_err(failed)? {
