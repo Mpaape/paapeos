@@ -130,16 +130,15 @@ impl ClientError {
     /// Whether the connection failed only because nobody this client trusts
     /// signed the server's certificate, which trusting its authority
     /// ([`ClientConfig::extra_ca_pem`](crate::ClientConfig::extra_ca_pem))
-    /// repairs. An authority made again under the same name counts: its
-    /// signatures do not match the one that is trusted. A certificate that
-    /// expired, or is for another name, does not.
+    /// repairs. A certificate that expired, or is for another name, does not
+    /// count. Nor does a signature that does not match: an authority made
+    /// again under the same name gives it, but so does a server that does
+    /// not hold its certificate's key, where trusting more repairs nothing.
     #[must_use]
     pub fn untrusted_authority(&self) -> bool {
         // The TLS library's own words are all the HTTP client passes on.
         matches!(self, ClientError::Unreachable(reason)
-            if ["UnknownIssuer", "BadSignature"]
-                .iter()
-                .any(|why| reason.ends_with(&format!("invalid peer certificate: {why}"))))
+            if reason.ends_with("invalid peer certificate: UnknownIssuer"))
     }
 
     /// The action catalog's error envelope, when the call was one of its.
@@ -268,7 +267,7 @@ mod tests {
     fn only_an_unknown_signer_is_an_untrusted_authority() {
         let failed = |why: &str| ClientError::Unreachable(format!("connection failed: {why}"));
         assert!(failed("invalid peer certificate: UnknownIssuer").untrusted_authority());
-        assert!(failed("invalid peer certificate: BadSignature").untrusted_authority());
+        assert!(!failed("invalid peer certificate: BadSignature").untrusted_authority());
         assert!(!failed("invalid peer certificate: NotValidForName").untrusted_authority());
         assert!(!failed("connection refused").untrusted_authority());
         assert!(!ClientError::Timeout("/UnknownIssuer".into()).untrusted_authority());

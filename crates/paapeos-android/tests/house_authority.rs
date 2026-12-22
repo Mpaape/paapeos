@@ -7,6 +7,8 @@ use paapeos_android::bridge::Bridge;
 use paapeos_android::page::Problem;
 use paapeos_client::{Client, ClientError, Url};
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, DnType, IsCa, KeyPair};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::sign::{CertifiedKey, SingleCertAndKey};
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -37,6 +39,14 @@ async fn serve(authority: &Authority, name: &str, until: i32) -> String {
     params.not_before = rcgen::date_time_ymd(2001, 1, 1);
     params.not_after = rcgen::date_time_ymd(until, 1, 1);
     let certificate = params.signed_by(&key, authority).unwrap();
+    present(certificate.der().clone(), &key).await
+}
+
+/// A server that shows `certificate` and signs with `key`, its own or not.
+async fn present(certificate: CertificateDer<'static>, key: &KeyPair) -> String {
+    let key = PrivateKeyDer::try_from(key.serialize_der()).unwrap();
+    let key = rustls::crypto::ring::sign::any_supported_type(&key).unwrap();
+    let shown = CertifiedKey::new(vec![certificate], key);
     #[allow(deprecated)]
     let config = rustls::ServerConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
@@ -44,11 +54,7 @@ async fn serve(authority: &Authority, name: &str, until: i32) -> String {
     .with_safe_default_protocol_versions()
     .unwrap()
     .with_no_client_auth()
-    .with_single_cert(
-        vec![certificate.der().clone()],
-        rustls::pki_types::PrivateKeyDer::try_from(key.serialize_der()).unwrap(),
-    )
-    .unwrap();
+    .with_cert_resolver(Arc::new(SingleCertAndKey::from(shown)));
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("https://{}/", listener.local_addr().unwrap());
@@ -91,15 +97,34 @@ async fn the_installed_authority_and_no_other_reaches_the_server() {
     let server = serve(&house, "127.0.0.1", 2100).await;
     assert_eq!(ask(&server, installed(&house)).await.unwrap(), "open");
 
-    // None installed, and one of the same name made with another key.
-    for authorities in [None, installed(&authority())] {
+    let error = ask(&server, None).await.unwrap_err();
+    assert!(error.untrusted_authority(), "{error}");
+    let url = server.clone();
+    assert_eq!(Problem::client(&server, &error), Problem::Untrusted { url });
+}
+
+#[tokio::test]
+async fn a_signature_that_does_not_match_is_refused_with_its_reason() {
+    let house = authority();
+    let server = serve(&house, "127.0.0.1", 2100).await;
+    // The genuine certificate, shown by who does not hold its key.
+    let mut params = CertificateParams::new(vec!["127.0.0.1".to_owned()]).unwrap();
+    params.not_after = rcgen::date_time_ymd(2100, 1, 1);
+    let key = KeyPair::generate().unwrap();
+    let genuine = params.signed_by(&key, &house).unwrap().der().clone();
+    let stolen = present(genuine, &KeyPair::generate().unwrap()).await;
+    for (server, authorities) in [
+        (stolen, installed(&house)),
+        // An authority of the same name, made with another key.
+        (server, installed(&authority())),
+    ] {
         let error = ask(&server, authorities).await.unwrap_err();
-        assert!(error.untrusted_authority(), "{error}");
-        assert_eq!(
-            Problem::client(&server, &error),
-            Problem::Untrusted {
-                url: server.clone()
-            }
+        // TLS says the same of both, so neither is told to install anything.
+        let problem = Problem::client(&server, &error);
+        assert!(
+            matches!(&problem, Problem::Unreachable { reason, .. }
+                if reason.ends_with("invalid peer certificate: BadSignature")),
+            "{problem:?}"
         );
     }
 }
