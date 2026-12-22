@@ -1,9 +1,10 @@
 #!/bin/sh
 # Installs the paapeOS agent as a service of this machine (Linux or macOS),
-# or in the terminal app Termux of an Android phone, or removes it and everything it made. A paapeOS server serves this file at
-# /install, with the block below filled in from a release whose signature it
-# checked; the enrolment page gives the line that checks this file and runs
-# it. What it does and why: docs/adr/0043-installers.md.
+# or in the terminal app Termux of an Android phone, or removes it and
+# everything it made. A paapeOS server serves this file at /install, with
+# the block below filled in from a release whose signature it checked; the
+# enrolment page gives the line that checks this file and runs it. What it
+# does and why: docs/adr/0043-installers.md.
 #
 #   sh install.sh --url https://paapeos.example.org [paapeos-agent install options]
 #   sh install.sh --uninstall

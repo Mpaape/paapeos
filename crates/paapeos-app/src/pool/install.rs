@@ -620,16 +620,23 @@ mod tests {
         std::fs::write(&script, &scripts.unix.body).unwrap();
         let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
         let run = |args: &[&str]| {
-            let status = Command::new("sh")
+            let output = Command::new("sh")
                 .arg(&script)
                 .args(args)
                 .env("PATH", &path)
                 .env("PREFIX", &prefix)
-                .status()
+                .output()
                 .unwrap();
-            assert!(status.success(), "{args:?}: {status}");
+            let said = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{args:?}: {said}");
+            String::from_utf8(output.stdout).unwrap()
         };
         let kept = prefix.join("bin/paapeos-agent");
+
+        // The help is the script's first comment, whole, and none of its code.
+        let help = run(&["--help"]);
+        assert!(help.starts_with("Installs the paapeOS agent"), "{help}");
+        assert!(help.ends_with("paapeos-agent itself.\n"), "{help}");
 
         run(&["--url", "https://paapeos.example.org"]);
         assert!(kept.exists(), "the boot script names this file");
