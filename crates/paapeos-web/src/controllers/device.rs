@@ -299,7 +299,12 @@ pub(crate) async fn api_enrol(State(state): State<Shared>, request: Request) -> 
     let Ok(Json(form)) = Json::<Redemption>::from_request(request, &state).await else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    match state.auth.enrol_device(&form.ticket, &by).await {
+    let notice = admission_notice(&state);
+    match state
+        .auth
+        .enrol_device(&form.ticket, &by, notice.as_ref())
+        .await
+    {
         Ok(Collected::Credential(credential)) => Json(credential).into_response(),
         Err(DeviceLoginError::Refused(DeviceError::NotFound)) | Ok(_) => refusal(
             StatusCode::GONE,
@@ -364,7 +369,12 @@ pub(crate) async fn enrol_redeem(
         Ok(Form(form)) => form.ticket,
         Err(_) => String::new(),
     };
-    match state.auth.enrol_device(ticket.trim(), &by).await {
+    let notice = admission_notice(&state);
+    match state
+        .auth
+        .enrol_device(ticket.trim(), &by, notice.as_ref())
+        .await
+    {
         Ok(Collected::Cookie(cookie)) => {
             with_cookie(Redirect::to("/").into_response(), &cookie.header())
         }
