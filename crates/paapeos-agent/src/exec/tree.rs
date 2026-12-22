@@ -161,7 +161,7 @@ fn signal_group(pid: u32, signal: nix::sys::signal::Signal) {
 /// processor time of a process grows with how busy the machine is (on a
 /// loaded Windows machine, measuring every process took tens of seconds),
 /// so that is only measured for the processes of an attempt
-/// ([`refresh_usage`]). Killing a tree needs only this.
+/// ([`refresh_usage`]).
 pub fn refresh_parents(system: &mut System) {
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
 }
