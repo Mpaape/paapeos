@@ -14,6 +14,7 @@ pub mod games;
 pub mod home;
 pub mod identity;
 pub mod media_catalog;
+pub mod media_players;
 pub mod media_requests;
 pub mod messages;
 pub mod model;
