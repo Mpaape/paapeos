@@ -105,6 +105,7 @@ impl ReachEnforcer for Enforcer {
             }],
             refusal,
             cut_off: vec![],
+            until_reload: false,
         })
     }
     async fn apply(&self, _: &Plan) -> ProviderResult<()> {

@@ -171,12 +171,12 @@ fn hosts(rule: &str) -> Vec<String> {
 
 /// The network each entry of a list names, or `None` when one of them
 /// cannot be read: a list known in part would look narrower than it is.
-fn networks(list: &[String]) -> Option<Vec<Network>> {
+pub(super) fn networks(list: &[String]) -> Option<Vec<Network>> {
     list.iter().map(|entry| Network::parse(entry)).collect()
 }
 
 /// What both lists let in, when something is; the first otherwise.
-fn both(first: Vec<Network>, second: &[Network]) -> Vec<Network> {
+pub(super) fn both(first: Vec<Network>, second: &[Network]) -> Vec<Network> {
     let mut out: Vec<Network> = Vec::new();
     for a in &first {
         for b in second {
@@ -200,7 +200,7 @@ fn both(first: Vec<Network>, second: &[Network]) -> Vec<Network> {
 }
 
 /// `address` as a route writes it: IPv6 in brackets.
-fn written(address: IpAddr) -> String {
+pub(super) fn written(address: IpAddr) -> String {
     match address {
         IpAddr::V4(v4) => v4.to_string(),
         IpAddr::V6(v6) => format!("[{v6}]"),
@@ -231,7 +231,7 @@ pub fn front_address(given: &str) -> Result<String, String> {
 }
 
 /// The address of the API's own machine, when its URL has it.
-fn machine(url: &str) -> Option<IpAddr> {
+pub(super) fn machine(url: &str) -> Option<IpAddr> {
     let url = Url::parse(url).ok()?;
     let host = url.host_str()?;
     host.trim_start_matches('[')
@@ -593,7 +593,7 @@ fn path_of(dir: &Path, object: &str) -> Option<PathBuf> {
 }
 
 /// Whether `text` is an id a service may have, so a plain file name too.
-fn is_id(text: &str) -> bool {
+pub(super) fn is_id(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= 100
         && text
@@ -856,6 +856,7 @@ impl ReachEnforcer for Traefik {
             changes: Vec::new(),
             refusal: None,
             cut_off: Vec::new(),
+            until_reload: false,
         };
         let narrows = target.reach != Reach::Internet;
         if narrows && target.house.networks.is_empty() {
