@@ -41,7 +41,7 @@ pub const CAPABILITIES_MAX: usize = 16;
 
 /// A text in English with optional Spanish and Portuguese translations.
 /// The reader's language is used when present, English otherwise.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Translations {
     /// Spanish.
     #[serde(default, skip_serializing_if = "Option::is_none")]

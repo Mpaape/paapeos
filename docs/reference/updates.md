@@ -4,6 +4,8 @@ What paapeOS knows about what is installed, what is newer and what is
 vulnerable, and how it applies updates. The design is
 [ADR 34](../adr/0034-updates.md); setting it up is
 [Keep the lab patched](../how-to/keep-the-lab-patched.md).
+Apps and programs get their newer versions from an index, one JSON file:
+[the update index](update-index.md) ([ADR 59](../adr/0059-updates-of-apps-and-programs.md)).
 
 ## Items
 

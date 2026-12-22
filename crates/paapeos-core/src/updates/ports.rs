@@ -1,11 +1,15 @@
 //! The ports of updates. Each is implemented by adapters in
 //! `paapeos-providers`; the use case never knows which.
 
+use super::index::{Index, IndexError, IndexFile};
 use super::packages::PackageReport;
 use super::{Advisory, Coverage, ImageRef, InstalledItem, ItemHealth, ItemRef};
 use crate::ports::ProviderResult;
 use async_trait::async_trait;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 /// What is installed. A **read** port.
 #[async_trait]
@@ -176,4 +180,121 @@ pub trait ChangeProposer: Send + Sync {
     ///
     /// When the forge refuses, or the file does not hold `old`.
     async fn propose(&self, change: &ProposedChange) -> ProviderResult<String>;
+}
+
+/// Which index to read (ADR 59).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum IndexPlace {
+    /// The project's own, at the release source the configuration names.
+    Project,
+    /// Somebody else's.
+    Other {
+        /// Where its file is.
+        address: String,
+    },
+}
+
+/// Why a read index is believed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Trust {
+    /// The signed sums of a release of the project list it.
+    Signed {
+        /// Who signed them.
+        signer: String,
+        /// The release.
+        release: String,
+    },
+    /// Nothing signs it: it is as trustworthy as its address and whoever
+    /// serves it. Every screen that shows it says so.
+    Unsigned,
+}
+
+/// An index as it was read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ReadIndex {
+    /// The index, with every file's address absolute.
+    pub index: Index,
+    /// Where it was read from.
+    pub address: String,
+    /// Why it is believed.
+    pub trust: Trust,
+}
+
+/// One file to read, and what it must be.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FileAt {
+    /// Its absolute address.
+    pub address: String,
+    /// Its size in bytes.
+    pub size: u64,
+    /// Its SHA-256, 64 lower-case hexadecimal digits.
+    pub sha256: String,
+}
+
+impl From<&IndexFile> for FileAt {
+    /// The file of a [read](ReadIndex) index, whose address is absolute.
+    fn from(file: &IndexFile) -> FileAt {
+        FileAt {
+            address: file.url.clone(),
+            size: file.size,
+            sha256: file.sha256.clone(),
+        }
+    }
+}
+
+/// Why an index or one of its files was not taken. The text is the reason a
+/// person reads; it may name an address inside the network, so only
+/// operators see it.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum IndexFailure {
+    /// It could not be fetched.
+    #[error("{0}")]
+    Unreachable(String),
+    /// What should vouch for it does not.
+    #[error("{0}")]
+    NotTrusted(String),
+    /// It is not an index, or it names an address that is not allowed.
+    #[error("{0}")]
+    Invalid(String),
+    /// A file is not the size or the SHA-256 the index gives.
+    #[error("{0}")]
+    Mismatch(String),
+    /// It is larger than the limits allow.
+    #[error("{0}")]
+    TooLarge(String),
+}
+
+impl From<IndexError> for IndexFailure {
+    fn from(error: IndexError) -> IndexFailure {
+        IndexFailure::Invalid(error.to_string())
+    }
+}
+
+/// Where indexes and their files are read. A **read** port, outbound.
+#[async_trait]
+pub trait Indexes: Send + Sync {
+    /// The index at `place`, checked, with every address absolute.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be fetched, is not trusted or is not a valid index.
+    async fn read(&self, place: &IndexPlace) -> Result<ReadIndex, IndexFailure>;
+
+    /// A small file (at most 1 MiB, such as a manifest), once its size and
+    /// SHA-256 are the ones of `file`.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be fetched, or is not that file.
+    async fn bytes(&self, file: &FileAt) -> Result<Vec<u8>, IndexFailure>;
+
+    /// Writes `file` to `to`, only once its size and SHA-256 are the ones of
+    /// `file`; on failure `to` is left as it was.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be fetched or written, or is not that file.
+    async fn save(&self, file: &FileAt, to: &Path) -> Result<(), IndexFailure>;
 }
