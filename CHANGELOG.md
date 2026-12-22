@@ -70,6 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Games, photos and image generation were tried against a real RomM, Immich and ComfyUI, and two defects repaired ([#46](https://github.com/Mpaape/paapeos/issues/46)):
   - A person's newest photos, and what a search finds, no longer come short or empty when a partner who shares their Immich timeline has newer ones.
   - An image job of ComfyUI that ends in the moment it is asked for is no longer said not to exist, nor listed twice.
+- Ways in from outside were tried against a real Headscale and a real wg-easy, each with a device that joined, and one defect repaired ([#46](https://github.com/Mpaape/paapeos/issues/46)):
+  - Taking a device out of wg-easy that is not there says so. wg-easy answers success for any id, so it was reported as done.
 
 ### Security
 
