@@ -271,7 +271,8 @@ async fn send(command: reqwest::RequestBuilder) -> ProviderResult<()> {
     };
     match response.status().as_u16() {
         200..=299 => {}
-        404 | 410 => return Err(ProviderError::NotFound(GONE.into())),
+        // The server does not know the player any more: nobody said no.
+        404 | 410 => return Err(ProviderError::Unreachable(GONE.into())),
         408 | 502..=504 => return Err(ProviderError::Timeout(GONE.into())),
         code => return Err(refused(code)),
     }

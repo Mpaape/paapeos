@@ -264,7 +264,10 @@ async fn a_player_that_refused_and_one_that_is_gone_read_differently() {
         assert!(error.message().contains("refused"), "{error:?}");
     }
     let closed = outcome(Some((404, ""))).await;
-    assert!(matches!(closed, ProviderError::NotFound(_)), "{closed:?}");
+    assert!(
+        matches!(closed, ProviderError::Unreachable(_)),
+        "{closed:?}"
+    );
     for command in [Some((504, "")), None] {
         let silent = outcome(command).await;
         assert!(matches!(silent, ProviderError::Timeout(_)), "{silent:?}");
