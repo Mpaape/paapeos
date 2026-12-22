@@ -55,8 +55,8 @@ on told(part)
 end told
 
 on run {pid}
-  tell application "System Events" to set front to window 1 of (first process whose unix id is (pid as integer))
-  return my told(front)
+  tell application "System Events" to set seen to window 1 of (first process whose unix id is (pid as integer))
+  return my told(seen)
 end run
 EOF
 }

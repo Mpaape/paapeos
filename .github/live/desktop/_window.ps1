@@ -39,7 +39,9 @@ switch ($Do) {
         $image.Save($What, [Drawing.Imaging.ImageFormat]::Bmp)
     }
     'type' {
-        $window.SetFocus()
+        # The page in the window: the window itself takes no focus.
+        $page = New-Object Windows.Automation.PropertyCondition $element::ControlTypeProperty, ([Windows.Automation.ControlType]::Document)
+        $window.FindFirst($scope::Descendants, $page).SetFocus()
         Start-Sleep -Milliseconds 300
         [Windows.Forms.SendKeys]::SendWait($What)
     }
