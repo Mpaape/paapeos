@@ -335,6 +335,9 @@ pub struct Certificates {
     /// What each `https` address of the registry serves.
     #[serde(default)]
     pub served: Vec<certs::Served>,
+    /// The certificates paapeOS renews itself, and how that goes (ADR 55).
+    #[serde(default)]
+    pub renewals: Vec<certs::RenewalStatus>,
 }
 
 impl Certificates {

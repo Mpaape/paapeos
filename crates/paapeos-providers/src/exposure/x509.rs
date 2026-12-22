@@ -17,6 +17,8 @@ pub struct Described {
     pub issuer: String,
     /// Its DNS names and addresses (subject alternative names).
     pub names: Vec<String>,
+    /// When it starts being valid, in Unix seconds.
+    pub not_before: Option<u64>,
     /// When it stops being valid, in Unix seconds.
     pub not_after: Option<u64>,
     /// Whether its issuer is its subject.
@@ -84,6 +86,7 @@ pub fn describe(der: &[u8]) -> Result<Described, String> {
         subject,
         issuer,
         names,
+        not_before: u64::try_from(certificate.validity().not_before.timestamp()).ok(),
         not_after: u64::try_from(certificate.validity().not_after.timestamp()).ok(),
         constraints,
     })

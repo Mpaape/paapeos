@@ -22,6 +22,12 @@ smb2 = { version = "0.44", default-features = false, features = ["tokio"] }
 # The DNS messages of the ACME adapter: RFC 2136 updates signed with TSIG
 # (`dnssec-ring` brings the signer), with the same crypto as the HTTP client.
 hickory-proto = { version = "0.26.4", default-features = false, features = ["std", "dnssec-ring"] }
+# The ACME client (RFC 8555). It speaks through this crate's own HTTP client,
+# so without its `hyper-rustls` feature; its `rcgen` feature makes each
+# certificate's key and request. `http` and `bytes` are in its interface.
+instant-acme = { version = "0.8.6", default-features = false, features = ["ring", "rcgen"] }
+bytes = "1"
+http = "1"
 # The communications layer: mail bodies and SMTP authentication.
 base64 = "0.23"
 # SMTP over TLS (STARTTLS and implicit TLS), with the same crypto as the
@@ -54,7 +60,8 @@ tokio.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
-# Certificates for the local TLS servers of the SMTP channel's tests.
+# Certificates for the local TLS servers of the SMTP channel's tests, and for
+# the files of the ACME adapter's.
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }
 axum.workspace = true
 # The live tests ask for a reply as the server does, through the use case.
