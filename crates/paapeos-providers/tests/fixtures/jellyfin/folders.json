@@ -1,5 +1,79 @@
 [
-  { "Name": "Shows", "Locations": ["/media/shows"], "CollectionType": "tvshows", "ItemId": "fedcba9876543210fedcba9876543210" },
-  { "Name": "Films", "Locations": ["/media/films"], "CollectionType": "movies", "ItemId": "0123456789abcdef0123456789abcdef" },
-  { "Name": "Other", "Locations": ["/media/other"], "ItemId": "00112233445566778899aabbccddeeff" }
+  {
+    "Name": "Shows",
+    "Locations": [
+      "/media/shows"
+    ],
+    "CollectionType": "tvshows",
+    "LibraryOptions": {
+      "Enabled": true,
+      "PathInfos": [
+        {
+          "Path": "/media/shows"
+        }
+      ],
+      "EnableInternetProviders": false,
+      "TypeOptions": []
+    },
+    "ItemId": "a656b907eb3a73532e40e44b968d0225",
+    "RefreshStatus": "Idle"
+  },
+  {
+    "Name": "Other",
+    "Locations": [
+      "/media/other"
+    ],
+    "LibraryOptions": {
+      "Enabled": true,
+      "PathInfos": [
+        {
+          "Path": "/media/other"
+        }
+      ],
+      "EnableInternetProviders": false,
+      "TypeOptions": []
+    },
+    "ItemId": "e1e3ec17ee4defbd3a633407f833adb2",
+    "PrimaryImageItemId": "e1e3ec17ee4defbd3a633407f833adb2",
+    "RefreshStatus": "Idle"
+  },
+  {
+    "Name": "Films",
+    "Locations": [
+      "/media/films"
+    ],
+    "CollectionType": "movies",
+    "LibraryOptions": {
+      "Enabled": true,
+      "PathInfos": [
+        {
+          "Path": "/media/films"
+        }
+      ],
+      "EnableInternetProviders": false,
+      "TypeOptions": []
+    },
+    "ItemId": "db4c1708cbb5dd1676284a40f2950aba",
+    "PrimaryImageItemId": "db4c1708cbb5dd1676284a40f2950aba",
+    "RefreshStatus": "Idle"
+  },
+  {
+    "Name": "Music",
+    "Locations": [
+      "/media/music"
+    ],
+    "CollectionType": "music",
+    "LibraryOptions": {
+      "Enabled": true,
+      "PathInfos": [
+        {
+          "Path": "/media/music"
+        }
+      ],
+      "EnableInternetProviders": false,
+      "TypeOptions": []
+    },
+    "ItemId": "7e64e319657a9516ec78490da03edccb",
+    "RefreshStatus": "Idle"
+  }
 ]

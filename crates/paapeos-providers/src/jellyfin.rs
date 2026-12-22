@@ -187,13 +187,14 @@ mod tests {
             titles,
             [
                 ("Films", "movies"),
+                ("Music", "music"),
                 ("Other", "mixed"),
                 ("Shows", "tvshows")
             ]
         );
-        assert_eq!(folders[0].0, "0123456789abcdef0123456789abcdef");
+        assert_eq!(folders[0].0, "db4c1708cbb5dd1676284a40f2950aba");
         assert!(parse_folders(&json!({ "error": "x" })).is_err());
-        assert_eq!(parse_total(&fixture(COUNT)), Some(123));
+        assert_eq!(parse_total(&fixture(COUNT)), Some(1));
         assert_eq!(parse_total(&json!({ "Items": [] })), None);
         assert_eq!(counted_types("playlists"), None);
     }
@@ -202,11 +203,11 @@ mod tests {
     fn only_what_plays_is_listed_with_its_series() {
         let sessions = parse_sessions(&fixture(SESSIONS)).unwrap();
         assert_eq!(sessions.len(), 2);
-        assert_eq!(sessions[0].title, "Example Series · Pilot");
+        assert_eq!(sessions[0].title, "Paper Boat");
         assert_eq!(sessions[0].user.as_deref(), Some("ana"));
-        assert_eq!(sessions[0].player.as_deref(), Some("Firefox"));
+        assert_eq!(sessions[0].player.as_deref(), Some("Tablet"));
         assert_eq!(sessions[0].state.as_deref(), Some("playing"));
-        assert_eq!(sessions[1].title, "A Film");
+        assert_eq!(sessions[1].title, "Paper Boats · Pilot");
         assert_eq!(sessions[1].state.as_deref(), Some("paused"));
         assert!(parse_sessions(&json!({})).is_err());
     }
@@ -291,7 +292,12 @@ mod tests {
             .collect();
         assert_eq!(
             items,
-            [("Films", Some(123)), ("Other", Some(123)), ("Shows", None)]
+            [
+                ("Films", Some(1)),
+                ("Music", Some(1)),
+                ("Other", Some(1)),
+                ("Shows", None)
+            ]
         );
         assert_eq!(media.playing().await.unwrap().len(), 2);
     }
