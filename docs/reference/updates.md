@@ -17,6 +17,9 @@ An item is one thing that can be updated, written
 | `image` | `image:cluster/web/site/app` | the image of one container of a workload | each `[[services]]` of adapter `kubernetes`: Deployments, StatefulSets and DaemonSets, with the digest their pods run |
 | `packages` | `packages:pool/machines/nas` | the system packages of one machine of the pool | the machine's agent, read from `os-release` and the dpkg or apk database when the agent starts, and again with the pending updates when the database changes and once a day |
 | `paapeos` | `paapeos:paapeos/server/paaped` | this server | the server's own version; newer ones from `[updates] self_image` |
+| `paapeos` | `paapeos:paapeos/server/paaped` | this server | the server's own version; newer ones from `[updates] self_image`, or, without it, from the entry `server` of the project's index. Nothing here applies them |
+| `app` | `app:apps/paapeos/bookmarks` | one installed app; the middle part is the id of the index it came from, or `hand` | the apps an operator installed, while `[app_platform]` is on |
+| `program` | `program:programs/paapeos/android` | one program the server keeps for the house's devices, and the index it came from | the programs an operator asked the server to keep |
 
 Traits an adapter tells: `stateful` (a StatefulSet, or a workload with any
 volume but `configMap`, `secret`, `projected`, `downwardAPI` and
@@ -36,6 +39,13 @@ with root: the agent's report says when that was (`lists_refreshed_at`, `0`
 when there are none), and no screen shows it yet. The agent does not refresh
 them. When the package manager fails or has no lists, the item says that newer
 versions could not be looked for, and what waits is unknown.
+
+An `app` or a `program` gets newer versions only from the index it came
+from, by id **and** address. One installed by hand is never offered any, even
+when an index has an entry with its key; when the index of that id is read
+from another address, the item says so and is offered nothing. An app that its audience or a rule of
+[`[access]`](configuration.md) keeps from somebody is no item to them, nor
+are its runs, and nobody updates one they are not granted to operate.
 
 A machine's package report is kept under a key of its own in the state
 store, written only when it changed and only while `[updates]` is on; it is
@@ -61,6 +71,24 @@ is never offered to a stable tag; any other suffix is a variant (`alpine`,
 tags of the same number of numbers and the same `v`. A tag that is not a
 version (`latest`) is floating: the offer is to pin it to the digest it
 runs. Every update is written as an exact tag and digest.
+
+An app or a program is offered its index's entry when that is a higher
+version ([SemVer](https://semver.org) order), whatever its size; of the
+tracks only `none` counts, and offers nothing. What is applied is written
+`<key>:<version>@sha256:<digest>`, the digest being the one of
+[the entry's files](update-index.md).
+
+## Looking at the indexes
+
+An index is looked at only when `[updates.sources] index` (the project's) or
+`[[updates.indexes]]` names it. A scan looks at each one whose last look is
+`[updates] index_hours` old (12), and `updates_scan`, asked by a person, at
+all of them at once. A look that fails counts as one: it is not tried again
+before its time, and the last good read stays. So does it when the index says
+it is another one, lowers a version or changes the files of one; the reason
+names the entry. Each index is a source of the scan, `index:<id>`. Why it
+could not be read may name an address inside the network, so only operators
+see it.
 
 ## Coverage
 
@@ -89,10 +117,15 @@ AlmaLinux, by `os-release` `ID` and `VERSION_ID`.
 | `tonight` (the next quiet night) | `exploited` (known exploited, CISA KEV), `critical_exposed` (critical, exposed or exposure unknown), `likely_exploited` (high, EPSS ≥ 0.5) |
 | `window` (the next monthly window) | `routine`, or `managed` (proposed in git then) |
 | `manual` (a person) | `major`, `database`, `floating`, `no_snapshot`, `auto_off`, `no_updater`, `runs_paapeos`, `ordered_start` |
-| `held` | `pinned`, `skipped`, `postponed` |
+| `held` | `server_too_old` (it needs a newer paapeOS than this server), `server_too_new` (it works only with an older one), `pinned`, `skipped`, `postponed` |
 | `up_to_date` | `up_to_date` |
 
-Read in this order: a person's choices, then what is never automatic,
+An `app` or a `program` waits for a person (`auto_off`) unless a rule or a
+person says `auto`. One that does not work with this server's version is held
+back, whatever anybody chose: a person who asks for it is refused, and what
+is installed stays as it is. The screen lists those apart.
+
+Read in this order: whether it works with this server, a person's choices, then what is never automatic,
 then risk. `urgent` is set whenever an advisory the update fixes is urgent,
 even when the update waits for a person.
 
@@ -138,6 +171,10 @@ choices as they are then, just before it starts. References are compared by
 what they name, so `nginx:1.25` in the cluster is
 `docker.io/library/nginx:1.25` in the inventory.
 
+An app or a program goes through the same journal, the same checks and the
+same recovery. It does not settle: the run ends at the first healthy read
+after the change. An unhealthy lab holds it as it holds an image.
+
 At start, the server finishes or undoes every run it finds unfinished,
 asking the cluster what the item runs now:
 
@@ -167,7 +204,7 @@ itself is not healthy.
 
 | Route | |
 |---|---|
-| `GET /api/v1/updates` | `Overview`: `enabled`, `apply`, `stopped`, `window` and `night` (start, end), `scan` (`at`, `items`, `sources`), `running` |
+| `GET /api/v1/updates` | `Overview`: `enabled`, `apply`, `stopped`, `window` and `night` (start, end), `scan` (`at`, `items`, `sources`), `running`, `indexes` (each index looked at: `id`, `name`, `address`, `trust`, `looked_at`, `error`, `added`, and its `entries`, each with `fit` and the `item` and version `installed` from it) |
 | `GET /api/v1/updates/ui` | the same as a screen |
 | `GET /api/v1/updates/runs?item=&limit=` | runs, newest first |
 | `POST /api/v1/ui/open` with `{"kind": "updates_item", "item": "..."}` | one item as a screen |
@@ -182,4 +219,6 @@ Through `[comms]`, to the users of `[updates] notify`: one `digest` after
 each monthly window (updated, proposed, undone, not started, and what waits
 for a person), and an `alert` once per item and advisory for a known
 exploited vulnerability that will not be fixed alone, and when a run is
-undone or broken.
+undone or broken. A newer version of an app or a program is one `notice` per
+item and version, which says why when it is held back; a skipped version is
+not told, and the next one is.

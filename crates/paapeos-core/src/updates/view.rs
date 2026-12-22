@@ -1,8 +1,10 @@
 //! What the API answers about updates, and how it refuses.
 
+use super::index::{Entry, Fit};
 use super::policy::{Candidate, Decision, ItemPrefs};
+use super::ports::Trust;
 use super::run::Run;
-use super::{Advisory, Coverage, InstalledItem};
+use super::{Advisory, Coverage, InstalledItem, ItemRef};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +16,9 @@ pub struct ItemStatus {
     /// What it could become, when something newer is allowed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub candidate: Option<Candidate>,
+    /// Whether the candidate works with this server.
+    #[serde(default)]
+    pub fit: Fit,
     /// The advisories that affect what is installed. **Outside text.**
     #[serde(default)]
     pub advisories: Vec<Advisory>,
@@ -42,8 +47,8 @@ pub struct ItemStatus {
 /// How one source did in the last scan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SourceOutcome {
-    /// Which (`inventory:<id>`, `registry`, `osv`, `kev`, `epss`,
-    /// `image_contents`).
+    /// Which (`inventory:<id>`, `index:<id>`, `registry`, `osv`, `kev`,
+    /// `epss`, `image_contents`).
     pub name: String,
     /// Whether it answered.
     pub ok: bool,
@@ -85,6 +90,53 @@ pub struct Overview {
     /// The run going on now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running: Option<Run>,
+    /// The indexes of apps and programs this server looks at (ADR 59).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub indexes: Vec<IndexView>,
+}
+
+/// One index this server looks at, as its last good read left it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct IndexView {
+    /// Its id.
+    pub id: String,
+    /// Its name in English, its id until it was read. **Outside text.**
+    pub name: String,
+    /// Where it is read from; empty for the project's until it was read.
+    pub address: String,
+    /// Why it is believed; `None` until it was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust: Option<Trust>,
+    /// When it was last looked at, read or not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub looked_at: Option<u64>,
+    /// Why the last look took nothing, when it did not; what is listed is
+    /// then what an earlier one read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Whether a person added it, and may remove it; the others are in the
+    /// configuration.
+    #[serde(default)]
+    pub added: bool,
+    /// What it lists.
+    #[serde(default)]
+    pub entries: Vec<EntryView>,
+}
+
+/// One entry of an index, and what this server has of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct EntryView {
+    /// The entry. Its texts are **outside text**.
+    pub entry: Entry,
+    /// Whether it works with this server.
+    #[serde(default)]
+    pub fit: Fit,
+    /// The item that came from this entry, when one is installed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<ItemRef>,
+    /// The version of that item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed: Option<String>,
 }
 
 /// Why a call was refused.
