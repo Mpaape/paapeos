@@ -296,7 +296,7 @@ pub(super) async fn search(shown: u32, server: String, query: String, token: Opt
             "Select a result to see its details.",
             "Selecione um título para ver os detalhes.",
         ));
-        app.put(bands, true, true);
+        app.arrived(bands);
     });
 }
 

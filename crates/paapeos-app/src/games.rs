@@ -3,6 +3,8 @@
 use crate::{section, Service};
 use paapeos_core::games::{GameBrowse, GameQuery, GamesView, LibraryEntry, LibraryPage};
 use paapeos_core::people::Asker;
+use paapeos_core::ports::{ProviderError, ProviderResult};
+use paapeos_core::studio::photos::Thumbnail;
 
 impl Service {
     /// The game libraries, for `asker`; `None` when they are not shown to
@@ -34,6 +36,36 @@ impl Service {
         })
     }
 
+    /// The cover of the game `id` of the library `service`, for `asker`:
+    /// `None` when the games are not shown to them, and nothing is read then.
+    ///
+    /// The inner result is [`ProviderError::NotFound`] when there is no such
+    /// library, game or cover.
+    pub async fn game_cover_for(
+        &self,
+        asker: &Asker,
+        service: &str,
+        id: u64,
+    ) -> Option<ProviderResult<Thumbnail>> {
+        if !self.household_shows(asker, crate::household::GAMES) {
+            return None;
+        }
+        let Some(library) = self
+            .providers
+            .games
+            .iter()
+            .find(|library| library.source == service)
+        else {
+            return Some(Err(ProviderError::NotFound("no such game library".into())));
+        };
+        let read = tokio::time::timeout(self.limit, library.cover(id)).await;
+        Some(read.unwrap_or_else(|_| {
+            Err(ProviderError::Timeout(
+                "the game library did not answer in time".into(),
+            ))
+        }))
+    }
+
     async fn browse_games(&self, query: &GameQuery) -> GameBrowse {
         let reads = self.providers.games.iter().map(|library| async move {
             LibraryPage {
@@ -51,6 +83,7 @@ impl Service {
     pub async fn game_libraries(&self) -> GamesView {
         let reads = self.providers.games.iter().map(|library| async move {
             LibraryEntry {
+                id: library.source.clone(),
                 name: library.name(),
                 library: section(Some(library.library()), self.limit).await,
             }

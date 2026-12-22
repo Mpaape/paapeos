@@ -37,7 +37,16 @@ fn number(value: &str) -> io::Result<u64> {
     value.parse().map_err(|_| invalid())
 }
 
-fn range(value: &str) -> io::Result<String> {
+/// Which bytes the player asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Span {
+    /// From one byte to another, or to the end.
+    From(u64, Option<u64>),
+    /// So many at the end.
+    Last(u64),
+}
+
+fn range(value: &str) -> io::Result<Span> {
     let (first, last) = value
         .strip_prefix("bytes=")
         .and_then(|v| v.split_once('-'))
@@ -49,15 +58,15 @@ fn range(value: &str) -> io::Result<String> {
             if suffix == 0 {
                 return Err(invalid());
             }
-            Ok(format!("bytes=-{suffix}"))
+            Ok(Span::Last(suffix))
         }
-        (false, true) => Ok(format!("bytes={}-", number(first)?)),
+        (false, true) => Ok(Span::From(number(first)?, None)),
         (false, false) => {
             let (first, last) = (number(first)?, number(last)?);
             if first > last {
                 return Err(invalid());
             }
-            Ok(format!("bytes={first}-{last}"))
+            Ok(Span::From(first, Some(last)))
         }
     }
 }
@@ -66,7 +75,7 @@ fn range(value: &str) -> io::Result<String> {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct RelayRequest {
     pub(crate) method: String,
-    pub(crate) range: Option<String>,
+    pub(crate) range: Option<Span>,
 }
 
 pub(crate) fn parse_request(bytes: &[u8], local: &str, port: u16) -> io::Result<RelayRequest> {
@@ -135,37 +144,31 @@ fn opaque(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-impl RelayRequest {
-    pub(crate) fn upstream(&self, origin: &str, url: &str, cookie: &str) -> io::Result<Vec<u8>> {
-        let host = origin
-            .strip_prefix("https://")
-            .filter(|host| {
-                !host.is_empty()
-                    && host.bytes().all(|byte| byte.is_ascii_graphic())
-                    && !host.contains(['/', '?', '#', '@', '\\'])
-            })
-            .ok_or_else(invalid)?;
-        let path = url.strip_prefix(origin).ok_or_else(invalid)?;
-        if !path
-            .strip_prefix("/api/v1/media/stream/")
-            .is_some_and(opaque)
-            || !cookie.strip_prefix("paapeos_media=").is_some_and(opaque)
-            || !matches!(self.method.as_str(), "GET" | "HEAD")
-        {
-            return Err(invalid());
-        }
-        let mut bytes = Vec::new();
-        write!(
-            bytes,
-            "{} {path} HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\nAccept-Encoding: identity\r\nConnection: close\r\n",
-            self.method
-        )?;
-        if let Some(value) = &self.range {
-            write!(bytes, "Range: {}\r\n", range(value)?)?;
-        }
-        bytes.extend_from_slice(b"\r\n");
-        Ok(bytes)
+/// What every request for the film of a ticket begins with. The ticket goes
+/// to the stream route of the signed origin, and nowhere else.
+pub(crate) fn upstream(origin: &str, url: &str, cookie: &str) -> io::Result<Vec<u8>> {
+    let host = origin
+        .strip_prefix("https://")
+        .filter(|host| {
+            !host.is_empty()
+                && host.bytes().all(|byte| byte.is_ascii_graphic())
+                && !host.contains(['/', '?', '#', '@', '\\'])
+        })
+        .ok_or_else(invalid)?;
+    let path = url.strip_prefix(origin).ok_or_else(invalid)?;
+    if !path
+        .strip_prefix("/api/v1/media/stream/")
+        .is_some_and(opaque)
+        || !cookie.strip_prefix("paapeos_media=").is_some_and(opaque)
+    {
+        return Err(invalid());
     }
+    let mut bytes = Vec::new();
+    write!(
+        bytes,
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\nAccept-Encoding: identity\r\n"
+    )?;
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -189,23 +192,26 @@ mod tests {
             PORT,
         )
         .unwrap();
-        assert_eq!(parsed.range.as_deref(), Some("bytes=0-42"));
+        assert_eq!(parsed.range, Some(Span::From(0, Some(42))));
         let upstream = String::from_utf8(
-            parsed
-                .upstream(
-                    "https://host.example",
-                    "https://host.example/api/v1/media/stream/opaque123",
-                    "paapeos_media=opaque456",
-                )
-                .unwrap(),
+            upstream(
+                "https://host.example",
+                "https://host.example/api/v1/media/stream/opaque123",
+                "paapeos_media=opaque456",
+            )
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(
             upstream,
-            "GET /api/v1/media/stream/opaque123 HTTP/1.1\r\nHost: host.example\r\nCookie: paapeos_media=opaque456\r\nAccept-Encoding: identity\r\nConnection: close\r\nRange: bytes=0-42\r\n\r\n"
+            "GET /api/v1/media/stream/opaque123 HTTP/1.1\r\nHost: host.example\r\nCookie: paapeos_media=opaque456\r\nAccept-Encoding: identity\r\n"
         );
-        for good in ["bytes=0-", "bytes=-512", "bytes=4-5"] {
-            assert_eq!(range(good).unwrap(), good);
+        for (text, span) in [
+            ("bytes=0-", Span::From(0, None)),
+            ("bytes=-512", Span::Last(512)),
+            ("bytes=4-5", Span::From(4, Some(5))),
+        ] {
+            assert_eq!(range(text).unwrap(), span);
         }
     }
     #[test]
@@ -237,23 +243,19 @@ mod tests {
     }
     #[test]
     fn never_sends_the_upstream_cookie_to_another_origin_or_route() {
-        let parsed = parse_request(&request("HEAD", "/stream", LOCAL, ""), LOCAL, PORT).unwrap();
         for url in [
             "https://host.example.evil/api/v1/media/stream/id",
             "https://host.example/api/v1/other",
             "https://host.example/api/v1/media/stream/../else",
             "https://host.example/api/v1/media/stream/id?token=x",
         ] {
-            assert!(parsed
-                .upstream("https://host.example", url, "paapeos_media=token")
-                .is_err());
+            assert!(upstream("https://host.example", url, "paapeos_media=token").is_err());
         }
-        assert!(parsed
-            .upstream(
-                "https://host.example",
-                "https://host.example/api/v1/media/stream/id",
-                "paapeos_media=x\r\nX-Other: y"
-            )
-            .is_err());
+        assert!(upstream(
+            "https://host.example",
+            "https://host.example/api/v1/media/stream/id",
+            "paapeos_media=x\r\nX-Other: y"
+        )
+        .is_err());
     }
 }

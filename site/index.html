@@ -32,35 +32,35 @@
 <nav class="nav" aria-label="Sections"><a href="#interfaces">Interfaces</a><a href="#layers">Layers</a><a href="#modules">Modules</a><a href="#security">Security</a><a href="#install">Install</a><a href="#roadmap">Roadmap</a></nav>
 <div class="top-right">
 <a class="soon" href="https://github.com/Mpaape/paapeos"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.37-3.87-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>GitHub</a>
-<nav class="lang" aria-label="Language"><a href="./" hreflang="en" lang="en" title="English" aria-current="page">EN</a><a href="pt/" hreflang="pt-BR" lang="pt-BR" title="PortuguÃªs">PT</a><a href="es/" hreflang="es" lang="es" title="EspaÃ±ol">ES</a></nav>
+<nav class="lang" aria-label="Language"><a href="./" hreflang="en" lang="en" title="English" aria-current="page">EN</a><a href="pt/" hreflang="pt-BR" lang="pt-BR" title="Português">PT</a><a href="es/" hreflang="es" lang="es" title="Español">ES</a></nav>
 </div></div></header>
 <main id="main">
 <section class="hero" aria-labelledby="hero-h"><div class="wrap hero-grid"><div class="hero-copy">
-<span class="pill"><span class="dot" aria-hidden="true"></span>In development Â· v0.12</span>
+<span class="pill"><span class="dot" aria-hidden="true"></span>In development · v0.12</span>
 <h1 id="hero-h">Your whole homelab.<br><span class="grad">One control plane.</span></h1>
 <p class="lead">paapeOS reads the services you already run, from Kubernetes and Prometheus to your media server and password vault, and puts them behind one API. Use it from a browser or its visual shell, the command line or the terminal, your own scripts and apps, or hand it to an AI agent over MCP.</p>
 <div class="ctas"><a class="btn btn-primary" href="#interfaces">See the interfaces<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a><a class="btn btn-ghost" href="#roadmap">Read the roadmap</a></div>
-<div class="hero-meta"><span>Written in Rust</span><span>Apache-2.0</span><span>English Â· EspaÃ±ol Â· PortuguÃªs</span></div>
+<div class="hero-meta"><span>Written in Rust</span><span>Apache-2.0</span><span>English · Español · Português</span></div>
 </div>
 <div class="stage" role="img" aria-label="Illustration: the paapeOS terminal UI showing nodes, alerts, storage and models, next to the web app on a phone showing the same overview.">
-<div class="term" aria-hidden="true"><div class="term-bar"><i></i><i></i><i></i><span>paapeos â€” tui</span></div>
+<div class="term" aria-hidden="true"><div class="term-bar"><i></i><i></i><i></i><span>paapeos — tui</span></div>
 <pre class="tui"><span class="p">$ </span><span class="w">paapeos tui</span>
-<span class="c">â”Œ</span><span class="c">â”€</span> <span class="p">paapeOS</span> <span class="c">â”€â”€</span><span class="w"> overview </span><span class="c">â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€</span><span class="c"> v0.12 Â· operator </span><span class="c">â”€â”€</span><span class="c">â”</span>
-<span class="c">â”‚ </span><span class="g">â— </span>24 apps    <span class="g">â— </span>5 nodes    <span class="y">â–² </span>1 alert    <span class="g">â— </span>31/31 checks       <span class="c"> â”‚</span>
-<span class="c">â”œ</span><span class="c">â”€ </span><span class="h">Infrastructure</span> <span class="c">â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€</span><span class="c">â”¬</span><span class="c">â”€ </span><span class="h">Monitoring</span> <span class="c">â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€</span><span class="c">â”¤</span>
-<span class="c">â”‚ </span>node-a  <span class="c">cpu </span><span class="g">â–ˆâ–ˆâ–ˆâ–ˆâ–ˆ</span><span class="c">â–‘â–‘â–‘â–‘â–‘â–‘â–‘</span>  41%     <span class="c">â”‚ </span><span class="y">â–² </span><span class="y">DiskWillFill</span>          <span class="c"> â”‚</span>
-<span class="c">â”‚ </span>node-b  <span class="c">cpu </span><span class="g">â–ˆâ–ˆâ–ˆ</span><span class="c">â–‘â–‘â–‘â–‘â–‘â–‘â–‘â–‘â–‘</span>  23%     <span class="c">â”‚ </span><span class="c">  warning Â· 12m</span>         <span class="c"> â”‚</span>
-<span class="c">â”‚ </span>node-c  <span class="c">cpu </span><span class="y">â–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆ</span><span class="c">â–‘â–‘â–‘â–‘</span>  67%     <span class="c">â”‚ </span><span class="g">â— </span>web  <span class="g">â— </span>dns  <span class="g">â— </span>git     <span class="c"> â”‚</span>
-<span class="c">â”œ</span><span class="c">â”€ </span><span class="h">Storage</span> <span class="c">â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€</span><span class="c">â”´</span><span class="c">â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€</span><span class="c">â”¤</span>
-<span class="c">â”‚ </span>pool-0  <span class="b">â–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆ</span><span class="c">â–‘â–‘â–‘â–‘â–‘â–‘â–‘â–‘â–‘</span>  62%  <span class="c">18.1 / 29 TB</span>         <span class="c"> â”‚</span>
-<span class="c">â”‚ </span>vol/db  <span class="b">â–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆ</span><span class="c">â–‘â–‘â–‘â–‘â–‘â–‘â–‘â–‘â–‘â–‘â–‘â–‘â–‘â–‘â–‘â–‘â–‘</span>  31%  <span class="c">replicas 2/2</span>         <span class="c"> â”‚</span>
-<span class="c">â”œ</span><span class="c">â”€ </span><span class="h">Machine learning</span> <span class="c">â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€</span><span class="c">â”¤</span>
-<span class="c">â”‚ </span>chat-7b   <span class="c">served  </span><span class="g">â— ok</span>      embed-s   <span class="c">served  </span><span class="g">â— ok</span>          <span class="c"> â”‚</span>
-<span class="c">â””</span> <span class="inv">1</span> Overview <span class="c">2</span><span class="c"> Apps </span><span class="c">3</span><span class="c"> Infra </span><span class="c">4</span><span class="c"> Storage </span><span class="c">â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€</span><span class="c"> ? help </span><span class="c"></span><span class="c">â”˜</span>
+<span class="c">┌</span><span class="c">─</span> <span class="p">paapeOS</span> <span class="c">──</span><span class="w"> overview </span><span class="c">────────────────────</span><span class="c"> v0.12 · operator </span><span class="c">──</span><span class="c">┐</span>
+<span class="c">│ </span><span class="g">● </span>24 apps    <span class="g">● </span>5 nodes    <span class="y">▲ </span>1 alert    <span class="g">● </span>31/31 checks       <span class="c"> │</span>
+<span class="c">├</span><span class="c">─ </span><span class="h">Infrastructure</span> <span class="c">──────────────────</span><span class="c">┬</span><span class="c">─ </span><span class="h">Monitoring</span> <span class="c">─────────────</span><span class="c">┤</span>
+<span class="c">│ </span>node-a  <span class="c">cpu </span><span class="g">█████</span><span class="c">░░░░░░░</span>  41%     <span class="c">│ </span><span class="y">▲ </span><span class="y">DiskWillFill</span>          <span class="c"> │</span>
+<span class="c">│ </span>node-b  <span class="c">cpu </span><span class="g">███</span><span class="c">░░░░░░░░░</span>  23%     <span class="c">│ </span><span class="c">  warning · 12m</span>         <span class="c"> │</span>
+<span class="c">│ </span>node-c  <span class="c">cpu </span><span class="y">████████</span><span class="c">░░░░</span>  67%     <span class="c">│ </span><span class="g">● </span>web  <span class="g">● </span>dns  <span class="g">● </span>git     <span class="c"> │</span>
+<span class="c">├</span><span class="c">─ </span><span class="h">Storage</span> <span class="c">─────────────────────────</span><span class="c">┴</span><span class="c">──────────────────────────</span><span class="c">┤</span>
+<span class="c">│ </span>pool-0  <span class="b">███████████████</span><span class="c">░░░░░░░░░</span>  62%  <span class="c">18.1 / 29 TB</span>         <span class="c"> │</span>
+<span class="c">│ </span>vol/db  <span class="b">███████</span><span class="c">░░░░░░░░░░░░░░░░░</span>  31%  <span class="c">replicas 2/2</span>         <span class="c"> │</span>
+<span class="c">├</span><span class="c">─ </span><span class="h">Machine learning</span> <span class="c">───────────────────────────────────────────</span><span class="c">┤</span>
+<span class="c">│ </span>chat-7b   <span class="c">served  </span><span class="g">● ok</span>      embed-s   <span class="c">served  </span><span class="g">● ok</span>          <span class="c"> │</span>
+<span class="c">└</span> <span class="inv">1</span> Overview <span class="c">2</span><span class="c"> Apps </span><span class="c">3</span><span class="c"> Infra </span><span class="c">4</span><span class="c"> Storage </span><span class="c">─────────────────</span><span class="c"> ? help </span><span class="c"></span><span class="c">┘</span>
 <span class="p">&gt; </span><span class="cur">_</span></pre></div>
 <div class="card" aria-hidden="true"><div class="card-h"><svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lgc" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb05c"/><stop offset="1" stop-color="#ff5d3a"/></linearGradient></defs><path d="M32 7 54 19.5v25L32 57 10 44.5v-25Z" fill="none" stroke="url(#lgc)" stroke-width="5.5" stroke-linejoin="round"/><path d="M32 23 40 27.5v9L32 41l-8-4.5v-9Z" fill="url(#lgc)"/></svg>Overview<small>now</small></div>
 <div class="chips"><span class="chip"><i class="i-ok"></i>24 apps</span><span class="chip"><i class="i-warn"></i>1 alert</span><span class="chip"><i class="i-off"></i>1 not set up</span></div>
-<div class="blk"><div class="blk-t"><span>Requests Â· 1h</span><b>steady</b></div><svg viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="sp" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff9a4d" stop-opacity=".35"/><stop offset="1" stop-color="#ff9a4d" stop-opacity="0"/></linearGradient></defs><path d="M0 26 L15 22 30 24 45 16 60 19 75 12 90 15 105 9 120 13 135 7 150 11 165 6 180 10 200 4 V34 H0Z" fill="url(#sp)"/><path d="M0 26 L15 22 30 24 45 16 60 19 75 12 90 15 105 9 120 13 135 7 150 11 165 6 180 10 200 4" fill="none" stroke="#ff9a4d" stroke-width="2" vector-effect="non-scaling-stroke"/></svg></div>
+<div class="blk"><div class="blk-t"><span>Requests · 1h</span><b>steady</b></div><svg viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="sp" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff9a4d" stop-opacity=".35"/><stop offset="1" stop-color="#ff9a4d" stop-opacity="0"/></linearGradient></defs><path d="M0 26 L15 22 30 24 45 16 60 19 75 12 90 15 105 9 120 13 135 7 150 11 165 6 180 10 200 4 V34 H0Z" fill="url(#sp)"/><path d="M0 26 L15 22 30 24 45 16 60 19 75 12 90 15 105 9 120 13 135 7 150 11 165 6 180 10 200 4" fill="none" stroke="#ff9a4d" stroke-width="2" vector-effect="non-scaling-stroke"/></svg></div>
 <div class="blk"><div class="blk-t"><span>Storage used</span><b>62%</b></div><div class="bar"><i></i></div></div>
 </div></div>
 </div></section>
@@ -100,18 +100,18 @@
 <li><span class="badge study">Under study</span><b>Samsung TVs (Tizen)</b>A prototype in Rust compiled to WebAssembly, driven by the remote alone, decides on a real TV whether the client is built this way (<a href="https://github.com/Mpaape/paapeos/blob/main/docs/adr/0038-television-client-on-tizen.md">ADR 38</a>).</li>
 <li><span class="badge way">On the way</span><b>Android TV</b>The television module packaged as an installed application (<a href="https://github.com/Mpaape/paapeos/blob/main/docs/adr/0046-television-client-on-android-tv.md">ADR 46</a>). It shares everything with the TV study but the player and the packaging.</li>
 </ul></div>
-<p class="more">Reference: <a href="https://github.com/Mpaape/paapeos/blob/main/docs/reference/api.md">HTTP API</a> Â· <a href="https://github.com/Mpaape/paapeos/blob/main/docs/reference/mcp.md">MCP</a> Â· <a href="https://github.com/Mpaape/paapeos/blob/main/docs/reference/cli.md">command line</a> Â· <a href="https://github.com/Mpaape/paapeos/blob/main/docs/explanation/visual-shell.md">visual shell</a> Â· <a href="https://github.com/Mpaape/paapeos/blob/main/docs/how-to/write-an-app-from-zero.md">an app from zero</a> Â· <a href="https://github.com/Mpaape/paapeos/blob/main/docs/how-to/enroll-a-machine.md">enrol a machine</a></p>
+<p class="more">Reference: <a href="https://github.com/Mpaape/paapeos/blob/main/docs/reference/api.md">HTTP API</a> · <a href="https://github.com/Mpaape/paapeos/blob/main/docs/reference/mcp.md">MCP</a> · <a href="https://github.com/Mpaape/paapeos/blob/main/docs/reference/cli.md">command line</a> · <a href="https://github.com/Mpaape/paapeos/blob/main/docs/explanation/visual-shell.md">visual shell</a> · <a href="https://github.com/Mpaape/paapeos/blob/main/docs/how-to/write-an-app-from-zero.md">an app from zero</a> · <a href="https://github.com/Mpaape/paapeos/blob/main/docs/how-to/enroll-a-machine.md">enrol a machine</a></p>
 </div></section>
 <section class="sec" id="layers" aria-labelledby="layers-h"><div class="wrap">
 <div class="head"><p class="kicker">Layers</p><h2 id="layers-h">Built like an operating system, from the inside out.</h2><p class="intro">A small kernel holds the types, the rules and the ports. Use cases compose them, and adapters translate to and from the world outside. Each layer has one job and a line it does not cross.</p></div>
 <div class="layers-grid">
 <figure class="onion" aria-labelledby="onion-c">
-<div class="ring"><p class="rl"><span>Clients</span><code>paapeos Â· shell Â· apps</code></p>
-<div class="ring"><p class="rl"><span>API Â· web Â· MCP</span><code>paapeos-web</code></p>
+<div class="ring"><p class="rl"><span>Clients</span><code>paapeos · shell · apps</code></p>
+<div class="ring"><p class="rl"><span>API · web · MCP</span><code>paapeos-web</code></p>
 <div class="ring"><p class="rl"><span>Adapters</span><code>paapeos-providers</code></p>
 <div class="ring"><p class="rl"><span>Use cases</span><code>paapeos-app</code></p>
 <div class="ring"><p class="rl"><span>Internal store</span><code>paapeos-store</code></p>
-<div class="ring core"><p class="rl"><span>Core</span></p><p><code>paapeos-core</code><br>types Â· rules Â· ports Â· blocks<br>no I/O</p></div>
+<div class="ring core"><p class="rl"><span>Core</span></p><p><code>paapeos-core</code><br>types · rules · ports · blocks<br>no I/O</p></div>
 </div></div></div></div></div>
 <figcaption id="onion-c">Built in this order, from the core outwards. Nothing points out of the kernel: the core depends on no other crate, and the use cases only on the core. <code>paaped</code> wires the layers together at start. See <a href="https://github.com/Mpaape/paapeos/blob/main/docs/explanation/architecture.md">the architecture</a> and <a href="https://github.com/Mpaape/paapeos/blob/main/docs/explanation/the-core-in-one-page.md">the core in one page</a>.</figcaption>
 </figure>
@@ -121,8 +121,8 @@
 <li><h4>Internal store <code>paapeos-store</code></h4><p>paapeOS's own records in one embedded file: sessions, credentials, the audit log, health history, the pool, installed apps and events.</p><p><b>Never:</b> needs a database server beside it.</p></li>
 <li><h4>Use cases <code>paapeos-app</code></h4><p>Composes the ports, checks who may do what, writes the audit log and builds every screen as blocks.</p><p><b>Never:</b> names a concrete adapter.</p></li>
 <li><h4>Adapters <code>paapeos-providers</code></h4><p>One module per product, translating its API into the core's types, with time and size limits and every answer treated as hostile.</p><p><b>Never:</b> knows anything about serving HTTP or drawing HTML.</p></li>
-<li><h4>API Â· web Â· MCP <code>paapeos-web</code></h4><p>The route catalog, each route with its access rule: <code>/api/v1</code>, <code>/mcp</code> and the pages, drawn by one renderer.</p><p><b>Never:</b> has a view of its own for a module, or calls a write port itself.</p></li>
-<li><h4>Clients <code>paapeos Â· shell Â· apps</code></h4><p>Draw the blocks the API serves and send back the commands they carry.</p><p><b>Never:</b> hold a rule about the lab.</p></li>
+<li><h4>API · web · MCP <code>paapeos-web</code></h4><p>The route catalog, each route with its access rule: <code>/api/v1</code>, <code>/mcp</code> and the pages, drawn by one renderer.</p><p><b>Never:</b> has a view of its own for a module, or calls a write port itself.</p></li>
+<li><h4>Clients <code>paapeos · shell · apps</code></h4><p>Draw the blocks the API serves and send back the commands they carry.</p><p><b>Never:</b> hold a rule about the lab.</p></li>
 </ol></div>
 </div>
 <div class="sys"><h3 class="sub">The layers of the system</h3><p class="sub-intro">Around the kernel, each in its own use cases, so every interface gets the same rules.</p>
@@ -142,21 +142,21 @@
 </div><p class="note">Every piece of data on a screen is in one of these states. There is no default value, so no interface can show a number no service supplied.</p></div>
 </div></section>
 <section class="sec alt" id="modules" aria-labelledby="modules-h"><div class="wrap">
-<div class="head"><p class="kicker">Modules</p><h2 id="modules-h">The lab, the house and the system. One way of looking.</h2><p class="intro">Each one is a screen of blocks and JSON under <code>/api/v1</code>, drawn by every interface. Configure only the services you have: the rest say â€œnot configuredâ€ and stay out of the way. Under each, the adapters that exist for it today.</p></div>
+<div class="head"><p class="kicker">Modules</p><h2 id="modules-h">The lab, the house and the system. One way of looking.</h2><p class="intro">Each one is a screen of blocks and JSON under <code>/api/v1</code>, drawn by every interface. Configure only the services you have: the rest say “not configured” and stay out of the way. Under each, the adapters that exist for it today.</p></div>
 <div class="mgroup"><h3 class="sub">The lab</h3><p>What runs, whether it answers, and what needs you.</p><ul class="mods">
 <li class="mod"><h4>Overview</h4><p>Overall health and what needs attention.</p><small>every module below</small></li>
-<li class="mod"><h4>Apps</h4><p>Every web app, and whether it answers.</p><small>configuration Â· Kubernetes ingresses Â· web</small></li>
-<li class="mod"><h4>Infrastructure</h4><p>Machines, cluster nodes, workloads with why one is not running and its logs, scheduled jobs, and the lab's topology, also as SVG.</p><small>Prometheus Â· Kubernetes Â· Docker Â· paapeos-agent</small></li>
-<li class="mod"><h4>Storage</h4><p>Filesystems, ZFS pools, the SMART health of disks, storage claims and replicated volumes.</p><small>Prometheus Â· Kubernetes Â· Longhorn</small></li>
-<li class="mod"><h4>Monitoring</h4><p>Firing alerts and health checks.</p><small>Alertmanager Â· Gatus</small></li>
-<li class="mod"><h4>Network</h4><p>DNS filters and their lists, ways in from outside (VPN, mesh) and their devices, what a firewall leaves open, and every name as each DNS server resolves it.</p><small>AdGuard Home Â· Pi-hole Â· Headscale Â· wg-easy Â· Tailscale Â· OPNsense Â· built-in DNS client</small></li>
-<li class="mod"><h4>Security</h4><p>Who can reach each service, compared with what publishes it, and the certificates the house trusts.</p><small>cert-manager Â· certificate files Â· Kubernetes</small></li>
-<li class="mod"><h4>Media</h4><p>Libraries, what is playing, downloads, what is missing and pending requests.</p><small>Plex Â· Sonarr Â· Radarr Â· qBittorrent Â· Seerr</small></li>
-<li class="mod"><h4>Code</h4><p>Repositories on your code hosts.</p><small>Forgejo Â· Gitea</small></li>
-<li class="mod"><h4>Projects</h4><p>Milestones, issues, pull requests with their checks, and releases, read from the code host and never stored. What waits for you comes first.</p><small>GitHub Â· Forgejo</small></li>
-<li class="mod"><h4>Machine learning</h4><p>The models you serve and publish, and a hub's download queue.</p><small>OpenAI-compatible servers Â· Hugging Face-compatible hubs Â· Hangar</small></li>
+<li class="mod"><h4>Apps</h4><p>Every web app, and whether it answers.</p><small>configuration · Kubernetes ingresses · web</small></li>
+<li class="mod"><h4>Infrastructure</h4><p>Machines, cluster nodes, workloads with why one is not running and its logs, scheduled jobs, and the lab's topology, also as SVG.</p><small>Prometheus · Kubernetes · Docker · paapeos-agent</small></li>
+<li class="mod"><h4>Storage</h4><p>Filesystems, ZFS pools, the SMART health of disks, storage claims and replicated volumes.</p><small>Prometheus · Kubernetes · Longhorn</small></li>
+<li class="mod"><h4>Monitoring</h4><p>Firing alerts and health checks.</p><small>Alertmanager · Gatus</small></li>
+<li class="mod"><h4>Network</h4><p>DNS filters and their lists, ways in from outside (VPN, mesh) and their devices, what a firewall leaves open, and every name as each DNS server resolves it.</p><small>AdGuard Home · Pi-hole · Headscale · wg-easy · Tailscale · OPNsense · built-in DNS client</small></li>
+<li class="mod"><h4>Security</h4><p>Who can reach each service, compared with what publishes it, and the certificates the house trusts.</p><small>cert-manager · certificate files · Kubernetes</small></li>
+<li class="mod"><h4>Media</h4><p>Libraries, what is playing, downloads, what is missing and pending requests.</p><small>Plex · Sonarr · Radarr · qBittorrent · Seerr</small></li>
+<li class="mod"><h4>Code</h4><p>Repositories on your code hosts.</p><small>Forgejo · Gitea</small></li>
+<li class="mod"><h4>Projects</h4><p>Milestones, issues, pull requests with their checks, and releases, read from the code host and never stored. What waits for you comes first.</p><small>GitHub · Forgejo</small></li>
+<li class="mod"><h4>Machine learning</h4><p>The models you serve and publish, and a hub's download queue.</p><small>OpenAI-compatible servers · Hugging Face-compatible hubs · Hangar</small></li>
 <li class="mod"><h4>Vault</h4><p>Whether the password vault answers. Never its secrets.</p><small>Vaultwarden</small></li>
-<li class="mod"><h4>Agents</h4><p>Your AI agents, and the workload behind each one.</p><small>configuration Â· Kubernetes</small></li>
+<li class="mod"><h4>Agents</h4><p>Your AI agents, and the workload behind each one.</p><small>configuration · Kubernetes</small></li>
 <li class="mod"><h4>Services</h4><p>The service map: every service, what it feeds and whether it answers, with its history.</p><small>configuration</small></li>
 </ul></div>
 <div class="mgroup"><h3 class="sub">The house</h3><p>Sections the owner declares for the household. A person reads only their own messages, photos, decks and files, whatever their role; finance and health only the people their section names.</p><ul class="mods">
@@ -166,17 +166,17 @@
 <li class="mod"><h4>News</h4><p>Unread entries of a feed reader.</p><small>Miniflux</small></li>
 <li class="mod"><h4>Smart home</h4><p>Devices, each with a button that does the obvious thing. Locks, alarms and doors always ask first.</p><small>Home Assistant</small></li>
 <li class="mod"><h4>Messages</h4><p>A person's own inbox: conversations, replies, marking as read. Encrypted conversations are not shown.</p><small>Matrix</small></li>
-<li class="mod"><h4>Games</h4><p>Game libraries: platforms and games.</p><small>RomM</small></li>
+<li class="mod"><h4>Games</h4><p>Game libraries: platforms and games.</p><small>RomM, Sunshine</small></li>
 <li class="mod"><h4>Study</h4><p>Flashcard decks, reviewed one card at a time.</p><small>paapeOS's own store</small></li>
-<li class="mod"><h4>Studio</h4><p>Where people make things: photos, generated images, and video jobs and game builds run as tasks of the pool.</p><small>Immich Â· ComfyUI Â· machine pool</small></li>
+<li class="mod"><h4>Studio</h4><p>Where people make things: photos, generated images, and video jobs and game builds run as tasks of the pool.</p><small>Immich · ComfyUI · machine pool</small></li>
 <li class="mod"><h4>Photos</h4><p>A person's own photo library, shown only to them.</p><small>Immich</small></li>
-<li class="mod"><h4>Files</h4><p>Each person's folders and the ones shared with them, read only: browse, search, open and download.</p><small>local folder Â· SMB 3 share</small></li>
+<li class="mod"><h4>Files</h4><p>Each person's folders and the ones shared with them, read only: browse, search, open and download.</p><small>local folder · SMB 3 share</small></li>
 </ul></div>
 <div class="mgroup"><h3 class="sub">The system</h3><p>paapeOS's own machinery, for operators. The pool, updates, apps and communications stay off until you turn them on.</p><ul class="mods">
-<li class="mod"><h4>Pool and tasks</h4><p>The machines that joined, with live load and free capacity; tasks, and why each runs where it does.</p><small>paapeos-agent Â· Kubernetes</small></li>
-<li class="mod"><h4>Updates</h4><p>What is installed, newer and vulnerable; applied at night or once a month by policy, checked after, and put back when worse.</p><small>OCI registries Â· OSV.dev Â· CISA KEV Â· EPSS Â· Kubernetes</small></li>
-<li class="mod"><h4>Installed apps</h4><p>Programs an operator installs into a section, each with only the permissions granted to it.</p><small>paapeos-app/1 Â· paapeos-app-sdk</small></li>
-<li class="mod"><h4>Communications and outbox</h4><p>Alerts, notices and digests through the channels policy chooses; the outbox shows each delivery and why one failed.</p><small>SMTP Â· push Â· webhook Â· notification centre</small></li>
+<li class="mod"><h4>Pool and tasks</h4><p>The machines that joined, with live load and free capacity; tasks, and why each runs where it does.</p><small>paapeos-agent · Kubernetes</small></li>
+<li class="mod"><h4>Updates</h4><p>What is installed, newer and vulnerable; applied at night or once a month by policy, checked after, and put back when worse.</p><small>OCI registries · OSV.dev · CISA KEV · EPSS · Kubernetes</small></li>
+<li class="mod"><h4>Installed apps</h4><p>Programs an operator installs into a section, each with only the permissions granted to it.</p><small>paapeos-app/1 · paapeos-app-sdk</small></li>
+<li class="mod"><h4>Communications and outbox</h4><p>Alerts, notices and digests through the channels policy chooses; the outbox shows each delivery and why one failed.</p><small>SMTP · push · webhook · notification centre</small></li>
 <li class="mod"><h4>Settings</h4><p>Services, DNS, certificates, people and the interface, changed from paapeOS. The file stays the base; each change is checked, versioned and audited.</p><small>built in</small></li>
 </ul></div>
 <p class="more">Every adapter, what it reads and its options: <a href="https://github.com/Mpaape/paapeos/blob/main/docs/reference/adapters.md">adapters reference</a>.</p>
@@ -188,7 +188,7 @@
 <span class="k">09:41:52</span>  <span class="b">viewer  </span>  <span class="a">mcp    </span>  call monitoring         <span class="g">ok</span>
 <span class="k">09:43:10</span>  <span class="b">viewer  </span>  <span class="a">token  </span>  POST restart web-0      <span class="r">403</span>
 <span class="k">09:43:31</span>  <span class="b">operator</span>  <span class="a">session</span>  POST restart web-0      <span class="g">202</span>
-<span class="k">09:44:02</span>  <span class="b">â€”       </span>  <span class="a">none   </span>  GET  /api/v1/vault      <span class="r">401</span></code></pre></div>
+<span class="k">09:44:02</span>  <span class="b">—       </span>  <span class="a">none   </span>  GET  /api/v1/vault      <span class="r">401</span></code></pre></div>
 </div></div></section>
 <section class="sec alt" id="install" aria-labelledby="install-h"><div class="wrap">
 <div class="head"><p class="kicker">Get it</p><h2 id="install-h">Three programs in Rust, for the systems you already run.</h2><p class="intro">paapeOS is a layer over whatever system a machine runs. Each <a href="https://github.com/Mpaape/paapeos/releases/latest">release</a> carries:</p></div>
@@ -203,7 +203,7 @@
 <b>$</b> export PAAPEOS_ENROLMENT_TOKEN='paapeos_enrol_...'
 <b>$</b> sudo --preserve-env=PAAPEOS_ENROLMENT_TOKEN \
     paapeos-agent install --url https://paapeos.example.org</pre>
-<p class="more"><code>install</code> makes either program a service of the system: systemd or OpenRC, launchd, or a Windows service. Guides: <a href="https://github.com/Mpaape/paapeos/blob/main/docs/tutorials/first-deploy-compose.md">Docker Compose</a> Â· <a href="https://github.com/Mpaape/paapeos/blob/main/docs/tutorials/first-deploy-kubernetes.md">Kubernetes</a> Â· <a href="https://github.com/Mpaape/paapeos/blob/main/docs/how-to/install-on-debian.md">Debian</a> Â· <a href="https://github.com/Mpaape/paapeos/blob/main/docs/how-to/verify-a-release.md">verify a release</a>.</p>
+<p class="more"><code>install</code> makes either program a service of the system: systemd or OpenRC, launchd, or a Windows service. Guides: <a href="https://github.com/Mpaape/paapeos/blob/main/docs/tutorials/first-deploy-compose.md">Docker Compose</a> · <a href="https://github.com/Mpaape/paapeos/blob/main/docs/tutorials/first-deploy-kubernetes.md">Kubernetes</a> · <a href="https://github.com/Mpaape/paapeos/blob/main/docs/how-to/install-on-debian.md">Debian</a> · <a href="https://github.com/Mpaape/paapeos/blob/main/docs/how-to/verify-a-release.md">verify a release</a>.</p>
 <p class="more">With Homebrew, on macOS or Linux, the repository is its own tap: <code>brew tap mpaape/paapeos https://github.com/Mpaape/paapeos</code>, <code>brew trust mpaape/paapeos</code>, <code>brew install mpaape/paapeos/paapeos</code>. There are also RPM packages, a Windows installer, and, in the releases after 0.13.0, an agent that upgrades itself on Linux with systemd: <a href="https://github.com/Mpaape/paapeos/blob/main/docs/reference/install.md">every way to install it</a>.</p>
 <div class="nums"><div class="num"><b class="grad">3</b><span>programs: server, command, machine agent</span></div><div class="num"><b>3</b><span>systems: Linux, macOS, Windows</span></div><div class="num"><b>3</b><span>languages: English, Spanish, Portuguese</span></div><div class="num"><b>0</b><span>database servers to run beside it</span></div></div>
 </div></div>
@@ -211,8 +211,8 @@
 <section class="sec" id="roadmap" aria-labelledby="roadmap-h"><div class="wrap">
 <div class="head"><p class="kicker">Roadmap</p><h2 id="roadmap-h">Where it is, and where it goes.</h2><p class="intro">Not promises: the order the work makes sense in. paapeOS is in development, in the open.</p></div>
 <ol class="road">
-<li class="step done"><span class="tag"><i class="i-ok" aria-hidden="true"></i>Shipped</span><h3>A panel and one API</h3><span class="ver">0.1 â€“ 0.9</span><ul><li>Read-only modules over Prometheus, Kubernetes, Alertmanager, Gatus and more</li><li>The JSON API, MCP, and every screen as blocks</li><li>Sign-in, roles and audit; the command line, the terminal and the installable app</li></ul></li>
-<li class="step done"><span class="tag"><i class="i-ok" aria-hidden="true"></i>Shipped</span><h3>Built like an operating system</h3><span class="ver">0.10 â€“ 0.11</span><ul><li>Machine pool and scheduler, single sign-on, communications</li><li>Apps by manifest, the event bus, the visual shell</li><li>The household's sections, network services, settings, certificates and reach, updates</li></ul></li>
+<li class="step done"><span class="tag"><i class="i-ok" aria-hidden="true"></i>Shipped</span><h3>A panel and one API</h3><span class="ver">0.1 – 0.9</span><ul><li>Read-only modules over Prometheus, Kubernetes, Alertmanager, Gatus and more</li><li>The JSON API, MCP, and every screen as blocks</li><li>Sign-in, roles and audit; the command line, the terminal and the installable app</li></ul></li>
+<li class="step done"><span class="tag"><i class="i-ok" aria-hidden="true"></i>Shipped</span><h3>Built like an operating system</h3><span class="ver">0.10 – 0.11</span><ul><li>Machine pool and scheduler, single sign-on, communications</li><li>Apps by manifest, the event bus, the visual shell</li><li>The household's sections, network services, settings, certificates and reach, updates</li></ul></li>
 <li class="step now"><span class="tag"><i class="i-ok" aria-hidden="true"></i>Latest release</span><h3>Projects, files, topology</h3><span class="ver">0.12</span><ul><li>Projects read from GitHub or Forgejo</li><li>Each person's files, read only</li><li>The lab's topology, and a prototype for Samsung TVs</li></ul></li>
 <li class="step next"><span class="tag"><i class="i-off" aria-hidden="true"></i>Next</span><h3>What comes next</h3><span class="ver">roadmap</span><ul><li>Every new adapter tried against live products</li><li>Native clients: desktop, then Android and Android TV</li><li>More adapters: Uptime Kuma, Proxmox, libvirt, Jellyfin, TrueNAS</li><li>The pool, certificates and updates, further</li></ul></li>
 </ol><p class="more">The whole list is in <a href="https://github.com/Mpaape/paapeos/blob/main/docs/roadmap.md">the roadmap</a>; what shipped, in <a href="https://github.com/Mpaape/paapeos/blob/main/CHANGELOG.md">the changelog</a>.</p></div></section>
@@ -224,9 +224,9 @@
 <footer><div class="wrap"><div class="foot"><div>
 <a class="brand" href="./" aria-label="paapeOS, home"><svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lgf" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb05c"/><stop offset="1" stop-color="#ff5d3a"/></linearGradient></defs><path d="M32 7 54 19.5v25L32 57 10 44.5v-25Z" fill="none" stroke="url(#lgf)" stroke-width="5.5" stroke-linejoin="round"/><path d="M32 23 40 27.5v9L32 41l-8-4.5v-9Z" fill="url(#lgf)"/></svg><span>paape<b>OS</b></span></a><p>A homelab control plane, written in Rust.</p></div>
 <nav aria-label="Footer"><a href="#interfaces">Interfaces</a><a href="#layers">Layers</a><a href="#modules">Modules</a><a href="#security">Security</a><a href="#install">Install</a><a href="#roadmap">Roadmap</a></nav>
-<nav aria-label="Language"><a href="./" hreflang="en" lang="en" aria-current="page">English</a><a href="pt/" hreflang="pt-BR" lang="pt-BR">PortuguÃªs</a><a href="es/" hreflang="es" lang="es">EspaÃ±ol</a></nav>
+<nav aria-label="Language"><a href="./" hreflang="en" lang="en" aria-current="page">English</a><a href="pt/" hreflang="pt-BR" lang="pt-BR">Português</a><a href="es/" hreflang="es" lang="es">Español</a></nav>
 </div>
-<div class="fine"><span>Apache-2.0 Â· <a href="https://github.com/Mpaape/paapeos">Source code on GitHub</a></span><span>In development. Screens on this page are illustrations.</span></div>
+<div class="fine"><span>Apache-2.0 · <a href="https://github.com/Mpaape/paapeos">Source code on GitHub</a></span><span>In development. Screens on this page are illustrations.</span></div>
 </div></footer>
 </body>
 </html>

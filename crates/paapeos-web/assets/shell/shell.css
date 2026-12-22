@@ -456,6 +456,10 @@ code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:1
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
 .card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:14px 16px;border-radius:calc(16px*var(--r,1));background:var(--fill);text-align:left;min-height:44px;width:100%}
 button.card:hover,a.card:hover{background:var(--sel)}
+.ci{display:block;width:100%;max-height:200px;object-fit:cover;border-radius:calc(10px*var(--r,1));margin-bottom:6px;background:var(--fill2)}
+/* Posters with a picture are narrower, so that a phone shows two abreast. */
+.c-poster .ci{max-height:none;aspect-ratio:3/4}
+.c-poster:has(.ci){grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
 .ct{font-size:15px}.cs,.cl,.cf{color:var(--ink2s);font-size:13.5px}
 .cmt{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink2s);width:100%}.cmt .bar{flex:1;width:auto;min-width:0}
 .cw{display:flex;flex-direction:column;gap:4px}

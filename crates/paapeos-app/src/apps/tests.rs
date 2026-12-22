@@ -523,6 +523,71 @@ async fn updates_move_forward_and_never_grant_more() {
 }
 
 #[tokio::test]
+async fn an_app_of_an_index_is_the_indexs_manifest_at_an_address_that_answers_as_it() {
+    let w = world().await;
+    let origin = |digest: &str| Origin {
+        index: "home".into(),
+        address: "https://example.org/index.json".into(),
+        digest: digest.repeat(32),
+    };
+    let install = |manifest: &str, endpoint: Option<&str>| IndexedInstall {
+        manifest: Manifest::from_toml(manifest).unwrap(),
+        origin: origin("ab"),
+        endpoint: endpoint.map(str::to_string),
+        service: None,
+        disabled: false,
+    };
+    // Something else answers there, or nothing does.
+    w.app
+        .manifest(&HTTP.replace("id = \"personal-finance\"", "id = \"other\""));
+    for (request, field) in [
+        (install(HTTP, Some(ENDPOINT)), Some("endpoint")),
+        (install(HTTP, None), Some("endpoint")),
+        (install(LINK, Some(ENDPOINT)), Some("endpoint")),
+        (install(HTTP, Some("http://192.0.2.99")), Some("endpoint")),
+    ] {
+        let refused = w.apps.install_indexed(&operator(), request).await;
+        assert_eq!(refusal(refused.unwrap_err()).field.as_deref(), field);
+    }
+    let seen = w.apps.install_indexed(&viewer(), install(LINK, None)).await;
+    assert_eq!(
+        refusal(seen.unwrap_err()).kind,
+        AppRefusalKind::Forbidden,
+        "only an operator installs"
+    );
+    assert!(w.apps.every().await.unwrap().is_empty());
+    // It runs an older version: the manifest kept is the index's.
+    w.app
+        .manifest(&HTTP.replace("version = \"1.2.0\"", "version = \"1.1.0\""));
+    let request = install(HTTP, Some(ENDPOINT));
+    let installed = w.apps.install_indexed(&operator(), request).await.unwrap();
+    assert_eq!(installed.app.manifest, Manifest::from_toml(HTTP).unwrap());
+    assert_eq!(installed.app.grants, Grants::default());
+    assert_eq!(installed.app.origin, Some(origin("ab")));
+
+    // Only that index, at that address, updates it.
+    let next = HTTP.replace("version = \"1.2.0\"", "version = \"1.3.0\"");
+    let next = Manifest::from_toml(&next).unwrap();
+    let elsewhere = Origin {
+        address: "https://other.example.org/index.json".into(),
+        ..origin("cd")
+    };
+    let id = "personal-finance";
+    let refused = w
+        .apps
+        .update_indexed(&operator(), id, next.clone(), elsewhere)
+        .await;
+    assert_eq!(refusal(refused.unwrap_err()).kind, AppRefusalKind::Conflict);
+    let updated = w
+        .apps
+        .update_indexed(&operator(), id, next, origin("cd"))
+        .await
+        .unwrap();
+    assert_eq!(updated.origin, Some(origin("cd")));
+    assert_eq!(updated.revision, 2);
+}
+
+#[tokio::test]
 async fn enable_disable_and_remove_are_audited_and_published() {
     let w = world().await;
     w.apps.install(&operator(), link_request()).await.unwrap();

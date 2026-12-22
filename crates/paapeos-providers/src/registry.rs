@@ -17,6 +17,7 @@ use crate::gatus::Gatus;
 use crate::home_assistant::HomeAssistant;
 use crate::http::{self, HttpSettings};
 use crate::immich::Immich;
+use crate::jellyfin::Jellyfin;
 use crate::kavita::Kavita;
 use crate::kubernetes::{Kubernetes, KubernetesSettings};
 use crate::matrix::Matrix;
@@ -31,6 +32,7 @@ use crate::qbittorrent::{Login, QBittorrent};
 use crate::romm::Romm;
 use crate::seerr::Seerr;
 use crate::speedtest_tracker::SpeedTestTracker;
+use crate::sunshine::{Sunshine, SunshineOptions};
 use crate::vaultwarden::Vaultwarden;
 use crate::wger::Wger;
 use paapeos_core::config::ServiceEntry;
@@ -115,6 +117,8 @@ pub struct Plug {
     pub inbox: Option<Arc<dyn paapeos_core::messages::InboxProvider>>,
     /// A game library.
     pub games: Option<Arc<dyn paapeos_core::games::GameLibrary>>,
+    /// A computer that streams games (ADR 50).
+    pub gaming: Option<Arc<dyn paapeos_core::gaming::GamingComputer>>,
     /// Projects on a code host (ADR 37).
     pub projects: Option<Arc<dyn paapeos_core::projects::ProjectSource>>,
     /// One person's photo library (ADR 29).
@@ -135,6 +139,9 @@ pub struct Plug {
     pub routes: Option<Arc<dyn PublishedRoutes>>,
     /// What applies a reach; comes with the routes it reads.
     pub enforcer: Option<Arc<dyn ReachEnforcer>>,
+    /// Video links are handed to a video application (ADR 54): nothing is
+    /// read, so there is no provider to plug.
+    pub video_links: bool,
 }
 
 impl Plug {
@@ -164,6 +171,7 @@ impl Plug {
             (Capability::Home, self.home.is_some()),
             (Capability::Messages, self.inbox.is_some()),
             (Capability::Games, self.games.is_some()),
+            (Capability::GamingComputers, self.gaming.is_some()),
             (Capability::Projects, self.projects.is_some()),
             (Capability::Photos, self.photos.is_some()),
             (Capability::Images, self.images.is_some()),
@@ -173,6 +181,7 @@ impl Plug {
             (Capability::Firewall, self.firewall.is_some()),
             (Capability::Certificates, self.issuer.is_some()),
             (Capability::Routes, self.routes.is_some()),
+            (Capability::VideoLinks, self.video_links),
         ];
         present
             .into_iter()
@@ -326,6 +335,16 @@ pub const ADAPTERS: &[Adapter] = &[
         build: plex,
     },
     Adapter {
+        name: "jellyfin",
+        summary: "Libraries and current playback of a Jellyfin server",
+        capabilities: &[Capability::Media],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        accounts: Accounts::Own,
+        build: jellyfin,
+    },
+    Adapter {
         name: "sonarr",
         summary: "Download queue and missing episodes of a Sonarr server (API v3)",
         capabilities: &[Capability::Downloads, Capability::Wanted],
@@ -466,6 +485,16 @@ pub const ADAPTERS: &[Adapter] = &[
         build: romm,
     },
     Adapter {
+        name: "sunshine",
+        summary: "A gaming computer that streams with Sunshine: off, free or busy, and woken up over the network",
+        capabilities: &[Capability::GamingComputers],
+        needs_url: true,
+        options: &["mac", "broadcast", "apps", "wake_seconds"],
+        token: TokenUse::None,
+        accounts: Accounts::Shared,
+        build: sunshine,
+    },
+    Adapter {
         name: "immich",
         summary: "One person's photos, videos and albums in Immich, with that person's own API key; shown only to them",
         capabilities: &[Capability::Photos],
@@ -584,6 +613,16 @@ pub const ADAPTERS: &[Adapter] = &[
         token: TokenUse::None,
         accounts: Accounts::Shared,
         build: certificate_files,
+    },
+    Adapter {
+        name: "newpipe",
+        summary: "Video links open in NewPipe on the person's Android device; the server reads nothing and needs no address",
+        capabilities: &[Capability::VideoLinks],
+        needs_url: false,
+        options: &[],
+        token: TokenUse::None,
+        accounts: Accounts::Shared,
+        build: newpipe,
     },
     Adapter {
         name: "traefik",
@@ -848,6 +887,19 @@ fn plex(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             )
             .with_catalog_id(&entry.id),
         )),
+        ..Plug::default()
+    })
+}
+
+fn jellyfin(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let token_file = required_token(entry)?;
+    Ok(Plug {
+        media: Some(Arc::new(Jellyfin::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            token_file,
+        ))),
         ..Plug::default()
     })
 }
@@ -1363,6 +1415,37 @@ fn tailscale(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn sunshine(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let text = |key| entry.string(key).map_err(|error| error.to_string());
+    let wake_seconds = match entry.options.get("wake_seconds") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_integer()
+                .and_then(|seconds| u64::try_from(seconds).ok())
+                .ok_or("options.wake_seconds must be a whole number")?,
+        ),
+    };
+    let options = SunshineOptions {
+        mac: text("mac")?,
+        broadcast: text("broadcast")?,
+        apps: entry
+            .strings("apps")
+            .map_err(|error| error.to_string())?
+            .unwrap_or_default(),
+        wake_seconds,
+    };
+    Ok(Plug {
+        gaming: Some(Arc::new(Sunshine::new(
+            cx.client.clone(),
+            url(entry),
+            entry.display_name(),
+            options,
+        )?)),
+        ..Plug::default()
+    })
+}
+
 fn romm(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
         games: Some(Arc::new(Romm::new(
@@ -1429,6 +1512,13 @@ fn opnsense(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             required_token(entry)?,
             outside,
         ))),
+        ..Plug::default()
+    })
+}
+
+fn newpipe(_: &ServiceEntry, _: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        video_links: true,
         ..Plug::default()
     })
 }
@@ -1660,6 +1750,7 @@ fn plug_in(providers: &mut Providers, source: &str, plug: Plug) -> Result<(), St
     sourced(&mut providers.news, source, plug.news);
     sourced(&mut providers.inboxes, source, plug.inbox);
     sourced(&mut providers.games, source, plug.games);
+    sourced(&mut providers.gaming, source, plug.gaming);
     sourced(&mut providers.projects, source, plug.projects);
     providers.photos.extend(plug.photos);
     providers.images.extend(plug.images);
@@ -1768,6 +1859,7 @@ mod tests {
             "vaultwarden",
             "forgejo",
             "plex",
+            "jellyfin",
             "sonarr",
             "seerr",
             "prowlarr",
@@ -1781,11 +1873,12 @@ mod tests {
             "home-assistant",
             "matrix",
             "romm",
+            "sunshine",
         ]
         .iter()
         .map(|adapter| {
             let token = match *adapter {
-                "vaultwarden" => "",
+                "vaultwarden" | "sunshine" => "",
                 _ => "token_file = \"/run/k\"\n",
             };
             let person = match *adapter {
@@ -1805,7 +1898,7 @@ mod tests {
         assert_eq!(ids(&p.models), ["openai"]);
         assert_eq!(p.vault.map(|v| v.source).as_deref(), Some("vaultwarden"));
         assert_eq!(ids(&p.code), ["forgejo"]);
-        assert_eq!(ids(&p.media), ["plex"]);
+        assert_eq!(ids(&p.media), ["plex", "jellyfin"]);
         assert_eq!(ids(&p.downloads), ["sonarr"]);
         assert_eq!(ids(&p.wanted), ["sonarr"]);
         assert_eq!(ids(&p.requests), ["seerr"]);
@@ -1820,6 +1913,7 @@ mod tests {
         assert_eq!(p.home.map(|h| h.source).as_deref(), Some("home-assistant"));
         assert_eq!(ids(&p.inboxes), ["matrix"]);
         assert_eq!(ids(&p.games), ["romm"]);
+        assert_eq!(ids(&p.gaming), ["sunshine"]);
     }
 
     #[test]
@@ -2196,6 +2290,22 @@ mod tests {
         assert_eq!(providers.reading.len(), 1);
         assert_eq!(services[0].capabilities, vec![Capability::Reading]);
         assert!(services[0].modules.is_empty());
+    }
+
+    #[test]
+    fn a_video_application_needs_no_address_and_takes_no_token() {
+        let raw = "[[services]]\nid = \"videos\"\nadapter = \"newpipe\"\n";
+        let (_, services) = built(raw).expect("builds without url");
+        assert_eq!(services.len(), 1);
+        assert_eq!(services[0].capabilities, vec![Capability::VideoLinks]);
+        assert_eq!(
+            services[0].modules,
+            vec![paapeos_core::model::Module::Media]
+        );
+        assert_eq!(services[0].health_url, None);
+        let token = format!("{raw}token_file = \"/run/t\"\n");
+        let error = built(&token).err().expect("refused");
+        assert!(error.contains("sends no token"), "{error}");
     }
 
     #[test]
