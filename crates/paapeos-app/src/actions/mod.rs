@@ -453,6 +453,16 @@ struct BuildArguments {
     commit: String,
 }
 
+/// Never for the caller's own device: only that device asks for itself.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WatchArguments {
+    source: String,
+    item: String,
+    player: String,
+    resume: Option<bool>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DeliveryArgument {
@@ -502,6 +512,11 @@ impl Service {
             self.networking.speedtest.enabled
         } else if id == HOME_ACT {
             self.providers.home.is_some()
+        } else if id == MEDIA_WATCH {
+            self.providers
+                .media
+                .iter()
+                .any(|provider| provider.catalog_id().is_some())
         } else if id.starts_with("gaming_") {
             !self.providers.gaming.is_empty()
         } else if id.starts_with("messages_") {
@@ -653,7 +668,14 @@ impl Service {
                     .set(&operation.id, ran.state, ran.detail, stored, now)
                     .unwrap_or(operation);
                 if spec.follows && ran.state == OperationState::Running {
-                    self.follow_restart(&updated);
+                    match ran
+                        .result
+                        .as_ref()
+                        .and_then(|result| result["watch"].as_str())
+                    {
+                        Some(watch) => self.follow_watch(&updated, watch.to_string()),
+                        None => self.follow_restart(&updated),
+                    }
                 }
                 let mut answer = updated;
                 if ran.result.is_some() {
@@ -732,6 +754,7 @@ impl Service {
             }
             NETWORKING_SPEEDTEST => self.run_networking_speedtest(actor).await,
             HOME_ACT => self.run_home(asker, actor, arguments).await,
+            MEDIA_WATCH => self.run_watch(asker, arguments).await,
             GAMING_WAKE | GAMING_WAKE_CANCEL => self.run_gaming(asker, &spec.id, arguments).await,
             id if id.starts_with("messages_") => self.run_messages(asker, id, arguments).await,
             id if id.starts_with("study_") => self.run_study(asker, id, arguments).await,
@@ -1130,6 +1153,53 @@ impl Service {
             state,
             detail,
             result,
+        })
+    }
+
+    /// Plays a title on a named player (ADR 62): the use case decides who
+    /// may and audits every attempt. While the server looks for the player,
+    /// the operation goes on.
+    async fn run_watch(
+        &self,
+        asker: &Asker,
+        arguments: Map<String, Value>,
+    ) -> Result<Ran, Refused> {
+        use crate::media_watch::{outcome_of, WatchError, WatchRequest};
+        let asked: WatchArguments = read(&arguments)?;
+        let request = WatchRequest {
+            item: asked.item,
+            player: Some(asked.player),
+            own: false,
+            platform: None,
+            resume: asked.resume.unwrap_or(true),
+        };
+        let answer = self
+            .media_watch(asker, None, &asked.source, request)
+            .await
+            .map_err(|error| match error {
+                WatchError::Forbidden => ErrorBody::new(
+                    ErrorKind::Forbidden,
+                    "you may not play on another device from this source",
+                )
+                .needs("role operator"),
+                WatchError::Invalid(reason) => ErrorBody::new(ErrorKind::Invalid, reason),
+                WatchError::Missing => {
+                    ErrorBody::new(ErrorKind::NotFound, "no such media source").needs("source")
+                }
+                WatchError::Unsupported => ErrorBody::new(
+                    ErrorKind::NotConfigured,
+                    "this media source has no players to command",
+                )
+                .needs("source"),
+                WatchError::Upstream(error) => ErrorBody::new(ErrorKind::Failed, error.to_string()),
+                WatchError::Action(error) => self.not_carried_out(error),
+            })?;
+        let (state, detail) = outcome_of(answer.state, answer.reason)
+            .unwrap_or((OperationState::Running, "looking for the player"));
+        Ok(Ran {
+            state,
+            detail: Some(detail.to_string()),
+            result: Some(json_of(&answer)),
         })
     }
 

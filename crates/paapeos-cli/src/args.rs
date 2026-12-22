@@ -950,6 +950,35 @@ pub enum PoolCommand {
         #[arg(long, short = 'y')]
         yes: bool,
     },
+    /// The input bundles the server keeps, the tar archives tasks name
+    /// with `--bundle`: without a subcommand, the list of them.
+    Bundles {
+        /// Add or remove one.
+        #[command(subcommand)]
+        command: Option<BundleCommand>,
+    },
+}
+
+/// What `paapeos pool bundles` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum BundleCommand {
+    /// Send a tar archive to the server, which keeps it under the SHA-256
+    /// of its content; run it again to go on after an interruption
+    /// (operator; audited).
+    Add {
+        /// The tar archive.
+        file: PathBuf,
+    },
+    /// Remove a bundle that no unfinished task names. Asks first
+    /// (operator; audited).
+    #[command(visible_alias = "rm")]
+    Remove {
+        /// The bundle, as `sha256:<64 hex digits>`.
+        digest: paapeos_core::pool::Digest,
+        /// Do not ask for confirmation.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
 }
 
 /// What `paapeos app` does.

@@ -211,6 +211,11 @@ fn step(destination: Destination, local: &Url) -> Step {
         .map_or(Step::Refuse, |url| {
             streaming::asked(&url).map_or_else(|| Step::Load(url), Step::Play)
         }),
+        // The play page, which hands over to the streaming application.
+        Destination::Play { computer, app } => step(
+            Destination::Shell(format!("/games/computers/{computer}/play?app={app}")),
+            local,
+        ),
         Destination::App { app, address } => Step::Service { app, address },
         Destination::Browser(url) => Step::System(url),
         Destination::Refused => Step::Refuse,
