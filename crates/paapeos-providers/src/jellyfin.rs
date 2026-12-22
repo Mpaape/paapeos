@@ -101,14 +101,13 @@ fn counted_types(kind: &str) -> Option<&'static str> {
         "homevideos" => Some("Video,Photo"),
         "boxsets" => Some("BoxSet"),
         "books" => Some("Book,AudioBook"),
-        // A mixed library may come without a `CollectionType`.
-        "mixed" | "" => Some("Movie,Series"),
+        "mixed" => Some("Movie,Series"),
         _ => None,
     }
 }
 
 /// Each library of `GET /Library/VirtualFolders` as (id, title, kind),
-/// sorted by title.
+/// sorted by title. A mixed library may come without a `CollectionType`.
 fn parse_folders(body: &Value) -> ProviderResult<Vec<(String, String, String)>> {
     let mut folders: Vec<(String, String, String)> = expect(Some(body), "jellyfin", "library")?
         .iter()
@@ -116,7 +115,7 @@ fn parse_folders(body: &Value) -> ProviderResult<Vec<(String, String, String)>> 
             Some((
                 text(folder, "/ItemId")?,
                 text(folder, "/Name")?,
-                text(folder, "/CollectionType").unwrap_or_default(),
+                text(folder, "/CollectionType").unwrap_or_else(|| "mixed".to_string()),
             ))
         })
         .collect();
@@ -165,6 +164,7 @@ mod tests {
     use axum::http::{HeaderMap, StatusCode};
     use axum::routing::get;
     use axum::{Json, Router};
+    use paapeos_core::presentation::i18n::{I18n, Lang};
     use serde_json::json;
     use std::collections::HashMap;
 
@@ -185,7 +185,11 @@ mod tests {
             .collect();
         assert_eq!(
             titles,
-            [("Films", "movies"), ("Other", ""), ("Shows", "tvshows")]
+            [
+                ("Films", "movies"),
+                ("Other", "mixed"),
+                ("Shows", "tvshows")
+            ]
         );
         assert_eq!(folders[0].0, "0123456789abcdef0123456789abcdef");
         assert!(parse_folders(&json!({ "error": "x" })).is_err());
@@ -205,6 +209,29 @@ mod tests {
         assert_eq!(sessions[1].title, "A Film");
         assert_eq!(sessions[1].state.as_deref(), Some("paused"));
         assert!(parse_sessions(&json!({})).is_err());
+    }
+
+    /// The screen shows the kind under its name; without one a person would
+    /// read `tvshows`.
+    #[test]
+    fn every_kind_has_a_name_in_each_language() {
+        let i18n = I18n::load().unwrap();
+        for kind in [
+            "movies",
+            "tvshows",
+            "music",
+            "musicvideos",
+            "homevideos",
+            "boxsets",
+            "books",
+            "mixed",
+        ] {
+            assert!(counted_types(kind).is_some(), "{kind}");
+            for lang in [Lang::En, Lang::Es, Lang::Pt] {
+                let key = format!("media.library.{kind}");
+                assert!(i18n.has(lang, &key), "{key} in {lang:?}");
+            }
+        }
     }
 
     fn authorised(headers: &HeaderMap) -> Result<(), StatusCode> {
