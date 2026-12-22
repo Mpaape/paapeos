@@ -3,7 +3,8 @@
 Date: 2026-12-18. Status: accepted, amended by
 [ADR 49](0049-access-to-services.md). Amends [ADR 30](0030-settings.md) (the
 overlay gains the people) and [ADR 12](0012-remembered-devices.md) (a device
-may be let in for another person).
+may be let in for another person). Amends [ADR 40](0040-device-enrolment.md) (an
+invitation may name a person).
 
 ## Context
 
@@ -72,9 +73,14 @@ same records `/sessions` lists, ended through the same use case
 (`people_end_session`). Letting a device in for a person is "invite a
 device":
 
-- The new device shows a short code (ADR 12). An operator admits it from
-  `/device?for=<name>` with their own token typed again or recent provider
-  authentication, or from the terminal using their personal API token.
+- There are two ways, with the same proof and the same result. The device
+  shows a short code (ADR 12) that the operator admits from
+  `/device?for=<name>`, or the operator makes an invitation on
+  `/device/invite?for=<name>` and the person scans its QR code (ADR 40),
+  which needs no code typed. Whoever opens that link first signs in as the
+  person: it works once, for ten minutes.
+- Either way the operator types their own token again or has just signed in
+  at the provider, or uses their personal API token from the terminal.
   A program credential or a session cookie alone cannot admit anyone.
   The grant carries the person's name, roster generation and role. It
   survives the admitting operator's sign-out. The admitting operator holds

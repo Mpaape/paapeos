@@ -3,6 +3,8 @@
 pub mod auth;
 pub mod bridge;
 pub mod entry;
+pub mod page;
+pub mod place;
 pub mod vault;
 
 #[cfg(target_os = "android")]

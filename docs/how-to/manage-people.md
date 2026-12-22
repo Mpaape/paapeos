@@ -36,12 +36,34 @@ The person holds no token. They get in by a device you let in for them.
 
 ## Let their device in
 
+### With a QR code
+
+1. Open the person in **Settings → People** and follow **Show a QR code for
+   their device** (`/device/invite?for=<name>`).
+2. Type your own token again (or sign in freshly with the provider) and
+   choose **Show the QR code**.
+3. They scan it with their phone's camera, or open the link on the new
+   device, and press **Sign this device in**. The browser stays signed in
+   across restarts.
+
+The link and its code are shown once. They work once, for ten minutes, and
+**whoever opens the link first signs in as that person**: do not send it in a
+chat. A restart of the server, or a change of their role, voids it. It needs
+`[state] path`, and `[server] public_url` with HTTPS unless you open it on
+the server itself.
+
+```sh
+paapeos people invite ana            # prints the link and its QR code
+```
+
+### With the code their device shows
+
 1. On their phone or computer, open paapeOS and choose **Sign in from
-   another device**. It shows a short code (`BCDF-GHJK`) and a QR code.
-2. On your device, open the person in **Settings → People**, type the code
-   follow **Invite a device** to the approval page and type the code.
-   Enter your personal token again or sign in freshly with the provider.
-   Or, from the command line using your personal API token:
+   another device**. It shows a short code (`BCDF-GHJK`).
+2. On your device, open the person in **Settings → People**, follow **Type
+   the code their device shows** (`/device?for=<name>`), type the code and
+   enter your token again or sign in freshly with the provider. Or, from the
+   command line using your personal API token:
 
    ```sh
    paapeos people invite ana BCDF-GHJK
@@ -50,9 +72,7 @@ The person holds no token. They get in by a device you let in for them.
 3. Their device signs in as them, with their role. In a browser, it stays
    signed in across restarts when you ticked **remember**.
 
-Every admission requires your own proof, whichever role the person holds. Open
-`/device?for=<name>` on your device, or scan their QR code and add
-`&for=<name>` to the address.
+Every admission requires your own proof, whichever role the person holds.
 
 The person receives a notice in their notification centre naming the device
 and who admitted it. Their devices are listed on their page, each with **End**; ending one signs
@@ -106,7 +126,8 @@ mean is in [the configuration reference](../reference/configuration.md#access).
 Their page lists the services that belong to someone or are shared: an
 inbox, a photo library, a folder. **Make it theirs** sets the service's
 `options.person`; **Share it with them** adds them to `options.readers`;
-**Unlink** takes them out.
+**Unlink** takes them out. A service
+already shared offers only sharing.
 
 ```sh
 paapeos people link ana photos-ana --as owner

@@ -323,14 +323,23 @@ pub fn person(
     });
     if tx.caller.is_some_and(|c| c.role.may_act()) {
         // Letting a device in for someone asks for the approver's own proof
-        // again (ADR 44), which only the approval page asks for: a copy of
-        // a session's cookie alone never lets a device in as someone else.
-        blocks.push(Block::Notice {
+        // again (ADR 44), which only these two pages ask for: a copy of a
+        // session's cookie alone never lets a device in as someone else.
+        let name = crate::sso::encode(&person.name);
+        let way = |key: &str, path: &str| {
+            vec![Cell::Link {
+                text: tx.t(key),
+                url: format!("{path}?for={name}"),
+            }]
+        };
+        blocks.push(Block::Table {
             title: tx.t("settings.invite"),
-            tone: Tone::NotConfigured,
-            text: tx.t("settings.invite_note"),
-            detail: None,
-            code: Some(format!("/device?for={}", person.name)),
+            note: Some(tx.t("settings.invite_note")),
+            columns: vec![Column::text(String::new())],
+            rows: vec![
+                way("settings.invite_qr", "/device/invite"),
+                way("settings.invite_code", "/device"),
+            ],
         });
     }
     blocks.push(accounts(tx, person, services, may, version, tx.adapters));
@@ -477,6 +486,11 @@ fn accounts(
                         .iter()
                         .any(|r| r.as_str() == Some(person.name.as_str()))
                 });
+            let shared = entry
+                .options
+                .get("readers")
+                .and_then(toml::Value::as_array)
+                .is_some_and(|readers| !readers.is_empty());
             let state = if owner == Some(person.name.as_str()) {
                 "settings.theirs"
             } else if reader {
@@ -503,7 +517,9 @@ fn accounts(
                 row.push(match state {
                     "settings.theirs" => link("owner", false, "settings.unlink"),
                     "settings.shared" => link("reader", false, "settings.unlink"),
-                    _ if takes(entry, "person") && owner.is_none() => {
+                    // A shared service cannot also be one person's: the
+                    // adapter refuses the mix, so it is only shared further.
+                    _ if takes(entry, "person") && owner.is_none() && !shared => {
                         link("owner", true, "settings.link_owner")
                     }
                     _ if takes(entry, "readers") && owner.is_none() => {
@@ -633,6 +649,7 @@ person = "ana"
             PEOPLE_SET,
             PEOPLE_REMOVE,
             PEOPLE_LINK,
+            "/device/invite?for=ana",
             "/device?for=ana",
             "money",
         ] {
@@ -671,7 +688,13 @@ person = "ana"
         let text = json(&with(Role::Viewer, |tx| {
             person(tx, &basis, &data, ana, &[], &[])
         }));
-        for refused in [PEOPLE_SET, PEOPLE_REMOVE, PEOPLE_LINK, "/device?for="] {
+        for refused in [
+            PEOPLE_SET,
+            PEOPLE_REMOVE,
+            PEOPLE_LINK,
+            "/device?for=",
+            "/device/invite",
+        ] {
             assert!(!text.contains(refused), "{refused}");
         }
     }

@@ -1,0 +1,220 @@
+[
+  {
+    "entity_id": "scene.movie_night",
+    "state": "unknown",
+    "attributes": {
+      "entity_id": [
+        "light.kitchen_lights"
+      ],
+      "friendly_name": "Movie night"
+    },
+    "last_changed": "2026-12-22T18:17:54.742788+00:00",
+    "last_reported": "2026-12-22T18:17:54.742788+00:00",
+    "last_updated": "2026-12-22T18:17:54.742788+00:00",
+    "context": {
+      "id": "01MAFFJSSPK6CM1HVM51DE8PSY",
+      "parent_id": null,
+      "user_id": null
+    }
+  },
+  {
+    "entity_id": "climate.hvac",
+    "state": "cool",
+    "attributes": {
+      "hvac_modes": [
+        "off",
+        "heat",
+        "cool",
+        "auto",
+        "dry",
+        "fan_only"
+      ],
+      "temperature_unit": "°C",
+      "min_temp": 7,
+      "max_temp": 35,
+      "min_humidity": 30,
+      "max_humidity": 99,
+      "target_humidity_step": 5,
+      "fan_modes": [
+        "on_low",
+        "on_high",
+        "auto_low",
+        "auto_high",
+        "off"
+      ],
+      "swing_modes": [
+        "auto",
+        "1",
+        "2",
+        "3",
+        "off"
+      ],
+      "swing_horizontal_modes": [
+        "auto",
+        "rangefull",
+        "off"
+      ],
+      "current_temperature": 22,
+      "temperature": 21,
+      "target_temp_high": null,
+      "target_temp_low": null,
+      "current_humidity": 54.2,
+      "humidity": 67.4,
+      "fan_mode": "on_high",
+      "hvac_action": "cooling",
+      "swing_mode": "off",
+      "swing_horizontal_mode": "auto",
+      "friendly_name": "Hvac",
+      "supported_features": 943
+    },
+    "last_changed": "2026-12-22T18:17:56.474287+00:00",
+    "last_reported": "2026-12-22T18:17:56.513425+00:00",
+    "last_updated": "2026-12-22T18:17:56.474287+00:00",
+    "context": {
+      "id": "01MAFFJVFTVRFM3R5XPDQ2AJ4D",
+      "parent_id": null,
+      "user_id": null
+    }
+  },
+  {
+    "entity_id": "cover.garage_door",
+    "state": "closed",
+    "attributes": {
+      "is_closed": true,
+      "device_class": "garage",
+      "friendly_name": "Garage Door",
+      "supported_features": 3
+    },
+    "last_changed": "2026-12-22T18:17:56.476269+00:00",
+    "last_reported": "2026-12-22T18:17:56.513685+00:00",
+    "last_updated": "2026-12-22T18:17:56.476269+00:00",
+    "context": {
+      "id": "01MAFFJVFWWR84D3ZFQGQPB57F",
+      "parent_id": null,
+      "user_id": null
+    }
+  },
+  {
+    "entity_id": "light.bed_light",
+    "state": "off",
+    "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "effect_list": [
+        "rainbow",
+        "off"
+      ],
+      "supported_color_modes": [
+        "color_temp",
+        "hs"
+      ],
+      "effect": null,
+      "color_mode": null,
+      "brightness": null,
+      "color_temp_kelvin": null,
+      "hs_color": null,
+      "rgb_color": null,
+      "xy_color": null,
+      "friendly_name": "Bed Light",
+      "supported_features": 4
+    },
+    "last_changed": "2026-12-22T18:17:56.481123+00:00",
+    "last_reported": "2026-12-22T18:17:56.514110+00:00",
+    "last_updated": "2026-12-22T18:17:56.481123+00:00",
+    "context": {
+      "id": "01MAFFJVG1M548FZKGBAVB4BF0",
+      "parent_id": null,
+      "user_id": null
+    }
+  },
+  {
+    "entity_id": "light.ceiling_lights",
+    "state": "on",
+    "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_color_modes": [
+        "color_temp",
+        "hs"
+      ],
+      "color_mode": "color_temp",
+      "brightness": 180,
+      "color_temp_kelvin": 2631,
+      "hs_color": [
+        28.55,
+        67.974
+      ],
+      "rgb_color": [
+        255,
+        164,
+        82
+      ],
+      "xy_color": [
+        0.532,
+        0.388
+      ],
+      "friendly_name": "Ceiling Lights",
+      "supported_features": 0
+    },
+    "last_changed": "2026-12-22T18:17:56.481435+00:00",
+    "last_reported": "2026-12-22T18:17:56.514178+00:00",
+    "last_updated": "2026-12-22T18:17:56.481435+00:00",
+    "context": {
+      "id": "01MAFFJVG1JP086X7X7EJGMP9P",
+      "parent_id": null,
+      "user_id": null
+    }
+  },
+  {
+    "entity_id": "lock.front_door",
+    "state": "locked",
+    "attributes": {
+      "friendly_name": "Front Door",
+      "supported_features": 0
+    },
+    "last_changed": "2026-12-22T18:17:56.482877+00:00",
+    "last_reported": "2026-12-22T18:17:56.482877+00:00",
+    "last_updated": "2026-12-22T18:17:56.482877+00:00",
+    "context": {
+      "id": "01MAFFJVG20DB4D5MXSSZ4SH6K",
+      "parent_id": null,
+      "user_id": null
+    }
+  },
+  {
+    "entity_id": "sensor.outside_temperature",
+    "state": "15.6",
+    "attributes": {
+      "state_class": "measurement",
+      "unit_of_measurement": "°C",
+      "device_class": "temperature",
+      "friendly_name": "Outside Temperature"
+    },
+    "last_changed": "2026-12-22T18:17:56.487586+00:00",
+    "last_reported": "2026-12-22T18:17:56.514776+00:00",
+    "last_updated": "2026-12-22T18:17:56.487586+00:00",
+    "context": {
+      "id": "01MAFFJVG7PJ4NPS3KCYTVFSA8",
+      "parent_id": null,
+      "user_id": null
+    }
+  },
+  {
+    "entity_id": "sensor.outside_temperature_battery",
+    "state": "12",
+    "attributes": {
+      "state_class": "measurement",
+      "unit_of_measurement": "%",
+      "device_class": "battery",
+      "friendly_name": "Outside Temperature Battery"
+    },
+    "last_changed": "2026-12-22T18:17:56.487819+00:00",
+    "last_reported": "2026-12-22T18:17:56.514808+00:00",
+    "last_updated": "2026-12-22T18:17:56.487819+00:00",
+    "context": {
+      "id": "01MAFFJVG7807FBEZE3CEMDPCV",
+      "parent_id": null,
+      "user_id": null
+    }
+  }
+]

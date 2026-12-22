@@ -57,7 +57,8 @@ would be forgotten in one.
 6. **Programs act for a person.** A client a person uses (a television or a
    telephone approved from their account, such as `ana/tv`) has that person's
    level. An agent or an app has its owner's level only where the rule says
-   `agents = true`. A program with nobody behind it, a machine, and a reader
+   `agents = true`. The role a program was let in with is a ceiling: a viewer
+   reads and never acts, because that is what its approval said. A program with nobody behind it, a machine, and a reader
    who did not sign in get nothing of a resource that has a rule.
 
 7. **A rule never widens what is one person's.** Whose inbox, photos or
@@ -111,11 +112,11 @@ them, and says so at start and in `--check`.
   and the warning says so.
 - A member may be granted `operate` on one service without becoming an
   operator of the house.
-- A program let in as a viewer acts on a resource where its person's grant is
-  `operate`, because the rule replaces the role there: a client always, an
-  agent or an app where the rule says `agents = true`. Somebody who wants a
-  television that only reads grants `read`, or ends that device; somebody who
-  wants an agent that only reads leaves `agents` out.
+- A rule replaces the role of a person, not that of a program. A viewer who
+  was granted `operate` on a service acts on it when signed in themselves; a
+  device or an agent let in as a viewer only reads it. For a program that
+  acts, let it in with a role that may, or make the person a member: a
+  member's devices have what the member has.
 
 ## Alternatives
 

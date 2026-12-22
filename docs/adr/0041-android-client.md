@@ -46,6 +46,24 @@ The server's session remains the authority for whether the credential
 is accepted. The application only uses it for the server it belongs to,
 through the shell's isolated forwarding path.
 
+**The remembered server.** The canonical address of the last server that
+opened a shell is kept in a file beside the vault's records, replaced
+atomically. It holds no secret. A damaged file, or an address the client
+would not use (plain HTTP to another machine), counts as no address. When
+the application opens with an address it goes straight to the server; the
+form is shown on the first run, when the server does not answer, when this
+device is no longer accepted, or when the person changes the server.
+
+**A revoked device.** When the server refuses a request of the shell that
+carried the credential, the client asks it who this is. Only a confirmed
+refusal forgets the credential and returns to the form with the reason; a
+server that does not answer, or still accepts the device, keeps it.
+
+**The client's own pages** (the form, the connection and the approval)
+take their texts from `locales/` in the system's language, and follow the
+desktop client's pages. They are heard only while one of them is shown:
+a page of the server cannot send the client elsewhere.
+
 ## Consequences
 
 - A device can restore its sign-in after the Android process or phone

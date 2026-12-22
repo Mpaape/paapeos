@@ -290,6 +290,20 @@ async fn device_invite_and_approval_reach_the_server_from_the_terminal() {
     let credential = client.enrol_device(ticket).await.unwrap();
     assert_eq!(credential.role, paapeos_core::model::Role::Viewer);
     assert!(client.enrol_device(ticket).await.is_err());
+    // For a person, without the code their device would show.
+    let shown = run(
+        &[
+            "--url", &url, "--token", OPERATOR, "people", "invite", "laptop",
+        ],
+        &config,
+    )
+    .await
+    .unwrap();
+    assert!(
+        shown.contains('█') && shown.contains("/device/enrol#"),
+        "{shown}"
+    );
+    assert!(shown.contains("laptop"), "{shown}");
     let listing = run(
         &["--url", &url, "--token", OPERATOR, "devices", "--json"],
         &config,
