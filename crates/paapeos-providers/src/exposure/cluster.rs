@@ -186,6 +186,7 @@ pub fn parse_published(ingresses: &[Value], services: &[Value]) -> Published {
                 hosts: hosts(ingress),
                 service: None,
                 addresses: lb_addresses(ingress),
+                backends: backend_addresses(ingress, services),
                 public: None,
                 sign_in,
                 allow_list,
@@ -266,8 +267,9 @@ fn plain(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '.'))
 }
 
-fn backends(ingress: &Value) -> Vec<String> {
-    let mut out: Vec<String> = ingress
+/// The `service` objects an ingress sends to.
+fn backend_services(ingress: &Value) -> Vec<Value> {
+    ingress
         .pointer("/spec/rules")
         .and_then(Value::as_array)
         .into_iter()
@@ -278,8 +280,64 @@ fn backends(ingress: &Value) -> Vec<String> {
                 .cloned()
                 .unwrap_or_default()
         })
-        .filter_map(|path| text(&path, "/backend/service/name"))
-        .chain(text(ingress, "/spec/defaultBackend/service/name"))
+        .filter_map(|path| path.pointer("/backend/service").cloned())
+        .chain(ingress.pointer("/spec/defaultBackend/service").cloned())
+        .collect()
+}
+
+/// Where an ingress sends, as `host:port`: each address and name the service
+/// behind it has in the cluster, and its load balancer's.
+fn backend_addresses(ingress: &Value, services: &[Value]) -> Vec<String> {
+    let Some((namespace, _)) = full_name(ingress) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    for backend in backend_services(ingress) {
+        let Some(name) = text(&backend, "/name").filter(|name| plain(name)) else {
+            continue;
+        };
+        let service = services
+            .iter()
+            .find(|s| full_name(s).is_some_and(|(ns, n)| ns == namespace && n == name));
+        let port = backend
+            .pointer("/port/number")
+            .and_then(Value::as_u64)
+            .or_else(|| {
+                let named = text(&backend, "/port/name")?;
+                service?
+                    .pointer("/spec/ports")?
+                    .as_array()?
+                    .iter()
+                    .find(|p| text(p, "/name").as_ref() == Some(&named))?
+                    .get("port")?
+                    .as_u64()
+            });
+        let Some(port) = port else {
+            continue;
+        };
+        out.push(format!("{name}.{namespace}:{port}"));
+        out.push(format!("{name}.{namespace}.svc:{port}"));
+        out.push(format!("{name}.{namespace}.svc.cluster.local:{port}"));
+        if let Some(service) = service {
+            let own = text(service, "/spec/clusterIP").filter(|ip| ip != "None");
+            for host in own.into_iter().chain(lb_addresses(service)) {
+                out.push(if host.contains(':') {
+                    format!("[{host}]:{port}")
+                } else {
+                    format!("{host}:{port}")
+                });
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn backends(ingress: &Value) -> Vec<String> {
+    let mut out: Vec<String> = backend_services(ingress)
+        .iter()
+        .filter_map(|service| text(service, "/name"))
         .filter(|name| plain(name))
         .collect();
     out.sort();

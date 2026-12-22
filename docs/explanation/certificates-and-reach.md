@@ -62,6 +62,17 @@ What paapeOS cannot read is **not known**, a state of its own. A service
 behind a proxy paapeOS does not read is not shown as safe; the summary
 says how many are not known.
 
+A route is linked to a service by its name, or by where it sends: a
+tunnel to `http://192.0.2.10:3000` is linked to the service with that
+address. The port counts as much as the host, because one machine runs
+many services. A route that sends to `localhost` means the proxy's own
+machine, which paapeOS does not guess.
+
+A port forwarded to a reverse proxy publishes every service behind that
+proxy, not only the one it was opened for, so each of them that is not
+declared `internet` is listed. The exception is a proxy that lets only the
+house in and sees each client's own address.
+
 ## Applying, carefully
 
 Writing a network policy can cut a service off for everyone, the
@@ -69,6 +80,12 @@ opposite of what the owner asked. So applying is off by default; the
 exact change is shown first; after writing it paapeOS checks that the
 service and paapeOS itself still answer, and puts every object back as it
 was when one does not.
+
+The change is written by the source that reported the route, never by
+another product, and only that one puts it back, after a restart too. A
+service with routes of two sources is refused: closing one proxy would
+leave the other open
+([ADR 55](../adr/0055-certificates-and-proxies-outside-a-cluster.md)).
 
 An address allow-list in front of a proxy is only as good as the address
 the proxy sees. A load balancer that rewrites the source makes every
