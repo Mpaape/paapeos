@@ -454,7 +454,7 @@ Updates ([ADR 34](../adr/0034-updates.md), [reference](updates.md)). Off by defa
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `registries` | boolean | `false` | Ask images' registries for tags and digests (anonymous pull tokens). |
-| `image_contents` | boolean | `false` | Download images' layers to read their package databases. |
+| `image_contents` | boolean | `false` | Download images' layers to read their packages and libraries. |
 | `osv` | boolean | `false` | Send package names and versions to OSV.dev for advisories. |
 | `kev` | boolean | `false` | Download CISA's catalogue of known exploited vulnerabilities, once a day. |
 | `epss` | boolean | `false` | Send CVE ids to FIRST's EPSS for their exploit prediction. |

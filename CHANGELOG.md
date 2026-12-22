@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Vulnerable libraries inside images** ([issue 53](https://github.com/Mpaape/paapeos/issues/53)): beside the system's packages, paapeOS now reads the Python, Node and Rust libraries in an image (Rust programs built with `cargo auditable`) and shows the advisories that affect them on the item ([what is read](docs/reference/updates.md#what-is-read-of-an-image)). Go, Java and other libraries are not read, and the screen says so. An image with a file too large to read is shown as partly checked. Every image is downloaded once more, to be read again.
 - Gaming computers in the Games section: paapeOS shows whether a computer
   that streams with Sunshine is off, free or busy, wakes it over the network,
   waits until it answers (or gives up, or stops waiting when you say so) and

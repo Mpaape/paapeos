@@ -13,7 +13,7 @@ enabled = true
 
 [updates.sources]
 registries = true       # newer tags and digests of your images
-image_contents = true   # read the images' layers for their packages
+image_contents = true   # read the images' layers for packages and libraries
 osv = true              # advisories from OSV.dev
 kev = true              # CISA's known exploited vulnerabilities
 epss = true             # how likely each is to be exploited
@@ -30,7 +30,8 @@ paapeos updates
 updates on 2027-01-03 at 03:00"), then what is available and when, then
 everything installed with whether it was checked. **Not checked is not
 safe**: an item says "Not checked" when no source looked at it, and "Cannot
-be checked" for an image with no package database (a static binary).
+be checked" for an image with no package database and no library paapeOS
+reads (a static binary).
 
 The images come from every `[[services]]` of adapter `kubernetes`. A
 machine's packages come from its agent (Debian, Ubuntu, Alpine, Rocky,
@@ -153,5 +154,7 @@ the pinned new one, on a branch `paapeos/update-<name>-<version>`.
   you.
 - Take snapshots: no storage adapter can yet, so a stateful item is refused
   unless a rule says `without_snapshot = true`.
-- Read libraries inside applications (a Go binary's modules, a
-  `package-lock.json`): only the system's packages are checked.
+- Read every library inside an image: Python, Node and Rust (built with
+  `cargo auditable`) libraries are checked beside the system's packages, but
+  not Go modules, Java archives or others. A machine's report has its system
+  packages only.
