@@ -253,7 +253,9 @@ Which newer agent version the server asks the machines to run, and when
 install (`[pool.install] version`), so a `mode` other than `"off"` needs
 `[pool.install] enabled = true`. It is named only after the release passed the
 signature check, never an older one and never a pre-release. The server only
-asks: agents of this release do not upgrade themselves yet.
+asks: a machine upgrades its agent if its owner allowed it there, with
+[`paapeos-agent install --upgrades`](agent.md#upgrades), and no further than
+that allows.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|

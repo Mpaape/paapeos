@@ -1,0 +1,26 @@
+# Upgrades the paapeOS agent, as root, once per request of the agent
+# (ADR 53). It takes only releases signed by the project, newer than the
+# installed one and within the limit below, which only root can change. The
+# installer writes the limit the owner chose into ExecStart.
+[Unit]
+Description=Upgrade of the paapeOS machine agent
+After=network-online.target
+Wants=network-online.target
+# The agent's account can ask as often as it likes: ten times an hour, then
+# the path unit stops until it is restarted.
+StartLimitIntervalSec=1h
+StartLimitBurst=10
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/paapeos-agent upgrade --within patch
+# Where it unpacks a release and keeps the program it replaced.
+StateDirectory=paapeos-agent-upgrade
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes

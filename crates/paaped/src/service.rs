@@ -3,7 +3,7 @@
 
 use crate::Cli;
 use paapeos_service::cli::{self, Action, Request};
-use paapeos_service::{ConfigFile, Description, Layout};
+use paapeos_service::{ConfigFile, Description, Layout, Upgrades};
 use std::path::Path;
 use std::time::Duration;
 
@@ -32,6 +32,7 @@ pub(crate) fn description() -> Description {
         openrc_script: include_str!("../../../deploy/openrc/paapeos.openrc"),
         launchd_plist: include_str!("../../../deploy/launchd/paapeos.plist"),
         systemd_dynamic_user: true,
+        upgrade: None,
         config: Some(ConfigFile {
             dir: "paapeos",
             contents: first_config,
@@ -87,6 +88,7 @@ pub(crate) fn install(config: Option<&Path>, dry_run: bool) -> i32 {
         &Action::Install {
             setup: &|_, _| Ok(None),
             secrets: &[],
+            upgrades: &Upgrades::Off,
         },
     )
 }
