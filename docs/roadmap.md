@@ -41,6 +41,9 @@ Not promises; the order the work makes sense in. What has shipped is in
 - **Sections and installed apps by manifest**, the action catalog, and
   credentials and audiences for agents, programs and the household
   (ADR 13 to 16, 22, 23) (0.10).
+- **Settings in the interface**: services, network and DNS, certificates,
+  people, the interface and the routes of communications
+  ([ADR 30](adr/0030-settings.md)).
 - **Workloads in neutral words**, from several sources, with the reason one
   is not running and its logs ([ADR 24](adr/0024-neutral-workloads.md)) (0.10).
 - **Personal and household sections**: finance, health, reading, news, the
@@ -81,31 +84,28 @@ Not promises; the order the work makes sense in. What has shipped is in
 1. **Try every new adapter against live products.** Those of 0.10 were
    written from the products' API documentation and tested against fake
    servers.
-2. **Settings in the interface.** Services, network and DNS, certificates,
-   people and the interface are in place ([ADR 30](adr/0030-settings.md));
-   next: communications routes changed from a screen.
-3. **The pool, further.** Sending input bundles from the server, files a
+2. **The pool, further.** Sending input bundles from the server, files a
    task keeps after it ends, more runners (virtual machines), and Windows
    job objects for the process runner.
-4. **Certificates and reach, further.** An ACME client of paapeOS's own
+3. **Certificates and reach, further.** An ACME client of paapeOS's own
    for houses without a certificate controller; observing Caddy, Traefik
    and tunnel daemons outside a cluster; applying a reach to a reverse
    proxy's own allow-list; a profile for iPhone signed by the house.
-5. **More adapters behind the existing ports.** Uptime Kuma (checks), plain
+4. **More adapters behind the existing ports.** Uptime Kuma (checks), plain
    node lists without Kubernetes, Proxmox and libvirt (virtual machines),
    Jellyfin (media), TrueNAS.
-6. **The household, further.** A member giving their own agent their own
+5. **The household, further.** A member giving their own agent their own
    things (only operators issue credentials today), a grant chosen when a
    program is approved from another device, and the terminal interface
    opening a conversation and a deck.
-7. **Native clients** (Android) in Rust, on top of
+6. **Native clients** (Android) in Rust, on top of
    `/api/v1/` and the block contract; the desktop and Android TV ones are
    in place. Next
    for it: the shell's buttons that run commands, which still ask for a
    browser session; the shell's preferences of the person who approved it
    rather than its own, packages per system that wrap the same binary, and
    notifications of the system.
-8. **paapeOS on Samsung TVs** (Tizen). One app installed
+7. **paapeOS on Samsung TVs** (Tizen). One app installed
    once, from which the household opens everything it watches:
    - **Its own media plays inside the app.** Libraries, what is being
      watched, requests and photos come from the services paapeOS already
@@ -134,7 +134,7 @@ Not promises; the order the work makes sense in. What has shipped is in
    long an installation made in developer mode lasts, and the installed
    app against a deployed server with a real library. The Android TV client
    (above) shares everything but the player and the packaging.
-9. **Updates, further.** Applying a machine's security packages through
+8. **Updates, further.** Applying a machine's security packages through
    its agent (one machine at a time, never two control planes together,
    draining first), a snapshot adapter (CSI volume snapshots) so stateful
    items can be updated alone, the agent reporting its packages
