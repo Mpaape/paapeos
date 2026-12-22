@@ -4,13 +4,17 @@ mod updates;
 
 use crate::auth::Next;
 use crate::entry::Entry;
+use crate::intent::{self, Intent, NotStarted, Target};
 use crate::links::{self, Listing, Step, View};
 use crate::page::{render, render_remembering, Problem, Screen};
+use crate::streaming::{self, Asked, Play};
 use crate::update::{self, Answer, Cancel, Failure};
 use crate::vault::AndroidVault;
-use jni::objects::{JObject, JString, JValue};
+use crate::video;
+use jni::objects::{JObject, JValue};
 use jni::JNIEnv;
 use paapeos_client::{ClientError, Url};
+use paapeos_core::gaming::ComputersView;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_desktop::links::{DeclaredApp, Pace};
 use paapeos_desktop::page::{read_message, Message};
@@ -49,6 +53,8 @@ enum ShellEvent {
     Link(String),
     /// What an attempt's server declares, read for the link at this address.
     Listed(u64, String, Result<Listing, ClientError>),
+    /// The gaming computers of an attempt's server, read to play one.
+    Computers(u64, Asked, Result<ComputersView, ClientError>),
     /// What a page about updates asks.
     Update(update::Message),
     /// What an attempt's look for a newer version ended in.
@@ -124,52 +130,45 @@ fn say(webview: &wry::WebView, text: String) {
         .exec(move |env, activity, _| toast(env, activity, &text));
 }
 
-/// Asks the system to open `address` (`ACTION_VIEW`).
-fn view(env: &mut JNIEnv<'_>, activity: &JObject<'_>, address: &str) -> jni::errors::Result<()> {
-    env.with_local_frame(8, |env| {
-        let address: JString<'_> = env.new_string(address)?;
-        let uri = env
-            .call_static_method(
-                "android/net/Uri",
-                "parse",
-                "(Ljava/lang/String;)Landroid/net/Uri;",
-                &[JValue::Object(&address)],
-            )?
-            .l()?;
-        let action = env.new_string("android.intent.action.VIEW")?;
-        let intent = env.new_object(
-            "android/content/Intent",
-            "(Ljava/lang/String;Landroid/net/Uri;)V",
-            &[JValue::Object(&action), JValue::Object(&uri)],
-        )?;
-        let category = env.new_string("android.intent.category.BROWSABLE")?;
-        env.call_method(
-            &intent,
-            "addCategory",
-            "(Ljava/lang/String;)Landroid/content/Intent;",
-            &[JValue::Object(&category)],
-        )?;
-        env.call_method(
-            activity,
-            "startActivity",
-            "(Landroid/content/Intent;)V",
-            &[JValue::Object(&intent)],
-        )?;
-        Ok(())
-    })
-}
-
 /// Hands `url` to the system, saying `failed` when nothing opens it.
-fn open_in_system(webview: &wry::WebView, url: &Url, failed: String) {
-    let address = url.to_string();
+fn open_in_system(webview: &wry::WebView, url: Url, failed: String) {
+    let intent = Intent::view(url, Target::System);
     webview.handle().exec(move |env, activity, _| {
-        if view(env, activity, &address).is_err() {
-            if env.exception_check().unwrap_or(false) {
-                let _ = env.exception_clear();
-            }
+        if intent::start(env, activity, &intent).is_err() {
             toast(env, activity, &failed);
         }
     });
+}
+
+/// Hands the video at `url` to its application. Without one, says so
+/// (`missing`) and hands it to the system, which may say `failed`.
+fn open_video(webview: &wry::WebView, url: Url, missing: String, failed: String) {
+    let applications = video::intents(&url);
+    let system = Intent::view(url, Target::System);
+    webview.handle().exec(move |env, activity, _| {
+        if applications
+            .iter()
+            .any(|intent| intent::start(env, activity, intent).is_ok())
+        {
+            return;
+        }
+        toast(env, activity, &missing);
+        if intent::start(env, activity, &system).is_err() {
+            toast(env, activity, &failed);
+        }
+    });
+}
+
+/// Starts the program that plays a stream, saying `missing` when it is not
+/// installed and `failed` when Android refuses to start it.
+fn open_program(webview: &wry::WebView, program: Intent, missing: String, failed: String) {
+    webview.handle().exec(
+        move |env, activity, _| match intent::start(env, activity, &program) {
+            Ok(()) => {}
+            Err(NotStarted::Missing) => toast(env, activity, &missing),
+            Err(NotStarted::Failed) => toast(env, activity, &failed),
+        },
+    );
 }
 
 /// What to put in the form for the addresses Android opened the application
@@ -425,6 +424,65 @@ impl State {
         });
     }
 
+    /// Reads the server's gaming computers, then comes back to play one.
+    fn read_computers(&self, asked: Asked) {
+        let Some(open) = current(&self.session) else {
+            return;
+        };
+        let (proxy, attempt) = (self.proxy.clone(), self.attempt);
+        self.runtime.spawn(async move {
+            let view =
+                crate::auth::computers(open.server.as_str(), open.credential.as_deref()).await;
+            let _ = proxy.send_event(ShellEvent::Computers(attempt, asked, view));
+        });
+    }
+
+    /// Plays what was `asked`, now that the server told of its computers.
+    fn play(
+        &self,
+        webview: &wry::WebView,
+        asked: &Asked,
+        view: Result<ComputersView, ClientError>,
+    ) {
+        let view = match view {
+            Ok(view) => view,
+            Err(error) => {
+                self.unread(webview, "android.play.list", &error);
+                return;
+            }
+        };
+        match streaming::play(asked, &view) {
+            Play::Start { program, intent } => {
+                let text = |key| self.text(key).replace("{program}", program);
+                open_program(
+                    webview,
+                    intent,
+                    text("android.play.missing"),
+                    text("android.play.failed"),
+                );
+            }
+            Play::Silent(computer) => say(
+                webview,
+                self.text("android.play.silent")
+                    .replace("{computer}", &computer),
+            ),
+            // Not over a page of the client's own.
+            Play::Page if self.own_page.load(Ordering::SeqCst) => {}
+            Play::Page => {
+                let _ = webview.load_url(asked.page.as_str());
+            }
+        }
+    }
+
+    /// Says, with the text `key`, that the server could not be read; when it
+    /// refused the device, finds out whether it was revoked.
+    fn unread(&self, webview: &wry::WebView, key: &str, error: &ClientError) {
+        if matches!(error, ClientError::Unauthorized(_)) {
+            let _ = self.proxy.send_event(ShellEvent::Refused(self.attempt));
+        }
+        say(webview, self.failure(key, &error.to_string()));
+    }
+
     /// Follows a link the screen does not show itself. Returns the service
     /// whose screen is to be opened, and where.
     fn follow(&mut self, webview: &wry::WebView, address: &str) -> Option<(DeclaredApp, Url)> {
@@ -448,7 +506,22 @@ impl State {
             }
             Step::System(url) => {
                 if self.pace.allow(Instant::now()) {
-                    open_in_system(webview, &url, self.text("android.link.open"));
+                    open_in_system(webview, url, self.text("android.link.open"));
+                }
+            }
+            Step::Video(url) => {
+                if self.pace.allow(Instant::now()) {
+                    open_video(
+                        webview,
+                        url,
+                        self.text("android.video.missing"),
+                        self.text("android.link.open"),
+                    );
+                }
+            }
+            Step::Play(asked) => {
+                if self.pace.allow(Instant::now()) {
+                    self.read_computers(asked);
                 }
             }
             Step::Undeclared => say(webview, self.text("android.link.undeclared")),
@@ -654,16 +727,13 @@ fn run_shell() {
                         state.listing = Some((Instant::now(), listing));
                         service = state.follow(&webview, &address);
                     }
-                    Err(error) => {
-                        if matches!(error, ClientError::Unauthorized(_)) {
-                            let _ = state.proxy.send_event(ShellEvent::Refused(attempt));
-                        }
-                        say(
-                            &webview,
-                            state.failure("android.link.list", &error.to_string()),
-                        );
-                    }
+                    Err(error) => state.unread(&webview, "android.link.list", &error),
                 }
+            }
+            Event::UserEvent(ShellEvent::Computers(attempt, asked, view))
+                if attempt == state.attempt =>
+            {
+                state.play(&webview, &asked, view);
             }
             Event::UserEvent(ShellEvent::Show(attempt, screen)) if attempt == state.attempt => {
                 state.show(&webview, &screen);

@@ -552,7 +552,7 @@ An optional video application on the person's own device, [NewPipe](https://newp
 | Android television | handed over by the television's host application |
 | Tizen, iOS, desktop | not available, and said so; the ordinary link where there is a browser |
 
-This is the server's half: the clients' handover is not part of it yet. Subscriptions and playlists stay in the person's own application. The links themselves come from what paapeOS already shows, such as the headlines of a feed reader.
+The Android client hands the links over ([how to](../how-to/open-videos-in-an-application.md)); the television's handover is not there yet. Subscriptions and playlists stay in the person's own application. The links themselves come from what paapeOS already shows, such as the headlines of a feed reader.
 
 ## web
 
