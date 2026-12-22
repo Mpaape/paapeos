@@ -512,6 +512,26 @@
           "type": "string"
         },
         {
+          "const": "indexers",
+          "description": "Indexers of a media indexer manager: how many there are and which\nones are failing.",
+          "type": "string"
+        },
+        {
+          "const": "subtitles",
+          "description": "Missing subtitles and health issues of a subtitle manager.",
+          "type": "string"
+        },
+        {
+          "const": "bandwidth",
+          "description": "Current throughput per network interface.",
+          "type": "string"
+        },
+        {
+          "const": "speed_tests",
+          "description": "Speed test results of a speed test service.",
+          "type": "string"
+        },
+        {
           "const": "finance",
           "description": "Accounts and balances of a personal finance manager. Sensitive: shown\nonly by a section the owner declares, to the audience it names\n(ADR 25).",
           "type": "string"
@@ -621,6 +641,14 @@
         },
         "footer": {
           "description": "A last line in a smaller face.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "image": {
+          "default": null,
+          "description": "A picture of what the card is about: a path on this server, such as a\ncover paapeOS serves, never another site's address. A front end draws\n[`Card::own_image`], and a card without one as it always did.",
           "type": [
             "string",
             "null"
@@ -1567,6 +1595,44 @@
           "type": "object"
         },
         {
+          "description": "A device was let in for a person. This private notification is\nwritten only to that person's centre, never to the event log.",
+          "properties": {
+            "by": {
+              "description": "The operator who admitted the device.",
+              "type": "string"
+            },
+            "device": {
+              "description": "The device that was admitted.",
+              "type": "string"
+            },
+            "from": {
+              "description": "Where the operator approved the device from.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "device_admitted",
+              "type": "string"
+            },
+            "subject": {
+              "description": "The notice's title, in the server's language.",
+              "type": "string"
+            },
+            "text": {
+              "description": "The notice's details, including how to end the device.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "subject",
+            "text",
+            "by",
+            "device",
+            "from"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A kind this build does not know, read from a newer server or state\nfile. It is never published, and notifies nobody.",
           "properties": {
             "kind": {
@@ -1988,6 +2054,11 @@
         {
           "const": "security",
           "description": "Who may reach each service, and the certificates the house trusts\n(ADR 33).",
+          "type": "string"
+        },
+        {
+          "const": "networking",
+          "description": "Ports, bandwidth, speed tests and network health checks.",
           "type": "string"
         },
         {
@@ -2432,6 +2503,11 @@
         {
           "const": "people",
           "description": "Who signs in: sessions, devices, credentials.",
+          "type": "string"
+        },
+        {
+          "const": "comms",
+          "description": "The routes of communications, and a test of each channel.",
           "type": "string"
         },
         {
@@ -2917,6 +2993,19 @@
           "properties": {
             "kind": {
               "const": "trust",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The lab's topology: its links and devices, the textual equivalent\nof the diagram.",
+          "properties": {
+            "kind": {
+              "const": "topology",
               "type": "string"
             }
           },
