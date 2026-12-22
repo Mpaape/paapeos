@@ -189,3 +189,53 @@ fn an_unsigned_android_package_is_never_published() {
     assert!(publish.contains("pattern: release-*"));
     assert!(!publish.contains("unsigned"));
 }
+
+/// The job that writes `index.json`, without its comments.
+fn index_job() -> String {
+    let writing: Vec<String> = jobs(WORKFLOW)
+        .into_iter()
+        .map(|(_, body)| code(&body))
+        .filter(|body| body.contains("--bin paapeos-index"))
+        .collect();
+    assert_eq!(writing.len(), 1, "one job writes the index");
+    writing.into_iter().next().unwrap()
+}
+
+#[test]
+fn the_index_is_written_without_a_token() {
+    let job = index_job();
+    for forbidden in ["id-token", "contents: write", "secrets."] {
+        assert!(!job.contains(forbidden), "{forbidden:?}");
+    }
+}
+
+#[test]
+fn the_index_is_summed_published_and_so_signed() {
+    let summing = WORKFLOW
+        .lines()
+        .find(|line| line.contains("xargs sha256sum > SHA256SUMS"))
+        .expect("the release is summed");
+    assert!(summing.contains(" index.json "), "{summing}");
+    assert!(summing.contains("app-*.toml"), "{summing}");
+    assert!(index_job().contains("manifests/index.json"));
+    assert!(index_job().contains("manifests/app-*.toml"));
+    let jobs = jobs(WORKFLOW);
+    let (_, publish) = jobs.iter().find(|(id, _)| id == "publish").unwrap();
+    assert!(publish.contains("dist/index.json\n"));
+    assert!(publish.contains("compgen -G 'dist/app-*.toml'"));
+}
+
+#[test]
+fn the_previous_index_is_verified_before_the_tool_reads_it() {
+    let job = index_job();
+    let at = |what: &str| job.find(what).unwrap_or_else(|| panic!("no {what:?}"));
+    let signed = at("cosign verify-blob previous/SHA256SUMS");
+    let listed = at("grep -qxF \"$sum  index.json\" previous/SHA256SUMS");
+    let used = at("--previous previous/index.json");
+    assert!(signed < listed && listed < used);
+    assert!(job.contains("/.github/workflows/release.yml@refs/tags/$tag\""));
+    assert!(job.contains("https://token.actions.githubusercontent.com"));
+    // Only "not found" means there is none.
+    assert!(job.contains("[ \"$status\" = 404 ]"));
+    assert!(job.contains("[ \"$status\" = 200 ] ||"));
+}

@@ -545,7 +545,9 @@ jobs:
     # runs here, with read access only, no OpenID Connect token and no
     # cache, and hands over plain files; the job that signs runs no cargo.
     name: winget and Homebrew files
-    needs: [meta, server, cli, agent-android, debian, rpm, image]
+    # The update index too (ADR 59): it lists the Android packages, so it
+    # waits for them to be signed.
+    needs: [meta, server, cli, agent-android, android-sign, debian, rpm, image]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -575,12 +577,50 @@ jobs:
           cargo run --locked -q -p paapeos-release -- --release "$VERSION" --repository "$REPOSITORY" \
             --sums files.sums --out manifests
           ls manifests/*.yaml manifests/*.rb
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: The index of the release before, checked against its signed sums
+        # Nothing lower than what it lists is published. Its own release
+        # signed it, through SHA256SUMS; only a 404 means there is none yet.
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          releases="https://github.com/$REPOSITORY/releases"
+          mkdir previous
+          status=$(curl -sSL --retry 3 -o previous/index.json -w '%{http_code}' "$releases/latest/download/index.json")
+          if [ "$status" = 404 ]; then
+            echo "::notice::the latest release has no index.json: this is the first one"
+            rm -f previous/index.json
+            exit 0
+          fi
+          [ "$status" = 200 ] || { echo "::error::the previous index.json answered HTTP $status"; exit 1; }
+          tag=$(jq -r .release previous/index.json)
+          [[ "$tag" =~ ^v[0-9A-Za-z.-]+$ ]] || { echo "::error::the previous index.json names no release"; exit 1; }
+          for file in SHA256SUMS SHA256SUMS.sigstore.json; do
+            curl -sSfL --retry 3 -o "previous/$file" "$releases/download/$tag/$file"
+          done
+          cosign verify-blob previous/SHA256SUMS --bundle previous/SHA256SUMS.sigstore.json \
+            --certificate-identity "https://github.com/$REPOSITORY/.github/workflows/release.yml@refs/tags/$tag" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          sum=$(openssl dgst -sha256 -r previous/index.json | cut -d' ' -f1)
+          grep -qxF "$sum  index.json" previous/SHA256SUMS ||
+            { echo "::error::the previous index.json is not the one $tag signed"; exit 1; }
+      - name: Write the update index and the manifests of the apps that changed
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          previous=()
+          if [ -f previous/index.json ]; then previous=(--previous previous/index.json); fi
+          cargo run --locked -q -p paapeos-release --bin paapeos-index -- --release "$VERSION" \
+            --tag "$GITHUB_REF_NAME" --repository "$REPOSITORY" --dist dist \
+            --apps examples/widgets --apps examples/apps "${previous[@]}" --out manifests
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-manifests
           path: |
             manifests/*.yaml
             manifests/*.rb
+            manifests/index.json
+            manifests/app-*.toml
           if-no-files-found: error
 
   publish:
@@ -607,7 +647,8 @@ jobs:
         run: |
           cp config.example.toml dist/
           # Each file once: the globs overlap (paapeos-agent_X.deb is also paapeos-*).
-          cd dist && printf '%s\n' paaped-* paapeos-* *.deb *.rpm *.msi *.yaml *.rb config.example.toml | sort -u | xargs sha256sum > SHA256SUMS
+          # A release where no app changed has no app-*.toml.
+          cd dist && printf '%s\n' paaped-* paapeos-* *.deb *.rpm *.msi *.yaml *.rb config.example.toml index.json $(compgen -G 'app-*.toml') | sort -u | xargs sha256sum > SHA256SUMS
           cat SHA256SUMS
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign the checksums (keyless)
@@ -631,22 +672,21 @@ jobs:
             echo "Image: \`$(cat dist/image-digest.txt)\`, signed with cosign (keyless), with an SBOM and build provenance."
             echo "\`SHA256SUMS\` is signed too (\`SHA256SUMS.sigstore.json\`). See docs/how-to/verify-a-release.md."
           } >> notes.md
-      - name: The Android packages, when there is a key to sign them
-        id: android
+      - name: The files a release may lack, the Android packages and the apps' manifests
+        id: optional
         env:
           SIGNED: ${{ needs.android-sign.outputs.signed }}
         run: |
           echo >> notes.md
+          echo 'files<<END' >> "$GITHUB_OUTPUT"
+          compgen -G 'dist/app-*.toml' >> "$GITHUB_OUTPUT" || true
           if [ "$SIGNED" = true ]; then
-            {
-              echo 'files<<END'
-              for abi in arm64-v8a x86_64; do echo "dist/paapeos-android-$VERSION-$abi.apk"; done
-              echo END
-            } >> "$GITHUB_OUTPUT"
+            for abi in arm64-v8a x86_64; do echo "dist/paapeos-android-$VERSION-$abi.apk" >> "$GITHUB_OUTPUT"; done
             echo "The Android packages (\`paapeos-android-*.apk\`) are signed with the project's own key. SHA-256 of its certificate: \`$(cat dist/android-certificate.txt)\`." >> notes.md
           else
             echo "This release has no Android package: the repository has no key to sign it with." >> notes.md
           fi
+          echo END >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           body_path: notes.md
@@ -663,6 +703,7 @@ jobs:
             dist/*.yaml
             dist/*.rb
             dist/config.example.toml
+            dist/index.json
             dist/SHA256SUMS
             dist/SHA256SUMS.sigstore.json
-            ${{ steps.android.outputs.files }}
+            ${{ steps.optional.outputs.files }}
