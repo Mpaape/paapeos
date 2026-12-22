@@ -69,8 +69,7 @@ impl Lab {
             "{} is missing: build it with cargo build -p paaped --examples",
             program.display()
         );
-        let dir =
-            std::env::temp_dir().join(format!("paapeos-shell-browser-{}", std::process::id()));
+        let dir = own_directory("paapeos-shell-browser");
         let _ = std::fs::remove_dir_all(&dir);
         let mut process = Command::new(program)
             .arg(&dir)
@@ -135,12 +134,7 @@ impl Drop for Browser {
 
 impl Browser {
     fn start(chromium: &str) -> Browser {
-        static STARTED: AtomicU32 = AtomicU32::new(0);
-        let profile = std::env::temp_dir().join(format!(
-            "paapeos-shell-chromium-{}-{}",
-            std::process::id(),
-            STARTED.fetch_add(1, Ordering::Relaxed)
-        ));
+        let profile = own_directory("paapeos-shell-chromium");
         let _ = std::fs::remove_dir_all(&profile);
         std::fs::create_dir_all(&profile).expect("a profile directory");
         let process = Command::new(chromium)
@@ -471,6 +465,14 @@ impl Browser {
         let problems = std::mem::take(&mut self.problems);
         assert!(problems.is_empty(), "{step}:\n  {}", problems.join("\n  "));
     }
+}
+
+/// A temporary directory's path no other lab or browser has, also of the
+/// other test of this program.
+fn own_directory(name: &str) -> PathBuf {
+    static NAMED: AtomicU32 = AtomicU32::new(0);
+    let number = NAMED.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("{name}-{}-{number}", std::process::id()))
 }
 
 /// Tries until it gives something, for as long as [`PATIENCE`].
