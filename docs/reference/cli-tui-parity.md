@@ -18,7 +18,7 @@ The machine pool's routes for operators and viewers map to `paapeos pool` and `p
 
 Who may reach each service maps to `paapeos security` (show, declare, apply), and the house's authority on this machine to `paapeos trust` (status, install, remove); the Security tab shows what to look at. The network services map to `paapeos net`: a DNS filter in detail, its query log (only when the server allows it), a way in from outside with its devices, a firewall (read only), and every action, each asked first. The Network tab shows every filter's state, every way in and every firewall.
 
-The communications layer maps to `paapeos comms`: the channels, the outbox, sending, a test message and sending a delivery again; sending asks first. The outbox is a screen of the web pages and the shell ([ADR 32](../adr/0032-outbox-and-section-buttons.md)), not yet of the terminal interface.
+The communications layer maps to `paapeos comms`: the channels, the outbox, sending, a test message and sending a delivery again; sending asks first. `paapeos comms routes` reads and changes which messages go to which channel, as Settings, Communications does. The outbox is a screen of the web pages and the shell ([ADR 32](../adr/0032-outbox-and-section-buttons.md)), not yet of the terminal interface.
 
 The game libraries map to `paapeos games`, with a tab of their own. Your study decks map to `paapeos study`, with a tab that shows them and what is due; making decks, adding cards, reviewing and removing are commands. Updates map to `paapeos updates`, with a tab that shows what is available and when; one item in detail and every action are commands. Projects map to `paapeos projects`, with a tab that shows what waits for you and one line per project; one project in detail is `paapeos projects show`.
 
@@ -186,6 +186,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/home/actions` | `paapeos home act` | TUI | tab **home**: one button per device, Enter presses it, and what opens the house asks first |
 | `GET` | `/api/v1/games` | `paapeos games` | TUI | tab **games** |
 | `GET` | `/api/v1/games/ui` | `paapeos games` | TUI | tab **games** |
+| `GET` | `/api/v1/games/library` | `paapeos games` | Gap | the tab shows the games section; searching is the command |
+| `GET` | `/api/v1/games/library/ui` | `paapeos games` | Gap | the tab shows the games section; searching is the command |
 | `GET` | `/api/v1/files` | `paapeos files` | TUI | tab **files** |
 | `GET` | `/api/v1/files/ui` | `paapeos files` | TUI | tab **files** |
 | `GET` | `/api/v1/files/search` | `paapeos files find` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |

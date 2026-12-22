@@ -37,7 +37,8 @@ pub(crate) async fn run(
         SettingsCommand::Open { part, item } => {
             let Some(part) = SettingsPart::from_slug(part) else {
                 return Err(CliError::Usage(format!(
-                    "{part}: one of services, network, certificates, people, interface, history"
+                    "{part}: one of {}",
+                    SettingsPart::ALL.map(SettingsPart::slug).join(", ")
                 )));
             };
             let opened = client

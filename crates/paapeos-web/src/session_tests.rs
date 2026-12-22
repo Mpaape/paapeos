@@ -2179,6 +2179,14 @@ mod credentials;
 
 /// The server of [`server`], with `roster` as the people of the house.
 async fn server_with_people(store: &Arc<MemoryStore>, roster: &str) -> Router {
+    server_with_people_and(store, roster, Providers::default()).await
+}
+
+async fn server_with_people_and(
+    store: &Arc<MemoryStore>,
+    roster: &str,
+    providers: Providers,
+) -> Router {
     let settings: auth::AuthSettings = toml::from_str(&both_tokens()).unwrap();
     let auth =
         Auth::from_settings(&settings)
@@ -2209,7 +2217,7 @@ async fn server_with_people(store: &Arc<MemoryStore>, roster: &str) -> Router {
         .unwrap(),
     );
     let notifier = Arc::new(paapeos_app::events::Notifier::new(bus, store.clone(), None));
-    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
+    let service = Service::new(providers, Vec::new(), Duration::from_millis(200))
         .with_audit(store.clone())
         .with_notifier(notifier);
     router(AppState {
@@ -2639,4 +2647,243 @@ async fn only_an_operator_s_own_proof_invites_a_device_for_someone() {
     assert_eq!(redeemed.status, StatusCode::OK, "{}", redeemed.body);
     assert_eq!(redeemed.json()["name"], "ana");
     assert_eq!(redeemed.json()["role"], "member");
+}
+
+// ------------------------- what a program approved from a device reads
+
+/// An inbox and a photo library that are `person`'s.
+struct Theirs(&'static str);
+
+#[paapeos_core::async_trait]
+impl paapeos_core::messages::InboxProvider for Theirs {
+    fn id(&self) -> String {
+        "chat".into()
+    }
+    fn name(&self) -> String {
+        "Matrix".into()
+    }
+    fn person(&self) -> String {
+        self.0.into()
+    }
+    async fn inbox(&self) -> ProviderResult<paapeos_core::messages::Inbox> {
+        Ok(paapeos_core::messages::Inbox {
+            conversations: Vec::new(),
+        })
+    }
+    async fn thread(&self, _: &str) -> ProviderResult<paapeos_core::messages::Thread> {
+        Err(paapeos_core::ports::ProviderError::NotFound("none".into()))
+    }
+    async fn mark_read(&self, _: &str, _: &str) -> ProviderResult<()> {
+        Ok(())
+    }
+    async fn reply(&self, _: &str, _: &str) -> ProviderResult<String> {
+        Ok("$new".into())
+    }
+}
+
+#[paapeos_core::async_trait]
+impl paapeos_core::studio::photos::PhotoLibrary for Theirs {
+    async fn counts(&self) -> ProviderResult<paapeos_core::studio::photos::PhotoCounts> {
+        Ok(paapeos_core::studio::photos::PhotoCounts {
+            photos: 41,
+            videos: 1,
+        })
+    }
+    async fn recent(&self, _: usize) -> ProviderResult<Vec<paapeos_core::studio::photos::Photo>> {
+        Ok(Vec::new())
+    }
+    async fn albums(&self) -> ProviderResult<Vec<paapeos_core::studio::photos::Album>> {
+        Ok(Vec::new())
+    }
+    async fn search(
+        &self,
+        _: &str,
+        _: usize,
+    ) -> ProviderResult<Vec<paapeos_core::studio::photos::Photo>> {
+        Ok(Vec::new())
+    }
+    async fn thumbnail(&self, _: &str) -> ProviderResult<paapeos_core::studio::photos::Thumbnail> {
+        Err(paapeos_core::ports::ProviderError::NotFound("none".into()))
+    }
+}
+
+/// An inbox and a photo library, both `person`'s.
+fn belongings(person: &'static str) -> Providers {
+    Providers {
+        inboxes: vec![Sourced::new("chat", Arc::new(Theirs(person)))],
+        photos: vec![paapeos_core::studio::photos::PhotoAccount {
+            service: "photos".into(),
+            name: "Immich".into(),
+            person: person.into(),
+            library: Arc::new(Theirs(person)),
+        }],
+        ..Providers::default()
+    }
+}
+
+async fn read_as(server: &Router, program: &str, path: &str) -> Value {
+    let answer = call(server, "GET", path, &[("authorization", program)], "").await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    answer.json()
+}
+
+async fn inboxes_of(server: &Router, program: &str) -> usize {
+    read_as(server, program, "/api/v1/messages").await["inboxes"]
+        .as_array()
+        .unwrap()
+        .len()
+}
+
+async fn libraries_of(server: &Router, program: &str) -> usize {
+    read_as(server, program, "/api/v1/studio/photos").await["libraries"]
+        .as_array()
+        .unwrap()
+        .len()
+}
+
+#[tokio::test]
+async fn a_program_reads_what_was_ticked_and_nothing_else_until_its_approver_goes() {
+    let store = Arc::new(MemoryStore::default());
+    let router = server_with_providers(&store, true, &both_tokens(), belongings("phone"));
+    let (phone, _) = sign_in(&router, OPERATOR, PHONE, true).await;
+
+    // Offered for a program, nothing ticked; never for a browser.
+    for (kind, offered) in [("program", true), ("browser", false)] {
+        let user_code = if offered {
+            let code = ask_for_a_code(&router, "laptop").await;
+            code["user_code"].as_str().unwrap().to_string()
+        } else {
+            let asked = call(&router, "POST", "/login/device", &[("user-agent", TV)], "").await;
+            let (_, cookie) = asked.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap();
+            let waiting = call(&router, "GET", "/login/device", &[("cookie", &cookie)], "").await;
+            user_code_in(&waiting.body)
+        };
+        let page = call(
+            &router,
+            "GET",
+            &format!("/device?code={user_code}"),
+            &[("cookie", &phone)],
+            "",
+        )
+        .await;
+        for own in ["messages", "photos", "study", "files"] {
+            let field = format!("name=\"reads_{own}\"");
+            assert_eq!(page.body.contains(&field), offered, "{kind} {own}");
+        }
+        assert!(!page.body.contains("checked"), "{}", page.body);
+    }
+
+    let reader = approve_a_program(&router, &phone, "viewer", "&reads_messages=on").await;
+    let plain = approve_a_program(&router, &phone, "viewer", "").await;
+    assert_eq!(inboxes_of(&router, &reader).await, 1);
+    assert_eq!(libraries_of(&router, &reader).await, 0);
+    assert_eq!(inboxes_of(&router, &plain).await, 0);
+    assert_eq!(libraries_of(&router, &plain).await, 0);
+
+    // The devices list says what it reads, and the log who granted it.
+    let devices = call(
+        &router,
+        "GET",
+        "/api/v1/sessions",
+        &[("cookie", &phone)],
+        "",
+    )
+    .await
+    .json();
+    let reads: Vec<&Value> = devices["sessions"]["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|session| &session["reads"])
+        .filter(|reads| !reads.as_array().unwrap().is_empty())
+        .collect();
+    assert_eq!(reads, [&serde_json::json!(["messages"])]);
+    let page = call(&router, "GET", "/sessions", &[("cookie", &phone)], "").await;
+    assert!(page.body.contains("Reads phone"), "{}", page.body);
+    let audit = AuditLog::recent(store.as_ref(), 100).await.unwrap();
+    assert!(audit.iter().any(|event| event.action == "device.approve"
+        && event.target.ends_with("reading phone's messages")));
+
+    // The approver's token leaves the configuration: so do its programs.
+    let after = server_with_providers(
+        &store,
+        true,
+        &auth_toml(&[("tv", "viewer", VIEWER)]),
+        belongings("phone"),
+    );
+    let gone = call(
+        &after,
+        "GET",
+        "/api/v1/messages",
+        &[("authorization", &reader)],
+        "",
+    )
+    .await;
+    assert_eq!(gone.status, StatusCode::UNAUTHORIZED, "{}", gone.body);
+}
+
+#[tokio::test]
+async fn the_api_grants_only_the_approvers_own_to_their_own_program() {
+    let store = Arc::new(MemoryStore::default());
+    let router = server_with_people_and(
+        &store,
+        "[people.ana]\nrole = \"member\"\n",
+        belongings("phone"),
+    )
+    .await;
+    let code = ask_for_a_code(&router, "laptop").await;
+    let user_code = code["user_code"].as_str().unwrap();
+    for body in [
+        serde_json::json!({"code": user_code, "reads": ["diary"]}),
+        serde_json::json!({"code": user_code, "person": "ana", "reads": ["messages"]}),
+    ] {
+        let refused = device_post(&router, "/api/v1/device/approve", OPERATOR, body).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    }
+    let approved = device_post(
+        &router,
+        "/api/v1/device/approve",
+        OPERATOR,
+        serde_json::json!({"code": user_code, "reads": ["messages"]}),
+    )
+    .await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    let collected = poll(&router, code["device_code"].as_str().unwrap()).await;
+    let program = format!(
+        "Bearer {}",
+        collected.json()["access_token"].as_str().unwrap()
+    );
+    assert_eq!(inboxes_of(&router, &program).await, 1);
+    assert_eq!(libraries_of(&router, &program).await, 0);
+}
+
+#[tokio::test]
+async fn a_member_let_in_grants_their_own_program_their_messages() {
+    let store = Arc::new(MemoryStore::default());
+    let router = server_with_people_and(
+        &store,
+        "[people.ana]\nrole = \"member\"\n",
+        belongings("ana"),
+    )
+    .await;
+    let invited = device_post(
+        &router,
+        "/api/v1/device/invite",
+        OPERATOR,
+        serde_json::json!({"person": "ana"}),
+    )
+    .await;
+    assert_eq!(invited.status, StatusCode::OK, "{}", invited.body);
+    let url = invited.json()["url"].as_str().unwrap().to_string();
+    let (_, ticket) = url.split_once('#').unwrap();
+    let (ana, _) = press(&router, ticket)
+        .await
+        .cookie(auth::SESSION_COOKIE)
+        .expect("ana signed in");
+    // Her program is a program, though her device is herself: it reads
+    // only what she ticks.
+    let plain = approve_a_program(&router, &ana, "member", "").await;
+    assert_eq!(inboxes_of(&router, &plain).await, 0);
+    let reader = approve_a_program(&router, &ana, "member", "&reads_messages=on").await;
+    assert_eq!(inboxes_of(&router, &reader).await, 1);
 }

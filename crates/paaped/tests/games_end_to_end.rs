@@ -1,19 +1,28 @@
 //! The game libraries end to end (ADR 26): the real `paaped` binary reads
 //! a `RomM` served by this test through the real adapter, with the client
-//! token from its file, and shows it in the declared section `games`.
+//! token from its file, shows it in the declared section `games`, and
+//! searches it over the API, MCP and the client (ADR 50).
 
 mod support;
 
-use axum::extract::Query;
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
-use paapeos_core::presentation::ui::{Block, Screen};
+use paapeos_core::games::{GameQuery, PAGE_MAX};
+use paapeos_core::presentation::ui::{Block, Cell, Screen};
 use paapeos_core::Section;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use support::{toml_string, Lab, LabOptions, TempDir};
+use std::sync::{Arc, Mutex};
+use support::{toml_string, Lab, LabOptions, TempDir, VIEWER_TOKEN};
+
+/// A member without the games section.
+const MEMBER_TOKEN: &str = "member-token-of-the-games-test";
+
+/// The parameters of every search the fake library was asked.
+type Searches = Arc<Mutex<Vec<HashMap<String, String>>>>;
 
 const ROMM_TOKEN: &str = "rmm_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -40,11 +49,26 @@ async fn platforms(headers: HeaderMap) -> impl IntoResponse {
 }
 
 async fn roms(
+    State(searches): State<Searches>,
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
 ) -> impl IntoResponse {
     if !authorized(&headers) {
         return (StatusCode::FORBIDDEN, Json(json!({"detail": "Forbidden"})));
+    }
+    if query.get("order_by").map(String::as_str) == Some("name") {
+        searches.lock().unwrap().push(query);
+        return (
+            StatusCode::OK,
+            Json(json!({
+                "items": [
+                    {"id": 3, "name": "Chrono Trigger", "fs_name": "Chrono Trigger (USA).sfc",
+                     "platform_slug": "snes", "platform_display_name": "Super Nintendo",
+                     "fs_size_bytes": 4_194_304, "path_cover_small": "/assets/cover.png"}
+                ],
+                "total": 2, "limit": 1, "offset": 0
+            })),
+        );
     }
     // What the adapter asks for: the newest few, never the whole library.
     let asked: Value = json!({
@@ -69,14 +93,44 @@ async fn roms(
     )
 }
 
+/// `GET path` with `token`: the status and the body.
+async fn get_as(lab: &Lab, path: &str, token: &str) -> (u16, String) {
+    let response = reqwest::Client::new()
+        .get(format!("{}/{path}", lab.url()))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    (status, response.text().await.unwrap())
+}
+
+/// Calls the MCP tool `games` with `arguments`, as the viewer.
+async fn mcp_games(lab: &Lab, arguments: Value) -> Value {
+    reqwest::Client::new()
+        .post(format!("{}/mcp", lab.url()))
+        .bearer_auth(VIEWER_TOKEN)
+        .header("accept", "application/json, text/event-stream")
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "games", "arguments": arguments}}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_library_shows_in_its_section() {
+async fn the_library_shows_in_its_section_and_is_searched() {
     let secrets = TempDir::new("games-secrets");
     let token = secrets.path().join("romm-token");
     std::fs::write(&token, format!("{ROMM_TOKEN}\n")).unwrap();
+    let searches = Searches::default();
     let app = Router::new()
         .route("/api/platforms", get(platforms))
-        .route("/api/roms", get(roms));
+        .route("/api/roms", get(roms))
+        .with_state(searches.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
@@ -84,6 +138,11 @@ async fn the_library_shows_in_its_section() {
     });
     let extra = format!(
         r#"
+[[auth.tokens]]
+name = "kid"
+role = "member"
+sha256 = "{member}"
+
 [[services]]
 id = "romm"
 adapter = "romm"
@@ -97,6 +156,7 @@ order = 17
 names = {{ en = "Games", es = "Juegos", pt = "Jogos" }}
 "#,
         token = toml_string(&token.display().to_string()),
+        member = paapeos_web::auth::hash_token(MEMBER_TOKEN),
     );
     let lab = Lab::start_with(
         "games",
@@ -118,4 +178,86 @@ names = {{ en = "Games", es = "Juegos", pt = "Jogos" }}
         matches!(&screen.blocks[0], Block::Hero { headline, .. } if headline == "3 games"),
         "{screen:?}"
     );
+
+    // Search, platform, favourites and playable reach the library, the
+    // limit capped.
+    let found = lab
+        .viewer
+        .games_library(&GameQuery {
+            search: Some("chrono & co".into()),
+            platform: Some("snes".into()),
+            favourites: true,
+            playable: true,
+            offset: 0,
+            limit: Some(5000),
+        })
+        .await
+        .unwrap();
+    assert_eq!(found.libraries[0].id, "romm");
+    let Section::Ready(page) = &found.libraries[0].page else {
+        panic!("the search reads: {found:?}\n{}", lab.server_log());
+    };
+    let url = format!("http://127.0.0.1:{port}/rom/3");
+    assert_eq!(page.games[0].url.as_deref(), Some(url.as_str()));
+    assert_eq!((page.total, page.next_offset), (2, Some(1)));
+    let asked = searches.lock().unwrap().pop().unwrap();
+    let cap = PAGE_MAX.to_string();
+    for (key, value) in [
+        ("search_term", "chrono & co"),
+        ("platform_ids", "1"),
+        ("favorite", "true"),
+        ("playable", "true"),
+        ("limit", cap.as_str()),
+        ("offset", "0"),
+        ("with_provider_metadata", "false"),
+    ] {
+        assert_eq!(asked.get(key).map(String::as_str), Some(value), "{key}");
+    }
+
+    // The same through MCP.
+    let answer = mcp_games(&lab, json!({"search": "chrono", "limit": 1})).await;
+    assert_eq!(answer["result"]["isError"], false, "{answer}");
+    assert!(answer.to_string().contains(&url), "{answer}");
+    let asked = searches.lock().unwrap().pop().unwrap();
+    assert_eq!(asked.get("search_term").map(String::as_str), Some("chrono"));
+    assert_eq!(asked.get("limit").map(String::as_str), Some("1"));
+    assert_eq!(asked.get("favorite"), None);
+    // Without arguments the overview; the first page is still a page.
+    let overview = mcp_games(&lab, json!({})).await;
+    assert!(overview.to_string().contains("recent"), "{overview}");
+    let first = mcp_games(&lab, json!({"offset": 0})).await;
+    assert!(first.to_string().contains("next_offset"), "{first}");
+    assert!(searches.lock().unwrap().pop().is_some());
+
+    // The screen links each title to the game's page.
+    let screen = lab
+        .viewer
+        .games_library_screen(&GameQuery::default())
+        .await
+        .unwrap();
+    assert!(
+        matches!(&screen.blocks[0], Block::Table { rows, .. }
+            if matches!(&rows[0][0], Cell::Link { url: to, .. } if *to == url)),
+        "{screen:?}"
+    );
+    searches.lock().unwrap().clear();
+
+    // A misspelt parameter is refused rather than ignored.
+    let (status, body) = get_as(&lab, "api/v1/games/library?serach=x", VIEWER_TOKEN).await;
+    assert_eq!(status, 400, "{body}");
+
+    // Control characters are refused and nothing is asked.
+    let (status, body) = get_as(&lab, "api/v1/games/library?search=a%00b", VIEWER_TOKEN).await;
+    assert_eq!(status, 422, "{body}");
+    let (status, body) = get_as(&lab, "api/v1/games/library/ui?platform=a%0A", VIEWER_TOKEN).await;
+    assert_eq!(status, 422, "{body}");
+    let answer = mcp_games(&lab, json!({"search": "a\u{7}"})).await;
+    assert_eq!(answer["result"]["isError"], true, "{answer}");
+
+    // A member without the section is told there is nothing.
+    for path in ["api/v1/games/library", "api/v1/games/library/ui"] {
+        let (status, body) = get_as(&lab, &format!("{path}?search=chrono"), MEMBER_TOKEN).await;
+        assert_eq!(status, 404, "{path}: {body}");
+    }
+    assert!(searches.lock().unwrap().is_empty());
 }
