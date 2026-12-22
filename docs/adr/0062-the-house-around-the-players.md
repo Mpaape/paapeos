@@ -55,8 +55,8 @@ approved device. On another device, who may act: an operator, or whom a rule
 grants `operate` on the source. Both are limited, and audited as
 `media.watch` (requested, then its end) with the ids of the item and the
 player, never the title. The server cannot prove which player is the device
-that asks: it believes an approved device about itself, checks the platform it
-names, and writes the player it named in the audit log.
+that asks: it believes an approved device about itself, its platform included,
+and writes the player it named in the audit log.
 
 **What is kept.** Watches live in memory: 64 at most, ten minutes each, read
 only by the caller and the device that asked. They do not survive a restart;
@@ -80,8 +80,9 @@ The same use case is the catalogue action `media_watch`
   way out.
 - The first time on a device may take ten seconds when its application was
   already open, or one choice when several are.
-- An approved device could name another device of its platform as its own.
-  It must be able to browse the source, and the audit log shows the player.
+- An approved device could name another device as its own, and so play there
+  without the right to act: the platform it states is its own word too. It
+  must be able to browse the source, and the audit log shows the player.
 - The list of players is read once a second while a device waits: at most a
   few small requests to a server in the house.
 
