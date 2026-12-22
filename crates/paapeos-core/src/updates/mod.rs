@@ -16,7 +16,10 @@
 //! - [`run`] is the journal of one update, and what a restart does with a
 //!   run it finds unfinished.
 //! - [`packages`] reads the package databases a system or an image keeps.
+//! - [`index`] is the file that says which apps and programs exist, and at
+//!   which version (ADR 59).
 
+pub mod index;
 pub mod packages;
 pub mod policy;
 pub mod ports;
@@ -31,8 +34,8 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 pub use ports::{
-    Advisories, ChangeProposer, ExploitSignals, ImageContents, Inventory, ProposedChange, Registry,
-    Snapshots, Updater,
+    Advisories, ChangeProposer, ExploitSignals, FileAt, ImageContents, IndexFailure, IndexPlace,
+    Indexes, Inventory, ProposedChange, ReadIndex, Registry, Snapshots, Trust, Updater,
 };
 pub use settings::UpdatesSettings;
 
