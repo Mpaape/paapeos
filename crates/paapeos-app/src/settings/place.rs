@@ -21,9 +21,22 @@ pub type Status = u16;
 
 impl Service {
     /// The settings place `part` (all parts when `None`), or its `item`.
-    /// Viewers and operators read general settings. Only an operator person
+    /// Viewers and operators read general settings, without the services
+    /// hidden from them (ADR 49); an operator, who administers them, reads
+    /// all. Only an operator person
     /// reads the roster and account links in Settings → People.
     pub async fn settings_screen(
+        &self,
+        tx: &Texts<'_>,
+        part: Option<SettingsPart>,
+        item: Option<&str>,
+    ) -> (Status, Screen) {
+        self.administered_by(tx.asker)
+            .settings_place(tx, part, item)
+            .await
+    }
+
+    async fn settings_place(
         &self,
         tx: &Texts<'_>,
         part: Option<SettingsPart>,
@@ -38,11 +51,13 @@ impl Service {
         let Some(settings) = self.settings() else {
             return (404, screens::refused(tx, "settings.not_here"));
         };
-        let current = settings.current();
-        let merged = settings.merged();
-        let ignored = settings.ignored();
+        // Nothing below names what is hidden from the reader (ADR 49).
+        let current = self.cut_version(settings.current());
+        let merged = self.cut_settings(settings.merged());
+        let file = self.cut_settings(settings.file().clone());
+        let ignored = self.cut_reason(settings.ignored());
         let basis = Basis {
-            file: settings.file(),
+            file: &file,
             merged: &merged,
             current: &current,
             ignored: ignored.as_deref(),
@@ -86,7 +101,11 @@ impl Service {
                 )
             }
             SettingsPart::History => match settings.history().await {
-                Ok(versions) => (200, screens::history(tx, &basis, &versions)),
+                Ok(versions) => {
+                    let versions: Vec<_> =
+                        versions.into_iter().map(|v| self.cut_version(v)).collect();
+                    (200, screens::history(tx, &basis, &versions))
+                }
                 Err(error) => (503, screens::refused(tx, &error.to_string())),
             },
             _ => (404, screens::refused(tx, "settings.not_here")),

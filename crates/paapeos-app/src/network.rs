@@ -24,6 +24,7 @@ use paapeos_core::network::{
     FilterView, FirewallView, ListKind, LocalRecord, NetworkAction, QueryEntry, Source,
 };
 use paapeos_core::ports::ProviderResult;
+use paapeos_core::service::Capability;
 use paapeos_core::Section;
 use std::time::{Duration, Instant};
 
@@ -235,7 +236,7 @@ impl Service {
         Some(crate::screens::network::filter(
             tx,
             &detail,
-            self.may_act_on_network(tx.caller),
+            self.may_act_on_network(tx.caller) && self.operates(&detail.id, Capability::DnsFilter),
         ))
     }
 
@@ -250,7 +251,7 @@ impl Service {
         Some(crate::screens::network::access::place(
             tx,
             &view,
-            self.may_act_on_network(tx.caller),
+            self.may_act_on_network(tx.caller) && self.operates(&view.id, Capability::Access),
             self.network.remote_access,
         ))
     }
@@ -421,15 +422,27 @@ impl Service {
 
     /// What `action` will do, or why it is refused.
     fn check(&self, action: &NetworkAction) -> Result<Run, String> {
+        let granted = |id: &str, capability| {
+            if self.operates(id, capability) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "you are granted to see \"{}\", not to change it",
+                    id.escape_default()
+                ))
+            }
+        };
         let filter = |id: &str| {
-            find(&self.providers.filters, id)
+            let source = find(&self.providers.filters, id)
                 .cloned()
-                .ok_or_else(|| format!("no DNS filter has the id \"{}\"", id.escape_default()))
+                .ok_or_else(|| format!("no DNS filter has the id \"{}\"", id.escape_default()))?;
+            granted(&source.id, Capability::DnsFilter).map(|()| source)
         };
         let access = |id: &str| {
             let source = find(&self.providers.access, id).cloned().ok_or_else(|| {
                 format!("no way into the lab has the id \"{}\"", id.escape_default())
             })?;
+            granted(&source.id, Capability::Access)?;
             if source.port.read_only() {
                 return Err(format!(
                     "paapeOS only reads \"{}\": devices are let in and taken out at the service itself",
