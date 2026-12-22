@@ -229,7 +229,7 @@ fn routes_over(shared: Shared) -> Router {
 
 /// A router whose state is replaced while it serves: settings applied live
 /// (ADR 30). Requests already running finish on the state they started
-/// with.
+/// with, but for streams of media, which end.
 #[derive(Clone)]
 pub struct Live {
     current: Arc<std::sync::RwLock<Router>>,
@@ -238,10 +238,13 @@ pub struct Live {
 impl Live {
     /// Serves `state` from now on.
     pub fn replace(&self, state: AppState) {
+        let (service, playing) = (state.service.root(), state.auth.media_playback.clone());
         let next = router(state);
         if let Ok(mut current) = self.current.write() {
             *current = next;
         }
+        // After the switch, so that nothing the old state gives is left.
+        playing.keep_only(&service);
     }
 }
 
