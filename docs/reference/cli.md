@@ -482,6 +482,22 @@ The smart home ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)
 
 The game libraries ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)): how many games on how many platforms, each platform with its games and size, and the newest games. `--json` prints `GET /api/v1/games`.
 
+With a filter or a page, what each library finds instead ([ADR 50](../adr/0050-playing-games.md)): each title with its platform and size; with `--json`, `GET /api/v1/games/library`, where each game also carries the address it is played at.
+
+| Flag | Keeps |
+|---|---|
+| `--search TEXT` | Games the library finds by this text |
+| `--platform SLUG` | One platform, by its short name, such as `snes` |
+| `--favourites` | The favourites of the account that owns the library's token |
+| `--playable` | What the library can play in a browser |
+| `--offset GAMES` | Skips that many |
+| `--limit GAMES` | That many a page: 30 without it, at most 60 |
+
+```bash
+paapeos games --search zelda --platform snes
+paapeos games --playable --offset 30
+```
+
 ### `paapeos projects [list|show]`
 
 How the work on your repositories is going ([ADR 37](../adr/0037-projects.md), [reference](projects.md)), read from the code hosts; nothing is changed there.

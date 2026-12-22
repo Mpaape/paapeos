@@ -186,6 +186,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/home/actions` | `paapeos home act` | TUI | tab **home**: one button per device, Enter presses it, and what opens the house asks first |
 | `GET` | `/api/v1/games` | `paapeos games` | TUI | tab **games** |
 | `GET` | `/api/v1/games/ui` | `paapeos games` | TUI | tab **games** |
+| `GET` | `/api/v1/games/library` | `paapeos games` | Gap | the tab shows the games section; searching is the command |
+| `GET` | `/api/v1/games/library/ui` | `paapeos games` | Gap | the tab shows the games section; searching is the command |
 | `GET` | `/api/v1/files` | `paapeos files` | TUI | tab **files** |
 | `GET` | `/api/v1/files/ui` | `paapeos files` | TUI | tab **files** |
 | `GET` | `/api/v1/files/search` | `paapeos files find` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |

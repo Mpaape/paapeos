@@ -363,12 +363,14 @@ One person's inbox on a Matrix homeserver, through the [Client-Server API](https
 
 ## romm
 
-A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/) (read for RomM 5.5.2; each server also serves its own reference at `/api/docs`). `token_file` holds a client API token (`rmm_` and 64 hex characters, made in RomM under your profile's API tokens), with only the scopes `platforms.read` and `roms.read`. Shown in the section `games` ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), at `GET /api/v1/games` and with `paapeos games`.
+A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/) (read for RomM 5.5.2; each server also serves its own reference at `/api/docs`). `token_file` holds a client API token (`rmm_` and 64 hex characters, made in RomM under your profile's API tokens), with only the scopes `platforms.read` and `roms.read`. Shown in the section `games` ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), at `GET /api/v1/games`, searched at `GET /api/v1/games/library` and with `paapeos games`.
 
 | | |
 |---|---|
-| Reads | `GET /api/platforms` (each platform's `display_name`, `slug`, `rom_count`, `fs_size_bytes`) and `GET /api/roms?limit=10&order_by=created_at&order_dir=desc`, one page (`items`, `total`) of the newest games |
-| Shows | Platforms with at least one game, most first, with their size; how many games in all; the ten newest |
+| Reads | `GET /api/platforms` (each platform's `display_name`, `slug`, `rom_count`, `fs_size_bytes`) and `GET /api/roms?limit=10&order_by=created_at&order_dir=desc`, one page (`items`, `total`) of the newest games. A search is `GET /api/roms` by name with `search_term`, `platform_ids` (looked up by the platform's `slug`), `favorite`, `playable`, `limit` and `offset` ([ADR 50](../adr/0050-playing-games.md)) |
+| Shows | Platforms with at least one game, most first, with their size; how many games in all; the ten newest; a page of what a search finds |
+| Plays | Nothing: each title links to `<url>/rom/{id}`, whose Play button picks the player, so `url` must be an address the reader's browser reaches. RomM keeps the saves, for the RomM account that signs in there |
+| Favourites | Those of the account that owns the token |
 | Writes | Nothing |
 
 

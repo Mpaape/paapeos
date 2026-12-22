@@ -9,6 +9,7 @@ use crate::text::{clean, clean_document};
 use crate::{CliError, Texts};
 use clap::CommandFactory;
 use paapeos_client::{Client, ClientConfig, ClientError, DevicePoll, RestartOutcome, ToolInfo};
+use paapeos_core::games::{GameQuery, PAGE};
 use paapeos_core::model::{AuditOutcome, Health, Module};
 use paapeos_core::presentation::ui::{Block, Cell, Column, Tone};
 use paapeos_core::session::{DeviceInvitation, DeviceRefusal, SessionKind};
@@ -306,7 +307,25 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             crate::comms::run_screen_command(&client, command, fields, &mut ctx).await
         }
         Command::Comms { command } => crate::comms::run(&client, command.as_ref(), &mut ctx).await,
-        Command::Games => crate::games::run(&client, &mut ctx).await,
+        Command::Games {
+            search,
+            platform,
+            favourites,
+            playable,
+            offset,
+            limit,
+        } => {
+            let query = GameQuery {
+                search: search.clone(),
+                platform: platform.clone(),
+                favourites: *favourites,
+                playable: *playable,
+                offset: offset.unwrap_or(0),
+                // `--offset 0` asks for the first page, not for the overview.
+                limit: limit.or(offset.map(|_| PAGE)),
+            };
+            crate::games::run(&client, &query, &mut ctx).await
+        }
         Command::Projects { command } => {
             crate::projects::run(&client, command.as_ref(), &mut ctx).await
         }

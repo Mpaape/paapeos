@@ -56,6 +56,7 @@ a new status.
 | [47](0047-tizen-https.md) | HTTPS trust for installed television clients | 2026-12-20 | Proposed |
 | [48](0048-media-direct-play.md) | Direct playback of media through a stream-specific credential | 2026-12-20 | Proposed |
 | [49](0049-access-to-services.md) | Who reaches each service, app and link | 2026-12-22 | Proposed |
+| [50](0050-playing-games.md) | Playing games: hand over to the products that play them | 2026-12-22 | Proposed |
 ## Writing a new record
 
 1. Copy [template.md](template.md) to `NNNN-short-title.md`, with the next

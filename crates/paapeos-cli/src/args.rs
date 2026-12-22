@@ -315,8 +315,29 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<CommsCommand>,
     },
-    /// The game libraries: platforms, how many games, the newest ones.
-    Games,
+    /// The game libraries: platforms, how many games, the newest ones. With
+    /// a filter or a page, the games each library finds and where each is
+    /// played.
+    Games {
+        /// Text the libraries search their names for.
+        #[arg(long, value_name = "TEXT")]
+        search: Option<String>,
+        /// One platform, by its short name, such as `snes`.
+        #[arg(long, value_name = "SLUG")]
+        platform: Option<String>,
+        /// Only the favourites of the account the library is read with.
+        #[arg(long)]
+        favourites: bool,
+        /// Only what the library can play in a browser.
+        #[arg(long)]
+        playable: bool,
+        /// How many games to skip.
+        #[arg(long, value_name = "GAMES")]
+        offset: Option<usize>,
+        /// How many games to list, at most 60.
+        #[arg(long, value_name = "GAMES")]
+        limit: Option<usize>,
+    },
     /// How the work on your repositories is going (ADR 37): what waits
     /// for you, then one line per project. Read from the code hosts.
     Projects {

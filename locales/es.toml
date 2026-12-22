@@ -1685,6 +1685,11 @@
 "games.col.games" = "Juegos"
 "games.col.game" = "Juego"
 "games.col.added" = "Añadido"
+"games.library" = "Biblioteca de juegos"
+"games.found.one" = "{count} juego encontrado."
+"games.found.other" = "{count} juegos encontrados."
+"games.more" = "Más a partir de la posición {offset}."
+"games.favourites_note" = "Los favoritos son los de la cuenta dueña del token de la biblioteca."
 
 # Study (ADR 26)
 "study.title" = "Estudio"
