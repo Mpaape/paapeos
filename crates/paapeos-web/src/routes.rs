@@ -718,7 +718,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/settings",
             Page,
-            "Settings: services, network, certificates, people, interface and history, changed here over the configuration file (ADR 30)",
+            "Settings: services, network, certificates, people, communications, interface and history, changed here over the configuration file (ADR 30)",
             || get(settings_pages::settings_index),
         )
         .with(Access::Act),
