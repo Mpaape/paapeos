@@ -37,10 +37,7 @@ async fn romm() {
         .iter()
         .map(|p| (p.slug.as_str(), p.name.as_str(), p.games))
         .collect();
-    assert_eq!(
-        platforms,
-        [("gb", "Game Boy", 2), ("win", "PC (Microsoft Windows)", 1)]
-    );
+    assert_eq!(platforms, [("gb", "Game Boy", 2), ("win", "Windows", 1)]);
     assert_eq!(library.platforms[0].bytes, 2 * 32768);
     assert_eq!(library.recent.len(), 3, "{library:?}");
     assert!(library.recent.iter().all(|game| game.added.is_some()));
@@ -137,6 +134,8 @@ async fn immich() {
     // The partner's photo is the newest of the timeline, and is not here.
     let recent = photos.recent(10).await.expect("the newest");
     assert_eq!(ids(&recent), [newer.as_str(), older.as_str()], "{recent:?}");
+    let newest = photos.recent(1).await.expect("the newest");
+    assert_eq!(ids(&newest), [newer.as_str()], "{newest:?}");
     assert_eq!(recent[0].name, "garden.png");
     assert_eq!(recent[0].kind, MediaKind::Photo);
     let taken = recent[0].taken.as_deref().expect("a date");
