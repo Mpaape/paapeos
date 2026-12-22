@@ -870,12 +870,18 @@ impl Auth {
             .map_err(|error| error.to_string())
     }
 
-    /// Every credential, for `by`.
+    /// The credentials `by` reaches: every one for an operator, their own
+    /// for a person signed in as themselves (`by_person`).
     pub(crate) async fn credentials(
         &self,
         by: &Principal,
+        by_person: bool,
     ) -> Result<Vec<CredentialRecord>, CredentialError> {
-        self.credentials_use_case()?.list(by).await
+        let still = |record: &CredentialRecord| self.still_owned(record);
+        let theirs: &(dyn Fn(&CredentialRecord) -> bool + Send + Sync) = &still;
+        self.credentials_use_case()?
+            .list(by, by_person.then_some(theirs))
+            .await
     }
 
     /// Issues the credential `request` describes, for `by`: the token,
@@ -909,14 +915,18 @@ impl Auth {
         })
     }
 
-    /// Revokes the credential `id` for `by`; `None` when there is none.
+    /// Revokes the credential `id` for `by`; `None` when `by` reaches none
+    /// of that id, as for [`Auth::credentials`].
     pub(crate) async fn revoke_credential(
         &self,
         by: &Principal,
+        by_person: bool,
         id: &str,
     ) -> Result<Option<AuditEvent>, CredentialError> {
+        let still = |record: &CredentialRecord| self.still_owned(record);
+        let theirs: &(dyn Fn(&CredentialRecord) -> bool + Send + Sync) = &still;
         self.credentials_use_case()?
-            .revoke(by, id, time::now_unix())
+            .revoke(by, id, by_person.then_some(theirs), time::now_unix())
             .await
     }
 
@@ -2304,7 +2314,8 @@ impl paapeos_app::people::Directory for Auth {
         if self.credentials.is_none() {
             return Ok(Vec::new());
         }
-        Auth::credentials(self, by)
+        // Settings are an operator's, who reaches every one.
+        Auth::credentials(self, by, false)
             .await
             .map_err(|error| error.to_string())
     }
@@ -2314,7 +2325,7 @@ impl paapeos_app::people::Directory for Auth {
         by: &Principal,
         id: &str,
     ) -> Result<Option<AuditEvent>, String> {
-        Auth::revoke_credential(self, by, id)
+        Auth::revoke_credential(self, by, false, id)
             .await
             .map_err(|error| error.to_string())
     }
