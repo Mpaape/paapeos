@@ -342,6 +342,7 @@ mod tests {
                     memory_free_bytes: memory,
                     disk_free_bytes: disk,
                     interfaces: Vec::new(),
+                    power: None,
                     usage,
                 },
                 10,
