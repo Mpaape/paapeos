@@ -69,8 +69,8 @@ the agent's directory; it only deletes the request.
 
 ## Consequences
 
-- A pool stays current without a visit to each machine, one more thing runs
-  as root on the machines that opt in, and none on the others.
+- A pool stays current without a visit to each machine. On the machines that
+  opt in, one more thing runs as root; on the others, nothing changes.
 - An upgrade waits for the work in progress, however long; the server asks
   again on another night.
 - A server that is down while an agent restarts makes that upgrade go back.

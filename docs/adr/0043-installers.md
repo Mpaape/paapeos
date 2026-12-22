@@ -187,7 +187,8 @@ link what the server runs. `[pool.upgrade]` makes the heartbeat's answer name
 the installers' version to machines that run an older one, inside a night
 window and a few at a time, and only after the server checked that release.
 The name is a request, not proof: an agent that upgrades itself has to check
-the release's signature before it runs anything from it.
+the release's signature before it runs anything from it. How it does is
+[ADR 53](0053-agent-upgrades.md).
 
 ## Alternatives
 
