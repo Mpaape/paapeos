@@ -14,10 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Choose what a program reads when you approve it** ([#51](https://github.com/Mpaape/paapeos/issues/51)): approving a program from another device, you may tick which of your own messages, photos, study decks and files it reads (`reads` in the API). Nothing is ticked by default, only you grant what is yours, and the Devices list and the audit log show it ([ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)).
 - Communications routes can be added, replaced and removed without a restart, with the actions `settings_comms_route_set` and `settings_comms_route_remove`. Channels, their credentials, users and quiet hours stay in the configuration file.
 - Settings, Communications (`/settings/comms`) lists the routes, adds, changes and removes them, sends a test through each channel and leads to the outbox; `paapeos comms routes`, `routes set` and `routes remove` do the same from the terminal.
+- The configuration takes rules that say who may discover, open, read or operate one service, one installed app or one link: private to a person, shared with some, or the household's (`[access]`, [ADR 49](docs/adr/0049-access-to-services.md)). Rules of installed apps are read and checked, and not enforced yet; `paaped --check` says so. Without a rule nothing changes ([#111](https://github.com/Mpaape/paapeos/issues/111)).
+- Settings says who may use what: **What they may use** on a person's page, **Who may use it** on a service's, `paapeos people access` and the action `access_set` grant a service, an installed app or a link to a person or to the household, or take it away, tried first, audited and undone from History. A service added in Settings is private to whoever adds it; a program that adds one must say whose it is (`private_to`). The rules are shown only to an operator person ([ADR 49](docs/adr/0049-access-to-services.md), [#111](https://github.com/Mpaape/paapeos/issues/111)).
 - A machine of the pool with a battery reports its charge, whether it is plugged in, the battery's temperature and whether heat slows it down (Linux); the Pool screen and `paapeos pool` show them beside the machine's state ([issue 70](https://github.com/Mpaape/paapeos/issues/70)).
 - Phones in the pool: `paapeos-agent join --phone` says a machine is one. `[pool.power]` gives it no new task while it is unplugged, hot, low on charge or silent about its power, and a profile's `phones` (`never` by default, `allowed`, `only`) says whether its tasks may run there. `apply_to = "battery"` applies the same rules to laptops.
+- The machine agent for Android: a phone joins the pool from the terminal app Termux, without root, and runs plain tasks of the profiles that allow phones. `paapeos-agent install` joins and writes the script that starts it with the phone. It reports the battery through Termux:API. Update the server first: an older one refuses the system `android` ([issue 70](https://github.com/Mpaape/paapeos/issues/70), [ADR 51](docs/adr/0051-phones-as-machines.md)).
+- `[pool.upgrade]` says which newer agent version the machines are asked to run (`patch`, `minor` or `any`), in which night hours and how many at once; off by default. The version comes only from a release whose signature was checked, and the Pool screen and `paapeos pool` show it; agents do not upgrade themselves yet ([issue 75](https://github.com/Mpaape/paapeos/issues/75)).
 - **Invite a person's first device with a QR code** ([#74](https://github.com/Mpaape/paapeos/issues/74)): from a person's page in Settings, or with `paapeos people invite <name>`, an operator gets a link and QR code that signs the new device in as that person. It works once, for ten minutes, asks for the operator's own proof, and the person is told.
 - **Choose what a program reads when you approve it** ([#51](https://github.com/Mpaape/paapeos/issues/51)): approving a program from another device, you may tick which of your own messages, photos, study decks and files it reads (`reads` in the API). Nothing is ticked by default, only you grant what is yours, and the Devices list and the audit log show it ([ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)).
+- **A program of your own, with a credential of its own** ([#51](https://github.com/Mpaape/paapeos/issues/51)): anyone signed in as themselves, members included, may issue a credential for an agent or a client, up to their own role, on the Programs page (`/credentials`) or with `POST /api/v1/credentials`, tick what of their own it reads, and see and revoke only their own, at most eight. Over MCP, a member's program is offered the sections and the reads it was granted ([ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)).
 
 ### Changed
 
@@ -28,9 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (Rust API):** the eighteen lists of `Providers` now say which service each provider came from.
 - **Breaking (Rust API):** `Game` says its platform's short name, whether it is a favourite or playable when that was asked, its page and whether it has a cover; `romm::parse_roms` takes the server's address.
 - The TV home menu keeps Library, Request a title and Apps in front. Open More for Activity, System and Diagnosis. Return restores the previous selection at each level.
+- **Breaking (Rust API):** `Credentials::list` and `Credentials::revoke` of `paapeos-app` also take what proves a person's credentials are theirs, and `CredentialError` has the variant `OwnFull`.
 
 ### Fixed
 
+- The History page of Settings no longer names the people of the house to viewers and programs, as the API already did not.
+- The `wger` adapter asks a server older than wger 2.7 for its newest workouts too. Such a server ignored the order it was asked for, so with more than 20 workouts the oldest 20 were shown.
 - A program approved by a device that was let in for a person is treated as a program, no longer as that person.
 - Settings no longer offers to make an already shared folder or library one person's, which was always refused: it now offers to share it with them.
 - Buttons of the visual shell that run a command now work in the desktop and Android clients, which sign in with their own credential; before, they asked for a browser session. A browser session still sends its CSRF token ([#71](https://github.com/Mpaape/paapeos/issues/71), [#72](https://github.com/Mpaape/paapeos/issues/72)).
@@ -41,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The battery of a device that shows nothing else, such as a thermometer or a motion sensor, is listed.
   - A Home Assistant scene that never ran is no longer said to be unavailable.
 - **The Android client remembers its server, notices a revoked device and speaks the person's language** ([#72](https://github.com/Mpaape/paapeos/issues/72)): the next start goes straight to the server instead of asking for the address again; a device ended in the server's device list forgets its credential and returns to the form with the reason, while a network failure keeps it; the connection pages, which were in Portuguese only, follow the system's language (English, Spanish or Portuguese).
+- Games, photos and image generation were tried against a real RomM, Immich and ComfyUI, and two defects repaired ([#46](https://github.com/Mpaape/paapeos/issues/46)):
+  - A person's newest photos, and what a search finds, no longer come short or empty when a partner who shares their Immich timeline has newer ones.
+  - An image job of ComfyUI that ends in the moment it is asked for is no longer said not to exist, nor listed twice.
 
 ### Security
 

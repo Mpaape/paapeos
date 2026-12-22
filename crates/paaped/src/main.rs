@@ -311,11 +311,8 @@ async fn serve(
         Err(error) => (file_settings.clone(), Some(error)),
     };
     // A failed service or appearance overlay must never restore access.
-    if ignored.is_some() && !loaded.overlay.people.is_empty() {
-        let people_only = paapeos_core::settings::Overlay {
-            people: loaded.overlay.people.clone(),
-            ..Default::default()
-        };
+    let people_only = loaded.overlay.people_only();
+    if ignored.is_some() && !people_only.is_empty() {
         effective = merged_settings(&file, &people_only, &http).map_err(anyhow::Error::msg)?;
     }
     let mut auth = auth

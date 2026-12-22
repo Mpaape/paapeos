@@ -4,17 +4,19 @@
 //! Written from wger's official API documentation ("Using the API",
 //! <https://wger.readthedocs.io/en/latest/api/api.html>, source in
 //! <https://github.com/wger-project/docs>) and the serializers of wger
-//! 2.8 (`wger/weight/api/serializers.py`, `wger/manager/api/serializers.py`,
-//! `wger/core/api/serializers.py` in <https://github.com/wger-project/wger>):
+//! 2.7 (`wger/weight/api/serializers.py`, `wger/manager/api/serializers.py`,
+//! `wger/core/api/serializers.py` in <https://github.com/wger-project/wger>),
+//! and tried against wger 2.7 (`.github/live/personal/wger.sh`):
 //!
 //! - `GET /api/v2/userprofile/`: `weight_unit` (`kg` or `lb`), the unit every
 //!   weight is returned in. Nothing else of the profile is kept.
 //! - `GET /api/v2/weightentry/?ordering=-date&limit=N`: `results[]` with
 //!   `date` and `weight`, a decimal written as text.
-//! - `GET /api/v2/workoutsession/?ordering=-datetime_start&limit=N`:
-//!   `results[]` with `datetime_start` (`date` before 2.6) and
-//!   `impression` (`"1"` bad, `"2"` neutral, `"3"` good). Notes are never
-//!   read.
+//! - `GET /api/v2/workoutsession/?ordering=-datetime_start,-date&limit=N`:
+//!   `results[]` with `datetime_start` (`date` before 2.7; a server ignores
+//!   the one it does not have in `ordering`, and by itself answers the
+//!   oldest first) and `impression` (`"1"` bad, `"2"` neutral, `"3"` good).
+//!   Notes are never read.
 //!
 //! The data is sensitive (ADR 25): no value, date or answer body ever
 //! reaches an error, and nothing is logged here.
@@ -86,7 +88,7 @@ impl FitnessProvider for Wger {
             self.get(
                 &key,
                 "/api/v2/workoutsession/",
-                &[("ordering", "-datetime_start"), ("limit", WORKOUTS)]
+                &[("ordering", "-datetime_start,-date"), ("limit", WORKOUTS)]
             ),
         )?;
         Ok(Fitness {
@@ -97,8 +99,8 @@ impl FitnessProvider for Wger {
     }
 }
 
-/// `weight_unit` of `GET /api/v2/userprofile/`: an object since 2.8, the
-/// first of `results` before.
+/// `weight_unit` of `GET /api/v2/userprofile/`: an object, or the
+/// first of `results`.
 #[must_use]
 pub fn parse_unit(body: &Value) -> WeightUnit {
     let profile = body
@@ -220,7 +222,7 @@ mod tests {
         assert_eq!(workouts[0].date, "2026-12-16");
         assert_eq!(workouts[0].impression, Impression::Good);
         assert_eq!(workouts[1].impression, Impression::Bad);
-        assert_eq!(workouts[2].date, "2026-11-30", "a session of before 2.6");
+        assert_eq!(workouts[2].date, "2026-11-30", "a session of before 2.7");
         let json = serde_json::to_string(&workouts).unwrap();
         assert!(!json.contains("Knee"), "notes are never read: {json}");
         assert_eq!(parse_unit(&fixture("userprofile")), WeightUnit::Kg);
@@ -298,7 +300,7 @@ mod tests {
                 "userprofile [] Token key-123".to_string(),
                 "weightentry [(\"limit\", \"30\"), (\"ordering\", \"-date\")] Token key-123"
                     .to_string(),
-                "workoutsession [(\"limit\", \"20\"), (\"ordering\", \"-datetime_start\")] Token key-123"
+                "workoutsession [(\"limit\", \"20\"), (\"ordering\", \"-datetime_start,-date\")] Token key-123"
                     .to_string(),
             ]
         );

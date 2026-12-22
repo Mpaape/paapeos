@@ -67,14 +67,30 @@ struct ScheduleArguments {
     night_end: Option<String>,
 }
 
-fn item(text: &str) -> Result<ItemRef, ErrorBody> {
-    text.parse()
-        .map_err(|error: paapeos_core::updates::ItemRefError| {
-            ErrorBody::new(ErrorKind::Invalid, error.to_string())
-        })
-}
-
 impl Service {
+    /// The item `text` names, when `actor` may do `id` to it.
+    async fn updated_item(
+        &self,
+        actor: &Principal,
+        id: &str,
+        text: &str,
+    ) -> Result<ItemRef, ErrorBody> {
+        let item = text
+            .parse()
+            .map_err(|error: paapeos_core::updates::ItemRefError| {
+                ErrorBody::new(ErrorKind::Invalid, error.to_string())
+            })?;
+        // The audit log writes `updates.pin` for the action `updates_pin`.
+        match self.may_update(actor, &id.replace('_', "."), &item).await {
+            Ok(()) => Ok(item),
+            // An operator, whom a rule grants less than their role.
+            Err(refusal) if refusal.kind == RefusalKind::Forbidden && actor.role.may_act() => {
+                Err(ErrorBody::new(ErrorKind::Forbidden, refusal.message))
+            }
+            Err(refusal) => Err(updates_error(refusal)),
+        }
+    }
+
     pub(super) async fn run_updates(
         &self,
         actor: &Principal,
@@ -86,12 +102,12 @@ impl Service {
         };
         let result: Value = match id {
             UPDATES_SCAN => {
-                let scan = updates.scan_now(actor).await.map_err(updates_error)?;
+                let scan = self.cut_scan(updates.scan_now(actor).await.map_err(updates_error)?);
                 serde_json::json!({"at": scan.at, "items": scan.items.len(), "sources": scan.sources})
             }
             UPDATES_APPLY | UPDATES_RESTORE => {
                 let which: ItemArgument = read(&arguments)?;
-                let which = item(&which.item)?;
+                let which = self.updated_item(actor, id, &which.item).await?;
                 let run = if id == UPDATES_APPLY {
                     updates.apply_now(actor, &which).await
                 } else {
@@ -101,7 +117,7 @@ impl Service {
             }
             UPDATES_POSTPONE => {
                 let args: PostponeArguments = read(&arguments)?;
-                let which = item(&args.item)?;
+                let which = self.updated_item(actor, id, &args.item).await?;
                 json_of(
                     &updates
                         .postpone(actor, &which, args.days)
@@ -111,12 +127,12 @@ impl Service {
             }
             UPDATES_SKIP => {
                 let which: ItemArgument = read(&arguments)?;
-                let which = item(&which.item)?;
+                let which = self.updated_item(actor, id, &which.item).await?;
                 json_of(&updates.skip(actor, &which).await.map_err(updates_error)?)
             }
             UPDATES_PIN => {
                 let args: PinArguments = read(&arguments)?;
-                let which = item(&args.item)?;
+                let which = self.updated_item(actor, id, &args.item).await?;
                 json_of(
                     &updates
                         .pin(actor, &which, args.pinned)
@@ -126,7 +142,7 @@ impl Service {
             }
             UPDATES_AUTO => {
                 let args: AutoArguments = read(&arguments)?;
-                let which = item(&args.item)?;
+                let which = self.updated_item(actor, id, &args.item).await?;
                 let auto = match args.auto.as_str() {
                     "on" => Some(true),
                     "off" => Some(false),
@@ -171,14 +187,16 @@ impl Service {
                             .clone()
                             .unwrap_or_else(|| settings.nights.end.clone()),
                     });
-                json_of(
-                    &updates
-                        .set_schedule(actor, window, nights)
-                        .await
-                        .map_err(updates_error)?,
-                )
+                let overview = updates
+                    .set_schedule(actor, window, nights)
+                    .await
+                    .map_err(updates_error)?;
+                json_of(&self.cut_overview(overview))
             }
-            UPDATES_RESUME => json_of(&updates.resume(actor).await.map_err(updates_error)?),
+            UPDATES_RESUME => {
+                let overview = updates.resume(actor).await.map_err(updates_error)?;
+                json_of(&self.cut_overview(overview))
+            }
             _ => {
                 return Err(
                     ErrorBody::new(ErrorKind::UnknownAction, format!("no action {id}")).into(),

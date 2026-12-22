@@ -5,8 +5,13 @@ token: give it a credential of its own. It then has a name of its own in
 the audit log, a role no higher than yours, and you take it away at once,
 without editing the configuration or restarting ([ADR 22](../adr/0022-credentials-and-audience.md)).
 
-You need an operator's token or session, and `[state] path` set so the
-credential survives a restart.
+You need to be signed in as yourself (your token or your session), and
+`[state] path` set so the credential survives a restart. An operator manages
+every credential. Anyone else, a member included, manages those of their own
+programs: at most eight, for an `agent` or a `client`, with a role no higher
+than their own ([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)).
+The commands below then take your own token in `PAAPEOS_TOKEN`, with
+`--role member` for a member.
 
 ## From the command line
 
@@ -46,13 +51,15 @@ own token instead: it would then be you, for everything.
 
 ## From the web interface
 
-Open **Programs** (`/credentials`), fill in the form and copy the token from
-the page that follows; it is not shown again. The same page revokes.
+Open **Programs** (`/credentials`, next to **Devices** in the navigation),
+fill in the form, tick what of your own things the program reads, if any, and
+copy the token from the page that follows; it is not shown again. The same
+page revokes.
 
 ## From the API or an agent
 
-`POST /api/v1/credentials` with `{"name": "hermes", "kind": "agent"}`, or
-the MCP tool `credential_create`; see the [API reference](../reference/api.md#credentials-of-programs).
+`POST /api/v1/credentials` with `{"name": "hermes", "kind": "agent"}`, or,
+for an operator, the MCP tool `credential_create`; see the [API reference](../reference/api.md#credentials-of-programs).
 Send `X-Paapeos-Reason` to say why: it is written in the audit log, marked
 as the caller's own words.
 

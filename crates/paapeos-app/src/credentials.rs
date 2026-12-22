@@ -1,6 +1,7 @@
 //! Credentials of programs (ADR 22): issued, listed and revoked by an
-//! operator, kept in the internal database through the [`StateStore`]
-//! port, under `credentials/<id>`.
+//! operator, and by anyone else for programs of their own (ADR 52), kept
+//! in the internal database through the [`StateStore`] port, under
+//! `credentials/<id>`.
 //!
 //! Only the digest of a token's secret is kept. A token is checked against
 //! the store at every request, so a revoked credential is refused at the
@@ -31,6 +32,10 @@ const USE_EVERY: u64 = 60;
 const SSO_NAMES: &str = "sso/names/";
 /// The most credentials one server keeps.
 pub const MAX_CREDENTIALS: usize = 1000;
+/// The most credentials a person who is no operator keeps.
+pub const MAX_OWN_CREDENTIALS: usize = 8;
+/// The kinds of program a person who is no operator may issue one to.
+pub const OWN_KINDS: [ActorKind; 2] = [ActorKind::Agent, ActorKind::Client];
 /// The longest a credential may be issued for, in days.
 pub const MAX_DAYS: u64 = 3650;
 /// The audit action of issuing one.
@@ -38,11 +43,17 @@ pub const CREATE_ACTION: &str = "credential.create";
 /// The audit action of revoking one.
 pub const REVOKE_ACTION: &str = "credential.revoke";
 
+/// Given only for a person signed in as themselves: whether a credential
+/// they issued is still theirs (ADR 44). It is how one who is no operator
+/// lists and revokes their own.
+pub type StillTheirs<'a> = Option<&'a (dyn Fn(&CredentialRecord) -> bool + Send + Sync)>;
+
 /// Why a credential was not issued or revoked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CredentialError {
-    /// Only an operator may issue, list or revoke credentials, and only for
-    /// a role up to their own.
+    /// Who asks may not do it: an operator issues, lists and revokes any
+    /// credential, a person those of their own programs, both only up to
+    /// their own role.
     NotAllowed(String),
     /// What was asked is not valid: the name, the kind, the duration.
     Invalid(String),
@@ -51,6 +62,8 @@ pub enum CredentialError {
     Taken(String),
     /// [`MAX_CREDENTIALS`] are issued.
     Full,
+    /// The person, no operator, already keeps [`MAX_OWN_CREDENTIALS`].
+    OwnFull,
     /// The store could not be read or written.
     Store(String),
     /// The change could not be recorded; the message says whether it was
@@ -69,6 +82,10 @@ impl std::fmt::Display for CredentialError {
             CredentialError::Full => write!(
                 f,
                 "{MAX_CREDENTIALS} credentials are issued, the most this server keeps: revoke some first"
+            ),
+            CredentialError::OwnFull => write!(
+                f,
+                "you have {MAX_OWN_CREDENTIALS} credentials, the most one person keeps: revoke one first"
             ),
         }
     }
@@ -203,19 +220,21 @@ impl Credentials {
         }))
     }
 
-    /// Every credential, live or expired, newest first, for an operator.
+    /// The credentials `by` reaches, live or expired, newest first: every
+    /// one for an operator, their own for a person.
     ///
     /// # Errors
     ///
-    /// [`CredentialError::NotAllowed`] for anyone but an operator, and
+    /// [`CredentialError::NotAllowed`] for anyone who is neither, and
     /// [`CredentialError::Store`].
-    pub async fn list(&self, by: &Principal) -> Result<Vec<CredentialRecord>, CredentialError> {
-        if !by.role.may_act() {
-            return Err(CredentialError::NotAllowed(
-                "only an operator may see the credentials of programs".into(),
-            ));
-        }
+    pub async fn list(
+        &self,
+        by: &Principal,
+        theirs: StillTheirs<'_>,
+    ) -> Result<Vec<CredentialRecord>, CredentialError> {
+        let own = reach(by, theirs)?;
         let mut all = self.all().await?;
+        all.retain(|record| reaches(by, own, record));
         for record in &mut all {
             record.last_used_at = self.read_last_used(&record.id).await;
         }
@@ -243,10 +262,13 @@ impl Credentials {
     ///
     /// # Errors
     ///
-    /// [`CredentialError::NotAllowed`] when `by` is not an operator, or
-    /// asks for a role above their own or one no program may hold;
+    /// [`CredentialError::NotAllowed`] when `by` is neither an operator nor
+    /// a person signed in as themselves, asks for a role above their own or
+    /// one no program may hold, or, being no operator, for a kind not in
+    /// [`OWN_KINDS`];
     /// [`CredentialError::Invalid`] for a name, kind, id or duration that
     /// is not valid; [`CredentialError::Taken`]; [`CredentialError::Full`];
+    /// [`CredentialError::OwnFull`];
     /// [`CredentialError::Store`]; [`CredentialError::NotAudited`] when the
     /// request cannot be recorded (nothing is issued then).
     pub async fn issue(
@@ -257,14 +279,16 @@ impl Credentials {
         now: u64,
     ) -> Result<CredentialRecord, CredentialError> {
         let request = issue.request;
-        if !by.role.may_act() {
+        let operator = by.role.may_act();
+        if !operator && !(issue.by_person && by.role.for_people()) {
             return Err(CredentialError::NotAllowed(
-                "only an operator may issue a credential".into(),
+                "only an operator, or a person signed in as themselves, may issue a credential"
+                    .into(),
             ));
         }
         if !request.role.for_people() || request.role > by.role {
             return Err(CredentialError::NotAllowed(format!(
-                "a {} may issue a credential with the role viewer or operator, up to their own",
+                "a {} may issue a credential with the role member, viewer or operator, up to their own",
                 by.role.slug()
             )));
         }
@@ -278,6 +302,12 @@ impl Credentials {
             return Err(CredentialError::Invalid(
                 "the kind must be agent, client or app".into(),
             ));
+        }
+        if !operator && !OWN_KINDS.contains(&request.kind) {
+            return Err(CredentialError::NotAllowed(format!(
+                "a {} may issue a credential of the kind agent or client",
+                by.role.slug()
+            )));
         }
         let expires_at = match request.expires_in_days {
             None => None,
@@ -321,6 +351,10 @@ impl Credentials {
         }
         if all.len() >= MAX_CREDENTIALS {
             return Err(CredentialError::Full);
+        }
+        let own = all.iter().filter(|record| record.owner == by.name);
+        if !operator && own.count() >= MAX_OWN_CREDENTIALS {
+            return Err(CredentialError::OwnFull);
         }
         let record = CredentialRecord {
             id: issue.id,
@@ -380,12 +414,13 @@ impl Credentials {
     }
 
     /// Revokes the credential `id` for `by`: its next request is refused.
-    /// Returns the last event, or `None` when there is no such credential
-    /// (nothing is recorded then).
+    /// Returns the last event, or `None` when `by` reaches no such
+    /// credential, as for [`Credentials::list`] (nothing is recorded then).
     ///
     /// # Errors
     ///
-    /// [`CredentialError::NotAllowed`] when `by` is not an operator;
+    /// [`CredentialError::NotAllowed`] when `by` is neither an operator nor
+    /// a person signed in as themselves;
     /// [`CredentialError::Store`]; [`CredentialError::NotAudited`] when an
     /// event cannot be recorded (nothing is revoked when the request
     /// cannot be).
@@ -393,27 +428,28 @@ impl Credentials {
         &self,
         by: &Principal,
         id: &str,
+        theirs: StillTheirs<'_>,
         now: u64,
     ) -> Result<Option<AuditEvent>, CredentialError> {
-        self.revoke_because(by, id, now, None).await
+        self.revoke_because(by, id, theirs, now, None).await
     }
 
     async fn revoke_because(
         &self,
         by: &Principal,
         id: &str,
+        theirs: StillTheirs<'_>,
         now: u64,
         reason: Option<&str>,
     ) -> Result<Option<AuditEvent>, CredentialError> {
-        if !by.role.may_act() {
-            return Err(CredentialError::NotAllowed(
-                "only an operator may revoke a credential".into(),
-            ));
-        }
+        let own = reach(by, theirs)?;
         let _lifecycle = self.lifecycle.write().await;
         let Some(record) = self.record(id).await? else {
             return Ok(None);
         };
+        if !reaches(by, own, &record) {
+            return Ok(None);
+        }
         let target = match reason {
             Some(reason) => format!("{}: {reason}", describe(&record)),
             None => describe(&record),
@@ -503,7 +539,7 @@ impl Credentials {
                 continue;
             }
             match self
-                .revoke_because(&actor, &record.id, now, Some(reason))
+                .revoke_because(&actor, &record.id, None, now, Some(reason))
                 .await
             {
                 Ok(Some(_)) => revoked += 1,
@@ -630,6 +666,26 @@ impl Credentials {
         }
         Ok(all)
     }
+}
+
+/// How far `by` reaches: every credential (`None`) for an operator, else
+/// only their own, which takes a person signed in as themselves.
+fn reach<'a>(by: &Principal, theirs: StillTheirs<'a>) -> Result<StillTheirs<'a>, CredentialError> {
+    if by.role.may_act() {
+        return Ok(None);
+    }
+    match theirs {
+        Some(still) if by.role.for_people() => Ok(Some(still)),
+        _ => Err(CredentialError::NotAllowed(
+            "only an operator, or a person signed in as themselves, may see or revoke credentials"
+                .into(),
+        )),
+    }
+}
+
+/// Whether `record` is within the reach `own` gives `by`.
+fn reaches(by: &Principal, own: StillTheirs<'_>, record: &CredentialRecord) -> bool {
+    own.is_none_or(|still| record.owner == by.name && still(record))
 }
 
 fn key(id: &str) -> String {
@@ -789,7 +845,7 @@ mod tests {
             .await
             .unwrap();
         async fn listed(credentials: &Credentials) -> Option<u64> {
-            credentials.list(&operator()).await.unwrap()[0].last_used_at
+            credentials.list(&operator(), None).await.unwrap()[0].last_used_at
         }
         assert_eq!(listed(&credentials).await, None, "never used yet");
         let secret = SecretDigest([1; 32]);
@@ -805,7 +861,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(listed(&credentials).await, Some(261));
-        let info = credentials.list(&operator()).await.unwrap()[0].info();
+        let info = credentials.list(&operator(), None).await.unwrap()[0].info();
         assert!(info.last_used_at.unwrap().starts_with("1970-01-01T00:04"));
     }
 
@@ -830,9 +886,9 @@ mod tests {
             .await
             .unwrap()
             .is_none());
-        assert_eq!(credentials.list(&operator()).await.unwrap().len(), 1);
+        assert_eq!(credentials.list(&operator(), None).await.unwrap().len(), 1);
         let done = credentials
-            .revoke(&operator(), &record.id, 102)
+            .revoke(&operator(), &record.id, None, 102)
             .await
             .unwrap()
             .expect("there");
@@ -848,7 +904,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn names_are_one_holder_and_only_operators_issue() {
+    async fn names_are_one_holder_and_a_viewers_program_issues_nothing() {
         let (credentials, _) = use_case();
         credentials
             .issue(&operator(), issue("hermes", 1), |_| false, 100)
@@ -870,14 +926,15 @@ mod tests {
             name: "tv".into(),
             role: Role::Viewer,
         };
+        // A viewer's program, not the viewer signed in as themselves.
+        let mut by_program = issue("x", 4);
+        by_program.by_person = false;
         assert!(matches!(
-            credentials
-                .issue(&viewer, issue("x", 4), |_| false, 100)
-                .await,
+            credentials.issue(&viewer, by_program, |_| false, 100).await,
             Err(CredentialError::NotAllowed(_))
         ));
         assert!(matches!(
-            credentials.list(&viewer).await,
+            credentials.list(&viewer, None).await,
             Err(CredentialError::NotAllowed(_))
         ));
         let mut machine = issue("m", 5);
@@ -894,6 +951,105 @@ mod tests {
             credentials.issue(&operator(), person, |_| false, 100).await,
             Err(CredentialError::Invalid(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn a_person_manages_only_the_programs_of_their_own() {
+        let (credentials, store) = use_case();
+        let ana = Principal {
+            name: "ana".into(),
+            role: Role::Member,
+        };
+        let still = |record: &CredentialRecord| record.owner_generation.is_none();
+        let still: StillTheirs<'_> = Some(&still);
+        let mine = |name: &str, id: u8| {
+            let mut mine = issue(name, id);
+            mine.request.role = Role::Member;
+            mine
+        };
+        let theirs = credentials
+            .issue(&operator(), issue("lab", 1), |_| false, 100)
+            .await
+            .unwrap();
+
+        // Above their role, another kind of program, or not in person.
+        let mut machine = mine("m", 2);
+        machine.request.kind = ActorKind::Machine;
+        let mut app = mine("a", 3);
+        app.request.kind = ActorKind::App;
+        let mut by_program = mine("p", 4);
+        by_program.by_person = false;
+        for refused in [issue("v", 5), machine, app, by_program] {
+            assert!(matches!(
+                credentials.issue(&ana, refused, |_| false, 100).await,
+                Err(CredentialError::NotAllowed(_))
+            ));
+        }
+
+        let mut granted = mine("ana-1", 10);
+        granted.request.reads = vec![Own::Messages];
+        let own = credentials
+            .issue(&ana, granted, |_| false, 100)
+            .await
+            .unwrap();
+        assert_eq!(own.grant().unwrap().person, "ana");
+        let listed = credentials.list(&ana, still).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, own.id);
+
+        // Another's is as if it were not there, and nothing is recorded.
+        let before = store.recent(100).await.unwrap().len();
+        assert_eq!(
+            credentials
+                .revoke(&ana, &theirs.id, still, 101)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(store.recent(100).await.unwrap().len(), before);
+        // Without saying who asks in person, nothing is shown or revoked.
+        assert!(matches!(
+            credentials.list(&ana, None).await,
+            Err(CredentialError::NotAllowed(_))
+        ));
+        assert!(matches!(
+            credentials.revoke(&ana, &own.id, None, 101).await,
+            Err(CredentialError::NotAllowed(_))
+        ));
+        // Another person of the same name reaches none of the first one's.
+        let not_the_same = |_: &CredentialRecord| false;
+        assert!(credentials
+            .list(&ana, Some(&not_the_same))
+            .await
+            .unwrap()
+            .is_empty());
+
+        for n in 11..(10 + u8::try_from(MAX_OWN_CREDENTIALS).unwrap()) {
+            credentials
+                .issue(&ana, mine(&format!("ana-{n}"), n), |_| false, 100)
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            credentials
+                .issue(&ana, mine("one-more", 30), |_| false, 100)
+                .await,
+            Err(CredentialError::OwnFull)
+        );
+        assert!(credentials
+            .revoke(&ana, &own.id, still, 102)
+            .await
+            .unwrap()
+            .is_some());
+        credentials
+            .issue(&ana, mine("one-more", 30), |_| false, 103)
+            .await
+            .unwrap();
+        // An operator sees them all and is bound by no such limit.
+        assert_eq!(
+            credentials.list(&operator(), None).await.unwrap().len(),
+            MAX_OWN_CREDENTIALS + 1
+        );
     }
 
     #[tokio::test]
@@ -945,7 +1101,7 @@ mod tests {
             .unwrap();
         assert_eq!(indexed, Some(record.id.clone().into_bytes()));
         credentials
-            .revoke(&operator(), &record.id, 101)
+            .revoke(&operator(), &record.id, None, 101)
             .await
             .unwrap();
         assert!(StateStore::get(store.as_ref(), "credential-names/hermes")
@@ -1051,7 +1207,7 @@ mod tests {
             let revoking = {
                 let credentials = credentials.clone();
                 let id = record.id.clone();
-                tokio::spawn(async move { credentials.revoke(&operator(), &id, 262).await })
+                tokio::spawn(async move { credentials.revoke(&operator(), &id, None, 262).await })
             };
             verifying.await.unwrap().unwrap();
             revoking.await.unwrap().unwrap();
@@ -1099,7 +1255,7 @@ mod tests {
             .unwrap();
         store.fail_delete(used_key(&record.id));
         let error = credentials
-            .revoke(&operator(), &record.id, 300)
+            .revoke(&operator(), &record.id, None, 300)
             .await
             .unwrap_err();
         assert!(
@@ -1131,7 +1287,7 @@ mod tests {
             .unwrap();
         store.fail_delete(key(&record.id));
         let error = credentials
-            .revoke(&operator(), &record.id, 300)
+            .revoke(&operator(), &record.id, None, 300)
             .await
             .unwrap_err();
         assert!(error.to_string().contains("not revoked"), "{error}");

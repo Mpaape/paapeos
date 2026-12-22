@@ -482,6 +482,9 @@ fn machine_status(tx: &Texts, view: &MachineView) -> Cell {
             parts.push(tx.t("pool.reason.throttled"));
         }
     }
+    if let Some(version) = &view.wanted_agent_version {
+        parts.push(tx.fill("pool.wanted_version", &[("version", version)]));
+    }
     Cell::Status {
         health,
         label: parts.join(" · "),

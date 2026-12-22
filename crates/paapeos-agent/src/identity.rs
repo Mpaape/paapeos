@@ -11,8 +11,9 @@
 //!    `/var/lib/dbus/machine-id` (Linux), `/etc/hostid` (FreeBSD), the
 //!    platform UUID that `ioreg` prints (macOS), the `MachineGuid` that
 //!    `reg query` prints (Windows);
-//! 3. failing that, a value made once from the host name, the time and the
-//!    process, kept in the state file from then on.
+//! 3. failing that, as on Android, which hides such an id from apps, a
+//!    value made once from the host name, the time and the process, kept in
+//!    the state file from then on.
 //!
 //! Cloned virtual machines often share the system's id; give each one its
 //! own with `join --identity`.
@@ -31,6 +32,18 @@ pub fn derive(source: &str) -> String {
 /// of its installation, or `None` when the system does not give one.
 pub async fn from_system() -> Option<String> {
     system_id().await.map(|id| derive(&id))
+}
+
+/// The identity a joining machine has: from the text `given`, else the one
+/// `kept` in the state file, else the one of the `system`, else a
+/// [`generated`] one.
+#[must_use]
+pub fn choose(given: Option<&str>, kept: Option<&str>, system: Option<String>) -> String {
+    match (given, kept) {
+        (Some(text), _) => derive(text),
+        (None, Some(kept)) => kept.to_string(),
+        (None, None) => system.unwrap_or_else(generated),
+    }
 }
 
 /// An identity made from what makes this start unique, for a machine whose
@@ -158,6 +171,19 @@ mod tests {
         );
         assert!(registration.validate().is_ok());
         assert_ne!(generated(), generated());
+    }
+
+    #[test]
+    fn joining_again_keeps_a_generated_identity() {
+        let first = choose(None, None, None);
+        assert_eq!(first.len(), 64);
+        assert_eq!(choose(None, Some(&first), None), first);
+        // The kept one wins over the system's; a given one over both.
+        let system = || Some(derive("system"));
+        assert_eq!(choose(None, None, system()), derive("system"));
+        assert_eq!(choose(None, Some(&first), system()), first);
+        assert_eq!(choose(Some("mine"), Some(&first), None), derive("mine"));
+        assert_ne!(choose(None, None, None), first);
     }
 
     #[test]

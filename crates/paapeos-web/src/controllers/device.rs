@@ -989,9 +989,16 @@ pub(crate) struct DecideForm {
     /// (ADR 44): the device gets their role.
     #[serde(default)]
     person: String,
-    /// Each present when ticked (programs only): what of the approver's own
-    /// things the program reads (ADR 52). One field each: a form repeats no
-    /// name.
+    /// What of the approver's own things the program reads (programs
+    /// only, ADR 52).
+    #[serde(flatten)]
+    reads: Ticked,
+}
+
+/// The boxes of a form for what a program reads of one's own, each present
+/// when ticked. One field each: a form repeats no name.
+#[derive(Default, Deserialize)]
+pub(crate) struct Ticked {
     #[serde(default)]
     reads_messages: Option<String>,
     #[serde(default)]
@@ -1002,8 +1009,8 @@ pub(crate) struct DecideForm {
     reads_files: Option<String>,
 }
 
-impl DecideForm {
-    fn reads(&self) -> Vec<Own> {
+impl Ticked {
+    pub(crate) fn reads(&self) -> Vec<Own> {
         Own::ALL
             .into_iter()
             .filter(|own| {
@@ -1112,17 +1119,17 @@ pub(crate) async fn decide(
         ("approve", "member") => Decision::Approve {
             role: Role::Member,
             remember,
-            reads: form.reads(),
+            reads: form.reads.reads(),
         },
         ("approve", "viewer") => Decision::Approve {
             role: Role::Viewer,
             remember,
-            reads: form.reads(),
+            reads: form.reads.reads(),
         },
         ("approve", "operator") => Decision::Approve {
             role: Role::Operator,
             remember,
-            reads: form.reads(),
+            reads: form.reads.reads(),
         },
         _ => {
             return (
