@@ -13,6 +13,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `gatus` | checks | required | optional, bearer | – | none |
 | `kubernetes` | cluster, volumes, routes | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `discover_ingresses`, `longhorn` | own |
 | `docker` | cluster (read only) | required | optional, bearer | – | none |
+| `libvirt` | machines, cluster (read only) | optional (`tls://host[:16514]`; without it, this machine's socket) | refused | `uri`, `socket`, `ca_file`, `cert_file`, `key_file` | shared |
 | `cert-manager` | certificates | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `authority_file`, `authority_config_map` | own |
 | `certificate-files` | certificates | – | refused | `authority_file` (required), `issued_dir` | shared |
 | `traefik` | routes | required | optional, bearer, or the password (with `username`), HTTP Basic | `addresses`, `sees_clients`, `dynamic_dir`, `username` | none |
@@ -55,7 +56,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 "Accounts" says whether the product itself tells people apart, from its own documentation and as it comes. A rule of `[access]` decides who sees the service in paapeOS; it never closes the service's own address:
 
 - `own`: the product has accounts of its own, so people can sign in separately there. In `wg-easy`, accounts created through a provider are all administrators.
-- `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers), or one that answers who asks without a sign-in (`sunshine`, whose streaming clients are paired one by one with the computer, not with a person), or no address of its own at all (`folder`, `certificate-files`, and `newpipe`, an application on a person's device). paapeOS reads it with one credential, or nothing at all, and shows only what is granted.
+- `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers; libvirt gives the same to every certificate it accepts, unless it is set up otherwise), or one that answers who asks without a sign-in (`sunshine`, whose streaming clients are paired one by one with the computer, not with a person), or no address of its own at all (`folder`, `certificate-files`, and `newpipe`, an application on a person's device). paapeOS reads it with one credential, or nothing at all, and shows only what is granted.
 - `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus, Bazarr and Traefik's API can be told to ask for a login; ComfyUI has none; whoever reaches a Docker Engine controls its machine.
 - `unknown`: not known. `openai`, `hf-hub` and `web` talk to several products, which differ; for `hangar` it could not be confirmed.
 
@@ -187,6 +188,48 @@ The Engine API listens on a Unix socket; expose it read-only over HTTP with a so
 id = "nas"
 adapter = "docker"
 url = "http://192.0.2.20:2375"   # a read-only socket proxy on the storage box
+```
+
+## libvirt
+
+| | |
+|---|---|
+| Reads | libvirt's own remote protocol, opened read-only: the host's name, version and memory, the list of virtual machines and the state of each |
+| Provides | `cluster` (the host as one node, its virtual machines as workloads) and `machines` (the host with its memory). It never starts, stops or changes one |
+| Needs | Nothing for the libvirt of paapeOS's own machine; `url` with `cert_file` and `key_file` for another one |
+| Token | Refused: libvirt knows paapeOS by the socket or by the certificate |
+
+| Option | Meaning |
+|---|---|
+| `uri` | The connection to open on that machine, as `driver:///path`. Default `qemu:///system` |
+| `socket` | The read-only socket of this machine, on Linux and other Unix systems. Default `/run/libvirt/libvirt-sock-ro`. Not with `url` |
+| `cert_file`, `key_file` | The client certificate and its key (PEM). Required with `url` |
+| `ca_file` | The authority that signed the server's certificate (PEM), trusted besides the public ones and `[http] extra_ca_files` |
+
+A virtual machine is a workload of kind `virtual_machine` in the scope `_`, by its name. One whose name has a space or another character a reference cannot hold is shown by its UUID. Its state reads as:
+
+| libvirt says | Ready of wanted |
+|---|---|
+| running, blocked | 1 of 1 |
+| paused, crashed, no state | 0 of 1 |
+| shutting down, shut off, suspended by its own system | 0 of 0 |
+
+The host's processor and memory use are not read; node_exporter gives them. The certificate files are read at each connection, so a renewed one needs no restart. A whole reading has the time limit of `[http] timeout_seconds`, and an answer above 4 MiB is refused. Why the client is paapeOS's own is in [ADR 57](../adr/0057-libvirt-remote-protocol.md).
+
+**On the same machine**, the read-only socket is enough. paapeOS's user needs to reach it, and polkit, if libvirt was built with it, must let that user watch (it does by default). In a container, mount the directory of the socket. Where libvirt runs as one daemon per driver, `virtproxyd` answers on the default socket; without it, name the driver's own, such as `/run/libvirt/virtqemud-sock-ro`.
+
+**From another machine**, libvirt listens on TLS, port 16514, and asks for a client certificate signed by the authority it knows ([libvirt's guide](https://libvirt.org/kbase/tlscerts.html)). The server's certificate must carry its name or address as a subject alternative name: the common name alone is not accepted. libvirt opens this port to whoever holds a certificate, for writing too, so keep the key as you would keep root's password, and limit the port to paapeOS's address. TCP without TLS and SASL sign-in are not supported.
+
+```toml
+[[services]]
+id = "vmhost"
+adapter = "libvirt"
+url = "tls://vmhost.homelab.example:16514"
+
+[services.options]
+ca_file = "/etc/paapeos/libvirt/ca.pem"
+cert_file = "/etc/paapeos/libvirt/client.pem"
+key_file = "/etc/paapeos/libvirt/client.key"
 ```
 
 ## vaultwarden
@@ -627,6 +670,7 @@ Not tried, and why:
 | Adapter | Why |
 |---|---|
 | `opnsense` | OPNsense is a firewall on FreeBSD with no container image: it needs a virtual machine or a device of its own |
+| `libvirt` | Not run against a daemon yet; the messages follow the protocol's definition in libvirt's source |
 | `jellyfin` | Not run against a server yet; the parsers follow the API description of 12.4.0 |
 | `sunshine` | It needs a computer with a graphics card to stream and one that sleeps to wake; its answer is read as its source writes it |
 | `plex` | A Plex server answers only once an account at plex.tv has claimed it |

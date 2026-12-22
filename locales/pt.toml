@@ -375,6 +375,7 @@
 "adapter.gatus" = "Verificações de saúde do Gatus"
 "adapter.traefik" = "O que um Traefik fora de um cluster publica, e a aplicação de um alcance pelo provedor de arquivos dele"
 "adapter.kubernetes" = "Nós, cargas de trabalho e aplicativos expostos de um cluster Kubernetes; volumes do Longhorn"
+"adapter.libvirt" = "Máquinas virtuais de um host com libvirt e o estado delas, e o próprio host; somente leitura"
 "adapter.vaultwarden" = "Estado de um cofre Vaultwarden ou compatível com Bitwarden; nunca segredos"
 "adapter.openai" = "Modelos de um servidor compatível com OpenAI (Ollama, llama.cpp, vLLM, mistral.rs)"
 "adapter.hf-hub" = "Modelos de um hub compatível com Hugging Face (huggingface.co, Hangar, KohakuHub)"
