@@ -1,0 +1,13 @@
+# The number Android compares to decide whether a package is newer: a version,
+# then its code. major*1000000 + minor*10000 + patch*100 + stage, where stage
+# is 99 for a release, N for alpha.N, 30+N for beta.N and 60+N for rc.N.
+# build.gradle and `paapeos tv pack-android` compute it, and each is checked
+# against this table; sign.sh signs only what has the code written here. Every
+# version that is released needs its line.
+0.13.0 130099
+0.14.0 140099
+0.14.1 140199
+1.2.3-alpha 1020300
+1.2.3-beta.2 1020332
+1.2.3-rc.1 1020361
+1.2.3 1020399

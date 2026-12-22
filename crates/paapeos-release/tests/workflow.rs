@@ -2,9 +2,19 @@
 //! that may ask for an OpenID Connect token, and so for a Fulcio
 //! certificate in the release workflow's name, runs no cargo and restores
 //! no cache, so no build script, procedural macro or poisoned cache ever
-//! sees that token.
+//! sees that token. The job that holds the package repositories' signing key
+//! is kept to the same rule.
 
 const WORKFLOW: &str = include_str!("../../../.github/workflows/release.yml");
+
+/// What runs third-party code at build time, or restores what such code left.
+const BUILDS: [&str; 5] = [
+    "cargo ",
+    "setup-rust",
+    "rust-cache",
+    "actions/cache",
+    "rustup ",
+];
 
 /// Each job of the workflow: its id and its lines.
 fn jobs(workflow: &str) -> Vec<(String, String)> {
@@ -63,13 +73,7 @@ fn a_job_that_can_sign_builds_nothing() {
             continue;
         }
         signing += 1;
-        for forbidden in [
-            "cargo ",
-            "setup-rust",
-            "rust-cache",
-            "actions/cache",
-            "rustup ",
-        ] {
+        for forbidden in BUILDS {
             assert!(
                 !body.contains(forbidden),
                 "the job {id} may get a signing token and runs {forbidden:?}"
@@ -80,6 +84,30 @@ fn a_job_that_can_sign_builds_nothing() {
         signing >= 1,
         "no job signs: the test reads the workflow wrong"
     );
+}
+
+#[test]
+fn a_job_that_holds_the_repository_key_builds_nothing() {
+    const KEY: &str = "secrets.PAAPEOS_REPO_SIGNING_KEY";
+    let mut inside = 0;
+    for (id, body) in jobs(WORKFLOW) {
+        let body = code(&body);
+        if !body.contains(KEY) {
+            continue;
+        }
+        inside += body.matches(KEY).count();
+        for forbidden in BUILDS {
+            assert!(
+                !body.contains(forbidden),
+                "the job {id} holds the signing key and runs {forbidden:?}"
+            );
+        }
+    }
+    assert!(inside >= 1, "no job signs the package repositories");
+    // Nowhere else: not in the workflow's environment, nor handed to a
+    // workflow it calls.
+    assert_eq!(code(WORKFLOW).matches(KEY).count(), inside);
+    assert!(!code(WORKFLOW).contains("secrets: inherit"));
 }
 
 #[test]
@@ -117,4 +145,47 @@ fn each_file_is_summed_once() {
     for line in summing {
         assert!(line.contains("| sort -u | xargs sha256sum"), "{line}");
     }
+}
+
+#[test]
+fn the_job_with_the_android_key_builds_nothing() {
+    let holding: Vec<(String, String)> = jobs(WORKFLOW)
+        .into_iter()
+        .map(|(id, body)| (id, code(&body)))
+        .filter(|(_, body)| body.contains("ANDROID_KEYSTORE"))
+        .collect();
+    assert_eq!(holding.len(), 1, "one job holds the key");
+    for (id, body) in holding {
+        for forbidden in [
+            "cargo ",
+            "gradle",
+            "setup-rust",
+            "rust-cache",
+            "actions/cache",
+            "id-token",
+            "packaging/android/build.sh",
+        ] {
+            assert!(
+                !body.contains(forbidden),
+                "the job {id} holds the Android key and has {forbidden:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unsigned_android_package_is_never_published() {
+    let jobs = jobs(WORKFLOW);
+    let job = |name: &str| {
+        let (_, body) = jobs.iter().find(|(id, _)| id == name).expect(name);
+        code(body)
+    };
+    // `publish` downloads `release-*` and nothing else.
+    let artifact = "name: android-unsigned";
+    assert!(job("android").contains(artifact));
+    assert!(!job("android").contains("name: release-"));
+    assert!(job("android-sign").contains(artifact));
+    let publish = job("publish");
+    assert!(publish.contains("pattern: release-*"));
+    assert!(!publish.contains("unsigned"));
 }

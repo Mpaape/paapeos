@@ -780,9 +780,9 @@ fn a_new_token_is_shown_once_with_the_command_that_joins_a_machine() {
         code: Some(code),
         detail: Some(detail),
         ..
-    }] = &screen.blocks[..]
+    }, Block::Secret { qr: true, .. }] = &screen.blocks[..]
     else {
-        panic!("one notice");
+        panic!("the join, then the phone's code");
     };
     assert_eq!(
         code,
@@ -848,6 +848,11 @@ fn a_new_token_comes_with_the_install_line_of_each_system() {
     assert!(codes[2].contains("shasum -a 256 -c"));
     assert!(!codes[3].starts_with(' '));
     assert!(codes[3].contains(&scripts.windows.sha256));
+    assert!(screen.blocks.iter().any(|block| matches!(
+        block,
+        Block::Secret { qr: true, text, .. }
+            if text == "https://paapeos.example.org/pool/phone#pe_0123456789"
+    )));
     for code in &codes[1..] {
         assert!(code.contains("https://paapeos.example.org/install"));
         assert!(code.contains("PAAPEOS_ENROLMENT_TOKEN"));

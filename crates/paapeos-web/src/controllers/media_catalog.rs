@@ -111,7 +111,8 @@ pub(crate) async fn play(
     let (id, cookie) = match state
         .auth
         .media_playback
-        .issue(session, content, &state.service, now)
+        // The bytes are read without a caller, from the whole service.
+        .issue(session, content, &state.service.root(), now)
         .await
     {
         Ok(ticket) => ticket,
@@ -146,7 +147,7 @@ async fn live(state: &Shared, ticket: &Ticket) -> bool {
         && ticket
             .service
             .upgrade()
-            .is_some_and(|service| std::sync::Arc::ptr_eq(&service, &state.service))
+            .is_some_and(|service| std::sync::Arc::ptr_eq(&service, &state.service.root()))
         && state.auth.session_live(&ticket.session, now).await
 }
 

@@ -4,6 +4,7 @@
 
 use crate::network::clipped;
 use crate::{ActionError, Admission, Cached, Service};
+use paapeos_core::access::Level;
 use paapeos_core::exposure::certs::{judge, Authority, IssuerKind, Served};
 use paapeos_core::exposure::enforce::{
     ApplyAnswer, ApplyOutcome, ApplyRequest, Plan, Refusal, Target,
@@ -50,7 +51,7 @@ pub struct SecurityPart {
     cache: Cached<Arc<View>>,
     issuers_cache: Cached<Arc<Certificates>>,
     /// One declaration at a time: they are read, appended and written.
-    declare_lock: tokio::sync::Mutex<()>,
+    declare_lock: Arc<tokio::sync::Mutex<()>>,
     /// One change of a reach at a time, until it is checked or undone:
     /// what an undo needs is kept under one key.
     apply_lock: Arc<tokio::sync::Mutex<()>>,
@@ -67,7 +68,7 @@ impl Default for SecurityPart {
             settle: Duration::from_secs(1),
             cache: Cached::new(VIEW_TTL),
             issuers_cache: Cached::new(VIEW_TTL),
-            declare_lock: tokio::sync::Mutex::new(()),
+            declare_lock: Arc::default(),
             apply_lock: Arc::default(),
         }
     }
@@ -81,6 +82,32 @@ impl SecurityPart {
             settings,
             ..SecurityPart::default()
         }
+    }
+
+    /// The same part with nothing read yet. The locks are shared: they
+    /// guard what is kept under one key for everybody.
+    pub(crate) fn for_a_view(&self) -> SecurityPart {
+        SecurityPart {
+            settings: self.settings.clone(),
+            served: self.served.clone(),
+            prober: self.prober.clone(),
+            store: self.store.clone(),
+            own_url: self.own_url.clone(),
+            settle: self.settle,
+            cache: Cached::new(VIEW_TTL),
+            issuers_cache: Cached::new(VIEW_TTL),
+            declare_lock: self.declare_lock.clone(),
+            apply_lock: self.apply_lock.clone(),
+        }
+    }
+}
+
+/// The refusal of a change to a service that is only shown.
+fn not_operated() -> ExposureError {
+    ExposureError::Refused {
+        reason: "you are granted to see this service, not to change it".into(),
+        field: "service",
+        forbidden: true,
     }
 }
 
@@ -533,6 +560,9 @@ impl Service {
                 "service",
             ));
         }
+        if !self.grants(&request.service, None, Level::Operate) {
+            return Err(not_operated());
+        }
         if request.reach == Reach::House {
             return Ok(());
         }
@@ -846,6 +876,9 @@ impl Service {
                 format!("no service {:?}", request.service),
                 "service",
             ));
+        }
+        if !self.grants(&request.service, None, Level::Operate) {
+            return Err(not_operated());
         }
         if self.security.prober.is_none() {
             return Err(refused(
