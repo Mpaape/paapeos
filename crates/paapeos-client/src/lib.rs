@@ -55,6 +55,9 @@ use std::time::Duration;
 /// The MCP protocol revision this client asks for.
 pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 
+/// How long a download may take before the client gives up.
+const DOWNLOAD_LIMIT: Duration = Duration::from_secs(24 * 3600);
+
 /// How to reach a server.
 #[derive(Clone)]
 pub struct ClientConfig {
@@ -401,6 +404,52 @@ impl Client {
                 &String::from_utf8_lossy(&body),
             ))
         }
+    }
+
+    /// `GET` a path and write its body to `out` a piece at a time as it
+    /// arrives, never held whole, for as long as a day. Returns how many
+    /// bytes were written; a download the server cut is an error, never a
+    /// shorter file read as complete.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; [`ClientError::Config`] when `out` cannot be
+    /// written.
+    pub async fn download(
+        &self,
+        path: &str,
+        out: &mut (dyn std::io::Write + Send),
+    ) -> Result<u64, ClientError> {
+        let mut response = self
+            .http
+            .get(self.url(path)?)
+            .timeout(DOWNLOAD_LIMIT)
+            .send()
+            .await
+            .map_err(|error| describe(&error, path))?;
+        let status = response.status();
+        if !status.is_success() {
+            let text = response.text().await.unwrap_or_default();
+            return Err(ClientError::from_status(status.as_u16(), path, &text));
+        }
+        let expected = response.content_length();
+        let mut written = 0u64;
+        while let Some(piece) = response
+            .chunk()
+            .await
+            .map_err(|error| describe(&error, path))?
+        {
+            out.write_all(&piece)
+                .map_err(|error| ClientError::Config(format!("cannot write the file: {error}")))?;
+            written += piece.len() as u64;
+        }
+        if expected.is_some_and(|expected| expected != written) {
+            return Err(ClientError::Status {
+                status: status.as_u16(),
+                message: "the download was cut before its end".into(),
+            });
+        }
+        Ok(written)
     }
 
     /// `GET` a path and read its JSON into `T`.

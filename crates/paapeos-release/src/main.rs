@@ -1,8 +1,8 @@
-//! `paapeos-release`: writes the winget manifest and the Homebrew formulas
+//! `paapeos-release`: writes the winget manifests and the Homebrew formulas
 //! of a release into a directory, from its `SHA256SUMS`.
 
 use clap::Parser;
-use paapeos_release::{homebrew, winget, Release};
+use paapeos_release::{homebrew, homebrew_desktop, winget, winget_desktop, Release};
 use std::path::PathBuf;
 
 /// Writes the files a release publishes for package managers.
@@ -29,7 +29,11 @@ fn main() -> Result<(), String> {
         .map_err(|error| format!("{}: {error}", cli.sums.display()))?;
     let release = Release::new(&cli.release, &cli.repository, &sums)?;
     std::fs::create_dir_all(&cli.out).map_err(|error| format!("{}: {error}", cli.out.display()))?;
-    for file in winget(&release)?.into_iter().chain(homebrew(&release)?) {
+    let mut files = winget(&release)?;
+    files.extend(winget_desktop(&release)?);
+    files.extend(homebrew(&release)?);
+    files.push(homebrew_desktop(&release)?);
+    for file in files {
         let path = cli.out.join(&file.name);
         std::fs::write(&path, file.text).map_err(|error| format!("{}: {error}", path.display()))?;
         println!("{}", path.display());

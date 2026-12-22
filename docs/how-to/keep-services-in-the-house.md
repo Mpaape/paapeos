@@ -27,7 +27,8 @@ read only:
   address. An ingress class with `tunnel` or `cloudflare` in its name is a
   tunnel route, published to the internet;
 - node ports and load balancers of the cluster;
-- a firewall's port forwards and rules ([ADR 28](../adr/0028-network-services.md));
+- a firewall's port forwards and rules ([ADR 28](../adr/0028-network-services.md)).
+  A forward to a reverse proxy counts for every service behind it;
 - each service's own page, asked once without credentials: does it ask
   for sign-in, is it an administration page, does it ask for a password
   over plain `http` (`[exposure] probe = false` turns this off).
@@ -91,6 +92,8 @@ It refuses, before anything is written, when:
   read;
 - the proxy is not ingress-nginx (its allow-list annotation means
   nothing to Traefik and others, so paapeOS does not count it either);
+- routes of several sources lead to the service: a change to one proxy
+  would leave the others open;
 - an allow-list or a network policy is there that you wrote: paapeOS
   never changes or removes one it did not write;
 - an ingress leads to several services, or the service is behind several

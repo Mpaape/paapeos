@@ -52,24 +52,49 @@ fn framed_log() -> Vec<u8> {
     body
 }
 
+/// The events the filter asks for, as Docker Engine 29.10.2 answers: one
+/// JSON object a line, the health checks' own commands among them. A name
+/// in the filter also matches what follows its colon.
+fn events(query: &str) -> String {
+    let filters: Value = url::form_urlencoded::parse(query.as_bytes())
+        .find(|(key, _)| key == "filters")
+        .map(|(_, value)| serde_json::from_str(&value).unwrap())
+        .unwrap();
+    [
+        json!({"Type": "container", "Action": "start", "time": 1_797_440_340, "Actor": {"ID": "abc123", "Attributes": {"name": "worker"}}}),
+        json!({"Type": "container", "Action": "health_status: unhealthy", "time": 1_797_440_390, "Actor": {"ID": "abc123", "Attributes": {"name": "worker"}}}),
+        json!({"Type": "container", "Action": "oom", "time": 1_797_440_394, "Actor": {"ID": "abc123", "Attributes": {"name": "worker"}}}),
+        json!({"Type": "container", "Action": "die", "time": 1_797_440_395, "Actor": {"ID": "abc123", "Attributes": {"execDuration": "55", "exitCode": "137", "name": "worker"}}}),
+        json!({"Type": "container", "Action": "exec_create: /bin/sh -c true", "time": 1_797_440_396, "Actor": {"ID": "abc123", "Attributes": {"execID": "e1", "name": "worker"}}}),
+        json!({"Type": "container", "Action": "exec_start: /bin/sh -c true", "time": 1_797_440_396, "Actor": {"ID": "abc123", "Attributes": {"execID": "e1", "name": "worker"}}}),
+        json!({"Type": "container", "Action": "exec_die", "time": 1_797_440_396, "Actor": {"ID": "abc123", "Attributes": {"execID": "e1", "exitCode": "0", "name": "worker"}}}),
+    ]
+    .iter()
+    .filter(|event| {
+        let action = event["Action"].as_str().unwrap().split(':').next();
+        filters["event"]
+            .as_array()
+            .is_none_or(|wanted| wanted.iter().any(|name| name.as_str() == action))
+    })
+    .map(|event| format!("{event}\n"))
+    .collect()
+}
+
 async fn engine(State(asked): State<Asked>, uri: Uri) -> Response {
     asked.lock().unwrap().push(uri.to_string());
     let path = uri.path();
     let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
     match segments.as_slice() {
-        ["info"] => axum::Json(json!({"Name": "engine-1", "ServerVersion": "27.3.1"})).into_response(),
+        ["info"] => {
+            axum::Json(json!({"Name": "engine-1", "ServerVersion": "27.3.1"})).into_response()
+        }
         ["containers", "json"] => axum::Json(containers()).into_response(),
         ["containers", name, "json"] => match inspect(name) {
             Some(body) => axum::Json(body).into_response(),
             None => (StatusCode::NOT_FOUND, "no such container").into_response(),
         },
         ["containers", _, "logs"] => framed_log().into_response(),
-        ["events"] => concat!(
-            "{\"Action\":\"die\",\"time\":1797440395,\"Actor\":{\"Attributes\":{\"exitCode\":\"137\"}}}\n",
-            "{\"Action\":\"oom\",\"time\":1797440394,\"Actor\":{\"Attributes\":{}}}\n",
-            "{\"Action\":\"start\",\"time\":1797440340,\"Actor\":{\"Attributes\":{}}}\n"
-        )
-        .into_response(),
+        ["events"] => events(uri.query().unwrap_or_default()).into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -131,7 +156,12 @@ async fn a_container_killed_for_memory_is_diagnosed_with_its_events() {
         instance.last_termination.as_ref().unwrap().exit_code,
         Some(137)
     );
-    assert_eq!(diagnosis.events[0].reason, "die");
+    let reasons: Vec<&str> = diagnosis.events.iter().map(|e| e.reason.as_str()).collect();
+    assert_eq!(
+        reasons,
+        ["die", "oom", "health_status", "start"],
+        "without the commands of its health check"
+    );
     assert!(diagnosis.events[0].warning);
     assert_eq!(diagnosis.events[0].message, "die (exit 137)");
     assert_eq!(diagnosis.reason(), Some(Reason::OutOfMemory));
