@@ -1,12 +1,15 @@
 //! The game libraries' screens (ADR 26, ADR 50): how many games on how
 //! many platforms first, then the platforms and the newest games; and what
-//! a search found. A title leads to the game's page in its library.
+//! a search found. A title leads to the game's page in its library. Below,
+//! the gaming computers (ADR 50): off, free or busy, with a button that
+//! wakes one and a link to the page that says what to open to play.
 
 use super::Texts;
 use paapeos_core::games::{GameBrowse, GameQuery, GamesView};
+use paapeos_core::gaming::{ComputerEntry, ComputerStatus, ComputersView};
 use paapeos_core::model::{Health, Module};
 use paapeos_core::presentation::format;
-use paapeos_core::presentation::ui::{Block, Cell, Column, Fact, Screen};
+use paapeos_core::presentation::ui::{Block, Cell, Column, Command, Fact, Screen, Tone};
 use paapeos_core::Section;
 
 /// What to add to the configuration for a library.
@@ -94,13 +97,182 @@ pub fn games_blocks(tx: &Texts, view: &GamesView) -> Vec<Block> {
     blocks
 }
 
-/// The libraries as a screen (`GET /api/v1/games/ui`).
+/// What to add to the configuration for a gaming computer.
+pub const COMPUTERS_HINT: &str = "[[services]]\nid = \"tower\"\nadapter = \"sunshine\"\nurl = \"http://192.0.2.40:47989\"\nhealth_path = \"/serverinfo\"\n[services.options]\nmac = \"02:00:5e:10:00:01\"   # without it, the computer cannot be woken\nbroadcast = \"192.0.2.255\"\napps = [\"Desktop\", \"Steam\"]";
+
+/// Where the page that says how to play on `computer` is.
+fn play_path(computer: &str, app: Option<usize>) -> String {
+    match app {
+        Some(app) => format!("/games/computers/{computer}/play?app={app}"),
+        None => format!("/games/computers/{computer}/play"),
+    }
+}
+
+fn status_cell(tx: &Texts, computer: &ComputerEntry) -> Cell {
+    let status = |health, key: &str| Cell::Status {
+        health,
+        label: tx.t(key),
+    };
+    if computer.waking {
+        return status(Health::Degraded, "games.computer.waking");
+    }
+    match &computer.state {
+        Section::Ready(state) => match state.status {
+            ComputerStatus::Free => status(Health::Up, "games.computer.free"),
+            ComputerStatus::Busy => status(Health::Degraded, "games.computer.busy"),
+            _ => status(Health::Unknown, "games.computer.off"),
+        },
+        Section::Failed(failure) => Cell::Warning {
+            text: failure.message.clone(),
+        },
+        Section::NotConfigured => Cell::Empty,
+    }
+}
+
+/// Wake a computer that does not answer, or stop waiting for one.
+fn wake_cell(tx: &Texts, computer: &ComputerEntry) -> Cell {
+    if !computer.may_wake {
+        return Cell::Empty;
+    }
+    let off = computer
+        .state
+        .ready()
+        .is_some_and(|state| state.status == ComputerStatus::Off);
+    let (label, action) = if computer.waking {
+        ("games.computer.stop", "gaming_wake_cancel")
+    } else if off {
+        ("games.computer.wake", "gaming_wake")
+    } else {
+        return Cell::Empty;
+    };
+    Cell::Command {
+        label: tx.t(label),
+        command: Command::call(action, serde_json::json!({ "computer": computer.id })),
+    }
+}
+
+/// The computers' block: one row per app of each. Nothing without a computer.
 #[must_use]
-pub fn games(tx: &Texts, view: &GamesView) -> Screen {
+pub fn computers_blocks(tx: &Texts, view: &ComputersView) -> Vec<Block> {
+    if view.computers.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = Vec::new();
+    for computer in &view.computers {
+        let mut plays: Vec<Cell> = computer
+            .apps
+            .iter()
+            .enumerate()
+            .map(|(place, app)| Cell::Link {
+                text: tx.t("games.computer.play_app").replace("{app}", app),
+                url: play_path(&computer.id, Some(place)),
+            })
+            .collect();
+        if plays.is_empty() {
+            plays.push(Cell::Link {
+                text: tx.t("games.computer.play"),
+                url: play_path(&computer.id, None),
+            });
+        }
+        for (place, play) in plays.into_iter().enumerate() {
+            let first = place == 0;
+            rows.push(vec![
+                Cell::text(computer.name.clone()),
+                if first {
+                    status_cell(tx, computer)
+                } else {
+                    Cell::Empty
+                },
+                play,
+                if first {
+                    wake_cell(tx, computer)
+                } else {
+                    Cell::Empty
+                },
+            ]);
+        }
+    }
+    vec![Block::Table {
+        title: tx.t("games.computers"),
+        note: view
+            .computers
+            .iter()
+            .any(|computer| computer.waking)
+            .then(|| tx.t("games.computer.sent_note")),
+        columns: vec![
+            Column::text(tx.t("games.col.computer")),
+            Column::text(tx.t("games.col.state")),
+            Column::text(tx.t("games.col.play")),
+            Column::text(tx.t("games.col.wake")),
+        ],
+        rows,
+    }]
+}
+
+/// The libraries and the computers, without the screen around them. A house
+/// with computers and no library is not told to configure one.
+#[must_use]
+pub fn section_blocks(tx: &Texts, view: &GamesView, computers: &ComputersView) -> Vec<Block> {
+    let mut blocks = if view.libraries.is_empty() && !computers.computers.is_empty() {
+        Vec::new()
+    } else {
+        games_blocks(tx, view)
+    };
+    blocks.extend(computers_blocks(tx, computers));
+    blocks
+}
+
+/// The libraries and the computers as a screen (`GET /api/v1/games/ui`).
+#[must_use]
+pub fn games(tx: &Texts, view: &GamesView, computers: &ComputersView) -> Screen {
     Screen {
         module: Module::Apps,
         title: tx.t("games.title"),
-        blocks: games_blocks(tx, view),
+        blocks: section_blocks(tx, view, computers),
+    }
+}
+
+/// The computers as a screen (`GET /api/v1/games/computers/ui`).
+#[must_use]
+pub fn computers(tx: &Texts, view: &ComputersView) -> Screen {
+    let title = tx.t("games.computers");
+    let mut blocks = computers_blocks(tx, view);
+    if blocks.is_empty() {
+        blocks.push(tx.not_configured(title.clone(), COMPUTERS_HINT.to_string()));
+    }
+    Screen {
+        module: Module::Apps,
+        title,
+        blocks,
+    }
+}
+
+/// The page that hands over to the streaming client: it names the program to
+/// open and what to choose in it. No address and no command: the program
+/// knows the computers paired with it.
+#[must_use]
+pub fn play(tx: &Texts, play: &crate::gaming::Play) -> Screen {
+    let key = if play.app.is_some() {
+        "games.play.app"
+    } else {
+        "games.play.computer"
+    };
+    let fill = |key: &str| {
+        tx.t(key)
+            .replace("{program}", &play.program)
+            .replace("{computer}", &play.computer)
+            .replace("{app}", play.app.as_deref().unwrap_or_default())
+    };
+    Screen {
+        module: Module::Apps,
+        title: play.computer.clone(),
+        blocks: vec![Block::Notice {
+            title: tx.t("games.play.title"),
+            tone: Tone::Empty,
+            text: fill(key),
+            detail: Some(fill("games.play.detail")),
+            code: None,
+        }],
     }
 }
 
@@ -250,5 +422,76 @@ mod tests {
             &rows[0][0],
             Cell::Link { url, .. } if url == "http://romm.example.org/rom/7"
         ));
+    }
+
+    fn computer(status: ComputerStatus) -> ComputerEntry {
+        ComputerEntry {
+            id: "tower".into(),
+            name: "Tower".into(),
+            address: "192.0.2.40:47989".into(),
+            program: "Client".into(),
+            apps: vec!["Desktop".into(), "Steam".into()],
+            state: Section::Ready(paapeos_core::gaming::ComputerState {
+                status,
+                ..paapeos_core::gaming::ComputerState::off()
+            }),
+            may_wake: true,
+            waking: false,
+        }
+    }
+
+    #[test]
+    fn a_computer_that_is_off_has_wake_and_a_play_page_names_no_address() {
+        let i18n = I18n::load().unwrap();
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "lab",
+            adapters: &[],
+            caller: None,
+            asker: &paapeos_core::people::NOBODY,
+        };
+        let view = |entry| ComputersView {
+            computers: vec![entry],
+        };
+        // Computers and no library: no notice about the library.
+        let blocks = section_blocks(
+            &tx,
+            &GamesView::default(),
+            &view(computer(ComputerStatus::Off)),
+        );
+        let [Block::Table { rows, note, .. }] = blocks.as_slice() else {
+            panic!("one table: {blocks:?}");
+        };
+        assert!(note.is_none() && rows.len() == 2);
+        assert!(matches!(
+            &rows[0][2],
+            Cell::Link { url, .. } if url == "/games/computers/tower/play?app=0"
+        ));
+        assert!(matches!(&rows[0][3], Cell::Command { label, .. } if label == "Wake"));
+        assert!(matches!(&rows[1][3], Cell::Empty));
+        // One that answers needs no wake-up; one waited for can be let go.
+        let free = computers_blocks(&tx, &view(computer(ComputerStatus::Free)));
+        assert!(matches!(&free[0], Block::Table { rows, .. } if rows[0][3] == Cell::Empty));
+        let mut waking = computer(ComputerStatus::Off);
+        waking.waking = true;
+        let waking = computers_blocks(&tx, &view(waking));
+        let Block::Table { rows, note, .. } = &waking[0] else {
+            panic!("a table");
+        };
+        assert!(note.as_deref().unwrap().contains("already sent"));
+        assert!(matches!(&rows[0][3], Cell::Command { label, .. } if label == "Stop waiting"));
+
+        let page = play(
+            &tx,
+            &crate::gaming::Play {
+                computer: "Tower".into(),
+                program: "Client".into(),
+                app: Some("Steam".into()),
+            },
+        );
+        let text = serde_json::to_string(&page).unwrap();
+        assert!(text.contains("Open Client on this device"), "{text}");
+        assert!(!text.contains("192.0.2"), "{text}");
     }
 }

@@ -31,9 +31,16 @@ impl Service {
             "messages" => {
                 crate::screens::messages::messages_blocks(tx, &self.messages(tx.asker).await)
             }
-            "games" => match self.game_libraries_for(tx.asker).await {
-                Some(games) => crate::screens::games::games_blocks(tx, &games),
-                None => Vec::new(),
+            "games" => match futures::future::join(
+                self.game_libraries_for(tx.asker),
+                self.gaming_computers_for(tx.asker),
+            )
+            .await
+            {
+                (Some(games), Some(computers)) => {
+                    crate::screens::games::section_blocks(tx, &games, &computers)
+                }
+                _ => Vec::new(),
             },
             "study" => crate::screens::study::study_blocks(tx, &self.study(tx.asker).await),
             "files" => crate::screens::files::files_blocks(tx, &self.files(tx.asker).await),

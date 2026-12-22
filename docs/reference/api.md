@@ -374,8 +374,13 @@ The game libraries, read only ([ADR 26](../adr/0026-smart-home-actions-and-priva
 | `GET` | `/api/v1/games/ui` | api | read | The game libraries as a screen of generic blocks, translated |
 | `GET` | `/api/v1/games/library` | api | read | A page of the games each library finds: `?search=`, `platform=`, `favourites=`, `playable=`, `offset=`, `limit=` (at most 60) ([ADR 50](../adr/0050-playing-games.md)) |
 | `GET` | `/api/v1/games/library/ui` | api | read | What a search of the game libraries found as a screen of generic blocks, each title a link to the game's page |
+| `GET` | `/api/v1/games/computers` | api | read | The gaming computers: off, free or busy, the apps declared, whether one is being woken and whether the caller may wake it (ADR 50) |
+| `GET` | `/api/v1/games/computers/ui` | api | read | The gaming computers as a screen of generic blocks, with Wake and Play |
+| `GET` | `/games/computers/{id}/play` | page | read | What to open on this device to play `?app=N` of a gaming computer: it names the program, and no address or command (ADR 50) |
 
 The parameters of `/api/v1/games/library` all hold together. `search` is text the library searches its names for; `platform` is a platform's short name, such as `snes`; `favourites=true` keeps the favourites of the account that owns the library's token, and `playable=true` what the library can play in a browser. A page holds 30 games unless `limit` says otherwise, and never more than 60; `next_offset` is the `offset` of the following one. A text with control characters or longer than 100 characters answers `422`, an unknown parameter `400`. Each game carries `url`, its page in the library, where it is played; `favourite` and `playable` are `null` when the library was not asked about them.
+
+A computer ([adapter `sunshine`](adapters.md#sunshine)) answers `id`, `name`, `address` (`host:port` of its streaming service), `program` (what to open on the device), `apps` (declared, in order), `state` (a section: `status` `off`, `free` or `busy`, and `hostname` and `client_id` when it answered), `may_wake` and `waking`. Waking is the action `gaming_wake` (`computer`): its operation is `running` until the streaming service answers, and `failed` when the computer's wait ends. `gaming_wake_cancel` ends the wait, and the operation fails as `cancelled`; a magic packet already sent cannot be withdrawn. Both need the role operator, or a person a rule of `[access]` lets act on the computer, and are audited (`gaming.wake`, `gaming.wake_ready`, `gaming.wake_cancel`). The number in `?app=N` is the app's place in `apps`, from 0. A magic packet does not leave a container or pod network.
 
 ### Files
 
@@ -709,7 +714,7 @@ a new build.
 The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `pool_cancel`, `pool_retry`, `pool_drain`, `app_install`, `app_update`,
 `app_remove`, `app_enable`, `app_disable`, `comms_send`, `comms_test`,
-`comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `messages_read`, `messages_reply`,
+`comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `gaming_wake`, `gaming_wake_cancel`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
 `studio_build`, `notifications_read` and the nine `updates_*` actions
