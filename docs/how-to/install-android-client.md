@@ -105,7 +105,7 @@ The Games section lists the computers that stream games
 1. Install [Moonlight](https://moonlight-stream.org) (`com.limelight`) on the
    phone and pair it with the computer there, once. paapeOS does not pair, and
    cannot tell whether the phone is paired.
-2. In paapeOS, press the app's name beside the computer. Moonlight opens on
+2. In paapeOS, press **Play** and the app's name beside the computer. Moonlight opens on
    that computer and starts the app.
 
 The app only starts Moonlight: from there on, Moonlight shows its own
