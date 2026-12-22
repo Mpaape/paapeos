@@ -432,6 +432,34 @@ async fn a_file_that_is_not_the_listed_one_leaves_nothing() {
 }
 
 #[tokio::test]
+async fn a_server_that_goes_silent_is_given_up_long_before_the_files_limit() {
+    use futures::StreamExt;
+    let dir = Dir::new("silent");
+    let to = dir.0.join("notes.zip");
+    // One piece, and then nothing, with the connection left open.
+    let silent: Page = Arc::new(|| {
+        let piece = futures::stream::iter([Ok::<_, Infallible>("no")]);
+        Body::from_stream(piece.chain(futures::stream::pending())).into_response()
+    });
+    let site = site(vec![("/silent", silent)]).await;
+    let mut adapter = adapter(None, Sums(None));
+    adapter.http = client(Duration::from_millis(200), &[]).unwrap();
+    let mut file = notes(format!("{site}/silent"));
+    // The limit of the whole request is more than a minute with this size.
+    file.size = 2 * 1024 * 1024;
+    let answer = tokio::time::timeout(Duration::from_secs(10), adapter.save(&file, &to))
+        .await
+        .expect("a silent server was waited for");
+    match answer {
+        Err(IndexFailure::Unreachable(why)) => {
+            assert!(why.contains("took too long after 2 of"), "{why}")
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(dir.names().is_empty());
+}
+
+#[tokio::test]
 async fn a_file_is_refused_before_it_is_asked_for() {
     let dir = Dir::new("asked");
     let to = dir.0.join("notes.zip");

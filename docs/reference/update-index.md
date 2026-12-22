@@ -195,7 +195,9 @@ place, as [above](#a-newer-index).
 A file is refused before it is downloaded when it is above
 `[updates.limits] file_mib` or when the host announces another size. The
 download stops past the listed size, and nothing is kept unless the size and
-the SHA-256 are the ones listed; the reason gives both sums. A redirect to
+the SHA-256 are the ones listed; the reason gives both sums. A host that sends
+nothing for 30 seconds (`[http] timeout_seconds`, when that is longer) is
+given up. A redirect to
 another host is followed, never one from `https://` to `http://`. No
 credential is sent.
 

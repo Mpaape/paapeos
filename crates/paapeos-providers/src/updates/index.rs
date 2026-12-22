@@ -106,30 +106,8 @@ impl HttpIndexes {
                 .ok_or_else(|| "the release source is not a web address".to_string())
         };
         let timeout = Duration::from_secs(http.timeout_seconds.max(30));
-        // Release files are often served from another host (a CDN) after a
-        // redirect, and nothing secret goes along.
-        let builder = reqwest::Client::builder()
-            .timeout(timeout)
-            .referer(false)
-            .redirect(redirect::Policy::custom(|attempt| {
-                let previous = attempt.previous();
-                let follow = previous.len() <= MAX_REDIRECTS
-                    && previous
-                        .last()
-                        .is_some_and(|from| may_follow(from, attempt.url()));
-                if follow {
-                    attempt.follow()
-                } else {
-                    attempt.stop()
-                }
-            }))
-            .user_agent(concat!("paapeos/", env!("CARGO_PKG_VERSION")));
-        let client = trust_extra_cas(builder, &http.extra_ca_files)
-            .map_err(|error| error.to_string())?
-            .build()
-            .map_err(|error| format!("cannot build the HTTP client: {error}"))?;
         Ok(HttpIndexes {
-            http: client,
+            http: client(timeout, &http.extra_ca_files)?,
             timeout,
             releases,
             project: address(&project)?,
@@ -415,6 +393,34 @@ impl Indexes for HttpIndexes {
         drop(out);
         tokio::fs::rename(&part.0, to).await.map_err(written)
     }
+}
+
+/// The client of indexes and files. A request has its own limit, longer for
+/// a large file; `stalled` is how long a server may send nothing before the
+/// request is given up.
+fn client(stalled: Duration, extra_cas: &[PathBuf]) -> Result<reqwest::Client, String> {
+    // Release files are often served from another host (a CDN) after a
+    // redirect, and nothing secret goes along.
+    let builder = reqwest::Client::builder()
+        .read_timeout(stalled)
+        .referer(false)
+        .redirect(redirect::Policy::custom(|attempt| {
+            let previous = attempt.previous();
+            let follow = previous.len() <= MAX_REDIRECTS
+                && previous
+                    .last()
+                    .is_some_and(|from| may_follow(from, attempt.url()));
+            if follow {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
+        .user_agent(concat!("paapeos/", env!("CARGO_PKG_VERSION")));
+    trust_extra_cas(builder, extra_cas)
+        .map_err(|error| error.to_string())?
+        .build()
+        .map_err(|error| format!("cannot build the HTTP client: {error}"))
 }
 
 /// Whether a redirect from `from` to `to` may be followed: always to
