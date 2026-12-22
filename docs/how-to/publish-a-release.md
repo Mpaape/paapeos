@@ -194,6 +194,25 @@ A refusal means a new commit and a new tag. A failure to download or verify
 the previous index stops the release too (only "not found" counts as the
 first index): run the job again.
 
+## After each release: the Homebrew tap
+
+The repository is its own tap ([install](../reference/install.md)), and
+`Formula/` is what `brew` reads. `main` accepts only pull requests and Actions
+may not open them here, so copy the release's formulas by hand:
+
+```sh
+git switch -c chore/formulas-X.Y.Z origin/main
+gh release download vX.Y.Z --pattern '*.rb' --dir Formula --clobber
+git add Formula
+git commit -m "chore(release): Homebrew formulas of X.Y.Z"
+git push -u origin HEAD
+gh pr create --fill
+```
+
+The pull request is checked like any other. `gh workflow run live.yml --ref
+chore/formulas-X.Y.Z -f only=packages/tap` installs the formulas on macOS
+before you merge it.
+
 ## The key of the Android packages
 
 Android installs a package over another only when the same key signed both. So

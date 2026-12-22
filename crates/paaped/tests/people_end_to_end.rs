@@ -14,87 +14,11 @@
 mod support;
 
 use serde_json::{json, Value};
+use support::house::{
+    act, act_as, admit, ask_to_sign_in, browser, call, collect, device_of, get_as, hidden, mcp,
+    page, version,
+};
 use support::{toml_string, Lab, LabOptions, TempDir};
-
-const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
-
-async fn call(
-    lab: &Lab,
-    method: reqwest::Method,
-    path: &str,
-    token: &str,
-    body: Option<Value>,
-) -> (u16, String) {
-    let mut request = reqwest::Client::new()
-        .request(method, format!("{}/{path}", lab.url()))
-        .bearer_auth(token);
-    if let Some(body) = body {
-        request = request.json(&body);
-    }
-    let response = request.send().await.unwrap();
-    let status = response.status().as_u16();
-    (status, response.text().await.unwrap())
-}
-
-async fn get_as(lab: &Lab, path: &str, token: &str) -> (u16, String) {
-    call(lab, reqwest::Method::GET, path, token, None).await
-}
-
-/// Runs the action `id` as the lab's operator; its status and body.
-async fn act(lab: &Lab, id: &str, arguments: Value) -> (u16, Value) {
-    act_as(lab, id, support::OPERATOR_TOKEN, arguments, false).await
-}
-
-async fn act_as(lab: &Lab, id: &str, token: &str, arguments: Value, dry: bool) -> (u16, Value) {
-    let (status, text) = call(
-        lab,
-        reqwest::Method::POST,
-        &format!("api/v1/actions/{id}"),
-        token,
-        Some(json!({ "arguments": arguments, "dry_run": dry })),
-    )
-    .await;
-    (
-        status,
-        serde_json::from_str(&text).unwrap_or(Value::String(text)),
-    )
-}
-
-async fn version(lab: &Lab) -> u64 {
-    let (status, text) = get_as(lab, "api/v1/settings", support::OPERATOR_TOKEN).await;
-    assert_eq!(status, 200, "{text}");
-    serde_json::from_str::<Value>(&text).unwrap()["version"]
-        .as_u64()
-        .unwrap()
-}
-
-/// A program asks to sign in: its device code and the short code it shows.
-async fn ask_to_sign_in(lab: &Lab) -> (String, String) {
-    let response = reqwest::Client::new()
-        .post(format!("{}/api/v1/device/code", lab.url()))
-        .form(&[("device_name", "Phone")])
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status().as_u16(), 200);
-    let body: Value = response.json().await.unwrap();
-    (
-        body["device_code"].as_str().unwrap().to_string(),
-        body["user_code"].as_str().unwrap().to_string(),
-    )
-}
-
-/// What the device collects with `device_code`.
-async fn collect(lab: &Lab, device_code: &str) -> (u16, Value) {
-    let response = reqwest::Client::new()
-        .post(format!("{}/api/v1/device/token", lab.url()))
-        .form(&[("grant_type", DEVICE_GRANT), ("device_code", device_code)])
-        .send()
-        .await
-        .unwrap();
-    let status = response.status().as_u16();
-    (status, response.json().await.unwrap())
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_person_is_added_let_in_given_their_things_and_removed_from_settings_alone() {
@@ -264,20 +188,6 @@ async fn a_person_is_added_let_in_given_their_things_and_removed_from_settings_a
         config
     };
     assert!(!config_before.contains("[people"));
-}
-
-/// The value of the hidden field `name` in the form `form`, as sent.
-fn hidden(form: &str, name: &str) -> Option<String> {
-    let after = form.split(&format!("name=\"{name}\" value=\"")).nth(1)?;
-    let value = after.split('"').next()?;
-    Some(
-        value
-            .replace("&quot;", "\"")
-            .replace("&#39;", "'")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&amp;", "&"),
-    )
 }
 
 /// Sends the form of the page at `path` whose text holds every one of
@@ -501,41 +411,6 @@ async fn a_person_is_invited_by_qr_code_from_the_screens_alone() {
     assert_eq!(after, config);
 }
 
-/// Signs in to the web pages with `token`: the session cookie.
-async fn browser(lab: &Lab, token: &str) -> String {
-    let response = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .unwrap()
-        .post(format!("{}/login", lab.url()))
-        .form(&[("token", token), ("next", "/")])
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status().as_u16(), 303);
-    response
-        .headers()
-        .get_all(reqwest::header::SET_COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .find(|value| !value.contains("Max-Age=0"))
-        .and_then(|value| value.split(';').next())
-        .expect("a session cookie")
-        .to_string()
-}
-
-/// The page at `path` for the browser holding `cookie`.
-async fn page(lab: &Lab, path: &str, cookie: &str) -> (u16, String) {
-    let response = reqwest::Client::new()
-        .get(format!("{}/{path}", lab.url()))
-        .header(reqwest::header::COOKIE, cookie)
-        .send()
-        .await
-        .unwrap();
-    let status = response.status().as_u16();
-    (status, response.text().await.unwrap())
-}
-
 /// What a form of a screen sends to `/actions/command`.
 async fn press(lab: &Lab, cookie: &str, csrf: &str, command: &Value) -> u16 {
     reqwest::Client::builder()
@@ -551,41 +426,6 @@ async fn press(lab: &Lab, cookie: &str, csrf: &str, command: &Value) -> u16 {
         .unwrap()
         .status()
         .as_u16()
-}
-
-/// Lets the device waiting with `code` in for `name`, with the personal
-/// token `token` as the approver's proof: its status and body.
-async fn admit(lab: &Lab, token: &str, name: &str, code: &str) -> (u16, String) {
-    call(
-        lab,
-        reqwest::Method::POST,
-        "api/v1/device/approve",
-        token,
-        Some(json!({ "code": code, "person": name })),
-    )
-    .await
-}
-
-/// Lets a device in for `name` and returns the credential it collects.
-async fn device_of(lab: &Lab, name: &str) -> String {
-    let (device_code, user_code) = ask_to_sign_in(lab).await;
-    let (status, invited) = admit(lab, support::OPERATOR_TOKEN, name, &user_code).await;
-    assert_eq!(status, 200, "{invited}");
-    let (status, credential) = collect(lab, &device_code).await;
-    assert_eq!(status, 200, "{credential}");
-    credential["access_token"].as_str().unwrap().to_string()
-}
-
-/// An MCP call with `token`: its status and body.
-async fn mcp(lab: &Lab, token: &str, method: &str, params: Value) -> (u16, String) {
-    call(
-        lab,
-        reqwest::Method::POST,
-        "mcp",
-        token,
-        Some(json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params })),
-    )
-    .await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

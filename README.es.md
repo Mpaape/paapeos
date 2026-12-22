@@ -44,6 +44,18 @@ paaped --config config.toml            # http://localhost:8080
 
 Paso a paso con [Docker Compose](docs/tutorials/first-deploy-compose.md) o [Kubernetes](docs/tutorials/first-deploy-kubernetes.md); también [systemd](docs/how-to/run-with-systemd.md) e [instalación sin registro de imágenes](docs/how-to/install-offline.md). La documentación está en inglés.
 
+## Instalación
+
+Cada [release](https://github.com/Mpaape/paapeos/releases/latest) trae programas estáticos, paquetes Debian y RPM y una imagen de contenedor, todos listados en un `SHA256SUMS` firmado. Una máquina entra en el pool con una línea de la página de inscripción. En macOS y Linux, Homebrew instala desde este repositorio:
+
+```sh
+brew tap mpaape/paapeos https://github.com/Mpaape/paapeos
+brew trust mpaape/paapeos
+brew install mpaape/paapeos/paapeos mpaape/paapeos/paapeos-agent
+```
+
+Todas las formas de instalar, por sistema, y lo que aún falta: [instalar paapeOS](docs/reference/install.md) (en inglés).
+
 ## Desde una terminal
 
 `paapeos` es la línea de comandos y la interfaz de terminal, para Linux, macOS y Windows. Lee las mismas pantallas y el mismo JSON que las páginas web:
