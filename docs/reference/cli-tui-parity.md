@@ -11,7 +11,7 @@ So a new route cannot ship without a command, and a new command cannot ship with
 
 Each row is classified for the terminal interface:
 
-- **TUI**: reachable in the interface (a module, the Pool tab, the header or the restart dialog).
+- **TUI**: reachable in the interface (a module or a tab, a conversation or a deck opened from one, the header or a dialog).
 - **Gap**: only on the command line, with the reason. A gap is a decision, not an oversight; closing one means adding the screen and changing the row.
 
 The machine pool's routes for operators and viewers map to `paapeos pool` and `paapeos tasks`. The ones a machine calls (`/api/v1/pool/join`, `/session`, `/heartbeat`, `/work`, `/attempts/...`) have no `paapeos` command: `paapeos-agent` calls them, on the machine, with the machine's own credential. The Pool tab of the terminal interface reads the pool and opens a task or a machine; every change to the pool (enrolling, draining, labelling, removing, submitting, cancelling, retrying) is a command, which asks first where it is destructive.
@@ -20,9 +20,9 @@ Who may reach each service maps to `paapeos security` (show, declare, apply), an
 
 The communications layer maps to `paapeos comms`: the channels, the outbox, sending, a test message and sending a delivery again; sending asks first. `paapeos comms routes` reads and changes which messages go to which channel, as Settings, Communications does. The outbox is a screen of the web pages and the shell ([ADR 32](../adr/0032-outbox-and-section-buttons.md)), not yet of the terminal interface.
 
-The game libraries map to `paapeos games`, with a tab of their own. Your study decks map to `paapeos study`, with a tab that shows them and what is due; making decks, adding cards, reviewing and removing are commands. Updates map to `paapeos updates`, with a tab that shows what is available and when; one item in detail and every action are commands. Projects map to `paapeos projects`, with a tab that shows what waits for you and one line per project; one project in detail is `paapeos projects show`.
+The game libraries map to `paapeos games`, with a tab of their own. Your study decks map to `paapeos study`, with a tab that shows them and what is due; Enter opens a deck, reviews it card by card and can delete it, while making decks, adding and removing cards are commands. Updates map to `paapeos updates`, with a tab that shows what is available and when; one item in detail and every action are commands. Projects map to `paapeos projects`, with a tab that shows what waits for you and one line per project; one project in detail is `paapeos projects show`.
 
-Your own messages map to `paapeos messages`, with a tab that lists your conversations; reading one, marking it read and replying are commands. The server shows each person only their own inboxes ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
+Your own messages map to `paapeos messages`, with a tab that lists your conversations; Enter opens one and marks it read, while replying is `paapeos messages reply`. The server shows each person only their own inboxes ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
 
 The smart home maps to `paapeos home`, and has a tab of its own in the terminal interface, after the modules; a device's button acts from the tab (Enter, and a yes for what opens the house), and `paapeos home act` does the rest (dimming, temperatures) ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
 
@@ -63,10 +63,10 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/pool/enrol` | `paapeos pool enroll` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
 | `GET` | `/pool/tasks/new` | `paapeos tasks run` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
 | `GET` | `/studio/{part}` | `paapeos studio` | TUI | tab **studio**: every part, one after the other |
-| `GET` | `/messages/{inbox}/thread` | `paapeos messages show` | Gap | the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one |
+| `GET` | `/messages/{inbox}/thread` | `paapeos messages show` | TUI | Enter on a conversation of tab **messages** |
 | `GET` | `/files/{source}` | `paapeos files ls` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
-| `GET` | `/study/decks/{deck}` | `paapeos study cards` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
-| `GET` | `/study/decks/{deck}/review` | `paapeos study review` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `GET` | `/study/decks/{deck}` | `paapeos study cards` | TUI | Enter on a deck of tab **study** |
+| `GET` | `/study/decks/{deck}/review` | `paapeos study review` | TUI | Start on an opened deck, one card at a time |
 | `GET` | `/outbox` | `paapeos comms outbox` | Gap | the outbox is a screen of the web and the shell; in the terminal, paapeos comms, which asks first before it sends |
 | `GET` | `/settings` | `paapeos settings show` | TUI | tab **settings**: every part, one after the other; Enter runs a button, asking first when it removes something or ends an access |
 | `GET` | `/settings/{part}` | `paapeos settings open` | TUI | tab **settings** |
@@ -168,7 +168,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/notifications/read` | `paapeos notifications read` | Gap | a person's own list, with the command |
 | `GET` | `/api/v1/notifications/subscriptions` | `paapeos notifications subscriptions` | Gap | a person's own list, with the command |
 | `PUT` | `/api/v1/notifications/subscriptions` | `paapeos notifications subscribe` | Gap | a person's own list, with the command |
-| `POST` | `/api/v1/ui/open` | `paapeos open` | Gap | the terminal interface opens a task with Enter on the Pool tab; any other place opens with paapeos open |
+| `POST` | `/api/v1/ui/open` | `paapeos open` | TUI | Enter on a conversation or a deck (a task opens from the Pool tab; other places with paapeos open) |
 | `POST` | `/api/v1/commands` | `paapeos command` | Gap | the terminal interface runs the restart with its own dialog; any other command of a screen runs with paapeos command |
 | `GET` | `/api/v1/network/filters/{id}` | `paapeos net filter` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
 | `GET` | `/api/v1/network/firewalls/{id}` | `paapeos net firewall` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
@@ -202,20 +202,20 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/updates/runs` | `paapeos updates runs` | Gap | the Updates tab shows what is available and when; paapeos updates acts, and any action runs with paapeos actions run |
 | `GET` | `/api/v1/study` | `paapeos study` | TUI | tab **study** |
 | `GET` | `/api/v1/study/ui` | `paapeos study` | TUI | tab **study** |
-| `POST` | `/api/v1/study/decks` | `paapeos study new` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
-| `DELETE` | `/api/v1/study/decks/{id}` | `paapeos study delete-deck` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
-| `GET` | `/api/v1/study/decks/{id}/cards` | `paapeos study cards` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
-| `POST` | `/api/v1/study/decks/{id}/cards` | `paapeos study add` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
-| `GET` | `/api/v1/study/decks/{id}/due` | `paapeos study due` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
-| `GET` | `/api/v1/study/decks/{id}/due/ui` | `paapeos study due` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
-| `POST` | `/api/v1/study/cards/{id}/review` | `paapeos study review` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
-| `DELETE` | `/api/v1/study/cards/{id}` | `paapeos study delete-card` | Gap | the interface shows your decks and what is due; paapeos study adds, reviews and removes |
+| `POST` | `/api/v1/study/decks` | `paapeos study new` | Gap | the interface opens, reviews and deletes a deck, but has no text box; paapeos study new, add and delete-card |
+| `DELETE` | `/api/v1/study/decks/{id}` | `paapeos study delete-deck` | TUI | the button of an opened deck, which asks first |
+| `GET` | `/api/v1/study/decks/{id}/cards` | `paapeos study cards` | TUI | an opened deck: its cards, fronts only |
+| `POST` | `/api/v1/study/decks/{id}/cards` | `paapeos study add` | Gap | the interface opens, reviews and deletes a deck, but has no text box; paapeos study new, add and delete-card |
+| `GET` | `/api/v1/study/decks/{id}/due` | `paapeos study due` | TUI | an opened deck and its review |
+| `GET` | `/api/v1/study/decks/{id}/due/ui` | `paapeos study due` | TUI | an opened deck and its review |
+| `POST` | `/api/v1/study/cards/{id}/review` | `paapeos study review` | TUI | the grades of a review |
+| `DELETE` | `/api/v1/study/cards/{id}` | `paapeos study delete-card` | Gap | the interface opens, reviews and deletes a deck, but has no text box; paapeos study new, add and delete-card |
 | `GET` | `/api/v1/messages` | `paapeos messages` | TUI | tab **messages** |
 | `GET` | `/api/v1/messages/ui` | `paapeos messages` | TUI | tab **messages** |
-| `GET` | `/api/v1/messages/{inbox}/thread` | `paapeos messages show` | Gap | the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one |
-| `GET` | `/api/v1/messages/{inbox}/thread/ui` | `paapeos messages show` | Gap | the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one |
-| `POST` | `/api/v1/messages/{inbox}/read` | `paapeos messages read` | Gap | the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one |
-| `POST` | `/api/v1/messages/{inbox}/reply` | `paapeos messages reply` | Gap | the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one |
+| `GET` | `/api/v1/messages/{inbox}/thread` | `paapeos messages show` | TUI | Enter on a conversation of tab **messages** |
+| `GET` | `/api/v1/messages/{inbox}/thread/ui` | `paapeos messages show` | TUI | Enter on a conversation of tab **messages** |
+| `POST` | `/api/v1/messages/{inbox}/read` | `paapeos messages read` | TUI | the button of an opened conversation |
+| `POST` | `/api/v1/messages/{inbox}/reply` | `paapeos messages reply` | Gap | the interface opens a conversation and marks it read, but has no text box; paapeos messages reply answers |
 | `GET` | `/api/v1/studio/ui` | `paapeos studio` | TUI | tab **studio** |
 | `GET` | `/api/v1/studio/photos` | `paapeos studio photos` | TUI | tab **studio** |
 | `GET` | `/api/v1/studio/photos/ui` | `paapeos studio photos` | TUI | tab **studio** |

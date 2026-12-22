@@ -11,7 +11,7 @@ use paapeos_client::{RestartOutcome, WhoAmI};
 use paapeos_core::api::pool::MachineView;
 use paapeos_core::model::{AuditOutcome, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{MachineId, TaskId};
-use paapeos_core::presentation::ui::Screen;
+use paapeos_core::presentation::ui::{Screen, Target};
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -228,6 +228,9 @@ pub enum View {
     Section(u8),
     /// A place's screen.
     Place(Place),
+    /// A conversation, a deck or a review opened from a tab, as an index of
+    /// [`App::opened`].
+    Opened(u8),
 }
 
 impl View {
@@ -243,6 +246,8 @@ impl View {
             View::Machine(id) => format!("paapeos pool show {id}"),
             View::Section(_) => "paapeos sections".into(),
             View::Place(place) => format!("paapeos {}", place.slug()),
+            // The interface knows which place; see `equivalent_command`.
+            View::Opened(_) => "paapeos open".into(),
         }
     }
 }
@@ -267,6 +272,43 @@ pub struct Page {
     pub loaded_at: Option<Instant>,
     /// The error of the last attempt, when it failed.
     pub error: Option<String>,
+}
+
+/// One place of the stack opened over a tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opened {
+    /// The place.
+    pub target: Target,
+    /// The highlight, the scroll and the filter of what it was opened from.
+    back: (usize, usize, String),
+}
+
+/// The command line that shows a place. Its ids come from a provider, so
+/// they are cleaned, and quoted when a shell would read them as more than
+/// one plain word.
+fn place_command(target: &Target) -> String {
+    let word = |text: &str| {
+        let text = clean(text);
+        let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':');
+        if !text.is_empty() && text.bytes().all(plain) {
+            text
+        } else {
+            crate::shell::quote(&text)
+        }
+    };
+    match target {
+        Target::Conversation {
+            inbox,
+            conversation,
+        } => format!(
+            "paapeos messages show {} {}",
+            word(inbox),
+            word(conversation)
+        ),
+        Target::StudyDeck { deck } => format!("paapeos study cards {deck}"),
+        Target::StudyReview { deck, .. } => format!("paapeos study review {deck}"),
+        _ => View::Opened(0).command(),
+    }
 }
 
 /// A restart waiting for a yes.
@@ -306,6 +348,9 @@ pub struct Call {
     pub command: serde_json::Value,
     /// The question to ask first, when it asks one.
     pub confirm: Option<String>,
+    /// The tab and the opened place it was pressed on: the place it leads
+    /// to opens only while the person is still there.
+    pub from: (Tab, Option<Target>),
 }
 
 /// Something that happened.
@@ -344,6 +389,9 @@ pub enum Msg {
     SectionScreen(u8, Result<Screen, String>),
     /// A call ended: done, or the sentence the server answered with.
     Called(Call, Result<Option<String>, String>),
+    /// The screen of an opened place arrived, or failed: its index in
+    /// [`App::opened`] and the place asked for.
+    Opened(u8, Target, Result<Screen, String>),
 }
 
 /// Something for the runner to do.
@@ -390,8 +438,11 @@ pub struct App {
     pub tabs: Vec<Tab>,
     /// The open tab, as an index of `tabs`.
     pub selected: usize,
-    /// A task or a machine opened from the Pool tab, shown instead of it.
+    /// A task or a machine opened from the Pool tab, or the last of
+    /// [`App::opened`], shown instead of the tab.
     pub detail: Option<View>,
+    /// The places opened over the tab, the one shown last.
+    pub opened: Vec<Opened>,
     /// Where the arrow keys move.
     pub focus: Focus,
     /// Every view loaded so far.
@@ -441,6 +492,7 @@ impl App {
             tabs,
             selected,
             detail: None,
+            opened: Vec::new(),
             focus: Focus::Sidebar,
             pages: HashMap::new(),
             cursor: 0,
@@ -544,6 +596,7 @@ impl App {
             Some(LineAction::Open(module)) => View::Module(module).command(),
             Some(LineAction::Task(id)) => View::Task(id).command(),
             Some(LineAction::Machine(id)) => View::Machine(id).command(),
+            Some(LineAction::Place(target)) => place_command(&target),
             Some(LineAction::Call { command, .. }) => {
                 let id = command["id"].as_str().unwrap_or_default();
                 let arguments = command
@@ -552,9 +605,10 @@ impl App {
                     .unwrap_or_else(|| "{}".into());
                 format!("paapeos actions run {id} --arguments '{arguments}'")
             }
-            None => match self.section_id(self.view()) {
-                Some(id) => format!("paapeos sections {id}"),
-                None => self.view().command(),
+            None => match (self.section_id(self.view()), self.opened.last()) {
+                (Some(id), _) => format!("paapeos sections {id}"),
+                (None, Some(opened)) => place_command(&opened.target),
+                (None, None) => self.view().command(),
             },
         }
     }
@@ -571,6 +625,7 @@ impl App {
         }
         self.selected = index;
         self.detail = None;
+        self.drop_places(0);
         self.reset_panel();
         if self.page().is_none() {
             self.load(self.view())
@@ -587,8 +642,117 @@ impl App {
         self.load(view)
     }
 
-    /// Back from a task or a machine to the Pool tab.
+    /// The place shown, when one is opened over the tab.
+    #[must_use]
+    pub fn opened_target(&self, view: View) -> Option<Target> {
+        match view {
+            View::Opened(index) => self
+                .opened
+                .get(usize::from(index))
+                .map(|opened| opened.target.clone()),
+            _ => None,
+        }
+    }
+
+    /// Forgets the places above the first `keep`, with what they loaded, and
+    /// says where the highlight was on the one now on top.
+    fn drop_places(&mut self, keep: usize) -> Option<(usize, usize, String)> {
+        let back = self.opened.get(keep).map(|opened| opened.back.clone());
+        for index in keep..self.opened.len() {
+            self.forget(index);
+        }
+        self.opened.truncate(keep);
+        back
+    }
+
+    fn forget(&mut self, index: usize) {
+        if let Ok(index) = u8::try_from(index) {
+            self.pages.remove(&View::Opened(index));
+            self.loading.retain(|view| *view != View::Opened(index));
+        }
+    }
+
+    fn restore(&mut self, (cursor, offset, filter): (usize, usize, String)) {
+        self.cursor = cursor;
+        self.offset = offset;
+        self.filter = filter;
+    }
+
+    /// Shows a place and loads it afresh. One already in the stack is gone
+    /// back to; the next card of a review takes the card's place; any other
+    /// goes on top.
+    fn go_to(&mut self, target: Target) -> Vec<Effect> {
+        let here = (self.cursor, self.offset, self.filter.clone());
+        let found = self.opened.iter().position(|o| o.target == target);
+        let next_card = self
+            .opened
+            .last()
+            .is_some_and(|top| match (&top.target, &target) {
+                (Target::StudyReview { deck, .. }, Target::StudyReview { deck: next, .. }) => {
+                    deck == next
+                }
+                _ => false,
+            });
+        let (index, back) = if let Some(index) = found {
+            let back = self.drop_places(index + 1);
+            // The same place again, as after a call: the highlight stays.
+            (index, Some(back.unwrap_or_else(|| here.clone())))
+        } else if next_card {
+            let index = self.opened.len() - 1;
+            self.forget(index);
+            self.opened[index].target = target.clone();
+            (index, None)
+        } else {
+            (self.opened.len(), None)
+        };
+        let Ok(number) = u8::try_from(index) else {
+            return Vec::new();
+        };
+        if index == self.opened.len() {
+            self.opened.push(Opened { target, back: here });
+        }
+        let view = View::Opened(number);
+        self.loading.retain(|v| *v != view);
+        let effects = self.open_detail(view);
+        if let Some(back) = back {
+            self.restore(back);
+        }
+        effects
+    }
+
+    /// Keeps an opened place's screen, unless the person has left it.
+    fn place_arrived(&mut self, index: u8, target: &Target, result: Result<Screen, String>) {
+        let view = View::Opened(index);
+        if self.opened_target(view).as_ref() != Some(target) {
+            return;
+        }
+        let first = self.pages.get(&view).is_none_or(|p| p.loaded_at.is_none());
+        let result = result.map(|screen| {
+            let blocks = render::one_button_a_line(screen.blocks);
+            (clean(&screen.title), render::blocks(&blocks))
+        });
+        self.loaded(view, result);
+        // A card's front, or the end of a review: the highlight starts on
+        // the way on. Never on an answer, where it would be on a grade.
+        let front = matches!(target, Target::StudyReview { card: None, .. });
+        if first && front && self.view() == view {
+            let on = self.visible().iter().position(|line| line.action.is_some());
+            self.cursor = on.unwrap_or(0);
+        }
+    }
+
+    /// Back from a task or a machine to the Pool tab, or from an opened
+    /// place to the one under it, the highlight where it was.
     fn close_detail(&mut self) -> Vec<Effect> {
+        if let Some(View::Opened(index)) = self.detail {
+            let back = self.drop_places(usize::from(index));
+            self.detail = index.checked_sub(1).map(View::Opened);
+            if let Some(back) = back {
+                self.restore(back);
+            }
+            // What was done above may have changed it.
+            return self.load(self.view());
+        }
         self.detail = None;
         self.reset_panel();
         if self.page().is_none() {
@@ -657,6 +821,10 @@ impl App {
             lines.extend(pool::view::output_lines(&self.texts, &data.output));
         }
         lines
+    }
+
+    fn here(&self) -> (Tab, Option<Target>) {
+        (self.tab(), self.opened.last().map(|o| o.target.clone()))
     }
 
     /// Changes the state for one message, and says what to do.
@@ -750,7 +918,18 @@ impl App {
                 });
                 Vec::new()
             }
+            Msg::Opened(index, target, result) => {
+                self.place_arrived(index, &target, result);
+                Vec::new()
+            }
             Msg::Called(call, result) => {
+                // Where the screen said to go once done, when the person
+                // has not left the place the call was pressed on.
+                let then = matches!(result, Ok(None))
+                    .then(|| call.command["then"].clone())
+                    .and_then(|then| serde_json::from_value::<Target>(then).ok())
+                    .filter(render::opens)
+                    .filter(|_| call.from == self.here());
                 self.status = Some(match result {
                     Ok(None) => (
                         format!("● {}: {}", self.texts.t("tui.call.done"), call.label),
@@ -759,7 +938,10 @@ impl App {
                     Ok(Some(said)) => (format!("● {}: {}", call.label, clean(&said)), Role::Muted),
                     Err(error) => (format!("✖ {}: {}", call.label, clean(&error)), Role::Bad),
                 });
-                self.load(self.view())
+                match then {
+                    Some(target) => self.go_to(target),
+                    None => self.load(self.view()),
+                }
             }
             Msg::Restarted(dialog, result) => {
                 self.status = Some(match result {
@@ -949,6 +1131,7 @@ impl App {
             }
             Some(LineAction::Task(id)) => self.open_detail(View::Task(id)),
             Some(LineAction::Machine(id)) => self.open_detail(View::Machine(id)),
+            Some(LineAction::Place(target)) => self.go_to(target),
             Some(LineAction::Call {
                 label,
                 command,
@@ -958,6 +1141,7 @@ impl App {
                     label,
                     command,
                     confirm,
+                    from: self.here(),
                 };
                 if call.confirm.is_some() {
                     self.asking = Some(call);

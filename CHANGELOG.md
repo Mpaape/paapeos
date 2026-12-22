@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Conversations and study decks open in the terminal interface** ([#51](https://github.com/Mpaape/paapeos/issues/51)): Enter on one in `paapeos tui` opens it, Esc goes back to the list where you were, a conversation can be marked read and a deck reviewed card by card. Writing a reply stays `paapeos messages reply`.
 - **A games library to browse and play from** ([#108](https://github.com/Mpaape/paapeos/issues/108)): search a library by text, platform, favourites and what plays in a browser, a page at a time, over the API (`GET /api/v1/games/library`), the `games` MCP tool and `paapeos games --search --platform --favourites --playable`. Each title, the newest ones in the games section included, links to the game's page in the library, which plays it and keeps the saves ([ADR 50](docs/adr/0050-playing-games.md)). Favourites are those of the account that owns the library's token.
 - Communications routes can be added, replaced and removed without a restart, with the actions `settings_comms_route_set` and `settings_comms_route_remove`. Channels, their credentials, users and quiet hours stay in the configuration file.
 - Settings, Communications (`/settings/comms`) lists the routes, adds, changes and removes them, sends a test through each channel and leads to the outbox; `paapeos comms routes`, `routes set` and `routes remove` do the same from the terminal.

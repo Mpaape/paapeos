@@ -13,7 +13,7 @@
 use crate::text::{clean, pad, truncate, width};
 use paapeos_core::model::{Health, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{MachineId, TaskId};
-use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Screen, Tone};
+use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Command, Screen, Target, Tone};
 
 /// What a piece of text is, which decides how it looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +74,8 @@ pub enum LineAction {
     Task(TaskId),
     /// Show a machine of the pool.
     Machine(MachineId),
+    /// Open a place over the tab: a conversation, a deck or its review.
+    Place(Target),
     /// Run a call of the action catalog a screen carries (ADR 32): at once,
     /// or after a yes when it asks a question.
     Call {
@@ -84,6 +86,53 @@ pub enum LineAction {
         /// The question to ask first, when it asks one.
         confirm: Option<String>,
     },
+}
+
+/// Whether the terminal interface opens this place with Enter; the others
+/// stay text.
+#[must_use]
+pub fn opens(target: &Target) -> bool {
+    matches!(
+        target,
+        Target::Conversation { .. } | Target::StudyDeck { .. } | Target::StudyReview { .. }
+    )
+}
+
+/// The same blocks with one button a line: a row with several, such as the
+/// grades of a card, becomes one row for each, since Enter presses the one
+/// of its line.
+#[must_use]
+pub fn one_button_a_line(mut blocks: Vec<Block>) -> Vec<Block> {
+    for block in &mut blocks {
+        let Block::Table { rows, .. } = block else {
+            continue;
+        };
+        *rows = std::mem::take(rows)
+            .into_iter()
+            .flat_map(|mut row| {
+                let mut buttons = row
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, cell)| matches!(cell, Cell::Command { .. }))
+                    .map(|(index, _)| index);
+                let Some(first) = buttons.next() else {
+                    return vec![row];
+                };
+                let others: Vec<usize> = buttons.collect();
+                let width = row.len();
+                let below: Vec<Vec<Cell>> = others
+                    .into_iter()
+                    .map(|index| {
+                        let mut line = vec![Cell::text(""); width];
+                        line[first] = std::mem::replace(&mut row[index], Cell::text(""));
+                        line
+                    })
+                    .collect();
+                std::iter::once(row).chain(below).collect()
+            })
+            .collect();
+    }
+    blocks
 }
 
 /// The lines of one table block, with `actions[i]` on the line of row `i`.
@@ -217,7 +266,10 @@ fn cell(cell: &Cell) -> (Vec<Span>, Option<LineAction>) {
         Cell::Code { text } => one(clean(text), Role::Code),
         Cell::Link { text, .. } => one(clean(text), Role::Accent),
         // A place inside paapeOS: its text, as a link's.
-        Cell::Open { text, .. } => one(clean(text), Role::Accent),
+        Cell::Open { text, target } => (
+            vec![Span::new(clean(text), Role::Accent)],
+            opens(target).then(|| LineAction::Place(target.clone())),
+        ),
         Cell::Status { health, label } => {
             let (symbol, role) = health_mark(*health);
             one(format!("{symbol} {}", clean(label)), role)
@@ -234,7 +286,7 @@ fn cell(cell: &Cell) -> (Vec<Span>, Option<LineAction>) {
         Cell::Trend { points, .. } => one(spark(points), Role::Muted),
         Cell::Command { label, command } => {
             let action = match command {
-                paapeos_core::presentation::ui::Command::Call { confirm, .. } => {
+                Command::Call { confirm, .. } => {
                     serde_json::to_value(command)
                         .ok()
                         .map(|json| LineAction::Call {
@@ -366,7 +418,10 @@ fn card(card: &Card, style: CardStyle, out: &mut Vec<Line>) {
             .push(Span::new(format!("  {}", clean(&status.label)), role));
     }
     if card.url.is_none() {
-        title.action = card.module.map(LineAction::Open);
+        title.action = match &card.target {
+            Some(target) if opens(target) => Some(LineAction::Place(target.clone())),
+            _ => card.module.map(LineAction::Open),
+        };
     }
     out.push(title);
     if let Some(subtitle) = &card.subtitle {
