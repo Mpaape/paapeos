@@ -26,6 +26,7 @@ native() { if command -v cygpath > /dev/null; then cygpath -m "$1"; else echo "$
 
 smoke_end() {
   local status=$?
+  set +e
   if [ "$status" != 0 ]; then
     # What the window showed when it went wrong.
     desk_titles > "$SMOKE_OUT/failed-titles.txt" 2>&1
@@ -127,7 +128,8 @@ name = "$SMOKE_SERVICE"
 url = "$SMOKE_SERVICE_URL"
 EOF
   "$BIN/paaped" --config "$(native "$LIVE_DIR/server.toml")" > "$LIVE_DIR/server.log" 2>&1 &
-  live_wait "$SMOKE_SERVICE_URL" 30
+  # Python asks for this machine's name first, which macOS runners answer late.
+  live_wait "$SMOKE_SERVICE_URL" 120
   live_wait "$SMOKE_URL/login" 60
 }
 

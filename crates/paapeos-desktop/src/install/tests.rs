@@ -96,6 +96,24 @@ fn windows_gets_a_start_menu_shortcut_and_its_icon() {
 }
 
 #[test]
+fn a_shortcut_names_the_program_by_its_plain_path() {
+    // As `std::fs::canonicalize` gives it on Windows.
+    let target = |exe: &str| {
+        let plan = plan(System::Windows, &places(Path::new("C:")), Path::new(exe));
+        match &plan.items[1] {
+            Item::Shortcut { target, .. } => target.clone(),
+            other => panic!("expected the shortcut, got {other:?}"),
+        }
+    };
+    assert_eq!(
+        target(r"\\?\C:\Tools\paapeos-desktop.exe"),
+        PathBuf::from(r"C:\Tools\paapeos-desktop.exe")
+    );
+    let share = r"\\?\UNC\server\share\paapeos-desktop.exe";
+    assert_eq!(target(share), PathBuf::from(share));
+}
+
+#[test]
 fn macos_gets_a_bundle_whose_program_is_a_link_to_the_binary() {
     let root = Path::new("/Users/someone");
     let exe = Path::new("/usr/local/bin/paapeos-desktop");
