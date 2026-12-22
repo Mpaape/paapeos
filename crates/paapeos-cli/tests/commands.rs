@@ -1207,9 +1207,11 @@ async fn agents_new_issues_a_credential_that_works_until_it_is_revoked() {
         .await
         .unwrap_err();
     assert_eq!(refused.exit_code(), 3, "refused at once, no restart");
-    // A viewer issues nothing.
+    // A viewer issues nothing above their own role.
     let refused = run(
-        &["--url", &url, "--token", VIEWER, "agents", "new", "x"],
+        &[
+            "--url", &url, "--token", VIEWER, "agents", "new", "x", "--role", "operator",
+        ],
         &config,
     )
     .await
