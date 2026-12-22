@@ -11,6 +11,34 @@ plugins {
 def staging = file(findProperty('paapeosAndroidInputs') ?: '../../target/android-inputs')
 def generated = layout.buildDirectory.dir('generated/wry')
 def abis = ['arm64-v8a': 183, 'x86_64': 62]
+// The version of a release (build.sh); without it, the debug build of ci.yml.
+def released = findProperty('paapeosVersion')
+
+// The number Android compares to tell a newer package, the same as
+// `version_code` in crates/paapeos-cli/src/tv.rs: both are held to
+// version-codes.txt.
+int versionCodeOf(String version) {
+    def parts = version =~ /(\d{1,4})\.(\d{1,2})\.(\d{1,2})(?:-(alpha|beta|rc)(?:\.(\d{1,2}))?)?/
+    def refused = new GradleException("${version} has no Android version code: it is major.minor.patch, " +
+        'minor and patch at most 99, then nothing, -alpha.N or -beta.N (N at most 29) or -rc.N (N at most 38)')
+    if (!parts.matches()) {
+        throw refused
+    }
+    def number = { int group -> (parts.group(group) ?: '0') as int }
+    int stage = 99
+    if (parts.group(4) != null) {
+        def (int first, int last) = [alpha: [0, 29], beta: [30, 59], rc: [60, 98]][parts.group(4)]
+        stage = first + number(5)
+        if (stage > last) {
+            throw refused
+        }
+    }
+    // Android's highest code is 2100000000.
+    if (number(1) > 2099) {
+        throw refused
+    }
+    return Math.max(1, number(1) * 1000000 + number(2) * 10000 + number(3) * 100 + stage)
+}
 
 android {
     namespace 'org.paapeos.android'
@@ -28,10 +56,31 @@ android {
         applicationId 'org.paapeos.android'
         minSdk 28
         targetSdk 35
-        versionCode 1
-        versionName 'debug'
-        ndk {
-            abiFilters.addAll(abis.keySet())
+        versionCode released == null ? 1 : versionCodeOf(released)
+        versionName released ?: 'debug'
+        if (released == null) {
+            ndk {
+                abiFilters.addAll(abis.keySet())
+            }
+        }
+    }
+
+    // A release is one package per architecture. It is left unsigned here:
+    // sign.sh signs it, in a job that builds nothing.
+    buildTypes {
+        release {
+            debuggable false
+            signingConfig null
+        }
+    }
+    if (released != null) {
+        splits {
+            abi {
+                enable true
+                reset()
+                include(*abis.keySet())
+                universalApk false
+            }
         }
     }
 
@@ -125,6 +174,17 @@ tasks.register('verifyDebugApk') {
                     ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).getShort(18) != machine) {
                     throw new GradleException("Incorrect ELF architecture in ${path}")
                 }
+            }
+        }
+    }
+}
+
+tasks.register('verifyVersionCodes') {
+    doLast {
+        file('version-codes.txt').readLines().findAll { it.trim() && !it.startsWith('#') }.each { line ->
+            def (version, code) = line.trim().split(' ')
+            if (versionCodeOf(version) != (code as int)) {
+                throw new GradleException("${version} has the code ${versionCodeOf(version)} here and ${code} in version-codes.txt")
             }
         }
     }
