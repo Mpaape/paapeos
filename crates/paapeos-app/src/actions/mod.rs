@@ -468,7 +468,7 @@ impl Service {
             .filter(|spec| self.offers(&spec.id))
             .collect();
         if let Some(apps) = self.installed_apps().filter(|apps| apps.enabled()) {
-            if let Ok(list) = apps.list().await {
+            if let Ok(list) = apps.operable().await {
                 let mut list = list;
                 list.sort_by(|a, b| a.id().as_str().cmp(b.id().as_str()));
                 specs.extend(list.iter().flat_map(app_actions));

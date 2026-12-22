@@ -19,16 +19,19 @@
 //!
 //! [`Notifier`] is the notification centre's subscriber: it delivers each
 //! event to the people subscribed to its topic, and moves its cursor in the
-//! same store transaction.
+//! same store transaction. Whom an event may be told to is for
+//! [`Readers`] to say.
 
+use paapeos_core::access::{AccessPolicy, Subject};
 use paapeos_core::apps::{AppId, NotifyMode};
 use paapeos_core::async_trait;
 use paapeos_core::events::{Event, EventKind, EventPage, Notification, Topic, SUBSCRIPTIONS_MAX};
 use paapeos_core::ports::{
     AppStore, Clock, EventLog, EventSink, NotificationStore, ProviderError, ProviderResult,
 };
+use paapeos_core::roster::Roster;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use tokio::sync::{watch, Semaphore};
 
 /// The most events one page of the log holds.
@@ -317,6 +320,7 @@ pub struct Notifier {
     bus: Arc<Bus>,
     store: Arc<dyn NotificationStore>,
     apps: Option<Arc<dyn AppStore>>,
+    readers: Arc<Readers>,
 }
 
 impl Notifier {
@@ -329,7 +333,53 @@ impl Notifier {
         store: Arc<dyn NotificationStore>,
         apps: Option<Arc<dyn AppStore>>,
     ) -> Notifier {
-        Notifier { bus, store, apps }
+        Notifier {
+            readers: Arc::new(Readers::new(None, apps.clone())),
+            bus,
+            store,
+            apps,
+        }
+    }
+
+    /// Who the people are, to know what a subscriber may be told: the rules
+    /// of `[access]` then follow each one's role and grants (ADR 49).
+    /// Without it, of what has a rule somebody is told only what the rule
+    /// grants their name.
+    #[must_use]
+    pub fn with_roster(mut self, roster: Arc<RwLock<Roster>>) -> Notifier {
+        self.readers = Arc::new(Readers::new(Some(roster), self.apps.clone()));
+        self
+    }
+
+    /// The rules of `[access]` from now on, for the event log, its streams,
+    /// the notifications and the relay that shares these
+    /// [`readers`](Self::readers).
+    pub fn set_access(&self, policy: AccessPolicy) {
+        self.readers.set_access(policy);
+    }
+
+    /// Whom an event may be told to.
+    #[must_use]
+    pub fn readers(&self) -> &Arc<Readers> {
+        &self.readers
+    }
+
+    /// A page of the event log as `subject` may read it: at most `limit`
+    /// events after `after`, without those they may not be told of. It may
+    /// be empty and still move [`EventPage::next`].
+    ///
+    /// # Errors
+    ///
+    /// When the log or the app store cannot be read.
+    pub async fn read(
+        &self,
+        subject: &Subject<'_>,
+        after: u64,
+        limit: usize,
+    ) -> ProviderResult<EventPage> {
+        let mut page = self.bus.read(after, limit).await?;
+        page.events = self.readers.shown(subject, page.events).await?;
+        Ok(page)
     }
 
     /// The bus it reads.
@@ -365,8 +415,8 @@ impl Notifier {
         }
     }
 
-    /// Who receives `event`: everyone subscribed to its topic, when its
-    /// topic may notify at all.
+    /// Who receives `event`: everyone subscribed to its topic who may be
+    /// told of it, when its topic may notify at all.
     async fn recipients(&self, event: &Event) -> ProviderResult<Vec<String>> {
         if let EventKind::AppEvent { app, event: id, .. } = &event.kind {
             if !self.may_notify(app, id.as_str()).await? {
@@ -376,14 +426,18 @@ impl Notifier {
         let Some(topic) = event.kind.topic() else {
             return Ok(Vec::new());
         };
-        Ok(self
-            .store
-            .subscribers()
-            .await?
-            .into_iter()
-            .filter(|(_, topics)| topics.contains(&topic))
-            .map(|(user, _)| user)
-            .collect())
+        let mut users = Vec::new();
+        for (user, topics) in self.store.subscribers().await? {
+            if topics.contains(&topic)
+                && self
+                    .readers
+                    .tells(&self.readers.subscriber(&user), &event.kind)
+                    .await?
+            {
+                users.push(user);
+            }
+        }
+        Ok(users)
     }
 
     /// Delivers every event after the store's cursor, page by page, and
@@ -475,7 +529,40 @@ impl Notifier {
             .map_err(|error| SubscriptionError::Unavailable(error.to_string()))
     }
 
-    /// The newest `limit` notifications of `user` and how many are unread.
+    /// The newest `limit` notifications of `user` and how many are unread,
+    /// as `subject`, who reads them, may be told now: one delivered before a
+    /// rule hid its service is no longer among them.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    pub async fn list_for(
+        &self,
+        subject: &Subject<'_>,
+        user: &str,
+        unread_only: bool,
+        limit: usize,
+    ) -> ProviderResult<(Vec<Notification>, u64)> {
+        let all = self
+            .store
+            .notifications(user, false, NOTIFICATIONS_KEPT)
+            .await?;
+        let reader = self.readers.caller(subject);
+        let mut list = self
+            .readers
+            .keep(&reader, all, |one| &one.event.kind)
+            .await?;
+        let unread = list.iter().filter(|one| !one.read).count() as u64;
+        if unread_only {
+            list.retain(|one| !one.read);
+        }
+        list.truncate(limit.clamp(1, NOTIFICATIONS_KEPT));
+        Ok((list, unread))
+    }
+
+    /// The newest `limit` notifications of `user` and how many are unread,
+    /// whatever the rules say. A front end asks
+    /// [`list_for`](Self::list_for).
     ///
     /// # Errors
     ///
@@ -505,7 +592,9 @@ impl Notifier {
 }
 
 mod pool;
+mod readers;
 #[cfg(test)]
 mod tests;
 
 pub use pool::{publishing_pool, PublishingAuditLog, PublishingPoolStore};
+pub use readers::Readers;

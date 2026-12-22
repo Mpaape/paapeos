@@ -200,9 +200,11 @@ pub(crate) async fn api_whoami(Extension(caller): Extension<Caller>) -> Json<ser
     }))
 }
 
-/// The audit log, newest first.
+/// The audit log, newest first: their own actions alone for a caller some
+/// service, app or link is hidden from (ADR 49).
 pub(crate) async fn api_audit(
     State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
     Query(query): Query<AuditQuery>,
 ) -> Json<Section<Vec<AuditEvent>>> {
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
@@ -213,7 +215,12 @@ pub(crate) async fn api_audit(
         since: query.since,
         outcome: query.outcome,
     };
-    Json(state.service.audit_query(&filter, limit).await)
+    Json(
+        state
+            .service
+            .audit_for(&caller.asker(), &filter, limit)
+            .await,
+    )
 }
 
 /// The query of `/api/v1/audit`: how many, and what to keep (see

@@ -48,5 +48,31 @@ paapeos notifications subscribe       # subscribe to nothing again
 | `tasks` | a task of the pool finished |
 | `app:<id>` | that app's events, when it was granted `notify` and declares the event `opt_in` |
 
+## What the rules of access leave out
+
+With rules under [`[access]`](../reference/configuration.md#access), nobody is
+told of what is hidden from them, in the log, the stream, the notifications and
+the messages of `[[comms.events]]`:
+
+| Event | Who is told |
+|---|---|
+| a service or an app changed health; an app was installed, updated, removed, enabled or disabled | who may `discover` it |
+| an app's own event | who may `read` the app |
+| an audited action ended | who carried it out, and those from whom nothing is hidden |
+| a task of the pool finished | everyone, as before |
+
+- The rules are those of the moment. After a change, a stream already open stops
+  naming the service, and so do the notifications you already had.
+- A page may hold fewer events than you asked for, or none: go on from its
+  `next`.
+- Somebody who signs in with the identity provider and is not in `[people]` is
+  notified of what has a rule only when the rule names them; `household` is not
+  enough. An e-mail address in `[[comms.events]]` is told of nothing that has a
+  rule, nor of any action once there are rules.
+- Without rules, the only change is that a member, who sees no service, is not
+  told of theirs, and that an app is not named to whom its audience leaves out.
+
+## Read them
+
 Each person keeps their 500 newest notifications. An AI agent reads them
 with the MCP tools `notifications` and `notifications_read`.
