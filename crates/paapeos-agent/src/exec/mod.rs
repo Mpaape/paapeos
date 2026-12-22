@@ -352,8 +352,8 @@ pub enum Ended {
 
 /// Runs `prepared` until it ends, its time limit passes, its lease runs
 /// out, or `control` says to stop it, and kills its whole process tree in
-/// every case but a clean exit (and even then, what it left behind in its
-/// process group). Its output goes to `log`. `on_start` gets the program's
+/// every case but a clean exit (and even then, what it left behind, see
+/// [`tree`]). Its output goes to `log`. `on_start` gets the program's
 /// process id once it runs.
 pub async fn supervise(
     prepared: &Prepared,
@@ -377,8 +377,7 @@ pub async fn supervise(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    tree::isolate(&mut command);
-    let mut child = match command.spawn() {
+    let mut child = match tree::TaskTree::spawn(command) {
         Ok(child) => child,
         Err(error) => {
             return Ended::NotStarted(format!("cannot start {}: {error}", line.program.display()))
@@ -388,12 +387,10 @@ pub async fn supervise(
     on_start(pid);
     let readers = [
         child
-            .stdout
-            .take()
+            .take_stdout()
             .map(|out| tokio::spawn(pump(out, LogStream::Stdout, log.clone()))),
         child
-            .stderr
-            .take()
+            .take_stderr()
             .map(|err| tokio::spawn(pump(err, LogStream::Stderr, log.clone()))),
     ];
 
@@ -434,22 +431,18 @@ pub async fn supervise(
             let which = if graceful { &stop.graceful } else { &stop.kill };
             run_quietly(which, grace + Duration::from_secs(10)).await;
         }
-        if let Some(pid) = pid {
-            // Windows has no polite request to stop: it is killed at once.
-            if graceful && cfg!(unix) {
-                tree::terminate(pid);
-                if tokio::time::timeout(grace, child.wait()).await.is_err() {
-                    logs::note(&log, "it did not stop within the grace period: killed");
-                }
+        // Windows has no polite request to stop: it is killed at once.
+        if graceful && cfg!(unix) {
+            child.terminate();
+            if tokio::time::timeout(grace, child.wait()).await.is_err() {
+                logs::note(&log, "it did not stop within the grace period: killed");
             }
-            tree::kill(pid).await;
         }
-        let _ = child.start_kill();
-        let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
-    } else if let Some(pid) = pid {
-        // What it left behind in its group does not outlive the attempt.
-        tree::kill(pid).await;
     }
+    // Also after a clean exit: what the program left behind (in its group,
+    // or on Windows its job) does not outlive the attempt.
+    child.kill();
+    let _ = tokio::time::timeout(Duration::from_secs(5), child.gone()).await;
     if let Some(stop) = &prepared.stop {
         run_quietly(&stop.cleanup, Duration::from_secs(30)).await;
     }

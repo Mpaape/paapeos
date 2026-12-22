@@ -24,8 +24,10 @@ script. Paste it on the machine. The token is valid once, for one machine,
 | Windows, with winget | the release's `paapeOS.Agent*.yaml`, once submitted to winget-pkgs: `winget install paapeOS.Agent`; then `paapeos-agent install` as with the MSI | the MSI | `winget uninstall paapeOS.Agent` |
 | Debian, Ubuntu | `apt install ./paapeos-agent_<version>_<arch>.deb` ([how-to](../how-to/install-on-debian.md#a-machine-of-the-pool)) | `/usr/bin/paapeos-agent`, the account, its directory, `paapeos-agent.service` (not started until the machine joined) | `apt purge paapeos-agent` |
 | Fedora, RHEL and their families (Rocky, Alma) | `dnf install ./paapeos-agent-<version>-1.<arch>.rpm`, then join as for Debian | as for Debian | `dnf remove paapeos-agent` (the directory goes too; the account stays) |
-| macOS or Linux, with Homebrew | the release's `paapeos-agent.rb` in a tap: `brew install <tap>/paapeos-agent`, then `sudo paapeos-agent install --url <server>` | the agent in Homebrew's prefix; the service once `install` ran | `sudo paapeos-agent uninstall --purge`, then `brew uninstall paapeos-agent` |
+| Debian, Ubuntu, Fedora, RHEL families, from the package repository (published from the first release signed with the project's key) | [add the repository](../how-to/install-on-debian.md#from-the-package-repository), then `apt install paapeos-agent` or `dnf install paapeos-agent` | as the package above; upgrades come with the system's own | `apt purge paapeos-agent` or `dnf remove paapeos-agent` |
+| macOS or Linux, with Homebrew | `brew tap mpaape/paapeos https://github.com/Mpaape/paapeos`, `brew trust mpaape/paapeos`, then `brew install mpaape/paapeos/paapeos-agent`, then `sudo paapeos-agent install --url <server>` | the agent in Homebrew's prefix; the service once `install` ran | `sudo paapeos-agent uninstall --purge`, then `brew uninstall paapeos-agent` |
 | Any, by hand | the archive of the release, checked ([verify a release](../how-to/verify-a-release.md)), then `paapeos-agent install` ([enrol a machine](../how-to/enroll-a-machine.md)) | as the lines | `paapeos-agent uninstall --purge` |
+| Linux with systemd: an agent that upgrades itself (releases after 0.13.0) | `sudo paapeos-agent install --upgrades patch` (or `minor`, `any`), where the machine's owner allows it ([Upgrades](agent.md#upgrades)) | `paapeos-agent-upgrade.path` and `.service`, which take only a newer release signed by the project | `sudo paapeos-agent install --upgrades off` |
 
 ### The lines
 
@@ -109,7 +111,8 @@ use whenever there is one.
 | Fedora, RHEL and their families | `dnf install ./paapeos-server-<version>-1.<arch>.rpm ./paapeos-<version>-1.<arch>.rpm` | as for Debian | `dnf remove paapeos-server paapeos` (an edited configuration is kept as `config.toml.rpmsave`) |
 | Any Linux, macOS, Windows | the static binary (`paaped-<arch>`, or the archive of `paapeos`), then `sudo paaped install` | `paaped` as a service of the system ([run with systemd](../how-to/run-with-systemd.md)) | `sudo paaped uninstall --purge` |
 | A container | `ghcr.io/<owner>/paapeos:<version>` ([Compose](../tutorials/first-deploy-compose.md), [Kubernetes](../tutorials/first-deploy-kubernetes.md)) | the image | remove the deployment |
-| macOS or Linux, with Homebrew | the release's `paapeos.rb` in a tap: `brew install <tap>/paapeos` | the command, its manual pages and completions | `brew uninstall paapeos` |
+| Debian, Ubuntu, Fedora, RHEL families, from the package repository (published from the first release signed with the project's key) | [add the repository](../how-to/install-on-debian.md#from-the-package-repository), then `apt install paapeos paapeos-server` or `dnf install paapeos paapeos-server` | as the packages above; upgrades come with the system's own | `apt purge` or `dnf remove` as above |
+| macOS or Linux, with Homebrew | `brew tap mpaape/paapeos https://github.com/Mpaape/paapeos`, `brew trust mpaape/paapeos`, then `brew install mpaape/paapeos/paapeos` | the command, its manual pages and completions | `brew uninstall paapeos` |
 
 The Debian and RPM `paapeos-server` packages start with token sign-in, not
 open authentication. On the first install each creates
@@ -119,6 +122,22 @@ it as root to sign in, for example with
 `paapeos --url http://127.0.0.1:8080 --token-file /etc/paapeos/operator.token status`.
 systemd gives the service its own credential copy; the root-only file is not
 readable by other local users.
+
+The repository is its own Homebrew tap: the formulas are in `Formula/`, and
+`brew upgrade` brings the release they name. Homebrew asks you to trust a tap
+that is not its own before it installs from it.
+
+## The desktop client
+
+The files are in the releases after 0.13.0, and none is signed by Microsoft or
+Apple ([how-to](../how-to/run-the-desktop-client.md#download-and-install-it)).
+
+| System | What to run | What it installs | How to remove it |
+|---|---|---|---|
+| Windows 10 and 11 (`x86_64`) | the installer `paapeos-desktop-<version>-x86_64.msi` | the program in `C:\Program Files\paapeOS Desktop` and **paapeOS** in the Start menu | *Apps and features*, or `msiexec /x paapeos-desktop-<version>-x86_64.msi`, after signing the device out |
+| Windows, with winget | the release's `paapeOS.Desktop*.yaml`, once submitted to winget-pkgs: `winget install paapeOS.Desktop` | the MSI | `winget uninstall paapeOS.Desktop` |
+| Windows, macOS, or Linux on x86-64 with glibc 2.35 and WebKitGTK 4.1, by hand | the archive `paapeos-desktop-<version>-<target>.zip` or `.tar.gz`, checked, then `paapeos-desktop install` | the program where you put it, and a menu entry for you alone | `paapeos-desktop uninstall`, then delete the program |
+| macOS, with Homebrew (once a release's `paapeos-desktop.rb` is in `Formula/`) | `brew tap mpaape/paapeos https://github.com/Mpaape/paapeos`, `brew trust mpaape/paapeos`, then `brew install mpaape/paapeos/paapeos-desktop`, then `paapeos-desktop install` | the program in Homebrew's prefix, and `~/Applications/paapeOS.app` | `paapeos-desktop uninstall`, then `brew uninstall paapeos-desktop` |
 
 ## The Android client
 
@@ -130,13 +149,13 @@ readable by other local users.
 
 Planned separately (ADR 43), and not done by this release:
 
-- an agent that upgrades itself on macOS, Windows or OpenRC; with systemd it
-  does, where its owner allows it ([Upgrades](agent.md#upgrades));
-- a signed macOS package (`.pkg`);
-- an MSI of the desktop application (there is none yet; only the agent has
-  one);
-- the install scripts as files of a release: only a paapeOS server serves
-  them, filled in from a release it checked;
-- a published Homebrew tap and a winget entry: the release carries the
-  files, and submitting them is the maintainers' choice;
-- packages for televisions.
+- a signed macOS package (`.pkg`): it needs a paid Apple developer account,
+  which the project's owner would have to buy;
+- paapeOS in winget's own catalogue: submitting the release's manifests to
+  winget-pkgs is a pull request from a person's account, which a maintainer
+  opens;
+- code-signing certificates for the Windows and macOS programs: the project's
+  owner would have to buy them; until then the systems warn, and the signed
+  `SHA256SUMS` is what proves the files;
+- an agent that upgrades itself on macOS, Windows or OpenRC: it has to be
+  written ([ADR 53](../adr/0053-agent-upgrades.md)); with systemd it does.

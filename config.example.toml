@@ -586,12 +586,17 @@ machine_labels = { trust = "builds" }
 # enabled = true
 # apply = false
 # notify = ["ana"]                 # the monthly summary, through [comms]
+# index_hours = 12                 # hours between two looks at the indexes
 # [updates.sources]
 # registries = true                # newer tags and digests
 # image_contents = true            # read images' layers for their packages
 # osv = true                       # advisories from OSV.dev
 # kev = true                       # CISA's known exploited catalogue
 # epss = true                      # FIRST's exploit prediction
+# index = true                     # the project's index of apps and programs
+# [[updates.indexes]]              # somebody else's index: not signed
+# id = "house"                     # the id its file says
+# address = "https://downloads.example.org/index.json"
 # [updates.window]                 # the monthly window
 # week = 1
 # weekday = "sun"
@@ -619,6 +624,8 @@ machine_labels = { trust = "builds" }
 # [[updates.registries]]
 # host = "registry.example.org"
 # token_file = "/run/secrets/registry-token"
+# [updates.limits]
+# file_mib = 512                   # the largest file of an index downloaded
 
 # One document for AI agents at /api/v1/context: your notes, then the live
 # state of every module. Put in the notes what an agent cannot find out alone.

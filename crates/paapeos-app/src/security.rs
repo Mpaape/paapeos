@@ -7,13 +7,14 @@ use crate::{ActionError, Admission, Cached, Service};
 use paapeos_core::access::Level;
 use paapeos_core::exposure::certs::{judge, Authority, IssuerKind, Served};
 use paapeos_core::exposure::enforce::{
-    ApplyAnswer, ApplyOutcome, ApplyRequest, Plan, Refusal, Target,
+    ApplyAnswer, ApplyOutcome, ApplyRequest, Plan, ReachEnforcer, Refusal, Target,
 };
 use paapeos_core::exposure::reach::{
-    compare, signs_in, Declaration, DeclareRequest, Observations, Published, Reach, Subject,
+    compare, signs_in, Declaration, DeclareRequest, Observations, Published, Reach, Route, Subject,
 };
 use paapeos_core::exposure::{concerns, Certificates, IssuerSource, Settings, View};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
+use paapeos_core::network::Source;
 use paapeos_core::ports::StateStore;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -620,25 +621,20 @@ impl Service {
             request.reach.map_or("declared", Reach::slug)
         );
         self.admit(actor, APPLY_ACTION, &target_text).await?;
-        let checked = self.check_apply(actor, request);
-        let enforcer = match checked {
-            Ok(enforcer) => enforcer,
-            Err(error) => {
-                return Err(self
-                    .refuse(actor, APPLY_ACTION, &target_text, error)
-                    .await?)
-            }
-        };
+        if let Err(error) = self.check_apply(actor, request) {
+            return Err(self
+                .refuse(actor, APPLY_ACTION, &target_text, error)
+                .await?);
+        }
         // Taken before the change is computed, so it is computed over what
         // the one before left.
         let mut one_at_a_time = None;
         if request.confirm {
             let problem = match self.security.apply_lock.clone().try_lock_owned() {
-                Err(_) => Some("another change is still being checked"),
+                Err(_) => Some("another change is still being checked".to_string()),
                 Ok(guard) => {
                     one_at_a_time = Some(guard);
-                    (!self.put_back_pending().await)
-                        .then_some("an earlier change could not be put back yet")
+                    self.put_back_pending().await.err()
                 }
             };
             if let Some(problem) = problem {
@@ -648,7 +644,7 @@ impl Service {
                     .await?);
             }
         }
-        self.apply_checked(actor, request, enforcer, target_text, one_at_a_time)
+        self.apply_checked(actor, request, target_text, one_at_a_time)
             .await
     }
 
@@ -658,7 +654,6 @@ impl Service {
         &self,
         actor: &Principal,
         request: &ApplyRequest,
-        enforcer: Arc<dyn paapeos_core::exposure::enforce::ReachEnforcer>,
         target_text: String,
         one_at_a_time: Option<tokio::sync::OwnedMutexGuard<()>>,
     ) -> Result<ApplyAnswer, ExposureError> {
@@ -691,15 +686,16 @@ impl Service {
             routes: service.routes.clone(),
             namespaces: self.security.settings.allow_namespaces.clone(),
         };
-        let planned = match early {
-            Some(refusal) => Ok(Ok(Plan {
+        let chosen = early.map_or_else(|| self.enforcer_of(&target.routes), Err);
+        let planned = match &chosen {
+            Err(refusal) => Ok(Ok(Plan {
                 service: request.service.clone(),
                 reach,
                 changes: Vec::new(),
-                refusal: Some(refusal),
+                refusal: Some(refusal.clone()),
                 cut_off: Vec::new(),
             })),
-            None => tokio::time::timeout(self.limit, enforcer.plan(&target)).await,
+            Ok(enforcer) => tokio::time::timeout(self.limit, enforcer.port.plan(&target)).await,
         };
         let plan = match planned {
             Ok(Ok(plan)) => plan,
@@ -748,7 +744,7 @@ impl Service {
         if !request.confirm {
             return Ok(answer(ApplyOutcome::Planned, Vec::new()));
         }
-        let Some(prober) = self.security.prober.clone() else {
+        let (Some(prober), Ok(enforcer)) = (self.security.prober.clone(), chosen) else {
             return Err(refused("nothing could check afterwards", "service"));
         };
         let Some(audit) = self.audit_log.clone() else {
@@ -779,7 +775,8 @@ impl Service {
         .await?;
         let run = Run {
             _one_at_a_time: one_at_a_time,
-            enforcer,
+            source: enforcer.id.clone(),
+            enforcer: enforcer.port.clone(),
             prober,
             audit,
             store: self.security.store.clone(),
@@ -813,26 +810,39 @@ impl Service {
     /// (the server stopped in between). Called once at start.
     pub async fn recover_reach(&self) {
         let _one_at_a_time = self.security.apply_lock.lock().await;
-        self.put_back_pending().await;
+        // What is left is said to whoever applies the next change.
+        let _ = self.put_back_pending().await;
     }
 
-    /// Puts back the change kept as not settled, if there is one. Whether
-    /// nothing is left to put back. Called with the apply lock held.
-    async fn put_back_pending(&self) -> bool {
+    /// Puts back the change kept as not settled, if there is one; the error
+    /// says why one is left. Called with the apply lock held.
+    async fn put_back_pending(&self) -> Result<(), String> {
+        let left = || Err("an earlier change could not be put back yet".to_string());
         let Some(store) = &self.security.store else {
-            return true;
+            return Ok(());
         };
         let bytes = match store.get(PENDING_KEY).await {
             Ok(Some(bytes)) => bytes,
-            Ok(None) => return true,
-            Err(_) => return false,
+            Ok(None) => return Ok(()),
+            Err(_) => return left(),
         };
-        let (Some(enforcer), Some(audit)) = (self.providers.enforcers.first(), &self.audit_log)
-        else {
-            return false;
+        let enforcers = &self.providers.enforcers;
+        let (false, Some(audit)) = (enforcers.is_empty(), &self.audit_log) else {
+            return left();
         };
         let Ok(pending) = serde_json::from_slice::<Pending>(&bytes) else {
-            return store.delete(PENDING_KEY).await.is_ok();
+            return store.delete(PENDING_KEY).await.or_else(|_| left());
+        };
+        // Only the source that wrote it can put it back. One kept before
+        // sources were is of the only enforcer there was.
+        let Some(enforcer) = enforcers
+            .iter()
+            .find(|own| pending.source.is_empty() || own.id == pending.source)
+        else {
+            return Err(format!(
+                "an earlier change waits for its source {:?}, which is not configured or cannot apply a reach",
+                pending.source
+            ));
         };
         let outcome =
             match tokio::time::timeout(self.limit, enforcer.port.undo(&pending.plan)).await {
@@ -848,14 +858,35 @@ impl Service {
         let _ = audit
             .record(Self::event(&actor, UNDO_ACTION, &pending.target, outcome))
             .await;
-        restored && store.delete(PENDING_KEY).await.is_ok()
+        if restored && store.delete(PENDING_KEY).await.is_ok() {
+            Ok(())
+        } else {
+            left()
+        }
     }
 
-    fn check_apply(
-        &self,
-        actor: &Principal,
-        request: &ApplyRequest,
-    ) -> Result<Arc<dyn paapeos_core::exposure::enforce::ReachEnforcer>, ExposureError> {
+    /// The enforcer that writes to what carries `routes`: the one of the
+    /// source that reported them, never another product's.
+    fn enforcer_of(&self, routes: &[Route]) -> Result<&Source<dyn ReachEnforcer>, Refusal> {
+        let Some(first) = routes.first() else {
+            return Err(Refusal::RoutesNotKnown);
+        };
+        let mut sources: Vec<String> = routes.iter().map(|r| r.source.clone()).collect();
+        sources.sort();
+        sources.dedup();
+        if sources.len() > 1 {
+            return Err(Refusal::SeveralSources { sources });
+        }
+        self.providers
+            .enforcers
+            .iter()
+            .find(|own| own.id == first.source)
+            .ok_or_else(|| Refusal::ProxyNotSupported {
+                route: first.name.clone(),
+            })
+    }
+
+    fn check_apply(&self, actor: &Principal, request: &ApplyRequest) -> Result<(), ExposureError> {
         if !self.security.settings.apply {
             return Err(ExposureError::Refused {
                 reason: Refusal::Off.slug().replace('_', " ")
@@ -886,16 +917,13 @@ impl Service {
                 "service",
             ));
         }
-        self.providers
-            .enforcers
-            .first()
-            .map(|source| source.port.clone())
-            .ok_or_else(|| {
-                refused(
-                    "no source can apply a reach: a cluster is needed",
-                    "service",
-                )
-            })
+        if self.providers.enforcers.is_empty() {
+            return Err(refused(
+                "no source can apply a reach: a cluster is needed",
+                "service",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -906,6 +934,10 @@ pub const PENDING_KEY: &str = "exposure/pending";
 /// A change written and not yet checked.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Pending {
+    /// The id of the source whose enforcer wrote it; empty in a record kept
+    /// before there could be several.
+    #[serde(default)]
+    source: String,
     actor: String,
     target: String,
     plan: Plan,
@@ -915,7 +947,9 @@ struct Pending {
 struct Run {
     /// Held until the change settles, even when the caller gave up.
     _one_at_a_time: Option<tokio::sync::OwnedMutexGuard<()>>,
-    enforcer: Arc<dyn paapeos_core::exposure::enforce::ReachEnforcer>,
+    /// The id of the source `enforcer` is of.
+    source: String,
+    enforcer: Arc<dyn ReachEnforcer>,
     prober: Arc<dyn paapeos_core::exposure::reach::PageProber>,
     audit: Arc<dyn paapeos_core::ports::AuditLog>,
     store: Option<Arc<dyn StateStore>>,
@@ -978,6 +1012,7 @@ impl Run {
     async fn go(self) -> (ApplyOutcome, Vec<AuditEvent>) {
         let mut events = Vec::new();
         let pending = Pending {
+            source: self.source.clone(),
             actor: self.actor.name.clone(),
             target: self.target.clone(),
             plan: self.plan.clone(),

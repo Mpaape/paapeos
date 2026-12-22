@@ -64,6 +64,30 @@ take their texts from `locales/` in the system's language, and follow the
 desktop client's pages. They are heard only while one of them is shown:
 a page of the server cannot send the client elsewhere.
 
+**An invitation opened in the browser** (amended for issue 72). An
+invitation's QR code opens its page (ADR 40) in the phone's browser, because
+no application can prove to Android that it owns the address of every house.
+On Android, at an HTTPS address, the page's script offers to hand the
+invitation to the application with an `intent:` address that names the
+package `org.paapeos.android`, so no other application receives it:
+`paapeos://<server>/device/enrol/<ticket>` once Android has read it. The
+fragment of an `intent:` address is the instruction to Android, so the ticket
+is the end of the path. The browser never requests such an address from a
+server: the scheme is the application's own, not `https`, so that a browser
+that does not find the application has nothing to fall back to. The
+script builds the address on the phone; the server sends only the package's
+name. The application reads it as the same entry as the invitation's link,
+always over HTTPS, shows it in its form and waits for the person. Any
+application may send such an address, as it may share a link, so opening one
+redeems nothing. Some versions of Android may write the addresses they open to the
+phone's own system log, which only the system and a debugging computer read;
+the ticket there works once, for minutes.
+
+Android hands the address that opened an application over again when it
+recreates it, after a restart for example. The digest of the last invitation
+the device used up is kept beside the server's address, and that invitation
+is passed over, so the application goes to its server.
+
 ## Consequences
 
 - A device can restore its sign-in after the Android process or phone
@@ -81,6 +105,11 @@ a page of the server cannot send the client elsewhere.
 
 ## Alternatives
 
+- Android's verified links open an application without a browser between, but
+  only for host names fixed in the package, and each house has its own.
+- An `intent:` address with the scheme `https` would need no new scheme, but
+  a browser may load it as a page, and the ticket in its path would reach the
+  server.
 - A browser profile could keep a cookie, but the credential would live
   in page-facing storage and would be outside the native client's vault
   rules.

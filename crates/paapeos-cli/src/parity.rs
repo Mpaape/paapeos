@@ -16,6 +16,9 @@ pub enum Tui {
     /// A tab per declared section, after the modules' tabs: what the
     /// section shows first, then its apps.
     Section,
+    /// A conversation, a deck or a review, opened with Enter over its tab,
+    /// and what its screen's buttons do.
+    Opened,
     /// Not in the terminal interface; the reason.
     Gap(&'static str),
 }
@@ -76,15 +79,15 @@ const WORKLOAD: &str = "no screen of its own yet; paapeos workload, with --logs 
 /// Why the communications layer is a command only.
 const COMMS: &str = "the outbox is a screen of the web and the shell; in the terminal, paapeos comms, which asks first before it sends";
 
-/// Why one conversation is a command only.
-const MESSAGES: &str = "the interface lists your conversations; paapeos messages show, read and reply open, mark and answer one";
+/// Why writing a reply is a command only.
+const REPLY: &str =
+    "the interface opens a conversation and marks it read, but has no text box; paapeos messages reply answers";
 
 /// Why a folder, a search and a download are commands only.
 const FILES: &str = "the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads";
 
-/// Why changing decks is a command only.
-const STUDY: &str =
-    "the interface shows your decks and what is due; paapeos study adds, reviews and removes";
+/// Why writing decks and cards is a command only.
+const STUDY: &str = "the interface opens, reviews and deletes a deck, but has no text box; paapeos study new, add and delete-card";
 /// Why acting on updates is a command only.
 const UPDATES: &str =
     "the Updates tab shows what is available and when; paapeos updates acts, and any action runs with paapeos actions run";
@@ -186,9 +189,9 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/pool/tasks/new", "tasks run", Tui::Gap(ACTS_ON_THE_POOL)),
     entry("GET", "/studio/{part}", "studio", Tui::Module("studio")),
     entry("GET", "/files/{source}", "files ls", Tui::Gap(FILES)),
-    entry("GET", "/messages/{inbox}/thread", "messages show", Tui::Gap(MESSAGES)),
-    entry("GET", "/study/decks/{deck}", "study cards", Tui::Gap(STUDY)),
-    entry("GET", "/study/decks/{deck}/review", "study review", Tui::Gap(STUDY)),
+    entry("GET", "/messages/{inbox}/thread", "messages show", Tui::Opened),
+    entry("GET", "/study/decks/{deck}", "study cards", Tui::Opened),
+    entry("GET", "/study/decks/{deck}/review", "study review", Tui::Opened),
     entry("GET", "/outbox", "comms outbox", Tui::Gap(COMMS)),
     entry("GET", "/settings", "settings show", Tui::Module("settings")),
     entry("GET", "/settings/{part}", "settings open", Tui::Module("settings")),
@@ -664,7 +667,7 @@ pub const ROUTES: &[Entry] = &[
         "POST",
         "/api/v1/ui/open",
         "open",
-        Tui::Gap("the terminal interface opens a task with Enter on the Pool tab; any other place opens with paapeos open"),
+        Tui::Opened,
     ),
     entry(
         "POST",
@@ -744,12 +747,12 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/study", "study", Tui::Module("study")),
     entry("GET", "/api/v1/study/ui", "study", Tui::Module("study")),
     entry("POST", "/api/v1/study/decks", "study new", Tui::Gap(STUDY)),
-    entry("DELETE", "/api/v1/study/decks/{id}", "study delete-deck", Tui::Gap(STUDY)),
-    entry("GET", "/api/v1/study/decks/{id}/cards", "study cards", Tui::Gap(STUDY)),
+    entry("DELETE", "/api/v1/study/decks/{id}", "study delete-deck", Tui::Opened),
+    entry("GET", "/api/v1/study/decks/{id}/cards", "study cards", Tui::Opened),
     entry("POST", "/api/v1/study/decks/{id}/cards", "study add", Tui::Gap(STUDY)),
-    entry("GET", "/api/v1/study/decks/{id}/due", "study due", Tui::Gap(STUDY)),
-    entry("GET", "/api/v1/study/decks/{id}/due/ui", "study due", Tui::Gap(STUDY)),
-    entry("POST", "/api/v1/study/cards/{id}/review", "study review", Tui::Gap(STUDY)),
+    entry("GET", "/api/v1/study/decks/{id}/due", "study due", Tui::Opened),
+    entry("GET", "/api/v1/study/decks/{id}/due/ui", "study due", Tui::Opened),
+    entry("POST", "/api/v1/study/cards/{id}/review", "study review", Tui::Opened),
     entry("DELETE", "/api/v1/study/cards/{id}", "study delete-card", Tui::Gap(STUDY)),
     entry("GET", "/api/v1/files", "files", Tui::Module("files")),
     entry("GET", "/api/v1/files/ui", "files", Tui::Module("files")),
@@ -763,25 +766,25 @@ pub const ROUTES: &[Entry] = &[
         "GET",
         "/api/v1/messages/{inbox}/thread",
         "messages show",
-        Tui::Gap(MESSAGES),
+        Tui::Opened,
     ),
     entry(
         "GET",
         "/api/v1/messages/{inbox}/thread/ui",
         "messages show",
-        Tui::Gap(MESSAGES),
+        Tui::Opened,
     ),
     entry(
         "POST",
         "/api/v1/messages/{inbox}/read",
         "messages read",
-        Tui::Gap(MESSAGES),
+        Tui::Opened,
     ),
     entry(
         "POST",
         "/api/v1/messages/{inbox}/reply",
         "messages reply",
-        Tui::Gap(MESSAGES),
+        Tui::Gap(REPLY),
     ),
     entry(
         "POST",

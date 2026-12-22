@@ -71,8 +71,8 @@ machine offers only the process runner.
 
 ## Windows limits
 
-The agent stops a task by terminating its process and every descendant it
-can find (there is no process group to signal, so no grace period for the
-task itself), and a process whose parent already exited is not found. The
+The agent holds each task in a job object and stops it by terminating the
+job, with everything the task started; there is no grace period for the
+task itself. When the agent ends, also by a crash, its tasks end too. The
 service's log is `agent.log` in its directory, from the last start. A
 crash restarts it after five seconds; an exit with an error code does not.
