@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Jellyfin with clips made here and no metadata provider: a film, a series of
-# two episodes, a library of no kind, an empty one, and a person who watches
-# an episode.
+# two episodes, a library of no kind, an empty one, and a person with three
+# devices: one plays an episode, paused, one a film, and one plays nothing.
 . "$(dirname "$0")/../_lib/common.sh"
 
 url=http://127.0.0.1:18096
@@ -24,11 +24,10 @@ chmod -R a+rX "$media"
 
 docker run -d --name jellyfin -p 127.0.0.1:18096:8096 -v "$media:/media:ro" "$image"
 
-client='MediaBrowser Client="live", Device="Living room", DeviceId="live-1", Version="1.0"'
-session=""
+device="Living room" session=""
 call() { # <method> <path> [JSON]
   curl --fail-with-body --silent --show-error --max-time 60 -X "$1" "$url$2" \
-    -H "Authorization: $client${session:+, Token=\"$session\"}" \
+    -H "Authorization: MediaBrowser Client=\"live\", Device=\"$device\", DeviceId=\"live-$device\", Version=\"1.0\"${session:+, Token=\"$session\"}" \
     ${3:+-H 'Content-Type: application/json' --data "$3"}
 }
 
@@ -36,8 +35,12 @@ live_until 180 "Jellyfin" call GET /Startup/User
 call POST /Startup/Configuration '{"ServerName":"live","UICulture":"en-US","MetadataCountryCode":"US","PreferredMetadataLanguage":"en"}'
 call POST /Startup/User "{\"Name\":\"ana\",\"Password\":\"$password\"}"
 call POST /Startup/Complete
-session=$(call POST /Users/AuthenticateByName "{\"Username\":\"ana\",\"Pw\":\"$password\"}" | jq -r .AccessToken)
-live_keep session "$session"
+sign_in() { # <device>: what `call` is from then on
+  device=$1 session=""
+  session=$(call POST /Users/AuthenticateByName "{\"Username\":\"ana\",\"Pw\":\"$password\"}" | jq -r .AccessToken)
+  live_keep session "$session"
+}
+sign_in "Living room"
 
 library() { # <name> <directory> [kind]
   call POST "/Library/VirtualFolders?name=$1&refreshLibrary=false${3:+&collectionType=$3}" \
@@ -60,10 +63,17 @@ call POST '/Auth/Keys?app=paapeos'
 live_keep token "$(call GET /Auth/Keys | jq -r '.Items[] | select(.AppName == "paapeos") | .AccessToken')"
 
 # A player says so again and again, or the server takes it for gone.
+play() { # <item> <whether it is paused>
+  local playing="{\"ItemId\":\"$1\",\"MediaSourceId\":\"$1\",\"CanSeek\":true,\"IsPaused\":$2,\"PlayMethod\":\"DirectPlay\",\"PositionTicks\":10000000}"
+  call POST /Sessions/Playing "$playing"
+  (while sleep 20; do call POST /Sessions/Playing/Progress "$playing" || true; done) > /dev/null 2>&1 < /dev/null &
+}
 episode=$(items Episode | jq -r '.Items[] | select(.Name == "Pilot") | .Id')
-playing="{\"ItemId\":\"$episode\",\"MediaSourceId\":\"$episode\",\"CanSeek\":true,\"IsPaused\":true,\"PlayMethod\":\"DirectPlay\",\"PositionTicks\":10000000}"
-call POST /Sessions/Playing "$playing"
-(while sleep 20; do call POST /Sessions/Playing/Progress "$playing" || true; done) > /dev/null 2>&1 < /dev/null &
+film=$(items Movie | jq -r '.Items[] | select(.Name == "Paper Boat") | .Id')
+play "$episode" true
+sign_in Tablet
+play "$film" false
+sign_in Laptop
 
 # What the server really says to a key, to renew the fixtures from.
 mkdir -p live-artifacts

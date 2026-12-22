@@ -82,12 +82,21 @@ async fn jellyfin() {
         ]
     );
 
-    let playing = media.playing().await.expect("the sessions");
-    assert_eq!(playing.len(), 1, "{playing:?}");
-    assert_eq!(playing[0].title, "Paper Boats · Pilot");
-    assert_eq!(playing[0].user.as_deref(), Some("ana"));
-    assert_eq!(playing[0].player.as_deref(), Some("Living room"));
-    assert_eq!(playing[0].state.as_deref(), Some("paused"));
+    // The third device is signed in and plays nothing.
+    let mut playing = media.playing().await.expect("the sessions");
+    playing.sort_by(|a, b| a.title.cmp(&b.title));
+    let seen: Vec<_> = playing
+        .iter()
+        .map(|p| (p.title.as_str(), p.player.as_deref(), p.state.as_deref()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("Paper Boat", Some("Tablet"), Some("playing")),
+            ("Paper Boats · Pilot", Some("Living room"), Some("paused")),
+        ]
+    );
+    assert!(playing.iter().all(|p| p.user.as_deref() == Some("ana")));
 
     let wrong = std::env::temp_dir().join(format!("paapeos-jellyfin-{}", std::process::id()));
     std::fs::write(&wrong, "0123456789abcdef0123456789abcdef").unwrap();
@@ -110,8 +119,9 @@ async fn node_list() {
     let answering = product.url.trim_start_matches("http://");
     let providers = live::providers(&format!(
         "[[services]]\nid = \"nodes\"\nadapter = \"node-list\"\n[services.options]\n\
-         nodes = [\"alpha={}\", \"beta=http://{silent}\", \"gamma=tcp://{silent}\", \"omega=tcp://localhost:{}\"]\n",
+         nodes = [\"alpha={}\", \"beta=http://{silent}\", \"gamma=tcp://{}\", \"omega=tcp://localhost:{}\"]\n",
         product.url,
+        product.var("CLOSED"),
         answering.rsplit(':').next().unwrap()
     ));
     let nodes = &providers.machines[0];

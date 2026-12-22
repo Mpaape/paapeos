@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A node_exporter that reads this machine, and a port nothing listens on.
+# A node_exporter that reads this machine, and two ports nothing listens on.
 . "$(dirname "$0")/../_lib/common.sh"
 
 url=http://127.0.0.1:19100
@@ -13,6 +13,7 @@ curl --fail --silent --show-error "$url/metrics" > live-artifacts/metrics.txt
 
 live_export URL "$url"
 live_export SILENT 127.0.0.1:19101
+live_export CLOSED 127.0.0.1:19102
 # What the machine says of itself, to compare with.
 live_export MEMORY_BYTES "$(awk '/^MemTotal:/ { printf "%.0f", $2 * 1024 }' /proc/meminfo)"
 live_export ROOT_BYTES "$(df --block-size=1 --output=size / | tail -n1 | tr -d ' ')"
