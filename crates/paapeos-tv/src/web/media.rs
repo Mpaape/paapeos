@@ -28,7 +28,7 @@ fn link(title: String, leads: Leads) -> Item {
     }
 }
 
-fn segment(value: &str) -> String {
+pub(super) fn segment(value: &str) -> String {
     js_sys::encode_uri_component(value)
         .as_string()
         .unwrap_or_default()
@@ -134,7 +134,7 @@ pub(super) async fn browse(
                     .collect()
             })
         }
-        Target::Film { .. } => Ok(Vec::new()),
+        Target::Film { .. } | Target::Here { .. } => Ok(Vec::new()),
     }
 }
 
@@ -174,7 +174,7 @@ pub(super) async fn ticket(
     target: &Target,
     token: Option<&str>,
 ) -> Result<Ticket, net::Failure> {
-    let Target::Film {
+    let Target::Here {
         source,
         library,
         item,
