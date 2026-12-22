@@ -11,8 +11,8 @@
 //!
 //! frp: `GET /api/status` of the client's web server, the proxies it has by
 //! type, written from its source (0.72.1: `client/http/controller.go` and
-//! `client/http/model/types.go`). Each running proxy that the server opens
-//! to others is a route; `stcp`, `sudp` and `xtcp` ones are reached only by
+//! `client/http/model/types.go`), and tried against it. Each running proxy
+//! that the server opens to others is a route; `stcp`, `sudp` and `xtcp` ones are reached only by
 //! a visitor who holds their key, and are left out.
 //!
 //! A daemon writes its own machine as `localhost`. It is matched with a
