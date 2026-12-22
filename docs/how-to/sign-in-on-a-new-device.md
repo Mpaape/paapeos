@@ -117,7 +117,17 @@ Waiting for approval; the code expires in 10 min…
 Approve it on your phone as above, and give the program a name (`laptop`,
 `backup`): it then acts as `<you>/<name>`, an actor of its own in the audit
 log, so two programs you approve are never confused ([ADR 22](../adr/0022-credentials-and-audience.md)).
-Without a name it is `<you>/program-` and eight hexadecimal digits. A
+Without a name it is `<you>/program-` and eight hexadecimal digits.
+
+A program reads none of your messages, photos, study decks or files unless
+you tick them under **What it may read of yours** as you approve it
+([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)). It then reads
+yours, never anyone else's, until you revoke the device or your own role
+changes; with **Messages** it can also reply as you. The **Devices** list
+shows what each one reads. To change it, revoke the device and approve it
+again. `paapeos devices approve` grants nothing.
+
+A
 program that cannot show a code gets [a credential of its own](give-a-program-its-own-credential.md)
 instead. The command then saves the server's
 address and a credential of this device (`paapeos_device_…`) in its
