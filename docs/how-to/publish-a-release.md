@@ -3,6 +3,42 @@
 A release is a tag `vX.Y.Z` on `main`. The release workflow builds and
 publishes everything from it; nothing is published from branches.
 
+## Once: the key of the package repositories
+
+The APT and DNF repositories ([install from
+them](install-on-debian.md#from-the-package-repository)) are signed with an
+OpenPGP key of the project, which only the owner makes. Without it a release
+is published as usual, with no repositories.
+
+1. On a computer of yours, make an RSA 4096 key that only signs, without a
+   passphrase (the workflow signs with nobody there to type one), in a
+   keyring of its own:
+
+   ```sh
+   export GNUPGHOME=$(mktemp -d)
+   gpg --batch --pinentry-mode loopback --passphrase '' \
+     --quick-generate-key 'paapeOS packages <packages@example.org>' rsa4096 sign never
+   gpg --armor --export-secret-keys > paapeos-repository.key
+   ```
+
+2. **Keep a backup** of `paapeos-repository.key` offline, encrypted (a
+   password manager, or a drive kept away). Every installed source trusts
+   this key and no other: if it is lost, each of them stops receiving updates
+   until its owner fetches the new public key by hand, and whoever takes it
+   can sign packages those machines accept.
+
+3. Give it to the release workflow, then delete the copy and the keyring:
+
+   ```sh
+   gh secret set PAAPEOS_REPO_SIGNING_KEY < paapeos-repository.key
+   rm -r paapeos-repository.key "$GNUPGHOME"; unset GNUPGHOME
+   ```
+
+The public key is exported from it by each release and served as
+`paapeos.asc`; it is not committed.
+
+## Each release
+
 1. **Make sure `main` is green**: the `ci` workflow passed on the commit you
    will tag (format, lint, tests, doc-tests, documentation, cargo-deny,
    minimum Rust, the builds on Linux, macOS and Windows). The release
@@ -68,6 +104,10 @@ the CI checks, then:
   cosign, keyless;
 - copies the pushed image into `paapeos-image-X.Y.Z-amd64.tar` and
   `-arm64.tar` for offline installs;
+- with the secret `PAAPEOS_REPO_SIGNING_KEY`, indexes the Debian and RPM
+  packages and signs the indexes (`packaging/repo/build.sh`), as
+  `paapeos-repositories-X.Y.Z.tar.gz`, in a job with no cargo and no cache;
+  without it, says so in a notice and goes on;
 - writes the winget manifest of the MSI (`paapeOS.Agent*.yaml`) and the
   Homebrew formulas (`paapeos.rb`, `paapeos-agent.rb`) with `paapeos-release`,
   from the sums of the files they name, in a job of its own with read
@@ -88,7 +128,15 @@ the image is pushed, `id-token: write` only where something is signed,
 6. **Check the release**: follow [Verify a release](verify-a-release.md)
    once, for the image and for `SHA256SUMS`.
 
-7. **Package managers, if you keep them**: the release's
+7. **Check the package repositories**, when the release has them. The
+   `pages` workflow runs after `release`, from `main`: it verifies
+   `SHA256SUMS`, puts the packages of the newest release beside their signed
+   indexes and deploys them with the site (`gh run list --workflow pages`).
+   If it did not start, run it by hand: `gh workflow run pages.yml`. To try
+   the repositories before a release, without the project's key:
+   `gh workflow run live.yml --ref <branch> -f only=packages/repo`.
+
+8. **Package managers, if you keep them**: the release's
    `paapeOS.Agent.yaml`, `paapeOS.Agent.installer.yaml` and
    `paapeOS.Agent.locale.en-US.yaml` go to a pull request on
    `microsoft/winget-pkgs` under `manifests/p/paapeOS/Agent/X.Y.Z/`;

@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `[pool.upgrade]` says which newer agent version the machines are asked to run (`patch`, `minor` or `any`), in which night hours and how many at once; off by default. The version comes only from a release whose signature was checked, and the Pool screen and `paapeos pool` show it; agents do not upgrade themselves yet ([issue 75](https://github.com/Mpaape/paapeos/issues/75)).
 - **Invite a person's first device with a QR code** ([#74](https://github.com/Mpaape/paapeos/issues/74)): from a person's page in Settings, or with `paapeos people invite <name>`, an operator gets a link and QR code that signs the new device in as that person. It works once, for ten minutes, asks for the operator's own proof, and the person is told.
 - **Choose what a program reads when you approve it** ([#51](https://github.com/Mpaape/paapeos/issues/51)): approving a program from another device, you may tick which of your own messages, photos, study decks and files it reads (`reads` in the API). Nothing is ticked by default, only you grant what is yours, and the Devices list and the audit log show it ([ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)).
+- A release can publish an APT and a DNF repository on the project's pages, so that the Debian and RPM packages upgrade with the system's own tools. It does once the project has a signing key; the repositories' indexes are signed, the RPM files themselves are not ([#75](https://github.com/Mpaape/paapeos/issues/75)).
 
 ### Changed
 
