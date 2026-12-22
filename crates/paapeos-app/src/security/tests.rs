@@ -654,6 +654,15 @@ async fn after_a_restart_the_source_that_wrote_a_change_puts_it_back() {
     lab.service.recover_reach().await;
     assert!(lab.enforcer.calls.lock().unwrap().is_empty());
     assert!(lab.store.get(PENDING_KEY).await.unwrap().is_some());
+    // Whoever applies the next change is told which source it waits for.
+    let next = lab
+        .service
+        .apply_reach(&who(Role::Operator), &apply(true))
+        .await;
+    assert!(
+        matches!(&next, Err(ExposureError::Refused { reason, .. }) if reason.contains("\"edge\"")),
+        "{next:?}"
+    );
 
     lab.service.providers.enforcers.push(own);
     edge.unreachable.store(false, Ordering::SeqCst);

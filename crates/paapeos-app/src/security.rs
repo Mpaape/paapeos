@@ -631,11 +631,10 @@ impl Service {
         let mut one_at_a_time = None;
         if request.confirm {
             let problem = match self.security.apply_lock.clone().try_lock_owned() {
-                Err(_) => Some("another change is still being checked"),
+                Err(_) => Some("another change is still being checked".to_string()),
                 Ok(guard) => {
                     one_at_a_time = Some(guard);
-                    (!self.put_back_pending().await)
-                        .then_some("an earlier change could not be put back yet")
+                    self.put_back_pending().await.err()
                 }
             };
             if let Some(problem) = problem {
@@ -811,26 +810,28 @@ impl Service {
     /// (the server stopped in between). Called once at start.
     pub async fn recover_reach(&self) {
         let _one_at_a_time = self.security.apply_lock.lock().await;
-        self.put_back_pending().await;
+        // What is left is said to whoever applies the next change.
+        let _ = self.put_back_pending().await;
     }
 
-    /// Puts back the change kept as not settled, if there is one. Whether
-    /// nothing is left to put back. Called with the apply lock held.
-    async fn put_back_pending(&self) -> bool {
+    /// Puts back the change kept as not settled, if there is one; the error
+    /// says why one is left. Called with the apply lock held.
+    async fn put_back_pending(&self) -> Result<(), String> {
+        let left = || Err("an earlier change could not be put back yet".to_string());
         let Some(store) = &self.security.store else {
-            return true;
+            return Ok(());
         };
         let bytes = match store.get(PENDING_KEY).await {
             Ok(Some(bytes)) => bytes,
-            Ok(None) => return true,
-            Err(_) => return false,
+            Ok(None) => return Ok(()),
+            Err(_) => return left(),
         };
         let enforcers = &self.providers.enforcers;
         let (false, Some(audit)) = (enforcers.is_empty(), &self.audit_log) else {
-            return false;
+            return left();
         };
         let Ok(pending) = serde_json::from_slice::<Pending>(&bytes) else {
-            return store.delete(PENDING_KEY).await.is_ok();
+            return store.delete(PENDING_KEY).await.or_else(|_| left());
         };
         // Only the source that wrote it can put it back. One kept before
         // sources were is of the only enforcer there was.
@@ -838,7 +839,10 @@ impl Service {
             .iter()
             .find(|own| pending.source.is_empty() || own.id == pending.source)
         else {
-            return false;
+            return Err(format!(
+                "an earlier change waits for its source {:?}, which is not configured or cannot apply a reach",
+                pending.source
+            ));
         };
         let outcome =
             match tokio::time::timeout(self.limit, enforcer.port.undo(&pending.plan)).await {
@@ -854,7 +858,11 @@ impl Service {
         let _ = audit
             .record(Self::event(&actor, UNDO_ACTION, &pending.target, outcome))
             .await;
-        restored && store.delete(PENDING_KEY).await.is_ok()
+        if restored && store.delete(PENDING_KEY).await.is_ok() {
+            Ok(())
+        } else {
+            left()
+        }
     }
 
     /// The enforcer that writes to what carries `routes`: the one of the
