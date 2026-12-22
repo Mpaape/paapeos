@@ -42,9 +42,8 @@ use paapeos_core::api::comms::{
     OutboxList, Published, Skipped,
 };
 use paapeos_core::comms::{
-    fixed_address, route_through, AddressKind, CommsSettings, Delivery, DeliveryId, DeliveryState,
-    Message, MessageKind, NewDelivery, NewMessage, OutboxQuery, Outcome, Priority, Reason,
-    Recipient, Route,
+    fixed_address, AddressKind, CommsSettings, Delivery, DeliveryId, DeliveryState, Message,
+    MessageKind, NewDelivery, NewMessage, OutboxQuery, Outcome, Priority, Reason, Recipient, Route,
 };
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
 use paapeos_core::ports::{AuditLog, Channel, Clock, OutboxStore, ProviderError};
@@ -115,9 +114,8 @@ pub struct Comms {
     store: Arc<dyn OutboxStore>,
     audit: Arc<dyn AuditLog>,
     clock: Arc<dyn Clock>,
-    settings: CommsSettings,
-    /// `comms.routes`, the one part of the settings changed while running.
-    routes: RwLock<Vec<Route>>,
+    /// Replaced whole when the routes change ([`Comms::set_routes`]).
+    settings: RwLock<Arc<CommsSettings>>,
     channels: BTreeMap<String, Arc<dyn Channel>>,
     wake: Notify,
     /// Every operator action is audited, refusals included, so each
@@ -139,7 +137,7 @@ impl Comms {
         store: Arc<dyn OutboxStore>,
         audit: Arc<dyn AuditLog>,
         clock: Arc<dyn Clock>,
-        mut settings: CommsSettings,
+        settings: CommsSettings,
         channels: BTreeMap<String, Arc<dyn Channel>>,
     ) -> Result<Comms, String> {
         for name in settings.channels.keys() {
@@ -156,8 +154,7 @@ impl Comms {
             store,
             audit,
             clock,
-            routes: RwLock::new(std::mem::take(&mut settings.routes)),
-            settings,
+            settings: RwLock::new(Arc::new(settings)),
             channels,
             wake: Notify::new(),
             throttle: crate::Throttle::default(),
@@ -165,25 +162,24 @@ impl Comms {
         })
     }
 
-    /// The routes in force.
+    /// The `[comms]` settings in force.
     #[must_use]
-    pub fn routes(&self) -> Vec<Route> {
-        self.routes
+    pub fn settings(&self) -> Arc<CommsSettings> {
+        self.settings
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 
-    /// Routes messages published from now on by `routes` (ADR 30). The caller
-    /// has checked them against the channels of the configuration.
+    /// Routes messages published from now on by `routes` (ADR 30); those
+    /// already queued keep their channel. The caller has checked them against
+    /// the channels of the configuration.
     pub fn set_routes(&self, routes: Vec<Route>) {
-        *self.routes.write().unwrap_or_else(PoisonError::into_inner) = routes;
-    }
-
-    /// The `[comms]` settings, without the routes: see [`Comms::routes`].
-    #[must_use]
-    pub fn settings(&self) -> &CommsSettings {
-        &self.settings
+        let mut settings = self
+            .settings
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        Arc::make_mut(&mut settings).routes = routes;
     }
 
     /// Waits until something may be due, or `period` passed.
@@ -195,12 +191,12 @@ impl Comms {
     fn address(&self, channel: &dyn Channel, recipient: &Recipient) -> Result<String, String> {
         match channel.address_kind() {
             AddressKind::Email => self
-                .settings
+                .settings()
                 .email_of(recipient)
                 .ok_or_else(|| format!("{recipient} has no e-mail address in [comms.users]")),
             AddressKind::Topic => match recipient {
                 Recipient::User(name) => self
-                    .settings
+                    .settings()
                     .user(name)
                     .and_then(|user| user.push_topic.clone())
                     .or_else(|| channel.default_address()),
@@ -232,12 +228,12 @@ impl Comms {
                 channel: channel.to_string(),
                 address,
                 state: DeliveryState::Batched,
-                due_at: self.settings.digest.next(now),
+                due_at: self.settings().digest.next(now),
                 last: None,
             };
         }
         let quiet = self
-            .settings
+            .settings()
             .quiet_hours
             .as_ref()
             .and_then(|quiet| quiet.until(now, message.kind, message.priority));
@@ -283,7 +279,7 @@ impl Comms {
                 source: source.to_string(),
                 created_at: now,
                 deliveries: planned,
-                dedup_since: now.saturating_sub(self.settings.dedup_seconds),
+                dedup_since: now.saturating_sub(self.settings().dedup_seconds),
             })
             .await
             .map_err(unavailable)?;
@@ -318,7 +314,7 @@ impl Comms {
         let now = self.clock.now_unix();
         let mut planned = Vec::new();
         let mut skipped = Vec::new();
-        for routed in route_through(&self.routes(), message.kind, message.priority) {
+        for routed in self.settings().route(message.kind, message.priority) {
             let Some(channel) = self.channels.get(&routed.channel) else {
                 continue;
             };

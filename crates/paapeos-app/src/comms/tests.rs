@@ -1140,3 +1140,26 @@ async fn the_outbox_forgets_what_settled_long_ago_never_what_waits() {
     keeper.clock.set(NOW + 10_000 * 86_400);
     assert_eq!(keeper.comms.prune().await.unwrap(), 0);
 }
+
+#[tokio::test]
+async fn a_message_published_after_the_routes_change_takes_the_new_channel() {
+    let lab = lab(settings());
+    let publish = |subject: &str| {
+        let message = Message {
+            subject: subject.into(),
+            ..message(MessageKind::Alert, Priority::High)
+        };
+        lab.comms.publish("test", message)
+    };
+    let before = publish("before").await.unwrap();
+    let mut routes = lab.comms.settings().routes.clone();
+    routes[0].channels = vec!["centre".into()];
+    lab.comms.set_routes(routes);
+    let after = publish("after").await.unwrap();
+    let comms = &lab.comms;
+    let channel = |id| async move { delivery(comms, id).await.channel };
+    // What was queued keeps the channel it was planned for.
+    assert_eq!(channel(before.deliveries[0]).await, "mail");
+    assert_eq!(after.deliveries.len(), 1);
+    assert_eq!(channel(after.deliveries[0]).await, "centre");
+}

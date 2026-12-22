@@ -457,7 +457,7 @@ async fn serve(
         }
         tracing::info!(
             channels = config.comms.channels.len(),
-            routes = comms.routes().len(),
+            routes = comms.settings().routes.len(),
             "the communications layer is on"
         );
         tokio::spawn(deliver_messages(comms.clone()));
