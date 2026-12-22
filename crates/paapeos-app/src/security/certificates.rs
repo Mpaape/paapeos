@@ -2,7 +2,7 @@
 //!
 //! One worker in `paaped` calls [`Service::renew_tick`] every minute, and at
 //! once when an operator asks. A certificate that is due is renewed through
-//! its [`CertificateRenewer`](paapeos_core::exposure::certs::CertificateRenewer).
+//! its [`CertificateRenewer`].
 //! Public authorities limit how often they may be asked, so each try is
 //! written down in the store **before** it is made, with the moment before
 //! which there is no other: an hour, then twice as long after each failure,
