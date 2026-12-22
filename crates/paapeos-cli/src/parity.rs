@@ -303,6 +303,18 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry(
         "GET",
+        "/device/invite",
+        "people invite",
+        Tui::Gap("show a single-use link and QR code on the terminal"),
+    ),
+    entry(
+        "POST",
+        "/device/invite",
+        "people invite",
+        Tui::Gap("show a single-use link and QR code on the terminal"),
+    ),
+    entry(
+        "GET",
         "/device",
         "--",
         Tui::Gap("a person approves in a browser, never a program"),

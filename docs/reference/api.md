@@ -163,6 +163,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/login/device` | page | public | Ask for a code to be approved from a signed-in device; same site only |
 | `GET` | `/device/enrol` | page | public | The page an invitation's link opens (its ticket in the fragment): the same for every invitation, with a button; spends and reveals nothing |
 | `POST` | `/device/enrol` | page | public | Redeem a single-use invitation (form: ticket) for a remembered browser session; same site only, the same answer for an unknown, spent or expired ticket |
+| `GET` | `/device/invite` | page | act | Invite a person's device by QR code (`for`, operators): what it does and the form that asks for the operator's proof; makes nothing |
+| `POST` | `/device/invite` | page | act | Make a single-use invitation for a person of the roster (person, csrf, the operator's token or a fresh provider sign-in) and show its link and QR code once; audited |
 | `GET` | `/device` | page | act | Approve a device (code; `for`, an operator letting it in for a person of the roster, ADR 44): shows what asks to sign in; changes nothing |
 | `POST` | `/device` | page | act | Approve or deny a device (code, role, decision, csrf; token to grant operator, remember for a browser, name for a program; person to let it in for someone else, with their role); audited |
 | `POST` | `/actions/restart` | page | act | Restart button of the Infra page (source, scope, kind, name, csrf); audited |
@@ -180,7 +182,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/docs` | api | public | Every reference page compiled into this server: `{"pages": [{"slug", "title"}]}` |
 | `GET` | `/api/v1/docs/{slug}` | api | public | One reference page, as Markdown; 404 with the error envelope for a page it does not have |
 | `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the caller's name, role and kind |
-| `POST` | `/api/v1/device/invite` | api | act | Create a single-use device invitation with a personal operator token |
+| `POST` | `/api/v1/device/invite` | api | act | Create a single-use device invitation with a personal operator token: of one's own ({name, role}), or of a person of the roster ({person}, ADR 44) |
 | `POST` | `/api/v1/device/enrol` | api | public | Redeem a single-use invitation for a native device credential |
 | `POST` | `/api/v1/device/approve` | api | act | Approve a short code with a personal API token; with `person`, an operator lets it in for that person of the roster (ADR 44) |
 | `POST` | `/api/v1/device/lookup` | api | act | What waits with a short code (kind, name, address, when), to see before approving it, with a personal API token ({code}) |
@@ -956,6 +958,16 @@ redeemed it, a browser or a program, its rough name and address) by the
 invitation's id, never the ticket. The session is tied to the inviting
 token, as one approved by it through `POST /api/v1/device/approve`: it
 ends when that token leaves the configuration or is replaced.
+
+With `{"person":"ana"}` in place of `name` and `role` an operator invites
+`ana`, a person of the roster ([ADR 44](../adr/0044-people-in-settings.md)):
+whoever redeems the ticket first signs in as her, with her role, and a
+program that redeems it is `ana` herself. She is told in her notification
+centre before the device is let in; an invitation whose person changed role
+or left since gets the same 410. Such a session ends with her place in the
+roster, not with the inviting token. The page `/device/invite?for=ana` makes
+the same invitation for a browser, after the operator's token typed again or
+a fresh sign-in with the provider, and shows its QR code.
 
 ### `POST /api/v1/device/approve`
 

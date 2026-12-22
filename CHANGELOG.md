@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A machine of the pool with a battery reports its charge, whether it is plugged in, the battery's temperature and whether heat slows it down (Linux); the Pool screen and `paapeos pool` show them beside the machine's state ([issue 70](https://github.com/Mpaape/paapeos/issues/70)).
 - Phones in the pool: `paapeos-agent join --phone` says a machine is one. `[pool.power]` gives it no new task while it is unplugged, hot, low on charge or silent about its power, and a profile's `phones` (`never` by default, `allowed`, `only`) says whether its tasks may run there. `apply_to = "battery"` applies the same rules to laptops.
 - **A games library to browse and play from** ([#108](https://github.com/Mpaape/paapeos/issues/108)): search a library by text, platform, favourites and what plays in a browser, a page at a time, over the API (`GET /api/v1/games/library`), the `games` MCP tool and `paapeos games --search --platform --favourites --playable`. Each title, the newest ones in the games section included, links to the game's page in the library, which plays it and keeps the saves ([ADR 50](docs/adr/0050-playing-games.md)). Favourites are those of the account that owns the library's token.
+- **Invite a person's first device with a QR code** ([#74](https://github.com/Mpaape/paapeos/issues/74)): from a person's page in Settings, or with `paapeos people invite <name>`, an operator gets a link and QR code that signs the new device in as that person. It works once, for ten minutes, asks for the operator's own proof, and the person is told.
 
 ### Changed
 
@@ -24,7 +25,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Settings no longer offers to make an already shared folder or library one person's, which was always refused: it now offers to share it with them.
 - Buttons of the visual shell that run a command now work in the desktop and Android clients, which sign in with their own credential; before, they asked for a browser session. A browser session still sends its CSRF token ([#71](https://github.com/Mpaape/paapeos/issues/71), [#72](https://github.com/Mpaape/paapeos/issues/72)).
+- The house and a person's messages were tried against a real Home Assistant and a real Matrix server (Synapse), and repaired ([#46](https://github.com/Mpaape/paapeos/issues/46)):
+  - Messages show what is new at once. Synapse repeated its first answer for up to two minutes, so a conversation just read stayed unread and a new message did not appear.
+  - A room renamed since its last message shows its new name, and an open conversation without a name is called after the people in it, as in the list, instead of by its id.
+  - The house is read with the Home Assistant token of someone who is not an administrator, without the areas; before, it failed as if the token were wrong.
+  - The battery of a device that shows nothing else, such as a thermometer or a motion sensor, is listed.
+  - A Home Assistant scene that never ran is no longer said to be unavailable.
+- **The Android client remembers its server, notices a revoked device and speaks the person's language** ([#72](https://github.com/Mpaape/paapeos/issues/72)): the next start goes straight to the server instead of asking for the address again; a device ended in the server's device list forgets its credential and returns to the form with the reason, while a network failure keeps it; the connection pages, which were in Portuguese only, follow the system's language (English, Spanish or Portuguese).
 
 - Games, photos and image generation were tried against a real RomM, Immich and ComfyUI, and two defects repaired ([#46](https://github.com/Mpaape/paapeos/issues/46)):
   - A person's newest photos, and what a search finds, no longer come short or empty when a partner who shares their Immich timeline has newer ones.

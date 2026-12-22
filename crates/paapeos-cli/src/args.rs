@@ -1544,18 +1544,19 @@ pub enum PeopleCommand {
         #[arg(long, short = 'y')]
         yes: bool,
     },
-    /// Let in the device that shows CODE for a person, with your own
-    /// personal token as proof: it signs in as them, with their role.
+    /// Let a device in for a person, with your own personal token as proof:
+    /// it signs in as them, with their role. With CODE, the device that
+    /// shows it; without, prints a single-use link and QR code for theirs.
     Invite {
         /// Their name.
         name: String,
         /// The short code the new device shows, such as BCDF-GHJK.
-        code: String,
-        /// Keep a browser signed in across restarts.
-        #[arg(long)]
+        code: Option<String>,
+        /// Keep a browser signed in across restarts (a link always does).
+        #[arg(long, requires = "code")]
         remember: bool,
         /// Do not show what asks and ask before letting it in.
-        #[arg(long, short = 'y')]
+        #[arg(long, short = 'y', requires = "code")]
         yes: bool,
     },
     /// Sign one of a person's devices out, by its session id

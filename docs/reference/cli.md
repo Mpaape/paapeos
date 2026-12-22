@@ -300,6 +300,7 @@ paapeos people                                     # name, role, devices, origin
 paapeos people show ana                            # what ana sees, her devices, her accounts
 paapeos people add ana --role member --display "Ana" --test
 paapeos people add ana --role member --display "Ana"
+paapeos people invite ana                          # a single-use link and QR code for ana's device
 paapeos people invite ana BCDF-GHJK                # the code ana's new device shows; --yes skips the question
 paapeos people sees ana games files                # exactly these sections (of those that name their readers)
 paapeos people link ana photos-ana --as owner      # theirs alone; --as reader shares it; --unlink
@@ -310,11 +311,15 @@ paapeos people remove ana                          # asks first; --yes skips it
 paapeos people programs                            # list; programs new NAME, programs revoke ID
 ```
 
-- `invite` shows what asks with that code and asks before letting it in;
-  it needs your own personal token (an operator's), which is the proof,
-  and calls `POST /api/v1/device/approve` with `person`. In a browser it is
-  `/device?for=NAME`, where your own token (or a fresh sign-in with the
-  provider) is asked again. The person is told.
+- `invite` needs your own personal token (an operator's), which is the
+  proof. Without a code it calls `POST /api/v1/device/invite` with `person`
+  and prints a link and its QR code, valid once for ten minutes: whoever
+  opens it first signs in as them (`--json` prints the link alone). In a
+  browser it is `/device/invite?for=NAME`. With the code a device shows, it
+  shows what asks and asks before letting it in (`--remember`, `--yes`), and
+  calls `POST /api/v1/device/approve`; in a browser, `/device?for=NAME`. Both
+  pages ask for your own token (or a fresh sign-in with the provider) again,
+  and the person is told.
 - `remove` and `role` are refused when they would leave the server without
   an operator, or take away your own role while no other operator exists.
 

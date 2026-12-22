@@ -53,3 +53,5 @@ toml.workspace = true
 # Certificates for the local TLS servers of the SMTP channel's tests.
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }
 axum.workspace = true
+# The live tests ask for a reply as the server does, through the use case.
+paapeos-app.workspace = true
