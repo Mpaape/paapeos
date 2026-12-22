@@ -45,11 +45,17 @@ pub enum Refusal {
     NotFound,
     /// Applying is off (`[exposure] apply = false`).
     Off,
-    /// The proxy in front is not one whose allow-list paapeOS can write
-    /// (only ingress-nginx in this version).
+    /// The proxy in front is not one whose allow-list paapeOS can write, or
+    /// the source that reported it cannot apply a reach.
     ProxyNotSupported {
         /// The route.
         route: String,
+    },
+    /// Routes of several sources lead to the service: a change to one proxy
+    /// would leave the others as they are.
+    SeveralSources {
+        /// The ids of the sources.
+        sources: Vec<String>,
     },
     /// The reach asked for is wider than the one declared: declare it first.
     WiderThanDeclared {
@@ -96,6 +102,7 @@ impl Refusal {
             Refusal::NotFound => "not_found",
             Refusal::Off => "off",
             Refusal::ProxyNotSupported { .. } => "proxy_not_supported",
+            Refusal::SeveralSources { .. } => "several_sources",
             Refusal::WiderThanDeclared { .. } => "wider_than_declared",
             Refusal::NotOurs { .. } => "not_ours",
             Refusal::Shared { .. } => "shared",
@@ -162,7 +169,7 @@ impl Target {
 ///
 /// let route = Route {
 ///     source: "cluster".into(), kind: RouteKind::Proxy, name: "media/player".into(),
-///     hosts: vec!["player.home.example.org".into()], service: None, addresses: vec![],
+///     hosts: vec!["player.home.example.org".into()], service: None, addresses: vec![], backends: vec![],
 ///     public: None, sign_in: None, allow_list: vec![], client_address: Some(false),
 /// };
 /// assert_eq!(

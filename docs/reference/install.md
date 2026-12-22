@@ -134,9 +134,9 @@ Apple ([how-to](../how-to/run-the-desktop-client.md#download-and-install-it)).
 
 | System | What to run | What it installs | How to remove it |
 |---|---|---|---|
-| Windows 10 and 11 (`x86_64`) | the installer `paapeos-desktop-<version>-x86_64.msi` | the program in `C:\Program Files\paapeOS Desktop` and **paapeOS** in the Start menu | *Apps and features*, after signing the device out |
+| Windows 10 and 11 (`x86_64`) | the installer `paapeos-desktop-<version>-x86_64.msi` | the program in `C:\Program Files\paapeOS Desktop` and **paapeOS** in the Start menu | *Apps and features*, or `msiexec /x paapeos-desktop-<version>-x86_64.msi`, after signing the device out |
 | Windows, with winget | the release's `paapeOS.Desktop*.yaml`, once submitted to winget-pkgs: `winget install paapeOS.Desktop` | the MSI | `winget uninstall paapeOS.Desktop` |
-| Windows, macOS, Linux, by hand | the archive `paapeos-desktop-<version>-<target>.zip` or `.tar.gz`, checked, then `paapeos-desktop install` | the program where you put it, and a menu entry for you alone | `paapeos-desktop uninstall`, then delete the program |
+| Windows, macOS, or Linux on x86-64 with glibc 2.35 and WebKitGTK 4.1, by hand | the archive `paapeos-desktop-<version>-<target>.zip` or `.tar.gz`, checked, then `paapeos-desktop install` | the program where you put it, and a menu entry for you alone | `paapeos-desktop uninstall`, then delete the program |
 | macOS, with Homebrew (once a release's `paapeos-desktop.rb` is in `Formula/`) | `brew tap mpaape/paapeos https://github.com/Mpaape/paapeos`, `brew trust mpaape/paapeos`, then `brew install mpaape/paapeos/paapeos-desktop`, then `paapeos-desktop install` | the program in Homebrew's prefix, and `~/Applications/paapeOS.app` | `paapeos-desktop uninstall`, then `brew uninstall paapeos-desktop` |
 
 ## The Android client

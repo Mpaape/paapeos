@@ -102,11 +102,6 @@ the CI checks, then:
 - builds the agent's MSI with the WiX Toolset 3.14
   (`packaging/windows/paapeos-agent.wxs`), installs it on Windows and removes
   it again;
-- builds the Android client as `paapeos-android-X.Y.Z-arm64-v8a.apk` and
-  `-x86_64.apk` (`packaging/android/build.sh`), and signs them in another job
-  that builds nothing (`packaging/android/sign.sh`), with
-  [the project's key](#the-key-of-the-android-packages); without that key the
-  release has no Android package, and its notes say so;
 - builds the desktop client as `paapeos-desktop-X.Y.Z-<target>.tar.gz` for
   `x86_64-unknown-linux-gnu` (on Ubuntu 22.04, for its older glibc) and
   `x86_64`/`aarch64-apple-darwin`, and
@@ -115,6 +110,11 @@ the CI checks, then:
   starts it from the Start menu and removes it
   (`packaging/windows/test-desktop.ps1`). Nothing here is signed by Microsoft
   or Apple;
+- builds the Android client as `paapeos-android-X.Y.Z-arm64-v8a.apk` and
+  `-x86_64.apk` (`packaging/android/build.sh`), and signs them in another job
+  that builds nothing (`packaging/android/sign.sh`), with
+  [the project's key](#the-key-of-the-android-packages); without that key the
+  release has no Android package, and its notes say so;
 - pushes the multi-architecture image `ghcr.io/<owner>/paapeos:X.Y.Z` (and
   `latest`) with an SBOM and build provenance (`mode=max`), and signs it with
   cosign, keyless;

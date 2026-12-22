@@ -14,7 +14,8 @@
 //! - `POST /api/client` `{name, expiresAt: null}` answers `clientId`, and
 //!   `GET /api/client/{id}/configuration` the device's configuration file,
 //!   with its private key: given back once and never kept;
-//! - `DELETE /api/client/{id}` takes a device out.
+//! - `DELETE /api/client/{id}` takes a device out, and answers success for
+//!   one that is not there too, so the list is read first.
 //!
 //! The address devices dial is `options.endpoint` (`host:port`, the
 //! server's WireGuard port); without it, the host of `url` on port 51820.
@@ -70,6 +71,14 @@ impl WgEasy {
     async fn auth(&self, request: RequestBuilder) -> ProviderResult<RequestBuilder> {
         let password = secret(&self.login.password_file, "wg-easy password").await?;
         Ok(request.basic_auth(&self.login.username, Some(password)))
+    }
+
+    /// Deletes client `id`; wg-easy says it did even when there is none.
+    async fn delete(&self, id: &str) -> ProviderResult<()> {
+        let request = self
+            .auth(self.client.delete(format!("{}/api/client/{id}", self.url)))
+            .await?;
+        send(request, PROVIDER).await
     }
 
     /// The configuration file of client `id`, read whole but bounded.
@@ -184,19 +193,18 @@ impl AccessPath for WgEasy {
             }),
             Err(error) => {
                 // A device nobody can configure is only a hole: take it out.
-                let _ = self.revoke(&id).await;
+                let _ = self.delete(&id).await;
                 Err(error)
             }
         }
     }
 
     async fn revoke(&self, peer: &str) -> ProviderResult<()> {
-        let request = self
-            .auth(
-                self.client
-                    .delete(format!("{}/api/client/{peer}", self.url)),
-            )
-            .await?;
-        send(request, PROVIDER).await
+        if !self.peers().await?.iter().any(|known| known.id == peer) {
+            return Err(ProviderError::NotFound(format!(
+                "{PROVIDER}: no device with id {peer}"
+            )));
+        }
+        self.delete(peer).await
     }
 }
