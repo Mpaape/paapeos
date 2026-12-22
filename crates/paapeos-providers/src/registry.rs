@@ -271,7 +271,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: false,
         options: &["uri", "socket", "ca_file", "cert_file", "key_file"],
         token: TokenUse::None,
-        accounts: Accounts::Own,
+        accounts: Accounts::Shared,
         build: libvirt,
     },
     Adapter {
