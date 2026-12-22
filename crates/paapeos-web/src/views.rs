@@ -880,7 +880,9 @@ pub(crate) fn pool_phone(cx: &Ctx, view: &PhoneView<'_>) -> Html {
         p { (cx.t("pool.phone_apps")) }
         ul {
             @for (name, address) in apps {
-                li { a href=(address) rel="noreferrer" { (name) } }
+                // Beside this page: its token is gone from the address, so
+                // coming back to it would find none.
+                li { a href=(address) target="_blank" rel="noopener noreferrer" { (name) } }
             }
         }
         p { (cx.t("pool.phone_package")) }
