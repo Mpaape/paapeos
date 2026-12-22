@@ -39,8 +39,9 @@ audited, `requested` before anything changes, then the result.
 
 - **A role is never raised.** The role asked for is at most the issuer's,
   and only a role a person may hold (`member`, `viewer`, `operator`); only
-  an operator issues. A credential issued to an operator program may issue
-  others, never above itself.
+  an operator issues, or a person for programs of their own
+  ([ADR 52](0052-what-a-program-of-ones-own-reads.md)). A credential issued
+  to an operator program may issue others, never above itself.
 - **One name, one holder.** A name already held by a token of the
   configuration or another credential is refused; names cannot contain
   `/` nor start with `sso-`, so a credential is never mistaken for a

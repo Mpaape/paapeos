@@ -210,8 +210,15 @@ as a quotation. The credential tools are the only ones that are no action of
 the catalog: credentials belong to authentication.
 
 A **member** (ADR 22) lists and calls only the tools shown to members:
-`sections`, which lists the sections whose audience admits them. Every other
-tool answers a member with an error.
+`sections`, which lists the sections whose audience admits them. A program a
+member granted some of their own things also has the reads of those
+([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)): `messages` gives
+`messages` and `messages_thread`, `photos` gives `studio_photos`, `study`
+gives `study` and `study_due`, `files` gives `files_list`, `files_search` and
+`files_read_text`. Every other tool answers a member with an error.
+
+The credential tools are an operator's: a person who is none manages the
+credentials of their own programs on the Programs page and in the API.
 
 Not a tool:
 

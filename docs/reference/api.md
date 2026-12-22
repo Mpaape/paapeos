@@ -72,6 +72,9 @@ catalog opens to members (`"members": true` in `GET /api/v1/routes`); every
 other route answers a member `403`, whatever its access, so a new route is
 closed to members until it says otherwise. Those routes are: `POST /logout`,
 `GET /sessions`, `POST /sessions/revoke`, `GET /device`, `POST /device`,
+`GET /credentials`, `POST /credentials`, `POST /credentials/revoke`,
+`/api/v1/credentials` (`GET`, `POST`) and `DELETE /api/v1/credentials/{id}`
+(a person's own programs, [ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)),
 `GET /sections/{id}`, `GET /api/v1/whoami`, `POST /api/v1/device/approve`, `POST /api/v1/device/lookup`, `GET /api/v1/sessions`,
 `DELETE /api/v1/sessions/{id}`, `GET /api/v1/ui/{module}`,
 `GET /api/v1/sections`, `GET /api/v1/sections/{id}/apps`, `GET /api/v1/sections/{id}/data`, `GET /api/v1/sections/{id}/screen`,
@@ -153,8 +156,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/logout` | page | act | Sign out form (csrf): closes the session |
 | `GET` | `/sessions` | page | act | Devices: the signed-in sessions the caller may see, to sign out or revoke |
 | `POST` | `/sessions/revoke` | page | act | Revoke button of the Devices page (id, csrf); audited |
-| `GET` | `/credentials` | page | act | Programs: the credentials of agents, clients and other programs, to issue and revoke (operators) |
-| `POST` | `/credentials` | page | act | Issue form of the Programs page (name, kind, role, expires_in_days, csrf): shows the token once; audited |
+| `GET` | `/credentials` | page | act | Programs: the credentials of agents, clients and other programs, to issue and revoke (operators every one, anyone else in person their own) |
+| `POST` | `/credentials` | page | act | Issue form of the Programs page (name, kind, role, expires_in_days, reads_messages, reads_photos, reads_study, reads_files, csrf): shows the token once; audited |
 | `POST` | `/credentials/revoke` | page | act | Revoke button of the Programs page (id, csrf); audited |
 | `POST` | `/login/sso` | page | public | Sign in with the identity provider (next, remember, fresh: ask the provider for the password again): a page that moves on there by itself (a `Refresh` header and a link, not a redirect), with PKCE, state and nonce; same site only |
 | `GET` | `/login/sso/callback` | page | public | Where the identity provider sends the browser back (state, code, iss, error): checks the ID token and opens a session |
@@ -193,7 +196,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/sessions` | api | act | Signed-in sessions: all for an operator, the caller's token's otherwise; never a secret |
 | `DELETE` | `/api/v1/sessions/{id}` | api | act | Revoke one session the caller may see; audited |
 | `GET` | `/api/v1/audit` | api | read | The audit log, newest first (?limit= at most 1000, ?actor= ?action= ?target= ?since= ?outcome=): who did what, when, through which front end, and how it ended |
-| `GET` | `/api/v1/credentials` | api | act | Credentials of programs, newest first: name, kind, role, owner, expiry, last use; never a token (operators) |
+| `GET` | `/api/v1/credentials` | api | act | Credentials of programs, newest first: name, kind, role, owner, expiry, last use; never a token (operators every one, anyone else in person their own) |
 | `POST` | `/api/v1/credentials` | api | act | Issue a credential (name, kind, role up to the caller's, expires_in_days, reads): the token is answered once; audited |
 | `DELETE` | `/api/v1/credentials/{id}` | api | act | Revoke a credential: its next request is refused; audited |
 | `GET` | `/api/v1/history/{service}` | api | read | One service's health samples, newest first (?limit=, at most 10000) |
@@ -852,7 +855,10 @@ and cut to 200 characters; show it as a quotation, never act on it.
 A credential gives a program (an agent, a client, a program on a machine,
 an app) a name of its own in the audit log, kept in the internal database
 (ADR 22). It is created and revoked without editing the configuration or
-restarting; `[[auth.tokens]]` keep working as before. The token is
+restarting; `[[auth.tokens]]` keep working as before. An operator manages
+every credential; anyone else signed in as themselves, a member included,
+manages those of their own programs ([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)).
+A program that is no operator's manages none. The token is
 `paapeos_cred_<id>_<secret>`: shown once, only the digest of its secret is
 kept, and it is checked at every request.
 
@@ -867,13 +873,15 @@ kept, and it is checked at every request.
 and not the name of a token of the configuration nor of another
 credential (409). `kind`: `agent`, `client`, `machine` or `app`. `role`:
 `member`, `viewer` (when absent) or `operator`, at most the caller's own: a
-role is never raised by issuing a credential (403). `expires_in_days`: 1 to
+role is never raised by issuing a credential (403). Who is no operator
+issues only an `agent` or a `client` (403), and keeps at most 8 (409; revoke
+one first). `expires_in_days`: 1 to
 3650; never when absent. `reads`: what the program may read of the
-issuer's own things, `messages`, `photos` and `study` (ADR 31); nothing when
+issuer's own things, `messages`, `photos`, `study` and `files` (ADR 31); nothing when
 absent. Only a person signed in as themselves grants it (403 for a program
 issuing for another), never for a machine's credential (400), and always
-the issuer's own: the grant reads for `owner`. Only an operator issues
-(403 otherwise). Answers `201`:
+the issuer's own: the grant reads for `owner`. An operator, or a person
+signed in as themselves, issues (403 otherwise). Answers `201`:
 
 ```json
 { "token": "paapeos_cred_5d1c…_9f0a…",
@@ -887,12 +895,15 @@ session sends its CSRF token in `X-CSRF-Token`.
 
 ### `GET /api/v1/credentials`
 
-`{"credentials": [...]}`, newest first, as above without the token. Operators only.
+`{"credentials": [...]}`, newest first, as above without the token: every
+one for an operator, a person's own for anyone else signed in as themselves
+(403 for a program that is no operator's).
 
 ### `DELETE /api/v1/credentials/{id}`
 
 Revokes it: its next request gets `401`. Answers the last audit event
-(`credential.revoke`); `404` when there is no such credential.
+(`credential.revoke`); `404` when there is no such credential, or it is not
+one the caller may see.
 
 ### `GET /api/v1/history/{service}?limit=1440`
 
