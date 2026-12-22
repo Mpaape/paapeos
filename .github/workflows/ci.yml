@@ -34,9 +34,44 @@ env:
   BUILD_FLAG: ${{ github.event_name != 'pull_request' && '--release' || '' }}
   BUILD_DIR: ${{ github.event_name != 'pull_request' && 'release' || 'debug' }}
 
+# The names the rules of main require are those of the jobs `check`, `cli` and
+# the ones that do a single thing. `check` and `cli` do no work themselves:
+# they pass when every part, which runs at the same time as the others, did.
 jobs:
-  check:
-    name: format, lint, test, docs
+  changes:
+    name: what changed
+    # A pull request that only touches documents or the site skips the jobs
+    # that build programs for each system: a skipped job counts as passed. The
+    # check parts always run, because the documents are compiled into the
+    # programs and tests read them. Everything runs on main and for a release.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      programs: ${{ steps.paths.outputs.programs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The checkout is the merge into main: its first parent is main.
+          fetch-depth: 2
+          persist-credentials: false
+      - id: paths
+        run: |
+          programs=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            files=$(git diff --name-only HEAD^1 HEAD)
+            echo "$files"
+            documents='^(docs/|site/|[^/]+\.md$|LICENSE$|\.github/ISSUE_TEMPLATE/|\.github/PULL_REQUEST_TEMPLATE\.md$)'
+            if [ -n "$files" ] && ! echo "$files" | grep -qvE "$documents"; then programs=false; fi
+          fi
+          echo "programs=$programs" | tee -a "$GITHUB_OUTPUT"
+
+  check-parts:
+    name: check (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [lint, unit, end-to-end, shell]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -45,7 +80,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
+        with:
+          # The two parts that start the server build the same dependencies.
+          cache-key: ${{ matrix.part == 'shell' && 'end-to-end' || matrix.part }}
       - name: Format
+        if: matrix.part == 'lint'
         run: |
           if ! cargo fmt --all -- --check; then
             cargo fmt --all && git diff > fmt.patch
@@ -53,20 +92,37 @@ jobs:
             exit 1
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: failure() && matrix.part == 'lint'
         with:
           name: fmt-patch
           path: fmt.patch
           if-no-files-found: ignore
       - name: Lint
-        if: success() || failure()   # a formatting slip must not hide compile errors
+        # A formatting slip must not hide compile errors.
+        if: (success() || failure()) && matrix.part == 'lint'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Documentation
+        if: (success() || failure()) && matrix.part == 'lint'
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps --locked
+      - name: Test every crate but the server's
+        if: matrix.part == 'unit'
+        run: cargo test --workspace --exclude paaped --all-targets --locked
+      - name: Doc-tests
+        if: (success() || failure()) && matrix.part == 'unit'
+        run: cargo test --workspace --doc --locked
       - name: Programs the end-to-end tests start
-        if: success() || failure()
+        if: matrix.part == 'end-to-end' || matrix.part == 'shell'
         # --all-targets builds an example as a test, not as the program.
         run: cargo build --locked -p paaped --examples
-      - name: Test
-        if: success() || failure()
+      - name: Test the server end to end
+        # Without PAAPEOS_SHELL_CHROMIUM the browser test says it is skipped:
+        # the part below runs it.
+        if: matrix.part == 'end-to-end'
+        run: cargo test -p paaped --all-targets --locked
+      - name: Walk the shell in a browser
+        if: matrix.part == 'shell'
         # The runner's Chrome walks the visual shell at a desktop's and a
         # phone's size (crates/paaped/tests/shell_browser.rs); a console
         # error or a request that fails fails it. Its screenshots are kept.
@@ -74,24 +130,31 @@ jobs:
           export PAAPEOS_SHELL_CHROMIUM="$(command -v google-chrome)"
           export PAAPEOS_SHELL_SHOTS="$PWD/shell-screenshots"
           test -n "$PAAPEOS_SHELL_CHROMIUM" || { echo "::error::no Chrome on the runner"; exit 1; }
-          cargo test --workspace --all-targets --locked
+          cargo test -p paaped --test shell_browser --locked
+          test -n "$(ls -A "$PAAPEOS_SHELL_SHOTS")" || { echo "::error::the browser test took no screenshot"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: success() || failure()
+        if: (success() || failure()) && matrix.part == 'shell'
         with:
           name: shell-screenshots
           path: shell-screenshots
           if-no-files-found: ignore
-      - name: Doc-tests
-        if: success() || failure()
-        run: cargo test --workspace --doc --locked
-      - name: Documentation
-        if: success() || failure()
+
+  check:
+    name: format, lint, test, docs
+    needs: check-parts
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Every part passed
         env:
-          RUSTDOCFLAGS: -D warnings
-        run: cargo doc --workspace --no-deps --locked
+          PARTS: ${{ needs.check-parts.result }}
+        run: echo "parts $PARTS"; test "$PARTS" = success
 
   deny:
     name: dependencies (cargo-deny)
+    needs: changes
+    if: needs.changes.outputs.programs == 'true'
     # Advisories (RustSec), licenses, duplicate versions and sources, as
     # deny.toml sets them.
     runs-on: ubuntu-latest
@@ -108,6 +171,8 @@ jobs:
 
   msrv:
     name: minimum Rust
+    needs: changes
+    if: needs.changes.outputs.programs == 'true'
     # The oldest Rust that builds the locked dependencies, read from
     # `rust-version` in Cargo.toml so the two cannot drift apart.
     runs-on: ubuntu-latest
@@ -133,6 +198,8 @@ jobs:
 
   server:
     name: static binaries and Debian packages
+    needs: changes
+    if: needs.changes.outputs.programs == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -160,17 +227,27 @@ jobs:
           path: target/x86_64-unknown-linux-musl/${{ env.BUILD_DIR }}/paaped
           if-no-files-found: error
 
-  cli:
-    name: paapeos command and agent (${{ matrix.os }})
+  cli-parts:
+    name: programs (${{ matrix.os }}, ${{ matrix.part }})
+    needs: changes
+    if: needs.changes.outputs.programs == 'true'
     # The paapeos command, the machine agent and the desktop client run on
     # Linux, macOS and Windows: build and test them, and the client they
-    # use, on each.
+    # use, on each. macOS and Windows take the longest, so their tests, the
+    # desktop client's window and the installed services run side by side.
     strategy:
       fail-fast: false
       matrix:
         # The Intel runner: the arm64 ones are often out of capacity, and a
         # job GitHub never starts fails the whole run after 15 minutes.
-        os: [ubuntu-latest, macos-15-intel, windows-latest]
+        include:
+          - { os: ubuntu-latest, part: all }
+          - { os: macos-15-intel, part: tests }
+          - { os: macos-15-intel, part: window }
+          - { os: macos-15-intel, part: services }
+          - { os: windows-latest, part: tests }
+          - { os: windows-latest, part: window }
+          - { os: windows-latest, part: services }
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -180,7 +257,9 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
         with:
-          cache-key: cli
+          # A pull request builds the services unoptimised, as the tests are:
+          # it restores the dependencies main kept from there.
+          cache-key: cli-${{ matrix.part == 'services' && github.event_name == 'pull_request' && 'tests' || matrix.part }}
       - name: The system's webview, for the desktop client (Linux)
         # WebKitGTK and GTK, which tao and wry build against; Windows and
         # macOS have their webview already (ADR 42).
@@ -189,18 +268,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev xvfb xauth x11-utils imagemagick
       - name: Test
+        if: matrix.part == 'all' || matrix.part == 'tests'
         run: cargo test --locked -p paapeos-client -p paapeos-cli -p paapeos-agent -p paapeos-service -p paapeos-desktop
+      - name: Keep the dependencies pull requests build the services with
+        if: matrix.part == 'tests' && github.ref == 'refs/heads/main'
+        run: cargo build --locked -p paapeos-cli -p paapeos-agent -p paaped
       - name: Lint the desktop client's window on this system
         # The check job lints the workspace without the window; the code
         # for each system's webview is only compiled here.
+        if: matrix.part == 'all' || matrix.part == 'window'
         run: cargo clippy --locked --no-deps -p paapeos-desktop --features window --all-targets -- -D warnings
       - name: Test the desktop client's window rules on this system
+        if: matrix.part == 'all' || matrix.part == 'window'
         run: cargo test --locked -p paapeos-desktop --features window --bin paapeos-desktop
-      - name: Build
+      - name: Build the desktop client
+        if: matrix.part == 'all' || matrix.part == 'window'
         shell: bash
-        run: |
-          cargo build $BUILD_FLAG --locked -p paapeos-cli -p paapeos-agent -p paaped
-          cargo build $BUILD_FLAG --locked -p paapeos-desktop --features window
+        run: cargo build $BUILD_FLAG --locked -p paapeos-desktop --features window
+      - name: Build
+        if: matrix.part == 'all' || matrix.part == 'services'
+        shell: bash
+        run: cargo build $BUILD_FLAG --locked -p paapeos-cli -p paapeos-agent -p paaped
       - name: Open the desktop shell in a real Linux webview
         if: runner.os == 'Linux'
         shell: bash
@@ -257,6 +345,7 @@ jobs:
         # For real, with the runner's root or administrator: systemd on
         # Linux, launchd on macOS, the service control manager on Windows.
         # The server gets the pool and token sign-in, and the agent joins it.
+        if: matrix.part == 'all' || matrix.part == 'services'
         shell: bash
         run: |
           set -euo pipefail
@@ -330,6 +419,7 @@ jobs:
         # line checks the script, the script checks the agent's archive and
         # installs it as a service; the machine must come online, and the
         # uninstall line must leave nothing behind.
+        if: matrix.part == 'all' || matrix.part == 'services'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -405,6 +495,7 @@ jobs:
               ;;
           esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.part == 'all' || matrix.part == 'services'
         with:
           name: paapeos-${{ matrix.os }}
           path: |
@@ -414,8 +505,31 @@ jobs:
             target/${{ env.BUILD_DIR }}/paapeos-agent.exe
           if-no-files-found: error
 
+  cli:
+    name: paapeos command and agent (${{ matrix.os }})
+    needs: [changes, cli-parts]
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Every part passed, on every system
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          PROGRAMS: ${{ needs.changes.outputs.programs }}
+          PARTS: ${{ needs.cli-parts.result }}
+        run: |
+          echo "changes $CHANGES, programs $PROGRAMS, parts $PARTS"
+          test "$CHANGES" = success
+          if [ "$PROGRAMS" = false ]; then test "$PARTS" = skipped; else test "$PARTS" = success; fi
+
   samba:
     name: SMB against a real Samba
+    needs: changes
+    if: needs.changes.outputs.programs == 'true'
     # The smb source of files (ADR 36) against Samba in a container, with an
     # account and a password made up for this run. Samba requires signing,
     # offers encryption, maps a bad password to its guest account (which the
@@ -513,6 +627,8 @@ jobs:
 
   tv:
     name: television module (WebAssembly)
+    needs: changes
+    if: needs.changes.outputs.programs == 'true'
     # The TV client and its TLS worker target WebAssembly. Their
     # checks have a job of their own and add nothing to the others: lint for
     # that target, the minimum Rust, the module against the WebAssembly
@@ -584,6 +700,8 @@ jobs:
 
   android:
     name: client for Android
+    needs: changes
+    if: needs.changes.outputs.programs == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
