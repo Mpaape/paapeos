@@ -312,6 +312,16 @@ url = "https://vault.example.internal"
 # sees_clients = true                         # nothing in front rewrites the client's address
 # dynamic_dir = "/etc/traefik/dynamic"        # lets paapeOS apply a reach there
 #
+# The same for a Caddy. Its admin API can change everything: never open it to
+# a network.
+# [[services]]
+# id = "proxy"
+# adapter = "caddy"
+# url = "http://127.0.0.1:2019"
+# [services.options]
+# addresses = ["192.0.2.30:443"]
+# sees_clients = true
+#
 # Ways into the lab from outside, side by side: their devices, who is
 # online, and why one cannot work from outside (a private address, CGNAT).
 # Letting a new device in needs [network] remote_access = true (off by
@@ -472,6 +482,9 @@ address = "192.0.2.54:53"
 enabled = false
 enrolment_ttl_seconds = 900      # how long a new enrolment token is valid
 task_log_bytes = 1048576         # most output kept per task, oldest dropped first
+bundle_bytes = 1073741824        # largest input bundle the server keeps
+bundles_total_bytes = 8589934592 # most bytes of all bundles together
+bundle_days = 30                 # a bundle nobody uses this long is removed
 
 # The pool's clocks, in seconds (these are the defaults).
 [pool.timing]

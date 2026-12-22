@@ -8,4 +8,5 @@ pub mod place;
 pub mod profile;
 pub mod proxy;
 pub mod signin;
+pub mod stream;
 pub mod vault;

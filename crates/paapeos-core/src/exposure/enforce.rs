@@ -214,6 +214,11 @@ pub struct Plan {
     /// longer let in, in words.
     #[serde(default)]
     pub cut_off: Vec<String>,
+    /// Whether the change lasts only until the proxy loads its own
+    /// configuration file again, which knows nothing of it: the service is
+    /// then open as before, and the comparison shows it.
+    #[serde(default)]
+    pub until_reload: bool,
 }
 
 /// Applies a reach to what runs a service. Each call writes only what its

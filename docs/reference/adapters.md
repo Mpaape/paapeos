@@ -18,6 +18,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `cert-manager` | certificates | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `authority_file`, `authority_config_map` | own |
 | `certificate-files` | certificates | – | refused | `authority_file` (required), `issued_dir` | shared |
 | `traefik` | routes | required | optional, bearer, or the password (with `username`), HTTP Basic | `addresses`, `sees_clients`, `dynamic_dir`, `username` | none |
+| `caddy` | routes | required | optional, bearer, or the password (with `username`), HTTP Basic | `addresses`, `sees_clients`, `username` | none |
 | `vaultwarden` | vault | required | refused | – | own |
 | `openai` | models | required | optional, bearer (API key) | – | unknown |
 | `hf-hub` | models | optional (`https://huggingface.co`) | optional, bearer | `author` | unknown |
@@ -58,7 +59,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 
 - `own`: the product has accounts of its own, so people can sign in separately there. In `wg-easy`, accounts created through a provider are all administrators.
 - `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers), or one that answers who asks without a sign-in (`sunshine`, whose streaming clients are paired one by one with the computer, not with a person), or no address of its own at all (`folder`, `certificate-files`, and `newpipe`, an application on a person's device). paapeOS reads it with one credential, or nothing at all, and shows only what is granted.
-- `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus, Bazarr, Traefik's API and `node_exporter` can be told to ask for a login; ComfyUI has none; whoever reaches a Docker Engine controls its machine.
+- `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus, Bazarr, Traefik's API and `node_exporter` can be told to ask for a login, and Caddy's admin API needs something in front of it that asks; ComfyUI has none; whoever reaches a Docker Engine controls its machine.
 - `unknown`: not known. `openai`, `hf-hub` and `web` talk to several products, which differ; for `hangar` it could not be confirmed.
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -205,6 +206,25 @@ Every HTTP router that is not disabled is a route, except Traefik's own (`@inter
 Applying a reach (only with `[exposure] apply = true`) writes one file, `paapeos-reach-<service>.toml`: a copy of the router with the same rule, entry points, TLS and middlewares, one step of priority above the original and with an `ipAllowList` before them. The router you wrote is not changed: it stays under the copy, and removing the file gives it back. paapeOS writes over and removes only files that carry its name and start with `# Written by paapeOS`. The apply is done once the API lists the copy, within `[http] timeout_seconds`, and is put back when it does not. The copy is not renewed by itself. A new rule, service, entry point or higher priority of your router is no longer covered, and Security shows it as a route again; a change of its middlewares, such as a sign-in you add, has no effect while the copy stands. Apply again after changing the router.
 
 It refuses a router that leads to a service of Traefik's own (`@internal`), one under a parent router, a host whose routers lead to several services, a service made of several, and a service with routers of different rules. The routers Traefik makes of one router with several entry points count as one.
+
+## caddy
+
+A Caddy ([ADR 55](../adr/0055-certificates-and-proxies-outside-a-cluster.md)): what it publishes, and applying a reach through its [admin API](https://caddyserver.com/docs/api). That API can change everything and asks nobody to sign in: read [how to reach it safely](../how-to/keep-services-in-the-house.md#a-caddy) before giving paapeOS an address other than `127.0.0.1`. Written for Caddy 2; applying a reach needs 2.8 or later, the first to send the `Etag` as a header.
+
+| | |
+|---|---|
+| Reads | `GET /config/`, the configuration it runs. It may hold secrets of yours: paapeOS keeps the routes and drops the rest |
+| Writes | `PUT /config/apps/http/servers/<server>/routes/<i>/handle/0`, `PATCH` and `DELETE /id/paapeos-reach-<service>`, each with `If-Match` |
+| `url` | Where the admin API answers (`http://127.0.0.1:2019`), without `/config` |
+| `token_file`, `username` | Optional: what a sign-in in front of the API asks for. With `username` it is HTTP Basic, without it a bearer token |
+| `addresses` | The IP addresses the proxy answers on, with a port or not, as for [`traefik`](#traefik). Default: the address in `url`, when it is an IP and not `127.0.0.1`; otherwise how far its routes reach is not known. With `url` on `127.0.0.1`, the first is also taken for the proxy's own machine: a site that sends to `localhost:3000` is matched with a service at that address |
+| `sees_clients` | `true` says that Caddy sees each client's own address: no NAT, tunnel or other proxy in front rewrites it. Unset is not known, and then no reach is applied and no allow-list counts ([the proxy trap](../how-to/keep-services-in-the-house.md#the-proxy-trap)) |
+
+Each site is a route: the innermost route that names hosts, or a route of a server that names none. It has its hosts, where its `reverse_proxy` handlers send, whether a sign-in (`basic_auth`, `forward_auth`) is in front of all it answers, and who an allow-list lets in. A site that only redirects or gives a fixed answer is left out. A sign-in for some paths only, a handler of a plugin, or answers of a proxy handled by other routes, count as not known. An allow-list counts when it is written as `not remote_ip <networks>` with a refusal (`respond` with a status from 400, `abort`, `error`), or as `remote_ip <networks>` around the only way in; `client_ip` too, unless the server has `trusted_proxies`. What layer 4 plugins publish is not read.
+
+Applying a reach (only with `[exposure] apply = true`) inserts one handler with the `@id` `paapeos-reach-<service>` at the start of the site: it answers 403 to addresses outside the list. Before writing, paapeOS reads the configuration again: when the route is no longer for the same hosts, or the configuration changes before the write arrives (`412`), nothing is written. Undoing deletes the handler, or puts the earlier list back, and leaves the rest as it is. **A reload from a Caddyfile drops the change**: the plan says so (`until_reload`), and the next look shows the service open again.
+
+It refuses a host with a wildcard, a site that sends to several places or to one made from the request, a site with another name's own destination inside it, a service behind several sites (the same one on `http://` and `https://` counts as two), and a site another one before it answers for.
 
 ## docker
 
@@ -645,6 +665,7 @@ Every adapter is tested against answers written from its product's documentation
 | Adapter | Product version | Date | How |
 |---|---|---|---|
 | `adguard-home` | 1.0.3 | 2026-12-22 | [`network/adguard-home`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/adguard-home.sh): a local record added, answered over DNS and removed; a name blocked, counted, allowed and taken off, with the owner's own rule kept; a pause and its end; twenty calls in a row and five at once; a wrong password |
+| `caddy` | 2.11.9 | 2026-12-22 | [`reach/caddy`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/caddy.sh): a Caddyfile with a sign-in, `forward_auth`, a wildcard site and an allow-list; a reach applied to three sites: 200 from the house's network (401 where it asks to sign in), 403 from another; widened to the VPN; undone to the same configuration; the same through a password in front of the admin API; a stale `Etag` (412) and a plan from before another change write nothing; dropped by `caddy reload`. HTTPS sites were not |
 | `comfyui` | 0.49.3 | 2026-12-22 | [`studio/comfyui`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/comfyui.sh): built from its tag, on a processor alone; a job that saves an image, one that fails, one of another program, a workflow it refuses. No model was run |
 | `docker` | Docker Engine 29.10.2 | 2026-12-22 | [`network/docker`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/docker.sh): a healthy container and one that failed: the node, both workloads, the exit code, the events, the logs of both outputs |
 | `firefly-iii` | 6.7.23 | 2026-12-22 | [`personal/firefly-iii`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/firefly-iii.sh): 105 accounts on two pages, one closed, a balance after a payment, totals in two currencies, a wrong token |
