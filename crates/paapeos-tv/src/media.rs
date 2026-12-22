@@ -18,8 +18,20 @@ pub enum Target {
         /// First item of this page.
         offset: u64,
     },
-    /// A film selected for playback.
+    /// A film to watch: the media server's own application plays it, and
+    /// [`Target::Here`] is what happens where there is none.
     Film {
+        /// Source identifier.
+        source: String,
+        /// Library identifier.
+        library: String,
+        /// Item identifier.
+        item: String,
+        /// Display name.
+        title: String,
+    },
+    /// A film played by the player inside paapeOS.
+    Here {
         /// Source identifier.
         source: String,
         /// Library identifier.
