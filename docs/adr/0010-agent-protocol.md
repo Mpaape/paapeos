@@ -156,6 +156,13 @@ below treats that network as trusted.
   keep machine credentials out of browser sessions; this record makes that
   a rule.
 
+## Amendment: the answer to a heartbeat may ask for an upgrade
+
+The answer may name an agent version. An agent whose machine opted in
+finishes what it holds, takes no new work meanwhile, and asks a root helper
+of that machine for it ([ADR 53](0053-agent-upgrades.md)). Any other agent
+ignores it.
+
 ## Alternatives
 
 - **Push: the server connects to agents (or over SSH).** Every machine

@@ -33,7 +33,7 @@ publishes, so what it checks and what it never does has to be written down.
 | Static archives and `SHA256SUMS` with its Sigstore bundle | offline machines, people who verify by hand | the source of every other form |
 | Debian packages and **RPM packages** | Debian, Ubuntu, Fedora, RHEL and their families | the system's own tools install, list and remove them; built from the same static binaries |
 | **An MSI** for the agent on Windows | Windows people and fleet tools that expect one | Windows' own tool installs and removes it; built with the WiX Toolset 3, free (MS-RL) |
-| A **winget manifest** and a **Homebrew formula**, as files of each release | people who submit them to winget-pkgs or keep a tap | generated with the right checksums at release time; publishing them is the maintainers' choice, not the workflow's |
+| A **winget manifest** and a **Homebrew formula**, as files of each release; the formulas also in `Formula/` of the repository | people who use Homebrew, and whoever submits the manifest to winget-pkgs | generated with the right checksums at release time. The repository is its own tap; a maintainer copies the formulas there by pull request, not the workflow |
 
 Every form installs the same binaries from the same release. None has a
 feature the others lack. The Debian and RPM server packages start in token
@@ -161,9 +161,13 @@ publishes its release without them, and the notes say so.
 
 ### Left for later
 
-- The agent upgrading itself when the server is upgraded.
+- The agent upgrading itself on macOS, Windows and OpenRC (with systemd it
+  does: [ADR 53](0053-agent-upgrades.md)).
 - Packages for televisions.
-- A signed macOS package (it needs a paid Apple developer account).
+- The formulas and manifests in other people's catalogues: the winget-pkgs
+  submission is a pull request from a person's account.
+- Certificates to sign the Windows and macOS programs, which are bought, and
+  a signed macOS package (it needs a paid Apple developer account).
 - The install scripts as files of each release. A copy that carries no
   checked sums refuses to run, and the release workflow would have to fill
   one in from its own `SHA256SUMS`; until then only the server serves them.
@@ -192,7 +196,8 @@ link what the server runs. `[pool.upgrade]` makes the heartbeat's answer name
 the installers' version to machines that run an older one, inside a night
 window and a few at a time, and only after the server checked that release.
 The name is a request, not proof: an agent that upgrades itself has to check
-the release's signature before it runs anything from it.
+the release's signature before it runs anything from it. How it does is
+[ADR 53](0053-agent-upgrades.md).
 
 ## Amendment: the desktop client
 
