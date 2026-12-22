@@ -918,9 +918,9 @@ A grant is one of these words, each including the ones before it, or
 - A rule **replaces** the role for what it names, for operators too. What it
   does not grant is not granted; an empty table grants nobody anything.
 - A program approved for a person (a television, a telephone) gets what that
-  person gets, `operate` included, whatever role it was let in with; so does an
-  agent or an app where `agents = true`. A machine, and a reader who did not sign in, get nothing of what
-  has a rule.
+  person gets; so does an agent or an app where `agents = true`. One that was
+  let in as a viewer reads and never acts, whatever its person was granted. A
+  machine, and a reader who did not sign in, get nothing of what has a rule.
 - Somebody who signs in with the identity provider and is not in `[people]`
   gets, of what has a rule, only what it names for them or for the household.
 - A rule does not widen what belongs to one person: `options.person`,
@@ -944,6 +944,7 @@ the `[state]` store, never in this file, and wins over it:
 |---|---|
 | `services.<id>` | The whole `[[services]]` entry with that id: it replaces the file's, or is added after the file's entries. A service can also be disabled (left out) without being forgotten. |
 | `network.resolvers`, `network.names` | The whole list. |
+| `comms.routes` | The whole list. It may name only channels of `[comms.channels]`. |
 | `server.default_lang`, `server.shell` | The value. |
 | `interface.theme`, `interface.sections.<id>` | The value; a section's `order` and `hidden` one by one. |
 | `people.<name>` | The person's `role` and `display`, the sections (among `[[sections]]` that name their `readers`) whose `readers.people` name them, or their removal, which also takes them out of every section's readers and every service's `person` and `readers` and every rule of `[access]` ([ADR 44](../adr/0044-people-in-settings.md)). A change that would leave no operator is refused. |
@@ -951,7 +952,7 @@ the `[state]` store, never in this file, and wins over it:
 Everything else stays in this file only: `[auth]` (but the people of
 `people.<name>`), `[state]`, `[http]`,
 `[server] listen`, `public_url`, `trusted_proxies` and `title`, `[pool]`,
-`[app_platform]`, `[comms]`, `[actions]`, `[home]`, `[studio]`, `[context]`,
+`[app_platform]`, `[comms]` (but its `routes`), `[actions]`, `[home]`, `[studio]`, `[context]`,
 `[network] remote_access` and `query_log`, `[[inventory]]`, `[[topology.links]]`, `[[apps]]`,
 `[[agents]]`, `[[sections]]`, `[events]`, `[access]` and `[settings]`.
 

@@ -1,7 +1,7 @@
 //! Who in the house may discover, open, read or operate one service, one
 //! app or one link (ADR 49).
 //!
-//! A role ([`Role`](crate::model::Role)) says what somebody may do everywhere. The rules here
+//! A role ([`Role`]) says what somebody may do everywhere. The rules here
 //! say it for one resource: a rule **replaces** the role for the resource it
 //! names, for everyone, an operator included; a resource with no rule is
 //! decided by the role, exactly as before there were rules. What a rule does
@@ -50,7 +50,7 @@
 
 use crate::config::{AppEntry, ServiceEntry};
 use crate::credentials::ActorKind;
-use crate::model::{Audience, Principal};
+use crate::model::{Audience, Principal, Role};
 use crate::sections::check_text;
 use crate::service::Capability;
 use serde::de::value::MapAccessDeserializer;
@@ -381,7 +381,13 @@ impl<'a> Subject<'a> {
         if !admitted {
             return None;
         }
-        rule.of(self.owner?).cloned()
+        let mut grant = rule.of(self.owner?)?.clone();
+        // Let in to read, a program never acts, whatever its person may do:
+        // what was said when it was approved stays true.
+        if self.kind != ActorKind::Person && role == Role::Viewer {
+            grant.may = grant.may.min(Level::Read);
+        }
+        Some(grant)
     }
 }
 
@@ -561,7 +567,6 @@ pub fn link_slug(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Role;
 
     const RULES: &str = r#"
         [services.diary]
@@ -748,6 +753,8 @@ mod tests {
                 assert_eq!(got("[services.x]"), None);
                 assert_eq!(got("[services.x]\npeople = { bo = \"operate\" }"), None);
                 for (word, level) in words.iter().zip(Level::ALL) {
+                    let reads = kind != Person && role == Role::Viewer;
+                    let level = if reads { level.min(Level::Read) } else { level };
                     let granted = (role.for_people() && level != Level::None).then_some(level);
                     let plain = granted.filter(|_| matches!(kind, Person | Client));
                     let opted = granted.filter(|_| !matches!(kind, Machine | Unknown));
@@ -781,6 +788,34 @@ mod tests {
         let named = who("bo", Role::Viewer);
         let agent = Subject::program(&named, ActorKind::Agent, Some("ana"));
         assert_eq!(policy.level(&agent, &NOTES), None);
+    }
+
+    #[test]
+    fn a_program_let_in_to_read_never_acts() {
+        let policy: AccessPolicy =
+            toml::from_str("[services.x]\npeople = { ana = \"operate\" }\nagents = true\n")
+                .unwrap();
+        let service = Resource::Service("x");
+        let level = |kind, role| {
+            let program = who("bot", role);
+            policy.level(&Subject::program(&program, kind, Some("ana")), &service)
+        };
+        for kind in [ActorKind::Client, ActorKind::Agent, ActorKind::App] {
+            assert_eq!(level(kind, Role::Viewer), Some(Level::Read), "{kind:?}");
+            // A member's television has what the member has.
+            assert_eq!(level(kind, Role::Member), Some(Level::Operate), "{kind:?}");
+            assert_eq!(
+                level(kind, Role::Operator),
+                Some(Level::Operate),
+                "{kind:?}"
+            );
+        }
+        // The role of a person is replaced: ana reads the house and acts here.
+        let ana = who("ana", Role::Viewer);
+        assert_eq!(
+            policy.level(&Subject::person(&ana), &service),
+            Some(Level::Operate)
+        );
     }
 
     #[test]

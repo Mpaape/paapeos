@@ -1,5 +1,5 @@
 //! The settings screens (ADR 30): Services, Network, Certificates, People,
-//! Interface and History, each a list first and one item in detail. Every
+//! Communications, Interface and History, each a list first and one item in detail. Every
 //! button and form is an action of the catalog that carries the version
 //! the screen was built from, so a save over a newer one is refused.
 
@@ -19,8 +19,10 @@ use paapeos_core::settings::{credential_files, view, Origin, Overlay, SettingsPa
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
+mod comms;
 mod people;
 
+pub use comms::{comms, comms_route};
 pub use people::{people, person, People};
 
 /// What every settings screen is built from.

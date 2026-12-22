@@ -587,7 +587,7 @@ never writes a route.
 | `study_deck` | `deck: u64` | One of the reader's decks: what is due, add a card, remove it. | `/study/decks/{deck}` |
 | `study_review` | `deck: u64`, `card: u64?` | Reviewing: the next due card's front; with `card`, its answer and the grades. | `/study/decks/{deck}/review[?card=]` |
 | `outbox` | `state: String?` | The outbox of communications, filtered by state. | `/outbox[?state=]` |
-| `settings` | `part: String`, `item: String?` | A part of the settings (ADR 30): `services`, `network`, `certificates`, `people`, `interface` or `history`; `item` is a service's id, or `new:<adapter>` for the form that adds one. Viewers and operators who signed in. | `/settings/{part}`, `/settings/{part}/{item}` |
+| `settings` | `part: String`, `item: String?` | A part of the settings (ADR 30): `services`, `network`, `certificates`, `people`, `comms`, `interface` or `history`; `item` is a service's id, a route's number under `comms`, or `new:<adapter>` for the form that adds one. Viewers and operators who signed in. | `/settings/{part}`, `/settings/{part}/{item}` |
 
 ```json
 [

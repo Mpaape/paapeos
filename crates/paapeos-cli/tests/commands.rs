@@ -190,7 +190,7 @@ async fn serve_settings() -> String {
         hash_token(VIEWER)
     );
     let file: toml::Table = toml::from_str(&format!(
-        "[auth]\n{}",
+        "[comms]\nenabled = true\n[[comms.routes]]\nchannels = [\"mail\"]\n[auth]\n{}",
         raw.replace("[[tokens]]", "[[auth.tokens]]")
     ))
     .unwrap();
@@ -290,6 +290,20 @@ async fn device_invite_and_approval_reach_the_server_from_the_terminal() {
     let credential = client.enrol_device(ticket).await.unwrap();
     assert_eq!(credential.role, paapeos_core::model::Role::Viewer);
     assert!(client.enrol_device(ticket).await.is_err());
+    // For a person, without the code their device would show.
+    let shown = run(
+        &[
+            "--url", &url, "--token", OPERATOR, "people", "invite", "laptop",
+        ],
+        &config,
+    )
+    .await
+    .unwrap();
+    assert!(
+        shown.contains('█') && shown.contains("/device/enrol#"),
+        "{shown}"
+    );
+    assert!(shown.contains("laptop"), "{shown}");
     let listing = run(
         &["--url", &url, "--token", OPERATOR, "devices", "--json"],
         &config,
@@ -312,6 +326,57 @@ async fn device_invite_and_approval_reach_the_server_from_the_terminal() {
     )
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn comms_routes_are_changed_from_the_terminal() {
+    let url = serve_settings().await;
+    let config = scratch("comms-routes").join("config.toml");
+    let ask = |rest: &[&str]| {
+        let mut args = vec!["--url", url.as_str(), "--token", OPERATOR];
+        args.extend_from_slice(rest);
+        args.into_iter().map(str::to_string).collect::<Vec<_>>()
+    };
+    let go = |args: Vec<String>| {
+        let config = config.clone();
+        async move {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            run(&args, &config).await
+        }
+    };
+    let routes = || async {
+        let shown = go(ask(&["settings", "show", "--json"])).await.unwrap();
+        let shown: Value = serde_json::from_str(&shown).unwrap();
+        shown.to_string()
+    };
+    let listed = go(ask(&["comms", "routes"])).await.unwrap();
+    assert!(listed.contains("Communications"), "{listed}");
+
+    let set = ["comms", "routes", "set", "--channel", "pager"];
+    let set = |more: &[&str]| ask(&[&set[..], more].concat());
+    go(set(&["--kind", "alert", "--test"])).await.unwrap();
+    assert!(!routes().await.contains("pager"), "a test changes nothing");
+    go(set(&["--kind", "alert", "--min-priority", "high"]))
+        .await
+        .unwrap();
+    let saved = routes().await;
+    assert!(saved.contains("mail") && saved.contains("pager"), "{saved}");
+    assert!(go(set(&["--version", "0"])).await.is_err(), "stale");
+    go(ask(&["comms", "routes", "remove", "2", "--yes"]))
+        .await
+        .unwrap();
+    let saved = routes().await;
+    assert!(
+        saved.contains("mail") && !saved.contains("pager"),
+        "{saved}"
+    );
+
+    // A part that does not exist is answered with the ones that do.
+    let typo = go(ask(&["settings", "open", "coms"])).await;
+    assert!(
+        matches!(&typo, Err(CliError::Usage(why)) if why.contains("comms")),
+        "{typo:?}"
+    );
 }
 
 #[tokio::test]

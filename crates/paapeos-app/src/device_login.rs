@@ -27,8 +27,11 @@
 //! memory: a restart of the server cancels them, and the device asks again.
 //! Every request, approval, denial and expiry is audited.
 
+use crate::credentials::{granted_reads, reading};
 use crate::{ActionLimit, Admission, Throttle};
+use paapeos_core::credentials::holder;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
+use paapeos_core::people::Own;
 use paapeos_core::ports::AuditLog;
 use paapeos_core::session::{SecretDigest, SessionKind};
 use std::sync::Arc;
@@ -197,8 +200,33 @@ pub struct NewInvitation {
     pub secret: SecretDigest,
     /// The label the device will have under Devices.
     pub device: String,
-    /// The role it signs in with.
+    /// The role it signs in with; for a person, theirs.
     pub role: Role,
+    /// The person of the roster it is for (ADR 44), when it is not the
+    /// operator's own device.
+    pub person: Option<InvitedPerson>,
+}
+
+/// Whom an invitation is for, when not the operator who makes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvitedPerson {
+    /// Their name in the roster.
+    pub name: String,
+    /// Their access generation, which binds the new session.
+    pub generation: u64,
+    /// Their identity generation, which scopes the private notice.
+    pub identity_generation: u64,
+}
+
+/// What an invitation made for a person is checked against, and told
+/// with, when it is redeemed.
+pub struct Redeeming<'a> {
+    /// The role and access generation the person of this name has now;
+    /// `None` when there is nobody by it.
+    pub standing: &'a (dyn Fn(&str) -> Option<(Role, u64)> + Send + Sync),
+    /// The mandatory private notice; without one no invitation for a
+    /// person is redeemed.
+    pub notice: Option<&'a AdmissionNotice<'a>>,
 }
 
 /// Who redeems an invitation, as the audit log records it.
@@ -226,10 +254,16 @@ pub struct Approver {
     pub origin_role: Role,
     /// A rough name for their device.
     pub device: String,
+    /// Whether this is a person signed in as themselves: only a person may
+    /// grant a program what is their own (ADR 31, ADR 52).
+    pub by_person: bool,
+    /// Their access generation in the roster, when they are one of its
+    /// people (ADR 44).
+    pub owner_generation: Option<u64>,
 }
 
 /// What a person decides.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
     /// Let the device in.
     Approve {
@@ -239,6 +273,9 @@ pub enum Decision {
         /// `paapeos_app::sessions::NewSession::remember`). A program's
         /// credential always does.
         remember: bool,
+        /// What a program reads of the approver's own things (ADR 52);
+        /// nothing when empty. A browser takes none.
+        reads: Vec<Own>,
     },
     /// Turn it away.
     Deny,
@@ -302,6 +339,10 @@ pub struct Grant {
     /// without one, that token's origin (`token:…`): the session lasts only
     /// while what approved it does.
     pub approved_by: Option<String>,
+    /// What a program reads of its approver's own things (ADR 52).
+    pub reads: Vec<Own>,
+    /// The approver's access generation, when they granted `reads`.
+    pub owner_generation: Option<u64>,
     /// Whether the approver asked that a browser stay signed in.
     pub remember: bool,
 }
@@ -398,7 +439,7 @@ fn program_name(approver: &str, pending: &Pending, name: Option<&str>) -> String
         return approver.to_string();
     }
     // A program approving another acts for the same person.
-    let approver = paapeos_core::credentials::holder(approver);
+    let approver = holder(approver);
     match name.map(str::trim).filter(|name| !name.is_empty()) {
         Some(name) => format!("{approver}/{name}"),
         None => format!(
@@ -484,8 +525,10 @@ impl Pending {
 ///     origin: "token:0011".into(),
 ///     origin_role: Role::Operator,
 ///     device: "Firefox · Android".into(),
+///     by_person: true,
+///     owner_generation: None,
 /// };
-/// let viewer = Decision::Approve { role: Role::Viewer, remember: false };
+/// let viewer = Decision::Approve { role: Role::Viewer, remember: false, reads: vec![] };
 /// logins.decide(&phone, "bcdf-ghjk", viewer, 1_010).await.unwrap();
 /// let kind = SessionKind::Device;
 /// let Poll::Approved(grant) = logins.poll("r1", &secret, kind, 1_020).await.unwrap() else { panic!() };
@@ -511,26 +554,37 @@ struct Invitation {
     secret: SecretDigest,
     expires_at: u64,
     grant: Grant,
+    /// Who made it.
+    by: String,
+    /// Set when it is for a person: they are checked again, and told.
+    person: Option<Invited>,
+}
+
+struct Invited {
+    person: InvitedPerson,
+    /// The inviter's device, by its rough name.
+    from: String,
 }
 
 impl Invitation {
     fn describe(&self) -> String {
         let device: String = self.grant.device.chars().take(60).collect();
-        format!(
+        let mut text = format!(
             "invitation {}: device {device} as {}",
             self.id,
             self.grant.principal.role.slug()
-        )
+        );
+        if let Some(invited) = &self.person {
+            text.push_str(&format!(
+                " for {}, invited from {}",
+                invited.person.name, invited.from
+            ));
+        }
+        text
     }
 
     fn audit(&self, action: &str, outcome: AuditOutcome, now: u64) -> AuditEvent {
-        event(
-            &self.grant.principal.name,
-            action,
-            self.describe(),
-            outcome,
-            now,
-        )
+        event(&self.by, action, self.describe(), outcome, now)
     }
 }
 
@@ -556,15 +610,22 @@ fn redeemed_by(by: &Redeemer) -> String {
 }
 
 impl DeviceLogins {
-    /// Pre-authorise one device with the operator's own token. Only the
-    /// digest of the ticket is retained. Returns the lifetime in seconds.
-    /// The session it opens is tied to that token (`approved_by` is its
-    /// origin).
+    /// Pre-authorise one device. Only the digest of the ticket is retained.
+    /// Returns the lifetime in seconds.
+    ///
+    /// Without a person, the device is the operator's own, made with their
+    /// own token, and its session is tied to that token (`approved_by` is
+    /// its origin).
+    ///
+    /// With one (ADR 44), the device signs in as them: the grant's origin is
+    /// their place in the roster, so it lasts while they keep that role, and
+    /// not while the operator's session does. The front end asks for the
+    /// operator's own proof first, as for [`DeviceLogins::admit`].
     ///
     /// # Errors
     ///
-    /// Refuses delegated credentials, invalid roles, a full queue or an
-    /// unavailable audit log.
+    /// Refuses delegated credentials for one's own device, anyone who is no
+    /// operator, invalid roles, a full queue or an unavailable audit log.
     pub async fn invite(
         &self,
         by: &Approver,
@@ -576,16 +637,20 @@ impl DeviceLogins {
             secret,
             device,
             role,
+            person,
         } = new;
-        if by.session.is_some()
-            || by.principal.role != Role::Operator
-            || by.origin_role != Role::Operator
-        {
+        let delegated = by.session.is_some() || by.origin_role != Role::Operator;
+        if person.is_none() && (delegated || by.principal.role != Role::Operator) {
             return Err(DeviceError::NotAllowed(
                 "an operator's personal API token is required".into(),
             ));
         }
-        if !role.for_people() || device.trim().is_empty() {
+        if !by.principal.role.may_act() {
+            return Err(DeviceError::NotAllowed(
+                "only an operator invites a device for someone else".into(),
+            ));
+        }
+        if !role.for_people() || role > by.principal.role || device.trim().is_empty() {
             return Err(DeviceError::NotAllowed(
                 "choose a device name and a human role".into(),
             ));
@@ -595,11 +660,8 @@ impl DeviceLogins {
         if invitations.len() >= MAX_PENDING {
             return Err(DeviceError::Full);
         }
-        let invitation = Invitation {
-            id,
-            secret,
-            expires_at: now.saturating_add(REQUEST_TTL),
-            grant: Grant {
+        let grant = match &person {
+            None => Grant {
                 principal: Principal {
                     name: by.principal.name.clone(),
                     role,
@@ -610,8 +672,37 @@ impl DeviceLogins {
                 device,
                 approved_from: by.device.clone(),
                 approved_by: Some(by.origin.clone()),
+                reads: Vec::new(),
+                owner_generation: None,
                 remember: true,
             },
+            Some(person) => Grant {
+                principal: Principal {
+                    name: person.name.clone(),
+                    role,
+                },
+                origin: paapeos_core::roster::person_origin(&person.name, person.generation),
+                origin_role: role,
+                kind: SessionKind::Browser,
+                device,
+                // Shown in the person's own list of devices: who let it in.
+                approved_from: format!("{}, {}", by.principal.name, by.device),
+                approved_by: None,
+                reads: Vec::new(),
+                owner_generation: None,
+                remember: true,
+            },
+        };
+        let invitation = Invitation {
+            id,
+            secret,
+            expires_at: now.saturating_add(REQUEST_TTL),
+            grant,
+            by: by.principal.name.clone(),
+            person: person.map(|person| Invited {
+                person,
+                from: by.device.clone(),
+            }),
         };
         self.record(
             invitation.audit(INVITE_ACTION, AuditOutcome::Succeeded, now),
@@ -627,15 +718,21 @@ impl DeviceLogins {
     /// session, its rough name and its address. If opening a session
     /// subsequently fails a new invitation is needed.
     ///
+    /// An invitation for a person is checked against `check`: it is spent,
+    /// and refused, when they are gone or their role changed since; and
+    /// they are told before the device is let in.
+    ///
     /// # Errors
     ///
-    /// Unknown, spent and expired tickets are indistinguishable
-    /// ([`DeviceError::NotFound`]). A failed audit write leaves a valid
-    /// ticket unspent.
+    /// Unknown, spent, expired and outdated tickets are indistinguishable
+    /// ([`DeviceError::NotFound`]). A notice that cannot be saved
+    /// ([`DeviceError::NoticeUnavailable`]) or a failed audit write leaves a
+    /// valid ticket unspent.
     pub async fn redeem(
         &self,
         secret: &SecretDigest,
         by: &Redeemer,
+        check: &Redeeming<'_>,
         now: u64,
     ) -> Result<Grant, DeviceError> {
         let mut invitations = self.invitations.lock().await;
@@ -645,9 +742,32 @@ impl DeviceLogins {
             .position(|i| i.secret.matches(secret))
             .ok_or(DeviceError::NotFound)?;
         let invitation = &invitations[index];
+        let who = &invitation.grant.principal.name;
+        if let Some(invited) = &invitation.person {
+            let standing = (check.standing)(who);
+            if standing != Some((invitation.grant.origin_role, invited.person.generation)) {
+                self.record(
+                    event(
+                        who,
+                        ENROL_ACTION,
+                        format!("{}{}", invitation.describe(), redeemed_by(by)),
+                        AuditOutcome::Failed(
+                            "the person was changed or removed since the invitation".into(),
+                        ),
+                        now,
+                    ),
+                    "ticket redemption could not be recorded",
+                )
+                .await?;
+                invitations.swap_remove(index);
+                return Err(DeviceError::NotFound);
+            }
+            self.tell(invitation, invited, by, check.notice, now)
+                .await?;
+        }
         self.record(
             event(
-                &invitation.grant.principal.name,
+                who,
                 ENROL_ACTION,
                 format!("{}{}", invitation.describe(), redeemed_by(by)),
                 AuditOutcome::Succeeded,
@@ -656,9 +776,71 @@ impl DeviceLogins {
             "ticket redemption could not be recorded",
         )
         .await?;
-        let mut grant = invitations.swap_remove(index).grant;
+        let invitation = invitations.swap_remove(index);
+        let mut grant = invitation.grant;
         grant.kind = by.kind;
+        // Their own list names the device that redeemed it.
+        if invitation.person.is_some() && !by.device.is_empty() {
+            grant.device = by.device.chars().take(60).collect();
+        }
         Ok(grant)
+    }
+
+    /// Saves the private notice of a person's invitation being redeemed.
+    async fn tell(
+        &self,
+        invitation: &Invitation,
+        invited: &Invited,
+        by: &Redeemer,
+        notice: Option<&AdmissionNotice<'_>>,
+        now: u64,
+    ) -> Result<(), DeviceError> {
+        let unsaved = |error: &str| {
+            DeviceError::NoticeUnavailable(format!(
+                "the person could not be told of the admission, so nothing was done: {error}"
+            ))
+        };
+        let notice = notice.ok_or_else(|| unsaved("there is no notification centre"))?;
+        let device: String = redeemed_by(by)
+            .trim_start_matches(", redeemed by a ")
+            .to_string();
+        let text = notice
+            .text
+            .replace("{by}", &invitation.by)
+            .replace("{device}", &device)
+            .replace("{from}", &invited.from)
+            .replace("{when}", &time::rfc3339(now));
+        notice
+            .notifier
+            .device_admitted(
+                &invited.person.name,
+                invited.person.identity_generation,
+                paapeos_core::events::EventKind::DeviceAdmitted {
+                    subject: notice.subject.clone(),
+                    text,
+                    by: invitation.by.clone(),
+                    device,
+                    from: invited.from.clone(),
+                },
+                now,
+            )
+            .await
+            .map_err(|error| unsaved(&error.to_string()))?;
+        Ok(())
+    }
+
+    /// Counts a failed proof of `viewer`'s own token like a looked-up code,
+    /// so it cannot be guessed by asking to invite.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::TooMany`] past the lookups allowed.
+    pub async fn count_failed_proof(
+        &self,
+        viewer: &Principal,
+        now: u64,
+    ) -> Result<(), DeviceError> {
+        self.admit_lookup(viewer, now).await
     }
 
     async fn expire_invitations(
@@ -887,32 +1069,45 @@ impl DeviceLogins {
             )));
         }
         self.admit_lookup(&by.principal, now).await?;
-        if let Decision::Approve { role, .. } = decision {
-            if !role.for_people() || role > by.principal.role {
+        let mut reads = Vec::new();
+        if let Decision::Approve {
+            role, reads: asked, ..
+        } = &decision
+        {
+            if !role.for_people() || *role > by.principal.role {
                 return Err(DeviceError::NotAllowed(format!(
                     "a {} may grant at most the role {}",
                     by.principal.role.slug(),
                     by.principal.role.slug()
                 )));
             }
+            reads = granted_reads(asked, by.by_person)
+                .map_err(|error| DeviceError::NotAllowed(error.to_string()))?;
         }
         let code = normalize_user_code(code).ok_or(DeviceError::NotFound)?;
         let mut requests = self.requests.lock().await;
         self.expire(&mut requests, now).await;
         let index = find(&requests, &code, now).ok_or(DeviceError::NotFound)?;
         let pending = &mut requests[index];
+        if !reads.is_empty() && pending.kind != SessionKind::Device {
+            return Err(DeviceError::NotAllowed(
+                "only a program is granted what to read: a browser signs in as yourself"
+                    .to_string(),
+            ));
+        }
         let (action, target, state) = match decision {
-            Decision::Approve { role, remember } => (
+            Decision::Approve { role, remember, .. } => (
                 APPROVE_ACTION,
                 format!(
-                    "{} as {}{}",
+                    "{} as {}{}{}",
                     pending.describe(),
                     role.slug(),
                     if remember && pending.kind == SessionKind::Browser {
                         ", remembered"
                     } else {
                         ""
-                    }
+                    },
+                    reading(holder(&by.principal.name), &reads)
                 ),
                 State::Approved(Box::new(Grant {
                     principal: Principal {
@@ -925,6 +1120,8 @@ impl DeviceLogins {
                     device: pending.device.clone(),
                     approved_from: by.device.clone(),
                     approved_by: by.session.clone().or_else(|| Some(by.origin.clone())),
+                    owner_generation: by.owner_generation.filter(|_| !reads.is_empty()),
+                    reads,
                     remember,
                 })),
             ),
@@ -957,10 +1154,9 @@ impl DeviceLogins {
     /// for a moment, acts as the person: the front end asks for `by`'s own
     /// proof first, and the person is told ([`Admitted`]).
     ///
-    /// Not to be confused with [`DeviceLogins::invite`], the single-use
-    /// invitation of ADR 40, which an operator makes for themselves; this
-    /// is where an invitation for a person will take over: the person, the
-    /// role and the origin stay; only how the device is found changes.
+    /// [`DeviceLogins::invite`] with a person does the same for a device
+    /// that does not ask first: the person, the role and the origin are the
+    /// same; only how the device is found differs.
     ///
     /// # Errors
     ///
@@ -1021,6 +1217,9 @@ impl DeviceLogins {
             // Shown in the person's own list of devices: who let it in.
             approved_from: format!("{}, {}", by.principal.name, by.device),
             approved_by: None,
+            // Nobody grants what is another person's.
+            reads: Vec::new(),
+            owner_generation: None,
             remember,
         }));
         let admitted = Admitted {
@@ -1304,6 +1503,8 @@ mod tests {
             origin: "token:0011".to_string(),
             origin_role: role,
             device: "Firefox · Android".to_string(),
+            by_person: true,
+            owner_generation: None,
         }
     }
 
@@ -1334,6 +1535,15 @@ mod tests {
             secret: digest(secret),
             device: "Pocket".to_string(),
             role: Role::Viewer,
+            person: None,
+        }
+    }
+
+    /// No invitation for a person is checked in these.
+    fn alone() -> Redeeming<'static> {
+        Redeeming {
+            standing: &|_| None,
+            notice: None,
         }
     }
 
@@ -1368,7 +1578,9 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(
-            logins.redeem(&digest(9), &browser(), 1 + REQUEST_TTL).await,
+            logins
+                .redeem(&digest(9), &browser(), &alone(), 1 + REQUEST_TTL)
+                .await,
             Err(DeviceError::NotFound)
         ));
         assert!(actions(&audit)
@@ -1380,16 +1592,16 @@ mod tests {
             .await
             .unwrap();
         assert!(logins
-            .redeem(&digest(11), &browser(), 4 + REQUEST_TTL)
+            .redeem(&digest(11), &browser(), &alone(), 4 + REQUEST_TTL)
             .await
             .is_err());
         let granted = logins
-            .redeem(&digest(10), &browser(), 4 + REQUEST_TTL)
+            .redeem(&digest(10), &browser(), &alone(), 4 + REQUEST_TTL)
             .await
             .unwrap();
         assert_eq!(granted.principal.role, Role::Viewer);
         assert!(logins
-            .redeem(&digest(10), &browser(), 4 + REQUEST_TTL)
+            .redeem(&digest(10), &browser(), &alone(), 4 + REQUEST_TTL)
             .await
             .is_err());
     }
@@ -1406,7 +1618,10 @@ mod tests {
             device: "paapeos 0.13 · linux".to_string(),
             from: "192.0.2.30 (via 192.0.2.1)".to_string(),
         };
-        let grant = logins.redeem(&digest(1), &program, 20).await.unwrap();
+        let grant = logins
+            .redeem(&digest(1), &program, &alone(), 20)
+            .await
+            .unwrap();
         assert_eq!(grant.kind, SessionKind::Device);
         let events = AuditLog::recent(audit.as_ref(), 10).await.unwrap();
         let invited = events
@@ -1437,7 +1652,10 @@ mod tests {
             .invite(&issuer, invitation("i1", 1), 10)
             .await
             .unwrap();
-        let grant = logins.redeem(&digest(1), &browser(), 11).await.unwrap();
+        let grant = logins
+            .redeem(&digest(1), &browser(), &alone(), 11)
+            .await
+            .unwrap();
         assert_eq!(grant.approved_by.as_deref(), Some("token:0011"));
         assert_eq!(grant.approved_from, "API (192.0.2.5)");
         logins
@@ -1447,6 +1665,7 @@ mod tests {
         let viewer = Decision::Approve {
             role: Role::Viewer,
             remember: false,
+            reads: Vec::new(),
         };
         logins
             .decide(&issuer, "BCDFGHJK", viewer, 13)
@@ -1478,7 +1697,10 @@ mod tests {
             Err(DeviceError::Full)
         );
         // One redeemed makes room for one more.
-        logins.redeem(&digest(0), &browser(), 11).await.unwrap();
+        logins
+            .redeem(&digest(0), &browser(), &alone(), 11)
+            .await
+            .unwrap();
         logins
             .invite(&issuer, invitation("again", 99), 12)
             .await
@@ -1538,6 +1760,7 @@ mod tests {
                 Decision::Approve {
                     role: Role::Operator,
                     remember: false,
+                    reads: Vec::new(),
                 },
                 3,
             )
@@ -1615,7 +1838,8 @@ mod tests {
                     "BCDFGHJK",
                     Decision::Approve {
                         role: Role::Operator,
-                        remember: false
+                        remember: false,
+                        reads: Vec::new(),
                     },
                     1
                 )
@@ -1629,7 +1853,8 @@ mod tests {
                     "BCDFGHJK",
                     Decision::Approve {
                         role: Role::Unknown,
-                        remember: false
+                        remember: false,
+                        reads: Vec::new(),
                     },
                     1
                 )
@@ -1652,6 +1877,7 @@ mod tests {
                 Decision::Approve {
                     role: Role::Viewer,
                     remember: false,
+                    reads: Vec::new(),
                 },
                 3,
             )
@@ -1687,7 +1913,8 @@ mod tests {
                         "BCDFGHJK",
                         Decision::Approve {
                             role: Role::Machine,
-                            remember: false
+                            remember: false,
+                            reads: Vec::new(),
                         },
                         1
                     )
@@ -1704,6 +1931,7 @@ mod tests {
             Decision::Approve {
                 role: Role::Machine,
                 remember: false,
+                reads: Vec::new(),
             },
             Decision::Deny,
         ] {
@@ -1828,7 +2056,8 @@ mod tests {
                     "BCDFGHJK",
                     Decision::Approve {
                         role: Role::Viewer,
-                        remember: false
+                        remember: false,
+                        reads: Vec::new(),
                     },
                     REQUEST_TTL
                 )
@@ -1869,6 +2098,7 @@ mod tests {
                 Decision::Approve {
                     role: Role::Viewer,
                     remember: false,
+                    reads: Vec::new(),
                 },
                 1_001,
             )
@@ -2009,7 +2239,8 @@ mod tests {
                     "BCDFGHJK",
                     Decision::Approve {
                         role: Role::Viewer,
-                        remember: false
+                        remember: false,
+                        reads: Vec::new(),
                     },
                     1
                 )
@@ -2082,6 +2313,7 @@ mod tests {
                 Decision::Approve {
                     role: Role::Viewer,
                     remember: false,
+                    reads: Vec::new(),
                 },
                 1,
             )
@@ -2117,6 +2349,7 @@ mod tests {
                 Decision::Approve {
                     role: Role::Viewer,
                     remember: false,
+                    reads: Vec::new(),
                 },
                 1,
             )
@@ -2310,5 +2543,208 @@ mod tests {
         assert!(audited
             .iter()
             .any(|(actor, action, _)| actor == "phone" && action == ADMIT_ACTION));
+    }
+
+    #[tokio::test]
+    async fn an_invitation_for_a_person_is_checked_and_told_when_redeemed() {
+        use paapeos_core::ports::{NotificationStore, SystemClock};
+        let lab = lab();
+        let bus = Arc::new(
+            crate::events::Bus::new(lab.audit.clone(), Arc::new(SystemClock), 100, 8)
+                .await
+                .unwrap(),
+        );
+        let notifier = crate::events::Notifier::new(bus, lab.audit.clone(), None);
+        let notice = AdmissionNotice {
+            notifier: &notifier,
+            subject: "A device was let in as you".into(),
+            text: "{by} let in {device} from {from} at {when}".into(),
+        };
+        // An operator's session, its proof asked by the front end.
+        let by = approver(Role::Operator);
+        let for_ana = |id: &str, secret: u8| NewInvitation {
+            role: Role::Member,
+            person: Some(InvitedPerson {
+                name: "ana".into(),
+                generation: 3,
+                identity_generation: 3,
+            }),
+            ..invitation(id, secret)
+        };
+        assert!(matches!(
+            lab.logins
+                .invite(&approver(Role::Viewer), for_ana("p0", 1), 1)
+                .await,
+            Err(DeviceError::NotAllowed(_))
+        ));
+        lab.logins.invite(&by, for_ana("p1", 1), 1).await.unwrap();
+        let unchanged = |name: &str| (name == "ana").then_some((Role::Member, 3));
+        // Nobody to tell: nothing is let in, and the invitation is kept.
+        let mute = Redeeming {
+            standing: &unchanged,
+            notice: None,
+        };
+        assert!(matches!(
+            lab.logins.redeem(&digest(1), &browser(), &mute, 2).await,
+            Err(DeviceError::NoticeUnavailable(_))
+        ));
+        let told = Redeeming {
+            standing: &unchanged,
+            notice: Some(&notice),
+        };
+        let grant = lab
+            .logins
+            .redeem(&digest(1), &browser(), &told, 3)
+            .await
+            .unwrap();
+        assert_eq!(grant.principal.name, "ana");
+        assert_eq!(grant.principal.role, Role::Member);
+        assert_eq!(grant.origin, "person:ana#3");
+        assert_eq!(grant.origin_role, Role::Member);
+        assert_eq!(grant.approved_by, None, "outlives the operator's session");
+        assert_eq!(grant.approved_from, "phone, Firefox · Android");
+        assert_eq!(grant.device, "Firefox · Android", "the redeemer's");
+        let notes = NotificationStore::notifications(lab.audit.as_ref(), "ana#3", false, 10)
+            .await
+            .unwrap();
+        assert_eq!(notes.len(), 1);
+        assert!(
+            matches!(&notes[0].event.kind, paapeos_core::events::EventKind::DeviceAdmitted { by, device, .. } if by == "phone" && device.starts_with("browser"))
+        );
+        // A role that changed, or a person gone, spends it unused.
+        for (secret, standing) in [
+            (2, Some((Role::Viewer, 3))),
+            (3, Some((Role::Member, 4))),
+            (4, None),
+        ] {
+            lab.logins
+                .invite(&by, for_ana("p2", secret), 10)
+                .await
+                .unwrap();
+            let now = move |_: &str| standing;
+            let changed = Redeeming {
+                standing: &now,
+                notice: Some(&notice),
+            };
+            assert!(matches!(
+                lab.logins
+                    .redeem(&digest(secret), &browser(), &changed, 11)
+                    .await,
+                Err(DeviceError::NotFound)
+            ));
+            assert!(matches!(
+                lab.logins
+                    .redeem(&digest(secret), &browser(), &told, 12)
+                    .await,
+                Err(DeviceError::NotFound)
+            ));
+        }
+        let audited = actions(&lab.audit).await;
+        assert!(audited
+            .iter()
+            .any(|(actor, action, _)| actor == "phone" && action == INVITE_ACTION));
+        assert!(audited.iter().any(|(actor, action, outcome)| actor == "ana"
+            && action == ENROL_ACTION
+            && outcome == "failed"));
+    }
+
+    fn reading_(reads: Vec<Own>) -> Decision {
+        Decision::Approve {
+            role: Role::Viewer,
+            remember: false,
+            reads,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_person_grants_their_own_program_what_it_reads_of_theirs() {
+        let Lab { logins, audit } = lab();
+        logins
+            .request(ask("r", 1, "BCDFGHJK", SessionKind::Device), 0)
+            .await
+            .unwrap();
+        let phone = Approver {
+            owner_generation: Some(3),
+            ..approver(Role::Operator)
+        };
+        let reads = vec![Own::Study, Own::Messages, Own::Study];
+        logins
+            .decide_named(&phone, "BCDFGHJK", reading_(reads), Some("laptop"), 1)
+            .await
+            .unwrap();
+        let Poll::Approved(grant) = logins
+            .poll("r", &digest(1), SessionKind::Device, 9)
+            .await
+            .unwrap()
+        else {
+            panic!("approved");
+        };
+        assert_eq!(grant.principal.name, "phone/laptop");
+        assert_eq!(grant.reads, [Own::Messages, Own::Study]);
+        assert_eq!(grant.owner_generation, Some(3));
+        let events = AuditLog::recent(audit.as_ref(), 10).await.unwrap();
+        let approved = events
+            .iter()
+            .find(|event| event.action == APPROVE_ACTION)
+            .unwrap();
+        assert!(
+            approved
+                .target
+                .ends_with(" as viewer, reading phone's messages and study"),
+            "{}",
+            approved.target
+        );
+    }
+
+    #[tokio::test]
+    async fn what_is_not_the_approvers_to_grant_is_refused_and_nothing_is_decided() {
+        let Lab { logins, audit } = lab();
+        logins
+            .request(ask("program", 1, "BCDFGHJK", SessionKind::Device), 0)
+            .await
+            .unwrap();
+        logins
+            .request(ask("browser", 2, "CDFGHJKL", SessionKind::Browser), 0)
+            .await
+            .unwrap();
+        // A program acting for someone grants nothing of theirs.
+        let program = Approver {
+            by_person: false,
+            ..approver(Role::Operator)
+        };
+        for (by, code, reads) in [
+            (&program, "BCDFGHJK", vec![Own::Messages]),
+            // A kind this build does not know.
+            (&approver(Role::Operator), "BCDFGHJK", vec![Own::Unknown]),
+            // A browser is the approver themselves.
+            (&approver(Role::Operator), "CDFGHJKL", vec![Own::Messages]),
+        ] {
+            assert!(matches!(
+                logins.decide(by, code, reading_(reads), 1).await,
+                Err(DeviceError::NotAllowed(_))
+            ));
+        }
+        assert!(!actions(&audit)
+            .await
+            .iter()
+            .any(|(_, action, _)| action == APPROVE_ACTION));
+        // Without reads there is no grant, and nobody's generation.
+        let by = Approver {
+            owner_generation: Some(3),
+            ..program
+        };
+        logins
+            .decide(&by, "BCDFGHJK", reading_(Vec::new()), 2)
+            .await
+            .unwrap();
+        let Poll::Approved(grant) = logins
+            .poll("program", &digest(1), SessionKind::Device, 9)
+            .await
+            .unwrap()
+        else {
+            panic!("approved");
+        };
+        assert!(grant.reads.is_empty());
+        assert_eq!(grant.owner_generation, None);
     }
 }
