@@ -1354,12 +1354,13 @@ pub enum SettingsCommand {
     /// Every value that can be changed here, where it comes from (default,
     /// file, here), and the file's value.
     Show,
-    /// One part's screen: services, network, certificates, people,
-    /// interface or history; with an item, a service by id.
+    /// One part's screen: services, network, certificates, people, comms,
+    /// interface or history; with an item, a service by id or a route by
+    /// number.
     Open {
         /// The part.
         part: String,
-        /// A service's id.
+        /// A service's id, or a route's number.
         item: Option<String>,
     },
     /// The versions saved, newest first.
