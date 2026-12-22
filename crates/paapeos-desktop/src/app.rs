@@ -757,7 +757,6 @@ impl App {
                     .await;
                 if answer.revoked {
                     shared.send(UserEvent::Revoked);
-                    return;
                 }
                 let next = match serde_json::from_slice(&answer.body) {
                     Ok(view) if answer.status == 200 => stream::next(&view, &computer, app),
