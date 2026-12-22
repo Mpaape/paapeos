@@ -192,6 +192,9 @@ walk through: [add a machine to the pool](../tutorials/add-a-machine-to-the-pool
 | `enrolment_ttl_seconds` | integer | `900` | How long an enrolment token is valid when its creator does not say (60 to 604800). |
 | `task_log_bytes` | integer | `1048576` | Most output kept per task, oldest dropped first (at least 65536). |
 | `artifact_bytes` | integer | `4294967296` | Most bytes of artifacts kept per task, the files a task leaves in the directory its request names (`artifacts`), kept in `<[state] path>.artifacts/` ([ADR 29](../adr/0029-studio.md)); at least 1048576. |
+| `bundle_bytes` | integer | `1073741824` | Largest input bundle the server takes (at least 1048576). Bundles are kept in `<[state] path>.bundles/`; without `[state] path` they live in memory, at most 64 MiB each and 256 MiB together. |
+| `bundles_total_bytes` | integer | `8589934592` | Most bytes of all input bundles together, half-sent ones included (at least 1048576). |
+| `bundle_days` | integer | `30` | A bundle nobody sent, fetched or needed for this many days is removed (at least 1); never one that an unfinished task names. |
 
 ### `[pool.timing]`
 

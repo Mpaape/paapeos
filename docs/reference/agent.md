@@ -276,8 +276,8 @@ agent's, which a task cannot override:
 **Inputs.** A bundle is looked up in the bundle directory by its SHA-256,
 hashed again, and unpacked only if it matches; otherwise the attempt is
 refused (`input_mismatch`) before anything runs, and the task fails. The
-server has no route to send a bundle yet: bundles reach a machine through
-its bundle directory (a shared mount, say). A git input is fetched with the
+server keeps and serves bundles, but this agent does not fetch them yet:
+they reach a machine through its bundle directory (a shared mount, say). A git input is fetched with the
 machine's `git` (`https`, `http`, `ssh` or `git`), checked out at its full
 commit id, and the checkout is verified. An input's path, like a process's
 working directory, must stay inside the scratch directory: one that goes

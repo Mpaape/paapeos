@@ -2107,6 +2107,29 @@ fn core_catalog() -> Vec<Route> {
         )
         .with(Access::Act),
         route(
+            "PUT",
+            "/api/v1/pool/bundles/{digest}",
+            Api,
+            "A piece of an input bundle, named sha256:<hex> (?offset=, &last=true with the last), at most 1 MiB; operator only, audited",
+            || put(pool::put_bundle),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/pool/bundles",
+            Api,
+            "The input bundles the server keeps, with their size and whether they are complete",
+            || get(pool::bundles),
+        ),
+        route(
+            "DELETE",
+            "/api/v1/pool/bundles/{digest}",
+            Api,
+            "Remove an input bundle no unfinished task names; operator only, audited",
+            || delete(pool::delete_bundle),
+        )
+        .with(Access::Act),
+        route(
             "POST",
             "/api/v1/pool/join",
             Api,
@@ -2160,6 +2183,14 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "A piece of a file the machine's current attempt left (?task=&generation=&machine=&incarnation=&name=&offset=, &sha256= with the last), at most 1 MiB",
             || put(pool::put_artifact),
+        )
+        .with(Access::Machine),
+        route(
+            "GET",
+            "/api/v1/pool/attempts/bundles/{digest}",
+            Api,
+            "An input bundle named by the machine's current attempt, as a download",
+            || get(pool::attempt_bundle),
         )
         .with(Access::Machine),
         route(
