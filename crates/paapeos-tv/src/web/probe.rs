@@ -249,7 +249,7 @@ pub(super) async fn player(settings: &Settings) -> Check {
 
 /// Whether the Android host's `method` answered yes for `argument`. The
 /// bridge returns a boolean, or the text `"true"` from older hosts.
-fn bridge_bool(bridge: &JsValue, method: &str, argument: &str) -> bool {
+pub(super) fn bridge_bool(bridge: &JsValue, method: &str, argument: &str) -> bool {
     js::call(bridge, method, &[argument.into()])
         .map(|value| {
             value
