@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The battery of a device that shows nothing else, such as a thermometer or a motion sensor, is listed.
   - A Home Assistant scene that never ran is no longer said to be unavailable.
 - **The Android client remembers its server, notices a revoked device and speaks the person's language** ([#72](https://github.com/Mpaape/paapeos/issues/72)): the next start goes straight to the server instead of asking for the address again; a device ended in the server's device list forgets its credential and returns to the form with the reason, while a network failure keeps it; the connection pages, which were in Portuguese only, follow the system's language (English, Spanish or Portuguese).
+- **The Android client follows links as the desktop client does** ([#72](https://github.com/Mpaape/paapeos/issues/72)): a link was opened only when it was exactly a declared service's address, and was otherwise dropped without a word. Now a page under a declared service or web app opens in its own screen, a page of the server in the shell, and any other web or mail address in the phone's browser or mail program, the approval link of the sign-in page included; a failure is said in a message over the shell.
 
 ## [0.13.0] - 2026-12-21
 
