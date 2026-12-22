@@ -21,7 +21,7 @@ use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::android::WindowBuilderExtAndroid;
 use tao::window::WindowBuilder;
-use wry::{NewWindowResponse, WebViewBuilder, WebViewExtAndroid};
+use wry::{NewWindowResponse, PageLoadEvent, WebViewBuilder, WebViewExtAndroid};
 
 #[allow(unsafe_code)]
 fn android_setup(
@@ -544,6 +544,22 @@ fn run_shell() {
                     let _ = proxy.send_event(ShellEvent::Link(address));
                 }
                 stays
+            }
+        })
+        // Android's Back returns from a page about an update to the shell
+        // without asking anybody: the page that starts says whose it is.
+        // Otherwise the shell's links would leave for the browser, with the
+        // shell's private origin.
+        .with_on_page_load_handler({
+            let session = session.clone();
+            let own_page = own_page.clone();
+            move |event, address| {
+                if matches!(event, PageLoadEvent::Started) {
+                    let shell = current(&session)
+                        .zip(Url::parse(&address).ok())
+                        .is_some_and(|(open, page)| links::is_shell(&page, &open.local));
+                    own_page.store(!shell, Ordering::SeqCst);
+                }
             }
         })
         // Android's web view has one window and navigates it instead; should
