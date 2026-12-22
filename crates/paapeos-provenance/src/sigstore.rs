@@ -33,7 +33,7 @@ use x509_parser::prelude::{FromDer, GeneralName, X509Certificate};
 pub const GITHUB_ACTIONS_ISSUER: &str = "https://token.actions.githubusercontent.com";
 
 /// The only bundle format read.
-const BUNDLE_V03: &str = "application/vnd.dev.sigstore.bundle.v0.3+json";
+pub(crate) const BUNDLE_V03: &str = "application/vnd.dev.sigstore.bundle.v0.3+json";
 
 /// Who must have signed: the certificate's identity, its issuer, and what
 /// the issuer says about the run.
@@ -53,17 +53,19 @@ pub struct Expected<'a> {
     pub trigger: &'a str,
 }
 
-/// Whom this build trusts: Fulcio's root and intermediate, and the Rekor
-/// log's key (all DER).
-pub(super) struct Trust {
-    root: Vec<u8>,
-    intermediate: Vec<u8>,
-    rekor_key: Vec<u8>,
+/// Whom to trust: Fulcio's root and intermediate, and the Rekor log's key
+/// (all DER). Outside tests there is one, [`Trust::public_good`].
+#[derive(Debug, Clone)]
+pub struct Trust {
+    pub(crate) root: Vec<u8>,
+    pub(crate) intermediate: Vec<u8>,
+    pub(crate) rekor_key: Vec<u8>,
 }
 
 impl Trust {
     /// Sigstore's public-good instance, compiled in.
-    fn public_good() -> Trust {
+    #[must_use]
+    pub fn public_good() -> Trust {
         Trust {
             root: joined(FULCIO_ROOT),
             intermediate: joined(FULCIO_INTERMEDIATE),
@@ -211,8 +213,12 @@ pub fn verify_blob(blob: &[u8], bundle: &[u8], expected: &Expected<'_>) -> Resul
 }
 
 /// [`verify_blob`] against `trust`.
+///
+/// # Errors
+///
+/// As [`verify_blob`].
 #[allow(clippy::too_many_lines)] // one check after the other, in the order of the module's list
-fn verify_with(
+pub fn verify_with(
     blob: &[u8],
     bundle: &[u8],
     expected: &Expected<'_>,
@@ -775,202 +781,49 @@ mod tests {
         .contains("DSSE"));
     }
 
-    /// A Fulcio, a Rekor and a signed file of their own, so that what the
-    /// real release cannot show is shown: a broken chain, times outside a
-    /// validity, a certificate that is not for signing.
+    /// What the real release cannot show, with a Fulcio, a Rekor and a
+    /// signed file of their own ([`crate::testing`]): a broken chain, times
+    /// outside a validity, a certificate that is not for signing.
     mod made_up {
         use super::super::*;
-        use rcgen::{
-            date_time_ymd, BasicConstraints, CertificateParams, CertifiedIssuer, CustomExtension,
-            DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, PublicKeyData,
-            SanType, SigningKey, PKCS_ECDSA_P256_SHA256,
-        };
+        use crate::testing::{sign, Signing, SIGNED_AT};
 
-        const IDENTITY: &str =
-            "https://github.com/owner/repo/.github/workflows/release.yml@refs/tags/v1.0.0";
         const BLOB: &[u8] = b"0000  paapeos-agent-1.0.0-x86_64-unknown-linux-musl.tar.gz\n";
-        /// 2030-06-01, inside every validity below unless a test moves it.
-        const SIGNED_AT: i64 = 1_906_502_400;
 
-        fn expected() -> Expected<'static> {
-            Expected {
-                identity: IDENTITY,
+        fn right() -> Signing {
+            Signing::release("owner/repo", "1.0.0")
+        }
+
+        /// Verifies a bundle made as `signing` says.
+        fn verify(signing: &Signing) -> Result<String, String> {
+            let expected = right();
+            let (bundle, trust) = sign(BLOB, signing);
+            let expected = Expected {
+                identity: &expected.identity,
                 issuer: GITHUB_ACTIONS_ISSUER,
                 repository: "https://github.com/owner/repo",
                 git_ref: "refs/tags/v1.0.0",
                 trigger: "push",
-            }
-        }
-
-        fn utf8(text: &str) -> Vec<u8> {
-            let mut der = vec![0x0c, u8::try_from(text.len()).unwrap()];
-            der.extend_from_slice(text.as_bytes());
-            der
-        }
-
-        /// What a test changes.
-        struct Knobs {
-            /// The intermediate's validity, in years.
-            intermediate_years: (i32, i32),
-            /// The signing certificate's validity, in years.
-            leaf_years: (i32, i32),
-            signed_at: i64,
-            code_signing: bool,
-            leaf_is_ca: bool,
-            /// Fulcio's extensions, as (last arc of the OID, text).
-            extensions: Vec<(u64, String)>,
-            /// Sign the leaf with an intermediate this trust does not hold.
-            foreign_intermediate: bool,
-        }
-
-        impl Default for Knobs {
-            fn default() -> Knobs {
-                Knobs {
-                    intermediate_years: (2029, 2031),
-                    leaf_years: (2030, 2031),
-                    signed_at: SIGNED_AT,
-                    code_signing: true,
-                    leaf_is_ca: false,
-                    extensions: vec![
-                        (8, GITHUB_ACTIONS_ISSUER.into()),
-                        (12, "https://github.com/owner/repo".into()),
-                        (14, "refs/tags/v1.0.0".into()),
-                        (20, "push".into()),
-                    ],
-                    foreign_intermediate: false,
-                }
-            }
-        }
-
-        fn ca(name: &str, years: (i32, i32)) -> CertificateParams {
-            let mut params = CertificateParams::default();
-            let mut dn = DistinguishedName::new();
-            dn.push(DnType::CommonName, name);
-            params.distinguished_name = dn;
-            params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-            params.not_before = date_time_ymd(years.0, 1, 1);
-            params.not_after = date_time_ymd(years.1, 1, 1);
-            params
-        }
-
-        /// Verifies a bundle made with `knobs`.
-        fn verify(knobs: &Knobs) -> Result<String, String> {
-            let key = || KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
-            let root = CertifiedIssuer::self_signed(ca("test root", (2020, 2040)), key()).unwrap();
-            let intermediate = CertifiedIssuer::signed_by(
-                ca("test intermediate", knobs.intermediate_years),
-                key(),
-                &root,
-            )
-            .unwrap();
-            let foreign =
-                CertifiedIssuer::self_signed(ca("test intermediate", (2020, 2040)), key()).unwrap();
-
-            let mut leaf = CertificateParams::default();
-            leaf.distinguished_name = DistinguishedName::new();
-            leaf.not_before = date_time_ymd(knobs.leaf_years.0, 1, 1);
-            leaf.not_after = date_time_ymd(knobs.leaf_years.1, 1, 1);
-            leaf.subject_alt_names = vec![SanType::URI(IDENTITY.try_into().unwrap())];
-            if knobs.code_signing {
-                leaf.extended_key_usages = vec![ExtendedKeyUsagePurpose::CodeSigning];
-            } else {
-                leaf.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-            }
-            leaf.is_ca = if knobs.leaf_is_ca {
-                IsCa::Ca(BasicConstraints::Unconstrained)
-            } else {
-                IsCa::ExplicitNoCa
             };
-            leaf.custom_extensions = knobs
-                .extensions
-                .iter()
-                .map(|(arc, text)| {
-                    CustomExtension::from_oid_content(
-                        &[1, 3, 6, 1, 4, 1, 57264, 1, *arc],
-                        utf8(text),
-                    )
-                })
-                .collect();
-            let leaf_key = key();
-            let signer = if knobs.foreign_intermediate {
-                &foreign
-            } else {
-                &intermediate
-            };
-            let leaf = leaf.signed_by(&leaf_key, signer).unwrap();
-
-            let signature = leaf_key.sign(BLOB).unwrap();
-            let digest = Sha256::digest(BLOB);
-            let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-            let body = serde_json::json!({
-                "apiVersion": "0.0.1",
-                "kind": "hashedrekord",
-                "spec": {
-                    "data": { "hash": { "algorithm": "sha256", "value": hex } },
-                    "signature": {
-                        "content": STANDARD.encode(&signature),
-                        "publicKey": { "content": STANDARD.encode(leaf.pem()) },
-                    },
-                },
-            });
-            let body = STANDARD.encode(serde_json::to_vec(&body).unwrap());
-            let rekor = key();
-            let rekor_spki = rekor.subject_public_key_info();
-            let log_id = Sha256::digest(&rekor_spki);
-            let log_hex: String = log_id.iter().map(|byte| format!("{byte:02x}")).collect();
-            let payload = format!(
-                "{{\"body\":{},\"integratedTime\":{},\"logID\":\"{log_hex}\",\"logIndex\":1}}",
-                serde_json::Value::String(body.clone()),
-                knobs.signed_at
-            );
-            let promise = rekor.sign(payload.as_bytes()).unwrap();
-            let bundle = serde_json::json!({
-                "mediaType": BUNDLE_V03,
-                "verificationMaterial": {
-                    "certificate": { "rawBytes": STANDARD.encode(leaf.der()) },
-                    "tlogEntries": [{
-                        "logIndex": "1",
-                        "logId": { "keyId": STANDARD.encode(log_id) },
-                        "kindVersion": { "kind": "hashedrekord", "version": "0.0.1" },
-                        "integratedTime": knobs.signed_at.to_string(),
-                        "inclusionPromise": { "signedEntryTimestamp": STANDARD.encode(promise) },
-                        "canonicalizedBody": body,
-                    }],
-                },
-                "messageSignature": {
-                    "messageDigest": { "algorithm": "SHA2_256", "digest": STANDARD.encode(digest) },
-                    "signature": STANDARD.encode(&signature),
-                },
-            });
-            let trust = Trust {
-                root: root.der().to_vec(),
-                intermediate: intermediate.der().to_vec(),
-                rekor_key: rekor_spki,
-            };
-            verify_with(
-                BLOB,
-                &serde_json::to_vec(&bundle).unwrap(),
-                &expected(),
-                &trust,
-            )
+            verify_with(BLOB, &bundle, &expected, &trust)
         }
 
-        fn refused(knobs: &Knobs, what: &str) {
-            let error = verify(knobs).unwrap_err();
+        fn refused(signing: &Signing, what: &str) {
+            let error = verify(signing).unwrap_err();
             assert!(error.contains(what), "expected {what:?}, got {error:?}");
         }
 
         #[test]
         fn a_bundle_made_right_verifies() {
-            assert_eq!(verify(&Knobs::default()), Ok(IDENTITY.to_string()));
+            assert_eq!(verify(&right()), Ok(right().identity));
         }
 
         #[test]
         fn a_broken_chain_is_refused() {
             refused(
-                &Knobs {
+                &Signing {
                     foreign_intermediate: true,
-                    ..Knobs::default()
+                    ..right()
                 },
                 "the signing certificate",
             );
@@ -980,19 +833,19 @@ mod tests {
         fn a_time_outside_a_validity_is_refused() {
             // After the signing certificate expired.
             refused(
-                &Knobs {
+                &Signing {
                     signed_at: SIGNED_AT + 400 * 86_400,
                     leaf_years: (2030, 2030),
-                    ..Knobs::default()
+                    ..right()
                 },
                 "validity of the signing certificate",
             );
             // The intermediate had expired, the leaf had not.
             refused(
-                &Knobs {
+                &Signing {
                     intermediate_years: (2025, 2028),
                     leaf_years: (2029, 2031),
-                    ..Knobs::default()
+                    ..right()
                 },
                 "validity of Fulcio's intermediate",
             );
@@ -1001,16 +854,16 @@ mod tests {
         #[test]
         fn only_a_code_signing_leaf_is_taken() {
             refused(
-                &Knobs {
+                &Signing {
                     code_signing: false,
-                    ..Knobs::default()
+                    ..right()
                 },
                 "not for signing code",
             );
             refused(
-                &Knobs {
+                &Signing {
                     leaf_is_ca: true,
-                    ..Knobs::default()
+                    ..right()
                 },
                 "certificate authority",
             );
@@ -1019,11 +872,11 @@ mod tests {
         #[test]
         fn fulcios_extensions_must_be_there_once() {
             for arc in [12, 14, 20] {
-                let mut knobs = Knobs::default();
-                knobs.extensions.retain(|(other, _)| *other != arc);
-                refused(&knobs, "names no");
+                let mut signing = right();
+                signing.extensions.retain(|(other, _)| *other != arc);
+                refused(&signing, "names no");
             }
-            let mut twice = Knobs::default();
+            let mut twice = right();
             twice.extensions.push((14, "refs/tags/v1.0.0".into()));
             refused(&twice, "twice");
         }

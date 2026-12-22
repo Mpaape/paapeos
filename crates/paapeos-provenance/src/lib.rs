@@ -4,9 +4,19 @@
 //! link it.
 
 pub mod sigstore;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 mod trust_root;
 
 use paapeos_core::pool::{parse_sums, CheckedRelease, ReleaseError};
+
+/// The repository this build comes from, as `owner/name`.
+#[must_use]
+pub fn own_repository() -> &'static str {
+    env!("CARGO_PKG_REPOSITORY")
+        .trim_start_matches("https://github.com/")
+        .trim_end_matches('/')
+}
 
 /// The identity of `repository`'s release workflow run for the tag
 /// `v<version>`.
@@ -36,6 +46,24 @@ pub fn check(
     sums: &[u8],
     bundle: &[u8],
 ) -> Result<CheckedRelease, ReleaseError> {
+    let trust = sigstore::Trust::public_good();
+    check_with(&trust, version, source, repository, sums, bundle)
+}
+
+/// [`check`] against `trust`, which is [`sigstore::Trust::public_good`]
+/// everywhere but in tests.
+///
+/// # Errors
+///
+/// As [`check`].
+pub fn check_with(
+    trust: &sigstore::Trust,
+    version: &str,
+    source: &str,
+    repository: &str,
+    sums: &[u8],
+    bundle: &[u8],
+) -> Result<CheckedRelease, ReleaseError> {
     let identity = workflow_identity(repository, version);
     let repository_uri = format!("https://github.com/{repository}");
     let git_ref = format!("refs/tags/v{version}");
@@ -47,7 +75,7 @@ pub fn check(
         trigger: "push",
     };
     let signer =
-        sigstore::verify_blob(sums, bundle, &expected).map_err(ReleaseError::NotTrusted)?;
+        sigstore::verify_with(sums, bundle, &expected, trust).map_err(ReleaseError::NotTrusted)?;
     let text = std::str::from_utf8(sums)
         .map_err(|_| ReleaseError::NotTrusted("SHA256SUMS is not text".into()))?;
     let sums = parse_sums(text).map_err(ReleaseError::NotTrusted)?;

@@ -256,7 +256,8 @@ impl Service {
                 .map(|link| Thing::link(&link.name)),
         );
         if let Some(apps) = self.installed_apps() {
-            for app in apps.list().await? {
+            // Also one hidden from the operator who sets its rule.
+            for app in apps.every().await? {
                 let info = &app.manifest.app;
                 let section = apps
                     .sections()

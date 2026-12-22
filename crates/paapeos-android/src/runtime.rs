@@ -2,18 +2,23 @@
 
 use crate::auth::Next;
 use crate::entry::Entry;
+use crate::links::{self, Listing, Step, View};
 use crate::page::{render, Problem, Screen};
 use crate::vault::AndroidVault;
-use paapeos_client::Url;
+use jni::objects::{JObject, JString, JValue};
+use jni::JNIEnv;
+use paapeos_client::{ClientError, Url};
 use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_desktop::links::{DeclaredApp, Pace};
 use paapeos_desktop::page::{read_message, Message};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::android::WindowBuilderExtAndroid;
 use tao::window::WindowBuilder;
-use wry::{NewWindowResponse, WebViewBuilder};
+use wry::{NewWindowResponse, WebViewBuilder, WebViewExtAndroid};
 
 #[allow(unsafe_code)]
 fn android_setup(
@@ -27,7 +32,6 @@ fn android_setup(
 }
 
 enum ShellEvent {
-    Script(String),
     /// A page of an attempt to sign in.
     Show(u64, Screen),
     /// An attempt signed in: open its shell.
@@ -38,81 +42,123 @@ enum ShellEvent {
     Checked(u64, bool),
     /// What one of the client's own pages asks.
     Message(Message),
-    Service(Url),
+    /// An address the screen was asked to show and does not show itself.
+    Link(String),
+    /// What an attempt's server declares, read for the link at this address.
+    Listed(u64, String, Result<Listing, ClientError>),
 }
-type SessionSlot = std::sync::Arc<std::sync::Mutex<Option<(String, Option<String>)>>>;
 
-fn queue_service_open(
-    address: &str,
-    session: &SessionSlot,
-    proxy: &EventLoopProxy<ShellEvent>,
-) -> bool {
-    let Ok(url) = paapeos_client::Url::parse(address) else {
-        return false;
-    };
-    let local_shell = url.scheme() == "http"
-        && url
-            .host_str()
-            .is_some_and(|host| host.ends_with(".localhost"));
-    let service_id = if local_shell {
-        let Some(id) = url.path().strip_prefix("/service/") else {
-            return false;
-        };
-        let id = id.split('/').next().unwrap_or_default();
-        if id.is_empty()
-            || id.len() > 128
-            || !id
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-        {
-            return false;
+/// The shell that is open.
+#[derive(Clone)]
+struct Session {
+    server: Url,
+    /// The origin the shell is drawn from on this device.
+    local: Url,
+    credential: Option<String>,
+}
+type SessionSlot = Arc<Mutex<Option<Session>>>;
+
+fn current(session: &SessionSlot) -> Option<Session> {
+    session
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// What to do with `address`, asked for on the page that is shown now.
+fn step(own_page: bool, session: Option<&Session>, address: &str, list: Option<&Listing>) -> Step {
+    match session {
+        _ if own_page => links::decide(address, View::Own, None),
+        Some(open) => {
+            let view = View::Shell {
+                server: &open.server,
+                local: &open.local,
+            };
+            links::decide(address, view, list)
         }
-        Some(id.to_owned())
-    } else {
-        if !matches!(url.scheme(), "http" | "https")
-            || url.host_str().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-        {
-            return false;
-        }
-        None
-    };
-    let Some((server, token)) = session.lock().ok().and_then(|slot| slot.clone()) else {
-        return false;
-    };
-    let proxy = proxy.clone();
-    std::thread::spawn(move || {
-        let result = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|error| error.to_string())
-            .and_then(|runtime| {
-                match service_id {
-                    Some(id) => runtime.block_on(crate::auth::declared_service(
-                        &server,
-                        token.as_deref(),
-                        &id,
-                    )),
-                    None => runtime.block_on(crate::auth::declared_service_url(
-                        &server,
-                        token.as_deref(),
-                        &url,
-                    )),
-                }
-                .map_err(|error| error.to_string())
-            });
-        match result {
-            Ok(url) => {
-                let _ = proxy.send_event(ShellEvent::Service(url));
+        None => Step::Refuse,
+    }
+}
+
+/// Shows `text` in Android's own brief message, over the shell's page and the
+/// client's own alike. Runs on the thread of the screens.
+fn toast(env: &mut JNIEnv<'_>, activity: &JObject<'_>, text: &str) {
+    let shown: jni::errors::Result<()> = env.with_local_frame(8, |env| {
+        let text = env.new_string(text)?;
+        let toast = env
+            .call_static_method(
+                "android/widget/Toast",
+                "makeText",
+                "(Landroid/content/Context;Ljava/lang/CharSequence;I)Landroid/widget/Toast;",
+                &[
+                    JValue::Object(activity),
+                    JValue::Object(&text),
+                    // Toast.LENGTH_LONG.
+                    JValue::Int(1),
+                ],
+            )?
+            .l()?;
+        env.call_method(&toast, "show", "()V", &[])?;
+        Ok(())
+    });
+    if shown.is_err() && env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+    }
+}
+
+/// Says `text` over whatever `webview` shows.
+fn say(webview: &wry::WebView, text: String) {
+    webview
+        .handle()
+        .exec(move |env, activity, _| toast(env, activity, &text));
+}
+
+/// Asks the system to open `address` (`ACTION_VIEW`).
+fn view(env: &mut JNIEnv<'_>, activity: &JObject<'_>, address: &str) -> jni::errors::Result<()> {
+    env.with_local_frame(8, |env| {
+        let address: JString<'_> = env.new_string(address)?;
+        let uri = env
+            .call_static_method(
+                "android/net/Uri",
+                "parse",
+                "(Ljava/lang/String;)Landroid/net/Uri;",
+                &[JValue::Object(&address)],
+            )?
+            .l()?;
+        let action = env.new_string("android.intent.action.VIEW")?;
+        let intent = env.new_object(
+            "android/content/Intent",
+            "(Ljava/lang/String;Landroid/net/Uri;)V",
+            &[JValue::Object(&action), JValue::Object(&uri)],
+        )?;
+        let category = env.new_string("android.intent.category.BROWSABLE")?;
+        env.call_method(
+            &intent,
+            "addCategory",
+            "(Ljava/lang/String;)Landroid/content/Intent;",
+            &[JValue::Object(&category)],
+        )?;
+        env.call_method(
+            activity,
+            "startActivity",
+            "(Landroid/content/Intent;)V",
+            &[JValue::Object(&intent)],
+        )?;
+        Ok(())
+    })
+}
+
+/// Hands `url` to the system, saying `failed` when nothing opens it.
+fn open_in_system(webview: &wry::WebView, url: &Url, failed: String) {
+    let address = url.to_string();
+    webview.handle().exec(move |env, activity, _| {
+        if view(env, activity, &address).is_err() {
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
             }
-            Err(error) => {
-                let error = serde_json::to_string(&error).unwrap_or_default();
-                let _ = proxy.send_event(ShellEvent::Script(format!("showStatus({error})")));
-            }
+            toast(env, activity, &failed);
         }
     });
-    true
 }
 
 fn register_android_bindings() {
@@ -261,6 +307,11 @@ struct State {
     bridge: Option<crate::bridge::Bridge>,
     own_page: Arc<AtomicBool>,
     proxy: EventLoopProxy<ShellEvent>,
+    runtime: tokio::runtime::Handle,
+    /// What the server declares, and when it was read.
+    listing: Option<(Instant, Listing)>,
+    /// Screens and browser tabs open at a bounded pace.
+    pace: Pace,
 }
 
 impl State {
@@ -271,9 +322,8 @@ impl State {
     /// Withdraws the shell, its credential and any attempt under way.
     fn leave(&mut self) {
         self.attempt += 1;
-        if let Ok(mut slot) = self.session.lock() {
-            *slot = None;
-        }
+        *self.session.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.listing = None;
         self.bridge = None;
         self.own_page.store(true, Ordering::SeqCst);
     }
@@ -321,10 +371,59 @@ impl State {
         }
     }
 
-    async fn open(&mut self, webview: &wry::WebView, server: Url, credential: Option<String>) {
-        if let Ok(mut slot) = self.session.lock() {
-            *slot = Some((server.to_string(), credential.clone()));
+    fn text(&self, key: &str) -> String {
+        self.i18n.t(self.lang, key).to_owned()
+    }
+
+    fn failure(&self, key: &str, reason: &str) -> String {
+        self.text(key).replace("{reason}", reason)
+    }
+
+    /// Reads what the server declares, then comes back to the link.
+    fn read_list(&self, address: String) {
+        let Some(open) = current(&self.session) else {
+            return;
+        };
+        let (proxy, attempt) = (self.proxy.clone(), self.attempt);
+        self.runtime.spawn(async move {
+            let listing =
+                crate::auth::declared(open.server.as_str(), open.credential.as_deref()).await;
+            let _ = proxy.send_event(ShellEvent::Listed(attempt, address, listing));
+        });
+    }
+
+    /// Follows a link the screen does not show itself. Returns the service
+    /// whose screen is to be opened, and where.
+    fn follow(&mut self, webview: &wry::WebView, address: &str) -> Option<(DeclaredApp, Url)> {
+        let session = current(&self.session);
+        let listing = self
+            .listing
+            .as_ref()
+            .filter(|(read, _)| read.elapsed() < links::LIST_LASTS)
+            .map(|(_, listing)| listing);
+        let own_page = self.own_page.load(Ordering::SeqCst);
+        match step(own_page, session.as_ref(), address, listing) {
+            Step::Stay | Step::Refuse => {}
+            Step::Ask => self.read_list(address.to_owned()),
+            Step::Load(url) => {
+                let _ = webview.load_url(url.as_str());
+            }
+            Step::Service { app, address } => {
+                if self.pace.allow(Instant::now()) {
+                    return Some((app, address));
+                }
+            }
+            Step::System(url) => {
+                if self.pace.allow(Instant::now()) {
+                    open_in_system(webview, &url, self.text("android.link.open"));
+                }
+            }
+            Step::Undeclared => say(webview, self.text("android.link.undeclared")),
         }
+        None
+    }
+
+    async fn open(&mut self, webview: &wry::WebView, server: Url, credential: Option<String>) {
         // The bridge calls this from its own tasks.
         let proxy = Mutex::new(self.proxy.clone());
         let attempt = self.attempt;
@@ -332,6 +431,7 @@ impl State {
             let proxy = proxy.lock().unwrap_or_else(PoisonError::into_inner);
             let _ = proxy.send_event(ShellEvent::Refused(attempt));
         };
+        let kept = credential.clone();
         match crate::bridge::Bridge::start(server.clone(), credential, None, revoked).await {
             Ok(next) => {
                 // Not remembering it only means typing it again next time.
@@ -343,6 +443,11 @@ impl State {
                     .join("shell")
                     .unwrap_or_else(|_| next.local().clone())
                     .to_string();
+                *self.session.lock().unwrap_or_else(PoisonError::into_inner) = Some(Session {
+                    server,
+                    local: next.local().clone(),
+                    credential: kept,
+                });
                 self.bridge = Some(next);
                 self.own_page.store(false, Ordering::SeqCst);
                 let _ = webview.load_url(&url);
@@ -371,6 +476,11 @@ fn run_shell() {
         .expect("create Android window");
     let session: SessionSlot = Arc::new(Mutex::new(None));
     let own_page = Arc::new(AtomicBool::new(true));
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("create Android shell runtime");
     let remembered = AndroidVault::from_android_context()
         .ok()
         .and_then(|vault| crate::place::load(vault.directory()))
@@ -384,6 +494,9 @@ fn run_shell() {
         bridge: None,
         own_page: own_page.clone(),
         proxy: proxy.clone(),
+        runtime: runtime.handle().clone(),
+        listing: None,
+        pace: links::pace(),
     };
     // The first run asks for the address; later ones go to the server.
     let first = match &remembered {
@@ -400,82 +513,23 @@ fn run_shell() {
         .with_navigation_handler({
             let proxy = proxy.clone();
             let session = session.clone();
+            let own_page = own_page.clone();
             move |address| {
-                let Ok(url) = paapeos_client::Url::parse(&address) else {
-                    return false;
-                };
-                let local_shell = url.scheme() == "http"
-                    && url
-                        .host_str()
-                        .is_some_and(|host| host.ends_with(".localhost"));
-                let service_id = if local_shell {
-                    let Some(id) = url.path().strip_prefix("/service/") else {
-                        return true;
-                    };
-                    let id = id.split('/').next().unwrap_or_default();
-                    if id.is_empty()
-                        || id.len() > 128
-                        || !id
-                            .bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-                    {
-                        return false;
-                    }
-                    Some(id.to_owned())
-                } else {
-                    if !matches!(url.scheme(), "http" | "https")
-                        || url.host_str().is_none()
-                        || !url.username().is_empty()
-                        || url.password().is_some()
-                    {
-                        return false;
-                    }
-                    None
-                };
-                let Some((server, token)) = session.lock().ok().and_then(|slot| slot.clone())
-                else {
-                    return false;
-                };
-                let proxy = proxy.clone();
-                std::thread::spawn(move || {
-                    let result = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .map_err(|error| error.to_string())
-                        .and_then(|runtime| {
-                            match service_id {
-                                Some(id) => runtime.block_on(crate::auth::declared_service(
-                                    &server,
-                                    token.as_deref(),
-                                    &id,
-                                )),
-                                None => runtime.block_on(crate::auth::declared_service_url(
-                                    &server,
-                                    token.as_deref(),
-                                    &url,
-                                )),
-                            }
-                            .map_err(|error| error.to_string())
-                        });
-                    match result {
-                        Ok(url) => {
-                            let _ = proxy.send_event(ShellEvent::Service(url));
-                        }
-                        Err(error) => {
-                            let error = serde_json::to_string(&error).unwrap_or_default();
-                            let _ = proxy
-                                .send_event(ShellEvent::Script(format!("showStatus({error})")));
-                        }
-                    }
-                });
-                false
+                let own_page = own_page.load(Ordering::SeqCst);
+                let stays =
+                    step(own_page, current(&session).as_ref(), &address, None) == Step::Stay;
+                if !stays {
+                    let _ = proxy.send_event(ShellEvent::Link(address));
+                }
+                stays
             }
         })
+        // Android's web view has one window and navigates it instead; should
+        // it ever ask for another, the same rules answer.
         .with_new_window_req_handler({
             let proxy = proxy.clone();
-            let session = session.clone();
             move |address, _features| {
-                let _ = queue_service_open(&address, &session, &proxy);
+                let _ = proxy.send_event(ShellEvent::Link(address));
                 NewWindowResponse::Deny
             }
         })
@@ -493,11 +547,6 @@ fn run_shell() {
         })
         .build(&window)
         .expect("create Android webview");
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .expect("create Android shell runtime");
     if let Some(entry) = remembered {
         state.address = entry.server.to_string();
         connect(state.attempt, entry, false, proxy);
@@ -506,6 +555,7 @@ fn run_shell() {
     let mut services = std::collections::HashMap::new();
     event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
+        let mut service = None;
         match event {
             Event::Opened { urls } => {
                 if let Some(address) = urls
@@ -524,10 +574,29 @@ fn run_shell() {
                     );
                 }
             }
-            Event::UserEvent(ShellEvent::Script(script)) => {
-                let _ = webview.evaluate_script(&script);
-            }
             Event::UserEvent(ShellEvent::Message(message)) => state.message(&webview, message),
+            Event::UserEvent(ShellEvent::Link(address)) => {
+                service = state.follow(&webview, &address);
+            }
+            Event::UserEvent(ShellEvent::Listed(attempt, address, listing))
+                if attempt == state.attempt =>
+            {
+                match listing {
+                    Ok(listing) => {
+                        state.listing = Some((Instant::now(), listing));
+                        service = state.follow(&webview, &address);
+                    }
+                    Err(error) => {
+                        if matches!(error, ClientError::Unauthorized(_)) {
+                            let _ = state.proxy.send_event(ShellEvent::Refused(attempt));
+                        }
+                        say(
+                            &webview,
+                            state.failure("android.link.list", &error.to_string()),
+                        );
+                    }
+                }
+            }
             Event::UserEvent(ShellEvent::Show(attempt, screen)) if attempt == state.attempt => {
                 state.show(&webview, &screen);
             }
@@ -537,8 +606,13 @@ fn run_shell() {
                 runtime.block_on(state.open(&webview, server, credential));
             }
             Event::UserEvent(ShellEvent::Refused(attempt)) if attempt == state.attempt => {
-                let current = state.session.lock().ok().and_then(|slot| slot.clone());
-                if let Some((server, Some(credential))) = current {
+                if let Some(Session {
+                    server,
+                    credential: Some(credential),
+                    ..
+                }) = current(&state.session)
+                {
+                    let server = server.to_string();
                     check_revocation(attempt, server, credential, state.proxy.clone());
                 }
             }
@@ -556,34 +630,6 @@ fn run_shell() {
                     bridge.reset_revocation_notice();
                 }
             }
-            Event::UserEvent(ShellEvent::Service(url)) => {
-                let result = WindowBuilder::new()
-                    .with_title("paapeOS service")
-                    .with_activity_name("ServiceActivity".to_owned())
-                    .build(target)
-                    .map_err(|error| error.to_string())
-                    .and_then(|window| {
-                        let origin = url.origin().ascii_serialization();
-                        let webview = WebViewBuilder::new()
-                            .with_url(url.as_str())
-                            .with_navigation_handler(move |address| {
-                                paapeos_client::Url::parse(&address)
-                                    .is_ok_and(|url| url.origin().ascii_serialization() == origin)
-                            })
-                            .build(&window)
-                            .map_err(|error| error.to_string())?;
-                        Ok((window, webview))
-                    });
-                match result {
-                    Ok((window, service)) => {
-                        services.insert(window.id(), (service, window));
-                    }
-                    Err(error) => {
-                        let error = serde_json::to_string(&error).unwrap_or_default();
-                        let _ = webview.evaluate_script(&format!("showStatus({error})"));
-                    }
-                }
-            }
             Event::WindowEvent {
                 window_id,
                 event: WindowEvent::CloseRequested | WindowEvent::Destroyed,
@@ -597,6 +643,30 @@ fn run_shell() {
                 }
             }
             _ => {}
+        }
+        let open = service.zip(current(&state.session));
+        if let Some(((app, address), session)) = open {
+            let opened = WindowBuilder::new()
+                .with_title(&app.name)
+                .with_activity_name("ServiceActivity".to_owned())
+                .build(target)
+                .map_err(|error| error.to_string())
+                .and_then(|window| {
+                    let screen = WebViewBuilder::new()
+                        .with_url(address.as_str())
+                        .with_navigation_handler(move |to| {
+                            links::service_shows(&app, &to, &session.server, &session.local)
+                        })
+                        .build(&window)
+                        .map_err(|error| error.to_string())?;
+                    Ok((window, screen))
+                });
+            match opened {
+                Ok((window, screen)) => {
+                    services.insert(window.id(), (screen, window));
+                }
+                Err(error) => say(&webview, state.failure("android.link.screen", &error)),
+            }
         }
     });
 }

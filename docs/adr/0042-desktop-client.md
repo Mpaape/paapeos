@@ -1,6 +1,6 @@
 # 42. The desktop client: the system's webview, the shell through a local scheme, the credential in the system's vault
 
-Date: 2026-12-18. Status: proposed.
+Date: 2026-12-18. Status: accepted.
 
 ## Context
 
