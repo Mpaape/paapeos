@@ -901,14 +901,16 @@ A grant is one of these words, each including the ones before it, or
 - A rule **replaces** the role for what it names, for operators too. What it
   does not grant is not granted; an empty table grants nobody anything.
 - A program approved for a person (a television, a telephone) gets what that
-  person gets. A machine, and a reader who did not sign in, get nothing of what
+  person gets, `operate` included, whatever role it was let in with; so does an
+  agent or an app where `agents = true`. A machine, and a reader who did not sign in, get nothing of what
   has a rule.
 - Somebody who signs in with the identity provider and is not in `[people]`
   gets, of what has a rule, only what it names for them or for the household.
 - A rule does not widen what belongs to one person: `options.person`,
   `options.readers` and a section's `readers` still decide.
 - A rule for a service or a link that is not in the configuration is a warning
-  in `--check`, not an error. A capability or a word that does not exist is an
+  in `--check`, not an error. Installed apps are not in the configuration, so a
+  misspelt `access.apps` id gives no warning. A capability or a word that does not exist is an
   error.
 - Removing a person in Settings takes their name out of every rule.
 - paapeOS decides what paapeOS shows. The product's own address is not behind

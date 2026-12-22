@@ -95,13 +95,17 @@ them, and says so at start and in `--check`.
   warning, not an error: the service may be disabled for a while and must find
   its rule again. An error would also make a service named in the file
   impossible to remove from Settings.
+- A rule for an installed app that does not exist gives no warning: installed
+  apps are kept in the state, not in the configuration.
 - A link's rule is tied to its name. Renaming the link leaves its rule behind,
   and the warning says so.
 - A member may be granted `operate` on one service without becoming an
   operator of the house.
-- A client approved as a viewer acts on a resource where its person's grant is
-  `operate`, because the rule replaces the role there. Somebody who wants a
-  television that only reads grants `read`, or ends that device.
+- A program let in as a viewer acts on a resource where its person's grant is
+  `operate`, because the rule replaces the role there: a client always, an
+  agent or an app where the rule says `agents = true`. Somebody who wants a
+  television that only reads grants `read`, or ends that device; somebody who
+  wants an agent that only reads leaves `agents` out.
 
 ## Alternatives
 
