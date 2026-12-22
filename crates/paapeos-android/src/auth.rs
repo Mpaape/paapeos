@@ -1,6 +1,8 @@
 //! Device approval and per-server credential lifecycle for the Android shell.
 
+use crate::links::Listing;
 use paapeos_client::{Client, ClientConfig, ClientError};
+use paapeos_core::Section;
 use paapeos_desktop::{signin, vault::Vault};
 
 /// An authorization request ready to display in the Android shell.
@@ -136,72 +138,24 @@ pub async fn request_approval(server: &str) -> Result<Approval, AuthError> {
     signin::ask(&client, "paapeOS Android").await
 }
 
-/// Resolves the URL of a service declared by this server for isolated display.
+/// Reads what this server declares, for the links of the shell. A server
+/// that lists no web apps, or not to this device, has none.
 ///
 /// # Errors
-/// Returns an error if the caller cannot read the service registry or the
-/// service is absent, malformed, or lacks a usable URL.
-pub async fn declared_service(
-    server: &str,
-    credential: Option<&str>,
-    service_id: &str,
-) -> Result<paapeos_client::Url, AuthError> {
+/// Returns a client error if the address is invalid or the service registry
+/// cannot be read.
+pub async fn declared(server: &str, credential: Option<&str>) -> Result<Listing, AuthError> {
     let mut config = ClientConfig::new(server)?;
     if let Some(credential) = credential {
         config = config.with_token(credential.to_owned());
     }
-    let services = Client::new(config)?.services().await?;
-    let service = services
-        .into_iter()
-        .find(|service| service.service.id == service_id)
-        .ok_or_else(|| ClientError::Config("service is not declared".into()))?;
-    let address = service
-        .service
-        .url
-        .ok_or_else(|| ClientError::Config("declared service has no URL".into()))?;
-    let url = paapeos_client::Url::parse(&address)
-        .map_err(|_| ClientError::Config("declared service URL is invalid".into()))?;
-    if !matches!(url.scheme(), "http" | "https")
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return Err(ClientError::Config("declared service URL is unsafe".into()));
-    }
-    Ok(url)
-}
-
-/// Checks whether an external link is the URL of a declared service.
-///
-/// # Errors
-/// Returns an error if the service registry cannot be read or no declared
-/// service exactly matches the link.
-pub async fn declared_service_url(
-    server: &str,
-    credential: Option<&str>,
-    requested: &paapeos_client::Url,
-) -> Result<paapeos_client::Url, AuthError> {
-    let mut config = ClientConfig::new(server)?;
-    if let Some(credential) = credential {
-        config = config.with_token(credential.to_owned());
-    }
-    for service in Client::new(config)?.services().await? {
-        let Some(address) = service.service.url else {
-            continue;
-        };
-        let Ok(url) = paapeos_client::Url::parse(&address) else {
-            continue;
-        };
-        if url == *requested
-            && matches!(url.scheme(), "http" | "https")
-            && url.host_str().is_some()
-            && url.username().is_empty()
-            && url.password().is_none()
-        {
-            return Ok(url);
-        }
-    }
-    Err(ClientError::Config("link is not a declared service".into()))
+    let client = Client::new(config)?;
+    let services = client.services().await?;
+    let apps = match client.apps().await {
+        Ok(Section::Ready(apps)) => apps,
+        _ => Vec::new(),
+    };
+    Ok(Listing { services, apps })
 }
 
 /// Redeems a single-use invitation and stores the returned device credential.
@@ -373,7 +327,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn declared_service_lookup_matches_the_public_registry_contract() {
+    async fn what_the_server_declares_is_read_from_its_registry() {
         use axum::{routing::get, Json, Router};
 
         let app = Router::new().route(
@@ -395,20 +349,12 @@ mod tests {
         let server = format!("http://{}/", listener.local_addr().unwrap());
         let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
-        let by_id = declared_service(&server, Some("fake-device-token"), "demo")
-            .await
-            .unwrap();
-        assert_eq!(by_id.as_str(), "http://127.0.0.1:8766/");
-        let by_url = declared_service_url(&server, Some("fake-device-token"), &by_id)
-            .await
-            .unwrap();
-        assert_eq!(by_url, by_id);
-        let unlisted = paapeos_client::Url::parse("http://127.0.0.1:8767/").unwrap();
-        assert!(
-            declared_service_url(&server, Some("fake-device-token"), &unlisted)
-                .await
-                .is_err()
-        );
+        // No web apps are listed: the services are still there.
+        let listing = declared(&server, Some("fake-device-token")).await.unwrap();
+        assert_eq!(listing.services.len(), 1);
+        assert_eq!(listing.services[0].service.id, "demo");
+        assert!(listing.apps.is_empty());
+        assert!(declared(&nobody().await, None).await.is_err());
         task.abort();
     }
 }

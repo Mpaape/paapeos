@@ -2743,3 +2743,7 @@
 "android.refused.invitation" = "Isto não é um convite de dispositivo."
 "android.problem.server" = "Não foi possível usar o servidor em {url}: {reason}"
 "android.problem.vault" = "Este dispositivo não conseguiu guardar o acesso: {reason}"
+"android.link.list" = "Não foi possível ler os serviços do servidor: {reason}"
+"android.link.undeclared" = "O servidor não declara esse serviço com um endereço que se possa usar."
+"android.link.open" = "Nenhum aplicativo deste dispositivo abre este link."
+"android.link.screen" = "Não foi possível abrir o serviço: {reason}"
