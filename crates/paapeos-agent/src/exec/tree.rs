@@ -4,92 +4,138 @@
 //! - **Unix:** every task starts in a process group of its own, and the
 //!   agent signals the group (`SIGTERM` to ask, `SIGKILL` to end). A
 //!   process that leaves the group on purpose (`setsid`) escapes it.
-//! - **Windows:** the agent walks the processes whose parent is the task's,
-//!   recursively, and terminates them all. A process whose parent already
-//!   exited is not found. (A job object would hold them all, but needs
-//!   calls this crate does not make.)
+//! - **Windows:** every task is held in a job object, assigned while its
+//!   first process is still suspended, so whatever it starts is in the job
+//!   too, also after its parent exits. Killing terminates the job. The job
+//!   dies with its last handle, so the tasks of an agent that crashes do
+//!   not outlive it.
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use tokio::process::{ChildStderr, ChildStdout, Command};
 
-/// Prepares `command` so that its process tree can be killed as one.
-pub fn isolate(command: &mut tokio::process::Command) {
-    #[cfg(unix)]
-    {
-        command.process_group(0);
-    }
+/// A started task: its first process and everything that one starts, killed
+/// as one.
+#[derive(Debug)]
+pub struct TaskTree {
+    /// On Unix the leader of the task's process group.
+    #[cfg(not(windows))]
+    child: tokio::process::Child,
     #[cfg(windows)]
-    {
+    child: Box<dyn process_wrap::tokio::ChildWrapper>,
+    #[cfg(windows)]
+    job: process_wrap::tokio::JobObjectHandle,
+    pid: Option<u32>,
+}
+
+impl TaskTree {
+    /// Starts `command` as the root of a tree of its own.
+    ///
+    /// # Errors
+    ///
+    /// When the program cannot be started; nothing of it runs then.
+    #[cfg(not(windows))]
+    pub fn spawn(mut command: Command) -> std::io::Result<TaskTree> {
+        #[cfg(unix)]
+        command.process_group(0);
+        let child = command.spawn()?;
+        let pid = child.id();
+        Ok(TaskTree { child, pid })
+    }
+
+    /// Starts `command` as the root of a tree of its own.
+    ///
+    /// # Errors
+    ///
+    /// When the program cannot be started, or cannot be put in a job
+    /// object; nothing of it runs then.
+    #[cfg(windows)]
+    pub fn spawn(command: Command) -> std::io::Result<TaskTree> {
+        use process_wrap::tokio::{
+            CommandWrap, CreationFlags, JobObject, JobObjectChild, KillOnDrop,
+        };
+
         // CREATE_NEW_PROCESS_GROUP: a Ctrl-C at the agent's console does
         // not reach the task; CREATE_NO_WINDOW: no console pops up.
-        command.creation_flags(0x0000_0200 | 0x0800_0000);
+        let child = CommandWrap::from(command)
+            .wrap(CreationFlags(0x0000_0200 | 0x0800_0000))
+            .wrap(JobObject)
+            .wrap(KillOnDrop)
+            .spawn()?;
+        // Returning early drops the child, which kills it (`KillOnDrop`).
+        let job = (child.as_ref() as &dyn std::any::Any)
+            .downcast_ref::<JobObjectChild>()
+            .ok_or_else(|| std::io::Error::other("the task has no job object"))?
+            .job_handle()
+            .clone();
+        let pid = child.id();
+        Ok(TaskTree { child, job, pid })
     }
-    #[cfg(not(any(unix, windows)))]
-    let _ = command;
-}
 
-/// Asks the tree of `pid` to stop: `SIGTERM` to its process group on Unix.
-/// Windows has no such request; there it does nothing, and the caller kills
-/// after its grace period.
-pub fn terminate(pid: u32) {
-    #[cfg(unix)]
-    signal_group(pid, nix::sys::signal::Signal::SIGTERM);
-    #[cfg(not(unix))]
-    let _ = pid;
-}
+    /// The process id of the first process, the leader.
+    #[must_use]
+    pub fn id(&self) -> Option<u32> {
+        self.pid
+    }
 
-/// Kills the tree of `pid` at once. Harmless when it is gone already.
-///
-/// On Windows each pass reads who is whose parent and ends the whole tree
-/// with one `taskkill`, awaited without holding up the agent: one program
-/// started per pass, not one per process, since starting a program takes
-/// about a second on a busy machine.
-pub async fn kill(pid: u32) {
-    #[cfg(unix)]
-    kill_group(pid);
-    #[cfg(windows)]
-    {
-        // Twice: a process may start a child while the first pass runs.
-        for _ in 0..2 {
-            let tree = tokio::task::spawn_blocking(move || {
-                let mut system = System::new();
-                refresh_parents(&mut system);
-                let mut tree = descendants(&system, pid);
-                if system.process(Pid::from_u32(pid)).is_some() {
-                    tree.push(pid);
-                }
-                tree
-            })
-            .await
-            .unwrap_or_default();
-            if tree.is_empty() {
-                break;
-            }
-            let mut taskkill = tokio::process::Command::new("taskkill");
-            taskkill.arg("/F");
-            for member in &tree {
-                taskkill.arg("/PID").arg(member.to_string());
-            }
-            // CREATE_NO_WINDOW: no console pops up.
-            taskkill
-                .creation_flags(0x0800_0000)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
-            // Some may have ended meanwhile: what is left is checked again.
-            let _ = taskkill.status().await;
+    /// The leader's standard output, the first time it is asked for.
+    pub fn take_stdout(&mut self) -> Option<ChildStdout> {
+        #[cfg(not(windows))]
+        let out = &mut self.child.stdout;
+        #[cfg(windows)]
+        let out = self.child.stdout();
+        out.take()
+    }
+
+    /// The leader's standard error, the first time it is asked for.
+    pub fn take_stderr(&mut self) -> Option<ChildStderr> {
+        #[cfg(not(windows))]
+        let err = &mut self.child.stderr;
+        #[cfg(windows)]
+        let err = self.child.stderr();
+        err.take()
+    }
+
+    /// Waits for the leader to exit, whatever else of the tree still runs.
+    ///
+    /// # Errors
+    ///
+    /// When the system cannot say how it ended.
+    pub async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        #[cfg(not(windows))]
+        let leader = &mut self.child;
+        // Not the wrapper's own `wait`, which returns once the job is empty.
+        #[cfg(windows)]
+        let leader = self.child.inner_mut();
+        leader.wait().await
+    }
+
+    /// Asks the tree to stop: `SIGTERM` to its process group on Unix.
+    /// Windows has no such request; there it does nothing, and the caller
+    /// kills after its grace period.
+    pub fn terminate(&self) {
+        #[cfg(unix)]
+        if let Some(pid) = self.pid {
+            signal_group(pid, nix::sys::signal::Signal::SIGTERM);
         }
     }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let mut system = System::new();
-        refresh_parents(&mut system);
-        let mut tree = descendants(&system, pid);
-        tree.push(pid);
-        for member in tree {
-            if let Some(process) = system.process(Pid::from_u32(member)) {
-                process.kill();
-            }
+
+    /// Kills the tree at once. Harmless when it is gone already.
+    pub fn kill(&mut self) {
+        #[cfg(unix)]
+        if let Some(pid) = self.pid {
+            kill_group(pid);
         }
+        #[cfg(not(windows))]
+        let _ = self.child.start_kill();
+        // Fails only when there is nothing left to terminate.
+        #[cfg(windows)]
+        let _ = self.job.terminate(1);
+    }
+
+    /// Waits until what [`kill`](TaskTree::kill) ended is gone: the leader
+    /// on Unix, every process of the job on Windows.
+    pub async fn gone(&mut self) {
+        let _ = self.child.wait().await;
     }
 }
 
@@ -115,7 +161,7 @@ fn signal_group(pid: u32, signal: nix::sys::signal::Signal) {
 /// processor time of a process grows with how busy the machine is (on a
 /// loaded Windows machine, measuring every process took tens of seconds),
 /// so that is only measured for the processes of an attempt
-/// ([`refresh_usage`]). Killing a tree needs only this.
+/// ([`refresh_usage`]).
 pub fn refresh_parents(system: &mut System) {
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
 }

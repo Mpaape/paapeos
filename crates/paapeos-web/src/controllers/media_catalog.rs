@@ -113,7 +113,6 @@ pub(crate) async fn play(
         .media_playback
         // The bytes are read without a caller, from the whole service.
         .issue(session, content, &state.service.root(), now)
-        .await
     {
         Ok(ticket) => ticket,
         Err(error) => return failure(StatusCode::SERVICE_UNAVAILABLE, error),
@@ -175,12 +174,7 @@ pub(crate) async fn stream(
     let Some(secret) = cookie_value(&headers, COOKIE) else {
         return failure(StatusCode::UNAUTHORIZED, "playback authorization required");
     };
-    let Some(ticket) = state
-        .auth
-        .media_playback
-        .get(&id, secret, time::now_unix())
-        .await
-    else {
+    let Some(ticket) = state.auth.media_playback.get(&id, secret, time::now_unix()) else {
         return failure(
             StatusCode::UNAUTHORIZED,
             "playback authorization expired or invalid",

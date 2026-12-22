@@ -433,6 +433,8 @@ impl Service {
             view.withheld.extend(plain.into_iter().map(|app| app.url));
         } else {
             open.extend(plain.into_iter().filter(|app| !view.withholds(&app.url)));
+            // In the order they were declared, as without a rule.
+            open.sort_by_key(|app| root.declared_apps.iter().position(|one| one == app));
         }
         let agent = |agent: &&AgentEntry| {
             let source = agent.workload.as_deref().and_then(agent_workload);
