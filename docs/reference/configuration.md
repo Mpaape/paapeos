@@ -246,6 +246,22 @@ with `--phone`, or runs on Android) are ruled, so a laptop that takes work today
 A phone that says nothing about its power takes no new task, with the
 reason `power_unknown`.
 
+### `[pool.upgrade]`
+
+Which newer agent version the server asks the machines to run, and when
+([ADR 43](../adr/0043-installers.md)). The version is the one the installers
+install (`[pool.install] version`), so a `mode` other than `"off"` needs
+`[pool.install] enabled = true`. It is named only after the release passed the
+signature check, never an older one and never a pre-release. The server only
+asks: agents of this release do not upgrade themselves yet.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `mode` | `"off"`, `"patch"`, `"minor"`, `"any"` | `"off"` | How far from the version it runs an agent may be taken: patches of its minor version, anything of its major version, or any newer release. |
+| `at_once` | integer, at least 1 | `1` | Most machines asked together. One that has not upgraded after 30 minutes gives up its place, and is asked again 20 hours after the first time. |
+| `nights.start` | `HH:MM` (UTC) | `"02:00"` | From when a machine may be asked. |
+| `nights.end` | `HH:MM` (UTC) | `"05:00"` | Until when. An end before the start crosses midnight; equal to it, the whole day. |
+
 ### `[pool.profiles.<name>]`
 
 Every task names a profile and gets only what it allows. A profile without

@@ -447,6 +447,15 @@ on_battery = "refuse"            # "allow": work unplugged, down to the least ch
 min_battery_percent = 20
 max_temperature_celsius = 45
 
+# Which newer agent version the machines are asked to run (the one of
+# [pool.install]), and when. Off by default.
+# [pool.upgrade]
+# mode = "patch"                 # "off", "patch", "minor" or "any"
+# at_once = 1                    # most machines asked together
+# [pool.upgrade.nights]          # UTC
+# start = "02:00"
+# end = "05:00"
+
 # The one-line installers (ADR 43): /install and /install.ps1, and the line
 # on the enrolment page. The first request reads the release's SHA256SUMS and
 # checks its signature; the scripts install only what it lists.

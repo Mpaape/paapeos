@@ -457,10 +457,16 @@ attempt the agent holds.
   "fence": [],
   "cancel": [],
   "sample_ignored": false,
-  "timing": {"heartbeat_seconds": 10, "lease_seconds": 45, "poll_seconds": 25}
+  "timing": {"heartbeat_seconds": 10, "lease_seconds": 45, "poll_seconds": 25},
+  "upgrade": "1.2.4"
 }
 ```
 
+- `upgrade`: absent unless `[pool.upgrade]` asks this machine to run that
+  newer agent version now; its release passed the signature check. An agent
+  that does not upgrade itself ignores it. A machine of the pool's lists has
+  the same version in `wanted_agent_version` while it runs an older one the
+  policy would take there, whether or not it is its turn.
 - `renewed`: their leases now last `lease_seconds` more. The agent counts
   that from when it **sent** the heartbeat, so its deadline comes first.
   A dispatched attempt the agent still prepares (fetching its inputs) is
