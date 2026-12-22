@@ -2,8 +2,8 @@ use super::*;
 use crate::pool::availability;
 use crate::pool::testing::{machine, online, task, timing, view, with_gpus, Cases, NOW};
 use crate::pool::{
-    Allocatable, ContainerSpec, Enforcement, GpuRequest, Isolation, NetworkAccess, Platform,
-    Priority, Runner, TaskSpec,
+    Allocatable, Battery, ContainerSpec, Enforcement, GpuRequest, Isolation, NetworkAccess,
+    Platform, Priority, Runner, TaskSpec,
 };
 
 const GIB: u64 = 1 << 30;
@@ -1128,4 +1128,67 @@ fn a_pass_over_a_large_pool_is_quick() {
         took < std::time::Duration::from_secs(10),
         "a pass took {took:?}"
     );
+}
+
+/// `machine(id)`, online, whose newest sample reports `battery`.
+fn on_battery(id: u64, plugged: bool, temperature_millicelsius: Option<i32>) -> Machine {
+    let mut machine = online(machine(id));
+    machine.sample.as_mut().unwrap().battery = Some(Battery {
+        percent: 61,
+        plugged,
+        temperature_millicelsius,
+    });
+    machine
+}
+
+#[test]
+fn a_machine_on_its_battery_or_hot_takes_nothing_new() {
+    let timing = timing();
+    let machines = vec![
+        on_battery(1, true, Some(Battery::HOT_MILLICELSIUS - 1)),
+        on_battery(2, false, None),
+        on_battery(3, true, Some(Battery::HOT_MILLICELSIUS)),
+    ];
+    let decision = schedule(&task(1, 1000, GIB), &view(&machines, &[], &timing));
+    assert_eq!(placed(&decision), MachineId(1));
+    assert_eq!(
+        reasons_of(&decision, 2),
+        [Reason::OnBattery { percent: 61 }]
+    );
+    assert_eq!(
+        reasons_of(&decision, 3),
+        [Reason::Hot {
+            millicelsius: 45_000
+        }]
+    );
+
+    // A machine that stopped reporting says why it is left out, not what
+    // its battery read back then.
+    let later = NOW + timing.offline_after_seconds + 1;
+    let gone = PoolView {
+        now: later,
+        ..view(&machines, &[], &timing)
+    };
+    let decision = schedule(&task(1, 1000, GIB), &gone);
+    assert_eq!(reasons_of(&decision, 2), [Reason::Offline]);
+}
+
+#[test]
+fn a_task_too_big_for_phones_goes_elsewhere() {
+    let timing = timing();
+    let mut own = machine(1);
+    own.labels.insert("self.form".into(), "phone".into());
+    let mut assigned = machine(2);
+    assigned.labels.insert("form".into(), "phone".into());
+    let mut server = machine(3);
+    server.labels.insert("self.form".into(), "server".into());
+    let machines = vec![online(own), online(assigned), online(server)];
+    let mut big = task(1, 1000, GIB);
+    big.requirements.no_phones = true;
+    let decision = schedule(&big, &view(&machines, &[], &timing));
+    assert_eq!(placed(&decision), MachineId(3));
+    assert_eq!(reasons_of(&decision, 1), [Reason::Phone]);
+    assert_eq!(reasons_of(&decision, 2), [Reason::Phone]);
+    let small = schedule(&task(2, 1000, GIB), &view(&machines, &[], &timing));
+    assert_eq!(placed(&small), MachineId(1));
 }

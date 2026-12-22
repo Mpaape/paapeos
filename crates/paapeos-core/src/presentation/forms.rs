@@ -641,6 +641,7 @@ pub mod task {
             runners: Vec::new(),
             isolation,
             network,
+            no_phones: false,
         };
         request.retry = retry;
         request.max_attempts = u32::try_from(max_attempts).unwrap_or(limits::ATTEMPTS_MAX);

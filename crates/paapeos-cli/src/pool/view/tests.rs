@@ -78,6 +78,7 @@ pub(crate) fn machine_view() -> MachineView {
                 disk_free_bytes: 80 << 30,
                 usage: Vec::new(),
                 interfaces: Vec::new(),
+                battery: None,
             },
             1_000_096,
         )
@@ -386,6 +387,30 @@ fn output_joins_split_lines_and_cannot_drive_the_terminal() {
 }
 
 #[test]
+fn a_machine_s_battery_is_part_of_its_state() {
+    let texts = en();
+    let mut view = machine_view();
+    let battery = paapeos_core::pool::Battery {
+        percent: 58,
+        plugged: true,
+        temperature_millicelsius: Some(30_600),
+    };
+    view.machine.sample.as_mut().unwrap().battery = Some(battery);
+    let state = machine_state(&texts, &view);
+    assert_eq!(state.label, "Online · battery 58% · 31 °C");
+    assert_eq!(state.health, Health::Up);
+    assert!(takes_work(&view));
+    view.machine.sample.as_mut().unwrap().battery = Some(paapeos_core::pool::Battery {
+        plugged: false,
+        ..battery
+    });
+    let state = machine_state(&texts, &view);
+    assert_eq!(state.label, "Online · on battery 58% · 31 °C");
+    assert_eq!(state.health, Health::Degraded);
+    assert!(!takes_work(&view));
+}
+
+#[test]
 fn reasons_name_what_is_missing() {
     let texts = en();
     let arch = Reason::Arch {
@@ -553,6 +578,9 @@ fn every_text_of_the_pool_exists_in_every_language() {
         "stale",
         "not_reconciled",
         "draining",
+        "on_battery",
+        "hot",
+        "phone",
         "runner",
         "unknown",
     ] {

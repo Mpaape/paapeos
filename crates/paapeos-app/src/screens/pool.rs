@@ -16,9 +16,9 @@ use paapeos_core::api::pool::{
 };
 use paapeos_core::model::{time, Health, Module};
 use paapeos_core::pool::{
-    limits, Arch, Attempt, AttemptState, Connectivity, Input, Isolation, LogCursor, LogStream,
-    MachineId, NetworkAccess, Os, Priority, Reason, Resource, RetryPolicy, Score, Task, TaskId,
-    TaskSpec, TaskState, Verdict,
+    limits, Arch, Attempt, AttemptState, Battery, Connectivity, Input, Isolation, LogCursor,
+    LogStream, MachineId, NetworkAccess, Os, Priority, Reason, Resource, RetryPolicy, Score, Task,
+    TaskId, TaskSpec, TaskState, Verdict,
 };
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::forms::{self, FieldError, LineFormat, Problem, Values};
@@ -285,6 +285,15 @@ impl Texts<'_> {
             Reason::Stale => self.t("pool.reason.stale"),
             Reason::NotReconciled => self.t("pool.reason.not_reconciled"),
             Reason::Draining => self.t("pool.reason.draining"),
+            Reason::OnBattery { percent } => self.fill(
+                "pool.reason.on_battery",
+                &[("percent", &percent.to_string())],
+            ),
+            Reason::Hot { millicelsius } => self.fill(
+                "pool.reason.hot",
+                &[("degrees", &Battery::celsius(*millicelsius).to_string())],
+            ),
+            Reason::Phone => self.t("pool.reason.phone"),
             Reason::Runner => self.t("pool.reason.runner"),
             Reason::Arch { wanted, has } => self.fill(
                 "pool.reason.arch",
@@ -432,10 +441,11 @@ fn attempt_health(state: AttemptState) -> Health {
 }
 
 /// How a machine's state is coloured, and named: whether the server hears
-/// from it, and whether it is drained.
+/// from it, whether it is drained, and what its battery says.
 fn machine_status(tx: &Texts, view: &MachineView) -> Cell {
+    let held_back = view.machine.drain || view.machine.held_back_by_battery();
     let health = match view.connectivity {
-        Connectivity::Online if view.machine.drain => Health::Degraded,
+        Connectivity::Online if held_back => Health::Degraded,
         Connectivity::Online => Health::Up,
         Connectivity::Stale => Health::Degraded,
         Connectivity::Offline => Health::Down,
@@ -444,6 +454,18 @@ fn machine_status(tx: &Texts, view: &MachineView) -> Cell {
     let mut label = tx.t(view.connectivity.text_key());
     if view.machine.drain {
         label = format!("{label} · {}", tx.t("pool.draining"));
+    }
+    if let Some(battery) = view.machine.battery() {
+        let key = if battery.plugged {
+            "pool.battery"
+        } else {
+            "pool.battery_unplugged"
+        };
+        let charge = tx.fill(key, &[("percent", &battery.percent.to_string())]);
+        label = format!("{label} · {charge}");
+        if let Some(millicelsius) = battery.temperature_millicelsius {
+            label = format!("{label} · {} °C", Battery::celsius(millicelsius));
+        }
     }
     Cell::Status { health, label }
 }
@@ -612,7 +634,11 @@ fn machines_card(tx: &Texts, machines: &[MachineView]) -> Card {
 fn capacity_card(tx: &Texts, machines: &[MachineView]) -> Card {
     let working: Vec<&MachineView> = machines
         .iter()
-        .filter(|view| view.connectivity == Connectivity::Online && !view.machine.drain)
+        .filter(|view| {
+            view.connectivity == Connectivity::Online
+                && !view.machine.drain
+                && !view.machine.held_back_by_battery()
+        })
         .collect();
     let sum =
         |value: fn(&MachineView) -> u64| -> u64 { working.iter().map(|view| value(view)).sum() };

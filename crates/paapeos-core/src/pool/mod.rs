@@ -75,11 +75,11 @@ pub use install::{
 };
 pub use lifecycle::{AgentLease, Contact, NotCurrent, Start, TransitionError};
 pub use machine::{
-    physical_identity, Allocatable, Arch, ArchError, Connectivity, Enforcement, Gpu,
+    physical_identity, Allocatable, Arch, ArchError, Battery, Connectivity, Enforcement, Gpu,
     InterfaceAddress, Limit, Machine, MachineId, Origin, Os, OsError, Platform, Registration,
-    Runner, RunnerKind, Sample, StaleSample, Usage,
+    Runner, RunnerKind, Sample, StaleSample, Usage, FORM_LABEL,
 };
-pub use policy::{PolicyError, PoolSettings, Profile};
+pub use policy::{PhoneLimits, PolicyError, PoolSettings, Profile};
 pub use records::{
     redact, Changes, Enrolment, EnrolmentError, Join, Joined, LogChunk, LogCursor, LogStream,
     SecretHash, SecretHashError, StoreError, StoreResult, Submission, Submitted, TaskQuery, Write,

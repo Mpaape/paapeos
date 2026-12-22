@@ -16,8 +16,8 @@ use paapeos_core::api::pool::{MachineList, MachineView, TaskLogChunk, TaskSummar
 use paapeos_core::model::time::rfc3339;
 use paapeos_core::model::Health;
 use paapeos_core::pool::{
-    Attempt, AttemptState, Connectivity, EnvVar, Input, Limit, LogStream, Machine, MachineId,
-    Reason, Requirements, Resource, Score, Task, TaskSpec, TaskState, REDACTED,
+    Attempt, AttemptState, Battery, Connectivity, EnvVar, Input, Limit, LogStream, Machine,
+    MachineId, Reason, Requirements, Resource, Score, Task, TaskSpec, TaskState, REDACTED,
 };
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::Lang;
@@ -86,8 +86,9 @@ fn attempt_state(texts: &Texts, state: AttemptState) -> Cell {
     }
 }
 
-/// Whether the server hears from a machine and whether it drains, as one
-/// state: online is `●`, stale or draining `▲`, offline `✖`.
+/// Whether the server hears from a machine, whether it drains and what its
+/// battery says, as one state: online is `●`; stale, draining, on battery
+/// or hot `▲`; offline `✖`.
 #[must_use]
 pub fn machine_state(texts: &Texts, view: &MachineView) -> Status {
     let mut health = match view.connectivity {
@@ -103,13 +104,31 @@ pub fn machine_state(texts: &Texts, view: &MachineView) -> Status {
         }
         label = format!("{label} · {}", texts.t("cli.pool.draining"));
     }
+    if let Some(battery) = view.machine.battery() {
+        if health == Health::Up && view.machine.held_back_by_battery() {
+            health = Health::Degraded;
+        }
+        let key = if battery.plugged {
+            "cli.pool.battery"
+        } else {
+            "cli.pool.battery_unplugged"
+        };
+        let charge = texts.fill(key, &[("percent", &battery.percent.to_string())]);
+        label = format!("{label} · {charge}");
+        if let Some(millicelsius) = battery.temperature_millicelsius {
+            label = format!("{label} · {} °C", Battery::celsius(millicelsius));
+        }
+    }
     Status { health, label }
 }
 
-/// Whether a machine takes new work now: online and not draining.
+/// Whether a machine takes new work now: online, not draining and not held
+/// back by its battery.
 #[must_use]
 pub fn takes_work(view: &MachineView) -> bool {
-    view.connectivity == Connectivity::Online && !view.machine.drain
+    view.connectivity == Connectivity::Online
+        && !view.machine.drain
+        && !view.machine.held_back_by_battery()
 }
 
 /// Processors from thousandths: `2.5`, `1`, `0,25` in Portuguese.
@@ -682,6 +701,14 @@ pub fn reason(texts: &Texts, reason: &Reason) -> String {
         Reason::Arch { wanted, has } => texts.fill(
             "cli.pool.reason.arch",
             &[("wanted", wanted.slug()), ("has", has.slug())],
+        ),
+        Reason::OnBattery { percent } => texts.fill(
+            "cli.pool.reason.on_battery",
+            &[("percent", &percent.to_string())],
+        ),
+        Reason::Hot { millicelsius } => texts.fill(
+            "cli.pool.reason.hot",
+            &[("degrees", &Battery::celsius(*millicelsius).to_string())],
         ),
         Reason::Os { wanted, has } => texts.fill(
             "cli.pool.reason.os",

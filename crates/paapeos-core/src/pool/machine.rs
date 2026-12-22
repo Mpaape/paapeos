@@ -653,6 +653,64 @@ impl InterfaceAddress {
     }
 }
 
+/// The label, `form` from an operator or `self.form` from the machine, that
+/// says what kind of device a machine is. The value `phone` is the one the
+/// pool reads ([`Machine::is_phone`]).
+pub const FORM_LABEL: &str = "form";
+
+/// The battery of a machine that has one, as it measured itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Battery {
+    /// Charge left, 0 to 100.
+    pub percent: u8,
+    /// Whether the machine is on external power, charging or not.
+    pub plugged: bool,
+    /// The battery's temperature, in thousandths of a degree Celsius, when
+    /// the system says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature_millicelsius: Option<i32>,
+}
+
+impl Battery {
+    /// A battery at this temperature or above is hot: its machine takes no
+    /// new work (45 °C, about where a lithium cell stops being charged).
+    pub const HOT_MILLICELSIUS: i32 = 45_000;
+
+    /// Whether the report is one a battery can give: a charge of at most
+    /// 100 and a temperature between -50 °C and 200 °C.
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        self.percent <= 100
+            && self
+                .temperature_millicelsius
+                .is_none_or(|t| (-50_000..=200_000).contains(&t))
+    }
+
+    /// Its temperature in whole degrees Celsius, as a person reads it.
+    #[must_use]
+    pub fn celsius(millicelsius: i32) -> i32 {
+        millicelsius.saturating_add(500).div_euclid(1000)
+    }
+
+    /// Its temperature, when it is [hot](Battery::HOT_MILLICELSIUS).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::pool::Battery;
+    ///
+    /// let warm = Battery { percent: 80, plugged: true, temperature_millicelsius: Some(31_000) };
+    /// assert_eq!(warm.hot(), None);
+    /// let hot = Battery { temperature_millicelsius: Some(47_500), ..warm };
+    /// assert_eq!(hot.hot(), Some(47_500));
+    /// ```
+    #[must_use]
+    pub fn hot(&self) -> Option<i32> {
+        self.temperature_millicelsius
+            .filter(|t| *t >= Battery::HOT_MILLICELSIUS)
+    }
+}
+
 /// How busy a machine is, as it measured itself.
 ///
 /// Samples are numbered by the machine, one higher each time; the server
@@ -677,6 +735,10 @@ pub struct Sample {
     /// Optional for agents predating the infrastructure map.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub interfaces: Vec<InterfaceAddress>,
+    /// Its battery; `None` for a machine without one, and from agents that
+    /// do not report it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery: Option<Battery>,
 }
 
 /// What a machine announces when it joins or when its agent starts: what it
@@ -1080,6 +1142,30 @@ impl Machine {
             agent_version: registration.agent_version,
             version: 1,
         }
+    }
+
+    /// Whether it is a phone: the operator's label `form` or the machine's
+    /// own `self.form` is `phone`. A profile can keep big tasks off phones.
+    #[must_use]
+    pub fn is_phone(&self) -> bool {
+        self.labels.iter().any(|(key, value)| {
+            key.strip_prefix(super::SELF_LABEL_PREFIX).unwrap_or(key) == FORM_LABEL
+                && value == "phone"
+        })
+    }
+
+    /// The battery of its newest sample.
+    #[must_use]
+    pub fn battery(&self) -> Option<Battery> {
+        self.sample.as_ref().and_then(|sample| sample.battery)
+    }
+
+    /// Whether its battery keeps new work away: the machine is not on
+    /// external power, or the battery is hot.
+    #[must_use]
+    pub fn held_back_by_battery(&self) -> bool {
+        self.battery()
+            .is_some_and(|battery| !battery.plugged || battery.hot().is_some())
     }
 
     /// The operator's labels: every label not under `self.`.

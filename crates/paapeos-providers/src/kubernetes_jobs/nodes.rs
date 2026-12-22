@@ -466,6 +466,7 @@ fn describe_node(
             0
         },
         interfaces: Vec::new(),
+        battery: None,
         usage: mine
             .iter()
             .map(|(attempt, used)| Usage {

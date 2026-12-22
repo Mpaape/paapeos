@@ -173,6 +173,38 @@ pub struct Profile {
     pub isolation: Option<Isolation>,
     /// Whether its tasks may use the network (they may unless `false`).
     pub network: Option<bool>,
+    /// `[pool.profiles.<name>.phones]`: the biggest task of this profile a
+    /// phone may take. A bigger one runs on other machines only. `None`
+    /// treats phones as any machine.
+    pub phones: Option<PhoneLimits>,
+}
+
+/// The most a task may ask for and still go to a phone
+/// ([`Machine::is_phone`](super::Machine::is_phone)). A limit of `0` keeps
+/// every task of the profile off phones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+pub struct PhoneLimits {
+    /// Processor time, in thousandths of a processor.
+    pub max_cpu_millis: Option<u64>,
+    /// Memory.
+    pub max_memory_bytes: Option<u64>,
+    /// The time limit.
+    pub max_timeout_seconds: Option<u64>,
+}
+
+impl PhoneLimits {
+    /// Whether a task with `requirements` is small enough for a phone.
+    #[must_use]
+    pub fn takes(&self, requirements: &Requirements) -> bool {
+        [
+            (requirements.cpu_millis, self.max_cpu_millis),
+            (requirements.memory_bytes, self.max_memory_bytes),
+            (requirements.timeout_seconds, self.max_timeout_seconds),
+        ]
+        .into_iter()
+        .all(|(asked, max)| max.is_none_or(|max| asked <= max))
+    }
 }
 
 /// Why a task was refused by its profile.
@@ -457,6 +489,12 @@ impl Profile {
         }
         if self.isolation == Some(Isolation::Required) {
             requirements.isolation = Isolation::Required;
+        }
+        if self
+            .phones
+            .is_some_and(|phones| !phones.takes(&requirements))
+        {
+            requirements.no_phones = true;
         }
         Ok(requirements)
     }
@@ -746,5 +784,34 @@ mod tests {
         let short_lease: PoolSettings = toml::from_str("[timing]\nlease_seconds = 5\n").unwrap();
         assert!(short_lease.validate().is_err());
         assert!(toml::from_str::<PoolSettings>("enable = true\n").is_err());
+    }
+
+    #[test]
+    fn a_task_bigger_than_the_profile_gives_phones_is_kept_off_them() {
+        let profile: Profile = toml::from_str(
+            "commands = [\"cargo\"]\n[phones]\nmax_cpu_millis = 1000\nmax_timeout_seconds = 600\n",
+        )
+        .unwrap();
+        profile.validate().unwrap();
+        let mut request = process("cargo");
+        request.requirements.timeout_seconds = 600;
+        assert!(!profile.admit(&request).unwrap().no_phones);
+        request.requirements.cpu_millis = 2000;
+        assert!(profile.admit(&request).unwrap().no_phones);
+        request.requirements.cpu_millis = 1000;
+        request.requirements.timeout_seconds = 601;
+        assert!(profile.admit(&request).unwrap().no_phones);
+        // Without the table phones are machines like any other.
+        assert!(!builds().admit(&process("cargo")).unwrap().no_phones);
+        // Zero keeps every task off them.
+        let never = Profile {
+            phones: Some(PhoneLimits {
+                max_memory_bytes: Some(0),
+                ..PhoneLimits::default()
+            }),
+            ..builds()
+        };
+        never.validate().unwrap();
+        assert!(never.admit(&process("cargo")).unwrap().no_phones);
     }
 }

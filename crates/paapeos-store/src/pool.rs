@@ -920,6 +920,7 @@ pub(crate) mod contract {
             disk_free_bytes: 0,
             usage: Vec::new(),
             interfaces: Vec::new(),
+            battery: None,
         };
         let next = machine.with_sample(sample, now).unwrap().seen(now);
         store

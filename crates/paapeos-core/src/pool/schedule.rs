@@ -75,6 +75,18 @@ pub enum Reason {
     NotReconciled,
     /// An operator is draining it.
     Draining,
+    /// It is running on its battery, not plugged in.
+    OnBattery {
+        /// The charge left, 0 to 100.
+        percent: u8,
+    },
+    /// Its battery is hot.
+    Hot {
+        /// The battery's temperature, in thousandths of a degree Celsius.
+        millicelsius: i32,
+    },
+    /// It is a phone, and the task is bigger than its profile gives phones.
+    Phone,
     /// The architecture its tasks would run on is not the one the task
     /// needs.
     Arch {
@@ -157,6 +169,9 @@ impl Reason {
             Reason::Stale => "stale",
             Reason::NotReconciled => "not_reconciled",
             Reason::Draining => "draining",
+            Reason::OnBattery { .. } => "on_battery",
+            Reason::Hot { .. } => "hot",
+            Reason::Phone => "phone",
             Reason::Arch { .. } => "arch",
             Reason::Os { .. } => "os",
             Reason::Runner => "runner",
@@ -380,12 +395,27 @@ fn static_reasons(
             if !reported_since {
                 reasons.push(Reason::NotReconciled);
             }
+            // Only what a machine says now counts: an old sample is no
+            // news of its battery.
+            if let Some(battery) = machine.battery() {
+                if !battery.plugged {
+                    reasons.push(Reason::OnBattery {
+                        percent: battery.percent,
+                    });
+                }
+                if let Some(millicelsius) = battery.hot() {
+                    reasons.push(Reason::Hot { millicelsius });
+                }
+            }
         }
         Connectivity::Stale => reasons.push(Reason::Stale),
         Connectivity::Offline | Connectivity::Unknown => reasons.push(Reason::Offline),
     }
     if machine.drain {
         reasons.push(Reason::Draining);
+    }
+    if needs.no_phones && machine.is_phone() {
+        reasons.push(Reason::Phone);
     }
     let runner = match choose_runner(task, machine) {
         Ok(runner) => Some(runner),

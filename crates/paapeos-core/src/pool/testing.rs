@@ -37,6 +37,7 @@ pub(crate) fn online(machine: Machine) -> Machine {
         disk_free_bytes: machine.allocatable.disk_bytes,
         usage: Vec::new(),
         interfaces: Vec::new(),
+        battery: None,
     };
     machine.with_sample(sample, NOW).unwrap()
 }

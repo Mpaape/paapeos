@@ -750,6 +750,16 @@ impl Pool {
                 "invalid interface addresses".to_string(),
             ));
         }
+        if request
+            .sample
+            .battery
+            .is_some_and(|battery| !battery.valid())
+        {
+            return Err(refused(
+                PoolRefusalKind::Invalid,
+                "invalid battery report".to_string(),
+            ));
+        }
         if request.held.len() > most || request.sample.usage.len() > most {
             return Err(refused(
                 PoolRefusalKind::Invalid,

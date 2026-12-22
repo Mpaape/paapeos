@@ -117,6 +117,7 @@ async fn join(pool: &Pool, name: &str) -> (MachineId, u64) {
                 disk_free_bytes: 100 << 30,
                 usage: Vec::new(),
                 interfaces: Vec::new(),
+                battery: None,
             },
             held: Vec::new(),
         },
@@ -1017,6 +1018,11 @@ fn every_reason_and_score_is_written_out() {
             available: 500,
         },
         Reason::Held { task: TaskId(9) },
+        Reason::OnBattery { percent: 40 },
+        Reason::Hot {
+            millicelsius: 47_400,
+        },
+        Reason::Phone,
     ];
     for lang in Lang::ALL {
         with(lang, None, |tx| {

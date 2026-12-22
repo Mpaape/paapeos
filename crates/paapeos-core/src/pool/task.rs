@@ -212,6 +212,12 @@ pub struct Requirements {
     pub isolation: Isolation,
     /// Whether it may use the network.
     pub network: NetworkAccess,
+    /// Whether phones are left out ([`Machine::is_phone`]). A profile's
+    /// `phones` limits set it for the tasks bigger than they allow.
+    ///
+    /// [`Machine::is_phone`]: super::Machine::is_phone
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_phones: bool,
 }
 
 impl Default for Requirements {
@@ -229,6 +235,7 @@ impl Default for Requirements {
             runners: Vec::new(),
             isolation: Isolation::BestEffort,
             network: NetworkAccess::Allowed,
+            no_phones: false,
         }
     }
 }
