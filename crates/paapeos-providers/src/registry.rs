@@ -396,7 +396,7 @@ pub const ADAPTERS: &[Adapter] = &[
     },
     Adapter {
         name: "bazarr",
-        summary: "Missing subtitles, wanted items and health issues of a Bazarr subtitle manager",
+        summary: "Missing subtitles, wanted items and health issues of a Bazarr subtitle manager, and a search for the subtitle of one title",
         capabilities: &[Capability::Subtitles],
         needs_url: true,
         options: &[],
@@ -970,12 +970,15 @@ fn prowlarr(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
 
 fn bazarr(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
-        subtitles: Some(Arc::new(Bazarr::new(
-            cx.client.clone(),
-            url(entry),
-            entry.name.as_deref(),
-            required_token(entry)?,
-        ))),
+        subtitles: Some(Arc::new(
+            Bazarr::new(
+                cx.client.clone(),
+                url(entry),
+                entry.name.as_deref(),
+                required_token(entry)?,
+            )
+            .with_subtitle_id(&entry.id),
+        )),
         ..Plug::default()
     })
 }

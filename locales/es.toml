@@ -607,7 +607,7 @@
 "adapter.qbittorrent" = "Velocidades y torrents activos de un cliente qBittorrent (Web API v2)"
 "adapter.seerr" = "Pedidos que esperan aprobación en Overseerr, Jellyseerr o Seerr"
 "adapter.prowlarr" = "Indexadores, los que fallan y problemas de salud de un gestor de indexadores Prowlarr (API v1)"
-"adapter.bazarr" = "Subtítulos que faltan, elementos buscados y problemas de salud de un gestor de subtítulos Bazarr"
+"adapter.bazarr" = "Subtítulos que faltan, elementos buscados y problemas de salud de un gestor de subtítulos Bazarr, y la búsqueda del subtítulo de un título"
 "adapter.speedtest-tracker" = "Últimos resultados de velocidad de un servidor Speedtest Tracker (API v1)"
 "media.downloads" = "Descargas"
 "media.nothing_downloading" = "No se está descargando nada."
