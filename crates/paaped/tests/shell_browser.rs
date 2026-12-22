@@ -668,7 +668,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     );
     browser.wait_for(
         "the topology in the window",
-        "[...document.querySelectorAll('#wins .tt')].some(t => /topology/i.test(t.textContent)) && document.querySelector('#wins .wb .scr')",
+        "[...document.querySelectorAll('#wins .tt')].some(t => /topolog(?:y|ia)/i.test(t.textContent)) && document.querySelector('#wins .wb .scr')",
     );
     shot(browser, "10-topology");
     browser.nothing_went_wrong(&format!("{size}: the topology"));
