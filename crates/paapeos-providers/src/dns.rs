@@ -15,7 +15,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpStream, UdpSocket};
+use tokio::net::{TcpStream, ToSocketAddrs, UdpSocket};
 
 const TYPE_A: u16 = 1;
 const CLASS_IN: u16 = 1;
@@ -59,8 +59,11 @@ async fn over_udp(address: SocketAddr, query: &[u8]) -> std::io::Result<Vec<u8>>
     Ok(buffer[..length].to_vec())
 }
 
-/// The same query over TCP, where a message is preceded by its length.
-async fn over_tcp(address: SocketAddr, query: &[u8]) -> std::io::Result<Vec<u8>> {
+/// One message and its answer over TCP, where each is preceded by its length.
+pub(crate) async fn over_tcp<A: ToSocketAddrs>(
+    address: A,
+    query: &[u8],
+) -> std::io::Result<Vec<u8>> {
     let length = u16::try_from(query.len())
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "query too long"))?;
     let mut stream = TcpStream::connect(address).await?;

@@ -737,6 +737,50 @@ mod tests {
             .is_none());
     }
 
+    #[tokio::test]
+    async fn a_rule_lets_a_person_wake_and_keeps_an_operator_from_it() {
+        let (service, computer, store) = service(0);
+        let tower = paapeos_core::service::ServiceInfo {
+            id: "tower".into(),
+            name: "Tower".into(),
+            adapter: "streaming".into(),
+            capabilities: vec![Capability::GamingComputers],
+            modules: Vec::new(),
+            url: None,
+            runs_on: None,
+            health_url: None,
+        };
+        let rules = "[services.tower]\npeople = { ana = \"operate\", bob = \"read\" }\n";
+        let service = Arc::new(
+            service
+                .with_services(vec![tower])
+                .with_access(toml::from_str(rules).unwrap()),
+        );
+        let woken = |name: &str, role| {
+            let who = Principal {
+                name: name.into(),
+                role,
+            };
+            let subject = paapeos_core::access::Subject::person(&who);
+            let view = service.viewed(&service.visible_to(&subject));
+            let asker = Asker::person(who);
+            async move {
+                let may = view.gaming_computers_for(&asker).await.unwrap().computers[0].may_wake;
+                let answer = view.gaming_wake(&asker, "tower").await.unwrap();
+                (may, answer.refusal)
+            }
+        };
+        let refused = woken("bob", Role::Operator).await;
+        assert_eq!(refused, (false, Some((ErrorKind::Forbidden, "[access]"))));
+        assert_eq!(computer.woken.load(Ordering::SeqCst), 0);
+        assert_eq!(woken("ana", Role::Viewer).await, (true, None));
+        assert_eq!(computer.woken.load(Ordering::SeqCst), 1);
+        let events = store.recent(10).await.unwrap();
+        assert!(events
+            .iter()
+            .any(|event| event.actor == "ana" && event.outcome == AuditOutcome::Succeeded));
+    }
+
     #[test]
     fn play_names_the_program_and_the_app_declared() {
         let (service, _computer, _store) = service(0);

@@ -1,17 +1,19 @@
 //! The game libraries end to end (ADR 26): the real `paaped` binary reads
 //! a `RomM` served by this test through the real adapter, with the client
 //! token from its file, shows it in the declared section `games`, and
-//! searches it over the API, MCP and the client (ADR 50).
+//! searches it over the API, MCP and the client, and serves its covers
+//! (ADR 50).
 
 mod support;
 
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
 use paapeos_core::games::{GameQuery, PAGE_MAX};
-use paapeos_core::presentation::ui::{Block, Cell, Screen};
+use paapeos_core::presentation::ui::{Block, Screen};
+use paapeos_core::studio::photos::THUMBNAIL_MAX;
 use paapeos_core::Section;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -20,6 +22,11 @@ use support::{toml_string, Lab, LabOptions, TempDir, VIEWER_TOKEN};
 
 /// A member without the games section.
 const MEMBER_TOKEN: &str = "member-token-of-the-games-test";
+
+/// Where the fake library keeps the cover of game 3, as `RomM` writes it.
+const COVER: &str = "/assets/romm/resources/roms/1/3/cover/small.png?ts=2026-12-10 12:00:00+00:00";
+/// What that file holds: only its type is read.
+const PICTURE: &[u8] = b"\x89PNG\r\n\x1a\nthe cover";
 
 /// The parameters of every search the fake library was asked.
 type Searches = Arc<Mutex<Vec<HashMap<String, String>>>>;
@@ -64,7 +71,7 @@ async fn roms(
                 "items": [
                     {"id": 3, "name": "Chrono Trigger", "fs_name": "Chrono Trigger (USA).sfc",
                      "platform_slug": "snes", "platform_display_name": "Super Nintendo",
-                     "fs_size_bytes": 4_194_304, "path_cover_small": "/assets/cover.png"}
+                     "fs_size_bytes": 4_194_304, "path_cover_small": COVER}
                 ],
                 "total": 2, "limit": 1, "offset": 0
             })),
@@ -91,6 +98,41 @@ async fn roms(
             "total": 3, "limit": 10, "offset": 0
         })),
     )
+}
+
+/// `GET /api/roms/{id}`: 3 has a cover; the others go wrong, each its way.
+async fn rom(
+    State(searches): State<Searches>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+) -> impl IntoResponse {
+    if !authorized(&headers) {
+        return (StatusCode::FORBIDDEN, Json(json!({"detail": "Forbidden"})));
+    }
+    searches.lock().unwrap().push(HashMap::new());
+    let cover = match id {
+        3 => COVER,
+        4 => "",
+        5 => "/assets/romm/resources/roms/1/5/cover/small.png",
+        6 => "/assets/romm/resources/roms/1/6/cover/small.png",
+        7 => "http://127.0.0.1:1/cover.png",
+        8 => "/assets/romm/resources/../../../api/platforms",
+        _ => return (StatusCode::NOT_FOUND, Json(json!({"detail": "none"}))),
+    };
+    (
+        StatusCode::OK,
+        Json(json!({"id": id, "path_cover_small": cover,
+            "url_cover": "http://127.0.0.1:1/third-party.png"})),
+    )
+}
+
+/// The files of the covers: a picture, a page and one far too large.
+async fn cover_file(Path(id): Path<u64>) -> impl IntoResponse {
+    match id {
+        3 => ([("content-type", "image/png")], PICTURE.to_vec()),
+        5 => ([("content-type", "text/html")], b"<script>".to_vec()),
+        _ => ([("content-type", "image/png")], vec![0; THUMBNAIL_MAX + 1]),
+    }
 }
 
 /// `GET path` with `token`: the status and the body.
@@ -130,6 +172,11 @@ async fn the_library_shows_in_its_section_and_is_searched() {
     let app = Router::new()
         .route("/api/platforms", get(platforms))
         .route("/api/roms", get(roms))
+        .route("/api/roms/{id}", get(rom))
+        .route(
+            "/assets/romm/resources/roms/1/{id}/cover/small.png",
+            get(cover_file),
+        )
         .with_state(searches.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -229,17 +276,19 @@ names = {{ en = "Games", es = "Juegos", pt = "Jogos" }}
     assert!(first.to_string().contains("next_offset"), "{first}");
     assert!(searches.lock().unwrap().pop().is_some());
 
-    // The screen links each title to the game's page.
+    // The screen's posters lead to the game's page and show its cover.
     let screen = lab
         .viewer
         .games_library_screen(&GameQuery::default())
         .await
         .unwrap();
     assert!(
-        matches!(&screen.blocks[0], Block::Table { rows, .. }
-            if matches!(&rows[0][0], Cell::Link { url: to, .. } if *to == url)),
+        matches!(&screen.blocks[1], Block::Cards { cards, .. }
+            if cards[0].url.as_deref() == Some(url.as_str())
+                && cards[0].own_image() == Some("/api/v1/games/romm/3/cover")),
         "{screen:?}"
     );
+    covers(&lab).await;
     searches.lock().unwrap().clear();
 
     // A misspelt parameter is refused rather than ignored.
@@ -259,5 +308,41 @@ names = {{ en = "Games", es = "Juegos", pt = "Jogos" }}
         let (status, body) = get_as(&lab, &format!("{path}?search=chrono"), MEMBER_TOKEN).await;
         assert_eq!(status, 404, "{path}: {body}");
     }
+    let (status, body) = get_as(&lab, "api/v1/games/romm/3/cover", MEMBER_TOKEN).await;
+    assert_eq!(status, 404, "{body}");
     assert!(searches.lock().unwrap().is_empty());
+}
+
+/// A cover arrives with its type, and what is not one is refused.
+async fn covers(lab: &Lab) {
+    let (kind, bytes) = lab.viewer.game_cover("romm", 3).await.unwrap();
+    assert_eq!((kind.as_str(), bytes.as_slice()), ("image/png", PICTURE));
+    let response = reqwest::Client::new()
+        .get(format!("{}/api/v1/games/romm/3/cover", lab.url()))
+        .bearer_auth(VIEWER_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    let headers = response.headers();
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert_eq!(headers["cross-origin-resource-policy"], "same-origin");
+    assert!(headers["cache-control"]
+        .to_str()
+        .unwrap()
+        .contains("private"));
+
+    for (path, expected, why) in [
+        ("romm/4", 404, "a game without a cover"),
+        ("romm/5", 502, "a page in place of a picture"),
+        ("romm/6", 502, "a picture too large"),
+        ("romm/7", 404, "another site's address"),
+        ("romm/8", 404, "a path that climbs out"),
+        ("romm/9", 404, "no such game"),
+        ("other/3", 404, "no such library"),
+        ("romm/..%2F3", 400, "an id that is not a number"),
+    ] {
+        let path = format!("api/v1/games/{path}/cover");
+        let (status, body) = get_as(lab, &path, VIEWER_TOKEN).await;
+        assert_eq!(status, expected, "{why}: {body}");
+    }
 }

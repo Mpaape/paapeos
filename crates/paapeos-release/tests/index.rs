@@ -1,0 +1,356 @@
+//! The project's update index, as a release writes it (ADR 59).
+
+use paapeos_core::updates::index::{Entry, EntryKind, Index};
+use paapeos_release::index::{write, AppManifest, Inputs, ReleaseFile, Written};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// What release 0.12.0 published. Its Debian packages were listed twice in
+/// `SHA256SUMS`: the tool reads the files, not that list.
+const RELEASE_0_12_0: [&str; 24] = [
+    "config.example.toml",
+    "paaped-amd64",
+    "paaped-arm64",
+    "paapeos-0.12.0-aarch64-apple-darwin.tar.gz",
+    "paapeos-0.12.0-aarch64-unknown-linux-musl.tar.gz",
+    "paapeos-0.12.0-x86_64-apple-darwin.tar.gz",
+    "paapeos-0.12.0-x86_64-pc-windows-msvc.zip",
+    "paapeos-0.12.0-x86_64-unknown-linux-musl.tar.gz",
+    "paapeos-agent-0.12.0-aarch64-apple-darwin.tar.gz",
+    "paapeos-agent-0.12.0-aarch64-unknown-linux-musl.tar.gz",
+    "paapeos-agent-0.12.0-x86_64-apple-darwin.tar.gz",
+    "paapeos-agent-0.12.0-x86_64-pc-windows-msvc.zip",
+    "paapeos-agent-0.12.0-x86_64-unknown-linux-musl.tar.gz",
+    "paapeos-agent_0.12.0_amd64.deb",
+    "paapeos-agent_0.12.0_arm64.deb",
+    "paapeos-image-0.12.0-amd64.tar",
+    "paapeos-image-0.12.0-arm64.tar",
+    "paapeos-server_0.12.0_amd64.deb",
+    "paapeos-server_0.12.0_arm64.deb",
+    "paapeos_0.12.0_amd64.deb",
+    "paapeos_0.12.0_arm64.deb",
+    "SHA256SUMS",
+    "SHA256SUMS.sigstore.json",
+    "image-digest.txt",
+];
+
+fn android(version: &str) -> [String; 2] {
+    ["arm64-v8a", "x86_64"].map(|abi| format!("paapeos-android-{version}-{abi}.apk"))
+}
+
+/// A file whose contents are its name.
+fn file(name: &str) -> ReleaseFile {
+    ReleaseFile::new(name, name.as_bytes())
+}
+
+/// The files of a release at `version`, those of 0.12.0 renamed.
+fn files(version: &str) -> Vec<ReleaseFile> {
+    RELEASE_0_12_0
+        .iter()
+        .map(|name| file(&name.replace("0.12.0", version)))
+        .chain(android(version).iter().map(|name| file(name)))
+        .collect()
+}
+
+fn manifest(version: &str, requirement: &str, name: &str) -> AppManifest {
+    AppManifest {
+        path: "apps/router/paapeos-app.toml".to_string(),
+        text: format!(
+            "manifest_version = 1\n[app]\nid = \"router\"\nversion = \"{version}\"\n\
+             name = \"{name}\"\nsummary = \"The router's page.\"\nsection = \"network\"\n\
+             icon = \"router\"\nlevels = [\"shortcut\"]\n{requirement}\
+             [entry]\nkind = \"link\"\nurl = \"http://192.0.2.1/\"\n"
+        ),
+    }
+}
+
+fn release(
+    version: &str,
+    files: &[ReleaseFile],
+    apps: &[AppManifest],
+    previous: Option<&Index>,
+) -> Result<Written, String> {
+    write(&Inputs {
+        version,
+        tag: &format!("v{version}"),
+        repository: "owner/paapeos",
+        files,
+        apps,
+        previous,
+    })
+}
+
+fn entry<'a>(index: &'a Index, key: &str) -> &'a Entry {
+    index.entry(key).unwrap_or_else(|| panic!("no entry {key}"))
+}
+
+fn keys(index: &Index) -> Vec<&str> {
+    index.entries.iter().map(|e| e.key.as_str()).collect()
+}
+
+/// The text of the entry `key` as `index.json` holds it.
+fn text(written: &Written, key: &str) -> String {
+    let marker = format!("\"key\": \"{key}\"");
+    let start = written.json.find(&marker).expect("the entry is written");
+    let rest = &written.json[start..];
+    let end = rest.find("\n    }").expect("the entry ends");
+    rest[..end].to_string()
+}
+
+#[test]
+fn a_first_release_lists_every_program_it_has_files_of() {
+    let written = release("0.12.0", &files("0.12.0"), &[], None).unwrap();
+    let index = Index::from_json(written.json.as_bytes()).unwrap();
+    assert_eq!(index, written.index);
+    assert_eq!(
+        (index.id.as_str(), index.name.as_str()),
+        ("paapeos", "paapeOS")
+    );
+    assert_eq!(index.release.as_deref(), Some("v0.12.0"));
+    assert_eq!(keys(&index), ["server", "command", "agent", "android"]);
+    assert!(written.files.is_empty());
+
+    let platforms = |key: &str| {
+        entry(&index, key)
+            .files
+            .iter()
+            .map(|f| f.platform.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(platforms("server"), ["linux-aarch64", "linux-x86_64"]);
+    for key in ["command", "agent"] {
+        assert_eq!(
+            platforms(key),
+            [
+                "linux-aarch64",
+                "linux-x86_64",
+                "macos-aarch64",
+                "macos-x86_64",
+                "windows-x86_64"
+            ]
+        );
+    }
+    assert_eq!(platforms("android"), ["android-arm64", "android-x86_64"]);
+
+    // Each file has the address, size and sum of the file it names.
+    let mut listed = 0;
+    for entry in &index.entries {
+        assert_eq!(entry.kind, EntryKind::Program);
+        assert_eq!(entry.version.to_string(), "0.12.0");
+        assert_eq!(entry.server.min.to_string(), "0.12.0");
+        assert_eq!(entry.server.before, None);
+        assert_eq!(
+            entry.page.as_deref(),
+            Some("https://github.com/owner/paapeos/releases/tag/v0.12.0")
+        );
+        assert!(entry.names.es.is_some() && entry.names.pt.is_some());
+        for listed_file in &entry.files {
+            let name = listed_file
+                .url
+                .strip_prefix("https://github.com/owner/paapeos/releases/download/v0.12.0/")
+                .expect("an address under the release");
+            assert_eq!(listed_file.size, name.len() as u64);
+            assert_eq!(listed_file.sha256, file(name).sha256);
+            assert!(!name.ends_with(".deb") && !name.ends_with(".tar"), "{name}");
+            listed += 1;
+        }
+    }
+    assert_eq!(listed, 2 + 5 + 5 + 2);
+}
+
+#[test]
+fn the_other_targets_have_their_platforms() {
+    let names = [
+        "paapeos-agent-0.14.0-aarch64-linux-android.tar.gz",
+        "paapeos-desktop-0.14.0-x86_64-unknown-linux-gnu.tar.gz",
+        "paapeos-desktop-0.14.0-x86_64-pc-windows-msvc.zip",
+        "paapeos-desktop-0.14.0-x86_64-pc-windows-msvc.msi",
+        "paapeos-desktop-0.14.0-x86_64.msi",
+        "paapeos-0.14.0-riscv64gc-unknown-linux-musl.tar.gz",
+        "paapeos-repositories-0.14.0.tar.gz",
+    ];
+    let index = release("0.14.0", &names.map(file), &[], None)
+        .unwrap()
+        .index;
+    assert_eq!(keys(&index), ["agent", "desktop"]);
+    assert_eq!(entry(&index, "agent").files[0].platform, "android-arm64");
+    let desktop: Vec<&str> = entry(&index, "desktop")
+        .files
+        .iter()
+        .map(|f| f.platform.as_str())
+        .collect();
+    assert_eq!(desktop, ["linux-x86_64", "windows-x86_64"]);
+}
+
+#[test]
+fn a_patch_works_with_its_minor_and_a_first_candidate_with_itself() {
+    for (version, min) in [
+        ("0.14.2", "0.14.0"),
+        ("0.14.0-rc.1", "0.14.0-rc.1"),
+        ("0.14.1-rc.1", "0.14.0"),
+    ] {
+        let written = release(version, &files(version), &[], None).unwrap();
+        assert_eq!(
+            entry(&written.index, "server").server.min.to_string(),
+            min,
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn a_program_without_files_keeps_its_entry() {
+    let first = release("0.14.0", &files("0.14.0"), &[], None).unwrap();
+    let without: Vec<ReleaseFile> = files("0.15.0")
+        .into_iter()
+        .filter(|file| !file.name.ends_with(".apk"))
+        .collect();
+    let next = release("0.15.0", &without, &[], Some(&first.index)).unwrap();
+    assert_eq!(text(&next, "android"), text(&first, "android"));
+    assert_eq!(entry(&next.index, "server").version.to_string(), "0.15.0");
+}
+
+#[test]
+fn an_app_keeps_its_file_until_its_version_changes() {
+    let requirement = "paapeos = \">=0.10.0, <0.13\"\n";
+    let apps = [manifest("1.0.0", requirement, "Router")];
+    let first = release("0.14.0", &files("0.14.0"), &apps, None).unwrap();
+    let router = entry(&first.index, "router");
+    assert_eq!(router.kind, EntryKind::App);
+    assert_eq!(router.name, "Router");
+    assert_eq!(router.description, "The router's page.");
+    assert_eq!(router.server.min.to_string(), "0.10.0");
+    assert_eq!(router.server.before.as_ref().unwrap().to_string(), "0.13.0");
+    assert_eq!(router.files[0].platform, "any");
+    assert_eq!(
+        router.files[0].url,
+        "https://github.com/owner/paapeos/releases/download/v0.14.0/app-router-1.0.0.toml"
+    );
+    assert_eq!(first.files.len(), 1);
+    assert_eq!(first.files[0].name, "app-router-1.0.0.toml");
+    assert_eq!(first.files[0].text, apps[0].text);
+
+    // The same manifest: the same entry, and nothing to publish.
+    let next = release("0.15.0", &files("0.15.0"), &apps, Some(&first.index)).unwrap();
+    assert_eq!(text(&next, "router"), text(&first, "router"));
+    assert!(next.files.is_empty());
+
+    // Other contents under the same version.
+    let changed = [manifest("1.0.0", requirement, "Gateway")];
+    let refused = release("0.15.0", &files("0.15.0"), &changed, Some(&first.index)).unwrap_err();
+    assert!(
+        refused.contains("apps/router/paapeos-app.toml"),
+        "{refused}"
+    );
+    assert!(refused.contains("raise app.version"), "{refused}");
+
+    let raised = [manifest("1.0.1", "", "Gateway")];
+    let next = release("0.15.0", &files("0.15.0"), &raised, Some(&first.index)).unwrap();
+    assert_eq!(entry(&next.index, "router").server.min.to_string(), "0.0.0");
+    assert_eq!(next.files[0].name, "app-router-1.0.1.toml");
+}
+
+#[test]
+fn a_requirement_an_index_cannot_say_is_refused() {
+    for requirement in [">0.10", "=0.14.0", "<1.0", ">=0.10, <=0.14"] {
+        let apps = [manifest(
+            "1.0.0",
+            &format!("paapeos = \"{requirement}\"\n"),
+            "Router",
+        )];
+        let refused = release("0.14.0", &files("0.14.0"), &apps, None).unwrap_err();
+        assert!(
+            refused.contains("apps/router/paapeos-app.toml: app.paapeos"),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn nothing_goes_down_or_changes_under_its_version() {
+    let apps = [manifest("1.1.0", "", "Router")];
+    let first = release("0.14.0", &files("0.14.0"), &apps, None).unwrap();
+
+    let older = release("0.13.0", &files("0.13.0"), &apps, Some(&first.index)).unwrap_err();
+    assert!(older.contains("lower than 0.14.0"), "{older}");
+
+    let lowered = [manifest("1.0.0", "", "Router")];
+    let refused = release("0.15.0", &files("0.15.0"), &lowered, Some(&first.index)).unwrap_err();
+    assert!(
+        refused.contains("of router is lower than 1.1.0"),
+        "{refused}"
+    );
+
+    let mut rebuilt = files("0.14.0");
+    for file in &mut rebuilt {
+        file.size += 1;
+    }
+    let refused = release("0.14.0", &rebuilt, &apps, Some(&first.index)).unwrap_err();
+    assert!(refused.contains("need a higher version"), "{refused}");
+}
+
+/// A directory of this test's own, empty.
+fn scratch(name: &str) -> PathBuf {
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    directory
+}
+
+fn run(root: &Path, version: &str, previous: Option<&Path>, out: &str) -> Index {
+    let dist = root.join(format!("dist-{version}"));
+    std::fs::create_dir_all(&dist).unwrap();
+    for file in files(version) {
+        std::fs::write(dist.join(&file.name), &file.name).unwrap();
+    }
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_paapeos-index"));
+    command
+        .args(["--release", version, "--tag", &format!("v{version}")])
+        .args(["--repository", "owner/paapeos"])
+        .arg("--dist")
+        .arg(&dist)
+        .arg("--apps")
+        .arg(examples.join("widgets"))
+        .arg("--apps")
+        .arg(examples.join("apps"))
+        .arg("--out")
+        .arg(root.join(out));
+    if let Some(previous) = previous {
+        command.arg("--previous").arg(previous);
+    }
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Index::from_json(&std::fs::read(root.join(out).join("index.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn the_program_writes_the_index_and_the_manifests_of_the_examples() {
+    let root = scratch("paapeos-index");
+    let first = run(&root, "0.14.0", None, "first");
+    let apps: Vec<&Entry> = first
+        .entries
+        .iter()
+        .filter(|entry| entry.kind == EntryKind::App)
+        .collect();
+    assert!(apps.len() >= 4, "{:?}", keys(&first));
+    for app in &apps {
+        let name = format!("app-{}-{}.toml", app.key, app.version);
+        let written = std::fs::read(root.join("first").join(&name)).unwrap();
+        assert_eq!(ReleaseFile::new(name, &written).sha256, app.files[0].sha256);
+    }
+
+    // The next release publishes no manifest that did not change.
+    let previous = root.join("first/index.json");
+    let next = run(&root, "0.15.0", Some(&previous), "next");
+    assert_eq!(keys(&next), keys(&first));
+    let written: Vec<String> = std::fs::read_dir(root.join("next"))
+        .unwrap()
+        .map(|file| file.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(written, ["index.json"]);
+}

@@ -134,6 +134,19 @@ pub trait Updater: Send + Sync {
     ///
     /// When the source cannot be read.
     async fn health(&self, item: &ItemRef) -> ProviderResult<ItemHealth>;
+
+    /// Whether a change must stay healthy for a while before it counts as
+    /// done, as containers that may still crash must. `false` where the
+    /// first healthy read says it all.
+    fn settles(&self) -> bool {
+        true
+    }
+
+    /// Why it never puts an item back to the version it had, for a person
+    /// who asks; `None` when it does.
+    fn never_returns(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 /// What snapshots an item's data before a change. A **write** port.
