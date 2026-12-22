@@ -373,21 +373,15 @@ impl<'a> Subject<'a> {
         if !role.for_people() {
             return None;
         }
-        let program = match self.kind {
-            ActorKind::Person => false,
-            ActorKind::Client => true,
-            ActorKind::Agent | ActorKind::App if rule.agents => true,
-            ActorKind::Agent | ActorKind::App | ActorKind::Machine | ActorKind::Unknown => {
-                return None
-            }
+        let admitted = match self.kind {
+            ActorKind::Person | ActorKind::Client => true,
+            ActorKind::Agent | ActorKind::App => rule.agents,
+            ActorKind::Machine | ActorKind::Unknown => false,
         };
-        let mut grant = rule.of(self.owner?)?.clone();
-        // A program was given a role of its own when it was let in, which
-        // may be less than its person's: a rule never lets it act beyond it.
-        if program && !role.may_act() {
-            grant.may = grant.may.min(Level::Read);
+        if !admitted {
+            return None;
         }
-        Some(grant)
+        rule.of(self.owner?).cloned()
     }
 }
 
@@ -443,6 +437,35 @@ impl AccessPolicy {
     #[must_use]
     pub fn level(&self, subject: &Subject, resource: &Resource) -> Option<Level> {
         self.grant(subject, resource).map(|grant| grant.may)
+    }
+
+    /// Whether `subject` gets as far as `level` with `resource`, for
+    /// `capability` when what is asked for is one capability's data or
+    /// action.
+    ///
+    /// ```
+    /// use paapeos_core::access::{AccessPolicy, Level, Resource, Subject};
+    /// use paapeos_core::model::{Principal, Role};
+    /// use paapeos_core::service::Capability;
+    ///
+    /// let ana = Principal { name: "ana".into(), role: Role::Viewer };
+    /// let ana = Subject::person(&ana);
+    /// let films = Resource::Service("films");
+    /// let media = Some(Capability::Media);
+    /// let policy = AccessPolicy::default();
+    /// assert!(policy.allows(&ana, &films, media, Level::Read));
+    /// assert!(!policy.allows(&ana, &films, media, Level::Operate));
+    /// ```
+    #[must_use]
+    pub fn allows(
+        &self,
+        subject: &Subject,
+        resource: &Resource,
+        capability: Option<Capability>,
+        level: Level,
+    ) -> bool {
+        self.grant(subject, resource)
+            .is_some_and(|grant| grant.allows(level, capability))
     }
 
     /// Checks what serde cannot: the names of the resources and of the
@@ -683,42 +706,79 @@ mod tests {
     }
 
     #[test]
-    fn a_program_gets_what_its_person_has_and_never_more() {
+    fn roles_rules_levels_and_kinds_give_one_table() {
+        use ActorKind::{Agent, App, Client, Machine, Person, Unknown};
+        let ana = |level: &str| format!("[services.x]\npeople = {{ ana = \"{level}\" }}\n");
+        let agents = |level: &str| format!("{}agents = true\n", ana(level));
+        let words = Level::ALL.map(Level::slug);
+        for role in [
+            Role::Unknown,
+            Role::Machine,
+            Role::Member,
+            Role::Viewer,
+            Role::Operator,
+        ] {
+            let principal = who("bot", role);
+            for kind in [Person, Client, Agent, App, Machine, Unknown] {
+                // ana herself, or a program of hers under its own name.
+                let person = who("ana", role);
+                let subject = if kind == Person {
+                    Subject::person(&person)
+                } else {
+                    Subject::program(&principal, kind, Some("ana"))
+                };
+                let got = |raw: &str| {
+                    let policy: AccessPolicy = toml::from_str(raw).unwrap();
+                    let service = Resource::Service("x");
+                    let level = policy.level(&subject, &service);
+                    for needed in &Level::ALL[1..] {
+                        assert_eq!(
+                            policy.allows(&subject, &service, None, *needed),
+                            level.is_some_and(|level| level >= *needed),
+                        );
+                    }
+                    level
+                };
+                let today = if role.may_act() {
+                    Some(Level::Operate)
+                } else {
+                    role.may_read().then_some(Level::Read)
+                };
+                assert_eq!(got(""), today, "{role:?} {kind:?}");
+                assert_eq!(got("[services.x]"), None);
+                assert_eq!(got("[services.x]\npeople = { bo = \"operate\" }"), None);
+                for (word, level) in words.iter().zip(Level::ALL) {
+                    let granted = (role.for_people() && level != Level::None).then_some(level);
+                    let plain = granted.filter(|_| matches!(kind, Person | Client));
+                    let opted = granted.filter(|_| !matches!(kind, Machine | Unknown));
+                    assert_eq!(got(&ana(word)), plain, "{role:?} {kind:?} {word}");
+                    assert_eq!(got(&agents(word)), opted, "{role:?} {kind:?} {word}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_program_gets_what_the_person_behind_it_has() {
         let policy = policy();
-        let level = |kind, role, owner: Option<&str>, resource| {
-            policy.level(&Subject::program(&who("bot", role), kind, owner), resource)
+        let level = |kind, owner: Option<&str>, resource| {
+            let bot = who("bot", Role::Viewer);
+            policy.level(&Subject::program(&bot, kind, owner), resource)
         };
-        let (viewer, operator) = (Role::Viewer, Role::Operator);
-        // A client a person uses reads what they read; it acts only when it
-        // was itself let in as an operator.
-        let client = ActorKind::Client;
         assert_eq!(
-            level(client, viewer, Some("ana"), &FILMS),
-            Some(Level::Read)
-        );
-        assert_eq!(
-            level(client, operator, Some("ana"), &FILMS),
-            Some(Level::Operate)
-        );
-        assert_eq!(
-            level(client, operator, Some("cy"), &FILMS),
+            level(ActorKind::Client, Some("cy"), &FILMS),
             Some(Level::Open)
         );
-        assert_eq!(level(client, operator, Some("bo"), &FILMS), None);
-        // Agents and apps only where the rule says so.
-        for kind in [ActorKind::Agent, ActorKind::App] {
-            assert_eq!(level(kind, operator, Some("ana"), &FILMS), None);
-            assert_eq!(level(kind, viewer, Some("bo"), &NOTES), Some(Level::Read));
-            assert_eq!(level(kind, viewer, Some("ops"), &NOTES), Some(Level::Read));
-            assert_eq!(level(kind, viewer, Some("ana"), &NOTES), None);
-        }
-        // Nobody behind it, a machine, or a kind this build does not know.
-        assert_eq!(level(client, operator, None, &FILMS), None);
-        for kind in [ActorKind::Machine, ActorKind::Unknown] {
-            assert_eq!(level(kind, operator, Some("ops"), &NOTES), None);
-        }
+        assert_eq!(level(ActorKind::Client, Some("bo"), &FILMS), None);
+        assert_eq!(
+            level(ActorKind::Agent, Some("bo"), &NOTES),
+            Some(Level::Read)
+        );
+        assert_eq!(level(ActorKind::Agent, Some("ana"), &NOTES), None);
+        // With nobody behind it, not even what the household has.
+        assert_eq!(level(ActorKind::Client, None, &FILMS), None);
         // The program's own name is nobody's.
-        let named = who("bo", viewer);
+        let named = who("bo", Role::Viewer);
         let agent = Subject::program(&named, ActorKind::Agent, Some("ana"));
         assert_eq!(policy.level(&agent, &NOTES), None);
     }
