@@ -1,0 +1,174 @@
+name: live
+
+# Adapters against the real products, and work that needs a system the author
+# does not have. Each script of .github/live/<target>/<product>.sh is a job;
+# adding one touches no other file. The contract is .github/live/README.md.
+#
+# Never a required check: a product that moved must not stop a merge. The
+# weekly run uses the products' moving tags, to find the one that did.
+on:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "What to run, as <target> or <target>/<product>, separated by spaces (empty: everything)"
+        default: ""
+      latest:
+        description: Use the products' moving tags instead of the pinned images
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/live.yml
+      - .github/live/**
+      - "!.github/live/**.md"
+      - crates/paapeos-providers/tests/live_*.rs
+      - crates/paapeos-providers/tests/live/**
+  # A branch with one of these names asks for a run before there is a pull
+  # request: check/linux/<task>, live/<target>/<product>[/<task>].
+  push:
+    branches:
+      - check/linux/**
+      - live/**
+
+permissions: {}
+
+concurrency:
+  group: live-${{ github.event_name }}-${{ github.ref }}-${{ inputs.only }}
+  cancel-in-progress: true
+
+env:
+  # The same as in ci.yml: the cargo cache is found by them.
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  list:
+    name: what to run
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+      tests: ${{ steps.list.outputs.tests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # On a pull request the checkout is the merge: its first parent is
+          # the base.
+          fetch-depth: 2
+          persist-credentials: false
+      - id: list
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          list() { bash .github/live/_list.sh "$@"; }
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/paths"; list changed < "$RUNNER_TEMP/paths" > "$RUNNER_TEMP/list" ;;
+            push)
+              case "$GITHUB_REF_NAME" in
+                check/linux/*) only="check/linux check/linux-test" ;;
+                live/*) only=$(echo "$GITHUB_REF_NAME" | cut -d/ -f2,3) ;;
+              esac
+              list only "$only" > "$RUNNER_TEMP/list" ;;
+            *) if [ -n "$ONLY" ]; then list only "$ONLY"; else list all; fi > "$RUNNER_TEMP/list" ;;
+          esac
+          tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/list"
+
+  build:
+    name: build the tests
+    needs: list
+    if: needs.list.outputs.tests == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: live
+      - name: Build
+        run: |
+          mkdir live-tests
+          cargo test --locked -p paapeos-providers --test 'live_*' --no-run --message-format=json-render-diagnostics > built.json
+          jq -r 'select(.reason == "compiler-artifact" and .executable != null and .target.kind == ["test"]) | [.target.name, .executable] | @tsv' built.json |
+            while IFS=$'\t' read -r name file; do cp "$file" "live-tests/$name"; done
+          ls -l live-tests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-tests
+          path: live-tests
+          if-no-files-found: error
+          retention-days: 1
+
+  live:
+    name: ${{ matrix.target }}/${{ matrix.product }}
+    needs: [list, build]
+    # `build` is skipped when no script needs the tests.
+    if: >-
+      !cancelled() && needs.list.result == 'success' && needs.list.outputs.matrix != '[]' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped')
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.list.outputs.matrix) }}
+    runs-on: ${{ matrix.runs_on }}
+    timeout-minutes: ${{ matrix.minutes }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      PRODUCT: ${{ matrix.product }}
+      LIVE_LATEST: ${{ github.event_name == 'schedule' || inputs.latest == true }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        if: matrix.rust
+        with:
+          cache-key: ${{ matrix.target }}-${{ matrix.product }}
+          shared-key: ${{ matrix.cache }}
+      - name: Run the script
+        run: |
+          export LIVE_DIR="$RUNNER_TEMP/live"
+          mkdir -p "$LIVE_DIR"
+          bash ".github/live/$TARGET/$PRODUCT.sh"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.proof == 'test'
+        with:
+          name: live-tests
+          path: live-tests
+      - name: Test the adapter against it
+        if: matrix.proof == 'test'
+        env:
+          PAAPEOS_LIVE_REQUIRED: "1"
+        run: |
+          test="$PWD/live-tests/live_${TARGET//-/_}"
+          chmod +x "$test"
+          # The tests of a product are the module of its name.
+          filter="${PRODUCT//-/_}::"
+          cd crates/paapeos-providers
+          count=$("$test" "$filter" --list | grep -c ': test$' || true)
+          if [ "$count" -eq 0 ]; then echo "::error::no test in the module ${filter%::} of live_${TARGET//-/_}.rs"; exit 1; fi
+          "$test" "$filter" --nocapture
+      - name: What the containers said
+        if: failure()
+        run: |
+          command -v docker > /dev/null || exit 0
+          docker ps -a
+          for name in $(docker ps -a --format '{{.Names}}'); do
+            echo "::group::$name"; docker logs --tail 300 "$name" 2>&1 || true; echo "::endgroup::"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: live-${{ matrix.target }}-${{ matrix.product }}
+          path: live-artifacts
+          if-no-files-found: ignore
