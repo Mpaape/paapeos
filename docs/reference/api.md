@@ -422,6 +422,9 @@ A person's own decks and cards, reviewed with SM-2 ([ADR 26](../adr/0026-smart-h
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
+| `GET` | `/api/v1/updates/programs` | api | read | The programs this server keeps for the house's devices (ADR 59): each one's version, page and files. Members too |
+| `GET` | `/api/v1/updates/programs/{key}` | api | read | One program the server keeps; 404 when it keeps no such one. Members too |
+| `GET` | `/api/v1/updates/programs/{key}/files/{platform}` | api | read | The file of a kept program for one platform, as a download; 404 when there is none. Members too |
 | `GET` | `/api/v1/updates` | api | read | Updates (ADR 34): whether they are on, the next window and night, and the last scan: every item, what it could become, its advisories and the decision |
 | `GET` | `/api/v1/updates/ui` | api | read | Updates as a screen of generic blocks, translated |
 | `GET` | `/api/v1/updates/runs` | api | read | The runs of updates, newest first ({item, limit} in the query) |
@@ -716,8 +719,8 @@ The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
-`studio_build`, `notifications_read` and the nine `updates_*` actions
-(ADR 34), each listed while its module is on.
+`studio_build`, `notifications_read` and the fourteen `updates_*` actions
+(ADR 34, ADR 59), each listed while its module is on.
 An app's texts (title, confirmation, parameter labels) are untrusted.
 
 ### `POST /api/v1/actions/{id}`

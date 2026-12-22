@@ -60,6 +60,11 @@ measured independently. After a partition, the first successful heartbeat
 wakes the work poll and pending reports, so a retry backoff does not delay
 them after the connection returns.
 
+When the server keeps package reports (`[updates]` is on), a heartbeat also
+carries the system's packages and pending updates: the first time, when the
+package database changes, and once a day, never on every beat. See
+[updates](updates.md).
+
 A sample of a machine with a battery says its charge, whether it is on
 external power, the battery's temperature and whether the system slows the
 processors down for heat. Linux reads them from

@@ -4,16 +4,21 @@
 //!
 //! A refusal is `{"error", "kind", "message"}`: `404` updates are off or
 //! no such item, `503` the state store failed.
+//!
+//! The programs the server keeps for the house's devices (ADR 59) are read
+//! here too, by members as well: what they are, and their files.
 
 use crate::auth::Caller;
 use crate::{lang_from, Shared};
-use axum::extract::{Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::body::{Body, Bytes};
+use axum::extract::{Path, Query, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use paapeos_core::updates::view::{Refusal, RefusalKind};
 use paapeos_core::updates::ItemRef;
 use serde::Deserialize;
+use tokio::io::AsyncReadExt;
 
 fn refusal(refused: Refusal) -> Response {
     let status = match refused.kind {
@@ -28,8 +33,12 @@ fn refusal(refused: Refusal) -> Response {
 }
 
 /// `GET /api/v1/updates`: where updates stand, with the last scan.
-pub(crate) async fn overview(State(state): State<Shared>) -> Response {
-    match state.service.updates_overview().await {
+pub(crate) async fn overview(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    let caller = caller.principal.as_ref();
+    match state.service.updates_overview(caller).await {
         Ok(overview) => Json(overview).into_response(),
         Err(refused) => refusal(refused),
     }
@@ -55,7 +64,11 @@ pub(crate) struct RunsQuery {
 }
 
 /// `GET /api/v1/updates/runs`: the runs, newest first, of one item or all.
-pub(crate) async fn runs(State(state): State<Shared>, Query(query): Query<RunsQuery>) -> Response {
+pub(crate) async fn runs(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    Query(query): Query<RunsQuery>,
+) -> Response {
     let item = match query.item.as_deref().map(str::parse::<ItemRef>) {
         Some(Ok(item)) => Some(item),
         Some(Err(error)) => return refusal(Refusal::new(RefusalKind::Invalid, error.to_string())),
@@ -64,8 +77,90 @@ pub(crate) async fn runs(State(state): State<Shared>, Query(query): Query<RunsQu
     // Off, there is no run: an empty list, as every list of a module that
     // is off.
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
-    match state.service.updates_runs(item.as_ref(), limit).await {
+    let caller = caller.principal.as_ref();
+    match state
+        .service
+        .updates_runs(caller, item.as_ref(), limit)
+        .await
+    {
         Ok(runs) => Json(runs).into_response(),
         Err(refused) => refusal(refused),
     }
+}
+
+/// `GET /api/v1/updates/programs`: what the server keeps for the house's
+/// devices; nothing while updates are off.
+pub(crate) async fn programs(State(state): State<Shared>) -> Response {
+    match state.service.program_offers().await {
+        Ok(offers) => Json(offers).into_response(),
+        Err(refused) => refusal(refused),
+    }
+}
+
+/// `GET /api/v1/updates/programs/{key}`: one of them.
+pub(crate) async fn program(State(state): State<Shared>, Path(key): Path<String>) -> Response {
+    let offer = match state.service.programs_with(&key) {
+        Ok(programs) => programs.offer(&key).await,
+        Err(refused) => Err(refused),
+    };
+    match offer {
+        Ok(offer) => Json(offer).into_response(),
+        Err(refused) => refusal(refused),
+    }
+}
+
+/// `GET /api/v1/updates/programs/{key}/files/{platform}`: its file for one
+/// platform, streamed as a download that is never shown in place.
+pub(crate) async fn program_file(
+    State(state): State<Shared>,
+    Path((key, platform)): Path<(String, String)>,
+) -> Response {
+    const PIECE: usize = 64 * 1024;
+    let found = match state.service.programs_with(&key) {
+        Ok(programs) => programs.file(&key, &platform).await,
+        Err(refused) => Err(refused),
+    };
+    let (path, kept) = match found {
+        Ok(found) => found,
+        Err(refused) => return refusal(refused),
+    };
+    let missing = || {
+        refusal(Refusal::new(
+            RefusalKind::Unavailable,
+            format!("the file {} is not whole on the server's disk", kept.name),
+        ))
+    };
+    let Ok(file) = tokio::fs::File::open(&path).await else {
+        return missing();
+    };
+    match file.metadata().await {
+        Ok(found) if found.is_file() && found.len() == kept.size => {}
+        _ => return missing(),
+    }
+    // Read piece by piece as it is sent: a package may be large.
+    let pieces = futures::stream::try_unfold(file, |mut file| async move {
+        let mut piece = vec![0; PIECE];
+        let read = file.read(&mut piece).await?;
+        piece.truncate(read);
+        Ok::<_, std::io::Error>((read > 0).then(|| (Bytes::from(piece), file)))
+    });
+    let mut response = Body::from_stream(pieces).into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(kept.size));
+    if let Ok(value) = HeaderValue::from_str(&format!("attachment; filename=\"{}\"", kept.name)) {
+        headers.insert(header::CONTENT_DISPOSITION, value);
+    }
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        "cross-origin-resource-policy",
+        HeaderValue::from_static("same-origin"),
+    );
+    response
 }

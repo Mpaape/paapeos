@@ -7,7 +7,7 @@
 //! nothing of its own.
 //!
 //! - [`ItemRef`] names one thing that can be updated: a container's image,
-//!   a machine's packages, or a part of paapeOS.
+//!   a machine's packages, a part of paapeOS, an app or a program.
 //! - [`version`] reads tags as versions and picks the newest a rule allows.
 //! - [`policy`] turns an item, its candidate and the advisories it fixes
 //!   into a [`policy::Decision`]: tonight, at the monthly window, or only
@@ -51,6 +51,10 @@ pub enum ItemKind {
     Packages,
     /// A part of paapeOS itself: the server or an agent.
     Paapeos,
+    /// An installed app (ADR 59).
+    App,
+    /// A program the server keeps for the house's devices (ADR 59).
+    Program,
 }
 
 impl ItemKind {
@@ -61,6 +65,8 @@ impl ItemKind {
             ItemKind::Image => "image",
             ItemKind::Packages => "packages",
             ItemKind::Paapeos => "paapeos",
+            ItemKind::App => "app",
+            ItemKind::Program => "program",
         }
     }
 
@@ -69,8 +75,17 @@ impl ItemKind {
             "image" => Some(ItemKind::Image),
             "packages" => Some(ItemKind::Packages),
             "paapeos" => Some(ItemKind::Paapeos),
+            "app" => Some(ItemKind::App),
+            "program" => Some(ItemKind::Program),
             _ => None,
         }
+    }
+
+    /// Whether its newer versions come from an index (ADR 59): an app or a
+    /// program.
+    #[must_use]
+    pub fn is_indexed(self) -> bool {
+        matches!(self, ItemKind::App | ItemKind::Program)
     }
 }
 
@@ -78,7 +93,8 @@ impl ItemKind {
 /// `kind:source/scope/name[/part]`.
 ///
 /// `source` is the `[[services]]` id (or `pool` for machines, `paapeos` for
-/// paapeOS itself); `scope`, `name` and `part` are the adapter's own (a
+/// paapeOS itself, `apps` and `programs` for those, whose `scope` is the id
+/// of the index they came from, `hand` for an app installed by hand); `scope`, `name` and `part` are the adapter's own (a
 /// namespace, a workload, a container). Each is a plain name, so no part can
 /// change a path an adapter builds from it.
 ///
@@ -91,6 +107,8 @@ impl ItemKind {
 /// assert_eq!(item.kind, ItemKind::Image);
 /// assert_eq!(item.part.as_deref(), Some("app"));
 /// assert_eq!(item.to_string(), "image:cluster/web/site/app");
+/// let app: ItemRef = "app:apps/home/notes".parse().unwrap();
+/// assert!(app.kind.is_indexed() && !item.kind.is_indexed());
 /// assert!("image:cluster/../site".parse::<ItemRef>().is_err());
 /// assert!("disk:cluster/web/site".parse::<ItemRef>().is_err());
 /// ```
@@ -546,6 +564,50 @@ pub enum Installed {
         /// Its version.
         version: String,
     },
+    /// An installed app.
+    App {
+        /// Its version.
+        version: String,
+        /// Exactly what is installed, `<id>:<version>@sha256:<digest>` as
+        /// its index [wrote it](index::Entry::exact), without the digest
+        /// when it was installed by hand.
+        exact: String,
+        /// The id of the index it came from; `None` when it was installed
+        /// by hand, and then no index offers it anything.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        index: Option<String>,
+        /// The address that index was read from.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        address: Option<String>,
+    },
+    /// A program the server keeps.
+    Program {
+        /// Its version.
+        version: String,
+        /// Exactly what is kept, `<key>:<version>@sha256:<digest>`.
+        exact: String,
+        /// The id of the index it came from.
+        index: String,
+        /// The address that index was read from.
+        address: String,
+    },
+}
+
+impl Installed {
+    /// The index it came from and the address that index was read from,
+    /// for an app or a program that came from one.
+    #[must_use]
+    pub fn origin(&self) -> Option<(&str, &str)> {
+        match self {
+            Installed::App {
+                index: Some(index),
+                address: Some(address),
+                ..
+            }
+            | Installed::Program { index, address, .. } => Some((index, address)),
+            _ => None,
+        }
+    }
 }
 
 /// One item as an inventory adapter reports it.

@@ -341,6 +341,7 @@ pub async fn agent(
     let inputs = Inputs::new(options.bundles.unwrap_or_else(|| paths.bundles_dir()), git)
         .with_server(client.clone());
     Ok(Agent {
+        packages_root: Some(PathBuf::from("/")),
         client,
         server: state.server.clone(),
         machine: state.machine,

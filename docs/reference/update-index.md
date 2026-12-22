@@ -156,6 +156,41 @@ The files of an entry are summed up by a digest: the SHA-256 of the lines
 `<key>:<version>@sha256:<digest>`, it says exactly which version is installed
 and which an update would bring.
 
+## The project's index
+
+Every release publishes `index.json`, `id = "paapeos"`, `release =
+"v<version>"`, listed in the signed `SHA256SUMS`. The release workflow writes
+it with `paapeos-index` (`crates/paapeos-release`).
+
+One entry per program, when the release has files of it:
+
+| Key | Files of the release | Platforms |
+|---|---|---|
+| `server` | `paaped-amd64`, `paaped-arm64` | `linux-x86_64`, `linux-aarch64` |
+| `command` | `paapeos-<version>-<target>.tar.gz` and `.zip` | Linux, macOS, Windows |
+| `agent` | `paapeos-agent-<version>-<target>.tar.gz` and `.zip` | Linux, macOS, Windows, `android-arm64` |
+| `desktop` | `paapeos-desktop-<version>-<target>.tar.gz` and `.zip` | as the release has them |
+| `android` | `paapeos-android-<version>-<abi>.apk` | `android-arm64` (`arm64-v8a`), `android-x86_64` (`x86_64`) |
+
+A system's package (`.deb`, `.rpm`, `.msi`, an image archive) wraps one of
+these and is not listed. A program's entry has the release's version,
+`server.min` `<major>.<minor>.0` (the release itself when it is a pre-release
+before that, such as `0.14.0-rc.1`), no `server.before`, the release's page
+and the files' addresses under it. A program without files in a release, such
+as `android` without a signing key, keeps the entry of the release before.
+
+And one entry per `paapeos-app.toml` under `examples/widgets` and
+`examples/apps`: the key is `app.id`; the version, `app.version`; the name and
+the description, the manifest's `name` and `summary` with their translations;
+`server`, what `app.paapeos` says, which must be `>=a` or `>=a, <b` (without
+it, `min` is `0.0.0`). Its file is `app-<id>-<version>.toml`, published by the
+release where that version first appears. While `app.version` does not change,
+the entry is carried over as it was and keeps that file, so the manifest must
+not change either.
+
+The same [rules of a newer index](#a-newer-index) apply when it is written:
+the release fails rather than lower a version or change a published one.
+
 ## What a reader checks
 
 In this order; the first mistake refuses the whole index, naming the field

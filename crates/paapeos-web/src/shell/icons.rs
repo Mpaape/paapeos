@@ -118,7 +118,8 @@ fn capability_glyph(capability: Capability) -> Option<&'static str> {
         | Capability::Wanted
         | Capability::Requests
         | Capability::Indexers
-        | Capability::Subtitles => "media",
+        | Capability::Subtitles
+        | Capability::VideoLinks => "media",
         Capability::Finance => "finance",
         Capability::Fitness => "health",
         Capability::Reading => "library",

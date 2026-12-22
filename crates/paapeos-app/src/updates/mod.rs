@@ -5,6 +5,13 @@
 //!   sources and the exploit signals, decides each item with
 //!   [`paapeos_core::updates::policy::decide`] and keeps the result in the
 //!   state store, so a restart shows it at once.
+//! - [`Updates::look`] reads the indexes of apps and programs (ADR 59)
+//!   every twelve hours, or at once when a person scans; [`Looks`] is what
+//!   it found, for whoever installs from them. [`Updates::index_add`] and
+//!   [`Updates::install`] add an index and install an app of one, and
+//!   [`AppUpdater`] updates it.
+//! - [`Programs`] are what an operator asked the server to keep for the
+//!   house's devices, updated as items of their own.
 //! - [`Updates::tick`] is called every few seconds by the server: it scans
 //!   when one is due and, while `[updates] apply` is on and nothing stopped
 //!   it, applies what is due in the quiet night or the monthly window.
@@ -14,13 +21,20 @@
 //!   ...) are audited: a refusal once, then `requested` and the result.
 
 mod apply;
+mod indexes;
+mod install;
 mod lab;
 mod notify;
+mod programs;
 mod scan;
 #[cfg(test)]
 mod tests;
 
-pub use lab::{PoolPackages, ProvidersLab, ServerInventory};
+pub(crate) use indexes::SERVER_KEY;
+pub use indexes::{Looked, Looks, Offered};
+pub use install::{AppUpdater, IndexInstall};
+pub use lab::{AppsInventory, PoolPackages, ProvidersLab, ServerInventory};
+pub use programs::{Kept, KeptFile, KeptPrograms, KeptVersion, ProgramUpdater, Programs};
 
 use crate::comms::Comms;
 use crate::{ActionLimit, Admission, Throttle};
@@ -60,6 +74,16 @@ pub mod actions {
     pub const SCHEDULE: &str = "updates.schedule";
     /// Applying resumed after a failure stopped it.
     pub const RESUME: &str = "updates.resume";
+    /// Somebody else's index added.
+    pub const INDEX_ADD: &str = "updates.index.add";
+    /// An index a person added, removed.
+    pub const INDEX_REMOVE: &str = "updates.index.remove";
+    /// An app installed from an index.
+    pub const INSTALL: &str = "updates.install";
+    /// A program kept for the house's devices.
+    pub const KEEP: &str = "updates.keep";
+    /// A kept program forgotten.
+    pub const FORGET: &str = "updates.forget";
     /// One step of a run: `updates.run.<state>`.
     pub const RUN: &str = "updates.run";
 }
@@ -125,6 +149,12 @@ struct Meta {
     /// The nights as an operator chose them.
     #[serde(default)]
     nights: Option<Nights>,
+    /// Newer versions already told, `item version`.
+    #[serde(default)]
+    announced: Vec<String>,
+    /// Indexes a person added.
+    #[serde(default)]
+    indexes: Vec<indexes::AddedIndex>,
 }
 
 /// The updates use case.
@@ -141,6 +171,12 @@ pub struct Updates {
     run_lock: Arc<tokio::sync::Mutex<()>>,
     /// One writer of the meta record and the choices at a time.
     write_lock: tokio::sync::Mutex<()>,
+    /// One look at the indexes at a time.
+    look_lock: tokio::sync::Mutex<()>,
+    /// What the looks found, for this server's version.
+    looks: Looks,
+    /// The programs kept for the house's devices.
+    programs: Option<Arc<Programs>>,
     /// The run going on now.
     running: std::sync::Mutex<Option<Run>>,
     /// How often a change's health is looked at.
@@ -175,6 +211,8 @@ impl Updates {
         Updates {
             settings,
             adapters,
+            looks: Looks::unversioned(state.clone()),
+            programs: None,
             state,
             audit,
             clock,
@@ -183,6 +221,7 @@ impl Updates {
             limit: ActionLimit::default(),
             run_lock: Arc::new(tokio::sync::Mutex::new(())),
             write_lock: tokio::sync::Mutex::new(()),
+            look_lock: tokio::sync::Mutex::new(()),
             running: std::sync::Mutex::new(None),
             poll: Duration::from_secs(3),
             settle,
@@ -193,6 +232,14 @@ impl Updates {
     #[must_use]
     pub fn with_comms(mut self, comms: Arc<Comms>) -> Updates {
         self.comms = Some(comms);
+        self
+    }
+
+    /// The version of this server: an app or a program that does not work
+    /// with it is held back. Without one nothing is.
+    #[must_use]
+    pub fn with_version(mut self, version: &str) -> Updates {
+        self.looks = self.looks.of(version);
         self
     }
 
@@ -338,18 +385,22 @@ impl Updates {
         let (window, nights) = self.schedule().await?;
         let w = slots::window(&window, now);
         let n = slots::night(&nights, now);
+        let scan = self.last_scan().await?;
+        let items = scan.as_ref().map_or(&[][..], |scan| &scan.items);
+        let indexes = self.index_views(items).await?;
         Ok(Overview {
             enabled: true,
             apply: self.settings.apply,
             stopped: self.meta().await?.stopped,
             window: Some((w.start, w.end)),
             night: Some((n.start, n.end)),
-            scan: self.last_scan().await?,
+            scan,
             running: self
                 .running
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone(),
+            indexes,
         })
     }
 
@@ -372,6 +423,9 @@ impl Updates {
     }
 
     fn appliable(&self, item: &ItemRef) -> bool {
+        if item.kind.is_indexed() {
+            return self.updater_for(item).is_some() || !self.settings.apply;
+        }
         if item.kind != ItemKind::Image {
             return false;
         }
@@ -400,9 +454,11 @@ impl Updates {
             .collect();
         status.managed = self.settings.managed_for(item).is_some();
         status.appliable = self.appliable(item);
+        status.fit = self.looks.fits(status.candidate.as_ref());
         status.decision = decide(&Facts {
             item: &status.installed,
             candidate: status.candidate.as_ref(),
+            fit: status.fit,
             fixes: &fixes,
             rule: &rule,
             prefs: &status.prefs,
@@ -741,13 +797,19 @@ impl Updates {
         .await
     }
 
-    /// Scans now, as a person asked.
+    /// Scans now, as a person asked, and looks at every index at once.
     ///
     /// # Errors
     ///
     /// A [`Refusal`]: not an operator, off, or the store failed.
     pub async fn scan_now(&self, principal: &Principal) -> Result<Scan, Refusal> {
-        self.audited(principal, actions::SCAN, "updates", false, self.scan())
-            .await
+        self.audited(
+            principal,
+            actions::SCAN,
+            "updates",
+            false,
+            self.scan_all(true),
+        )
+        .await
     }
 }
