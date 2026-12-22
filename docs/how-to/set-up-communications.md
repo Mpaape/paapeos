@@ -105,6 +105,26 @@ offset_seconds = 28800            # 08:00 UTC
 A message goes to every channel of every route it matches, each once; a
 channel reached by a route that sends at once is sent at once.
 
+## Change the routes without a restart
+
+**Settings, Communications** lists the routes by number. Add one with the
+form, open a number to change it, or remove it; "Test, change nothing"
+checks first. A change applies to the next message, is written down in
+Settings, History, which also brings the earlier one back, and leaves the
+configuration file as it is. From the terminal:
+
+```sh
+paapeos comms routes
+paapeos comms routes set --kind alert --min-priority high --channel phone
+paapeos comms routes set --index 1 --channel mail --channel phone
+paapeos comms routes remove 2
+```
+
+A route is replaced whole: what you leave out takes its default (every
+kind, priority `low`, sent at once). Without any route nothing can be sent.
+The same page sends a test through each channel. Channels, their
+credentials, users and quiet hours are only set in the file.
+
 ## Keep the night quiet
 
 ```toml

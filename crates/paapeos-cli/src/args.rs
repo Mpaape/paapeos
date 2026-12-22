@@ -1849,6 +1849,54 @@ pub enum CommsCommand {
         #[arg(long, short = 'y')]
         yes: bool,
     },
+    /// Which messages go to which channel (ADR 30). Alone, the routes.
+    Routes {
+        /// What to do; nothing to list the routes.
+        #[command(subcommand)]
+        command: Option<RoutesCommand>,
+        /// Expect this settings version from `settings show`; a later
+        /// version makes the server refuse the change as a conflict.
+        /// Without it, read the current version just before acting.
+        #[arg(long, global = true, value_name = "N")]
+        version: Option<u64>,
+    },
+}
+
+/// What `paapeos comms routes` does.
+#[derive(Debug, Clone, Subcommand)]
+#[command(disable_version_flag = true)]
+pub enum RoutesCommand {
+    /// Add a route, or replace one whole.
+    Set {
+        /// The route to replace, counted from 1; left out, one is added.
+        #[arg(long)]
+        index: Option<u64>,
+        /// A kind it takes (alert, notice, transactional or digest);
+        /// repeat for more, none for every kind.
+        #[arg(long = "kind", value_name = "KIND")]
+        kinds: Vec<String>,
+        /// The lowest priority it takes: low, normal, high or urgent; low
+        /// when left out.
+        #[arg(long)]
+        min_priority: Option<String>,
+        /// A channel of the configuration it sends to; repeat for more.
+        #[arg(long = "channel", value_name = "CHANNEL", required = true)]
+        channels: Vec<String>,
+        /// Collect into the next digest instead of sending at once.
+        #[arg(long)]
+        digest: bool,
+        /// Check everything, change nothing.
+        #[arg(long)]
+        test: bool,
+    },
+    /// Remove a route; the others keep their order.
+    Remove {
+        /// The route, counted from 1.
+        index: u64,
+        /// Do not ask for confirmation.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
 }
 
 /// What `paapeos notifications` does.
