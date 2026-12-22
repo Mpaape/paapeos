@@ -438,6 +438,32 @@ fn client(url: &str, token: Option<&str>) -> Client {
     Client::new(config).unwrap()
 }
 
+/// The last piece of a bundle is answered after the server hashed all of
+/// it: that takes longer than an ordinary answer may.
+#[tokio::test]
+async fn the_last_piece_of_a_bundle_may_take_longer() {
+    use paapeos_core::api::pool::BundlePiece;
+    let app = Router::new().route(
+        "/api/v1/pool/bundles/{digest}",
+        axum::routing::put(|| async {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            r#"{"bytes": 1}"#
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = client(&url, Some("operator"));
+    let digest = format!("sha256:{}", "a".repeat(64)).parse().unwrap();
+    let send = |last| {
+        let piece = BundlePiece { offset: 0, last };
+        let (client, digest) = (&client, &digest);
+        async move { client.pool_put_bundle(digest, &piece, vec![7]).await }
+    };
+    assert!(send(false).await.is_err());
+    assert_eq!(send(true).await.unwrap().bytes, 1);
+}
+
 fn calls(seen: &Shared) -> Vec<(String, Option<String>)> {
     std::mem::take(&mut *seen.calls.lock().unwrap())
 }

@@ -4,21 +4,27 @@
 
 use super::parse::{shell_word, task_name, LabelChange};
 use super::{load_task, read_output, view};
-use crate::args::{PoolCommand, PriorityArg, RetryArg, RunArgs, RunnerArg, TasksCommand};
+use crate::args::{
+    BundleCommand, PoolCommand, PriorityArg, RetryArg, RunArgs, RunnerArg, TasksCommand,
+};
 use crate::commands::{confirm, Ctx};
 use crate::config::Settings;
 use crate::render::{self, health_mark, Line, Role, Span};
 use crate::text::clean;
 use crate::CliError;
 use paapeos_client::{Client, TaskQuery};
-use paapeos_core::api::pool::{CreateEnrolment, MachineView, TaskLogChunk, TaskLogs};
+use paapeos_core::api::pool::{BundlePiece, CreateEnrolment, MachineView, TaskLogChunk, TaskLogs};
 use paapeos_core::model::time::now_unix;
 use paapeos_core::pool::{
-    ContainerSpec, EnvVar, GpuRequest, Isolation, MachineId, NetworkAccess, Priority, ProcessSpec,
-    RetryPolicy, RunnerKind, Task, TaskId, TaskRequest, TaskSpec, TaskState,
+    ContainerSpec, Digest, EnvVar, GpuRequest, Isolation, MachineId, NetworkAccess, Priority,
+    ProcessSpec, RetryPolicy, RunnerKind, Task, TaskId, TaskRequest, TaskSpec, TaskState,
+    BUNDLE_PIECE_MAX_BYTES,
 };
+use paapeos_core::presentation::format;
 use serde_json::{json, Value};
-use std::io::IsTerminal;
+use sha2::{Digest as _, Sha256};
+use std::io::{IsTerminal, Read, Seek};
+use std::path::Path;
 use std::time::Duration;
 
 /// How often `--follow` asks for more output.
@@ -55,7 +61,133 @@ pub(crate) async fn pool(
         PoolCommand::Resume { id } => drain(client, *id, false, ctx).await,
         PoolCommand::Label { id, changes } => label(client, *id, changes, ctx).await,
         PoolCommand::Remove { id, yes } => remove(client, *id, *yes, ctx).await,
+        PoolCommand::Bundles { command } => match command {
+            None => bundles(client, ctx).await,
+            Some(BundleCommand::Add { file }) => add_bundle(client, file, ctx).await,
+            Some(BundleCommand::Remove { digest, yes }) => {
+                remove_bundle(client, digest, *yes, ctx).await
+            }
+        },
     }
+}
+
+// ------------------------------------------------------------------ bundles
+
+/// `paapeos pool bundles`: what the server keeps.
+async fn bundles(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    let list = client.pool_bundles().await?;
+    if ctx.json {
+        return ctx.json_value(&to_json(&list));
+    }
+    let nothing = match (list.enabled, list.bundles.is_empty()) {
+        (false, _) => Some("cli.pool.off"),
+        (true, true) => Some("cli.pool.no_bundles"),
+        (true, false) => None,
+    };
+    if let Some(key) = nothing {
+        return ctx.lines(&[Line::of(ctx.t(key), Role::Muted)]);
+    }
+    let lines: Vec<Line> = list
+        .bundles
+        .iter()
+        .map(|bundle| {
+            let size = format::bytes(ctx.texts.lang, bundle.bytes);
+            let mut text = format!("{}  {size}", bundle.digest);
+            if !bundle.complete {
+                text = format!("{text}  {}", ctx.t("cli.pool.bundle_half"));
+            }
+            Line::of(text, Role::Plain)
+        })
+        .collect();
+    ctx.lines(&lines)
+}
+
+/// `paapeos pool bundles add`: hashes the file, then sends it in pieces.
+/// Pieces the server already has are harmless, and a bundle it already
+/// keeps is answered at the first.
+async fn add_bundle(client: &Client, file: &Path, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    let unreadable =
+        |error: std::io::Error| CliError::Usage(format!("cannot read {}: {error}", file.display()));
+    let mut source = std::fs::File::open(file).map_err(unreadable)?;
+    let size = source.metadata().map_err(unreadable)?.len();
+    let mut hasher = Sha256::new();
+    let mut piece = vec![0u8; BUNDLE_PIECE_MAX_BYTES];
+    loop {
+        let read = source.read(&mut piece).map_err(unreadable)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&piece[..read]);
+    }
+    let hex: String = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let digest: Digest = format!("sha256:{hex}")
+        .parse()
+        .map_err(|error| CliError::Usage(format!("{error}")))?;
+    source.rewind().map_err(unreadable)?;
+    let mut offset = 0;
+    loop {
+        piece.clear();
+        (&mut source)
+            .take(BUNDLE_PIECE_MAX_BYTES as u64)
+            .read_to_end(&mut piece)
+            .map_err(unreadable)?;
+        let end = offset + piece.len() as u64;
+        // A file that changed size meanwhile ends here too, and the server
+        // then finds that it does not match the digest.
+        let last = end >= size || piece.len() < BUNDLE_PIECE_MAX_BYTES;
+        let query = BundlePiece { offset, last };
+        let answer = client
+            .pool_put_bundle(&digest, &query, piece.clone())
+            .await?;
+        if let Some(bundle) = answer.bundle {
+            if ctx.json {
+                return ctx.json_value(&to_json(&bundle));
+            }
+            let text = ctx.texts.fill(
+                "cli.pool.bundle_kept",
+                &[
+                    ("size", &format::bytes(ctx.texts.lang, bundle.bytes)),
+                    ("digest", &bundle.digest.to_string()),
+                ],
+            );
+            return ctx.lines(&[marked(paapeos_core::model::Health::Up, &text)]);
+        }
+        if last {
+            return Err(CliError::Usage(
+                "the server did not say that the bundle is complete".into(),
+            ));
+        }
+        offset = end;
+    }
+}
+
+/// `paapeos pool bundles remove`.
+async fn remove_bundle(
+    client: &Client,
+    digest: &Digest,
+    yes: bool,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    if !yes {
+        let question = ctx.texts.fill(
+            "cli.pool.confirm_bundle_remove",
+            &[("digest", &digest.to_string())],
+        );
+        ask(ctx, yes, &question)?;
+    }
+    let removed = client.pool_delete_bundle(digest).await?;
+    if ctx.json {
+        return ctx.json_value(&to_json(&removed));
+    }
+    let text = ctx.texts.fill(
+        "cli.pool.bundle_removed",
+        &[("digest", &digest.to_string())],
+    );
+    ctx.lines(&[marked(paapeos_core::model::Health::Up, &text)])
 }
 
 /// Runs `paapeos tasks ...`.

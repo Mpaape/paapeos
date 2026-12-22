@@ -566,6 +566,47 @@ pub struct ArtifactList {
     pub artifacts: Vec<crate::pool::ArtifactInfo>,
 }
 
+/// The query of `PUT /api/v1/pool/bundles/{digest}` (operator): one piece
+/// of an input bundle. The body is the piece's bytes, at most
+/// [`BUNDLE_PIECE_MAX_BYTES`](crate::pool::BUNDLE_PIECE_MAX_BYTES).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BundlePiece {
+    /// Where the piece starts in the bundle.
+    pub offset: u64,
+    /// Whether this is the last piece: the whole is then checked against
+    /// the digest that names it.
+    #[serde(default)]
+    pub last: bool,
+}
+
+/// The answer to [`BundlePiece`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BundleAnswer {
+    /// How many bytes of the bundle the server has.
+    pub bytes: u64,
+    /// The bundle, once it is complete and matched its digest. A bundle
+    /// already kept is answered so to any piece.
+    #[serde(default)]
+    pub bundle: Option<crate::pool::BundleInfo>,
+}
+
+/// `GET /api/v1/pool/bundles` (viewer): the bundles the server keeps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BundleList {
+    /// Whether the pool is on.
+    pub enabled: bool,
+    /// The bundles, by digest.
+    pub bundles: Vec<crate::pool::BundleInfo>,
+}
+
+/// The answer to `DELETE /api/v1/pool/bundles/{digest}` (operator).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BundleRemoved {
+    /// The bundle that was removed.
+    pub digest: crate::pool::Digest,
+}
+
 /// `POST /api/v1/pool/attempts/logs` (machine): output of an attempt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
