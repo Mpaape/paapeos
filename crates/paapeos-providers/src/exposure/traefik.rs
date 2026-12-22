@@ -19,7 +19,7 @@ use paapeos_core::exposure::enforce::{
 use paapeos_core::exposure::reach::{Published, PublishedRoutes, Reach, Route, RouteKind};
 use paapeos_core::exposure::Network;
 use paapeos_core::ports::{ProviderError, ProviderResult};
-use reqwest::{Client, Url};
+use reqwest::{Client, RequestBuilder, Url};
 use serde_json::Value;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -64,6 +64,18 @@ pub struct Login {
     pub username: Option<String>,
     /// The file with the password or the token.
     pub token_file: Option<PathBuf>,
+}
+
+impl Login {
+    /// `request` with the sign-in, read from its file each time.
+    pub(super) async fn sign(&self, request: RequestBuilder) -> ProviderResult<RequestBuilder> {
+        match (&self.username, &self.token_file) {
+            (Some(user), Some(file)) => {
+                Ok(request.basic_auth(user, Some(secret(file, "password").await?)))
+            }
+            (_, file) => bearer(request, file.as_deref(), "token").await,
+        }
+    }
 }
 
 /// `name` with its provider: a name without one is of the provider of what
@@ -748,12 +760,7 @@ impl Traefik {
                 .http
                 .get(format!("{}/api/{path}", self.base_url))
                 .query(&[("page", page), ("per_page", 100)]);
-            let request = match (&self.login.username, &self.login.token_file) {
-                (Some(user), Some(file)) => {
-                    request.basic_auth(user, Some(secret(file, "password").await?))
-                }
-                (_, file) => bearer(request, file.as_deref(), "token").await?,
-            };
+            let request = self.login.sign(request).await?;
             let (headers, body) = json_with_headers(request, "traefik").await?;
             all.extend(expect(Some(&body), "traefik", path)?.iter().cloned());
             // The last page names the first one again.

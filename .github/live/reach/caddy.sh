@@ -90,10 +90,20 @@ http://old.home.example.org {
 :8081 {
 	reverse_proxy localhost:3000
 }
+
+# The admin API behind a sign-in, as the how-to gives it to another machine.
+:8082 {
+	basic_auth {
+		paapeos $hash
+	}
+	reverse_proxy localhost:2019 {
+		header_up Host localhost:2019
+	}
+}
 CADDY
 
 docker create --name caddy --network house --ip 192.0.2.10 \
-  -p 127.0.0.1:12019:2019 -v "$LIVE_DIR/Caddyfile:/etc/caddy/Caddyfile:ro" "$image"
+  -p 127.0.0.1:12019:2019 -p 127.0.0.1:12020:8082 -v "$LIVE_DIR/Caddyfile:/etc/caddy/Caddyfile:ro" "$image"
 docker network connect --ip 203.0.113.10 outside caddy
 docker start caddy
 live_wait "$url/config/" 60
@@ -109,3 +119,5 @@ jq 'walk(if type == "object" and has("password") then .password = "(left out)" e
   "$LIVE_DIR/answer" > live-artifacts/config.json
 
 live_export URL "$url"
+live_export SIGNED_URL http://127.0.0.1:12020
+live_export TOKEN_FILE "$LIVE_DIR/password"
