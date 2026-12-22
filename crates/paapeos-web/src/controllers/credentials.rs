@@ -1,9 +1,11 @@
-//! Credentials of programs (ADR 22): issued, listed and revoked by an
-//! operator through `/api/v1/credentials` and the Programs page
-//! (`/credentials`). The use case decides; these only translate.
+//! Credentials of programs (ADR 22): issued, listed and revoked through
+//! `/api/v1/credentials` and the Programs page (`/credentials`), every one
+//! by an operator, their own by anyone else in person (ADR 52). The use
+//! case decides; these only translate.
 
 use crate::auth::{Caller, Via};
 use crate::controllers::actions::CSRF_HEADER;
+use crate::controllers::device::Ticked;
 use crate::views;
 use crate::{page, same_origin, Shared};
 use axum::body::Bytes;
@@ -27,7 +29,9 @@ fn status_of(error: &CredentialError) -> StatusCode {
     match error {
         CredentialError::NotAllowed(_) => StatusCode::FORBIDDEN,
         CredentialError::Invalid(_) => StatusCode::BAD_REQUEST,
-        CredentialError::Taken(_) | CredentialError::Full => StatusCode::CONFLICT,
+        CredentialError::Taken(_) | CredentialError::Full | CredentialError::OwnFull => {
+            StatusCode::CONFLICT
+        }
         CredentialError::Store(_) | CredentialError::NotAudited(_) => {
             StatusCode::SERVICE_UNAVAILABLE
         }
@@ -40,6 +44,11 @@ fn refusal(error: &CredentialError) -> Response {
         Json(json!({ "error": error.to_string() })),
     )
         .into_response()
+}
+
+/// Whether a person signed in as themselves asks, not a program.
+fn in_person(caller: &Caller) -> bool {
+    caller.kind == Some(ActorKind::Person)
 }
 
 /// The caller, when it may change something through the API: a browser
@@ -78,7 +87,7 @@ pub(crate) async fn api_list(
     let Some(principal) = caller.principal.as_ref() else {
         return refusal(&CredentialError::NotAllowed("sign in".into()));
     };
-    match state.auth.credentials(principal).await {
+    match state.auth.credentials(principal, in_person(&caller)).await {
         Ok(all) => Json(CredentialList {
             credentials: all.iter().map(|record| record.info()).collect(),
         })
@@ -106,10 +115,9 @@ pub(crate) async fn api_create(
             )))
         }
     };
-    let by_person = caller.kind == Some(ActorKind::Person);
     match state
         .auth
-        .issue_credential(&principal, by_person, request)
+        .issue_credential(&principal, in_person(&caller), request)
         .await
     {
         Ok(issued) => (StatusCode::CREATED, Json(issued)).into_response(),
@@ -128,7 +136,11 @@ pub(crate) async fn api_revoke(
         Ok(principal) => principal,
         Err(response) => return response,
     };
-    match state.auth.revoke_credential(&principal, &id).await {
+    match state
+        .auth
+        .revoke_credential(&principal, in_person(&caller), &id)
+        .await
+    {
         Ok(Some(event)) => Json(event).into_response(),
         Ok(None) => (
             StatusCode::NOT_FOUND,
@@ -150,6 +162,8 @@ pub(crate) struct IssueForm {
     role: String,
     #[serde(default)]
     expires_in_days: String,
+    #[serde(flatten)]
+    reads: Ticked,
     #[serde(default)]
     csrf: String,
 }
@@ -181,7 +195,7 @@ async fn render_page(
     status: StatusCode,
 ) -> Response {
     let list = match caller.principal.as_ref() {
-        Some(principal) => state.auth.credentials(principal).await,
+        Some(principal) => state.auth.credentials(principal, in_person(caller)).await,
         None => Err(CredentialError::NotAllowed("sign in".into())),
     };
     let cx = state.ctx(headers, caller, None);
@@ -241,11 +255,11 @@ pub(crate) async fn page_issue(
             _ => Role::Viewer,
         },
         expires_in_days,
-        reads: Vec::new(),
+        reads: form.reads.reads(),
     };
     match state
         .auth
-        .issue_credential(&principal, caller.kind == Some(ActorKind::Person), request)
+        .issue_credential(&principal, in_person(&caller), request)
         .await
     {
         Ok(issued) => {
@@ -281,7 +295,11 @@ pub(crate) async fn page_revoke(
     let Some(principal) = form_caller(&caller, &headers, &form.csrf) else {
         return (StatusCode::FORBIDDEN, "this form has expired").into_response();
     };
-    match state.auth.revoke_credential(&principal, &form.id).await {
+    match state
+        .auth
+        .revoke_credential(&principal, in_person(&caller), &form.id)
+        .await
+    {
         Ok(_) => Redirect::to("/credentials").into_response(),
         Err(error) => {
             render_page(

@@ -165,7 +165,8 @@ async fn a_dry_run_checks_builds_and_tries_but_writes_nothing() {
         .unwrap();
     assert!(tried.dry_run);
     assert_eq!(tried.probe.unwrap().health, Health::Up);
-    assert_eq!(tried.changes[0].key, "services.metrics");
+    let keys: Vec<&str> = tried.changes.iter().map(|c| c.key.as_str()).collect();
+    assert_eq!(keys, ["access.services.metrics", "services.metrics"]);
     assert_eq!(fake.prepared.load(Ordering::SeqCst), 1);
     assert!(fake.swapped.lock().unwrap().is_empty());
     assert_eq!(load(store.as_ref()).await.unwrap().version, 0);
@@ -823,4 +824,247 @@ async fn routes_are_added_changed_removed_and_undone() {
     };
     save(4, reset).await.unwrap();
     assert_eq!(channels(), ["mail"]);
+}
+
+fn grants(key: &str, person: Option<&str>, may: Level) -> Edit {
+    Edit::Access {
+        key: key.into(),
+        grant: Some(GrantChange {
+            person: person.map(str::to_string),
+            may,
+            only: None,
+        }),
+        agents: None,
+        audience: Audience::Viewer,
+    }
+}
+
+fn new_service(id: &str, private_to: Option<&str>) -> Edit {
+    Edit::Service(ServiceRequest {
+        id: id.into(),
+        adapter: Some("web".into()),
+        url: Some("https://wiki.example.org".into()),
+        private_to: private_to.map(str::to_string),
+        ..ServiceRequest::default()
+    })
+}
+
+/// How far the person `name` gets with the service `id`.
+fn level(settings: &Settings, name: &str, id: &str) -> Option<Level> {
+    let merged = settings.merged();
+    let policy: AccessPolicy = merged
+        .get("access")
+        .map(|access| access.clone().try_into().unwrap())
+        .unwrap_or_default();
+    policy.validate().unwrap();
+    let person = Principal {
+        name: name.into(),
+        role: Roster::from_table(&merged).unwrap().role(name)?,
+    };
+    policy.level(&Subject::person(&person), &Resource::Service(id))
+}
+
+#[tokio::test]
+async fn access_is_granted_revoked_undone_and_audited() {
+    const MAIL: &str = "access.services.mail";
+    let (settings, store) = house();
+    let ops = operator();
+    let save = |version, edit| settings.save(&ops, version, edit, false);
+    save(0, add("ana", Role::Member)).await.unwrap();
+    save(1, add("bo", Role::Viewer)).await.unwrap();
+    assert_eq!(level(&settings, "ana", "mail"), None);
+
+    let give = grants(MAIL, Some("ana"), Level::Read);
+    let dry = settings.save(&ops, 2, give.clone(), true).await.unwrap();
+    assert_eq!(dry.changes[0].key, MAIL);
+    assert_eq!(level(&settings, "ana", "mail"), None, "only tried");
+    save(2, give).await.unwrap();
+    assert_eq!(level(&settings, "ana", "mail"), Some(Level::Read));
+    // The first rule keeps what the roles gave the others.
+    assert_eq!(level(&settings, "ops", "mail"), Some(Level::Operate));
+    assert_eq!(level(&settings, "bo", "mail"), Some(Level::Read));
+
+    // Taken away, and it stays so when the household is let in.
+    save(3, grants(MAIL, Some("bo"), Level::None))
+        .await
+        .unwrap();
+    save(4, grants(MAIL, None, Level::Open)).await.unwrap();
+    assert_eq!(level(&settings, "bo", "mail"), None);
+    save(5, add("cy", Role::Member)).await.unwrap();
+    assert_eq!(level(&settings, "cy", "mail"), Some(Level::Open));
+
+    save(6, Edit::Restore { version: 3 }).await.unwrap();
+    assert_eq!(level(&settings, "bo", "mail"), Some(Level::Read));
+    save(7, Edit::Reset { key: MAIL.into() }).await.unwrap();
+    assert!(rule_in(&settings.merged(), MAIL).is_none());
+
+    let nobody = save(8, grants(MAIL, Some("zoe"), Level::Read)).await;
+    assert!(matches!(nobody, Err(SettingsError::NotFound(_))));
+    let events = store.recent(100).await.unwrap();
+    assert!(events.iter().any(|event| {
+        event.outcome == AuditOutcome::Succeeded
+            && event
+                .target
+                .starts_with("access.services.mail: (not set) -> ")
+            && event.target.contains("ana")
+    }));
+}
+
+#[tokio::test]
+async fn the_capabilities_of_a_grant_stay_when_only_its_level_changes() {
+    let (settings, _) = house();
+    let ops = operator();
+    let change = |may, only| Edit::Access {
+        key: "access.services.mail".into(),
+        grant: Some(GrantChange {
+            person: Some("ops".into()),
+            may,
+            only,
+        }),
+        agents: Some(true),
+        audience: Audience::Viewer,
+    };
+    let grant = || {
+        let rule = rule_in(&settings.merged(), "access.services.mail").unwrap();
+        assert!(rule.agents);
+        rule.people["ops"].clone()
+    };
+    let only = vec![Capability::Messages];
+    settings
+        .save(&ops, 0, change(Level::Read, Some(only.clone())), false)
+        .await
+        .unwrap();
+    settings
+        .save(&ops, 1, change(Level::Operate, None), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        grant(),
+        Grant {
+            may: Level::Operate,
+            only
+        }
+    );
+    settings
+        .save(&ops, 2, change(Level::Operate, Some(Vec::new())), false)
+        .await
+        .unwrap();
+    assert_eq!(grant(), Grant::whole(Level::Operate));
+}
+
+#[tokio::test]
+async fn a_service_added_is_private_to_who_added_it() {
+    let (settings, _) = house();
+    let ops = operator();
+    let save = |version, edit| settings.save(&ops, version, edit, false);
+    save(0, add("ana", Role::Operator)).await.unwrap();
+    save(1, new_service("wiki", None)).await.unwrap();
+    assert_eq!(level(&settings, "ops", "wiki"), Some(Level::Operate));
+    assert_eq!(level(&settings, "ana", "wiki"), None);
+    assert_eq!(
+        settings.current().keys,
+        ["access.services.wiki", "services.wiki"],
+        "one version holds both"
+    );
+    // Changing it later leaves the rule alone, and cannot say whose it is.
+    let mut renamed = ServiceRequest {
+        id: "wiki".into(),
+        name: Some("Wiki".into()),
+        ..ServiceRequest::default()
+    };
+    save(2, Edit::Service(renamed.clone())).await.unwrap();
+    assert_eq!(level(&settings, "ana", "wiki"), None);
+    renamed.private_to = Some("ana".into());
+    let refused = save(3, Edit::Service(renamed)).await;
+    assert!(matches!(refused, Err(SettingsError::Refused(r)) if r.field == "private_to"));
+    // Its rule leaves with it, whichever way it goes.
+    save(3, Edit::Remove { id: "wiki".into() }).await.unwrap();
+    assert!(settings.current().overlay.access.is_empty());
+    save(4, new_service("wiki", Some("ana"))).await.unwrap();
+    assert_eq!(level(&settings, "ana", "wiki"), Some(Level::Operate));
+    assert_eq!(level(&settings, "ops", "wiki"), None);
+    let reset = Edit::Reset {
+        key: "services.wiki".into(),
+    };
+    save(5, reset).await.unwrap();
+    assert!(settings.current().overlay.access.is_empty());
+}
+
+#[tokio::test]
+async fn a_program_says_whose_the_service_it_adds_is() {
+    let (mut settings, _) = house();
+    settings.policy.agents = vec!["helper".into()];
+    let add = |name: &str, kind, version, private_to| {
+        let who = Principal {
+            name: name.into(),
+            role: Role::Operator,
+        };
+        let context = AuditContext::new(AuditVia::Api, None).with_kind(Some(kind));
+        let settings = &settings;
+        async move {
+            let edit = new_service(&format!("wiki-{version}"), private_to);
+            within(context, settings.save(&who, version, edit, false)).await
+        }
+    };
+    let refused = add("helper", ActorKind::Agent, 0, None).await;
+    assert!(matches!(refused, Err(SettingsError::Refused(r)) if r.field == "private_to"));
+    let unknown = add("helper", ActorKind::Agent, 0, Some("zoe")).await;
+    assert!(matches!(unknown, Err(SettingsError::Refused(_))));
+    add("helper", ActorKind::Agent, 0, Some("ops"))
+        .await
+        .unwrap();
+    assert_eq!(level(&settings, "ops", "wiki-0"), Some(Level::Operate));
+    // A client is the person who approved it.
+    add("ops/phone", ActorKind::Client, 1, None).await.unwrap();
+    assert_eq!(level(&settings, "ops", "wiki-1"), Some(Level::Operate));
+}
+
+#[tokio::test]
+async fn a_removed_person_s_grants_are_not_for_who_takes_the_name() {
+    const FILE_RULE: &str = "\n[people.ana]\nrole = \"member\"\n\n[access.services.mail]\npeople = { ana = \"operate\" }\n";
+    let (mut settings, _) = house();
+    settings.file = toml::from_str(&format!("{HOUSE}{FILE_RULE}")).unwrap();
+    let ops = operator();
+    let save = |version, edit| settings.save(&ops, version, edit, false);
+    assert_eq!(level(&settings, "ana", "mail"), Some(Level::Operate));
+    save(0, new_service("wiki", None)).await.unwrap();
+    let wiki = "access.services.wiki";
+    save(1, grants(wiki, Some("ana"), Level::Read))
+        .await
+        .unwrap();
+    save(2, Edit::RemovePerson { name: "ana".into() })
+        .await
+        .unwrap();
+    assert!(!settings.current().overlay.access[wiki]
+        .people
+        .contains_key("ana"));
+    // Somebody else with the name: neither the file's rule nor the one
+    // made here is theirs, and what was private stays closed.
+    save(3, add("ana", Role::Viewer)).await.unwrap();
+    assert_eq!(level(&settings, "ana", "wiki"), None);
+    assert_eq!(level(&settings, "ana", "mail"), None);
+    assert_eq!(level(&settings, "ops", "mail"), None);
+    // Nor does going back to a version of the first ana give them.
+    save(4, Edit::Restore { version: 2 }).await.unwrap();
+    assert_eq!(level(&settings, "ana", "wiki"), None);
+    assert_eq!(level(&settings, "ana", "mail"), None);
+    // What is granted to them is theirs.
+    save(5, grants("access.services.mail", Some("ana"), Level::Read))
+        .await
+        .unwrap();
+    assert_eq!(level(&settings, "ana", "mail"), Some(Level::Read));
+}
+
+#[tokio::test]
+async fn an_overlay_that_is_not_applied_keeps_what_was_taken_away() {
+    let (settings, _) = house();
+    let ops = operator();
+    settings
+        .save(&ops, 0, add("bo", Role::Viewer), false)
+        .await
+        .unwrap();
+    let close = grants("access.services.mail", Some("bo"), Level::None);
+    settings.save(&ops, 1, close, false).await.unwrap();
+    settings.live.write().unwrap().ignored = Some("broken".into());
+    assert_eq!(level(&settings, "bo", "mail"), None);
 }

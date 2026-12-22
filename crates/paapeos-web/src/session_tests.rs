@@ -2184,6 +2184,8 @@ async fn the_offline_page_the_app_keeps_says_nothing_about_the_caller() {
     assert!(!offline.body.contains("phone"));
 }
 
+#[path = "access_view_tests.rs"]
+mod access_view_tests;
 #[path = "credentials_tests.rs"]
 mod credentials;
 

@@ -82,6 +82,9 @@ fn account(cx: &Ctx) -> Html {
                         }
                     }
                     a class="chip" href="/sessions" { (icon("devices")) span { (cx.t("sessions.title")) } }
+                    // Members open no Settings: their programs are reached
+                    // from here, as everyone's are.
+                    a class="chip" href="/credentials" { (icon("key")) span { (cx.t("credentials.title")) } }
                     @if principal.role.may_read() {
                         a class="chip" href="/outbox" { (icon("inbox")) span { (cx.t("outbox.title")) } }
                     }
@@ -603,8 +606,27 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
     layout_with(cx, title, 0, body)
 }
 
+/// What of one's own things a program may read, to tick: nothing is by
+/// default (ADR 52).
+fn reads_boxes(cx: &Ctx, hint: &str) -> Html {
+    html! {
+        fieldset aria-describedby="reads-hint" {
+            legend { (cx.t("device.reads")) }
+            @for own in Own::ALL {
+                div class="remember" {
+                    input id=(format!("reads-{}", own.slug())) name=(format!("reads_{}", own.slug())) type="checkbox" value="on";
+                    label for=(format!("reads-{}", own.slug())) { (cx.t(&format!("own.{}", own.slug()))) }
+                }
+            }
+            p id="reads-hint" class="hint" { (cx.t(hint)) }
+        }
+    }
+}
+
 /// The Programs page: the credentials of programs, a form to issue one,
-/// and the token of the one just issued, shown this once (ADR 22).
+/// and the token of the one just issued, shown this once (ADR 22). It
+/// offers only the roles and kinds the person may issue, and what of their
+/// own they may grant (ADR 52).
 pub(crate) fn credentials(
     cx: &Ctx,
     list: &Result<
@@ -616,6 +638,17 @@ pub(crate) fn credentials(
     use crate::controllers::credentials::Outcome;
     use paapeos_core::credentials::ActorKind;
     let title = cx.t("credentials.title");
+    let role = cx
+        .caller
+        .principal
+        .as_ref()
+        .map_or(Role::Viewer, |p| p.role);
+    let kinds: &[ActorKind] = if role.may_act() {
+        &ActorKind::PROGRAMS
+    } else {
+        &paapeos_app::credentials::OWN_KINDS
+    };
+    let in_person = cx.caller.kind == Some(ActorKind::Person);
     let body = html! {
         (page_head(title, None))
         p class="lead" { (cx.t("credentials.lead")) }
@@ -645,19 +678,22 @@ pub(crate) fn credentials(
                             label { (cx.t("credentials.name")) input type="text" name="name" required maxlength="64" pattern="[A-Za-z0-9._-]{1,64}" autocomplete="off"; }
                             label { (cx.t("credentials.kind"))
                                 select name="kind" {
-                                    @for kind in ActorKind::PROGRAMS {
+                                    @for kind in kinds {
                                         option value=(kind.slug()) { (cx.t(&format!("kind.{}", kind.slug()))) }
                                     }
                                 }
                             }
                             label { (cx.t("credentials.role"))
                                 select name="role" {
-                                    @for role in [Role::Member, Role::Viewer, Role::Operator] {
-                                        option value=(role.slug()) selected[role == Role::Viewer] { (cx.t(&format!("role.{}", role.slug()))) }
+                                    @for offered in [Role::Member, Role::Viewer, Role::Operator].into_iter().filter(|offered| *offered <= role) {
+                                        option value=(offered.slug()) selected[offered == Role::Viewer] { (cx.t(&format!("role.{}", offered.slug()))) }
                                     }
                                 }
                             }
                             label { (cx.t("credentials.days")) input type="number" name="expires_in_days" min="1" max="3650"; }
+                            @if in_person {
+                                (reads_boxes(cx, "credentials.reads_hint"))
+                            }
                             button type="submit" class="button" { (icon("plus")) span { (cx.t("credentials.issue")) } }
                         }
                     }
@@ -679,7 +715,12 @@ pub(crate) fn credentials(
                                     @for record in all {
                                         @let info = record.info();
                                         tr {
-                                            th scope="row" { (info.name) " · " (cx.t(&format!("role.{}", info.role.slug()))) span class="sub" { (info.id.get(..8).unwrap_or_default()) } }
+                                            th scope="row" {
+                                                (info.name) " · " (cx.t(&format!("role.{}", info.role.slug()))) span class="sub" { (info.id.get(..8).unwrap_or_default()) }
+                                                @if !info.reads.is_empty() {
+                                                    span class="sub" { (reads_of(cx, &info.owner, &info.reads)) }
+                                                }
+                                            }
                                             td data-label=(cx.t("credentials.kind")) { (cx.t(&format!("kind.{}", info.kind.slug()))) }
                                             td data-label=(cx.t("credentials.owner")) { (info.owner) }
                                             td data-label=(cx.t("sessions.expires")) {
@@ -857,6 +898,62 @@ pub(crate) fn device_enrol(cx: &Ctx, view: &EnrolView) -> Html {
     bare(cx, title, body)
 }
 
+/// What stands for the token in the line of the phone's page until its
+/// script puts the one of the address there.
+pub(crate) const TOKEN_PLACEHOLDER: &str = "<token>";
+
+/// What the page that enrols a phone shows.
+pub(crate) struct PhoneView<'a> {
+    /// The line for the terminal app, with [`TOKEN_PLACEHOLDER`].
+    pub(crate) line: &'a str,
+    /// The server has no install script: the agent is unpacked by hand.
+    pub(crate) by_hand: bool,
+    /// The line reaches the server without TLS.
+    pub(crate) plain_http: bool,
+}
+
+/// The page a phone's enrolment code opens. It is the same for everyone:
+/// the token is in the address's fragment, which the server never sees.
+/// `pwa.js` puts it into the line and enables the copy button.
+pub(crate) fn pool_phone(cx: &Ctx, view: &PhoneView<'_>) -> Html {
+    let title = cx.t("pool.phone_title");
+    let apps = [
+        ("Termux", "https://f-droid.org/packages/com.termux/"),
+        (
+            "Termux:Boot",
+            "https://f-droid.org/packages/com.termux.boot/",
+        ),
+        ("Termux:API", "https://f-droid.org/packages/com.termux.api/"),
+    ];
+    let body = html! {
+        h1 { (title) }
+        p class="lead" { (cx.t("pool.phone_lead")) }
+        p { (cx.t("pool.phone_apps")) }
+        ul {
+            @for (name, address) in apps {
+                // Beside this page: its token is gone from the address, so
+                // coming back to it would find none.
+                li { a href=(address) target="_blank" rel="noopener noreferrer" { (name) } }
+            }
+        }
+        p { (cx.t("pool.phone_package")) }
+        div class="code-box" { pre { code { "pkg install termux-api" } } }
+        p { (cx.t(if view.by_hand { "pool.phone_by_hand" } else { "pool.phone_paste" })) }
+        div class="code-box" data-phone="" {
+            pre { code { (view.line) } }
+            button type="button" class="button primary wide copy" data-copy data-done=(cx.t("copy.done")) disabled hidden {
+                (icon("copy")) span aria-live="polite" { (cx.t("copy.label")) }
+            }
+        }
+        p class="hint" data-phone-missing="" { (cx.t("pool.phone_missing")) }
+        @if view.plain_http {
+            p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t("pool.install_http")) } }
+        }
+        p class="hint" { (cx.t("pool.phone_after")) }
+    };
+    bare(cx, title, body)
+}
+
 /// What the approval page shows.
 pub(crate) enum ApproveView<'a> {
     /// The field to enter a code, filled with `code`.
@@ -1003,16 +1100,7 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Html {
                                 label for="program" { (cx.t("device.program_name")) }
                                 input id="program" name="name" type="text" maxlength="64" pattern="[A-Za-z0-9._-]{1,64}" autocomplete="off" aria-describedby="program-hint";
                                 p id="program-hint" class="hint" { (cx.t("device.program_name_hint").replace("{approver}", &approver.name)) }
-                                fieldset aria-describedby="reads-hint" {
-                                    legend { (cx.t("device.reads")) }
-                                    @for own in Own::ALL {
-                                        div class="remember" {
-                                            input id=(format!("reads-{}", own.slug())) name=(format!("reads_{}", own.slug())) type="checkbox" value="on";
-                                            label for=(format!("reads-{}", own.slug())) { (cx.t(&format!("own.{}", own.slug()))) }
-                                        }
-                                    }
-                                    p id="reads-hint" class="hint" { (cx.t("device.reads_hint")) }
-                                }
+                                (reads_boxes(cx, "device.reads_hint"))
                             }
                             @if person.as_ref().map_or(approver.role, |p| p.role).may_act() {
                                 (proof_field(cx, provider.as_ref(), "device.confirm_token", "device.confirm_token_hint"))

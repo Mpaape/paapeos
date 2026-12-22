@@ -70,7 +70,38 @@ A record kept before this has no grant: it loads, and reads nothing.
 - **A program reads what its approver reads.** Rejected by ADR 31: a
   program is not the person.
 - **Issue a credential instead.** It stays the way for an agent that cannot
-  show a code, and only operators issue one.
+  show a code; a member issues one too (below).
 - **Ask for the approver's token again to grant.** Not chosen: issuing a
   credential with `reads` from a session asks for none, and the two should
   not differ.
+
+## Credentials a member issues
+
+Not every agent can show a code (a cron job, a runner), and only operators
+could issue the credential it takes, so a person could not give their own
+agent their own things without asking one.
+
+1. **Anyone signed in as themselves issues for their own programs**, whatever
+   their role: kind `agent` or `client`, a role up to their own, with `reads`
+   as above. A machine joins the pool and an app belongs to the installation:
+   both stay an operator's. A program that is no operator's issues nothing.
+   An operator, person or program, issues as before (ADR 22).
+2. **Each sees and revokes only their own.** A credential is theirs when they
+   issued it and are still that person at the same access generation (ADR
+   44). Another's answers as if it did not exist, and nothing is recorded. An
+   operator sees and revokes every one.
+3. **At most eight** for a person who is no operator, expired ones included
+   until revoked, besides the server's own limit.
+4. **It ends as any credential does**, and with its issuer: a change of their
+   role or their removal from the roster refuses it at its next request.
+5. **Over MCP** a member's program has `sections` and the reads its grant
+   names, nothing that acts. Over the API a `messages` grant also allows
+   mark-read and reply, as said above. The credential tools stay an
+   operator's.
+
+The Programs page (`/credentials`) offers only what the person may issue and
+is linked from the navigation, since members open no Settings.
+
+What follows: a member can take a name no one holds, as an operator could
+before, and the name is in the audit log with its issuer's beside it in the
+credential. A name of a token or of a person of the roster is still refused.

@@ -144,7 +144,8 @@ paapeos pool label 3 trust=builds
 
 ## Variations
 
-- **An Android phone**, without root: in Termux, with its add-ons
+- **An Android phone**, without root ([the whole way, with a QR
+  code](use-a-phone-as-a-machine.md)): in Termux, with its add-ons
   Termux:Boot and Termux:API and the package `termux-api`, unpack
   `paapeos-agent-<version>-aarch64-linux-android.tar.gz` and run
   `./paapeos-agent install --url https://paapeos.example.org` with the token

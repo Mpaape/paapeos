@@ -27,6 +27,7 @@
 //! assert_eq!(overlay.origin(&file, "server.default_lang"), Origin::Here);
 //! ```
 
+use crate::access::Rule;
 use crate::comms::Route;
 use crate::config::{ResolverEntry, ServiceEntry};
 use crate::sections::SectionDeclaration;
@@ -290,6 +291,10 @@ pub struct Overlay {
     /// `people.<name>`: people added, changed or removed (ADR 44).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub people: BTreeMap<String, PersonChange>,
+    /// The access rules set here, each whole, by key ([`access_key`],
+    /// ADR 49).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub access: BTreeMap<String, Rule>,
 }
 
 /// What the overlay says about one person (ADR 44). Never a token, a hash
@@ -325,6 +330,43 @@ pub struct PersonChange {
 #[must_use]
 pub fn person_key(name: &str) -> String {
     format!("people.{name}")
+}
+
+/// The tables of `[access]`: services, installed apps and links.
+pub const ACCESS_KINDS: [&str; 3] = ["services", "apps", "links"];
+
+/// The key of the access rule about `id`, in the table `kind`
+/// ([`ACCESS_KINDS`]).
+#[must_use]
+pub fn access_key(kind: &str, id: &str) -> String {
+    format!("access.{kind}.{id}")
+}
+
+/// The table and the id of an access rule's key, when it is one.
+fn access_place(key: &str) -> Option<(&str, &str)> {
+    let (kind, id) = key.strip_prefix("access.")?.split_once('.')?;
+    let valid = match kind {
+        "services" => id.len() <= 64 && crate::sections::is_slug(id),
+        "apps" => crate::apps::AppId::new(id).is_ok(),
+        "links" => id.len() <= 100 && crate::access::link_slug(id) == id,
+        _ => false,
+    };
+    (valid && !id.is_empty()).then_some((kind, id))
+}
+
+/// The access rule `key` of `table`, when it has one.
+#[must_use]
+pub fn rule_in(table: &toml::Table, key: &str) -> Option<Rule> {
+    let (kind, id) = access_place(key)?;
+    let rule = table.get("access")?.get(kind)?.get(id)?;
+    rule.clone().try_into().ok()
+}
+
+/// Whether `key` says something about a person: its value, and the key
+/// itself, are for operator people only (ADR 44, 49).
+#[must_use]
+pub fn names_people(key: &str) -> bool {
+    key.starts_with("people.") || key.starts_with("access.")
 }
 
 /// Where a value comes from.
@@ -403,6 +445,24 @@ impl Overlay {
         *self == Overlay::default()
     }
 
+    /// Only who lives here and who reaches what: what still applies when
+    /// the rest does not, so that nothing taken away comes back.
+    #[must_use]
+    pub fn people_only(&self) -> Overlay {
+        Overlay {
+            people: self.people.clone(),
+            access: self.access.clone(),
+            ..Overlay::default()
+        }
+    }
+
+    /// Takes the person `name` out of every rule set here.
+    pub fn forget_grants(&mut self, name: &str) {
+        for rule in self.access.values_mut() {
+            rule.people.remove(name);
+        }
+    }
+
     /// Every key the overlay sets, sorted.
     #[must_use]
     pub fn keys(&self) -> Vec<String> {
@@ -417,6 +477,7 @@ impl Overlay {
                     .map(|id| format!("interface.sections.{id}")),
             )
             .chain(self.people.keys().map(|name| person_key(name)))
+            .chain(self.access.keys().cloned())
             .collect();
         keys.sort();
         keys
@@ -434,6 +495,9 @@ impl Overlay {
         }
         if let Some(name) = key.strip_prefix("people.") {
             return self.people.contains_key(name);
+        }
+        if key.starts_with("access.") {
+            return self.access.contains_key(key);
         }
         match key {
             "network.resolvers" => self.resolvers.is_some(),
@@ -468,6 +532,8 @@ impl Overlay {
             next.sections.remove(id);
         } else if let Some(name) = key.strip_prefix("people.") {
             next.people.remove(name);
+        } else if key.starts_with("access.") {
+            next.access.remove(key);
         } else {
             match key {
                 "network.resolvers" => next.resolvers = None,
@@ -496,6 +562,7 @@ pub fn known_key(key: &str) -> bool {
         || key
             .strip_prefix("people.")
             .is_some_and(crate::credentials::valid_name)
+        || access_place(key).is_some()
 }
 
 fn table_mut<'a>(table: &'a mut toml::Table, key: &str) -> Result<&'a mut toml::Table, String> {
@@ -594,6 +661,13 @@ pub fn merge(file: &toml::Table, overlay: &Overlay) -> Result<toml::Table, Strin
     }
     for (name, change) in &overlay.people {
         merge_person(&mut merged, name, change, &overlay.services)?;
+    }
+    // After the people, who take the grants of a former identity out of the
+    // file's rules: a rule set here says who it means now.
+    for (key, rule) in &overlay.access {
+        let (kind, id) =
+            access_place(key).ok_or_else(|| format!("{key}: not the key of an access rule"))?;
+        table_mut(table_mut(&mut merged, "access")?, kind)?.insert(id.into(), to_value(rule)?);
     }
     Ok(merged)
 }
@@ -790,6 +864,15 @@ pub fn view(table: &toml::Table) -> BTreeMap<String, String> {
             );
         }
     }
+    for kind in ACCESS_KINDS {
+        let rules = at("access", kind).and_then(toml::Value::as_table);
+        for (id, written) in rules.into_iter().flatten() {
+            let key = access_key(kind, id);
+            // As a rule set here is written, so the same rule compares equal.
+            let rule = rule_in(table, &key).and_then(|rule| to_value(&rule).ok());
+            out.insert(key, rule.as_ref().unwrap_or(written).to_string());
+        }
+    }
     out
 }
 
@@ -870,6 +953,10 @@ pub struct ServiceRequest {
     /// The adapter's own options, whole.
     #[serde(default)]
     pub options: Option<toml::Table>,
+    /// For a new service, the person who alone may use it; whoever adds it
+    /// when absent (ADR 49). It is kept as an access rule, not in the entry.
+    #[serde(default)]
+    pub private_to: Option<String>,
 }
 
 /// The option keys that would hold a credential themselves: refused, as

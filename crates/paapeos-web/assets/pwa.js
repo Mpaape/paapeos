@@ -15,6 +15,9 @@
 //    (docs/adr/0040-device-enrolment.md). Nothing is sent until the button
 //    is pressed. On Android it also offers to hand the ticket to the
 //    paapeOS application (docs/adr/0041-android-client.md).
+// 4. On the page a phone's enrolment code opens (/pool/phone), puts the
+//    token of the link's fragment into the line to copy, takes it off the
+//    address and enables the copy button. The token is never sent.
 "use strict";
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", function () {
@@ -126,5 +129,27 @@ if ("serviceWorker" in navigator) {
       "intent://" + window.location.host + window.location.pathname + "/" + ticket +
       "#Intent;scheme=paapeos;package=" + app.getAttribute("data-enrol-app") + ";end";
     app.hidden = false;
+  }
+})();
+
+(function () {
+  var box = document.querySelector("[data-phone]");
+  if (!box) {
+    return;
+  }
+  var token = window.location.hash.replace(/^#/, "");
+  if (window.history && window.history.replaceState) {
+    window.history.replaceState(null, "", window.location.pathname);
+  }
+  // It goes between quotes in a shell line: only what a token holds.
+  if (!/^paapeos_enrol_[A-Za-z0-9_-]{16,128}$/.test(token)) {
+    return;
+  }
+  var code = box.querySelector("code");
+  code.textContent = code.textContent.replace("<token>", token);
+  box.querySelector("button").disabled = false;
+  var missing = document.querySelector("[data-phone-missing]");
+  if (missing) {
+    missing.hidden = true;
   }
 })();

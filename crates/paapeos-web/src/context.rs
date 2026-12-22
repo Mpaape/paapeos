@@ -332,7 +332,11 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot) {
                 "- {} ({}): {} is {}",
                 app.name,
                 app.category,
-                app.url,
+                if app.url.is_empty() {
+                    "no address"
+                } else {
+                    app.url.as_str()
+                },
                 app.health.slug()
             ));
         }
