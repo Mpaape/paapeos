@@ -761,6 +761,26 @@ pub struct RealAgent {
     _dir: Arc<TempDir>,
 }
 
+/// How the real agents of these tests run.
+///
+/// Every machine of these tests is the same computer, shared with every
+/// other test running at the time: what the others use is not this machine's
+/// load. Measured, a busy computer reads as a full machine, and the scheduler
+/// rightly holds a task until a test's time limit passes (A1 and the Studio's
+/// jobs failed so on loaded machines). A test of placement by load scripts
+/// its samples instead.
+fn lab_run_options() -> RunOptions {
+    RunOptions {
+        grace: Duration::from_secs(2),
+        engines: Vec::new(),
+        load: Load::Fixed {
+            cpu_free_millis: LAB_CPU_FREE_MILLIS,
+            memory_free_bytes: LAB_MEMORY_FREE_BYTES,
+        },
+        ..RunOptions::default()
+    }
+}
+
 impl RealAgent {
     /// Joins the pool of `lab` through `url` (the server's, or a proxy's)
     /// as `name`, with a physical identity of its own, then starts working.
@@ -809,12 +829,7 @@ impl RealAgent {
         options.name = Some(name.to_string());
         options.identity = Some(format!("end-to-end test machine {name} {}", lab.port()));
         let state = setup::join(&paths, options).await.expect("the agent joins");
-        let run = RunOptions {
-            grace: Duration::from_secs(2),
-            engines: Vec::new(),
-            ..RunOptions::default()
-        };
-        let mut agent = setup::agent(&paths, &state, run)
+        let mut agent = setup::agent(&paths, &state, lab_run_options())
             .await
             .expect("the agent is built");
         let engine = paapeos_agent::exec::Engine {
@@ -848,22 +863,7 @@ impl RealAgent {
         state: State,
         registration: impl FnOnce(&mut Registration),
     ) -> RealAgent {
-        let options = RunOptions {
-            grace: Duration::from_secs(2),
-            engines: Vec::new(),
-            // Every machine of these tests is the same computer, shared with
-            // every other test running at the time: what the others use is
-            // not this machine's load. Measured, a busy computer reads as a
-            // full machine, and the scheduler rightly holds a task until a
-            // test's time limit passes (A1 failed so on loaded machines).
-            // A test of placement by load scripts its samples instead.
-            load: Load::Fixed {
-                cpu_free_millis: LAB_CPU_FREE_MILLIS,
-                memory_free_bytes: LAB_MEMORY_FREE_BYTES,
-            },
-            ..RunOptions::default()
-        };
-        let mut agent = setup::agent(&paths, &state, options)
+        let mut agent = setup::agent(&paths, &state, lab_run_options())
             .await
             .expect("the agent is built");
         registration(&mut agent.registration);
