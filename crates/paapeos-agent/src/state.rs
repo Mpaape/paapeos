@@ -84,6 +84,19 @@ impl AgentPaths {
         self.root.join("bundles")
     }
 
+    /// Where the agent asks root's helper for an upgrade (ADR 53): a
+    /// version. The path unit of `deploy/agent` watches it.
+    #[must_use]
+    pub fn upgrade_request(&self) -> PathBuf {
+        self.root.join("upgrade.request")
+    }
+
+    /// The version last asked for, so that it is not asked for again soon.
+    #[must_use]
+    pub fn upgrade_asked(&self) -> PathBuf {
+        self.root.join("upgrade.asked")
+    }
+
     /// Creates the directory (mode `0700` on Unix) and its work directory.
     ///
     /// # Errors
@@ -97,7 +110,7 @@ impl AgentPaths {
 
 /// A directory only its owner can enter (on Unix); missing parents are
 /// created too.
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
