@@ -1595,17 +1595,66 @@ mod tests {
             Some("http://h:8080/readyz")
         );
         assert!(services[2].capabilities.is_empty());
-    }
 
-    #[test]
-    fn every_provider_of_a_list_names_its_service() {
-        let raw = "[[services]]\nid = \"a\"\nadapter = \"hf-hub\"\nurl = \"http://a\"\n\
-                   [[services]]\nid = \"v\"\nadapter = \"vaultwarden\"\nurl = \"http://v\"\n\
-                   [[services]]\nid = \"b\"\nadapter = \"hf-hub\"\nurl = \"http://b\"\n";
-        let (providers, _) = built(raw).expect("builds");
-        let sources: Vec<&str> = providers.models.iter().map(|m| m.source.as_str()).collect();
-        assert_eq!(sources, ["a", "b"]);
-        assert_eq!(providers.vault.map(|v| v.source).as_deref(), Some("v"));
+        // Every list says which service each of its providers came from.
+        // The id of each is its adapter's name.
+        let raw: String = [
+            "openai",
+            "vaultwarden",
+            "forgejo",
+            "plex",
+            "sonarr",
+            "seerr",
+            "prowlarr",
+            "bazarr",
+            "prometheus",
+            "speedtest-tracker",
+            "firefly-iii",
+            "wger",
+            "kavita",
+            "miniflux",
+            "home-assistant",
+            "matrix",
+            "romm",
+        ]
+        .iter()
+        .map(|adapter| {
+            let token = match *adapter {
+                "vaultwarden" => "",
+                _ => "token_file = \"/run/k\"\n",
+            };
+            let person = match *adapter {
+                "matrix" => "[services.options]\nperson = \"ana\"\n",
+                _ => "",
+            };
+            format!(
+                "[[services]]\nid = \"{adapter}\"\nadapter = \"{adapter}\"\n\
+                 url = \"http://h\"\n{token}{person}"
+            )
+        })
+        .collect();
+        let (p, _) = built(&raw).expect("one service for every list");
+        fn ids<T: ?Sized>(list: &[Sourced<T>]) -> Vec<&str> {
+            list.iter().map(|one| one.source.as_str()).collect()
+        }
+        assert_eq!(ids(&p.models), ["openai"]);
+        assert_eq!(p.vault.map(|v| v.source).as_deref(), Some("vaultwarden"));
+        assert_eq!(ids(&p.code), ["forgejo"]);
+        assert_eq!(ids(&p.media), ["plex"]);
+        assert_eq!(ids(&p.downloads), ["sonarr"]);
+        assert_eq!(ids(&p.wanted), ["sonarr"]);
+        assert_eq!(ids(&p.requests), ["seerr"]);
+        assert_eq!(ids(&p.indexers), ["prowlarr"]);
+        assert_eq!(ids(&p.subtitles), ["bazarr"]);
+        assert_eq!(ids(&p.bandwidth), ["prometheus"]);
+        assert_eq!(ids(&p.speed_tests), ["speedtest-tracker"]);
+        assert_eq!(ids(&p.finance), ["firefly-iii"]);
+        assert_eq!(ids(&p.fitness), ["wger"]);
+        assert_eq!(ids(&p.reading), ["kavita"]);
+        assert_eq!(ids(&p.news), ["miniflux"]);
+        assert_eq!(p.home.map(|h| h.source).as_deref(), Some("home-assistant"));
+        assert_eq!(ids(&p.inboxes), ["matrix"]);
+        assert_eq!(ids(&p.games), ["romm"]);
     }
 
     #[test]
