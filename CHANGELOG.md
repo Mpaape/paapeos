@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The media catalogue a television needs** ([#121](https://github.com/Mpaape/paapeos/issues/121), [ADR 48](docs/adr/0048-media-direct-play.md)): a home with what to continue, what was added last and a shelf for each library; films and series with their seasons, episodes and the next one to watch; and posters, backdrops and stills served by paapeOS, so that no client learns the media server's address or token. Plex first. See [the routes](docs/reference/api.md#the-catalogue-a-television-draws).
 - The desktop client starts Moonlight: choosing an app of a gaming computer
   runs it on this computer, once the server shows the computer answers, and
   says so when Moonlight is not found. Pairing is still done inside Moonlight

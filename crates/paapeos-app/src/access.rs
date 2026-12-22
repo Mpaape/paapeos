@@ -453,6 +453,7 @@ impl Service {
         // As in `providers`, every field on purpose.
         Service {
             providers: visible.providers(&root.providers),
+            pictures: root.pictures.clone(),
             services: visible.registry(&root.services),
             declared_apps: open,
             declared_agents,
