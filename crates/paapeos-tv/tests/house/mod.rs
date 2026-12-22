@@ -11,7 +11,7 @@ pub fn answer(path: &str) -> Option<String> {
     let (route, query) = path.split_once('?').unwrap_or((path, ""));
     let route = route.strip_prefix("/api/v1/media/")?;
     let answer = match route {
-        "home" => home(),
+        "home" => home(&episodes(2)[4]),
         "catalog/films/titles/series" => json!({"items": series(), "next_offset": null}),
         "catalog/films/titles/movies" if query.contains("offset=0&") => {
             json!({"items": films(), "next_offset": 30})
@@ -37,7 +37,12 @@ pub fn answer(path: &str) -> Option<String> {
     Some(answer.to_string())
 }
 
-fn home() -> Value {
+/// The home of the house with a film that was begun presented large.
+pub fn home_with_a_film() -> String {
+    home(&films()[0]).to_string()
+}
+
+fn home(hero: &Value) -> Value {
     let begun = |id: &str, series: &str, season: u32, episode: u32, minutes: u64, left: u64| {
         json!({"id": id, "kind": "episode", "title": "", "library": "series", "series": series,
                "series_id": id, "season": season, "episode": episode, "minutes": minutes,
@@ -46,7 +51,7 @@ fn home() -> Value {
     let mut next = begun("vale-4-1", "Vale do Eco", 4, 1, 45, 0);
     next["position_secs"] = Value::Null;
     json!({
-        "hero": {"source": "films", "title": episodes(2)[4]},
+        "hero": {"source": "films", "title": hero},
         "shelves": [
             {"id": "continue", "kind": "continue", "source": "films", "title": null,
              "library": null, "more": false, "items": [

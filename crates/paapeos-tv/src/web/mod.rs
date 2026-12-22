@@ -204,6 +204,8 @@ fn now() -> f64 {
 /// What the centre key does on the thing in focus.
 enum Act {
     Go(Place),
+    /// A film, from its beginning and not from the point reached.
+    Afresh(Place),
     /// A place of the bar: what was opened before is left.
     Turn(Place),
     /// Another season of the series on the screen.
@@ -671,7 +673,8 @@ impl App {
                 Act::Go(Place::Details(item.clone()))
             }
             request @ Leads::Request { .. } => Act::Request(request.clone()),
-            Leads::Media(target) | Leads::Afresh(target) => Act::Go(Place::Media(target.clone())),
+            Leads::Media(target) => Act::Go(Place::Media(target.clone())),
+            Leads::Afresh(target) => Act::Afresh(Place::Media(target.clone())),
             Leads::Playback(control) => Act::Playback(control.clone()),
             Leads::Address(address) => {
                 if let Some(bridge) = js::android_bridge() {
@@ -1655,9 +1658,12 @@ fn activate(at: Position) {
         return;
     }
     match with(|app| app.act(at)) {
-        Some(Act::Go(place)) => {
-            with(|app| app.history.open(place, at));
-            show();
+        Some(way @ (Act::Go(_) | Act::Afresh(_))) => {
+            watch::chosen_afresh(matches!(way, Act::Afresh(_)));
+            if let Act::Go(place) | Act::Afresh(place) = way {
+                with(|app| app.history.open(place, at));
+                show();
+            }
         }
         Some(Act::Turn(place)) => {
             with(|app| {

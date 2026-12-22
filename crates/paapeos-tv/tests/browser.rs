@@ -40,6 +40,8 @@ enum Media {
     House,
     /// The same, whose pictures take their time.
     SlowHouse,
+    /// The same, with a film presented large and an application to watch it.
+    FilmHouse,
 }
 
 /// Serves the files of `dist` and the answers about media. Any other path
@@ -63,12 +65,12 @@ fn serve(dist: PathBuf, media: Media) -> (u16, Posted) {
 fn watching(path: &str, body: &str) -> Option<&'static str> {
     Some(match path {
         "/api/v1/media/players" => {
-            r#"{"sources":[{"id":"source-a","name":"Media source","players":[],"apps":[{"platform":"tizen","id":"org.example.films"}],"error":null}]}"#
+            r#"{"sources":[{"id":"source-a","name":"Media source","players":[],"apps":[{"platform":"tizen","id":"org.example.films"}],"error":null},{"id":"films","name":"Living room","players":[],"apps":[{"platform":"tizen","id":"org.example.films"}],"error":null}]}"#
         }
         "/api/v1/media/catalog/source-a/watch" if body.contains("film-b") => {
             r#"{"watch":"w_two","state":"waiting","app":{"platform":"tizen","id":"org.example.films"},"player":null,"wait_secs":25}"#
         }
-        "/api/v1/media/catalog/source-a/watch" => {
+        "/api/v1/media/catalog/source-a/watch" | "/api/v1/media/catalog/films/watch" => {
             r#"{"watch":"w_one","state":"waiting","app":{"platform":"tizen","id":"org.example.films"},"player":null,"wait_secs":25}"#
         }
         "/api/v1/media/watch/w_one" => {
@@ -118,6 +120,10 @@ fn answer(mut stream: TcpStream, dist: &Path, media: Media, posted: &Posted) {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
     let media = match path {
+        "/api/v1/media/home" if media == Media::FilmHouse => Some(house::home_with_a_film()),
+        _ if media == Media::FilmHouse => {
+            house::answer(path).or_else(|| watching(path, &sent).map(str::to_owned))
+        }
         _ if matches!(media, Media::House | Media::SlowHouse) => {
             if media == Media::SlowHouse && path.contains("/pictures?") {
                 std::thread::sleep(Duration::from_secs(2));
@@ -707,6 +713,60 @@ fn pictures_left_behind_are_asked_for_again() {
     eventually("every picture of the home", || {
         (pictures(&mut browser) == 12).then_some(())
     });
+}
+
+/// A film that was begun goes on where it was left, and starts again only
+/// when that is what was chosen.
+#[test]
+fn a_film_that_was_begun_goes_on_or_starts_again_in_the_application() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, posted) = serve(PathBuf::from(dist), Media::FilmHouse);
+    let mut browser = Browser::start(&chromium, "film");
+    browser.call("Page.enable", serde_json::json!({}));
+    browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        serde_json::json!({"source": TELEVISION}),
+    );
+    browser.open(&format!(
+        "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
+    ));
+    let opened = |document: &str| document.contains("Films app opened");
+
+    browser.wait_for("the shelves", |document| document.contains("See all"));
+    browser.on("item-1-0");
+    browser.press(ENTER);
+    browser.wait_for("the application opened", opened);
+    browser.shot("tv-handing-over.png");
+    browser.press(RETURN);
+    browser.wait_for("the home again", |document| document.contains("See all"));
+    browser.on("item-1-0");
+    browser.go(RIGHT, "item-1-1");
+    browser.press(ENTER);
+    browser.wait_for("the film's page", |document| {
+        document.contains("From the beginning")
+    });
+    browser.on("item-1-0");
+    browser.shot("tv-film.png");
+    browser.go(RIGHT, "item-1-1");
+    browser.press(ENTER);
+    browser.wait_for("the application opened again", opened);
+    browser.press(RETURN);
+    browser.wait_for("the film's page again", |document| {
+        document.contains("From the beginning")
+    });
+    browser.on("item-1-1");
+    browser.go(LEFT, "item-1-0");
+    browser.press(ENTER);
+    browser.wait_for("the application opened a third time", opened);
+
+    let asked =
+        |resume| format!(r#"{{"item":"km94","own":true,"platform":"tizen","resume":{resume}}}"#);
+    assert_eq!(
+        *posted.lock().expect("what was posted"),
+        [asked(true), asked(false), asked(true)]
+    );
 }
 
 #[test]
