@@ -40,6 +40,15 @@ tracing-subscriber.workspace = true
 [target.'cfg(unix)'.dependencies]
 nix.workspace = true
 
+# A task's processes are held in a job object, and killed as one.
+[target.'cfg(windows)'.dependencies]
+process-wrap = { version = "11.1.0", default-features = false, features = [
+  "creation-flags",
+  "job-object",
+  "kill-on-drop",
+  "tokio1",
+] }
+
 [dev-dependencies]
 # A fake server that speaks the pool's contract, for the agent's loop.
 axum.workspace = true
