@@ -14,6 +14,7 @@ use paapeos_core::model::Module;
 use paapeos_core::model::{time, Principal, Role};
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
+use paapeos_core::presentation::ui::Block;
 use paapeos_core::sections::{SectionCatalog, SectionDeclaration};
 use paapeos_core::session::SessionKind;
 use paapeos_core::session::SessionList;
@@ -978,17 +979,7 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Html {
                                 p id="program-hint" class="hint" { (cx.t("device.program_name_hint").replace("{approver}", &approver.name)) }
                             }
                             @if person.as_ref().map_or(approver.role, |p| p.role).may_act() {
-                                @match provider {
-                                    Some((name, session)) if session.fresh => {
-                                        p class="hint" { (cx.t("device.sso_fresh").replace("{provider}", name)) }
-                                    },
-                                    Some(_) => {},
-                                    None => {
-                                        label for="token" { (cx.t("device.confirm_token")) }
-                                        input id="token" name="token" type="password" autocomplete="current-password" aria-describedby="token-hint";
-                                        p id="token-hint" class="hint" { (cx.t("device.confirm_token_hint")) }
-                                    },
-                                }
+                                (proof_field(cx, provider.as_ref(), "device.confirm_token", "device.confirm_token_hint"))
                             }
                             @if *remembers && waiting.kind == SessionKind::Browser {
                                 div class="remember" {
@@ -1002,26 +993,134 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Html {
                                 button type="submit" name="decision" value="deny" class="button danger" { (icon("close")) span { (cx.t("device.deny")) } }
                             }
                         }
-                        @if let (true, Some((name, session))) = (approver.role.may_act(), provider) {
-                            @if !session.fresh {
-                                // A form of its own (forms do not nest): the
-                                // provider asks for the password again, and
-                                // the browser comes back here.
-                                form method="post" action="/login/sso" class="login" {
-                                    input type="hidden" name="next" value=(format!("/device?code={}", waiting.user_code));
-                                    input type="hidden" name="fresh" value="on";
-                                    @if session.remember {
-                                        input type="hidden" name="remember" value="on";
-                                    }
-                                    p class="hint" { (cx.t("device.sso_again_hint").replace("{provider}", name)) }
-                                    button type="submit" class="button" { (icon("key")) span { (cx.t("device.sso_again").replace("{provider}", name)) } }
-                                }
-                            }
+                        @if approver.role.may_act() {
+                            (sso_again(cx, provider.as_ref(), &format!("/device?code={}", waiting.user_code)))
                         }
                     }
                 } @else {
                     p class="note" { (cx.t("device.no_session")) }
                 }
+            },
+        }
+    };
+    layout_with(cx, title, 0, body)
+}
+
+/// The approver's own proof: nothing to type after a fresh sign-in at the
+/// provider, their token otherwise.
+fn proof_field(
+    cx: &Ctx,
+    provider: Option<&(String, ProviderSession)>,
+    label: &str,
+    hint: &str,
+) -> Html {
+    html! {
+        @match provider {
+            Some((name, session)) if session.fresh => {
+                p class="hint" { (cx.t("device.sso_fresh").replace("{provider}", name)) }
+            },
+            Some(_) => {},
+            None => {
+                label for="token" { (cx.t(label)) }
+                input id="token" name="token" type="password" autocomplete="current-password" aria-describedby="token-hint";
+                p id="token-hint" class="hint" { (cx.t(hint)) }
+            },
+        }
+    }
+}
+
+/// For a session of the provider that is not fresh: the button that signs
+/// in there again and comes back to `next`. A form of its own (forms do
+/// not nest): the provider asks for the password again.
+fn sso_again(cx: &Ctx, provider: Option<&(String, ProviderSession)>, next: &str) -> Html {
+    html! {
+        @if let Some((name, session)) = provider {
+            @if !session.fresh {
+                form method="post" action="/login/sso" class="login" {
+                    input type="hidden" name="next" value=(next);
+                    input type="hidden" name="fresh" value="on";
+                    @if session.remember {
+                        input type="hidden" name="remember" value="on";
+                    }
+                    p class="hint" { (cx.t("device.sso_again_hint").replace("{provider}", name)) }
+                    button type="submit" class="button" { (icon("key")) span { (cx.t("device.sso_again").replace("{provider}", name)) } }
+                }
+            }
+        }
+    }
+}
+
+/// What the page that invites a person's device shows (ADR 44).
+pub(crate) enum InviteView<'a> {
+    /// The operator's proof and the button.
+    Ask {
+        /// Whom the device will sign in as, with their role.
+        person: &'a Principal,
+        /// The approver's provider session, as on the approval page.
+        provider: Option<(String, ProviderSession)>,
+        /// Whether the caller can send the form: a browser session.
+        may_invite: bool,
+        /// The proof sent before was not accepted.
+        refused: bool,
+    },
+    /// The invitation, shown this once: its link and QR code.
+    Made {
+        /// Whom the device will sign in as.
+        person: &'a str,
+        /// The link, with the ticket in its fragment.
+        link: String,
+        /// When it stops working, in unix seconds.
+        expires_at: u64,
+    },
+    /// Something is wrong: the text key that says what.
+    Problem(&'static str),
+}
+
+/// The page where an operator invites a person's device by QR code.
+pub(crate) fn device_invite(cx: &Ctx, view: &InviteView) -> Html {
+    let title = cx.t("device.invite_title");
+    let body = html! {
+        (page_head(title, None))
+        @match view {
+            InviteView::Ask { person, provider, may_invite, refused } => {
+                p class="lead" {
+                    (cx.t("device.invite_lead")
+                        .replace("{role}", cx.t(&format!("role.{}", person.role.slug())))
+                        .replace("{person}", &person.name))
+                }
+                @if *refused {
+                    (state_note("state failed", "alert", cx.t("device.invite_proof"), None))
+                }
+                @if !*may_invite {
+                    p class="note" { (cx.t("device.no_session")) }
+                } @else if let Some(csrf) = cx.csrf() {
+                    @if provider.as_ref().is_none_or(|(_, session)| session.fresh) {
+                        form method="post" action=(crate::controllers::device::INVITE_PATH) class="login approve" {
+                            input type="hidden" name="csrf" value=(csrf);
+                            input type="hidden" name="person" value=(person.name);
+                            (proof_field(cx, provider.as_ref(), "device.invite_token", "device.invite_token_hint"))
+                            button type="submit" class="button primary" { (icon("devices")) span { (cx.t("device.invite_make")) } }
+                        }
+                    }
+                    (sso_again(cx, provider.as_ref(), &format!(
+                        "{}?for={}",
+                        crate::controllers::device::INVITE_PATH,
+                        person.name
+                    )))
+                }
+            },
+            InviteView::Made { person, link, expires_at } => {
+                (crate::render::block(cx, &Block::Secret {
+                    title: cx.t("device.invite_scan").replace("{person}", person),
+                    note: cx.t("device.invite_note")
+                        .replace("{person}", person)
+                        .replace("{time}", &format::timestamp(&time::rfc3339(*expires_at))),
+                    text: link.clone(),
+                    qr: true,
+                }))
+            },
+            InviteView::Problem(key) => {
+                (state_note("state failed", "alert", cx.t(key), None))
             },
         }
     };

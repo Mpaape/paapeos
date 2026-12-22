@@ -2530,3 +2530,103 @@ async fn media_requests_are_granted_to_one_live_viewer_device_only() {
     );
     assert_eq!(requests.0.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn only_an_operator_s_own_proof_invites_a_device_for_someone() {
+    let store = Arc::new(MemoryStore::default());
+    let server = server_with_people(&store, "[people.ana]\nrole = \"member\"\n").await;
+    let invite = |bearer: String, body: Value| {
+        let server = server.clone();
+        async move {
+            call(
+                &server,
+                "POST",
+                INVITE,
+                &[
+                    ("content-type", "application/json"),
+                    ("authorization", &format!("Bearer {bearer}")),
+                ],
+                &body.to_string(),
+            )
+            .await
+        }
+    };
+    let ana = serde_json::json!({ "person": "ana" });
+
+    // A program the operator approved is no proof, nor is a viewer's token.
+    let code = ask_for_a_code(&server, "laptop").await;
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let approved = decide_with(
+        &server,
+        &phone,
+        code["user_code"].as_str().unwrap(),
+        "approve",
+        "operator",
+        &format!("&token={OPERATOR}"),
+    )
+    .await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    let program = poll(&server, code["device_code"].as_str().unwrap())
+        .await
+        .json()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for bearer in [program, VIEWER.to_string()] {
+        let refused = invite(bearer, ana.clone()).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+        assert!(!refused.body.contains("/device/enrol#"));
+    }
+    // Nobody by that name, and a request that says both.
+    let nobody = invite(OPERATOR.into(), serde_json::json!({ "person": "zoe" })).await;
+    assert_eq!(nobody.status, StatusCode::FORBIDDEN, "{}", nobody.body);
+    let both = invite(
+        OPERATOR.into(),
+        serde_json::json!({ "person": "ana", "role": "operator" }),
+    )
+    .await;
+    assert_eq!(both.status, StatusCode::BAD_REQUEST, "{}", both.body);
+
+    // The page asks who asks: the cookie alone invites nobody.
+    let path = "/device/invite?for=ana";
+    let shown = call(&server, "GET", path, &[("cookie", &phone)], "").await;
+    assert_eq!(shown.status, StatusCode::OK, "{}", shown.body);
+    assert_eq!(shown.headers["cache-control"], "no-store");
+    assert!(
+        !shown.body.contains("/device/enrol#"),
+        "looking makes nothing"
+    );
+    let csrf = csrf_in(&shown.body);
+    let headers = [FORM, ("cookie", phone.as_str())];
+    for proof in ["", "&token=not-the-token", &format!("&token={VIEWER}")] {
+        let body = format!("csrf={csrf}&person=ana{proof}");
+        let refused = call(&server, "POST", "/device/invite", &headers, &body).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{proof}");
+        assert!(!refused.body.contains("/device/enrol#"), "{proof}");
+    }
+    let body = format!("csrf=forged&person=ana&token={OPERATOR}");
+    let forged = call(&server, "POST", "/device/invite", &headers, &body).await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    let (tv, _) = sign_in(&server, VIEWER, PHONE, true).await;
+    let viewer = call(&server, "GET", path, &[("cookie", &tv)], "").await;
+    assert_eq!(viewer.status, StatusCode::FORBIDDEN);
+
+    // With the operator's token it is made; a program that redeems it is
+    // the person themselves, not a program of theirs.
+    let made = invite(OPERATOR.into(), ana).await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    assert_eq!(made.headers["cache-control"], "no-store");
+    let url = made.json()["url"].as_str().unwrap().to_string();
+    let ticket = url.split_once('#').unwrap().1;
+    let redeemed = call(
+        &server,
+        "POST",
+        ENROL,
+        &[("content-type", "application/json")],
+        &serde_json::json!({ "ticket": ticket }).to_string(),
+    )
+    .await;
+    assert_eq!(redeemed.status, StatusCode::OK, "{}", redeemed.body);
+    assert_eq!(redeemed.json()["name"], "ana");
+    assert_eq!(redeemed.json()["role"], "member");
+}
