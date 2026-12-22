@@ -35,8 +35,10 @@ use paapeos_core::api::pool::{
     SessionRequest, SessionResponse, StartRequest, WorkRequest,
 };
 use paapeos_core::pool::{
-    AttemptKey, AttemptRef, MachineId, Outcome, RefusalKind, Registration, Sample, UpgradeMode,
+    validate_packages, AttemptKey, AttemptRef, MachineId, Outcome, RefusalKind, Registration,
+    Sample, UpgradeMode,
 };
+use paapeos_core::updates::packages::PackageReport;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -70,6 +72,9 @@ pub struct Agent {
     pub hidden: Vec<String>,
     /// What it announces as free processor time and memory.
     pub load: crate::facts::Load,
+    /// The root of the system whose packages it reports (`/` for this
+    /// machine), or `None` to report none after the start.
+    pub packages_root: Option<std::path::PathBuf>,
     /// How far the owner lets it ask for upgrades.
     pub upgrades: UpgradeMode,
 }
@@ -101,6 +106,17 @@ pub enum AgentError {
          joined again elsewhere; join again with a new enrolment token"
     )]
     Revoked(String),
+}
+
+/// The package report waiting for a heartbeat.
+#[derive(Default)]
+struct PackageOutbox {
+    /// Whether the server says it takes reports.
+    wanted: bool,
+    report: Option<PackageReport>,
+    /// The last heartbeat that carried the report failed: the next goes
+    /// without it, so that a report never keeps leases from being renewed.
+    hold: bool,
 }
 
 /// Why a session ended.
@@ -298,6 +314,7 @@ struct Session {
     /// The last sample taken, for the next heartbeat.
     sample: watch::Sender<Option<Sample>>,
     contact: Mutex<Contact>,
+    packages: Mutex<PackageOutbox>,
     /// Counts the times the server answered a heartbeat again after it had
     /// stopped answering: what waits to be sent goes at once, and the agent
     /// asks for work at once.
@@ -352,6 +369,7 @@ impl Session {
                 ..Contact::default()
             }),
             answers_again: watch::channel(0).0,
+            packages: Mutex::default(),
             upgrade: Mutex::new(None),
         });
         session.write_status();
@@ -526,6 +544,7 @@ impl Session {
 
     async fn heartbeats(self: Arc<Self>) {
         let _samples = AbortOnDrop(tokio::spawn(self.clone().samples()));
+        let _packages = AbortOnDrop(tokio::spawn(self.clone().package_reports()));
         // The first heartbeat carries a sample.
         let mut sampled = self.sample.subscribe();
         let _ = sampled.wait_for(Option::is_some).await;
@@ -573,6 +592,36 @@ impl Session {
         }
     }
 
+    fn outbox(&self) -> std::sync::MutexGuard<'_, PackageOutbox> {
+        self.packages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Leaves a package report for the next heartbeat when the server takes
+    /// them and one is due: apart from the heartbeats, since the package
+    /// manager may take long to answer.
+    async fn package_reports(self: Arc<Self>) {
+        let Some(root) = self.agent.packages_root.clone() else {
+            return;
+        };
+        let mut sent = None;
+        loop {
+            let changed = crate::packages::changed_at(&root);
+            if self.outbox().wanted && crate::packages::due(sent, changed, Instant::now()) {
+                if let Some(report) = crate::packages::current(&root).await {
+                    match validate_packages(&report) {
+                        Ok(()) => self.outbox().report = Some(report),
+                        Err(error) => tracing::warn!(%error, "the packages are not reported"),
+                    }
+                }
+                sent = Some((changed, Instant::now()));
+            }
+            let every = Duration::from_secs(self.timing().heartbeat_seconds.max(1));
+            tokio::time::sleep(every).await;
+        }
+    }
+
     async fn heartbeat(&self) {
         let held: Vec<AttemptRef> = {
             let table = self.lock_held();
@@ -597,9 +646,22 @@ impl Session {
             incarnation: self.incarnation,
             sample,
             held,
+            packages: {
+                let mut outbox = self.outbox();
+                if outbox.wanted && !outbox.hold {
+                    outbox.report.take()
+                } else {
+                    None
+                }
+            },
         };
         match self.agent.client.pool_heartbeat(&request).await {
             Ok(answer) => {
+                {
+                    let mut outbox = self.outbox();
+                    outbox.wanted = answer.wants_packages;
+                    outbox.hold = false;
+                }
                 *self
                     .timing
                     .lock()
@@ -634,6 +696,19 @@ impl Session {
                 self.contact(Ok(()));
             }
             Err(error) => {
+                // A server that could not take it now is sent it again; one
+                // that refused it gets the next report.
+                let again = matches!(
+                    error,
+                    ClientError::Unreachable(_)
+                        | ClientError::Timeout(_)
+                        | ClientError::Status { status: 500.., .. }
+                );
+                if let Some(report) = request.packages.filter(|_| again) {
+                    let mut outbox = self.outbox();
+                    outbox.report.get_or_insert(report);
+                    outbox.hold = true;
+                }
                 self.on_error(&error);
                 self.contact(Err(error.to_string()));
             }

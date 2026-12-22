@@ -36,6 +36,8 @@ enum Event {
         incarnation: u64,
         held: Vec<AttemptRef>,
     },
+    /// A heartbeat carried the packages (how many there are).
+    Packages(usize),
     Start(AttemptRef),
     Logs(AttemptRef, Vec<LogPiece>),
     Report(AttemptRef, Outcome),
@@ -209,6 +211,9 @@ async fn heartbeat(Axum(fake): Axum<Fake>, Json(body): Json<HeartbeatRequest>) -
     if fake.mode() == Mode::Unreachable {
         return unreachable();
     }
+    if let Some(report) = &body.packages {
+        fake.record(Event::Packages(report.packages.len()));
+    }
     fake.record(Event::Heartbeat {
         incarnation: body.incarnation,
         held: body.held.clone(),
@@ -236,6 +241,7 @@ async fn heartbeat(Axum(fake): Axum<Fake>, Json(body): Json<HeartbeatRequest>) -
         sample_ignored: false,
         timing: fake.timing(),
         upgrade: fake.upgrade.lock().unwrap().clone(),
+        wants_packages: true,
     })
     .into_response()
 }
@@ -392,6 +398,7 @@ impl Running {
             log_buffer_bytes: 1 << 20,
             hidden: vec![CREDENTIAL.into()],
             load: crate::facts::Load::Measured,
+            packages_root: Some(dir.0.join("system")),
             upgrades,
         });
         let (stop, shutdown) = watch::channel(false);
@@ -1101,6 +1108,55 @@ fn backoff_doubles_up_to_its_maximum() {
     }
     backoff.reset();
     assert!(backoff.wait() <= Duration::from_millis(1210));
+}
+
+#[tokio::test]
+async fn the_packages_are_reported_when_they_change_not_on_every_beat() {
+    let running = Running::start(Fake::default()).await;
+    let system = running.dir.0.join("system");
+    std::fs::create_dir_all(system.join("etc")).unwrap();
+    std::fs::create_dir_all(system.join("var/lib/dpkg")).unwrap();
+    std::fs::write(system.join("etc/os-release"), "ID=debian\n").unwrap();
+    let status = system.join("var/lib/dpkg/status");
+    let package =
+        |name: &str| format!("Package: {name}\nStatus: install ok installed\nVersion: 1\n\n");
+    std::fs::write(&status, package("a")).unwrap();
+    let reports = |fake: &Script| {
+        fake.events()
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Packages(count) => Some(count),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let beats = |fake: &Script| {
+        fake.events()
+            .iter()
+            .filter(|event| matches!(event, Event::Heartbeat { .. }))
+            .count()
+    };
+    running
+        .until(20, "a report", |fake| !reports(fake).is_empty())
+        .await;
+    let seen = beats(&running.fake);
+    running
+        .until(20, "more beats", |fake| beats(fake) >= seen + 3)
+        .await;
+    assert_eq!(reports(&running.fake), [1]);
+    // The database changes: its time moves, whatever the clock's grain.
+    std::fs::write(&status, package("a") + &package("b")).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&status)
+        .unwrap()
+        .set_modified(SystemTime::now() + Duration::from_secs(5))
+        .unwrap();
+    running
+        .until(20, "another report", |fake| reports(fake).len() == 2)
+        .await;
+    assert_eq!(reports(&running.fake), [1, 2]);
+    running.stop().await.unwrap();
 }
 
 /// How often work was asked for.
