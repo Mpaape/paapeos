@@ -20,6 +20,23 @@ pub enum Session {
     },
     /// A person must approve a new device credential.
     ApprovalRequired,
+    /// The server refused the saved credential, which was forgotten.
+    Revoked,
+}
+
+/// What the client does next about a server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Next {
+    /// No address is known: ask for one.
+    Ask,
+    /// Open the shell, with the credential if the server wants one.
+    Shell(Option<String>),
+    /// Ask for a code and wait for a person to approve it.
+    Approve,
+    /// Ask for the address again, saying this device was revoked.
+    Revoked,
+    /// Ask for the address again, saying what went wrong.
+    Failed(AuthError),
 }
 
 /// Errors while contacting the configured server.
@@ -44,6 +61,7 @@ pub fn logout(server: &str, vault: &impl Vault) -> Result<(), paapeos_desktop::v
 /// credential so the user can sign in again.
 pub async fn session(server: &str, vault: &impl Vault) -> Result<Session, AuthError> {
     let config = ClientConfig::new(server)?;
+    let mut refused = false;
     if let Some(token) = vault.load(config.base().as_str()).ok().flatten() {
         match Client::new(config.clone().with_token(token.clone()))?
             .whoami()
@@ -57,14 +75,54 @@ pub async fn session(server: &str, vault: &impl Vault) -> Result<Session, AuthEr
             }
             Ok(_) | Err(ClientError::Unauthorized(_)) => {
                 let _ = vault.forget(config.base().as_str());
+                refused = true;
             }
             Err(error) => return Err(error),
         }
     }
     match Client::new(config)?.whoami().await {
         Ok(identity) if identity.mode == "open" => Ok(Session::Open),
+        Ok(_) | Err(ClientError::Unauthorized(_)) if refused => Ok(Session::Revoked),
         Ok(_) | Err(ClientError::Unauthorized(_)) => Ok(Session::ApprovalRequired),
         Err(error) => Err(error),
+    }
+}
+
+/// Decides what to do about `server`: the remembered one when the client
+/// opens, or the one a person just gave (`asked`), who is then signing in
+/// and is not told of an earlier revocation.
+pub async fn next(server: Option<&str>, asked: bool, vault: &impl Vault) -> Next {
+    let Some(server) = server else {
+        return Next::Ask;
+    };
+    match session(server, vault).await {
+        Ok(Session::Open) => Next::Shell(None),
+        Ok(Session::SignedIn { credential, .. }) => Next::Shell(Some(credential)),
+        Ok(Session::Revoked) if !asked => Next::Revoked,
+        Ok(Session::Revoked | Session::ApprovalRequired) => Next::Approve,
+        Err(error) => Next::Failed(error),
+    }
+}
+
+/// After the server refused a request made with `credential`: asks it who
+/// this is, and forgets the saved credential only when it confirms it no
+/// longer accepts it. Returns whether it did: a network failure, or any
+/// other answer, keeps the credential.
+pub async fn confirm_revoked(server: &str, credential: &str, vault: &impl Vault) -> bool {
+    let Ok(client) = ClientConfig::new(server)
+        .and_then(|config| Client::new(config.with_token(credential.to_owned())))
+    else {
+        return false;
+    };
+    match client.whoami().await {
+        Ok(identity) if identity.signed_in => false,
+        Ok(_) | Err(ClientError::Unauthorized(_)) => {
+            // A record that cannot be removed now is refused again, and
+            // removed, at the next start.
+            let _ = logout(server, vault);
+            true
+        }
+        Err(_) => false,
     }
 }
 
@@ -221,6 +279,97 @@ mod tests {
     fn logout_rejects_invalid_server_addresses() {
         let vault = MemoryVault::default();
         assert!(logout("javascript:alert(1)", &vault).is_err());
+    }
+
+    /// A server that answers `whoami` as one in token mode: signed in for
+    /// `good`, refused for anything else.
+    async fn token_server() -> (String, tokio::task::JoinHandle<()>) {
+        use axum::http::{header::AUTHORIZATION, HeaderMap, StatusCode};
+        use axum::{response::IntoResponse, routing::get, Json, Router};
+
+        let app = Router::new().route(
+            "/api/v1/whoami",
+            get(|headers: HeaderMap| async move {
+                let token = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+                if token == Some("Bearer good") {
+                    Json(serde_json::json!({
+                        "mode": "token",
+                        "signed_in": true,
+                        "name": "owner/phone",
+                        "role": "operator"
+                    }))
+                    .into_response()
+                } else {
+                    let body = Json(serde_json::json!({"error": "sign in"}));
+                    (StatusCode::UNAUTHORIZED, body).into_response()
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}/", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (server, task)
+    }
+
+    /// An address nothing listens on.
+    async fn nobody() -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        format!("http://{}/", listener.local_addr().unwrap())
+    }
+
+    #[tokio::test]
+    async fn the_start_decision_for_each_state_of_the_remembered_server() {
+        let (server, task) = token_server().await;
+        let away = nobody().await;
+        let vault = MemoryVault::default();
+
+        // None remembered: the form.
+        assert_eq!(next(None, false, &vault).await, Next::Ask);
+
+        // Reachable, with a credential it accepts: the shell.
+        vault.store(&server, "good").unwrap();
+        assert_eq!(
+            next(Some(&server), false, &vault).await,
+            Next::Shell(Some("good".into()))
+        );
+
+        // Unreachable: the form, and the credential is kept.
+        vault.store(&away, "good").unwrap();
+        assert!(matches!(
+            next(Some(&away), false, &vault).await,
+            Next::Failed(ClientError::Unreachable(_))
+        ));
+        assert_eq!(vault.load(&away).unwrap().as_deref(), Some("good"));
+
+        // Revoked: said once, and the credential is forgotten.
+        vault.store(&server, "revoked").unwrap();
+        assert_eq!(next(Some(&server), false, &vault).await, Next::Revoked);
+        assert_eq!(vault.load(&server).unwrap(), None);
+        assert_eq!(next(Some(&server), false, &vault).await, Next::Approve);
+
+        // A person signing in again is asked for approval at once.
+        vault.store(&server, "revoked").unwrap();
+        assert_eq!(next(Some(&server), true, &vault).await, Next::Approve);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn only_a_confirmed_refusal_forgets_the_credential() {
+        let (server, task) = token_server().await;
+        let away = nobody().await;
+        let vault = MemoryVault::default();
+        vault.store(&server, "good").unwrap();
+        vault.store(&away, "good").unwrap();
+
+        assert!(!confirm_revoked(&server, "good", &vault).await);
+        assert!(!confirm_revoked(&away, "good", &vault).await);
+        assert_eq!(vault.load(&server).unwrap().as_deref(), Some("good"));
+        assert_eq!(vault.load(&away).unwrap().as_deref(), Some("good"));
+
+        assert!(confirm_revoked(&server, "revoked", &vault).await);
+        assert_eq!(vault.load(&server).unwrap(), None);
+        assert_eq!(vault.load(&away).unwrap().as_deref(), Some("good"));
+        task.abort();
     }
 
     #[tokio::test]

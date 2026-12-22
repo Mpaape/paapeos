@@ -79,6 +79,14 @@ impl AndroidVault {
     }
 }
 
+impl AndroidVault {
+    /// The private directory the records are in, excluded from backups.
+    #[must_use]
+    pub fn directory(&self) -> &std::path::Path {
+        &self.0.directory
+    }
+}
+
 impl Vault for AndroidVault {
     fn load(&self, server: &str) -> std::result::Result<Option<String>, VaultError> {
         self.0.load(server)
