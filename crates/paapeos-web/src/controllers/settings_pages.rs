@@ -85,7 +85,7 @@ fn roster_reader(caller: &Caller) -> bool {
 }
 
 fn roster_key_visible(key: &str, roster_reader: bool) -> bool {
-    roster_reader || !key.starts_with("people.")
+    roster_reader || !paapeos_core::settings::names_people(key)
 }
 
 fn refused() -> Response {
