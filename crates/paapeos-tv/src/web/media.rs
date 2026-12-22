@@ -3,7 +3,8 @@ use super::{js, net, tr};
 use crate::draw::Band;
 use crate::media::{Catalog, Control, Items, Target, Ticket};
 use crate::page::{Item, Leads, Part, Row, Shape};
-use js_sys::{Array, Object, Reflect};
+use crate::player;
+use js_sys::{Array, Function, Object, Reflect};
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -228,19 +229,31 @@ fn clear_subtitle() {
     });
 }
 
-fn listen(player: &JsValue, shown: u32) -> Result<(), String> {
-    let completed = Closure::<dyn FnMut()>::new(|| {
-        if let Ok(player) = avplay() {
-            let _ = js::call(&player, "stop", &[]);
+/// Leaves a film that ended by itself, for the page it was opened from. The
+/// player says so from inside its own listener, which leaving takes down, so
+/// this waits for that call to return.
+fn ended(shown: u32, why: Option<&'static str>) {
+    spawn_local(async move {
+        js::sleep(0).await;
+        if super::with(|app| app.shown == shown).unwrap_or(false) {
+            super::back();
+            if let Some(why) = why {
+                super::with(|app| app.say(why));
+            }
         }
-        STREAM.with(|stream| stream.borrow_mut().take());
-        clear_subtitle();
-        super::with(|app| app.say("Playback finished. Return goes back to the library."));
     });
-    let error = Closure::<dyn FnMut()>::new(|| {
-        STREAM.with(|stream| stream.borrow_mut().take());
-        clear_subtitle();
-        super::with(|app| app.say("Playback failed. Return goes back to the library."));
+}
+
+fn listen(player: &JsValue, shown: u32) -> Result<(), String> {
+    let completed = Closure::<dyn FnMut()>::new(move || ended(shown, None));
+    let error = Closure::<dyn FnMut()>::new(move || {
+        ended(
+            shown,
+            Some(tr(
+                "The film stopped: the television's player reported an error.",
+                "O filme parou: o player da TV informou um erro.",
+            )),
+        );
     });
     let subtitle =
         Closure::<dyn FnMut(JsValue, JsValue)>::new(move |duration: JsValue, text: JsValue| {
@@ -314,9 +327,180 @@ fn video_element() -> Option<web_sys::HtmlVideoElement> {
         .ok()
 }
 
-async fn browser_play(ticket: &Ticket, shown: u32) -> Result<Vec<Band>, String> {
+/// Where a film is, in milliseconds, how long it is, and whether it waits.
+struct Moment {
+    at: f64,
+    length: f64,
+    paused: bool,
+}
+
+fn moment() -> Option<Moment> {
+    if let Some(video) = video_element().filter(|video| !video.hidden()) {
+        return Some(Moment {
+            at: video.current_time() * 1000.0,
+            length: video.duration() * 1000.0,
+            paused: video.paused(),
+        });
+    }
+    let player = avplay().ok()?;
+    let read = |method| {
+        js::call(&player, method, &[])
+            .ok()
+            .and_then(|value| value.as_f64())
+            .unwrap_or(0.0)
+    };
+    let state = js::call(&player, "getState", &[]).ok()?.as_string()?;
+    matches!(state.as_str(), "PLAYING" | "PAUSED").then(|| Moment {
+        at: read("getCurrentTime"),
+        length: read("getDuration"),
+        paused: state == "PAUSED",
+    })
+}
+
+/// Whether the film waits for somebody to go on.
+pub(super) fn paused() -> bool {
+    moment().is_some_and(|moment| moment.paused)
+}
+
+/// Says where the film is, and shows or hides what is over it.
+pub(super) fn tell() {
+    let Some(moment) = moment() else {
+        return;
+    };
+    super::with(|app| {
+        for (id, ms) in [("film-at", moment.at), ("film-length", moment.length)] {
+            if let Some(element) = app.element(id) {
+                element.set_text_content(Some(&player::clock(ms)));
+            }
+        }
+        if let Some(done) = app.element("film-done") {
+            let share = player::share(moment.at, moment.length);
+            let _ = done.style().set_property("width", &format!("{share:.2}%"));
+        }
+        let visible = app.controls.visible(super::now(), moment.paused);
+        app.mark("quiet", !visible);
+        app.mark("paused", moment.paused);
+    });
+}
+
+/// Keeps what is over the film true for as long as it is on the screen.
+pub(super) fn follow(shown: u32) {
+    spawn_local(async move {
+        while super::with(|app| app.shown == shown).unwrap_or(false) {
+            tell();
+            js::sleep(500).await;
+        }
+    });
+}
+
+/// The controls every film has; the first one is in focus.
+fn transport(title: &str) -> Band {
+    row(
+        title.to_owned(),
+        [
+            (tr("Pause / resume", "Pausar / continuar"), Control::Toggle),
+            (
+                tr("Back 10 s", "Voltar 10 s"),
+                Control::Jump(-player::BACK_MS),
+            ),
+            (tr("On 30 s", "Avançar 30 s"), Control::Jump(player::ON_MS)),
+        ]
+        .into_iter()
+        .map(|(label, control)| link(label.to_owned(), Leads::Playback(control)))
+        .collect(),
+    )
+}
+
+/// A language as the viewer calls it, from the code a file carries (`eng`,
+/// `pt-BR`); `None` when the file does not say, or says something no
+/// language has.
+fn language(code: &str) -> Option<String> {
+    if code.is_empty() || matches!(code, "und" | "mis" | "mul" | "zxx") {
+        return None;
+    }
+    let names = js::global(&["Intl", "DisplayNames"])?
+        .dyn_into::<Function>()
+        .ok()?;
+    let options = Object::new();
+    Reflect::set(&options, &"type".into(), &"language".into()).ok()?;
+    let arguments = Array::of2(&tr("en", "pt-BR").into(), &options);
+    let names = Reflect::construct(&names, &arguments).ok()?;
+    let name = js::call(&names, "of", &[code.into()]).ok()?.as_string()?;
+    let mut letters = name.chars();
+    let first = letters.next()?;
+    (name != code).then(|| first.to_uppercase().chain(letters).collect())
+}
+
+/// What the player found in the file besides the picture, as controls.
+fn tracks(player: &JsValue) -> Vec<Band> {
+    let mut audio = Vec::new();
+    let mut subtitles = Vec::new();
+    let found = js::call(player, "getTotalTrackInfo", &[]).ok();
+    for track in found
+        .as_ref()
+        .and_then(|found| found.dyn_ref::<Array>())
+        .into_iter()
+        .flat_map(Array::iter)
+    {
+        let Some(index) = js::member(&track, "index")
+            .and_then(|v| v.as_f64())
+            .filter(|v| *v >= 0.0 && *v <= f64::from(i32::MAX))
+        else {
+            continue;
+        };
+        let index = index as i32;
+        let info = js::text(&track, "extra_info")
+            .and_then(|info| serde_json::from_str::<serde_json::Value>(&info).ok())
+            .unwrap_or_default();
+        let spoken = ["language", "track_lang"]
+            .into_iter()
+            .find_map(|key| language(info.get(key)?.as_str()?.trim()));
+        match js::text(&track, "type").as_deref() {
+            Some("AUDIO") => {
+                let channels = info.get("channels").and_then(|v| match v {
+                    serde_json::Value::String(text) => text.parse().ok(),
+                    number => number.as_u64().and_then(|n| u32::try_from(n).ok()),
+                });
+                let otherwise = format!("{} {}", tr("Track", "Faixa"), audio.len() + 1);
+                audio.push(link(
+                    player::sound(spoken.as_deref(), channels, &otherwise),
+                    Leads::Playback(Control::Audio(index)),
+                ));
+            }
+            Some("TEXT") => {
+                let otherwise = format!("{} {}", tr("Track", "Faixa"), subtitles.len() + 1);
+                subtitles.push(link(
+                    spoken.unwrap_or(otherwise),
+                    Leads::Playback(Control::Subtitle(index)),
+                ));
+            }
+            _ => {}
+        }
+    }
+    let mut bands = Vec::new();
+    // One sound is no choice.
+    if audio.len() > 1 {
+        bands.push(row(tr("Sound", "Áudio").into(), audio));
+    }
+    if !subtitles.is_empty() {
+        subtitles.insert(
+            0,
+            link(
+                tr("Off", "Desativar").into(),
+                Leads::Playback(Control::NoSubtitles),
+            ),
+        );
+        bands.push(row(tr("Subtitles", "Legendas").into(), subtitles));
+    }
+    bands
+}
+
+fn cancelled() -> String {
+    tr("Playback was cancelled.", "Reprodução cancelada.").to_owned()
+}
+
+async fn browser_play(ticket: &Ticket, title: &str, shown: u32) -> Result<Vec<Band>, String> {
     let video = video_element().ok_or_else(|| "Missing video surface.".to_owned())?;
-    video.set_hidden(false);
     video.set_src(&ticket.path);
     let failed = || {
         tr(
@@ -328,36 +512,44 @@ async fn browser_play(ticket: &Ticket, shown: u32) -> Result<Vec<Band>, String> 
     let promise = video.play().map_err(|_| failed())?;
     let result = js::within(20_000, wasm_bindgen_futures::JsFuture::from(promise)).await;
     if !super::with(|app| app.shown == shown).unwrap_or(false) {
-        return Err("Playback cancelled.".into());
+        return Err(cancelled());
     }
     if !matches!(result, Some(Ok(_))) {
         stop();
         return Err(failed());
     }
-    Ok(vec![row(
-        tr("Playback", "Reprodução").into(),
-        vec![link(
-            tr("Pause / resume", "Pausar / continuar").into(),
-            Leads::Playback(Control::Toggle),
-        )],
-    )])
+    video.set_hidden(false);
+    Ok(vec![transport(title)])
 }
 
-pub(super) async fn start(server: &str, ticket: Ticket, shown: u32) -> Result<Vec<Band>, String> {
+/// Opens a film and gives its controls once it moves: until then the page it
+/// was chosen from stays on the screen, so there is no black in between.
+pub(super) async fn start(
+    server: &str,
+    ticket: Ticket,
+    title: &str,
+    shown: u32,
+) -> Result<Vec<Band>, String> {
     if ticket.cookie.is_empty() {
-        return browser_play(&ticket, shown).await;
+        return browser_play(&ticket, title, shown).await;
     }
+    let here = || super::with(|app| app.shown == shown).unwrap_or(false);
     let player = avplay()?;
     let stream = net::playback_stream(server, &ticket.path, &ticket.cookie).await?;
-    if !super::with(|app| app.shown == shown).unwrap_or(false) {
-        return Err("Playback cancelled.".to_owned());
+    if !here() {
+        return Err(cancelled());
     }
     let url = stream.url.clone();
     let cookie = stream.cookie.clone();
     STREAM.with(|slot| *slot.borrow_mut() = Some(stream));
     let result = async {
-        js::call(&player, "open", &[url.into()])
-            .map_err(|_| "The player could not open the stream.".to_owned())?;
+        js::call(&player, "open", &[url.into()]).map_err(|_| {
+            tr(
+                "The player could not open the film.",
+                "O player não conseguiu abrir o filme.",
+            )
+            .to_owned()
+        })?;
         listen(&player, shown)?;
         js::call(
             &player,
@@ -365,10 +557,17 @@ pub(super) async fn start(server: &str, ticket: Ticket, shown: u32) -> Result<Ve
             &["COOKIE".into(), cookie.into()],
         )
         .map_err(|_| "The player could not accept the playback credential.".to_owned())?;
+        // The whole screen, with the picture in its own shape: without a
+        // method the player stretches it to the rectangle.
         js::call(
             &player,
             "setDisplayRect",
-            &[0.into(), 0.into(), 1920.into(), 750.into()],
+            &player::WHOLE_SCREEN.map(JsValue::from),
+        )?;
+        js::call(
+            &player,
+            "setDisplayMethod",
+            &["PLAYER_DISPLAY_MODE_LETTER_BOX".into()],
         )?;
         js::within(
             20_000,
@@ -382,75 +581,91 @@ pub(super) async fn start(server: &str, ticket: Ticket, shown: u32) -> Result<Ve
             }),
         )
         .await
-        .ok_or_else(|| "The player did not prepare the stream in time.".to_owned())?
-        .map_err(|_| "The player could not prepare the stream.".to_owned())?;
-        if !super::with(|app| app.shown == shown).unwrap_or(false) {
-            return Err("Playback cancelled.".to_owned());
+        .ok_or_else(|| {
+            tr(
+                "The player did not get the film ready in time.",
+                "O player não preparou o filme a tempo.",
+            )
+            .to_owned()
+        })?
+        .map_err(|_| {
+            tr(
+                "The player could not get the film ready.",
+                "O player não conseguiu preparar o filme.",
+            )
+            .to_owned()
+        })?;
+        if !here() {
+            return Err(cancelled());
         }
-        js::call(&player, "play", &[])
-            .map_err(|_| "The player could not start playback.".to_owned())?;
-        let mut bands = vec![row(
-            tr("Playback", "Reprodução").into(),
-            vec![link(
-                tr("Pause / resume", "Pausar / continuar").into(),
-                Leads::Playback(Control::Toggle),
-            )],
-        )];
-        let mut audio = Vec::new();
-        let mut subtitles = vec![link(
-            tr("Off", "Desativar").into(),
-            Leads::Playback(Control::NoSubtitles),
-        )];
-        if let Ok(tracks) = js::call(&player, "getTotalTrackInfo", &[]) {
-            if let Some(tracks) = tracks.dyn_ref::<Array>() {
-                for track in tracks.iter() {
-                    let Some(index) = js::member(&track, "index")
-                        .and_then(|v| v.as_f64())
-                        .filter(|v| *v >= 0.0 && *v <= f64::from(i32::MAX))
-                    else {
-                        continue;
-                    };
-                    let index = index as i32;
-                    let kind = js::text(&track, "type").unwrap_or_default();
-                    let info = js::text(&track, "extra_info")
-                        .and_then(|info| serde_json::from_str::<serde_json::Value>(&info).ok());
-                    let lang = info
-                        .as_ref()
-                        .and_then(|v| v.get("language").or_else(|| v.get("track_lang")))
-                        .and_then(|v| v.as_str())
-                        .filter(|v| !v.is_empty());
-                    let label = lang.map_or_else(
-                        || format!("Track {}", index + 1),
-                        |lang| format!("{lang} ({})", index + 1),
-                    );
-                    match kind.as_str() {
-                        "AUDIO" => audio.push(link(label, Leads::Playback(Control::Audio(index)))),
-                        "TEXT" => {
-                            subtitles.push(link(label, Leads::Playback(Control::Subtitle(index))))
-                        }
-                        _ => {}
-                    }
-                }
+        js::call(&player, "play", &[]).map_err(|_| {
+            tr(
+                "The player could not start the film.",
+                "O player não conseguiu iniciar o filme.",
+            )
+            .to_owned()
+        })?;
+        // The picture comes a moment after the call.
+        for _ in 0..50 {
+            if moment().is_some_and(|moment| moment.at > 0.0) || !here() {
+                break;
             }
+            js::sleep(100).await;
         }
-        if !audio.is_empty() {
-            bands.push(row("Audio".into(), audio));
+        if !here() {
+            return Err(cancelled());
         }
-        if subtitles.len() > 1 {
-            bands.push(row(tr("Subtitles", "Legendas").into(), subtitles));
-        }
+        let mut bands = vec![transport(title)];
+        bands.extend(tracks(&player));
         Ok(bands)
     }
     .await;
-    if result.is_err() && super::with(|app| app.shown == shown).unwrap_or(false) {
+    if result.is_err() && here() {
         stop();
     }
     result
 }
 
+/// Moves in the film. Past either end the player refuses, and the film goes
+/// on where it is.
+fn jump(player: JsValue, by: i32) {
+    let method = if by < 0 {
+        "jumpBackward"
+    } else {
+        "jumpForward"
+    };
+    spawn_local(async move {
+        let there = js::answered(|ok, fail| {
+            js::call(
+                &player,
+                method,
+                &[
+                    by.unsigned_abs().into(),
+                    ok.clone().into(),
+                    fail.clone().into(),
+                ],
+            )
+            .map(drop)
+        });
+        let _ = js::within(10_000, there).await;
+        tell();
+    });
+}
+
 pub(super) fn control(control: Control) -> Result<(), String> {
     if let Some(video) = video_element().filter(|v| !v.hidden()) {
-        if video.paused() {
+        let play = match control {
+            Control::Toggle => video.paused(),
+            Control::Resume => true,
+            Control::Pause => false,
+            Control::Jump(by) => {
+                let at = video.current_time() + f64::from(by) / 1000.0;
+                video.set_current_time(at.max(0.0));
+                return Ok(());
+            }
+            Control::Audio(_) | Control::Subtitle(_) | Control::NoSubtitles => return Ok(()),
+        };
+        if play {
             let _promise = video.play().map_err(|e| js::describe(&e))?;
         } else {
             video.pause().map_err(|e| js::describe(&e))?;
@@ -459,15 +674,16 @@ pub(super) fn control(control: Control) -> Result<(), String> {
     }
     let player = avplay()?;
     match control {
-        Control::Toggle => {
-            let state = js::call(&player, "getState", &[])?.as_string();
-            let method = if state.as_deref() == Some("PLAYING") {
-                "pause"
-            } else {
-                "play"
-            };
-            js::call(&player, method, &[])?;
+        Control::Toggle | Control::Pause | Control::Resume => {
+            let playing =
+                js::call(&player, "getState", &[])?.as_string().as_deref() == Some("PLAYING");
+            match (&control, playing) {
+                (Control::Pause, false) | (Control::Resume, true) => {}
+                (_, true) => drop(js::call(&player, "pause", &[])?),
+                (_, false) => drop(js::call(&player, "play", &[])?),
+            }
         }
+        Control::Jump(by) => jump(player, by),
         Control::Audio(index) => {
             js::call(&player, "setSelectTrack", &["AUDIO".into(), index.into()])?;
         }

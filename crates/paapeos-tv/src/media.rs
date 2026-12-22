@@ -36,6 +36,12 @@ pub enum Target {
 pub enum Control {
     /// Pause or resume playback.
     Toggle,
+    /// Pause it.
+    Pause,
+    /// Go on with it.
+    Resume,
+    /// Go back (negative) or on by so many milliseconds.
+    Jump(i32),
     /// Select the audio track by its native index.
     Audio(i32),
     /// Select the subtitle track by its native index.

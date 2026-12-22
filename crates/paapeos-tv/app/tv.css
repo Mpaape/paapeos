@@ -210,17 +210,36 @@ body:has(.menu) #title { margin-left: -0.55rem; }
 .result.running .state, .result.waiting .state { color: var(--degraded); }
 .result.absent .state, .result.not-asked .state { color: var(--unknown); }
 
-/* Leave the upper part of the page to the native video plane during playback. */
-#native-video, #subtitle { display: none; }
+/* A film has the whole screen, in its own shape. What is said over it comes
+   with a key and goes by itself (src/player.rs). The page behind it is clear,
+   because a television draws its player under the page. */
+#native-video, #subtitle, #film { display: none; }
+#native-video, #browser-video { border: 0; }
 html.playing, html.playing body { background: transparent; }
-html.playing #native-video { display: block; position: absolute; left: 0; top: 0; width: 100vw; height: 69.444vh; }
-html.playing #subtitle { display: block; position: absolute; top: 60vh; left: 8vw; right: 8vw; text-align: center; color: white; text-shadow: 1px 1px 4px black; white-space: pre-line; pointer-events: none; }
-html.playing body { padding-top: 0; padding-bottom: 1rem; }
+html.playing body { padding: 0; }
+html.playing #native-video { display: block; position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; }
+#browser-video:not([hidden]) { display: block; position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; object-fit: contain; background: #000; }
 html.playing #top { display: none; }
-html.playing #view { margin-top: 69.444vh; background: var(--ground); }
-html.playing #hint { background: var(--ground); }
-html.playing .poster { min-height: 4.4rem; width: 18rem; padding: 1rem; background: var(--raised); }
-html.playing .poster h3 { font-size: 1.4rem; }
+html.playing #view { position: fixed; left: 0; right: 0; bottom: 0; margin: 0; padding: 6rem 4.8rem 4rem;
+  background: linear-gradient(0deg, #050912f7 60%, #05091200); transition: opacity 0.25s ease-out; }
+html.playing #hint { position: fixed; left: 4.8rem; bottom: 1.3rem; transition: opacity 0.25s ease-out; }
+html.quiet #view, html.quiet #hint { opacity: 0; }
+html.playing #film { display: flex; align-items: center; gap: 1.4rem; margin-bottom: 0.7rem; font: 600 1.25rem "Consolas", monospace; }
+#film-line { flex: 1; height: 0.4rem; background: #ffffff33; }
+#film-done { width: 0; height: 100%; background: var(--accent); }
+html.paused #film-done { background: #ff3865; }
+html.playing .row .track { padding: 0.55rem 0; }
+html.playing .poster { width: auto; min-height: 0; padding: 0.75rem 1.5rem; background: var(--raised); }
+html.playing .poster h3 { font-size: 1.35rem; white-space: nowrap; }
+html.playing #subtitle { display: block; position: fixed; bottom: 32rem; left: 8vw; right: 8vw; text-align: center; font-size: 2.5rem; line-height: 1.25; color: white; text-shadow: 0 0 0.3rem black, 0.1rem 0.1rem 0.4rem black; white-space: pre-line; pointer-events: none; transition: bottom 0.25s ease-out; }
+html.quiet #subtitle { bottom: 4rem; }
+
+/* The next screen is on its way: the one before it stays, under a line that
+   moves. It waits a moment, so a quick answer shows none. */
+html.busy::after { content: ""; position: fixed; left: 0; top: 0; width: 30vw; height: 0.25rem; background: var(--accent);
+  opacity: 0; animation: seen 0s 0.35s forwards, along 1.1s 0.35s ease-in-out infinite alternate; }
+@keyframes seen { to { opacity: 1; } }
+@keyframes along { from { transform: translateX(0); } to { transform: translateX(70vw); } }
 
 /* A title has one decision. The cover and synopsis remain visible while
    the remote moves between cancel and confirm. */
@@ -250,8 +269,5 @@ body:has(.menu) #top { height: 2.25rem; }
 #request-query { background:#020a18; color:var(--ink); border: 0; border-bottom: 0.16rem solid var(--accent); width:100%; margin-top:1.8rem; padding:1rem; font-size:1.65rem; }
 #request-query:focus { outline:0.16rem solid var(--accent); }
 #bands .notice:has(#request-query) { margin: 6rem 0 1rem; width:48rem; text-align:left; border-radius:0; background:#070f20ea; padding:2rem; }
-#browser-video:not([hidden]) { display:block; position:fixed; inset:0; width:100vw; height:100vh; object-fit:contain; background:#000; z-index:10; }
-html.playing:has(#browser-video:not([hidden])) #view,
-html.playing:has(#browser-video:not([hidden])) #hint { visibility:hidden; }
 
 .poster.illustrated .subtitle { display: none; }
