@@ -58,6 +58,7 @@ a new status.
 | [49](0049-access-to-services.md) | Who reaches each service, app and link | 2026-12-22 | Proposed |
 | [50](0050-playing-games.md) | Playing games: hand over to the products that play them | 2026-12-22 | Proposed |
 | [52](0052-what-a-program-of-ones-own-reads.md) | What a program of one's own reads | 2026-12-22 | Proposed |
+
 ## Writing a new record
 
 1. Copy [template.md](template.md) to `NNNN-short-title.md`, with the next
