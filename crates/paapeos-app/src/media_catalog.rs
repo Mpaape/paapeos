@@ -16,7 +16,7 @@ impl Service {
         role.may_read() || (role.for_people() && self.view.is_some())
     }
 
-    fn allowed(&self, asker: &Asker) -> ProviderResult<()> {
+    pub(crate) fn allowed(&self, asker: &Asker) -> ProviderResult<()> {
         if asker
             .principal()
             .is_some_and(|who| self.browses_media(who.role))
@@ -55,7 +55,7 @@ impl Service {
         })
     }
 
-    fn catalog_source(&self, source: &str) -> ProviderResult<&dyn MediaProvider> {
+    pub(crate) fn catalog_source(&self, source: &str) -> ProviderResult<&dyn MediaProvider> {
         self.providers
             .media
             .iter()

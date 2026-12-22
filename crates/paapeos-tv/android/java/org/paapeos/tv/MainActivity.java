@@ -28,6 +28,17 @@ public final class MainActivity extends Activity {
 
     private WebView webView;
 
+    /**
+     * What opens an application: its television entry, which may be its only
+     * one, or else the one it has for every device.
+     */
+    private Intent launchIntent(String packageName) {
+        Intent television = getPackageManager().getLeanbackLaunchIntentForPackage(packageName);
+        return television != null
+                ? television
+                : getPackageManager().getLaunchIntentForPackage(packageName);
+    }
+
     /** What the page calls, by the name `paapeosAndroid`. */
     public final class Bridge {
         @JavascriptInterface
@@ -64,8 +75,7 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean isInstalled(String packageName) {
-            return packageName != null
-                    && getPackageManager().getLaunchIntentForPackage(packageName) != null;
+            return packageName != null && launchIntent(packageName) != null;
         }
 
         @JavascriptInterface
@@ -73,7 +83,7 @@ public final class MainActivity extends Activity {
             if (packageName == null || packageName.isEmpty()) {
                 return false;
             }
-            final Intent intent = getPackageManager().getLaunchIntentForPackage(packageName);
+            final Intent intent = launchIntent(packageName);
             if (intent == null) {
                 return false;
             }

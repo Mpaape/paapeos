@@ -3542,6 +3542,7 @@ dependencies = [
  "paapeos-provenance",
  "rcgen",
  "reqwest",
+ "roxmltree",
  "rustls",
  "rustls-pki-types",
  "serde",
@@ -3553,6 +3554,7 @@ dependencies = [
  "tokio-rustls",
  "toml",
  "url",
+ "wakey",
  "webpki-roots",
  "x509-parser",
 ]
@@ -5698,6 +5700,16 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "wakey"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c896a3efca4a0d8c236f12b1326f7f99226053382e89c2fee1e73ecc418d0922"
+dependencies = [
+ "arrayvec",
+ "hex",
+]
 
 [[package]]
 name = "walkdir"

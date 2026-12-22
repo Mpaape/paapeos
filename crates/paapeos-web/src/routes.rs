@@ -3,9 +3,10 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, catalog, comms, contract, credentials, device, files, games, home, install,
-    mcp, media_catalog, media_requests, messages, network, pages, personal, pool, projects,
-    security, session, settings_pages, sso, study, system, topology, updates, workloads,
+    actions, api, apps, catalog, comms, contract, credentials, device, files, games, gaming, home,
+    install, mcp, media_catalog, media_requests, media_watch, messages, network, pages, personal,
+    pool, projects, security, session, settings_pages, sso, study, system, topology, updates,
+    workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -1269,6 +1270,9 @@ fn core_catalog() -> Vec<Route> {
         route("GET", "/api/v1/media/catalog", Api, "Libraries available for direct playback", || get(media_catalog::catalog)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/catalog/{source}/{library}", Api, "A page of playable media", || get(media_catalog::items)).with(Access::Act).for_members(),
         route("POST", "/api/v1/media/catalog/{source}/play", Api, "Open a direct-play stream with a device-scoped authorization", || post(media_catalog::play)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/players", Api, "The devices that can play for each media source, and its applications", || get(media_watch::players)).with(Access::Act).for_members(),
+        route("POST", "/api/v1/media/catalog/{source}/watch", Api, "Play a title in the media server's own application, on this device or another", || post(media_watch::watch)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/watch/{id}", Api, "Where a title asked for with watch stands, for whoever asked", || get(media_watch::status)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/stream/{id}", Api, "Media bytes; requires the stream-specific authorization cookie", || get(media_catalog::stream)).with(Access::Public),
         route(
             "GET",
@@ -1723,6 +1727,38 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/api/v1/games/{service}/{id}/cover",
+            Api,
+            "The cover the library holds of a game, through the server",
+            || get(games::cover),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/games/computers",
+            Api,
+            "The gaming computers: off, free or busy, the apps declared, whether one is being woken and whether the caller may wake it (ADR 50)",
+            || get(gaming::computers),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/games/computers/ui",
+            Api,
+            "The gaming computers as a screen of generic blocks, with Wake and Play",
+            || get(gaming::computers_ui),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/games/computers/{id}/play",
+            Page,
+            "What to open on this device to play ?app=N of a gaming computer: it names the program, and no address or command (ADR 50)",
+            || get(gaming::play),
+        )
+        .for_members(),
+        route(
+            "GET",
             "/api/v1/projects",
             Api,
             "The projects: each repository's roadmap, open issues with where they are, pull requests with their checks, releases, and what waits for the owner (ADR 37)",
@@ -2131,6 +2167,29 @@ fn core_catalog() -> Vec<Route> {
         )
         .with(Access::Act),
         route(
+            "PUT",
+            "/api/v1/pool/bundles/{digest}",
+            Api,
+            "A piece of an input bundle, named sha256:<hex> (?offset=, &last=true with the last), at most 1 MiB; operator only, audited",
+            || put(pool::put_bundle),
+        )
+        .with(Access::Act),
+        route(
+            "GET",
+            "/api/v1/pool/bundles",
+            Api,
+            "The input bundles the server keeps, with their size and whether they are complete",
+            || get(pool::bundles),
+        ),
+        route(
+            "DELETE",
+            "/api/v1/pool/bundles/{digest}",
+            Api,
+            "Remove an input bundle no unfinished task names; operator only, audited",
+            || delete(pool::delete_bundle),
+        )
+        .with(Access::Act),
+        route(
             "POST",
             "/api/v1/pool/join",
             Api,
@@ -2184,6 +2243,14 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "A piece of a file the machine's current attempt left (?task=&generation=&machine=&incarnation=&name=&offset=, &sha256= with the last), at most 1 MiB",
             || put(pool::put_artifact),
+        )
+        .with(Access::Machine),
+        route(
+            "GET",
+            "/api/v1/pool/attempts/bundles/{digest}",
+            Api,
+            "An input bundle named by the machine's current attempt, as a download",
+            || get(pool::attempt_bundle),
         )
         .with(Access::Machine),
         route(

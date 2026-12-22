@@ -40,6 +40,10 @@ flate2.workspace = true
 tar.workspace = true
 futures.workspace = true
 paapeos-core.workspace = true
+# Gaming computers (ADR 50): Sunshine's XML, and the magic packet that wakes
+# one.
+roxmltree = "0.21"
+wakey = "0.4.1"
 # The check of a release's signature (ADR 43), shared with the agent.
 paapeos-provenance.workspace = true
 reqwest.workspace = true

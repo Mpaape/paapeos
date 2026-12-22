@@ -4,10 +4,10 @@
 //! the server.
 
 use paapeos_core::api::pool::{
-    AgentTiming, CreateEnrolment, DrainRequest, EnrolmentCreated, HeartbeatRequest,
-    HeartbeatResponse, JoinRequest, JoinResponse, LabelsRequest, LogsRequest, LogsResponse,
-    ReportRequest, ReportResponse, SessionRequest, SessionResponse, StartRequest, StartResponse,
-    WorkRequest, WorkResponse,
+    AgentTiming, BundleAnswer, BundleList, CreateEnrolment, DrainRequest, EnrolmentCreated,
+    HeartbeatRequest, HeartbeatResponse, JoinRequest, JoinResponse, LabelsRequest, LogsRequest,
+    LogsResponse, ReportRequest, ReportResponse, SessionRequest, SessionResponse, StartRequest,
+    StartResponse, WorkRequest, WorkResponse,
 };
 use paapeos_core::pool::{AttemptRef, TaskRequest};
 use paapeos_web::routes::catalog;
@@ -189,6 +189,8 @@ fn every_marked_example_body_is_of_its_type() {
             "LogsResponse" => check::<LogsResponse>(name, body),
             "ReportRequest" => check::<ReportRequest>(name, body),
             "ReportResponse" => check::<ReportResponse>(name, body),
+            "BundleAnswer" => check::<BundleAnswer>(name, body),
+            "BundleList" => check::<BundleList>(name, body),
             other => panic!("docs/reference/pool-api.md marks a body of an unknown type {other}"),
         }
     }

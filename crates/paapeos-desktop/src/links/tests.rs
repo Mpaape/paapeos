@@ -576,3 +576,130 @@ fn an_address_is_told_by_its_origin_only() {
         "a mailto: address"
     );
 }
+
+#[test]
+fn the_play_page_is_decided_by_the_id_and_the_place_of_the_app() {
+    let (server, local, declared) = lab();
+    let played = Destination::Play {
+        computer: "tower".into(),
+        app: 1,
+    };
+    for address in [
+        "paapeos://localhost/games/computers/tower/play?app=1",
+        "https://paapeos.homelab.example/games/computers/tower/play?app=1",
+    ] {
+        assert_eq!(decide(address, &server, &local, &declared), played);
+    }
+    // Nothing to start: the page itself is shown.
+    for page in [
+        "/games/computers/tower/play",
+        "/games/computers/tower/play?app=",
+        "/games/computers/tower/play?app=-1",
+        "/games/computers/tower/play?app=calc",
+        "/games/computers/a/b/play?app=0",
+        "/games/computers/%2e%2e%20x/play?app=0",
+        "/games/computers/tower?app=0",
+    ] {
+        let address = format!("paapeos://localhost{page}");
+        assert!(
+            matches!(
+                decide(&address, &server, &local, &declared),
+                Destination::Shell(_)
+            ),
+            "{page}"
+        );
+    }
+    // The same path elsewhere is only an address.
+    assert!(matches!(
+        decide(
+            "https://example.org/games/computers/tower/play?app=1",
+            &server,
+            &local,
+            &declared
+        ),
+        Destination::Browser(_)
+    ));
+}
+
+#[test]
+fn a_services_window_starts_no_program() {
+    let (server, local, declared) = lab();
+    let app = declared
+        .find(&url("https://grafana.homelab.example/"))
+        .unwrap()
+        .clone();
+    let click = Ask::NewWindow(Gesture::Person);
+    let step = |address: &str| in_service(&app, address, click, &server, &local, &declared);
+    assert_eq!(
+        step("paapeos://localhost/games/computers/tower/play?app=0"),
+        Step::Open(Destination::Refused)
+    );
+    assert!(matches!(
+        step("https://paapeos.homelab.example/games/computers/tower/play?app=0"),
+        Step::Open(Destination::Browser(_))
+    ));
+}
+
+mod command_plan {
+    use crate::stream::{arguments, LaunchError, Places, System};
+    use std::path::PathBuf;
+
+    fn places(system: System) -> Places {
+        Places {
+            system,
+            path: vec![PathBuf::from("/usr/bin"), PathBuf::from("relative")],
+            program_files: vec![PathBuf::from("/programs")],
+            applications: vec![PathBuf::from("/Applications")],
+            flatpak: vec![PathBuf::from("/var/lib/flatpak/exports/bin")],
+        }
+    }
+
+    #[test]
+    fn each_system_looks_in_its_own_places() {
+        let under = |parts: &[&str]| {
+            parts[1..]
+                .iter()
+                .fold(PathBuf::from(parts[0]), |at, part| at.join(part))
+        };
+        assert_eq!(
+            places(System::Linux).candidates(),
+            [
+                under(&["/usr/bin", "moonlight"]),
+                under(&[
+                    "/var/lib/flatpak/exports/bin",
+                    "com.moonlight_stream.Moonlight"
+                ]),
+            ]
+        );
+        assert_eq!(
+            places(System::Windows).candidates(),
+            [
+                under(&["/usr/bin", "Moonlight.exe"]),
+                under(&["/programs", "Moonlight Game Streaming", "Moonlight.exe"]),
+            ]
+        );
+        assert_eq!(
+            places(System::MacOs).candidates(),
+            [
+                under(&["/usr/bin", "Moonlight"]),
+                under(&["/Applications", "Moonlight.app/Contents/MacOS", "Moonlight"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn every_value_is_one_argument_and_none_is_an_option() {
+        let args = arguments("192.0.2.40:47989", "Steam Big Picture; rm -rf $HOME").unwrap();
+        assert_eq!(
+            args,
+            [
+                "stream",
+                "192.0.2.40:47989",
+                "Steam Big Picture; rm -rf $HOME"
+            ]
+        );
+        for (host, app) in [("-x", "Desktop"), ("192.0.2.40", "--help"), ("", "Desktop")] {
+            assert!(matches!(arguments(host, app), Err(LaunchError::Refused(_))));
+        }
+    }
+}
