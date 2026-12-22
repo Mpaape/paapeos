@@ -69,23 +69,56 @@ what is newer comes from an index, and postponing, skipping, pinning, the
 journal of runs and the recovery are those of ADR 34. Neither is updated
 without a person unless a rule or a person says so. An entry whose server
 range does not include this server is held back with its reason, and what is
-installed stays as it is.
+installed stays as it is. That comes before anybody's choice, and it is asked
+again when a run starts, so an update asked for by a person is refused too.
+
+They are written `app:apps/<index>/<app id>` (`hand` for an app installed by
+hand) and `program:programs/<index>/<key>`, and what a run applies is the
+entry exactly: key, version and the digest of its files. An updater may say
+that its items do not settle; the run then ends at the first healthy read.
+The checks of the lab's health hold these runs as they hold an image's.
+
+The server's own item takes its newer version from the project's index too,
+when `[updates] self_image` is not set. Its range is not asked: it is about
+other programs, and the server cannot be too old for itself.
 
 ### 4. An item only follows the index it came from
 
 An installed app or program remembers the index it came from, its id and its
-address, and only that index offers it a newer version. An app installed by
+address, and only that index offers it a newer version: with another address under the
+same id nothing is offered, and the item says why. An app installed by
 hand is never taken over by an entry that happens to have its key, and
 nothing new is installed by itself. Installing from an index, and the server
 beginning to keep a program, are an operator's confirmed actions.
+
+An operator adds somebody else's index by its address, without a restart. It
+is read at once and kept only if it checks, and its id may be neither
+`paapeos`, nor `hand`, nor one another index here has. Removing it leaves
+what came from it installed and without offers.
+
+An app's manifest is the index's, also for an app served over HTTP, which
+must answer at the address the operator gives as the same app. It is used
+only when its bytes have the listed sum and it is the app and the version the
+entry says; then it passes every check of an install by hand. Nothing is
+granted at an install, and an update keeps only the grants the new manifest
+still asks for.
+
+The engine does not put an app back to an earlier version: the index lists
+one version, and an app that had moved its own data on would not be the one
+it was. An update replaces the manifest at once or not at all, so there is no
+half-made change to undo. Every manifest is kept for a person to reinstall.
 
 ### 5. Looking and telling
 
 An index is looked at only when the operator turned it on or named it. The
 server looks every twelve hours (`[updates] index_hours`), a failed look
-counting as one, and at once when a person asks. A newer version is announced
-once per item and version through communications; a skipped version is not,
-and a later one is.
+counting as one, and at once when a person asks. The look goes with the scan,
+so `scan_hours` above `index_hours` makes it rarer. An index read from another
+address starts again, and one no longer named is forgotten. Why a look failed
+is told only to operators.
+
+A newer version is announced once per item and version through
+communications; a skipped version is not, and a later one is.
 
 ### 6. Programs are kept by the server for the house's devices
 
@@ -93,6 +126,20 @@ When an operator asks, the server downloads a program's files, checks size
 and SHA-256, keeps them and offers them to signed-in devices. A phone then
 needs no route to the internet: it asks only its server, checks the file
 again, and opens the system's installer, which checks the signature.
+
+There is one program per key, from one index. Its record, in the state
+store, is what is offered; the files are beside the state file, in
+`<[state] path>.programs/<key>/<version>/`. A version is downloaded into a
+directory of its own, moved into place once every file is checked, and then
+recorded in one write, so a server stopped at any moment still offers a
+whole version; what no record names is removed at the next start. The record
+also holds the version before, with its files, so that a run can be undone,
+or a person can return to it, without asking the index.
+
+What is kept is for every signed-in device, members included, and has no
+audience: it is what the index's publisher offers to anybody. A key and a
+platform in a request are looked up in the record and never become part of
+a path.
 
 ### 7. The signing key and the version code
 
@@ -107,7 +154,20 @@ The version code is derived from the version, so it only grows:
 is 99 for a release, `N` for `alpha.N`, `30 + N` for `beta.N` and `60 + N`
 for `rc.N`.
 
-### 8. Left for later
+### 8. A release writes the index
+
+The job that writes the package managers' files, which has no token, writes
+`index.json` too: one entry per program of the release and per app under
+`examples/`. It reads the index of the latest release, verified against that
+release's signed `SHA256SUMS`, carries over what did not change and applies
+`Index::successor`, so a release cannot lower a version or publish other
+files under one. Only "not found" means there is no index before.
+
+A program's `server.min` is `<major>.<minor>.0`, or the release itself for a
+pre-release before it, since a server at `0.14.0-rc.1` is older than
+`0.14.0`. An app without `app.paapeos` works with any server (`0.0.0`).
+
+### 9. Left for later
 
 Releasing one program alone (the index already carries unchanged entries
 over), the Android TV package in releases, the desktop and television clients

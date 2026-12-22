@@ -184,6 +184,15 @@ url = "https://vault.example.internal"
 # url = "http://media.example.internal:32400"
 # token_file = "/etc/paapeos/plex-token"
 
+# Libraries and what is playing on a Jellyfin server. token_file holds an API
+# key (Dashboard > API Keys).
+# [[services]]
+# id = "films"
+# adapter = "jellyfin"
+# name = "Jellyfin"
+# url = "http://films.example.internal:8096"
+# token_file = "/etc/paapeos/jellyfin-key"
+
 # Download queue and missing episodes (sonarr) or films (radarr). token_file
 # holds the API key (Settings > General); it is sent as X-Api-Key.
 # [[services]]
@@ -288,6 +297,18 @@ url = "https://vault.example.internal"
 # url = "http://192.0.2.54"
 # token_file = "/etc/paapeos/pihole-app-password"
 
+# A reverse proxy outside a cluster: what it publishes, compared with the
+# reach each service was declared. Keep its API on a closed network: as it
+# comes, it asks nobody to sign in. See docs/how-to/keep-services-in-the-house.md.
+# [[services]]
+# id = "proxy"
+# adapter = "traefik"                         # Traefik 3, its API
+# url = "http://192.0.2.30:8080"
+# [services.options]
+# addresses = ["192.0.2.30:443"]              # where it answers
+# sees_clients = true                         # nothing in front rewrites the client's address
+# dynamic_dir = "/etc/traefik/dynamic"        # lets paapeOS apply a reach there
+#
 # Ways into the lab from outside, side by side: their devices, who is
 # online, and why one cannot work from outside (a private address, CGNAT).
 # Letting a new device in needs [network] remote_access = true (off by
@@ -327,6 +348,12 @@ url = "https://vault.example.internal"
 # token_file = "/etc/paapeos/opnsense-apikey.txt"   # the key= and secret= file
 # [services.options]
 # outside = ["wan"]
+
+# Video links open in NewPipe on the person's own Android device (ADR 54).
+# The server reads nothing: the entry tells the clients, and needs no address.
+# [[services]]
+# id = "videos"
+# adapter = "newpipe"
 
 # Any other service with an address: mapped and checked, nothing is read from it.
 # [[services]]
@@ -683,6 +710,21 @@ machine_labels = { trust = "builds" }
 # icon = "games"
 # order = 17
 # names = { en = "Games", es = "Juegos", pt = "Jogos" }
+
+# Gaming computers (ADR 50), shown in the section games: off, free or busy,
+# woken and waited for. Played with Moonlight, paired there once. The magic
+# packet does not leave a container or pod network: use host networking or a
+# directed broadcast the router lets through.
+# [[services]]
+# id = "tower"
+# adapter = "sunshine"
+# url = "http://192.0.2.40:47989"
+# health_path = "/serverinfo"
+# [services.options]
+# mac = "02:00:5e:10:00:01"      # without it, the computer cannot be woken
+# broadcast = "192.0.2.255"      # 255.255.255.255:9 without it
+# apps = ["Desktop", "Steam"]    # as Sunshine names them
+# wake_seconds = 180             # how long a wake-up is waited for
 
 # Projects (ADR 37): how the work on your repositories is going, read from
 # the code host and never stored. A public GitHub repository needs no token;

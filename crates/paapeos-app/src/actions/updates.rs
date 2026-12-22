@@ -2,9 +2,11 @@
 
 use super::{json_of, off, read, Ran, Refused};
 use crate::actions::catalog::{
-    UPDATES_APPLY, UPDATES_AUTO, UPDATES_PIN, UPDATES_POSTPONE, UPDATES_RESTORE, UPDATES_RESUME,
+    UPDATES_APPLY, UPDATES_AUTO, UPDATES_FORGET, UPDATES_INDEX_ADD, UPDATES_INDEX_REMOVE,
+    UPDATES_INSTALL, UPDATES_KEEP, UPDATES_PIN, UPDATES_POSTPONE, UPDATES_RESTORE, UPDATES_RESUME,
     UPDATES_SCAN, UPDATES_SCHEDULE, UPDATES_SKIP,
 };
+use crate::updates::IndexInstall;
 use crate::Service;
 use paapeos_core::api::actions::{ErrorBody, ErrorKind};
 use paapeos_core::model::Principal;
@@ -67,6 +69,45 @@ struct ScheduleArguments {
     night_end: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddressArgument {
+    address: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IndexArgument {
+    index: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InstallArguments {
+    index: String,
+    key: String,
+    endpoint: Option<String>,
+    service: Option<String>,
+}
+
+/// What a form left empty is not given.
+fn given(value: Option<String>) -> Option<String> {
+    value.filter(|text| !text.trim().is_empty())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeepArguments {
+    index: String,
+    key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ForgetArguments {
+    key: String,
+}
+
 impl Service {
     /// The item `text` names, when `actor` may do `id` to it.
     async fn updated_item(
@@ -101,6 +142,23 @@ impl Service {
             return Err(off("[updates] enabled", "updates").into());
         };
         let result: Value = match id {
+            UPDATES_KEEP => {
+                let args: KeepArguments = read(&arguments)?;
+                json_of(
+                    &updates
+                        .keep(actor, &args.index, &args.key)
+                        .await
+                        .map_err(updates_error)?,
+                )
+            }
+            UPDATES_FORGET => {
+                let args: ForgetArguments = read(&arguments)?;
+                updates
+                    .forget(actor, &args.key)
+                    .await
+                    .map_err(updates_error)?;
+                serde_json::json!({"key": args.key})
+            }
             UPDATES_SCAN => {
                 let scan = self.cut_scan(updates.scan_now(actor).await.map_err(updates_error)?);
                 serde_json::json!({"at": scan.at, "items": scan.items.len(), "sources": scan.sources})
@@ -196,6 +254,46 @@ impl Service {
             UPDATES_RESUME => {
                 let overview = updates.resume(actor).await.map_err(updates_error)?;
                 json_of(&self.cut_overview(overview))
+            }
+            UPDATES_INDEX_ADD => {
+                let args: AddressArgument = read(&arguments)?;
+                let read = updates
+                    .index_add(actor, &args.address)
+                    .await
+                    .map_err(updates_error)?;
+                serde_json::json!({
+                    "index": read.index.id,
+                    "name": read.index.name,
+                    "address": read.address,
+                    "trust": read.trust,
+                    "entries": read.index.entries.len(),
+                })
+            }
+            UPDATES_INDEX_REMOVE => {
+                let args: IndexArgument = read(&arguments)?;
+                updates
+                    .index_remove(actor, &args.index)
+                    .await
+                    .map_err(updates_error)?;
+                serde_json::json!({"index": args.index})
+            }
+            UPDATES_INSTALL => {
+                let args: InstallArguments = read(&arguments)?;
+                let Some(apps) = self.installed_apps().filter(|apps| apps.enabled()) else {
+                    return Err(off("[app_platform] enabled", "installing apps").into());
+                };
+                let request = IndexInstall {
+                    index: args.index,
+                    key: args.key,
+                    endpoint: given(args.endpoint),
+                    service: given(args.service),
+                };
+                json_of(
+                    &updates
+                        .install(actor, apps, request)
+                        .await
+                        .map_err(updates_error)?,
+                )
             }
             _ => {
                 return Err(

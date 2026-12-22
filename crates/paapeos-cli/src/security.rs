@@ -118,17 +118,11 @@ pub(crate) async fn run(
                 for change in answer.iter().flat_map(|a| &a.plan.changes) {
                     lines.push(Line::blank());
                     lines.push(Line::of(clean(&change.object), Role::Heading));
-                    lines.push(Line::of(
-                        format!("- {}", clean(change.before.as_deref().unwrap_or("(none)"))),
-                        Role::Bad,
-                    ));
-                    lines.push(Line::of(
-                        format!(
-                            "+ {}",
-                            clean(change.after.as_deref().unwrap_or("(removed)"))
-                        ),
-                        Role::Good,
-                    ));
+                    // One line of JSON, or a file of many.
+                    let before = change.before.as_deref().unwrap_or("(none)").lines();
+                    lines.extend(before.map(|l| Line::of(format!("- {}", clean(l)), Role::Bad)));
+                    let after = change.after.as_deref().unwrap_or("(removed)").lines();
+                    lines.extend(after.map(|l| Line::of(format!("+ {}", clean(l)), Role::Good)));
                 }
                 let cut_off: Vec<&String> = answer.iter().flat_map(|a| &a.plan.cut_off).collect();
                 if !cut_off.is_empty() {

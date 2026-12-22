@@ -1,0 +1,192 @@
+[
+  {
+    "entryPoints": [
+      "web"
+    ],
+    "middlewares": [
+      "sign-in@file"
+    ],
+    "service": "api@internal",
+    "rule": "Host(`proxy.home.example.org`)",
+    "priority": 30,
+    "observability": {
+      "accessLogs": true,
+      "metrics": true,
+      "tracing": true,
+      "traceVerbosity": "minimal"
+    },
+    "status": "enabled",
+    "using": [
+      "web"
+    ],
+    "name": "admin@file",
+    "provider": "file",
+    "priorityStr": "30"
+  },
+  {
+    "entryPoints": [
+      "traefik"
+    ],
+    "service": "api@internal",
+    "rule": "PathPrefix(`/api`)",
+    "ruleSyntax": "default",
+    "priority": 9223372036854775806,
+    "observability": {
+      "accessLogs": true,
+      "metrics": true,
+      "tracing": true,
+      "traceVerbosity": "minimal"
+    },
+    "status": "enabled",
+    "using": [
+      "traefik"
+    ],
+    "name": "api@internal",
+    "provider": "internal",
+    "priorityStr": "9223372036854775806"
+  },
+  {
+    "entryPoints": [
+      "web"
+    ],
+    "service": "nowhere",
+    "rule": "Host(`broken.home.example.org`)",
+    "priority": 31,
+    "observability": {
+      "accessLogs": true,
+      "metrics": true,
+      "tracing": true,
+      "traceVerbosity": "minimal"
+    },
+    "error": [
+      "the service \"nowhere@file\" does not exist"
+    ],
+    "status": "disabled",
+    "using": [
+      "web"
+    ],
+    "name": "broken@file",
+    "provider": "file",
+    "priorityStr": "31"
+  },
+  {
+    "entryPoints": [
+      "traefik"
+    ],
+    "middlewares": [
+      "dashboard_redirect@internal",
+      "dashboard_stripprefix@internal"
+    ],
+    "service": "dashboard@internal",
+    "rule": "PathPrefix(`/`)",
+    "ruleSyntax": "default",
+    "priority": 9223372036854775805,
+    "observability": {
+      "accessLogs": true,
+      "metrics": true,
+      "tracing": true,
+      "traceVerbosity": "minimal"
+    },
+    "status": "enabled",
+    "using": [
+      "traefik"
+    ],
+    "name": "dashboard@internal",
+    "provider": "internal",
+    "priorityStr": "9223372036854775805"
+  },
+  {
+    "entryPoints": [
+      "web"
+    ],
+    "service": "half",
+    "rule": "Host(`half.home.example.org`)",
+    "priority": 29,
+    "observability": {
+      "accessLogs": true,
+      "metrics": true,
+      "tracing": true,
+      "traceVerbosity": "minimal"
+    },
+    "status": "enabled",
+    "using": [
+      "web"
+    ],
+    "name": "half@file",
+    "provider": "file",
+    "priorityStr": "29"
+  },
+  {
+    "entryPoints": [
+      "web"
+    ],
+    "middlewares": [
+      "guarded@file"
+    ],
+    "service": "photos",
+    "rule": "Host(`photos.home.example.org`) || Host(`pictures.home.example.org`)",
+    "priority": 500,
+    "observability": {
+      "accessLogs": true,
+      "metrics": true,
+      "tracing": true,
+      "traceVerbosity": "minimal"
+    },
+    "status": "enabled",
+    "using": [
+      "web"
+    ],
+    "name": "photos@file",
+    "provider": "file",
+    "priorityStr": "500"
+  },
+  {
+    "entryPoints": [
+      "websecure"
+    ],
+    "middlewares": [
+      "plain@file",
+      "guarded@file"
+    ],
+    "service": "photos",
+    "rule": "Host(`photos.home.example.org`) || Host(`pictures.home.example.org`)",
+    "priority": 500,
+    "tls": {
+      "options": "default"
+    },
+    "observability": {
+      "accessLogs": true,
+      "metrics": true,
+      "tracing": true,
+      "traceVerbosity": "minimal"
+    },
+    "status": "enabled",
+    "using": [
+      "websecure"
+    ],
+    "name": "websecure-photos@file",
+    "provider": "file",
+    "priorityStr": "500"
+  },
+  {
+    "entryPoints": [
+      "web"
+    ],
+    "service": "wiki",
+    "rule": "Host(`wiki.home.example.org`)",
+    "priority": 29,
+    "observability": {
+      "accessLogs": true,
+      "metrics": true,
+      "tracing": true,
+      "traceVerbosity": "minimal"
+    },
+    "status": "enabled",
+    "using": [
+      "web"
+    ],
+    "name": "wiki@file",
+    "provider": "file",
+    "priorityStr": "29"
+  }
+]

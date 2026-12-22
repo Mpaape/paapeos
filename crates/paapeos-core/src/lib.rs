@@ -11,6 +11,7 @@ pub mod events;
 pub mod exposure;
 pub mod files;
 pub mod games;
+pub mod gaming;
 pub mod home;
 pub mod identity;
 pub mod media_catalog;
