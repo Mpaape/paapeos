@@ -1,4 +1,6 @@
-# Publishes site/ to GitHub Pages. No build step: the files are copied as they are.
+# Publishes site/ to GitHub Pages, and beside it the APT and DNF repositories
+# of the newest release. No build step: the files are copied as they are, and
+# each deploy replaces everything, so both go in every time.
 name: pages
 
 on:
@@ -6,6 +8,11 @@ on:
     branches: [main]
     paths: ["site/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
+  # After a release. The environment github-pages allows only main, so the
+  # tag's own run cannot deploy; this one runs from main.
+  workflow_run:
+    workflows: [release]
+    types: [completed]
 
 permissions:
   contents: read
@@ -18,6 +25,8 @@ concurrency:
 
 jobs:
   deploy:
+    # A release that failed published nothing to serve.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -31,6 +40,38 @@ jobs:
         run: |
           mkdir _site
           cp -r site/index.html site/pt site/es site/assets _site/
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: The package repositories of the newest release
+        # Only the newest version: a site holds 1 GB at most. A release
+        # without the metadata (no signing key) leaves only the site; anything
+        # that fails to answer or to verify stops the deploy.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 30 \
+            --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+          archive=paapeos-repositories-${tag#v}.tar.gz
+          assets=""
+          if [ -n "$tag" ]; then
+            assets=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          fi
+          if ! grep -qxF "$archive" <<< "$assets"; then
+            echo "::notice::the newest release has no package repositories: only the site is published"
+            exit 0
+          fi
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir release \
+            -p SHA256SUMS -p SHA256SUMS.sigstore.json -p "$archive" -p '*.deb' -p '*.rpm'
+          cosign verify-blob release/SHA256SUMS --bundle release/SHA256SUMS.sigstore.json \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/tags/$tag" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          # Every file downloaded has its sum checked; GitHub writes the '~'
+          # of a pre-release as '.' in the name of an asset.
+          sed 's/~/./g' release/SHA256SUMS > assets.sums
+          (cd release && for file in "$archive" *.deb *.rpm; do
+            awk -v name="$file" '$2 == name' ../assets.sums | grep .
+          done | sha256sum --check)
+          packaging/repo/lay.sh "release/$archive" release _site
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: _site
