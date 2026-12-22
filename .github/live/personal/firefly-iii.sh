@@ -29,6 +29,7 @@ app(Laravel\Passport\ClientRepository::class)->createPersonalAccessGrantClient('
 echo FireflyIII\User::firstOrFail()->createToken('paapeos')->accessToken;
 PHP
 )
+token=$(grep -oE 'eyJ[A-Za-z0-9_.-]+' <<< "$token") || live_die "no token"
 live_keep token "$token"
 
 api() { # <path> [body]
