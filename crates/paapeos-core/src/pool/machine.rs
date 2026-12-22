@@ -818,7 +818,7 @@ pub struct Registration {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub phone: bool,
     /// The system's packages, as the agent read them from the package
-    /// database when it started, for updates (ADR 34). `None` from an
+    /// database when it started (later reports come with heartbeats), for updates (ADR 34). `None` from an
     /// older agent, or a system whose database it does not read. The
     /// server keeps it apart from the machine's record (see
     /// `Pool::with_package_reports`), never in it: a machine's record is
@@ -827,8 +827,13 @@ pub struct Registration {
     pub packages: Option<crate::updates::packages::PackageReport>,
 }
 
-/// Checks a package report an agent sent: bounded, plain text.
-fn validate_packages(
+/// Checks a package report an agent sent, with its registration or a
+/// heartbeat: bounded, plain text.
+///
+/// # Errors
+///
+/// Too many packages, or a text that is too long or not plain.
+pub fn validate_packages(
     report: &crate::updates::packages::PackageReport,
 ) -> Result<(), ValidationError> {
     use crate::updates::packages::{FIELD_MAX, MAX_PACKAGES};

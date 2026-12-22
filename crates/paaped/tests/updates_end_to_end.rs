@@ -633,6 +633,7 @@ async fn read_only_finds_the_update_and_the_exploited_vulnerability_it_fixes() {
             "Package: libssl3\nSource: openssl\nVersion: 3.0.11-1\n",
         ),
         pending: Vec::new(),
+        lists_refreshed_at: 0,
         reboot_required: true,
         at: 0,
     });

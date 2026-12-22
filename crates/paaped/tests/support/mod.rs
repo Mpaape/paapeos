@@ -1054,6 +1054,7 @@ impl Scripted {
                 incarnation: self.incarnation(),
                 sample,
                 held,
+                packages: None,
             })
             .await
     }

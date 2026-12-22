@@ -330,6 +330,7 @@ pub async fn agent(
     let path = std::env::var_os("PATH");
     let git = find_program("git", path.as_deref());
     Ok(Agent {
+        packages_root: Some(PathBuf::from("/")),
         client: client(
             &state.server,
             Some(&state.credential),

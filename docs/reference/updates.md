@@ -13,7 +13,7 @@ An item is one thing that can be updated, written
 | Kind | Example | What | From |
 |---|---|---|---|
 | `image` | `image:cluster/web/site/app` | the image of one container of a workload | each `[[services]]` of adapter `kubernetes`: Deployments, StatefulSets and DaemonSets, with the digest their pods run |
-| `packages` | `packages:pool/machines/nas` | the system packages of one machine of the pool | the machine's agent, read from `os-release` and the dpkg or apk database when the agent starts |
+| `packages` | `packages:pool/machines/nas` | the system packages of one machine of the pool | the machine's agent, read from `os-release` and the dpkg or apk database when the agent starts, and again with the pending updates when the database changes and once a day |
 | `paapeos` | `paapeos:paapeos/server/paaped` | this server | the server's own version; newer ones from `[updates] self_image` |
 
 Traits an adapter tells: `stateful` (a StatefulSet, or a workload with any
@@ -24,6 +24,14 @@ exposed) and `caution`: `runs_paapeos` (the workload paapeOS runs in, by
 its own pod or `[updates] self_image`: only a person updates it) or
 `ordered_start` (a StatefulSet whose `podManagementPolicy` is not
 `Parallel`: never updated by paapeOS).
+
+The agent asks the package manager what it would update, without root and
+changing nothing: `apt-get -s dist-upgrade` on Debian and Ubuntu, where an
+update from a security archive counts as a security one, and `apk version` on
+Alpine, which marks none, so advisories decide there. The answer is only as
+new as the package lists, which `apt-get update` or `apk update` refreshes
+with root: the report says when that was (`lists_refreshed_at`, `0` when
+unknown). The agent does not refresh them.
 
 A machine's package report is kept under a key of its own in the state
 store, written only when it changed and only while `[updates]` is on; it is

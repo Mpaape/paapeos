@@ -73,6 +73,10 @@ pub struct PackageReport {
     /// When it was read.
     #[serde(default)]
     pub at: u64,
+    /// When the package manager's lists were last refreshed, which `pending`
+    /// is only as new as; `0` when it is not known.
+    #[serde(default)]
+    pub lists_refreshed_at: u64,
 }
 
 fn clean(text: &str) -> String {
@@ -82,6 +86,71 @@ fn clean(text: &str) -> String {
         .collect::<String>()
         .trim()
         .to_string()
+}
+
+/// Reads what `apt-get -s dist-upgrade` prints: the installed packages it
+/// would replace. A package comes from security updates when one of its
+/// origins is a security archive (`Debian-Security`, or a suite ending in
+/// `-security`, as Ubuntu's).
+///
+/// ```
+/// use paapeos_core::updates::packages::parse_apt_simulation;
+///
+/// let text = "Inst libssl3 [3.0.11-1] (3.0.15-1 Debian-Security:12/stable-security [amd64])\n";
+/// assert!(parse_apt_simulation(text)[0].security);
+/// ```
+#[must_use]
+pub fn parse_apt_simulation(text: &str) -> Vec<PendingPackage> {
+    let pending = text.lines().filter_map(|line| {
+        let (name, rest) = line.strip_prefix("Inst ")?.split_once(' ')?;
+        // A new package has no installed version: it updates nothing.
+        let (installed, rest) = rest.strip_prefix('[')?.split_once("] (")?;
+        let (candidate, rest) = rest.split_once(' ')?;
+        let origins = rest.split_once(')').map_or(rest, |(origins, _)| origins);
+        let origins = origins
+            .split_once(" [")
+            .map_or(origins, |(origins, _)| origins);
+        let security = origins
+            .split(", ")
+            .any(|origin| origin.starts_with("Debian-Security:") || origin.ends_with("-security"));
+        Some(PendingPackage {
+            name: clean(name.split(':').next().unwrap_or(name)),
+            installed: clean(installed),
+            candidate: clean(candidate),
+            security,
+        })
+    });
+    pending.take(MAX_PACKAGES).collect()
+}
+
+/// Reads what `apk version -l '<'` prints: the installed packages with a
+/// newer version. Alpine does not mark security updates, so `security` is
+/// false: advisories decide.
+///
+/// ```
+/// use paapeos_core::updates::packages::parse_apk_version;
+///
+/// let text = "busybox-1.36.1-r15                      < 1.36.1-r29\n";
+/// assert_eq!(parse_apk_version(text)[0].name, "busybox");
+/// ```
+#[must_use]
+pub fn parse_apk_version(text: &str) -> Vec<PendingPackage> {
+    let pending = text.lines().filter_map(|line| {
+        let mut words = line.split_whitespace();
+        let (full, sign, candidate) = (words.next()?, words.next()?, words.next()?);
+        if sign != "<" {
+            return None;
+        }
+        // `name-version-rN`; the name may itself have hyphens.
+        let (release, _) = full.rmatch_indices('-').nth(1)?;
+        Some(PendingPackage {
+            name: clean(&full[..release]),
+            installed: clean(&full[release + 1..]),
+            candidate: clean(candidate),
+            security: false,
+        })
+    });
+    pending.take(MAX_PACKAGES).collect()
 }
 
 /// Reads `os-release`.
