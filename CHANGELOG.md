@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **A games library to browse and play from** ([#108](https://github.com/Mpaape/paapeos/issues/108)): search a library by text, platform, favourites and what plays in a browser, a page at a time, over the API (`GET /api/v1/games/library`), the `games` MCP tool and `paapeos games --search --platform --favourites --playable`. Each title, the newest ones in the games section included, links to the game's page in the library, which plays it and keeps the saves ([ADR 50](docs/adr/0050-playing-games.md)). Favourites are those of the account that owns the library's token.
+- The configuration takes rules that say who may discover, open, read or operate one service, one installed app or one link: private to a person, shared with some, or the household's (`[access]`, [ADR 49](docs/adr/0049-access-to-services.md)). Rules of installed apps are read and checked, and not enforced yet; `paaped --check` says so. Without a rule nothing changes ([#111](https://github.com/Mpaape/paapeos/issues/111)).
+- **Choose what a program reads when you approve it** ([#51](https://github.com/Mpaape/paapeos/issues/51)): approving a program from another device, you may tick which of your own messages, photos, study decks and files it reads (`reads` in the API). Nothing is ticked by default, only you grant what is yours, and the Devices list and the audit log show it ([ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)).
 - Communications routes can be added, replaced and removed without a restart, with the actions `settings_comms_route_set` and `settings_comms_route_remove`. Channels, their credentials, users and quiet hours stay in the configuration file.
 - Settings, Communications (`/settings/comms`) lists the routes, adds, changes and removes them, sends a test through each channel and leads to the outbox; `paapeos comms routes`, `routes set` and `routes remove` do the same from the terminal.
 - The configuration takes rules that say who may discover, open, read or operate one service, one installed app or one link: private to a person, shared with some, or the household's (`[access]`, [ADR 49](docs/adr/0049-access-to-services.md)). The rules are read and checked now, and the server is to enforce them from the same release; until it does, `paaped --check` says so. Without a rule nothing changes ([#111](https://github.com/Mpaape/paapeos/issues/111)).
@@ -21,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The documents record what a real Samsung television showed: speed, direct playback, opening another application and HTTPS with a private authority ([ADR 38](docs/adr/0038-television-client-on-tizen.md)). How long a developer installation lasts is still open.
+- **Breaking (Rust API):** `Credentials::verify` and `verify_owned` return a `Verified`, which also names the person the credential acts for, and the web `Caller` has an `owner`.
 - **Breaking (Rust API):** the eighteen lists of `Providers` now say which service each provider came from.
 - **Breaking (Rust API):** `Game` says its platform's short name, whether it is a favourite or playable when that was asked, its page and whether it has a cover; `romm::parse_roms` takes the server's address.
 - The TV home menu keeps Library, Request a title and Apps in front. Open More for Activity, System and Diagnosis. Return restores the previous selection at each level.
@@ -41,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **`paapeos settings service` no longer takes the service's address for the server's.** With `--url` after `service`, as the reference shows it, the command connected to the service and sent it the operator's credential, and `--token-file` made it stop with an error. If you ran it so against a service you do not trust, revoke that credential. After `service` both options are the service's; the server's go before `settings`, in the environment or in the configuration. `--service-url` and `--service-token-file` say the same.
+- **A person sees and operates only what an `[access]` rule grants them**, on every page, route, MCP tool and action, and in the context for agents ([#111](https://github.com/Mpaape/paapeos/issues/111)): a hidden service answers as one that does not exist, its data, its address and its apps are left out, and a change of the rules applies from the next request. An operator still finds it in Settings. Installed apps, events, notifications and the audit log still follow the role and the audience alone. A rule cannot hide what another service says (an alert, a workload), nor close the product's own address ([the security model](docs/explanation/security.md#what-a-rule-of-access-cuts-and-what-it-cannot)).
 
 ## [0.13.0] - 2026-12-21
 

@@ -640,7 +640,7 @@ pub(crate) async fn api_approve(State(state): State<Shared>, request: Request) -
                         .await
                         .ok()
                         .flatten()
-                        .map(|(principal, _, _)| principal));
+                        .map(|verified| verified.principal));
                     state
                         .auth
                         .admit_refused(
