@@ -47,11 +47,20 @@ fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
+/// What of a piece at `offset` a bundle of `have` bytes does not have yet.
+fn missing_part(offset: u64, have: u64, bytes: &[u8]) -> &[u8] {
+    usize::try_from(have.saturating_sub(offset))
+        .ok()
+        .and_then(|known| bytes.get(known..))
+        .unwrap_or_default()
+}
+
 /// Bundles in a directory.
 #[derive(Debug, Clone)]
 pub struct DirBundles {
     root: PathBuf,
-    /// One piece is checked against the file's size and written at a time.
+    /// One piece is checked against the file's size and written at a time,
+    /// and none while a bundle is checked against its digest.
     writing: Arc<Mutex<()>>,
 }
 
@@ -92,9 +101,12 @@ impl DirBundles {
             // A piece sent again after its answer was lost.
             return Ok(have);
         }
-        if offset != have && !bytes.is_empty() {
+        if offset > have && !bytes.is_empty() {
             return Err(BundleError::Gap { offset, have });
         }
+        // A write cut short (a full disk, a crash) leaves part of a piece:
+        // the piece sent again goes on from there.
+        let bytes = missing_part(offset, have, bytes);
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -105,6 +117,7 @@ impl DirBundles {
     }
 
     fn finish_now(&self, digest: &Digest) -> Result<BundleInfo, BundleError> {
+        let _writing = self.writing.lock().map_err(store)?;
         if let Some(info) = self.stat_now(digest).map_err(store)? {
             if info.complete {
                 return Ok(info);
@@ -317,7 +330,7 @@ impl BundleStore for MemoryBundles {
             if end <= have {
                 return Ok(have);
             }
-            if offset != have {
+            if offset > have {
                 return Err(BundleError::Gap { offset, have });
             }
             if end > MEMORY_BUNDLE_BYTES {
@@ -325,14 +338,16 @@ impl BundleStore for MemoryBundles {
                     most: MEMORY_BUNDLE_BYTES,
                 });
             }
-            if total + bytes.len() as u64 > MEMORY_TOTAL_BYTES {
+            if total + (end - have) > MEMORY_TOTAL_BYTES {
                 return Err(BundleError::TooLarge {
                     most: MEMORY_TOTAL_BYTES,
                 });
             }
         }
         let bundle = bundles.entry(digest.clone()).or_default();
-        bundle.data.extend_from_slice(bytes);
+        bundle
+            .data
+            .extend_from_slice(missing_part(offset, have, bytes));
         bundle.used_unix = now();
         Ok(bundle.data.len() as u64)
     }
@@ -415,10 +430,12 @@ mod tests {
             store.append(&name, 9, b"x").await,
             Err(BundleError::Gap { offset: 9, have: 5 })
         ));
+        // A piece the store has only the beginning of goes on from there.
+        assert_eq!(store.append(&name, 3, &content[3..7]).await.unwrap(), 7);
         // What is not complete is not read.
         assert!(!store.stat(&name).await.unwrap().unwrap().complete);
         assert!(store.read(&name, 0, 10).await.is_err());
-        assert_eq!(store.append(&name, 5, &content[5..]).await.unwrap(), 12);
+        assert_eq!(store.append(&name, 7, &content[7..]).await.unwrap(), 12);
         let info = store.finish(&name).await.unwrap();
         assert_eq!((info.bytes, info.complete), (12, true));
         assert_eq!(store.finish(&name).await.unwrap(), info);
@@ -482,6 +499,24 @@ mod tests {
             store.append(&name, MEMORY_BUNDLE_BYTES, &piece).await,
             Err(BundleError::TooLarge { .. })
         ));
+    }
+
+    /// The last piece sent again while its first copy is still checked.
+    #[test]
+    fn a_bundle_finished_twice_at_once_is_complete_for_both() {
+        let root =
+            std::env::temp_dir().join(format!("paapeos-bundles-twice-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = DirBundles::new(root.clone());
+        let content = vec![7u8; 4 << 20];
+        let name = digest(&content);
+        store.append_now(&name, 0, &content).unwrap();
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| assert!(store.finish_now(&name).unwrap().complete));
+            }
+        });
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

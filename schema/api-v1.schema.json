@@ -567,6 +567,11 @@
           "type": "string"
         },
         {
+          "const": "gaming-computers",
+          "description": "Computers that stream games (ADR 50): off, free or busy, and woken\nup.",
+          "type": "string"
+        },
+        {
           "const": "projects",
           "description": "Projects on a code host (ADR 37): milestones, issues, pull requests\nwith their checks, and releases of the repositories the owner named.",
           "type": "string"
@@ -612,6 +617,11 @@
           "type": "string"
         },
         {
+          "const": "video-links",
+          "description": "Video links are handed to a video application on the person's device\n(ADR 54). The server reads nothing for it: that the service is listed\nis the whole of it.",
+          "type": "string"
+        },
+        {
           "const": "unknown",
           "description": "A capability this build does not know, sent by a newer server. It is\nnot in [`Capability::ALL`], feeds no module and no adapter has it.",
           "type": "string"
@@ -641,6 +651,14 @@
         },
         "footer": {
           "description": "A last line in a smaller face.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "image": {
+          "default": null,
+          "description": "A picture of what the card is about: a path on this server, such as a\ncover paapeOS serves, never another site's address. A front end draws\n[`Card::own_image`], and a card without one as it always did.",
           "type": [
             "string",
             "null"

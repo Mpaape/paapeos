@@ -269,12 +269,18 @@ fn href(card: &Card) -> Option<String> {
 fn poster(card: &Card) -> Html {
     let inner = html! {
         span class="poster-mono" aria-hidden="true" { (monogram(&card.title)) }
+        @if let Some(image) = card.own_image() { img class="poster-art" src=(image) alt="" loading="lazy" decoding="async"; }
         @if let Some(eyebrow) = &card.eyebrow { span class="poster-kind" { (eyebrow) } }
         span class="poster-name" { (card.title) }
         @if let Some(subtitle) = &card.subtitle { span class="poster-host" { (subtitle) } }
         @if let Some(status) = &card.status { (status_pill(status.health, &status.label)) }
     };
-    let class = format!("poster {}", hue_class(&card.title));
+    let art = if card.own_image().is_some() {
+        " has-art"
+    } else {
+        ""
+    };
+    let class = format!("poster {}{art}", hue_class(&card.title));
     html! {
         @match &href(card) {
             Some(url) => { a class=(class) href=(url) rel="noopener noreferrer" { (inner) } },
@@ -286,6 +292,7 @@ fn poster(card: &Card) -> Html {
 fn panel(cx: &Ctx, card: &Card) -> Html {
     html! {
         article class="card" {
+            @if let Some(image) = card.own_image() { img class="card-art" src=(image) alt="" loading="lazy" decoding="async"; }
             header class="card-head" {
                 h3 {
                     @match &href(card) {
@@ -841,6 +848,53 @@ mod tests {
         assert!(
             html.contains("high"),
             "the band is written, not only coloured"
+        );
+    }
+
+    #[test]
+    fn a_card_draws_an_image_only_of_this_server() {
+        let draw = |image: Option<&str>| {
+            let item = Card {
+                title: "Tetris".to_string(),
+                image: image.map(str::to_string),
+                ..Card::default()
+            };
+            let panel = with_cx(None, |cx| panel(cx, &item)).into_string();
+            (poster(&item).into_string(), panel)
+        };
+        let hue = hue_class("Tetris");
+        let bare = (
+            format!(
+                "<div class=\"poster {hue}\"><span class=\"poster-mono\" aria-hidden=\"true\">{}</span>\
+                 <span class=\"poster-name\">Tetris</span></div>",
+                monogram("Tetris")
+            ),
+            "<article class=\"card\"><header class=\"card-head\"><h3>Tetris</h3></header></article>"
+                .to_string(),
+        );
+        assert_eq!(draw(None), bare);
+        assert_eq!(draw(Some("https://example.org/a.png")), bare);
+        assert_eq!(draw(Some("//example.org/a.png")), bare);
+        let (poster, panel) = draw(Some("/api/v1/games/games/7/cover"));
+        let image = |class: &str| {
+            format!(
+                "<img class=\"{class}\" src=\"/api/v1/games/games/7/cover\" alt=\"\" \
+                 loading=\"lazy\" decoding=\"async\">"
+            )
+        };
+        assert_eq!(
+            poster,
+            bare.0
+                .replace(&format!("poster {hue}"), &format!("poster {hue} has-art"))
+                .replace(
+                    "<span class=\"poster-name\"",
+                    &format!("{}<span class=\"poster-name\"", image("poster-art"))
+                )
+        );
+        assert_eq!(
+            panel,
+            bare.1
+                .replace("<header", &format!("{}<header", image("card-art")))
         );
     }
 

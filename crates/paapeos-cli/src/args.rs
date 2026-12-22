@@ -382,7 +382,11 @@ pub enum Command {
     /// The game libraries: platforms, how many games, the newest ones. With
     /// a filter or a page, the games each library finds and where each is
     /// played.
+    #[command(args_conflicts_with_subcommands = true)]
     Games {
+        /// The gaming computers instead of the libraries.
+        #[command(subcommand)]
+        command: Option<GamesCommand>,
         /// Text the libraries search their names for.
         #[arg(long, value_name = "TEXT")]
         search: Option<String>,
@@ -1189,6 +1193,14 @@ pub enum MessagesCommand {
         #[arg(long, short = 'y')]
         yes: bool,
     },
+}
+
+/// What `paapeos games` does besides the libraries.
+#[derive(Debug, Clone, Copy, Subcommand)]
+pub enum GamesCommand {
+    /// The computers that stream games: off, free or busy, and the apps on
+    /// each. Wake one with `paapeos actions run gaming_wake computer=ID`.
+    Computers,
 }
 
 /// What `paapeos projects` does.

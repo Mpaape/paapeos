@@ -2234,6 +2234,46 @@ async fn no_version_is_named_when_off_or_not_signed() {
     }
 }
 
+#[tokio::test]
+async fn a_heartbeat_brings_a_new_package_report_and_an_oversized_one_is_refused() {
+    use paapeos_core::updates::packages::{PendingPackage, MAX_PACKAGES};
+    let state = Arc::new(CountingState::default());
+    let store = Arc::new(MemoryStore::default());
+    let clock = Arc::new(ManualClock::new(T0));
+    let pool = Pool::new(store.clone(), store.clone(), clock.clone(), settings())
+        .with_package_reports(state.clone());
+    let mut agent = Agent::enrol(&pool, "nas").await;
+    let mut pending = report("3.0.11-1");
+    pending.pending = vec![PendingPackage {
+        name: "libssl3".into(),
+        installed: "3.0.11-1".into(),
+        candidate: "3.0.15-1".into(),
+        security: true,
+    }];
+    let request = |agent: &mut Agent, packages| HeartbeatRequest {
+        incarnation: agent.incarnation,
+        sample: agent.sample(),
+        held: Vec::new(),
+        packages,
+    };
+    let beat = request(&mut agent, Some(pending.clone()));
+    let answer = pool.heartbeat(agent.id, beat).await.unwrap();
+    assert!(answer.wants_packages);
+    assert!(pool.package_report(agent.id).await.unwrap().pending[0].security);
+    // One without a report leaves what is kept.
+    let beat = request(&mut agent, None);
+    pool.heartbeat(agent.id, beat).await.unwrap();
+    assert_eq!(state.writes.load(Ordering::SeqCst), 1);
+    let mut oversized = pending;
+    oversized.pending = vec![oversized.pending[0].clone(); MAX_PACKAGES + 1];
+    let beat = request(&mut agent, Some(oversized));
+    assert_eq!(
+        kind(pool.heartbeat(agent.id, beat).await),
+        PoolRefusalKind::Invalid
+    );
+    assert_eq!(state.writes.load(Ordering::SeqCst), 1);
+}
+
 // ------------------------------------------------------------ bundles
 
 /// The digest of `content`, as a task names it.
@@ -2433,44 +2473,4 @@ async fn an_unused_bundle_is_removed_and_one_in_use_never() {
     assert_eq!(pool.prune_bundles().await.unwrap(), 1);
     let gone = pool.delete_bundle(&operator(), &needed).await;
     assert_eq!(kind(gone), PoolRefusalKind::NotFound);
-}
-
-#[tokio::test]
-async fn a_heartbeat_brings_a_new_package_report_and_an_oversized_one_is_refused() {
-    use paapeos_core::updates::packages::{PendingPackage, MAX_PACKAGES};
-    let state = Arc::new(CountingState::default());
-    let store = Arc::new(MemoryStore::default());
-    let clock = Arc::new(ManualClock::new(T0));
-    let pool = Pool::new(store.clone(), store.clone(), clock.clone(), settings())
-        .with_package_reports(state.clone());
-    let mut agent = Agent::enrol(&pool, "nas").await;
-    let mut pending = report("3.0.11-1");
-    pending.pending = vec![PendingPackage {
-        name: "libssl3".into(),
-        installed: "3.0.11-1".into(),
-        candidate: "3.0.15-1".into(),
-        security: true,
-    }];
-    let request = |agent: &mut Agent, packages| HeartbeatRequest {
-        incarnation: agent.incarnation,
-        sample: agent.sample(),
-        held: Vec::new(),
-        packages,
-    };
-    let beat = request(&mut agent, Some(pending.clone()));
-    let answer = pool.heartbeat(agent.id, beat).await.unwrap();
-    assert!(answer.wants_packages);
-    assert!(pool.package_report(agent.id).await.unwrap().pending[0].security);
-    // One without a report leaves what is kept.
-    let beat = request(&mut agent, None);
-    pool.heartbeat(agent.id, beat).await.unwrap();
-    assert_eq!(state.writes.load(Ordering::SeqCst), 1);
-    let mut oversized = pending;
-    oversized.pending = vec![oversized.pending[0].clone(); MAX_PACKAGES + 1];
-    let beat = request(&mut agent, Some(oversized));
-    assert_eq!(
-        kind(pool.heartbeat(agent.id, beat).await),
-        PoolRefusalKind::Invalid
-    );
-    assert_eq!(state.writes.load(Ordering::SeqCst), 1);
 }
