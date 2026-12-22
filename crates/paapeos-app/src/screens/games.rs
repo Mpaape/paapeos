@@ -1,19 +1,35 @@
 //! The game libraries' screens (ADR 26, ADR 50): how many games on how
 //! many platforms first, then the platforms and the newest games; and what
-//! a search found. A title leads to the game's page in its library. Below,
-//! the gaming computers (ADR 50): off, free or busy, with a button that
-//! wakes one and a link to the page that says what to open to play.
+//! a search found. A game is a poster, with its cover when the library holds
+//! one, and leads to the game's page in its library. Below, the gaming
+//! computers (ADR 50): off, free or busy, with a button that wakes one and a
+//! link to the page that says what to open to play.
 
 use super::Texts;
-use paapeos_core::games::{GameBrowse, GameQuery, GamesView};
+use paapeos_core::games::{cover_path, Game, GameBrowse, GameQuery, GamesView};
 use paapeos_core::gaming::{ComputerEntry, ComputerStatus, ComputersView};
 use paapeos_core::model::{Health, Module};
 use paapeos_core::presentation::format;
-use paapeos_core::presentation::ui::{Block, Cell, Column, Command, Fact, Screen, Tone};
+use paapeos_core::presentation::ui::{
+    Block, Card, CardStyle, Cell, Column, Command, Fact, Screen, Tone,
+};
 use paapeos_core::Section;
 
 /// What to add to the configuration for a library.
 pub const GAMES_HINT: &str = "[[services]]\nid = \"games\"\nadapter = \"romm\"\nurl = \"http://192.0.2.31:8080\"\ntoken_file = \"/run/secrets/paapeos/romm\"   # a client API token with platforms.read and roms.read";
+
+/// The poster of a game of the library `service`.
+fn poster(service: &str, game: &Game, subtitle: Option<String>) -> Card {
+    Card {
+        title: game.name.clone(),
+        eyebrow: (!game.platform.is_empty()).then(|| game.platform.clone()),
+        subtitle,
+        url: game.url.clone(),
+        // A server older than covers does not say which library it is.
+        image: (game.has_cover && !service.is_empty()).then(|| cover_path(service, game.id)),
+        ..Card::default()
+    }
+}
 
 /// The libraries' blocks, without the screen around them.
 #[must_use]
@@ -72,23 +88,15 @@ pub fn games_blocks(tx: &Texts, view: &GamesView) -> Vec<Block> {
                 .collect(),
         });
         if !library.recent.is_empty() {
-            blocks.push(Block::Table {
+            blocks.push(Block::Cards {
                 title: tx.t("games.recent"),
-                note: None,
-                columns: vec![
-                    Column::text(tx.t("games.col.game")),
-                    Column::text(tx.t("games.col.platform")),
-                    Column::text(tx.t("games.col.added")),
-                ],
-                rows: library
+                style: CardStyle::Poster,
+                cards: library
                     .recent
                     .iter()
                     .map(|game| {
-                        vec![
-                            Cell::link(game.name.clone(), game.url.as_deref()),
-                            Cell::text(game.platform.clone()),
-                            Cell::optional(game.added.as_deref()),
-                        ]
+                        let added = game.added.as_deref().map(format::timestamp);
+                        poster(&entry.id, game, added)
                     })
                     .collect(),
             });
@@ -276,7 +284,7 @@ pub fn play(tx: &Texts, play: &crate::gaming::Play) -> Screen {
     }
 }
 
-/// What a search found, one table per library (`GET
+/// What a search found, the posters of each library's page (`GET
 /// /api/v1/games/library/ui`).
 #[must_use]
 pub fn games_library(tx: &Texts, view: &GameBrowse, query: &GameQuery) -> Screen {
@@ -302,23 +310,24 @@ pub fn games_library(tx: &Texts, view: &GameBrowse, query: &GameQuery) -> Screen
         if query.favourites {
             note.push(tx.t("games.favourites_note"));
         }
-        blocks.push(Block::Table {
-            title: library.name.clone(),
-            note: Some(note.join(" ")),
-            columns: vec![
-                Column::text(tx.t("games.col.game")),
-                Column::text(tx.t("games.col.platform")),
-                Column::number(tx.t("games.size")),
-            ],
-            rows: page
+        blocks.push(Block::Hero {
+            eyebrow: library.name.clone(),
+            headline: note.join(" "),
+            health: Health::Up,
+            facts: Vec::new(),
+        });
+        if page.games.is_empty() {
+            continue;
+        }
+        blocks.push(Block::Cards {
+            title: String::new(),
+            style: CardStyle::Poster,
+            cards: page
                 .games
                 .iter()
                 .map(|game| {
-                    vec![
-                        Cell::link(game.name.clone(), game.url.as_deref()),
-                        Cell::text(game.platform.clone()),
-                        Cell::text(format::bytes(tx.lang, game.bytes)),
-                    ]
+                    let size = format::bytes(tx.lang, game.bytes);
+                    poster(&library.id, game, Some(size))
                 })
                 .collect(),
         });
@@ -353,6 +362,7 @@ mod tests {
         ));
         let view = GamesView {
             libraries: vec![LibraryEntry {
+                id: "games".into(),
                 name: "RomM".into(),
                 library: Section::Ready(Library {
                     platforms: vec![Platform {
@@ -373,7 +383,7 @@ mod tests {
     }
 
     #[test]
-    fn a_search_links_each_title_and_says_whose_favourites() {
+    fn a_search_shows_posters_and_says_whose_favourites() {
         let i18n = I18n::load().unwrap();
         let tx = Texts {
             i18n: &i18n,
@@ -398,7 +408,7 @@ mod tests {
                         favourite: Some(true),
                         playable: None,
                         url: Some("http://romm.example.org/rom/7".into()),
-                        has_cover: false,
+                        has_cover: true,
                     }],
                     total: 2,
                     offset: 0,
@@ -411,17 +421,21 @@ mod tests {
             ..GameQuery::default()
         };
         let screen = games_library(&tx, &view, &query);
-        let Block::Table { note, rows, .. } = &screen.blocks[0] else {
-            panic!("a table: {screen:?}");
+        let [Block::Hero { headline: note, .. }, Block::Cards { style, cards, .. }] =
+            screen.blocks.as_slice()
+        else {
+            panic!("a count and its posters: {screen:?}");
         };
-        let note = note.as_deref().unwrap();
         assert!(note.contains("2 games found"), "{note}");
         assert!(note.contains("offset 1"), "{note}");
         assert!(note.contains("account that owns"), "{note}");
-        assert!(matches!(
-            &rows[0][0],
-            Cell::Link { url, .. } if url == "http://romm.example.org/rom/7"
-        ));
+        assert_eq!(*style, CardStyle::Poster);
+        assert_eq!(
+            cards[0].url.as_deref(),
+            Some("http://romm.example.org/rom/7")
+        );
+        assert_eq!(cards[0].eyebrow.as_deref(), Some("Game Boy"));
+        assert_eq!(cards[0].own_image(), Some("/api/v1/games/romm/7/cover"));
     }
 
     fn computer(status: ComputerStatus) -> ComputerEntry {

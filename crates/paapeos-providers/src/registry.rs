@@ -17,6 +17,7 @@ use crate::gatus::Gatus;
 use crate::home_assistant::HomeAssistant;
 use crate::http::{self, HttpSettings};
 use crate::immich::Immich;
+use crate::jellyfin::Jellyfin;
 use crate::kavita::Kavita;
 use crate::kubernetes::{Kubernetes, KubernetesSettings};
 use crate::matrix::Matrix;
@@ -334,6 +335,16 @@ pub const ADAPTERS: &[Adapter] = &[
         build: plex,
     },
     Adapter {
+        name: "jellyfin",
+        summary: "Libraries and current playback of a Jellyfin server",
+        capabilities: &[Capability::Media],
+        needs_url: true,
+        options: &[],
+        token: TokenUse::Required,
+        accounts: Accounts::Own,
+        build: jellyfin,
+    },
+    Adapter {
         name: "sonarr",
         summary: "Download queue and missing episodes of a Sonarr server (API v3)",
         capabilities: &[Capability::Downloads, Capability::Wanted],
@@ -614,6 +625,16 @@ pub const ADAPTERS: &[Adapter] = &[
         build: newpipe,
     },
     Adapter {
+        name: "traefik",
+        summary: "What a Traefik outside a cluster publishes, and applying a reach through its file provider (ADR 55)",
+        capabilities: &[Capability::Routes],
+        needs_url: true,
+        options: &["addresses", "sees_clients", "dynamic_dir", "username"],
+        token: TokenUse::Optional,
+        accounts: Accounts::None,
+        build: traefik,
+    },
+    Adapter {
         name: "web",
         summary: "Any service with an address: it is mapped and checked, nothing is read from it",
         capabilities: &[],
@@ -856,6 +877,19 @@ fn plex(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             )
             .with_catalog_id(&entry.id),
         )),
+        ..Plug::default()
+    })
+}
+
+fn jellyfin(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let token_file = required_token(entry)?;
+    Ok(Plug {
+        media: Some(Arc::new(Jellyfin::new(
+            cx.client.clone(),
+            url(entry),
+            entry.name.as_deref(),
+            token_file,
+        ))),
         ..Plug::default()
     })
 }
@@ -1218,6 +1252,50 @@ fn certificate_files(entry: &ServiceEntry, _: &Build<'_>) -> Result<Plug, String
             PathBuf::from(authority),
             issued,
         ))),
+        ..Plug::default()
+    })
+}
+
+fn traefik(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    use crate::exposure::traefik::{front_address, Front, Login, Traefik};
+    let addresses = entry
+        .strings("addresses")
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default()
+        .iter()
+        .map(|given| front_address(given))
+        .collect::<Result<Vec<String>, String>>()?;
+    let front = Front {
+        addresses,
+        sees_clients: entry.boolean("sees_clients").map_err(|e| e.to_string())?,
+    };
+    let login = Login {
+        username: entry.string("username").map_err(|e| e.to_string())?,
+        token_file: entry.token_file.clone(),
+    };
+    if login.username.is_some() && login.token_file.is_none() {
+        return Err("options.username needs a token_file with the password".into());
+    }
+    let dir = entry
+        .string("dynamic_dir")
+        .map_err(|e| e.to_string())?
+        .map(PathBuf::from);
+    if dir.as_ref().is_some_and(|dir| !dir.is_absolute()) {
+        return Err("options.dynamic_dir must be an absolute path".into());
+    }
+    let proxy = Traefik::new(cx.client.clone(), url(entry), login, front);
+    let Some(dir) = dir else {
+        return Ok(Plug {
+            routes: Some(Arc::new(proxy)),
+            ..Plug::default()
+        });
+    };
+    // A second less than the use case gives, so that its own answer comes.
+    let patience = Duration::from_secs(cx.http.timeout_seconds.max(1));
+    let proxy = Arc::new(proxy.applying(dir, patience));
+    Ok(Plug {
+        routes: Some(proxy.clone()),
+        enforcer: Some(proxy),
         ..Plug::default()
     })
 }
@@ -1744,6 +1822,7 @@ mod tests {
             "vaultwarden",
             "forgejo",
             "plex",
+            "jellyfin",
             "sonarr",
             "seerr",
             "prowlarr",
@@ -1782,7 +1861,7 @@ mod tests {
         assert_eq!(ids(&p.models), ["openai"]);
         assert_eq!(p.vault.map(|v| v.source).as_deref(), Some("vaultwarden"));
         assert_eq!(ids(&p.code), ["forgejo"]);
-        assert_eq!(ids(&p.media), ["plex"]);
+        assert_eq!(ids(&p.media), ["plex", "jellyfin"]);
         assert_eq!(ids(&p.downloads), ["sonarr"]);
         assert_eq!(ids(&p.wanted), ["sonarr"]);
         assert_eq!(ids(&p.requests), ["seerr"]);
@@ -1966,6 +2045,32 @@ mod tests {
         assert!(built(both).err().unwrap().contains("not both"));
         let bad = "[[services]]\nid = \"c\"\nadapter = \"cert-manager\"\n[services.options]\nauthority_config_map = \"../x\"\n";
         assert!(built(bad).err().unwrap().contains("namespace/name/key"));
+    }
+
+    #[test]
+    fn a_proxy_applies_a_reach_only_when_told_where() {
+        let proxy = |options: &str| {
+            built(&format!(
+                "[[services]]\nid = \"proxy\"\nadapter = \"traefik\"\nurl = \"http://192.0.2.30:8080\"\n[services.options]\n{options}\n"
+            ))
+        };
+        let (providers, services) = proxy("").unwrap();
+        assert_eq!(services[0].capabilities, vec![Capability::Routes]);
+        assert_eq!((providers.routes.len(), providers.enforcers.len()), (1, 0));
+        let (providers, _) = proxy(&format!(
+            "dynamic_dir = \"{FOLDER_ROOT}\"\nsees_clients = true\naddresses = [\"192.0.2.30:443\"]"
+        ))
+        .unwrap();
+        assert_eq!(providers.routes[0].id, "proxy");
+        assert_eq!(providers.enforcers[0].id, "proxy", "the same source");
+        for (wrong, says) in [
+            ("dynamic_dir = \"dynamic\"", "absolute"),
+            ("addresses = [\"proxy.example.org\"]", "options.addresses"),
+            ("username = \"ana\"", "token_file"),
+        ] {
+            let error = proxy(wrong).err().expect(wrong);
+            assert!(error.contains(says), "{error}");
+        }
     }
 
     #[test]

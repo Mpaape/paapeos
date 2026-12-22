@@ -31,6 +31,10 @@ the sign-in: the phone has to be approved once more.
 To check a package before installing it, see
 [Verify a release](verify-a-release.md#check-an-android-package).
 
+A server can also [keep the client for its
+devices](offer-programs-to-devices.md): the phone then downloads it from the
+server, and is offered newer versions by it.
+
 ## Install a debug build
 
 Open a successful run of the `client for Android` check on the repository's

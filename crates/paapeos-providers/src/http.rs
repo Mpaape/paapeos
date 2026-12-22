@@ -2,6 +2,7 @@
 //! configuration file that tunes it.
 
 use paapeos_core::ports::{ProviderError, ProviderResult};
+use paapeos_core::studio::photos::{Thumbnail, THUMBNAIL_MAX, THUMBNAIL_TYPES};
 use reqwest::header::HeaderMap;
 use reqwest::{redirect, Client, RequestBuilder, Url};
 use serde::Deserialize;
@@ -162,6 +163,17 @@ pub(crate) async fn json_capped(
     provider: &str,
     max: usize,
 ) -> ProviderResult<Value> {
+    let response = send(request, provider).await?;
+    let body = capped_body(response, provider, max).await?;
+    serde_json::from_slice(&body)
+        .map_err(|_| ProviderError::Invalid(format!("{provider}: response is not valid JSON")))
+}
+
+/// Sends a request; the answer, when its status is a success.
+pub(crate) async fn send(
+    request: RequestBuilder,
+    provider: &str,
+) -> ProviderResult<reqwest::Response> {
     let response = request.send().await.map_err(|error| {
         let message = format!("{provider}: {}", describe(&error));
         if error.is_timeout() {
@@ -174,9 +186,32 @@ pub(crate) async fn json_capped(
     if !status.is_success() {
         return Err(status_error(provider, status.as_u16()));
     }
-    let body = capped_body(response, provider, max).await?;
-    serde_json::from_slice(&body)
-        .map_err(|_| ProviderError::Invalid(format!("{provider}: response is not valid JSON")))
+    Ok(response)
+}
+
+/// The small image `response` carries, refused when its type is not one of
+/// [`THUMBNAIL_TYPES`] or it is longer than [`THUMBNAIL_MAX`].
+pub(crate) async fn image(
+    response: reqwest::Response,
+    provider: &str,
+) -> ProviderResult<Thumbnail> {
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(|value| value.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    if !THUMBNAIL_TYPES.contains(&content_type.as_str()) {
+        return Err(ProviderError::Invalid(format!(
+            "{provider}: the thumbnail is not an image"
+        )));
+    }
+    let bytes = capped_body(response, provider, THUMBNAIL_MAX).await?;
+    Ok(Thumbnail {
+        content_type,
+        bytes,
+    })
 }
 
 /// The body of `response`, refused as soon as it passes `max` bytes.

@@ -331,6 +331,22 @@ pub struct InstalledApp {
     /// the app last returned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub events_cursor: Option<String>,
+    /// The index it was installed from; `None` when it was installed by
+    /// hand, and then no index offers it a newer version (ADR 59).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
+}
+
+/// Which entry of which index an app was installed from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Origin {
+    /// The index's id.
+    pub index: String,
+    /// The address it was read from.
+    pub address: String,
+    /// The [digest](crate::updates::index::Entry::digest) of the entry, 64
+    /// hexadecimal digits.
+    pub digest: String,
 }
 
 impl InstalledApp {
@@ -410,6 +426,7 @@ mod tests {
                 revision: 1,
                 health: None,
                 events_cursor: None,
+                origin: None,
             },
             secret: "s3cret-value".to_string(),
         };

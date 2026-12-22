@@ -167,6 +167,8 @@ fn card(card: Card) -> Card {
                 url,
             })
         }),
+        // An app has no picture served by paapeOS to point at.
+        image: None,
     }
 }
 

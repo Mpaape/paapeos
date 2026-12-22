@@ -106,7 +106,8 @@ mod fixtures {
 /// inbox, the photos and the folder belong to.
 const OPERATOR: &str = "operator";
 
-/// A one-pixel PNG, for the thumbnails of the photo library.
+/// A one-pixel PNG, for the thumbnails of the photo library and the covers
+/// of the games.
 const PIXEL_PNG: [u8; 67] = [
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
@@ -847,6 +848,8 @@ fn matrix(asked: &Asked) -> Option<Reply> {
     Some(Reply::json(&reply))
 }
 
+const ROMM_COVER: &str = "/assets/romm/resources/roms/1/7/cover/small.png";
+
 fn romm(asked: &Asked) -> Option<Reply> {
     let reply = match asked.path {
         "/api/platforms" => json!([
@@ -860,13 +863,21 @@ fn romm(asked: &Asked) -> Option<Reply> {
             "items": [
                 {"id": 7, "name": null, "fs_name": "Chrono Trigger (USA).sfc",
                  "platform_display_name": "Super Nintendo", "fs_size_bytes": 4_194_304,
-                 "created_at": "2026-12-01T10:00:00Z"},
+                 "path_cover_small": ROMM_COVER, "created_at": "2026-12-01T10:00:00Z"},
                 {"id": 8, "name": "Advance Wars", "fs_name": "Advance Wars (USA).gba",
                  "platform_display_name": "Game Boy Advance", "fs_size_bytes": 8_388_608,
                  "created_at": "2026-11-20T10:00:00Z"}
             ],
             "total": 42, "limit": 10, "offset": 0
         }),
+        "/api/roms/7" => json!({ "id": 7, "path_cover_small": ROMM_COVER }),
+        ROMM_COVER => {
+            return Some(Reply {
+                content_type: "image/png",
+                body: PIXEL_PNG.to_vec(),
+                ..Reply::raw(String::new())
+            })
+        }
         _ => return None,
     };
     Some(Reply::json(&reply))

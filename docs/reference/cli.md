@@ -493,7 +493,7 @@ The smart home ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)
 
 The game libraries ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)): how many games on how many platforms, each platform with its games and size, and the newest games. `--json` prints `GET /api/v1/games`.
 
-With a filter or a page, what each library finds instead ([ADR 50](../adr/0050-playing-games.md)): each title with its platform and size; with `--json`, `GET /api/v1/games/library`, where each game also carries the address it is played at.
+With a filter or a page, what each library finds instead ([ADR 50](../adr/0050-playing-games.md)): each title with its platform, its size and the address it is played at; with `--json`, `GET /api/v1/games/library`.
 
 | Flag | Keeps |
 |---|---|
@@ -529,18 +529,23 @@ Your own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messag
 - `paapeos study answer <card> <grade>`: the same for one card, for scripts.
 - `paapeos study delete-deck <deck> [--yes]`, `paapeos study delete-card <card> [--yes]`: remove; ask first.
 
-### `paapeos updates [list|show|runs|scan|apply|postpone|skip|pin|unpin|restore|auto|schedule|resume]`
+### `paapeos updates [list|show|runs|programs|keep|forget|scan|apply|postpone|skip|pin|unpin|restore|auto|schedule|resume|index|install]`
 
 Updates of the lab ([ADR 34](../adr/0034-updates.md)): what is installed, what newer version each item could take, the known vulnerabilities (and whether they were checked at all), and when each update is applied. Reading needs a viewer; every action is an operator's, runs through the action catalog and is audited.
 
 - `paapeos updates`: one sentence, then what is available and when, then everything installed. `--json` (or `paapeos updates list --json`) gives the whole answer of `GET /api/v1/updates`.
 - `paapeos updates show <item>`: one item in detail; `<item>` is `kind:source/scope/name[/part]`, such as `image:cluster/web/site/app`.
 - `paapeos updates runs [--item <item>]`: what was applied, put back, proposed or not started, newest first.
+- `paapeos updates programs`: the programs the server keeps for the house's devices, each with its version, its index and the address of each file ([how to](../how-to/offer-programs-to-devices.md)).
+- `paapeos updates keep <index> <key>`: download a program of an index, check it, and offer it from the server, such as `paapeos updates keep paapeos android`. It answers when the download ends. Needs `[state] path`.
+- `paapeos updates forget <key> [--yes]`: stop keeping one and remove its files; asks first.
 - `paapeos updates scan`: look now, with the sources `[updates.sources]` turns on.
 - `paapeos updates apply <item> [--yes]`, `paapeos updates restore <item> [--yes]`: update now, or return to the version before the last update; ask first. Need `[updates] apply`.
 - `paapeos updates postpone <item> [--days N]`, `skip <item>`, `pin <item>`, `unpin <item>`, `auto <item> on|off|rules`: a person's choices about one item.
 - `paapeos updates schedule [--week N] [--weekday sun] [--start HH:MM] [--hours N] [--night-start HH:MM] [--night-end HH:MM]`: the monthly window and the quiet nights, in UTC.
 - `paapeos updates resume`: apply again after a failure stopped updates.
+- `paapeos updates index add <address>`, `paapeos updates index remove <id> [--yes]`: start and stop looking at an index of apps and programs somebody else publishes, which is not signed ([install apps from an index](../how-to/install-apps-from-an-index.md)). Removing asks first. `paapeos updates` lists the indexes and what each offers.
+- `paapeos updates install <index> <key> [--endpoint URL] [--service ID] [--yes]`: installs an app an index lists, granting it nothing; asks first. `--endpoint` is where an app served over HTTP runs, `--service` the service a native app talks to. Prints the app's secret once.
 
 ### `paapeos messages [show|read|reply]`
 
