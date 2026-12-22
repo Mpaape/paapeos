@@ -960,9 +960,9 @@ fn config_warnings(
             ));
         }
     }
-    if !config.access.is_empty() {
+    if !config.access.apps.is_empty() {
         warnings.push(
-            "[access] is read and checked, but not enforced yet: everyone still sees what their role shows"
+            "[access.apps] is read and checked, but not enforced yet: installed apps are still shown by their section's audience"
                 .to_string(),
         );
     }
@@ -1095,9 +1095,12 @@ mod tests {
         )
         .unwrap();
         let warnings = config_warnings(&config, &[]);
-        assert_eq!(warnings.len(), 2, "{warnings:?}");
-        assert!(warnings[0].contains("not enforced yet"));
-        assert!(warnings[1].contains("[access.services.diray]"));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("[access.services.diray]"));
+        let config = Config::from_toml("[access.apps.garden]\n").unwrap();
+        let warnings = config_warnings(&config, &[]);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("[access.apps]"));
     }
 
     #[test]

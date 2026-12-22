@@ -74,18 +74,26 @@ would be forgotten in one.
    by others before somebody grants it.
 
 10. **What somebody is not granted does not exist for them**: the answer is
-    the one given for an id that was never there, and it will come from a view
-    of the service cut to the caller, not from a filter in each place.
+    the one given for an id that was never there. It comes from a view of the
+    service cut to the caller, chosen once when the caller is known, not from a
+    filter in each place. Callers granted the same share one view.
 
 11. **The product's own address is not paapeOS's.** paapeOS does not proxy a
     product. It shows or hides a link; whoever knows the address reaches the
     product, which decides by itself who gets in. The documentation and the
     screens say so and never call a link protected.
 
-This record is carried out in steps, meant for one release. The first one, with
-this record, brings the decision and the configuration (points 1 to 8). Until
-the use cases ask it, the server reads and checks the rules, enforces none of
-them, and says so at start and in `--check`.
+12. **`operate` lets act, within the role.** A rule takes the actions on its
+    service away from an operator it does not grant `operate`. It does not give
+    them to somebody whose role may not act: an action asks for its own role
+    besides, so a rule alone never makes an operator. A use case may later
+    accept the grant alone for one action, on purpose.
+
+This record is carried out in steps, meant for one release. Services and links
+are enforced on every page, route, MCP tool and action. Rules of installed apps
+are read and checked only, which the server says at start and in `--check`; the
+event log, notifications and the audit log are not cut yet. What a rule cannot
+cut is in the [security model](../explanation/security.md).
 
 ## Consequences
 
@@ -99,13 +107,14 @@ them, and says so at start and in `--check`.
   apps are kept in the state, not in the configuration.
 - A link's rule is tied to its name. Renaming the link leaves its rule behind,
   and the warning says so.
-- A member may be granted `operate` on one service without becoming an
-  operator of the house.
-- A program let in as a viewer acts on a resource where its person's grant is
-  `operate`, because the rule replaces the role there: a client always, an
-  agent or an app where the rule says `agents = true`. Somebody who wants a
-  television that only reads grants `read`, or ends that device; somebody who
-  wants an agent that only reads leaves `agents` out.
+- A television let in as a viewer stays a viewer where its person's grant is
+  `operate`. Somebody who wants an agent that reads nothing of a service with a
+  rule leaves `agents` out.
+- Each view keeps what it read for itself for a few seconds, so services are
+  asked once for each different set of grants. Their health is asked once for
+  all.
+- A service that stands in front of others (a cluster, a proxy, a monitor) may
+  still name a hidden one in what it says. Hiding that means a rule for it too.
 
 ## Alternatives
 
