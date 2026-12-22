@@ -1,13 +1,14 @@
 //! What is on screen, as bands from top to bottom, and its HTML.
 //!
-//! A band is the application's menu, a part of a server's screen, one check
-//! of the diagnosis page or a sentence of the application's own. The HTML is
+//! A band is the bar of places, a menu, a title presented large, a part of a
+//! server's screen, one check of the diagnosis page or a sentence of the
+//! application's own. The HTML is
 //! built as text here, so what a television will draw is tested without one;
 //! the WebAssembly half only puts it in the page and moves focus.
 
 use crate::diagnosis::Check;
 use crate::focus::Position;
-use crate::page::{Item, Part, Row, Shape};
+use crate::page::{Item, Leads, Part, PictureRef, Row, Shape};
 use paapeos_core::model::Health;
 use paapeos_core::presentation::ui::Tone;
 use std::fmt::Write as _;
@@ -15,8 +16,14 @@ use std::fmt::Write as _;
 /// One band of the screen.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Band {
-    /// The application's own menu: the names of the places it leads to.
+    /// The bar of places, on top of the screen whatever is under it.
+    Bar(Vec<Tab>),
+    /// The name of the place, over its rows.
+    Heading(String),
+    /// A menu inside a place: the names of the pages it leads to.
     Menu(Vec<String>),
+    /// A title presented large, with what can be done with it.
+    Hero(Hero),
     /// A part of a screen the server sent.
     Part(Part),
     /// One check of the diagnosis page.
@@ -34,18 +41,106 @@ pub enum Band {
     },
 }
 
+/// A place in the bar of places.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Tab {
+    /// Its name.
+    pub name: String,
+    /// Whether it is where the person is.
+    pub here: bool,
+    /// Whether it is the search, which has its sign beside the word.
+    pub search: bool,
+}
+
+/// A title presented large. What the server did not send is left empty and
+/// not drawn.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Hero {
+    /// Whether it is the title's own page, and not the home screen's.
+    pub page: bool,
+    /// Why it is here, above the title.
+    pub eyebrow: String,
+    /// The title.
+    pub title: String,
+    /// Which episode, under the title.
+    pub line: String,
+    /// The year, the length, the seasons.
+    pub facts: String,
+    /// What it is about.
+    pub summary: String,
+    /// How much of it was watched, in percent, and what is left, in words.
+    pub reached: Option<(u8, String)>,
+    /// What can be done with it.
+    pub actions: Vec<Item>,
+    /// The picture behind the whole screen.
+    pub backdrop: Option<PictureRef>,
+}
+
 impl Band {
     /// How many things in the band take focus.
     #[must_use]
     pub fn length(&self) -> usize {
         match self {
+            Band::Bar(tabs) => tabs.len(),
             Band::Menu(names) => names.len(),
-            Band::Part(Part::Row(row)) => row.items.len(),
             Band::Check(_) => 1,
-            Band::Part(_) | Band::Message { .. } => 0,
+            _ => self.items().len(),
         }
     }
+
+    /// The things of a row, or the actions of a title presented large.
+    #[must_use]
+    pub fn items(&self) -> &[Item] {
+        match self {
+            Band::Part(Part::Row(row)) => &row.items,
+            Band::Hero(hero) => &hero.actions,
+            _ => &[],
+        }
+    }
+
+    /// Whether choosing a film in the band means watching it, with no page
+    /// of details before.
+    #[must_use]
+    pub fn at_once(&self) -> bool {
+        match self {
+            Band::Part(Part::Row(row)) => row.shape.pictured(),
+            Band::Hero(_) => true,
+            _ => false,
+        }
+    }
+
+    /// The thing focus enters the band at.
+    #[must_use]
+    pub fn start(&self) -> usize {
+        let in_use = match self {
+            Band::Bar(tabs) => tabs.iter().position(|tab| tab.here),
+            _ => self.items().iter().position(|item| item.here),
+        };
+        in_use.unwrap_or(0)
+    }
 }
+
+/// The pictures a screen needs, each with the id of its element. The one
+/// behind the screen comes first, then from top to bottom.
+#[must_use]
+pub fn pictures(bands: &[Band]) -> Vec<(String, PictureRef)> {
+    let behind = bands.iter().filter_map(|band| match band {
+        Band::Hero(hero) => Some((BACKDROP.to_owned(), hero.backdrop.clone()?)),
+        _ => None,
+    });
+    let tiles = bands.iter().enumerate().flat_map(|(row, band)| {
+        band.items()
+            .iter()
+            .enumerate()
+            .filter_map(move |(column, item)| {
+                Some((art_id(Position { row, column }), item.picture.clone()?))
+            })
+    });
+    behind.take(1).chain(tiles).collect()
+}
+
+/// The id of the element behind the screen, for a title's own picture.
+pub const BACKDROP: &str = "backdrop";
 
 /// The length of every band, for [`crate::focus::Focus`].
 #[must_use]
@@ -71,6 +166,12 @@ pub fn item_id(at: Position) -> String {
     format!("item-{}-{}", at.row, at.column)
 }
 
+/// The id of the element that shows a thing's picture.
+#[must_use]
+pub fn art_id(at: Position) -> String {
+    format!("art-{}-{}", at.row, at.column)
+}
+
 /// Text made safe to put between tags or inside an attribute.
 ///
 /// # Examples
@@ -94,14 +195,47 @@ pub fn escaped(text: &str) -> String {
     out
 }
 
-/// The HTML of every band. Every text is escaped: a title a service sent is
-/// never markup.
+/// The HTML of the bar of places; empty when there is none.
+#[must_use]
+pub fn bar_html(bands: &[Band]) -> String {
+    let mut out = String::new();
+    let Some(Band::Bar(tabs)) = bands.first() else {
+        return out;
+    };
+    for (column, tab) in tabs.iter().enumerate() {
+        let here = if tab.here { " here" } else { "" };
+        let sign = if tab.search { SEARCH } else { "" };
+        let _ = write!(
+            out,
+            r#"<div class="item place{here}" id="{}">{sign}{}</div>"#,
+            item_id(Position { row: 0, column }),
+            escaped(&tab.name)
+        );
+    }
+    out
+}
+
+const SEARCH: &str =
+    r#"<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>"#;
+const PLAY: &str = r#"<svg viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z"/></svg>"#;
+const WATCHED: &str = r#"<span class="watched"><svg viewBox="0 0 24 24"><path d="M4.5 12.5l5 5 10-11"/></svg></span>"#;
+
+/// The HTML of every band but the bar of places, which has an element of its
+/// own ([`bar_html`]). Every text is escaped: a title a service sent is never
+/// markup.
 #[must_use]
 pub fn html(bands: &[Band]) -> String {
     let mut out = String::new();
     for (row, band) in bands.iter().enumerate() {
         let id = band_id(row);
         match band {
+            Band::Bar(_) => {}
+            Band::Heading(name) => {
+                let _ = write!(out, r#"<header class="band heading" id="{id}">"#);
+                tag(&mut out, "h1", "", name);
+                out.push_str("</header>");
+            }
+            Band::Hero(hero) => hero_html(&mut out, row, hero),
             Band::Menu(names) => {
                 let _ = write!(
                     out,
@@ -197,6 +331,67 @@ pub fn html(bands: &[Band]) -> String {
     out
 }
 
+fn hero_html(out: &mut String, row: usize, hero: &Hero) {
+    let page = if hero.page { " page" } else { "" };
+    let _ = write!(
+        out,
+        r#"<section class="band hero{page}" id="{}">"#,
+        band_id(row)
+    );
+    tag(out, "p", "eyebrow", &hero.eyebrow);
+    tag(out, "h1", "", &hero.title);
+    tag(out, "p", "line", &hero.line);
+    tag(out, "p", "facts", &hero.facts);
+    tag(out, "p", "summary", &hero.summary);
+    if let Some((percent, left)) = &hero.reached {
+        out.push_str(r#"<div class="reached">"#);
+        share(out, *percent);
+        tag(out, "span", "", left);
+        out.push_str("</div>");
+    }
+    let _ = write!(out, r#"<div class="track actions" id="{}">"#, track_id(row));
+    for (column, action) in hero.actions.iter().enumerate() {
+        let plays = column == 0 && matches!(action.leads, Leads::Media(_));
+        let _ = write!(
+            out,
+            r#"<article class="item action" id="{}">{}"#,
+            item_id(Position { row, column }),
+            if plays { PLAY } else { "" }
+        );
+        tag(out, "h3", "", &action.title);
+        out.push_str("</article>");
+    }
+    out.push_str("</div></section>");
+}
+
+/// The line that says how much was watched. The width is an attribute of the
+/// drawing: the page's rules allow no style inside the markup.
+fn share(out: &mut String, percent: u8) {
+    let _ = write!(
+        out,
+        r#"<svg class="share"><rect width="{}%" height="100%"/></svg>"#,
+        percent.min(100)
+    );
+}
+
+/// The picture of a thing, with what is said over it. Without a picture, or
+/// until it comes, its title stands there.
+fn art_html(out: &mut String, at: Position, item: &Item) {
+    let _ = write!(out, r#"<div class="art" id="{}""#, art_id(at));
+    if let Some(picture) = &item.picture {
+        let _ = write!(out, r#" data-picture="{}""#, escaped(&picture.key()));
+    }
+    out.push('>');
+    tag(out, "span", "name", &item.title);
+    if item.watched {
+        out.push_str(WATCHED);
+    }
+    if let Some(percent) = item.reached {
+        share(out, percent);
+    }
+    out.push_str("</div>");
+}
+
 fn row_html(out: &mut String, row: usize, part: &Row) {
     let shape = match part.shape {
         Shape::Poster => "poster",
@@ -205,10 +400,15 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         Shape::Line => "line",
         Shape::Control => "control",
         Shape::Track => "choice",
+        Shape::Still => "still",
+        Shape::Cover => "cover",
+        Shape::Episode => "episode",
+        Shape::Season => "season",
     };
     let band = match part.shape {
         Shape::Control => "band row controls",
         Shape::Track => "band row choices",
+        Shape::Season => "band row seasons",
         _ => "band row",
     };
     let _ = write!(out, r#"<section class="{band}" id="{}">"#, band_id(row));
@@ -216,13 +416,18 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
     tag(out, "p", "note", part.note.as_deref().unwrap_or(""));
     let _ = write!(out, r#"<div class="track" id="{}">"#, track_id(row));
     for (column, item) in part.items.iter().enumerate() {
+        let at = Position { row, column };
         let _ = write!(
             out,
-            r#"<article class="item {shape}{}" id="{}">"#,
-            picture(&item.leads),
-            item_id(Position { row, column })
+            r#"<article class="item {shape}{}{}" id="{}">"#,
+            sign(&item.leads),
+            if item.here { " here" } else { "" },
+            item_id(at)
         );
-        if matches!(
+        if part.shape.pictured() {
+            art_html(out, at, item);
+            item_html(out, item);
+        } else if matches!(
             item.leads,
             crate::page::Leads::Media(crate::media::Target::Film { .. })
         ) || matches!(item.leads, crate::page::Leads::Nowhere)
@@ -233,6 +438,9 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         {
             tag(out, "h3", "", &item.title);
         } else {
+            if item.picture.is_some() {
+                art_html(out, at, item);
+            }
             item_html(out, item);
         }
         out.push_str("</article>");
@@ -241,7 +449,7 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
 }
 
 /// The class that gives a control over a film its picture.
-fn picture(leads: &crate::page::Leads) -> &'static str {
+fn sign(leads: &crate::page::Leads) -> &'static str {
     use crate::media::Control;
     match leads {
         crate::page::Leads::Playback(control) => match control {
@@ -319,7 +527,7 @@ mod tests {
     #[test]
     fn every_thing_that_takes_focus_has_its_element() {
         let bands = vec![
-            Band::Menu(vec!["Home".into(), "Diagnosis".into()]),
+            Band::Menu(vec!["Apps".into(), "Diagnosis".into()]),
             Band::Message {
                 title: "Server".into(),
                 text: "No server.".into(),
@@ -357,7 +565,18 @@ mod tests {
     fn what_a_service_sent_is_never_markup() {
         let hostile = "<img src=x onerror=alert(1)>\"'&";
         let bands = vec![
+            Band::Heading(hostile.into()),
             Band::Menu(vec![hostile.into()]),
+            Band::Hero(Hero {
+                eyebrow: hostile.into(),
+                title: hostile.into(),
+                line: hostile.into(),
+                facts: hostile.into(),
+                summary: hostile.into(),
+                reached: Some((40, hostile.into())),
+                actions: vec![item(hostile)],
+                ..Hero::default()
+            }),
             Band::Part(Part::Headline {
                 eyebrow: hostile.into(),
                 text: hostile.into(),
@@ -404,8 +623,146 @@ mod tests {
         assert_eq!(
             html.matches("&lt;img src=x onerror=alert(1)&gt;&quot;&#39;&amp;")
                 .count(),
-            22
+            30
         );
+        let bar = [Band::Bar(vec![Tab {
+            name: hostile.into(),
+            ..Tab::default()
+        }])];
+        assert!(!bar_html(&bar).contains("<img"));
+    }
+
+    fn seen(item: &str, kind: &'static str) -> PictureRef {
+        PictureRef {
+            source: "films".into(),
+            item: item.into(),
+            kind,
+            width: 480,
+        }
+    }
+
+    fn shelf(shape: Shape, items: Vec<Item>) -> Band {
+        Band::Part(Part::Row(Row {
+            title: "Continue watching".into(),
+            note: None,
+            shape,
+            items,
+        }))
+    }
+
+    #[test]
+    fn the_bar_of_places_is_apart_and_says_where_the_person_is() {
+        let tab = |name: &str| Tab {
+            name: name.into(),
+            ..Tab::default()
+        };
+        let bands = vec![
+            Band::Bar(vec![
+                tab("Home"),
+                Tab {
+                    here: true,
+                    ..tab("Films")
+                },
+                Tab {
+                    search: true,
+                    ..tab("Search")
+                },
+            ]),
+            Band::Heading("Films".into()),
+        ];
+        assert_eq!(lengths(&bands), [3, 0]);
+        assert_eq!(bands[0].start(), 1);
+        let bar = bar_html(&bands);
+        assert!(bar.contains(r#"<div class="item place" id="item-0-0">Home</div>"#));
+        assert!(bar.contains(r#"<div class="item place here" id="item-0-1">Films</div>"#));
+        assert_eq!(bar.matches("<svg").count(), 1, "{bar}");
+        // The rows keep their numbers, and the bar is not among them.
+        assert_eq!(
+            html(&bands),
+            r#"<header class="band heading" id="band-1"><h1>Films</h1></header>"#
+        );
+        assert_eq!(bar_html(&bands[1..]), "");
+    }
+
+    #[test]
+    fn a_title_presented_large_has_its_words_its_line_and_its_actions() {
+        let hero = Hero {
+            eyebrow: "Continue where you left off".into(),
+            title: "Three Glass Moons".into(),
+            line: "Season 2, episode 5: The map on the wall".into(),
+            reached: Some((52, "23 min left".into())),
+            actions: vec![
+                Item {
+                    leads: Leads::Media(crate::media::Target::Catalog),
+                    ..item("Continue")
+                },
+                item("Episodes"),
+            ],
+            backdrop: Some(seen("7", "backdrop")),
+            ..Hero::default()
+        };
+        let bands = vec![Band::Bar(vec![Tab::default()]), Band::Hero(hero.clone())];
+        assert_eq!(lengths(&bands), [1, 2]);
+        assert!(bands[1].at_once());
+        let drawn = html(&bands);
+        assert!(drawn.contains(r#"<section class="band hero" id="band-1">"#));
+        assert!(drawn.contains("<h1>Three Glass Moons</h1>"));
+        assert!(drawn.contains(r#"<rect width="52%" height="100%"/></svg><span>23 min left"#));
+        assert!(drawn.contains(r#"<article class="item action" id="item-1-0"><svg"#));
+        assert!(drawn.contains(r#"id="item-1-1"><h3>Episodes</h3>"#));
+        assert!(!drawn.contains("summary"), "nothing was sent: {drawn}");
+        assert_eq!(
+            pictures(&bands),
+            [(BACKDROP.to_owned(), seen("7", "backdrop"))]
+        );
+        let page = Band::Hero(Hero { page: true, ..hero });
+        assert!(html(&[page]).contains(r#"class="band hero page""#));
+    }
+
+    #[test]
+    fn a_tile_asks_for_its_picture_and_says_how_far_it_was_watched() {
+        let bands = vec![
+            shelf(
+                Shape::Still,
+                vec![
+                    Item {
+                        picture: Some(seen("a\"b", "still")),
+                        reached: Some(55),
+                        subtitle: Some("S1 E7, 11 min left".into()),
+                        ..item("The Fox and the Clock")
+                    },
+                    item("No picture"),
+                ],
+            ),
+            shelf(
+                Shape::Episode,
+                vec![Item {
+                    watched: true,
+                    here: true,
+                    picture: Some(seen("9", "still")),
+                    ..item("4. The six o'clock train")
+                }],
+            ),
+        ];
+        let html = html(&bands);
+        assert!(
+            html.contains(r#"id="art-0-0" data-picture="films|a&quot;b|still|480"><span"#),
+            "{html}"
+        );
+        assert!(html.contains(r#"<rect width="55%""#));
+        assert!(html.contains(r#"id="art-0-1"><span class="name">No picture</span></div>"#));
+        assert!(html.contains(r#"<article class="item episode here""#));
+        assert_eq!(html.matches(r#"class="watched""#).count(), 1);
+        assert!(!html.contains("style="), "the page's rules refuse it");
+        assert_eq!(
+            pictures(&bands)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>(),
+            ["art-0-0", "art-1-0"]
+        );
+        assert!(bands[0].at_once());
+        assert!(!shelf(Shape::Poster, vec![]).at_once());
     }
 
     #[test]

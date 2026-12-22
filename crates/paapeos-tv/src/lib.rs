@@ -20,6 +20,7 @@
 
 #[cfg(any(test, target_arch = "wasm32"))]
 mod artwork;
+pub mod catalog;
 pub mod diagnosis;
 pub mod draw;
 pub mod focus;

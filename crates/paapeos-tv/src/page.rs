@@ -78,6 +78,46 @@ pub enum Shape {
     Control,
     /// One of the sounds or subtitles of a film: words with no frame.
     Track,
+    /// A wide picture with its words under it: something begun.
+    Still,
+    /// A poster with its words under it: a film or a series.
+    Cover,
+    /// An episode of the season shown: a larger wide picture, its words
+    /// under it.
+    Episode,
+    /// A season of the series shown: words, the chosen one underlined.
+    Season,
+}
+
+impl Shape {
+    /// Whether its things are drawn as a picture with words under it.
+    #[must_use]
+    pub fn pictured(self) -> bool {
+        matches!(self, Shape::Still | Shape::Cover | Shape::Episode)
+    }
+}
+
+/// A picture the server holds of a title. A television cannot point an
+/// image at the server (ADR 47), so pictures are asked for in groups and
+/// set by the application.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PictureRef {
+    /// Source identifier.
+    pub source: String,
+    /// Item identifier.
+    pub item: String,
+    /// `poster`, `backdrop` or `still`.
+    pub kind: &'static str,
+    /// How wide, in pixels: one of the widths the server offers.
+    pub width: u32,
+}
+
+impl PictureRef {
+    /// The picture in one word, as the page carries it (`data-picture`).
+    #[must_use]
+    pub fn key(&self) -> String {
+        format!("{}|{}|{}|{}", self.source, self.item, self.kind, self.width)
+    }
 }
 
 /// One thing that takes focus.
@@ -97,6 +137,15 @@ pub struct Item {
     pub footer: Option<String>,
     /// Where the centre key leads.
     pub leads: Leads,
+    /// Its picture, when the server has one.
+    pub picture: Option<PictureRef>,
+    /// How much of it was watched, in percent, when it was begun.
+    pub reached: Option<u8>,
+    /// Whether it was watched to the end.
+    pub watched: bool,
+    /// Whether it is the one in use in its row (the season shown, the
+    /// episode to watch next). Focus enters the row there.
+    pub here: bool,
 }
 
 /// Where a thing leads when it is opened.
@@ -108,6 +157,24 @@ pub enum Leads {
     Address(String),
     /// A place in the media catalogue.
     Media(crate::media::Target),
+    /// The film from its beginning, whatever point was reached.
+    Afresh(crate::media::Target),
+    /// The page of a series, a season, a film or an episode.
+    Title {
+        /// Source identifier.
+        source: String,
+        /// Item identifier.
+        item: String,
+        /// Display name.
+        title: String,
+    },
+    /// Another season of the series on the screen.
+    Season {
+        /// Source identifier.
+        source: String,
+        /// The season's identifier.
+        item: String,
+    },
     /// The original entries behind a single cover on the home screen.
     Group(Row),
     /// A title that may be requested from a configured provider.
@@ -262,6 +329,7 @@ fn card(card: &Card) -> Item {
             .map(|status| (status.health, status.label.clone())),
         footer: card.footer.clone(),
         leads: card_leads(card),
+        ..Item::default()
     }
 }
 
