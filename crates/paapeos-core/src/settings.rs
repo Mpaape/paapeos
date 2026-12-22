@@ -57,6 +57,8 @@ pub enum SettingsPart {
     Certificates,
     /// Who signs in: sessions, devices, credentials.
     People,
+    /// The routes of communications, and a test of each channel.
+    Comms,
     /// What every interface starts from.
     Interface,
     /// The versions saved, to go back to one.
@@ -68,11 +70,12 @@ pub enum SettingsPart {
 
 impl SettingsPart {
     /// Every part, in the order the screens list them.
-    pub const ALL: [SettingsPart; 6] = [
+    pub const ALL: [SettingsPart; 7] = [
         SettingsPart::Services,
         SettingsPart::Network,
         SettingsPart::Certificates,
         SettingsPart::People,
+        SettingsPart::Comms,
         SettingsPart::Interface,
         SettingsPart::History,
     ];
@@ -85,6 +88,7 @@ impl SettingsPart {
             SettingsPart::Network => "network",
             SettingsPart::Certificates => "certificates",
             SettingsPart::People => "people",
+            SettingsPart::Comms => "comms",
             SettingsPart::Interface => "interface",
             SettingsPart::History => "history",
             SettingsPart::Unknown => "unknown",
