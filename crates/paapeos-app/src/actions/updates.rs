@@ -2,9 +2,11 @@
 
 use super::{json_of, off, read, Ran, Refused};
 use crate::actions::catalog::{
-    UPDATES_APPLY, UPDATES_AUTO, UPDATES_PIN, UPDATES_POSTPONE, UPDATES_RESTORE, UPDATES_RESUME,
-    UPDATES_SCAN, UPDATES_SCHEDULE, UPDATES_SKIP,
+    UPDATES_APPLY, UPDATES_AUTO, UPDATES_INDEX_ADD, UPDATES_INDEX_REMOVE, UPDATES_INSTALL,
+    UPDATES_PIN, UPDATES_POSTPONE, UPDATES_RESTORE, UPDATES_RESUME, UPDATES_SCAN, UPDATES_SCHEDULE,
+    UPDATES_SKIP,
 };
+use crate::updates::IndexInstall;
 use crate::Service;
 use paapeos_core::api::actions::{ErrorBody, ErrorKind};
 use paapeos_core::model::Principal;
@@ -65,6 +67,32 @@ struct ScheduleArguments {
     hours: Option<u8>,
     night_start: Option<String>,
     night_end: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddressArgument {
+    address: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IndexArgument {
+    index: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InstallArguments {
+    index: String,
+    key: String,
+    endpoint: Option<String>,
+    service: Option<String>,
+}
+
+/// What a form left empty is not given.
+fn given(value: Option<String>) -> Option<String> {
+    value.filter(|text| !text.trim().is_empty())
 }
 
 impl Service {
@@ -196,6 +224,46 @@ impl Service {
             UPDATES_RESUME => {
                 let overview = updates.resume(actor).await.map_err(updates_error)?;
                 json_of(&self.cut_overview(overview))
+            }
+            UPDATES_INDEX_ADD => {
+                let args: AddressArgument = read(&arguments)?;
+                let read = updates
+                    .index_add(actor, &args.address)
+                    .await
+                    .map_err(updates_error)?;
+                serde_json::json!({
+                    "index": read.index.id,
+                    "name": read.index.name,
+                    "address": read.address,
+                    "trust": read.trust,
+                    "entries": read.index.entries.len(),
+                })
+            }
+            UPDATES_INDEX_REMOVE => {
+                let args: IndexArgument = read(&arguments)?;
+                updates
+                    .index_remove(actor, &args.index)
+                    .await
+                    .map_err(updates_error)?;
+                serde_json::json!({"index": args.index})
+            }
+            UPDATES_INSTALL => {
+                let args: InstallArguments = read(&arguments)?;
+                let Some(apps) = self.installed_apps().filter(|apps| apps.enabled()) else {
+                    return Err(off("[app_platform] enabled", "installing apps").into());
+                };
+                let request = IndexInstall {
+                    index: args.index,
+                    key: args.key,
+                    endpoint: given(args.endpoint),
+                    service: given(args.service),
+                };
+                json_of(
+                    &updates
+                        .install(actor, apps, request)
+                        .await
+                        .map_err(updates_error)?,
+                )
             }
             _ => {
                 return Err(

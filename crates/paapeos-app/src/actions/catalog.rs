@@ -84,6 +84,12 @@ pub const UPDATES_AUTO: &str = "updates_auto";
 pub const UPDATES_SCHEDULE: &str = "updates_schedule";
 /// Let updates be applied again after a failure stopped them.
 pub const UPDATES_RESUME: &str = "updates_resume";
+/// Add somebody else's index of apps and programs (ADR 59).
+pub const UPDATES_INDEX_ADD: &str = "updates_index_add";
+/// Remove an index a person added.
+pub const UPDATES_INDEX_REMOVE: &str = "updates_index_remove";
+/// Install an app an index lists.
+pub const UPDATES_INSTALL: &str = "updates_install";
 /// Add a service, or change one (ADR 30).
 pub const SETTINGS_SERVICE: &str = "settings_service_set";
 /// Leave a service out, or take it back.
@@ -1002,6 +1008,41 @@ pub fn native() -> Vec<ActionSpec> {
             "Resume updates",
             "Let updates be applied again after a failure stopped them. Audited.",
         )
+        .spec(),
+        Native {
+            params: vec![text("address", 2048, "Where its index.json is: https, or http to the server's own machine")],
+            ..Native::operator(
+                UPDATES_INDEX_ADD,
+                "Add an index of apps",
+                "Read somebody else's index of apps and programs now, and keep looking at it. It is not signed: it is trusted only for its address and the sums it gives, so add one only when you trust who serves it. Installs nothing. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            confirm: Some("Remove the index {index}? What was installed from it stays, and is offered nothing newer."),
+            params: vec![text("index", 64, "The index's id, as GET /api/v1/updates lists it")],
+            ..Native::operator(
+                UPDATES_INDEX_REMOVE,
+                "Remove an index of apps",
+                "Stop looking at an index a person added. What was installed from it stays, and is offered nothing newer. One named in the configuration file is taken out there. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            confirm: Some("Install {key} from the index {index}? An index that is not signed is trusted only for its address and the sums it gives."),
+            params: vec![
+                text("index", 64, "The index's id, as GET /api/v1/updates lists it"),
+                text("key", 64, "The entry's key, which is the app's id"),
+                text("endpoint", 2048, "For an app served over HTTP: the address it runs at, whose host is in [app_platform] allowed_hosts").optional(),
+                text("service", 64, "For a native app: the [[services]] id it talks to").optional(),
+            ],
+            ..Native::operator(
+                UPDATES_INSTALL,
+                "Install an app from an index",
+                "Install an app an index lists, once its manifest has the size and the SHA-256 the index gives. An index that is not signed is trusted only for its address and those sums. The app is granted nothing, and only this index offers it newer versions. Answers the app's secret once. Needs [app_platform] enabled. Audited.",
+            )
+        }
         .spec(),
     ]
     .into_iter()

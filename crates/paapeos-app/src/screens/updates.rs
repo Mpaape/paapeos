@@ -7,11 +7,11 @@ use paapeos_core::model::{time, Health, Module};
 use paapeos_core::presentation::ui::{
     Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
 };
-use paapeos_core::updates::index::Fit;
+use paapeos_core::updates::index::{EntryKind, Fit};
 use paapeos_core::updates::policy::When;
 use paapeos_core::updates::run::{Run, RunState};
-use paapeos_core::updates::view::{ItemStatus, Overview, Refusal};
-use paapeos_core::updates::{Coverage, Installed, Severity};
+use paapeos_core::updates::view::{EntryView, IndexView, ItemStatus, Overview, Refusal};
+use paapeos_core::updates::{Coverage, Installed, ItemKind, Severity, Trust};
 use serde_json::{json, Value};
 
 /// What to write to turn updates on, read-only.
@@ -247,6 +247,7 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
             detail: None,
             code: Some("paapeos updates scan".to_string()),
         });
+        blocks.extend(index_blocks(tx, overview));
         return blocks;
     }
     if !pending.is_empty() {
@@ -394,10 +395,230 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
             });
         }
     }
+    blocks.extend(index_blocks(tx, overview));
     if acting {
         blocks.push(schedule_form(tx, overview));
     }
     blocks
+}
+
+/// Who vouches for an index: its signer, or nobody, and then it says so.
+fn signed_by(tx: &Texts<'_>, index: &IndexView) -> Cell {
+    match &index.trust {
+        Some(Trust::Signed { signer, .. }) => Cell::text(signer.clone()),
+        Some(Trust::Unsigned) => Cell::Warning {
+            text: tx.t("updates.indexes.unsigned"),
+        },
+        None => Cell::text(tx.t("updates.indexes.not_read")),
+    }
+}
+
+/// The indexes apps and programs come from: who vouches for each, how the
+/// last look went and what it lists; for who may act, a form to add one.
+fn index_blocks(tx: &Texts<'_>, overview: &Overview) -> Vec<Block> {
+    let acting = may_act(tx);
+    let mut blocks = Vec::new();
+    if overview.indexes.is_empty() {
+        blocks.push(Block::Notice {
+            title: tx.t("updates.indexes.title"),
+            tone: Tone::Empty,
+            text: tx.t("updates.indexes.none"),
+            detail: Some(tx.t("updates.indexes.none_hint")),
+            code: None,
+        });
+    } else {
+        let mut columns = vec![
+            Column::text(tx.t("updates.indexes.col.index")),
+            Column::text(tx.t("updates.indexes.col.address")),
+            Column::text(tx.t("updates.indexes.col.signed")),
+            Column::text(tx.t("updates.indexes.col.looked")),
+            Column::text(tx.t("updates.indexes.col.look")),
+        ];
+        if acting {
+            columns.push(Column::text(tx.t("updates.col.action")));
+        }
+        let row = |index: &IndexView| {
+            let mut row = vec![
+                Cell::text(format!("{} ({})", index.name, index.id)),
+                Cell::code(index.address.clone()),
+                signed_by(tx, index),
+                Cell::text(index.looked_at.map_or_else(
+                    || tx.t("updates.indexes.never"),
+                    |at| {
+                        let (day, at) = day_and_time(at);
+                        tx.t("updates.when.at")
+                            .replace("{date}", &day)
+                            .replace("{time}", &at)
+                    },
+                )),
+                match (&index.error, &index.trust) {
+                    (Some(error), _) => Cell::Warning {
+                        text: error.clone(),
+                    },
+                    (None, Some(_)) => Cell::text(tx.t("updates.indexes.read")),
+                    (None, None) => Cell::text(tx.t("updates.indexes.not_read")),
+                },
+            ];
+            if acting {
+                row.push(if index.added {
+                    Cell::Command {
+                        label: tx.t("updates.indexes.remove"),
+                        command: call("updates_index_remove", json!({"index": index.id}))
+                            .confirmed(
+                                tx.t("updates.indexes.remove_confirm")
+                                    .replace("{index}", &index.name),
+                            ),
+                    }
+                } else {
+                    Cell::Empty
+                });
+            }
+            row
+        };
+        blocks.push(Block::Table {
+            title: tx.t("updates.indexes.title"),
+            note: Some(tx.t("updates.indexes.note")),
+            columns,
+            rows: overview.indexes.iter().map(row).collect(),
+        });
+    }
+    for index in overview.indexes.iter().filter(|i| !i.entries.is_empty()) {
+        blocks.push(entries_table(tx, index, acting));
+    }
+    if acting {
+        blocks.push(Block::Form {
+            title: tx.t("updates.indexes.add"),
+            note: Some(tx.t("updates.indexes.add_note")),
+            command: call("updates_index_add", json!({})),
+            fields: vec![Field {
+                required: true,
+                hint: Some("https://example.org/index.json".to_string()),
+                ..Field::new(
+                    "address",
+                    tx.t("updates.indexes.col.address"),
+                    FieldKind::Text,
+                )
+            }],
+            submit: tx.t("updates.indexes.add_submit"),
+            error: None,
+        });
+    }
+    blocks
+}
+
+/// What `index` lists: each entry with its range, and why this server's
+/// version holds it back; an app nobody installed yet can be, by who may.
+fn entries_table(tx: &Texts<'_>, index: &IndexView, acting: bool) -> Block {
+    let lang = tx.lang.code();
+    let signed = match &index.trust {
+        Some(Trust::Signed { signer, release }) => Some(
+            tx.t("updates.indexes.signed_note")
+                .replace("{signer}", signer)
+                .replace("{release}", release),
+        ),
+        _ => None,
+    };
+    let mut columns = vec![
+        Column::text(tx.t("updates.col.item")),
+        Column::text(tx.t("updates.indexes.col.version")),
+        Column::text(tx.t("updates.indexes.col.range")),
+        Column::text(tx.t("updates.col.state")),
+    ];
+    if acting {
+        columns.push(Column::text(tx.t("updates.col.action")));
+    }
+    let row = |view: &EntryView| {
+        let entry = &view.entry;
+        let name = entry.names.pick(&entry.name, lang);
+        let kind = tx.t(match entry.kind {
+            EntryKind::App => "updates.kind.app",
+            EntryKind::Program | EntryKind::Unknown => "updates.kind.program",
+        });
+        let text = format!("{name} · {kind}");
+        let range = match &entry.server.before {
+            Some(before) => tx
+                .t("updates.indexes.range_before")
+                .replace("{before}", &before.to_string()),
+            None => tx.t("updates.indexes.range"),
+        };
+        let held = match view.fit {
+            Fit::Fits => None,
+            Fit::ServerTooOld => Some(("server_too_old", Some(&entry.server.min))),
+            Fit::ServerTooNew => Some(("server_too_new", entry.server.before.as_ref())),
+        };
+        let mut state: Vec<String> = view
+            .installed
+            .iter()
+            .map(|version| {
+                tx.t("updates.indexes.installed")
+                    .replace("{version}", version)
+            })
+            .collect();
+        if let Some((why, bound)) = held {
+            state.push(tx.t(&format!("updates.why.{why}")).replace(
+                "{version}",
+                &bound.map(ToString::to_string).unwrap_or_default(),
+            ));
+        }
+        if state.is_empty() {
+            state.push(tx.t("updates.indexes.not_installed"));
+        }
+        let state = state.join(" · ");
+        let mut row = vec![
+            match &entry.page {
+                Some(page) => Cell::Link {
+                    text,
+                    url: page.clone(),
+                },
+                None => Cell::text(text),
+            },
+            Cell::code(entry.version.to_string()),
+            Cell::text(range.replace("{min}", &entry.server.min.to_string())),
+            if held.is_some() {
+                Cell::Warning { text: state }
+            } else {
+                Cell::text(state)
+            },
+        ];
+        if acting {
+            let free = entry.kind == EntryKind::App && held.is_none() && view.installed.is_none();
+            row.push(if free {
+                let confirm = if signed.is_some() {
+                    "updates.install.confirm"
+                } else {
+                    "updates.install.confirm_unsigned"
+                };
+                Cell::Command {
+                    label: tx.t("updates.install.action"),
+                    command: call(
+                        "updates_install",
+                        json!({"index": index.id, "key": entry.key}),
+                    )
+                    .confirmed(
+                        tx.t(confirm)
+                            .replace("{version}", &entry.version.to_string())
+                            .replace("{app}", name)
+                            .replace("{index}", &index.name),
+                    ),
+                }
+            } else {
+                Cell::Empty
+            });
+        }
+        row
+    };
+    Block::Table {
+        title: tx
+            .t("updates.indexes.entries")
+            .replace("{index}", &index.name),
+        note: Some(
+            signed
+                .clone()
+                .unwrap_or_else(|| tx.t("updates.indexes.unsigned_note")),
+        ),
+        columns,
+        rows: index.entries.iter().map(row).collect(),
+    }
 }
 
 fn schedule_form(tx: &Texts<'_>, overview: &Overview) -> Block {
@@ -715,7 +936,11 @@ pub fn item(
                 call("updates_auto", json!({"item": name, "auto": "off"})),
             )
         });
-        if apply && runs.iter().any(|r| r.state == RunState::Succeeded) {
+        // An app has no way back here: its manifest is the index's newest.
+        if apply
+            && status.installed.item.kind != ItemKind::App
+            && runs.iter().any(|r| r.state == RunState::Succeeded)
+        {
             actions.push((
                 tx.t("updates.action.restore"),
                 call("updates_restore", target)

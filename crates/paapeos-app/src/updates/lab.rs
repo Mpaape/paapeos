@@ -6,9 +6,11 @@
 use super::{refused, LabHealth};
 use crate::apps::Apps;
 use paapeos_core::access::Level;
+use paapeos_core::apps::InstalledApp;
 use paapeos_core::model::{AuditOutcome, Principal};
 use paapeos_core::ports::{ProviderResult, Providers};
 use paapeos_core::service::Capability;
+use paapeos_core::updates::index::BY_HAND;
 use paapeos_core::updates::run::Run;
 use paapeos_core::updates::view::{Overview, Refusal, RefusalKind, Scan};
 use paapeos_core::updates::{Installed, InstalledItem, Inventory, ItemKind, ItemRef};
@@ -393,39 +395,39 @@ impl AppsInventory {
     }
 }
 
+/// `app` as an item.
+pub(super) fn item_of(app: &InstalledApp) -> InstalledItem {
+    let id = app.id().as_str();
+    let version = app.manifest.app.version.to_string();
+    let from = app.origin.as_ref();
+    InstalledItem {
+        item: ItemRef::new(
+            ItemKind::App,
+            "apps",
+            from.map_or(BY_HAND, |origin| origin.index.as_str()),
+            id,
+            None,
+        ),
+        installed: Installed::App {
+            exact: match from {
+                Some(origin) => format!("{id}:{version}@sha256:{}", origin.digest),
+                None => format!("{id}:{version}"),
+            },
+            version,
+            index: from.map(|origin| origin.index.clone()),
+            address: from.map(|origin| origin.address.clone()),
+        },
+        traits: paapeos_core::updates::Traits::default(),
+        health: None,
+    }
+}
+
 #[paapeos_core::async_trait]
 impl Inventory for AppsInventory {
     async fn installed(&self) -> ProviderResult<Vec<InstalledItem>> {
         let apps = self.apps.every().await.map_err(|error| {
             paapeos_core::ports::ProviderError::Unreachable(format!("the apps: {error}"))
         })?;
-        Ok(apps
-            .into_iter()
-            .map(|app| {
-                let id = app.id().as_str();
-                let version = app.manifest.app.version.to_string();
-                let from = app.origin.as_ref();
-                InstalledItem {
-                    item: ItemRef::new(
-                        ItemKind::App,
-                        "apps",
-                        from.map_or("hand", |origin| origin.index.as_str()),
-                        id,
-                        None,
-                    ),
-                    installed: Installed::App {
-                        exact: match from {
-                            Some(origin) => format!("{id}:{version}@sha256:{}", origin.digest),
-                            None => format!("{id}:{version}"),
-                        },
-                        version,
-                        index: from.map(|origin| origin.index.clone()),
-                        address: from.map(|origin| origin.address.clone()),
-                    },
-                    traits: paapeos_core::updates::Traits::default(),
-                    health: None,
-                }
-            })
-            .collect())
+        Ok(apps.iter().map(item_of).collect())
     }
 }

@@ -591,6 +591,16 @@ async fn serve(
                 Arc::new(paapeos_app::updates::AppsInventory::new(apps.clone())),
             ));
         }
+        let mut updaters = built.updaters;
+        if let (true, Some(indexes)) = (apps.enabled(), &updates_indexes) {
+            let looks =
+                paapeos_app::updates::Looks::new(stores.state.clone(), env!("CARGO_PKG_VERSION"));
+            updaters.push(Arc::new(paapeos_app::updates::AppUpdater::new(
+                apps.clone(),
+                looks,
+                indexes.clone(),
+            )));
+        }
         let adapters = paapeos_app::updates::Adapters {
             inventories,
             registry: built.registry,
@@ -598,7 +608,7 @@ async fn serve(
             contents: built.contents,
             advisories: built.advisories,
             signals: built.signals,
-            updaters: built.updaters,
+            updaters,
             snapshots: Vec::new(),
             proposers: built.proposers,
             // The lab's health from the services as they are at start.

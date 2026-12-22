@@ -1,7 +1,7 @@
 //! `paapeos updates`: what is old or vulnerable in the lab, when it is
 //! fixed, and the actions of the catalog (ADR 34).
 
-use crate::args::UpdatesCommand as Cli;
+use crate::args::{UpdatesCommand as Cli, UpdatesIndexCommand};
 use crate::commands::Ctx;
 use crate::render::{self, Line, Role};
 use crate::text::clean;
@@ -48,7 +48,29 @@ async fn act(client: &Client, ctx: &mut Ctx<'_>, id: &str, args: Value) -> Resul
         return ctx.json_value(&serde_json::to_value(&answer).unwrap_or_default());
     }
     let result = answer.operation.result.clone().unwrap_or(Value::Null);
+    let text = |value: &Value| clean(value.as_str().unwrap_or(""));
     let line = match result.get("id").and_then(Value::as_str) {
+        _ if id == "updates_index_add" => {
+            let signed = result["trust"]["type"] == "signed";
+            let trust = if signed {
+                String::new()
+            } else {
+                ctx.t("updates.indexes.unsigned_note")
+            };
+            ctx.t("cli.updates.index_added")
+                .replace("{count}", &result["entries"].to_string())
+                .replace("{trust}", &trust)
+                .replace("{index}", &text(&result["index"]))
+                .replace("{name}", &text(&result["name"]))
+        }
+        _ if id == "updates_index_remove" => ctx
+            .t("cli.updates.index_removed")
+            .replace("{index}", &text(&result["index"])),
+        // As `paapeos app install` says it: the secret is shown only now.
+        _ if id == "updates_install" => ctx
+            .t("cli.app.installed")
+            .replace("{secret}", &text(&result["secret"]))
+            .replace("{id}", &text(&result["app"]["manifest"]["app"]["id"])),
         Some(run) => ctx
             .t("cli.updates.started")
             .replace("{id}", run)
@@ -188,5 +210,51 @@ pub(crate) async fn run(
             act(client, ctx, "updates_schedule", Value::Object(args)).await
         }
         Some(Cli::Resume) => act(client, ctx, "updates_resume", json!({})).await,
+        Some(Cli::Index {
+            command: UpdatesIndexCommand::Add { address },
+        }) => {
+            act(
+                client,
+                ctx,
+                "updates_index_add",
+                json!({"address": address}),
+            )
+            .await
+        }
+        Some(Cli::Index {
+            command: UpdatesIndexCommand::Remove { id, yes },
+        }) => {
+            if confirm(
+                &format!(
+                    "Remove the index {id}? What came from it stays, and is offered nothing newer."
+                ),
+                *yes,
+            )? {
+                act(client, ctx, "updates_index_remove", json!({"index": id})).await
+            } else {
+                Ok(())
+            }
+        }
+        Some(Cli::Install {
+            index,
+            key,
+            endpoint,
+            service,
+            yes,
+        }) => {
+            let question = format!(
+                "Install {key} from the index {index}? An index that is not signed is trusted only for its address and the sums it gives."
+            );
+            if !confirm(&question, *yes)? {
+                return Ok(());
+            }
+            let mut args = arguments(json!({"index": index, "key": key}));
+            for (name, value) in [("endpoint", endpoint), ("service", service)] {
+                if let Some(value) = value {
+                    args.insert(name.to_string(), json!(value));
+                }
+            }
+            act(client, ctx, "updates_install", Value::Object(args)).await
+        }
     }
 }

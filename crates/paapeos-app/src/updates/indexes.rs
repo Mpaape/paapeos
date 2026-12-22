@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Where what a look found is kept, by the index's id.
-const LOOKS_PREFIX: &str = "updates.index/";
+pub(super) const LOOKS_PREFIX: &str = "updates.index/";
 /// The entry of the project's index that is the server itself.
 const SERVER_KEY: &str = "server";
 
@@ -46,10 +46,10 @@ pub struct Looked {
 }
 
 /// One index this server looks at.
-struct Place {
-    id: String,
-    place: IndexPlace,
-    added: bool,
+pub(super) struct Place {
+    pub id: String,
+    pub place: IndexPlace,
+    pub added: bool,
 }
 
 /// An entry as an index offers it to this server.
@@ -272,7 +272,7 @@ impl Updates {
     /// Every index this server looks at: the project's, the
     /// configuration's, then those a person added. The first with an id
     /// keeps it.
-    async fn places(&self) -> Result<Vec<Place>, Refusal> {
+    pub(super) async fn places(&self) -> Result<Vec<Place>, Refusal> {
         let mut places = Vec::new();
         if self.settings.sources.index {
             places.push(Place {
