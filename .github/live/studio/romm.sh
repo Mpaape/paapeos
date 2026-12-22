@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # RomM with its MariaDB and no metadata provider: two versions of a homebrew
 # game for the Game Boy, which a browser plays, and a file for Windows, which
-# it does not. One of the games is a favourite of the token's account.
+# it does not. One of the games is a favourite of the token's account and has
+# a cover.
 . "$(dirname "$0")/../_lib/common.sh"
 
 url=http://127.0.0.1:18080
@@ -55,6 +56,18 @@ live_until 120 "the three games" scanned
 rom=$(call GET '/api/roms?limit=10' | jq '.items[] | select(.fs_name == "Libbet and the Magic Floor (World).gb") | .id')
 collection=$(call POST '/api/collections?is_favorite=true' -F name=Favourites | jq .id)
 json POST "/api/collections/$collection/roms" "{\"rom_ids\":[$rom]}" > /dev/null
+
+# A cover of one colour, uploaded as a person does; RomM makes the small one.
+python3 - "$LIVE_DIR/cover.png" <<'PY'
+import struct, sys, zlib
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+wide, high = 300, 400
+with open(sys.argv[1], "wb") as png:
+    png.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", wide, high, 8, 2, 0, 0, 0))
+              + chunk(b"IDAT", zlib.compress((b"\0" + b"\x2e\x7d\x32" * wide) * high)) + chunk(b"IEND", b""))
+PY
+call PUT "/api/roms/$rom" -F "artwork=@$LIVE_DIR/cover.png;type=image/png" > /dev/null
 
 mkdir -p live-artifacts
 call GET /api/platforms > live-artifacts/platforms.json

@@ -200,7 +200,7 @@ pub(crate) async fn image_result(
 
 /// An image the server passes on: its own media type, never sniffed, never
 /// embedded by another site.
-fn image_response(content_type: String, bytes: Vec<u8>) -> Response {
+pub(crate) fn image_response(content_type: String, bytes: Vec<u8>) -> Response {
     let content_type = HeaderValue::from_str(&content_type)
         .unwrap_or(HeaderValue::from_static("application/octet-stream"));
     let mut response = bytes.into_response();

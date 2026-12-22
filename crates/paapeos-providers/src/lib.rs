@@ -47,6 +47,7 @@ pub mod romm;
 pub mod seerr;
 pub mod smb;
 pub mod speedtest_tracker;
+pub mod sunshine;
 pub mod updates;
 pub mod uptime_kuma;
 pub mod vaultwarden;
