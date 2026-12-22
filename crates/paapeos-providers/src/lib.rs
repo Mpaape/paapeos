@@ -22,6 +22,7 @@ pub mod gatus;
 pub mod home_assistant;
 pub mod http;
 pub mod immich;
+pub mod jellyfin;
 pub mod kavita;
 pub mod kubernetes;
 pub mod kubernetes_jobs;
