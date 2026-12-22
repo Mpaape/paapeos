@@ -178,6 +178,7 @@ fn installed(notify: bool, state: AppState) -> AppRecord {
             revision: 1,
             health: None,
             events_cursor: None,
+            origin: None,
         },
         secret: "s".into(),
     }
