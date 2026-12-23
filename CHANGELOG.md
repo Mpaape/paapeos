@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Jellyfin on the television** ([#121](https://github.com/Mpaape/paapeos/issues/121), [ADR 62](docs/adr/0062-the-house-around-the-players.md)): a `jellyfin` service now has the whole catalogue (what to continue, what was added last, films, series with their seasons and episodes, what was watched, the next one, pictures) and its applications can be told to play a title from where it was left. With several people on the server, the option `user` says whose watching it shows; `player_apps` says which application to open on a device ([the adapters reference](docs/reference/adapters.md#jellyfin)). It needs Jellyfin 10.9 or later.
+
 ## [0.14.0] - 2026-12-22
 
 ### Added

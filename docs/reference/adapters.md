@@ -24,7 +24,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `forgejo` | code, projects | required | optional, `Authorization: token` | `repositories`, `decision_label` | own |
 | `github` | projects | optional (`https://api.github.com`) | optional, `Authorization: Bearer` | `repositories` (required), `decision_label` | own |
 | `plex` | media | required | **required**, `X-Plex-Token` | – | own |
-| `jellyfin` | media | required | **required**, `Authorization: MediaBrowser Token` (an API key) | – | own |
+| `jellyfin` | media | required | **required**, `Authorization: MediaBrowser Token` (an API key) | `user`, `player_apps` | own |
 | `sonarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
 | `radarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
 | `qbittorrent` | downloads | required | optional, the password (needs `username`) | `username` | shared |
@@ -289,8 +289,24 @@ Projects on [GitHub](https://docs.github.com/en/rest), through its REST API (ver
 | Reads | `GET /Library/VirtualFolders`; for each library `GET /Items?parentId=<id>&recursive=true&includeItemTypes=<type>&limit=0&enableTotalRecordCount=true` (count only); and `GET /Sessions`, of which the sessions with something playing are shown |
 | `token_file` | **Required.** An API key (Dashboard → API Keys), sent only as `Authorization: MediaBrowser Token="<key>"`. The older `X-Emby-Token` and `api_key` are off by default since Jellyfin 12.0 and are not used |
 | Counted | Films, series, albums, music videos, videos and photos, collections or books, by the kind of the library; films and series in a mixed one. A count that fails, or a library of another kind, shows no number |
-| Playing | Not from paapeOS: there is no direct play from Jellyfin |
-| Not confirmed | Written from the API description of Jellyfin 12.4.0 and not yet run against a server, so that an API key may count items without naming a user is still to be confirmed |
+| `user` | Whose catalogue this is, by name or id: what was watched, the point reached, what comes next and which libraries are seen belong to one person, and an API key is nobody. The server's only enabled user when absent; with several, the catalogue says to set it. The libraries, what is playing and the players do not need it |
+| Catalogue | As that user: `GET /UserViews` (libraries of films, of series, and of both), `GET /Items` (a library's films or series, in pages), `GET /Items/{id}` and its `/Ancestors`, `GET /Shows/{id}/Seasons`, `GET /Shows/{id}/Episodes`, `GET /Shows/NextUp`, `GET /UserItems/Resume`, `GET /Items/Latest`; `GET /Users` to find the user. An episode that is known of and not in the library is left out |
+| Pictures | `GET /Items/{id}/Images/{type}` as JPEG, made by the server at the width asked for, once the user may see the title |
+| Players | `GET /Sessions`: the applications signed in now that play something, with the name of the device, the application and the kind of device. One takes commands when it plays video and the server says `SupportsRemoteControl`, which it does while the application is open |
+| Plays on a player | `GET /Items/{id}` (the point `user` reached), `GET /Sessions` (that the player is still there), then `POST /Sessions/{id}/Playing` with `playCommand=PlayNow`, the title's id and `startPositionTicks`. The server hands it to the application, which plays with **its own** sign-in: the API key is never given to it, and what is watched there counts for the person signed in on it |
+| `player_apps` | The application to open on a kind of device, as `"tizen=<id>,android-tv=<id>"`; the platforms are `tizen`, `android-tv`, `android`, `webos` and `desktop`. It replaces the defaults of the platforms it names |
+| Playing here | paapeOS does not play this server's files itself: it has the title played in Jellyfin's application |
+| Versions | Jellyfin 10.9 or later: before it the catalogue's addresses were others |
+
+The defaults of `player_apps`, each found in two public sources:
+
+| Platform | Default | Read in |
+|---|---|---|
+| `tizen` | `AprZAARz4r.Jellyfin` | [jellyfin-tizen](https://github.com/jellyfin/jellyfin-tizen/blob/master/config.xml), [install-jellyfin-tizen](https://github.com/Georift/install-jellyfin-tizen) |
+| `webos` | `org.jellyfin.webos` | [jellyfin-webos](https://github.com/jellyfin/jellyfin-webos/blob/master/frontend/appinfo.json), [the webOS Homebrew repository](https://github.com/webosbrew/apps-repo/blob/main/packages/org.jellyfin.webos.yml) |
+| `android-tv` | `org.jellyfin.androidtv` | [jellyfin-androidtv](https://github.com/jellyfin/jellyfin-androidtv/blob/master/app/build.gradle.kts), [Google Play](https://play.google.com/store/apps/details?id=org.jellyfin.androidtv) |
+| `android` | `org.jellyfin.mobile` | [jellyfin-android](https://github.com/jellyfin/jellyfin-android/blob/master/app/build.gradle.kts), [Google Play](https://play.google.com/store/apps/details?id=org.jellyfin.mobile) |
+| `desktop` | none | Only with the option |
 
 ## sonarr, radarr
 
