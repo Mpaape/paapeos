@@ -374,7 +374,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/security/services/{id}` | page | read | One service's reach: declared, seen, each finding with its correction; forms for operators |
 | `GET` | `/trust` | page | public | Trust this device: the house's authority, its fingerprint, the one right step for the reader's system |
 | `GET` | `/trust/house.crt` | page | public | The house's authority certificate (PEM); 404 when none is known |
-| `GET` | `/trust/house.mobileconfig` | page | public | A configuration profile with the house's authority, for iPhone, iPad and Mac |
+| `GET` | `/trust/house.mobileconfig` | page | public | A configuration profile with the house's authority, for iPhone, iPad and Mac; signed (CMS) when `[exposure] profile_certificate` is set |
 | `GET` | `/network/filters/{id}` | page | read | One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators |
 | `GET` | `/media/titles` | page | act | Films and series: what the caller was watching, then a row for each library (ADR 64) |
 | `GET` | `/media/titles/{source}/{library}` | page | act | The films or series of one library, a page at a time (offset=) |

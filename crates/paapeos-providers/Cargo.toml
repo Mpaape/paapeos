@@ -45,6 +45,11 @@ webpki-roots = "1"
 # Reads certificates: an authority's name constraints, the names a service
 # presents (ADR 33). Without its `verify` feature: rustls checks.
 x509-parser = { version = "0.18", default-features = false }
+# Signs the iPhone profile (ADR 55): the structures of CMS and of the
+# certificates in it. Pinned: the stable `cms` is on an older `der` and brings
+# another `rsa`. Without its `builder`, so `rustls` makes the signature.
+cms = { version = "=0.3.0-rc.2", default-features = false }
+x509-cert = { version = "0.3.2", default-features = false }
 async-trait.workspace = true
 # Reading image layers for their package databases and libraries (updates,
 # ADR 34); `auditable-info` reads the list of crates `cargo auditable` leaves
@@ -75,6 +80,8 @@ paapeos-provenance = { workspace = true, features = ["testing"] }
 # Certificates for the local TLS servers of the SMTP channel's tests, and for
 # the files of the ACME adapter's.
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }
+# An RSA key for the signed iPhone profile: `rcgen` makes none with ring.
+rsa = { version = "0.10", default-features = false, features = ["encoding", "getrandom", "std"] }
 axum.workspace = true
 # The live tests ask for a reply as the server does, through the use case.
 paapeos-app.workspace = true
