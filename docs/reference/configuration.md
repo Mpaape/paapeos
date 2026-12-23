@@ -453,7 +453,7 @@ How to: [send your first message](../tutorials/send-your-first-message.md), [set
 
 ## `[updates]`
 
-Updates ([ADR 34](../adr/0034-updates.md), [reference](updates.md)). Off by default. `enabled` alone is read-only and calls nothing outside the lab until a source of `[updates.sources]` is on; `apply` is the second switch. `paaped --check` builds every adapter, so a cluster or forge that is not a service of the right adapter stops the start. Times are UTC.
+Updates ([ADR 34](../adr/0034-updates.md), [reference](updates.md)). Off by default. `enabled` alone is read-only and calls nothing outside the lab until a source of `[updates.sources]` is on; `apply` is the second switch. `paaped --check` builds every adapter, so a cluster, an engine or a forge that is not a service of the right adapter stops the start. Times are UTC.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
@@ -522,6 +522,17 @@ A cluster whose workloads may be changed. Needs the opt-in manifest `deploy/kube
 | `token_file` | path | the service's | The updater's own token. |
 | `snapshots` | boolean | `true` | Before a workload that keeps data is updated, take a `VolumeSnapshot` of each of its claims, and update only once all are ready ([how](updates.md#snapshots-before-an-update)). |
 | `snapshot_class` | string | the cluster's default | The `VolumeSnapshotClass` of those snapshots. |
+
+### `[[updates.compose]]`
+
+A Docker Compose project whose files this server may change, and whose services it may bring up again. Used only with `apply = true`. The server needs the `docker` command with its Compose plugin (2.30 or later), and the files at the path the project was brought up from ([how](../how-to/keep-the-lab-patched.md#docker-compose), [what it does](updates.md#services-of-a-compose-project)).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `service` | string | required | A `[[services]]` id of adapter `docker`: the engine the project runs on. |
+| `project` | string | required | The project's name, as `docker compose ls` shows it. |
+| `files` | list of paths | required | Every file it is brought up with, in that order, by absolute path. |
+| `engine` | string | the service's `url` | The engine the `docker` command is given, written as `DOCKER_HOST` is (`unix:///var/run/docker.sock`). Needed when the service's address is read-only, `https://` or asks for a token. |
 
 ### `[[updates.managed]]`
 

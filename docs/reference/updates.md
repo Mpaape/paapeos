@@ -16,6 +16,7 @@ An item is one thing that can be updated, written
 | Kind | Example | What | From |
 |---|---|---|---|
 | `image` | `image:cluster/web/site/app` | the image of one container of a workload | each `[[services]]` of adapter `kubernetes`: Deployments, StatefulSets and DaemonSets, with the digest their pods run |
+| `image` | `image:nas/shop/web` | the image of one service of a Compose project | each `[[services]]` of adapter `docker`: the containers with Compose's labels, running or not, but those of `compose run`; the digest is the one their image has in its registry (`RepoDigests`) |
 | `packages` | `packages:pool/machines/nas` | the system packages of one machine of the pool | the machine's agent, read from `os-release` and the dpkg or apk database when the agent starts, and again with the pending updates when the database changes and once a day |
 | `paapeos` | `paapeos:paapeos/server/paaped` | this server | the server's own version; newer ones from `[updates] self_image`, or, without it, from the entry `server` of the project's index. Nothing here applies them |
 | `app` | `app:apps/paapeos/bookmarks` | one installed app; the middle part is the id of the index it came from, or `hand` | the apps an operator installed, while `[app_platform]` is on |
@@ -23,10 +24,12 @@ An item is one thing that can be updated, written
 
 Traits an adapter tells: `stateful` (a StatefulSet, or a workload with any
 volume but `configMap`, `secret`, `projected`, `downwardAPI` and
-`emptyDir`), `database` (the image's repository is a well-known
+`emptyDir`; a Compose service with a volume or a directory of the machine
+it may write to), `database` (the image's repository is a well-known
 database's), `exposed` (not told by any adapter yet: unknown counts as
 exposed) and `caution`: `runs_paapeos` (the workload paapeOS runs in, by
-its own pod or `[updates] self_image`: only a person updates it) or
+its own pod or container, or `[updates] self_image`: only a person updates
+it) or
 `ordered_start` (a StatefulSet whose `podManagementPolicy` is not
 `Parallel`: never updated by paapeOS).
 
@@ -200,7 +203,7 @@ AlmaLinux, by `os-release` `ID` and `VERSION_ID`.
 |---|---|
 | `tonight` (the next quiet night) | `exploited` (known exploited, CISA KEV), `critical_exposed` (critical, exposed or exposure unknown), `likely_exploited` (high, EPSS ≥ 0.5) |
 | `window` (the next monthly window) | `routine`, or `managed` (proposed in git then) |
-| `manual` (a person) | `major`, `database`, `floating`, `no_snapshot`, `auto_off`, `no_updater`, `runs_paapeos`, `ordered_start` |
+| `manual` (a person) | `major`, `database`, `floating`, `no_snapshot`, `auto_off`, `no_updater`, `file_elsewhere` (a Compose service whose files `[[updates.compose]]` does not list: a project on another host, for one), `runs_paapeos`, `ordered_start` |
 | `held` | `server_too_old` (it needs a newer paapeOS than this server), `server_too_new` (it works only with an older one), `pinned`, `skipped`, `postponed` |
 | `up_to_date` | `up_to_date` |
 
@@ -303,6 +306,41 @@ snapshot is touched.
 
 **A failed update puts the image back, not the data.** Restoring a snapshot
 is [a person's act](../how-to/keep-the-lab-patched.md#restore-the-data-from-a-snapshot).
+
+### Services of a Compose project
+
+A project listed in [`[[updates.compose]]`](configuration.md#updatescompose)
+is updated in its own files, by the same runs. Any other is shown, and is
+updated by hand or [through git](../how-to/keep-the-lab-patched.md#5-workloads-declared-in-git).
+
+| Step | What happens |
+|---|---|
+| read | `docker compose config` says what the files mean, and the hash it gives the service must be the one its containers were made with |
+| edit | the exact text of the image is replaced in the one place that has it, and the file is written whole, with its owner and permissions. `docker.io/` stays left out where it was |
+| check | `docker compose config` again: only the image of that service may have changed, or the file is put back |
+| up | `docker compose up --detach --no-deps <service>`; if it fails, the file is put back |
+| health | every container of the service runs and its health check, when it has one, passes. One that exits with an error, or is still restarting after three restarts, has failed |
+
+Refused, with nothing changed, when:
+
+- the text is in no listed file, in more than one place (a comment counts),
+  or comes from a variable;
+- the image is built from the project's files (`build`);
+- the files do not say what runs: they were edited since, the project was
+  brought up with others too, or this server sees them at another path or
+  with other variables;
+- it is the container paapeOS runs in: the command would end with it,
+  halfway. A person is refused too;
+- the service is a job that ended: it is not healthy.
+
+A project is brought up with as many containers of the service as its files
+say. Putting back is the same change with the previous image: the text the
+file had, or, for a tag that was not pinned, that tag at the digest it ran.
+A server that stopped between the edit and the `up` finds the file and the
+containers apart, and puts the file back. Nothing snapshots a volume of
+Compose, so a service that keeps data waits for a person unless its rule
+says `without_snapshot = true`. The lab's health is the one of the
+project's other containers.
 
 ### Packages of a machine
 
