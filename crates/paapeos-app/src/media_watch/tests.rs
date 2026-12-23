@@ -812,6 +812,24 @@ async fn the_catalogue_action_follows_the_watch_to_its_end() {
     }
     let played = vec![("a".to_string(), "812".to_string(), false)];
     assert_eq!(*cinema.played.lock().unwrap(), played);
+
+    // One that a newer request replaced ends in the caller's language too.
+    let mut asked = Vec::new();
+    for _ in 0..2 {
+        let Called::Ran(answer) = call(operator.clone(), "b", "pt").await.unwrap() else {
+            panic!("it ran");
+        };
+        asked.push(answer.operation.id.0);
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let first = service
+        .operation(operator.principal().unwrap(), &asked[0])
+        .unwrap();
+    assert_eq!(first.state, OperationState::Failed);
+    assert_eq!(
+        first.detail.as_deref(),
+        Some("Um título mais novo foi pedido nesse aparelho.")
+    );
 }
 
 #[test]

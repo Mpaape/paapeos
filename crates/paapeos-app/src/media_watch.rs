@@ -219,7 +219,6 @@ impl WatchStatus {
     /// What a person reads of a title sent to another device, in `lang`.
     #[must_use]
     pub fn sentence(&self, lang: Lang) -> String {
-        static TEXTS: LazyLock<Option<I18n>> = LazyLock::new(|| I18n::load().ok());
         let key = match (self.state, self.reason, &self.player) {
             (WatchState::Waiting, _, Some(_)) => "media.watch.looking",
             (WatchState::Waiting, _, None) => "media.watch.looking_unnamed",
@@ -236,7 +235,7 @@ impl WatchStatus {
             (WatchState::Failed, _, Some(_)) => "media.watch.silent",
             (WatchState::Failed, _, None) => "media.watch.unreachable",
         };
-        let text = TEXTS.as_ref().map_or(key, |texts| texts.t(lang, key));
+        let text = text_of(lang, key);
         match &self.player {
             Some(player) => text
                 .replace("{application}", &player.product)
@@ -244,6 +243,12 @@ impl WatchStatus {
             None => text.to_owned(),
         }
     }
+}
+
+/// The text `key` in `lang`.
+fn text_of(lang: Lang, key: &'static str) -> &'static str {
+    static TEXTS: LazyLock<Option<I18n>> = LazyLock::new(|| I18n::load().ok());
+    TEXTS.as_ref().map_or(key, |texts| texts.t(lang, key))
 }
 
 impl WatchAnswer {
@@ -936,7 +941,10 @@ impl Service {
                 tokio::time::sleep(wait.interval).await;
                 // Only a newer request takes a watch away this soon.
                 let (state, detail) = watches.get(&id).map_or_else(
-                    || (OperationState::Failed, "replaced by a newer request".into()),
+                    || {
+                        let replaced = text_of(lang, "media.watch.replaced");
+                        (OperationState::Failed, replaced.to_owned())
+                    },
                     |status| (operation_state(&status), status.sentence(lang)),
                 );
                 operations.set(&operation, state, Some(detail), None, time::now_unix());

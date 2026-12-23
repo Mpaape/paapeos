@@ -672,6 +672,7 @@
 "media.watch.silent" = "{player} não respondeu."
 "media.watch.gone" = "Esse aparelho não está mais lá."
 "media.watch.unreachable" = "O servidor de mídia não respondeu."
+"media.watch.replaced" = "Um título mais novo foi pedido nesse aparelho."
 "networking.ports" = "Portas"
 "networking.health" = "Saúde da rede"
 "networking.name" = "Nome"
