@@ -2806,6 +2806,8 @@
 "files.open" = "Open"
 "files.download" = "Download"
 "files.download_only" = "This kind of file is only downloaded, never shown in the browser."
+"files.search" = "Search"
+"files.search_label" = "Name of the file"
 "files.search_title" = "Files named “{query}”"
 "files.search_incomplete" = "The search stopped at its limits; there may be more."
 

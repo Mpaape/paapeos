@@ -479,6 +479,22 @@ pub(crate) async fn files_place(
     place_page(&state, &caller, &cx, &target, false).await
 }
 
+/// `GET /files/search?q=`: what a search by name found, in one source when
+/// `source` names it.
+pub(crate) async fn files_search(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<crate::controllers::files::SearchQuery>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Apps));
+    let target = Target::FileSearch {
+        q: query.q,
+        source: query.source.filter(|source| !source.is_empty()),
+    };
+    place_page(&state, &caller, &cx, &target, false).await
+}
+
 /// `?conversation=` of a conversation's page.
 #[derive(serde::Deserialize)]
 pub(crate) struct ConversationQuery {

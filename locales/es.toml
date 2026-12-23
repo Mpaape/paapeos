@@ -2806,6 +2806,8 @@
 "files.open" = "Abrir"
 "files.download" = "Descargar"
 "files.download_only" = "Este tipo de archivo solo se descarga, nunca se muestra en el navegador."
+"files.search" = "Buscar"
+"files.search_label" = "Nombre del archivo"
 "files.search_title" = "Archivos llamados «{query}»"
 "files.search_incomplete" = "La búsqueda se detuvo en sus límites; puede haber más."
 

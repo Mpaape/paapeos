@@ -839,6 +839,15 @@ fn core_catalog() -> Vec<Route> {
         ),
         route(
             "GET",
+            "/files/search",
+            Page,
+            "What a search of the caller's folders by name found (?q=, &source= for one of them) (ADR 36)",
+            || get(pages::files_search),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
             "/files/{source}",
             Page,
             "A folder or a file of the caller's source (?path=, &offset=): its entries, or opening and downloading it (ADR 36)",
@@ -1912,7 +1921,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/api/v1/files/search",
             Api,
-            "Search the caller's folders by name (q=...; view=ui for a screen), within depth, entries, results and time",
+            "Search the caller's folders by name (q=...; source= for one of them; view=ui for a screen), within depth, entries, results and time",
             || get(files::search),
         )
         .with(Access::Act)

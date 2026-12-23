@@ -458,7 +458,8 @@ async fn the_section_and_its_places_lead_to_the_files() {
     let lab = lab("section");
     let (status, screen) = json_of(&lab, "/api/v1/files/ui", ANA).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(screen["blocks"][0]["type"], "cards");
+    assert_eq!(screen["blocks"][0]["command"]["action"], "open");
+    assert_eq!(screen["blocks"][1]["type"], "cards");
     // Without installed apps the section says its apps could not be read;
     // what it shows of its own leads all the same.
     let (status, page, _) = get(&lab, "/sections/files", ANA).await;
