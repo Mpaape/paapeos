@@ -1116,3 +1116,145 @@ async fn an_app_kept_from_a_person_is_not_an_item_they_see() {
         assert_eq!(runs.len(), usize::from(sees), "{case}");
     }
 }
+
+#[tokio::test]
+async fn the_audit_log_tells_who_may_not_act_no_address_of_a_private_index() {
+    let private = "https://index.lan.example.org/index.json";
+    let added = "https://added.lan.example.org/index.json";
+    let mut house = House::new();
+    house.settings.sources.index = true;
+    house.settings.indexes[0].address = private.into();
+    house.shelf.program_of("2.0.0", private);
+    house.shelf.put(
+        "program:programs/paapeos/tv",
+        Installed::Program {
+            version: "2.0.0".into(),
+            exact: exact("tv", "2.0.0"),
+            index: "paapeos".into(),
+            address: "https://example.org/latest/index.json".into(),
+        },
+    );
+    house
+        .hosts
+        .serve(private, &["player program 2.1.0 0.13.0 -"]);
+    house.hosts.serve("project", &["tv program 2.1.0 0.13.0 -"]);
+    let listed = index("added", &["other program 1.0.0 0.13.0 -"]);
+    house.hosts.answer(added, Ok(listed));
+    let updates = house.at("0.13.0");
+    updates.scan().await.unwrap();
+    updates.index_add(&operator(), added).await.unwrap();
+    let nobody = "https://nobody.lan.example.org/index.json";
+    assert!(updates.index_add(&operator(), nobody).await.is_err());
+    // One run of each index fails, naming the file it could not read.
+    for (item, why) in [
+        (
+            PROGRAM,
+            "https://index.lan.example.org/player.apk: timed out",
+        ),
+        (
+            "program:programs/paapeos/tv",
+            "https://example.org/tv.apk: timed out",
+        ),
+    ] {
+        *house.shelf.refuses.lock().unwrap() = Some(why.into());
+        updates
+            .apply_now(&operator(), &item.parse().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(until_ended(&updates).await.state, RunState::Failed);
+        updates.resume(&operator()).await.unwrap();
+    }
+
+    let service = crate::Service::new(
+        crate::Providers::default(),
+        Vec::new(),
+        Duration::from_secs(1),
+    )
+    .with_audit(house.store.clone())
+    .with_updates(updates.clone());
+    let viewer = paapeos_core::people::Asker::person(Principal {
+        name: "bia".into(),
+        role: Role::Viewer,
+    });
+    let read = |asker: paapeos_core::people::Asker, target: Option<&str>| {
+        let filter = paapeos_core::model::AuditFilter {
+            target: target.map(str::to_string),
+            ..Default::default()
+        };
+        let service = &service;
+        async move {
+            match service.audit_for(&asker, &filter, 500).await {
+                paapeos_core::Section::Ready(events) => events,
+                other => panic!("{other:?}"),
+            }
+        }
+    };
+    let ran = |events: &[AuditEvent], item: &str| {
+        let of_it =
+            |e: &&AuditEvent| e.action == "updates.run.failed" && e.target.starts_with(item);
+        events.iter().find(of_it).unwrap().outcome.clone()
+    };
+
+    let told = read(viewer.clone(), None).await;
+    assert!(!format!("{told:?}").contains("lan.example.org"), "{told:?}");
+    // That an index was added, and that a run failed, are still said.
+    assert!(told.iter().any(|e| e.action == actions::INDEX_ADD
+        && e.target == "an address told to operators"
+        && e.outcome == AuditOutcome::Succeeded));
+    assert_eq!(
+        ran(&told, PROGRAM),
+        AuditOutcome::Failed(
+            "the change was refused: an address told to operators: timed out".into()
+        )
+    );
+    // The project's own index is told as before.
+    assert_eq!(
+        ran(&told, "program:programs/paapeos/tv"),
+        AuditOutcome::Failed(
+            "the change was refused: https://example.org/tv.apk: timed out".into()
+        )
+    );
+    // Nor does asking for the address find it.
+    assert!(read(viewer, Some("lan.example.org")).await.is_empty());
+
+    let whole = read(paapeos_core::people::Asker::person(operator()), None).await;
+    assert!(whole
+        .iter()
+        .any(|e| e.action == actions::INDEX_ADD && e.target == added));
+    assert_eq!(
+        ran(&whole, PROGRAM),
+        AuditOutcome::Failed(
+            "the change was refused: https://index.lan.example.org/player.apk: timed out".into()
+        )
+    );
+}
+
+#[test]
+fn a_file_of_the_project_that_could_not_be_taken_is_named_to_everybody() {
+    let at = "https://example.org/tv.apk: timed out";
+    let told = |action: &str, target: &str, outcome: AuditOutcome| {
+        let mut event = AuditEvent {
+            id: String::new(),
+            at: String::new(),
+            actor: "ana".into(),
+            action: action.into(),
+            target: target.into(),
+            outcome: outcome.clone(),
+            operation: None,
+            via: None,
+            reason: None,
+        };
+        crate::updates::cut_event(&mut event);
+        event.outcome == outcome
+    };
+    let failed = AuditOutcome::Failed(at.into());
+    assert!(told(
+        actions::KEEP,
+        "tv from the index paapeos",
+        failed.clone()
+    ));
+    assert!(!told(actions::KEEP, "tv from the index home", failed));
+    // A refusal may name the private index a program is kept from.
+    let refused = AuditOutcome::Refused(at.into());
+    assert!(!told(actions::KEEP, "tv from the index paapeos", refused));
+}

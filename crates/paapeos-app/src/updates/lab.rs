@@ -9,7 +9,7 @@ use crate::apps::Apps;
 use paapeos_core::access::Level;
 use paapeos_core::apps::InstalledApp;
 use paapeos_core::exposure::reach::host_of;
-use paapeos_core::model::{AuditOutcome, Principal};
+use paapeos_core::model::{AuditEvent, AuditOutcome, Principal};
 use paapeos_core::ports::{ProviderResult, Providers};
 use paapeos_core::service::Capability;
 use paapeos_core::updates::index::{BY_HAND, PROJECT};
@@ -176,6 +176,37 @@ fn cut_why(why: &mut String) {
         _ => word,
     });
     *why = words.collect::<Vec<_>>().join(" ");
+}
+
+/// Cuts the addresses out of what an event of updates holds, its target and
+/// why it ended as it did, for who may not act. What the log names as the
+/// project's own index's is told as it is.
+pub(crate) fn cut_event(event: &mut AuditEvent) {
+    if of_project(event) {
+        return;
+    }
+    if let AuditOutcome::Failed(why) | AuditOutcome::Refused(why) = &mut event.outcome {
+        cut_why(why);
+    }
+    cut_why(&mut event.target);
+}
+
+/// Whether `event` is a run of one of the project's programs, or says that
+/// files of the project's index could not be taken.
+fn of_project(event: &AuditEvent) -> bool {
+    let program = format!(
+        "{}:{}/{PROJECT}/",
+        ItemKind::Program.as_str(),
+        super::programs::SOURCE
+    );
+    let run = event.action.starts_with(super::actions::RUN);
+    // A refusal may name the other index a program is kept from.
+    let taken = matches!(event.outcome, AuditOutcome::Failed(_));
+    (run && event.target.starts_with(&program))
+        || (taken
+            && event
+                .target
+                .ends_with(&format!(" from the index {PROJECT}")))
 }
 
 /// Takes the items `shown` refuses off the entries they came from.

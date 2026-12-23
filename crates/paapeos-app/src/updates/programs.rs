@@ -31,7 +31,7 @@ const KEPT_PREFIX: &str = "updates.kept/";
 /// How the directory of a version still being downloaded begins.
 const INCOMING: &str = ".incoming-";
 /// Who reports programs, in an [`ItemRef`].
-const SOURCE: &str = "programs";
+pub(super) const SOURCE: &str = "programs";
 /// Why nothing can be kept without a directory.
 const NO_DIRECTORY: &str =
     "this server has nowhere to keep programs: set [state] path, and they are kept beside it";
