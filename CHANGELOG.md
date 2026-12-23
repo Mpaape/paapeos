@@ -50,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A member who signs in, redeems an invitation or opens the address lands on their own home instead of an error written for programs, and a page that is not theirs says so and leads home.
 - A form sent from a page that had expired says so and leads back to try again.
 - A page that holds a form no longer reloads by itself and loses what was being typed.
+- A task's last output is no longer lost when the server comes back at the very moment the agent gives up sending it: the report of how the task ended waits for the output, and goes without it only when the server answers everything else.
 
 ### Security
 
