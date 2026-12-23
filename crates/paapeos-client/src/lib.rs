@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod actions;
+pub mod approval;
 mod apps;
 mod commands;
 mod comms;
@@ -16,6 +17,7 @@ mod projects;
 mod security;
 mod studio;
 mod study;
+mod trouble;
 mod types;
 mod updates;
 
@@ -27,6 +29,7 @@ pub use network::NetworkOutcome;
 pub use pool::TaskQuery;
 pub use reqwest::Url;
 pub use security::HouseAuthority;
+pub use trouble::Trouble;
 pub use types::{RestartOutcome, RouteInfo, ToolInfo, ToolResult, Version, WhoAmI};
 
 use paapeos_core::api::{
@@ -964,7 +967,7 @@ impl Client {
         if status.is_success() {
             return decode(path, &text);
         }
-        Err(refusal_error(status.as_u16(), path, &text))
+        Err(ClientError::from_status(status.as_u16(), path, &text))
     }
 
     /// `POST /api/v1/device/token`: one poll for the credential of a device
@@ -985,7 +988,7 @@ impl Client {
         }
         match serde_json::from_str::<DeviceRefusalBody>(&text) {
             Ok(body) if matches!(status.as_u16(), 400 | 429 | 503) => Ok(DevicePoll::Refused(body)),
-            _ => Err(refusal_error(status.as_u16(), path, &text)),
+            _ => Err(ClientError::from_status(status.as_u16(), path, &text)),
         }
     }
 
@@ -1195,22 +1198,6 @@ impl DevicePoll {
             DevicePoll::Approved(_) => None,
             DevicePoll::Refused(body) => Some(body.error),
         }
-    }
-}
-
-/// The error of a refused device request: the server's sentence when it
-/// wrote one.
-fn refusal_error(status: u16, path: &str, text: &str) -> ClientError {
-    match serde_json::from_str::<DeviceRefusalBody>(text) {
-        Ok(body) if status != 404 => ClientError::Status {
-            status,
-            message: if body.error_description.is_empty() {
-                body.error.slug().to_string()
-            } else {
-                body.error_description
-            },
-        },
-        _ => ClientError::from_status(status, path, text),
     }
 }
 

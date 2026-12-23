@@ -45,6 +45,17 @@ pub enum ClientError {
         /// What did not match.
         message: String,
     },
+    /// Letting a device in was refused, with a word a client can act on and
+    /// the server's reason.
+    #[error("refused: {message}")]
+    Device {
+        /// The HTTP status code.
+        status: u16,
+        /// The word.
+        code: paapeos_core::session::DeviceRefusal,
+        /// The server's reason.
+        message: String,
+    },
     /// The pool refused the call, and said why as a word a client can act
     /// on (an attempt that is no longer current, an older start of the
     /// agent, a policy...). See [`ClientError::refusal`].
@@ -116,7 +127,9 @@ impl ClientError {
             ClientError::Unauthorized(_) => "unauthorized",
             ClientError::Forbidden(_) => "forbidden",
             ClientError::NotFound(_) => "not_found",
-            ClientError::Status { .. } => "status",
+            ClientError::Device { status: 403, .. } => "forbidden",
+            ClientError::Device { status: 404, .. } => "not_found",
+            ClientError::Status { .. } | ClientError::Device { .. } => "status",
             ClientError::Decode { .. } => "decode",
             ClientError::Refused { .. }
             | ClientError::AppRefused { .. }
@@ -171,6 +184,21 @@ impl ClientError {
                 return ClientError::Action {
                     status,
                     body: Box::new(body),
+                };
+            }
+        }
+        if path.contains("api/v1/device/") {
+            if let Ok(refusal) =
+                serde_json::from_str::<paapeos_core::session::DeviceRefusalBody>(body)
+            {
+                return ClientError::Device {
+                    status,
+                    code: refusal.error,
+                    message: if refusal.error_description.is_empty() {
+                        refusal.error.slug().to_string()
+                    } else {
+                        refusal.error_description
+                    },
                 };
             }
         }
