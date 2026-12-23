@@ -1,7 +1,8 @@
 //! Device approval and per-server credential lifecycle for the Android shell.
 
+use crate::authorities;
 use crate::links::Listing;
-use paapeos_client::{Client, ClientConfig, ClientError};
+use paapeos_client::{Client, ClientError};
 use paapeos_core::Section;
 use paapeos_desktop::{signin, vault::Vault};
 
@@ -50,7 +51,7 @@ pub type AuthError = ClientError;
 /// Returns a vault error when the credential or its Android Keystore key
 /// cannot be removed.
 pub fn logout(server: &str, vault: &impl Vault) -> Result<(), paapeos_desktop::vault::VaultError> {
-    let config = ClientConfig::new(server)
+    let config = authorities::config(server)
         .map_err(|error| paapeos_desktop::vault::VaultError::Failed(error.to_string()))?;
     vault.forget(config.base().as_str())
 }
@@ -62,7 +63,7 @@ pub fn logout(server: &str, vault: &impl Vault) -> Result<(), paapeos_desktop::v
 /// endpoint cannot be reached. Vault read failures are treated as no saved
 /// credential so the user can sign in again.
 pub async fn session(server: &str, vault: &impl Vault) -> Result<Session, AuthError> {
-    let config = ClientConfig::new(server)?;
+    let config = authorities::config(server)?;
     let mut refused = false;
     if let Some(token) = vault.load(config.base().as_str()).ok().flatten() {
         match Client::new(config.clone().with_token(token.clone()))?
@@ -111,7 +112,7 @@ pub async fn next(server: Option<&str>, asked: bool, vault: &impl Vault) -> Next
 /// longer accepts it. Returns whether it did: a network failure, or any
 /// other answer, keeps the credential.
 pub async fn confirm_revoked(server: &str, credential: &str, vault: &impl Vault) -> bool {
-    let Ok(client) = ClientConfig::new(server)
+    let Ok(client) = authorities::config(server)
         .and_then(|config| Client::new(config.with_token(credential.to_owned())))
     else {
         return false;
@@ -134,7 +135,7 @@ pub async fn confirm_revoked(server: &str, credential: &str, vault: &impl Vault)
 /// Returns a client error when the address is invalid or the server refuses
 /// or cannot serve a device approval request.
 pub async fn request_approval(server: &str) -> Result<Approval, AuthError> {
-    let client = Client::new(ClientConfig::new(server)?)?;
+    let client = Client::new(authorities::config(server)?)?;
     signin::ask(&client, "paapeOS Android").await
 }
 
@@ -145,7 +146,7 @@ pub async fn request_approval(server: &str) -> Result<Approval, AuthError> {
 /// Returns a client error if the address is invalid or the service registry
 /// cannot be read.
 pub async fn declared(server: &str, credential: Option<&str>) -> Result<Listing, AuthError> {
-    let mut config = ClientConfig::new(server)?;
+    let mut config = authorities::config(server)?;
     if let Some(credential) = credential {
         config = config.with_token(credential.to_owned());
     }
@@ -168,7 +169,7 @@ pub async fn redeem_invitation(
     ticket: &str,
     vault: &impl Vault,
 ) -> Result<String, FinishError> {
-    let config = ClientConfig::new(server)?;
+    let config = authorities::config(server)?;
     let credential = Client::new(config.clone())?.enrol_device(ticket).await?;
     vault.store(config.base().as_str(), &credential.access_token)?;
     Ok(credential.access_token)
@@ -184,7 +185,7 @@ pub async fn finish_approval(
     approval: &Approval,
     vault: &impl Vault,
 ) -> Result<String, FinishError> {
-    let config = ClientConfig::new(server)?;
+    let config = authorities::config(server)?;
     let client = Client::new(config.clone())?;
     let credential = signin::wait(&client, approval).await?;
     vault.store(config.base().as_str(), credential.expose())?;

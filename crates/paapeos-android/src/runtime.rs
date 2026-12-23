@@ -37,8 +37,9 @@ fn android_setup(
 enum ShellEvent {
     /// A page of an attempt to sign in.
     Show(u64, Screen),
-    /// An attempt signed in: open its shell.
-    Open(u64, Url, Option<String>),
+    /// An attempt signed in: open its shell, with the credential and the
+    /// authorities the person added to the phone.
+    Open(u64, Url, Option<String>, Option<Vec<u8>>),
     /// The server refused a request of an attempt's shell.
     Refused(u64),
     /// Whether the server confirmed it no longer accepts the device.
@@ -289,7 +290,14 @@ fn connect(attempt: u64, entry: Entry, asked: bool, proxy: EventLoopProxy<ShellE
             .and_then(|runtime| runtime.block_on(sign_in(&entry, asked, &show)));
         match result {
             Ok(credential) => {
-                let _ = proxy.send_event(ShellEvent::Open(attempt, entry.server, credential));
+                // Read here: the window's loop must not wait for the disk.
+                let authorities = crate::authorities::installed();
+                let _ = proxy.send_event(ShellEvent::Open(
+                    attempt,
+                    entry.server,
+                    credential,
+                    authorities,
+                ));
             }
             Err(problem) => show(Screen::Address {
                 value,
@@ -330,6 +338,8 @@ struct State {
     lang: Lang,
     attempt: u64,
     address: String,
+    /// What the last attempt was made with, to try it again.
+    entry: Option<Entry>,
     session: SessionSlot,
     bridge: Option<crate::bridge::Bridge>,
     own_page: Arc<AtomicBool>,
@@ -369,6 +379,7 @@ impl State {
     fn connect(&mut self, webview: &wry::WebView, entry: Entry, asked: bool) {
         self.leave();
         self.address = entry.server.to_string();
+        self.entry = Some(entry.clone());
         self.show(
             webview,
             &Screen::Connecting {
@@ -400,7 +411,14 @@ impl State {
                     },
                 );
             }
-            Message::Retry | Message::Continue => {}
+            Message::Retry => {
+                if let Some(entry) = self.entry.clone() {
+                    self.connect(webview, entry, true);
+                }
+            }
+            // The last two are of the desktop's page about a gaming computer,
+            // which this client does not show.
+            Message::Continue | Message::Back | Message::PlayAgain => {}
         }
     }
 
@@ -463,7 +481,13 @@ impl State {
         let _ = webview.load_url(url.as_str());
     }
 
-    async fn open(&mut self, webview: &wry::WebView, server: Url, credential: Option<String>) {
+    async fn open(
+        &mut self,
+        webview: &wry::WebView,
+        server: Url,
+        credential: Option<String>,
+        authorities: Option<Vec<u8>>,
+    ) {
         // The bridge calls this from its own tasks.
         let proxy = Mutex::new(self.proxy.clone());
         let attempt = self.attempt;
@@ -472,7 +496,7 @@ impl State {
             let _ = proxy.send_event(ShellEvent::Refused(attempt));
         };
         let kept = credential.clone();
-        match crate::bridge::Bridge::start(server.clone(), credential, None, revoked).await {
+        match crate::bridge::Bridge::start(server.clone(), credential, authorities, revoked).await {
             Ok(next) => {
                 // Not remembering it only means typing it again next time.
                 if let Ok(vault) = AndroidVault::from_android_context() {
@@ -527,6 +551,7 @@ fn run_shell() {
         lang: crate::page::language(system_language().as_deref()),
         attempt: 0,
         address: String::new(),
+        entry: None,
         session: session.clone(),
         bridge: None,
         own_page: own_page.clone(),
@@ -608,6 +633,7 @@ fn run_shell() {
         .expect("create Android webview");
     if let Some(entry) = remembered {
         state.address = entry.server.to_string();
+        state.entry = Some(entry.clone());
         connect(state.attempt, entry, false, proxy);
     }
     let shell_id = window.id();
@@ -668,10 +694,10 @@ fn run_shell() {
             Event::UserEvent(ShellEvent::Show(attempt, screen)) if attempt == state.attempt => {
                 state.show(&webview, &screen);
             }
-            Event::UserEvent(ShellEvent::Open(attempt, server, credential))
+            Event::UserEvent(ShellEvent::Open(attempt, server, credential, authorities))
                 if attempt == state.attempt =>
             {
-                runtime.block_on(state.open(&webview, server, credential));
+                runtime.block_on(state.open(&webview, server, credential, authorities));
             }
             Event::UserEvent(ShellEvent::Refused(attempt)) if attempt == state.attempt => {
                 if let Some(Session {

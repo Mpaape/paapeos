@@ -18,7 +18,7 @@ const VIEW_FLAGS: i32 = 0x1 | 0x1000_0000;
 /// Runs `operation` with the application's context. An exception a platform
 /// method throws ends here: it never reaches the caller of the thread.
 #[allow(unsafe_code)]
-fn with_context<T>(
+pub(crate) fn with_context<T>(
     operation: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> Result<T>,
 ) -> Option<T> {
     let context = ndk_context::android_context();

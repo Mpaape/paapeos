@@ -18,6 +18,8 @@ http = "1"
 paapeos-client.workspace = true
 paapeos-core.workspace = true
 paapeos-desktop = { path = "../paapeos-desktop" }
+# Only asked whether it takes a certificate as an authority, as reqwest will.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -32,7 +34,9 @@ tao = "0.38"
 wry = "0.58"
 
 [dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }
 reqwest.workspace = true
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 
 [lints.rust]
 missing_docs = "deny"
