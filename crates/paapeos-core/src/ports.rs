@@ -601,6 +601,14 @@ pub trait DownloadProvider: Send + Sync {
     async fn fetching(&self) -> ProviderResult<Vec<crate::media_requests::Fetching>> {
         Ok(Vec::new())
     }
+
+    /// The kinds of title whose downloads [`DownloadProvider::fetching`]
+    /// tells of, whether it answers now or not. Only a source that follows a
+    /// kind can say that a title of it is not being downloaded yet: a
+    /// download client, which knows no titles, follows none.
+    fn follows(&self) -> &'static [crate::media_requests::Kind] {
+        &[]
+    }
 }
 
 /// A media manager's list of what it monitors and does not have.
