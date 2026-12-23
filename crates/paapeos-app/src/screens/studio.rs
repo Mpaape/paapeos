@@ -401,7 +401,7 @@ fn pool_jobs_table(tx: &Texts, title: String, jobs: &[PoolJob]) -> Block {
         ],
         rows: jobs
             .iter()
-            .map(|job| {
+            .flat_map(|job| {
                 let mut label = tx.t(&format!("pool.task.{}", job.state.slug()));
                 if let Some(progress) = &job.progress {
                     label = match progress.percent() {
@@ -420,24 +420,25 @@ fn pool_jobs_table(tx: &Texts, title: String, jobs: &[PoolJob]) -> Block {
                         label,
                     },
                 };
-                let result = if job.artifacts.is_empty() {
-                    Cell::optional(job.waiting.as_deref())
-                } else {
-                    Cell::Tags {
-                        tags: job
-                            .artifacts
-                            .iter()
-                            .map(|artifact| {
-                                format!(
-                                    "{} ({})",
-                                    artifact.name,
-                                    format::bytes(tx.lang, artifact.bytes)
-                                )
-                            })
-                            .collect(),
-                    }
-                };
-                vec![
+                // One link a cell: a job that left several files takes a
+                // row for each, its own columns said once.
+                let mut results: Vec<Cell> = job
+                    .artifacts
+                    .iter()
+                    .map(|artifact| {
+                        let text = format!(
+                            "{} ({})",
+                            artifact.name,
+                            format::bytes(tx.lang, artifact.bytes)
+                        );
+                        super::pool::artifact_cell(job.task, artifact, text)
+                    })
+                    .collect();
+                if results.is_empty() {
+                    results.push(Cell::optional(job.waiting.as_deref()));
+                }
+                let mut results = results.into_iter();
+                let first = vec![
                     Cell::Open {
                         text: format!("#{} {}", job.task, job.name),
                         target: Target::Task { task: job.task },
@@ -445,8 +446,14 @@ fn pool_jobs_table(tx: &Texts, title: String, jobs: &[PoolJob]) -> Block {
                     state,
                     Cell::text(job.submitted_by.clone()),
                     Cell::text(format::timestamp(&job.submitted_at)),
-                    result,
-                ]
+                    results.next().unwrap_or(Cell::Empty),
+                ];
+                let more = results.map(|result| {
+                    let mut row = vec![Cell::Empty; 4];
+                    row.push(result);
+                    row
+                });
+                std::iter::once(first).chain(more).collect::<Vec<_>>()
             })
             .collect(),
     }

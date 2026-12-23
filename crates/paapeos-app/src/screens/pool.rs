@@ -16,9 +16,9 @@ use paapeos_core::api::pool::{
 };
 use paapeos_core::model::{time, Health, Module};
 use paapeos_core::pool::{
-    limits, Arch, Attempt, AttemptState, Connectivity, Input, Isolation, LogCursor, LogStream,
-    MachineId, NetworkAccess, Os, Power, Priority, Reason, Resource, RetryPolicy, Score, Task,
-    TaskId, TaskSpec, TaskState, Verdict,
+    limits, Arch, ArtifactInfo, Attempt, AttemptState, Connectivity, Input, Isolation, LogCursor,
+    LogStream, MachineId, NetworkAccess, Os, Power, Priority, Reason, Resource, RetryPolicy, Score,
+    Task, TaskId, TaskSpec, TaskState, Verdict,
 };
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::forms::{self, FieldError, LineFormat, Problem, Values};
@@ -139,6 +139,8 @@ pub struct TaskPage {
     pub detail: TaskDetail,
     /// Its output, oldest first, each chunk with its attempt.
     pub logs: Section<Vec<TaskLogChunk>>,
+    /// The files its attempts left, oldest attempt first.
+    pub files: Section<Vec<ArtifactInfo>>,
     /// Whether there was more output than was read.
     pub truncated: bool,
     /// The names of the pool's machines, by id.
@@ -173,8 +175,13 @@ impl TaskPage {
             Ok((chunks, truncated)) => (Section::Ready(chunks), truncated),
             Err(error) => (Section::Failed(failure(&error)), false),
         };
+        let files = match pool.artifacts(id).await {
+            Ok(files) => Section::Ready(files),
+            Err(error) => Section::Failed(failure(&error)),
+        };
         Ok(TaskPage {
             detail,
+            files,
             logs,
             truncated,
             machines,
@@ -955,6 +962,7 @@ pub fn task(tx: &Texts, page: &TaskPage) -> Screen {
     if !detail.why.is_empty() {
         blocks.push(why_table(tx, &detail.why));
     }
+    blocks.extend(files_block(tx, page));
     blocks.extend(output_blocks(tx, page));
     let mut screen = tx.screen(Module::Pool, blocks);
     screen.title = tx.fill(
@@ -962,6 +970,62 @@ pub fn task(tx: &Texts, page: &TaskPage) -> Screen {
         &[("id", &task.id.to_string()), ("name", &task.name)],
     );
     screen
+}
+
+/// The files the task kept, each a download; nothing when it kept none.
+fn files_block(tx: &Texts, page: &TaskPage) -> Option<Block> {
+    let title = tx.t("pool.files_title");
+    match &page.files {
+        Section::Ready(files) if !files.is_empty() => Some(Block::Table {
+            title,
+            note: None,
+            columns: vec![
+                Column::text(tx.t("files.col.name")),
+                Column::number(tx.t("files.size")),
+            ],
+            rows: files
+                .iter()
+                .map(|file| {
+                    vec![
+                        artifact_cell(page.detail.task.id, file, file.name.clone()),
+                        Cell::text(format::bytes(tx.lang, file.bytes)),
+                    ]
+                })
+                .collect(),
+        }),
+        Section::Failed(error) => Some(tx.failed(title, error)),
+        _ => None,
+    }
+}
+
+/// A file of `task` as `text`: a link that downloads it once it arrived
+/// whole, else only its name.
+pub(crate) fn artifact_cell(task: TaskId, file: &ArtifactInfo, text: String) -> Cell {
+    if !file.complete() {
+        return Cell::text(text);
+    }
+    let name: Vec<String> = file.name.split('/').map(path_part).collect();
+    Cell::Link {
+        text,
+        url: format!(
+            "/api/v1/tasks/{task}/artifacts/{}/{}",
+            file.generation,
+            name.join("/")
+        ),
+    }
+}
+
+/// `text` as one part of a path, percent-encoded.
+fn path_part(text: &str) -> String {
+    text.bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+                char::from(byte).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
 }
 
 /// What a page shows in place of a task that cannot be read.

@@ -3,14 +3,14 @@
 //! adapter or module needs no change here.
 
 use crate::icons::icon;
-use crate::routes::target_path;
+use crate::routes::{query_pairs, target_path};
 use crate::views::{
     hue_class, layout, meter, monogram, page_head, sparkline, still, usage_bar, Ctx,
 };
 use maud::{html, Html};
 use paapeos_core::model::Health;
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, Command, Field, FieldKind, LogLine, Screen, Stream, Tone,
+    Block, Card, CardStyle, Cell, Command, Field, FieldKind, LogLine, Screen, Stream, Target, Tone,
 };
 
 /// Where every command and form of a screen is posted, but a restart.
@@ -128,6 +128,12 @@ fn confirmation<'a>(cx: &'a Ctx, subject: Option<&str>, command: &Command) -> Op
 /// client) there is nothing to draw; a command this build does not know is
 /// its label, without a button.
 fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> Html {
+    if let Command::Open { target } = command {
+        return match target_path(target) {
+            Some(path) => html! { a class="button small" href=(path) { (label) } },
+            None => html! { (label) },
+        };
+    }
     let Some(csrf) = cx.csrf() else {
         return html! { "–" };
     };
@@ -612,6 +618,9 @@ fn form(
     submit: &str,
     error: Option<&str>,
 ) -> Html {
+    if let Command::Open { target } = command {
+        return search_form(title, note, target, fields, submit, error);
+    }
     let (Some(csrf), Ok(json)) = (cx.csrf(), serde_json::to_string(command)) else {
         return html! {
             section class="shelf" {
@@ -630,19 +639,66 @@ fn form(
                 }
                 input type="hidden" name="csrf" value=(csrf);
                 input type="hidden" name="command" value=(json);
-                @for (group, items) in groups(fields) {
-                    @let hidden = items.iter().all(|item| item.kind == FieldKind::Hidden);
-                    @if hidden {
-                        @for item in items { input type="hidden" name=(item.name) value=(item.value); }
-                    } @else if let Some(legend) = group {
-                        fieldset {
-                            legend { (legend) }
-                            @for item in items { (field_or_hidden(item)) }
-                        }
-                    } @else {
-                        @for item in items { (field_or_hidden(item)) }
-                    }
+                (field_groups(fields))
+                div class="form-actions" {
+                    button type="submit" class="button primary" { (submit) }
                 }
+            }
+        }
+    }
+}
+
+/// The fields of a form, those of one group together.
+fn field_groups(fields: &[Field]) -> Html {
+    html! {
+        @for (group, items) in groups(fields) {
+            @let hidden = items.iter().all(|item| item.kind == FieldKind::Hidden);
+            @if hidden {
+                @for item in items { input type="hidden" name=(item.name) value=(item.value); }
+            } @else if let Some(legend) = group {
+                fieldset {
+                    legend { (legend) }
+                    @for item in items { (field_or_hidden(item)) }
+                }
+            } @else {
+                @for item in items { (field_or_hidden(item)) }
+            }
+        }
+    }
+}
+
+/// A form that opens a place ([`Command::Open`]): a plain `GET` of the
+/// place's page. A `GET` form drops the query of its action, so what the
+/// place already says goes as hidden fields, except what a field says.
+/// Nothing changes on the server, so there is no token.
+fn search_form(
+    title: &str,
+    note: Option<&str>,
+    target: &Target,
+    fields: &[Field],
+    submit: &str,
+    error: Option<&str>,
+) -> Html {
+    let Some(path) = target_path(target) else {
+        return html! {};
+    };
+    let (path, query) = path.split_once('?').unwrap_or((&path, ""));
+    let fixed: Vec<(String, String)> = query_pairs(query)
+        .into_iter()
+        .filter(|(name, _)| !fields.iter().any(|field| field.name == *name))
+        .collect();
+    html! {
+        section class="shelf" {
+            (heading(title))
+            @if let Some(note) = note { p class="note" { (note) } }
+            form class="form" method="get" action=(path) role="search" {
+                @if let Some(error) = error {
+                    p class="notice-inline failed" role="alert" { (icon("alert")) span { (error) } }
+                }
+                @for (name, value) in &fixed {
+                    input type="hidden" name=(name) value=(value);
+                }
+                (field_groups(fields))
                 div class="form-actions" {
                     button type="submit" class="button primary" { (submit) }
                 }

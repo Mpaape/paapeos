@@ -33,6 +33,11 @@ safe**: an item says "Not checked" when no source looked at it, and "Cannot
 be checked" for an image with no package database and no library paapeOS
 reads (a static binary).
 
+The same is on the screen: **Updates** is in the navigation of viewers and
+operators once `[updates] enabled = true` (a declared section with the id
+`updates` takes its place, and Settings, Interface can hide it). An
+operator's **Look now** asks the sources at once.
+
 The images come from every `[[services]]` of adapter `kubernetes`. A
 machine's packages come from its agent, which reads the databases of dpkg and
 apk (Debian, Ubuntu, Alpine and their derivatives) when it starts working,

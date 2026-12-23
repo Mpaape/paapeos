@@ -540,7 +540,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Platforms and games of a RomM library, with a read-only client API token",
         capabilities: &[Capability::Games],
         needs_url: true,
-        options: &[],
+        options: &["public_url"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
         build: romm,
@@ -1862,15 +1862,30 @@ fn gbs_control(entry: &ServiceEntry, _: &Build<'_>) -> Result<Plug, String> {
 }
 
 fn romm(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let public_url = entry.string("public_url").map_err(|e| e.to_string())?;
+    if let Some(public) = &public_url {
+        if !(public.starts_with("https://") || public.starts_with("http://")) {
+            return Err("options.public_url must be an http or https address".into());
+        }
+    }
+    let games = Romm::new(
+        cx.client.clone(),
+        url(entry),
+        entry.name.as_deref(),
+        required_token(entry)?,
+    )
+    .with_page(romm_page(entry, public_url.as_deref()));
     Ok(Plug {
-        games: Some(Arc::new(Romm::new(
-            cx.client.clone(),
-            url(entry),
-            entry.name.as_deref(),
-            required_token(entry)?,
-        ))),
+        games: Some(Arc::new(games)),
         ..Plug::default()
     })
+}
+
+/// Where people open a game of a `RomM` service: `public_url`, or `url`
+/// when the owner listed the service among the apps (`category`), which
+/// says it is a page people open. `url` alone may reach only this server.
+fn romm_page<'a>(entry: &'a ServiceEntry, public_url: Option<&'a str>) -> Option<&'a str> {
+    public_url.or_else(|| entry.category.as_ref().map(|_| url(entry)))
 }
 
 fn kavita(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
@@ -2191,6 +2206,37 @@ mod tests {
     fn built(raw: &str) -> Result<(Providers, Vec<ServiceInfo>), String> {
         let config = paapeos_core::config::Config::from_toml(raw).expect("valid file");
         build(&config.services, &HttpSettings::default())
+    }
+
+    #[test]
+    fn a_game_links_only_to_an_address_people_open() {
+        let page = |lines: &str| {
+            let raw = format!(
+                "[[services]]\nid = \"romm\"\nadapter = \"romm\"\n\
+                 url = \"http://192.0.2.7\"\ntoken_file = \"/run/k\"\n{lines}"
+            );
+            let config = paapeos_core::config::Config::from_toml(&raw).expect("valid file");
+            let entry = &config.services[0];
+            let public = entry.string("public_url").expect("a string");
+            romm_page(entry, public.as_deref()).map(str::to_string)
+        };
+        // `url` alone may be an address only this server reaches.
+        assert_eq!(page(""), None);
+        // Listed among the apps: `url` is a page people open.
+        assert_eq!(
+            page("category = \"games\"\n").as_deref(),
+            Some("http://192.0.2.7")
+        );
+        assert_eq!(
+            page("category = \"games\"\n[services.options]\npublic_url = \"https://games.example.org\"\n")
+                .as_deref(),
+            Some("https://games.example.org")
+        );
+        assert!(built(
+            "[[services]]\nid = \"romm\"\nadapter = \"romm\"\nurl = \"http://h\"\n\
+             token_file = \"/run/k\"\n[services.options]\npublic_url = \"games.example.org\"\n"
+        )
+        .is_err());
     }
 
     #[test]

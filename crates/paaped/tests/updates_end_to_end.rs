@@ -21,6 +21,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use paapeos_client::ClientError;
+use paapeos_core::api::commands::CommandAnswer;
+use paapeos_core::presentation::ui::{Block, Cell, Command, Target};
 use paapeos_core::updates::policy::When;
 use paapeos_core::updates::run::{Run, RunState};
 use paapeos_core::updates::view::{ItemStatus, Overview};
@@ -34,6 +36,7 @@ use support::{
 };
 
 const TOKEN: &str = "pull-token-of-the-fake-registry";
+const MEMBER_TOKEN: &str = "member-token-of-the-updates-lab";
 const SITE: &str = "image:cluster/web/site/app";
 const DB: &str = "image:cluster/web/db/db";
 
@@ -497,6 +500,11 @@ async fn lab(tag: &str, world: &Arc<World>, secrets: &TempDir, apply: bool) -> L
     let end = (start + 1) % 24;
     let extra = format!(
         r#"
+[[auth.tokens]]
+name = "kid"
+role = "member"
+sha256 = "{member}"
+
 [[services]]
 id = "cluster"
 adapter = "kubernetes"
@@ -537,6 +545,7 @@ token_file = {updater}
 "#,
         reader = toml_string(&reader.display().to_string()),
         updater = toml_string(&updater.display().to_string()),
+        member = paapeos_web::auth::hash_token(MEMBER_TOKEN),
     );
     let lab = Lab::start_with(
         tag,
@@ -607,11 +616,64 @@ async fn last_run(lab: &Lab, of: &str) -> Run {
     .await
 }
 
+/// With updates on and no declared section, a viewer has Updates in the
+/// navigation and a member does not; the screen's "Look now" scans and shows
+/// the updates again.
+async fn the_navigation_leads_to_updates_and_looking_now_comes_back(lab: &Lab) {
+    let read = |token: &'static str| {
+        let url = format!("{}/api/v1/sections", lab.url());
+        async move {
+            let response = reqwest::Client::new()
+                .get(url)
+                .bearer_auth(token)
+                .send()
+                .await;
+            response.unwrap().text().await.unwrap()
+        }
+    };
+    let viewer = read(support::VIEWER_TOKEN).await;
+    assert!(viewer.contains("\"updates\""), "{viewer}");
+    let member = read(MEMBER_TOKEN).await;
+    assert!(!member.contains("\"updates\""), "{member}");
+    let screen = lab.operator.open(&Target::Updates).await.unwrap().screen;
+    let look = screen
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            Block::Table { rows, .. } => rows.iter().flatten().find_map(|cell| match cell {
+                Cell::Command { command, .. }
+                    if matches!(command, Command::Call { action, .. } if action == "updates_scan") =>
+                {
+                    Some(command.clone())
+                }
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("a button to look now");
+    let ran = lab
+        .operator
+        .run_command(&look, &BTreeMap::new())
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            ran.answer,
+            CommandAnswer::Done {
+                target: Target::Updates
+            }
+        ),
+        "{ran:?}"
+    );
+    assert!(lab.viewer.updates().await.unwrap().scan.is_some());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn read_only_finds_the_update_and_the_exploited_vulnerability_it_fixes() {
     let world = World::new();
     let secrets = TempDir::new("updates-read-secrets");
     let lab = lab("updates-read", &world, &secrets, false).await;
+    the_navigation_leads_to_updates_and_looking_now_comes_back(&lab).await;
     let overview = scan(&lab).await;
     assert!(overview.enabled && !overview.apply);
     let site = item(&overview, SITE);

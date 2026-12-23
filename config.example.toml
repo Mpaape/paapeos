@@ -796,6 +796,8 @@ machine_labels = { trust = "builds" }
 # adapter = "romm"
 # url = "http://192.0.2.31:8080"
 # token_file = "/run/secrets/paapeos/romm"   # a client API token: platforms.read, roms.read
+# [services.options]                        # where a game's page opens; without it a game
+# public_url = "https://games.example.org"  # links only when the service sets a category
 # [[sections]]
 # id = "games"
 # icon = "games"

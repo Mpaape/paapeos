@@ -13,7 +13,7 @@ use paapeos_core::files::{
 };
 use paapeos_core::model::Module;
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, Column, Screen, Status, Target, Tone,
+    Block, Card, CardStyle, Cell, Column, Command, Field, FieldKind, Screen, Status, Target, Tone,
 };
 use paapeos_core::Section;
 
@@ -127,6 +127,25 @@ fn row(service: &str, entry: &Entry, label: String) -> Vec<Cell> {
     ]
 }
 
+/// The search by name, over every source of the reader or over `source`.
+fn search_form(tx: &Texts, q: &str, source: Option<&str>) -> Block {
+    let mut field = Field::new("q", tx.t("files.search_label"), FieldKind::Text);
+    field.value = q.to_string();
+    Block::Form {
+        title: String::new(),
+        note: None,
+        command: Command::Open {
+            target: Box::new(Target::FileSearch {
+                q: String::new(),
+                source: source.map(str::to_string),
+            }),
+        },
+        fields: vec![field],
+        submit: tx.t("files.search"),
+        error: None,
+    }
+}
+
 /// The reader's roots, without the screen around them: for the section
 /// they are placed in.
 #[must_use]
@@ -188,11 +207,14 @@ pub fn files_blocks(tx: &Texts, view: &FilesView) -> Vec<Block> {
             }
         })
         .collect();
-    vec![Block::Cards {
-        title,
-        style: CardStyle::Poster,
-        cards,
-    }]
+    vec![
+        search_form(tx, "", None),
+        Block::Cards {
+            title,
+            style: CardStyle::Poster,
+            cards,
+        },
+    ]
 }
 
 /// The reader's roots as a screen (`GET /api/v1/files/ui`).
@@ -256,7 +278,7 @@ pub fn folder(tx: &Texts, folder: &Folder) -> Screen {
     if let Some(next) = folder.next() {
         rows.push(page(next, "files.next"));
     }
-    let mut blocks = Vec::new();
+    let mut blocks = vec![search_form(tx, "", Some(&folder.service))];
     if folder.listing.entries.is_empty() && folder.offset == 0 {
         blocks.push(Block::Table {
             title: String::new(),
@@ -358,9 +380,9 @@ pub fn file(tx: &Texts, item: &Item) -> Screen {
 
 /// What a search found, as a screen (`GET /api/v1/files/search?view=ui`).
 #[must_use]
-pub fn search(tx: &Texts, found: &FileSearch) -> Screen {
+pub fn search(tx: &Texts, found: &FileSearch, source: Option<&str>) -> Screen {
     let title = tx.t("files.search_title").replace("{query}", &found.query);
-    let mut blocks = Vec::new();
+    let mut blocks = vec![search_form(tx, &found.query, source)];
     if found.found.is_empty() {
         blocks.push(tx.empty(title.clone()));
     } else {
