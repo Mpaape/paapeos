@@ -42,6 +42,7 @@ pub mod household;
 pub mod media_catalog;
 mod media_follow;
 pub mod media_requests;
+pub mod media_search;
 pub mod media_titles;
 pub mod media_watch;
 pub mod messages;

@@ -1,6 +1,7 @@
 //! Media acquisition. An operator asks; so does whom a rule of access grants
 //! the actions of a source (ADR 49). The older way, still read, delegates this
 //! one action to a particular viewer device session, never to a viewer name.
+use crate::media_follow::Looked;
 use crate::{ActionError, Admission, Service};
 use futures::future::join_all;
 use paapeos_core::media_requests::{Availability, Kind, Search, Selection, Source};
@@ -59,7 +60,24 @@ impl Service {
         })
     }
 
-    /// Find works and report whether this caller may request them. Only a
+    /// The text of a search, from who may search.
+    pub(crate) fn search_text<'a>(
+        &self,
+        who: &Principal,
+        query: &'a str,
+    ) -> ProviderResult<&'a str> {
+        if !self.browses_media(who.role) {
+            return Err(ProviderError::Unauthorized("sign in first".into()));
+        }
+        let query = query.trim();
+        if query.is_empty() || query.chars().count() > 120 || query.chars().any(char::is_control) {
+            return Err(ProviderError::Invalid("invalid search text".into()));
+        }
+        Ok(query)
+    }
+
+    /// Find works and report whether this caller may request them. A work
+    /// that is in the library, or part of it, says what opens it. Only a
     /// verified, live device session may be passed as device.
     ///
     /// # Errors
@@ -72,13 +90,7 @@ impl Service {
         device: Option<&str>,
         query: &str,
     ) -> ProviderResult<Search> {
-        if !self.browses_media(who.role) {
-            return Err(ProviderError::Unauthorized("sign in first".into()));
-        }
-        let query = query.trim();
-        if query.is_empty() || query.chars().count() > 120 || query.chars().any(char::is_control) {
-            return Err(ProviderError::Invalid("invalid search text".into()));
-        }
+        let query = self.search_text(who, query)?;
         let sources = self.providers.requests.iter().filter_map(|source| {
             let id = source.request_id()?.to_owned();
             Some(async move {
@@ -96,10 +108,40 @@ impl Service {
                 }
             })
         });
+        let mut sources = join_all(sources).await;
+        self.open_matches(&mut sources).await;
         Ok(Search {
-            sources: join_all(sources).await,
+            sources,
             can_request: self.can_request(who, device),
         })
+    }
+
+    /// Gives each work that is in the library what opens it.
+    async fn open_matches(&self, sources: &mut [Source]) {
+        let (at, looked): (Vec<(usize, usize)>, Vec<Looked<'_>>) = sources
+            .iter()
+            .enumerate()
+            .flat_map(|(source, found)| {
+                let items = found.items.iter().enumerate();
+                items.map(move |(item, found)| ((source, item), found))
+            })
+            .filter(|(_, found)| {
+                matches!(found.state, Availability::Available | Availability::Partial)
+            })
+            .map(|(at, found)| {
+                let looked = Looked {
+                    kind: found.kind,
+                    title: &found.title,
+                    tmdb: found.tmdb,
+                    tvdb: found.tvdb,
+                };
+                (at, looked)
+            })
+            .unzip();
+        let opens = self.opens_of(&looked).await;
+        for ((source, item), open) in at.into_iter().zip(opens) {
+            sources[source].items[item].open = open;
+        }
     }
 
     /// Submit an explicitly confirmed selection. Only the authentication
