@@ -10,7 +10,8 @@
 //! - the rules, which know no browser and are tested wherever the workspace
 //!   is: [`focus`] (the arrows), [`nav`] (the return key and what the menus
 //!   offer), [`page`] (a screen of the server as rows), [`catalog`] (what
-//!   the media servers hold, as shelves and pages), [`watch`] (handing a film
+//!   the media servers hold, as shelves and pages), [`follow`] (what was asked
+//!   for, and the subtitles of a title), [`watch`] (handing a film
 //!   to the media server's application), [`player`] (the keys over a film
 //!   played here) and [`diagnosis`] (what is measured);
 //! - the half that draws and measures, compiled only for
@@ -24,6 +25,7 @@ pub mod catalog;
 pub mod diagnosis;
 pub mod draw;
 pub mod focus;
+pub mod follow;
 pub mod media;
 pub mod nav;
 pub mod page;

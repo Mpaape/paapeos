@@ -157,13 +157,24 @@ pub(crate) async fn manifest(State(state): State<Shared>) -> Response {
             "icons": [{ "src": "/assets/icon-192.png", "sizes": "192x192", "type": "image/png" }],
         })
     };
+    let shell = state.server.shell;
+    // The shortcuts are pages of the operator, and the manifest is the same
+    // file for everybody: with the shell on there are none.
+    let shortcuts: Vec<serde_json::Value> = if shell {
+        Vec::new()
+    } else {
+        use paapeos_core::model::Module;
+        [Module::Infra, Module::Monitoring, Module::Apps]
+            .map(shortcut)
+            .to_vec()
+    };
     let manifest = serde_json::json!({
         "id": "/",
         "name": title,
         "short_name": short,
         "description": i18n.t(lang, "app.description"),
         "lang": lang.code(),
-        "start_url": "/",
+        "start_url": if shell { "/shell" } else { "/" },
         "scope": "/",
         "display": "standalone",
         "orientation": "any",
@@ -176,11 +187,7 @@ pub(crate) async fn manifest(State(state): State<Shared>) -> Response {
             { "src": "/assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
             { "src": "/assets/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
         ],
-        "shortcuts": [
-            shortcut(paapeos_core::model::Module::Infra),
-            shortcut(paapeos_core::model::Module::Monitoring),
-            shortcut(paapeos_core::model::Module::Apps),
-        ],
+        "shortcuts": shortcuts,
     });
     (
         [

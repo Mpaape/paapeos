@@ -85,6 +85,34 @@ async fn a_title_starts_where_it_was_left_or_from_the_beginning() {
 }
 
 #[tokio::test]
+async fn a_player_plays_a_title_only_when_its_session_says_so() {
+    let (tablet, living) = (
+        "8708910c948ded5bb727cd14207b0edd",
+        "f16999a93c397e54432bd0cf26cef9e1",
+    );
+    let film = "fe8812d465642b6d29eff51635d34928";
+    let sessions: Value = serde_json::from_str(fixture!("sessions")).unwrap();
+    for (player, item, plays) in [
+        (tablet, film, true),
+        (living, "7d33f93e6e9d1d4f3af0b69121f55da3", true), // the episode itself
+        (living, "76986d19c60eea62119c0ea966e3ea6a", true), // its season
+        (living, "ed25962b9f3c5d68f3aa782188d88d15", true), // its series
+        (living, film, false),                              // the film of another player
+        ("1fec59b8ddb8ce14bf5256a938c830d2", film, false),  // it plays nothing
+        (TELEVISION, film, false),
+    ] {
+        let found = parse_plays(&sessions, player, item).unwrap();
+        assert_eq!(found, plays, "{player} {item}");
+    }
+    assert!(parse_plays(&json!({ "error": "x" }), tablet, film).is_err());
+
+    // Open, and nothing on it yet.
+    let server = stand_in(Some("ana"), 204).await;
+    assert!(!server.media.plays(TELEVISION, FILM).await.unwrap());
+    server.asked("GET /Sessions");
+}
+
+#[tokio::test]
 async fn a_player_that_left_and_one_that_refuses_read_differently() {
     let left = "00000000000000000000000000000d99";
     let server = stand_in(Some("ana"), 204).await;

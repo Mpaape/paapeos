@@ -382,6 +382,12 @@ pub const ROUTES: &[Entry] = &[
         "docs",
         Tui::Gap("a reference, not a state; paapeos docs reads the copy compiled in"),
     ),
+    entry(
+        "GET",
+        "/api/v1/failures",
+        "--",
+        Tui::Gap("the words a graphical client shows for a failure; the terminal keeps its own messages"),
+    ),
     entry("GET", "/api/v1/whoami", "whoami", Tui::Header),
     entry(
         "POST",
@@ -987,6 +993,8 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("the web interface's files"),
     ),
     entry("GET", "/api/v1/media/requests/search", "--", Tui::Gap("the television request screen")),
+    entry("GET", "/api/v1/media/requests", "--", Tui::Gap("the television request screen")),
+    entry("GET", "/api/v1/media/search", "--", Tui::Gap("the television search screen")),
     entry("POST", "/api/v1/media/requests/{source}", "--", Tui::Gap("the television request screen")),
     entry("GET", "/api/v1/media/catalog", "--", Tui::Gap("the television catalogue and native media decoder")),
     entry("GET", "/api/v1/media/home", "--", Tui::Gap("the television catalogue and native media decoder")),
