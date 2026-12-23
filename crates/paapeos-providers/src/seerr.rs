@@ -1,5 +1,6 @@
-//! Pending requests of an Overseerr, Jellyseerr or Seerr server, through its
-//! v1 API and an API key sent as `X-Api-Key`.
+//! Requests of an Overseerr, Jellyseerr or Seerr server, pending ones and the
+//! newest in every state, through its v1 API and an API key sent as
+//! `X-Api-Key`.
 //!
 //! A request names its media by TMDB id only, so each title is asked once
 //! (`GET /api/v1/movie/{id}` or `/api/v1/tv/{id}`) and kept in memory.
@@ -7,7 +8,7 @@
 use crate::http::{base, expect, json, secret, text};
 use async_trait::async_trait;
 use futures::future::join_all;
-use paapeos_core::media_requests::{Availability, Kind, Match};
+use paapeos_core::media_requests::{Availability, Kind, Match, Progress, Tracked};
 use paapeos_core::model::{MediaRequest, Requests};
 use paapeos_core::ports::{ProviderError, ProviderResult, RequestProvider};
 use reqwest::Client;
@@ -18,6 +19,8 @@ use tokio::sync::Mutex;
 
 /// Requests read.
 const TAKE: &str = "20";
+/// Requests followed, the most recently changed first.
+const FOLLOWED: &str = "50";
 /// Titles kept in memory before the cache starts over.
 const TITLE_CACHE: usize = 1000;
 
@@ -29,7 +32,8 @@ pub struct Seerr {
     key_file: PathBuf,
     request_id: Option<String>,
     submission: Mutex<()>,
-    titles: Mutex<HashMap<(String, u64), String>>,
+    /// Name and release year.
+    titles: Mutex<HashMap<(String, u64), (String, String)>>,
 }
 
 impl Seerr {
@@ -60,8 +64,8 @@ impl Seerr {
         json(request, "seerr").await
     }
 
-    /// The title of a film or series, asked once.
-    async fn title(&self, key: &str, kind: &str, id: u64) -> Option<String> {
+    /// The title and release year of a film or series, asked once.
+    async fn title(&self, key: &str, kind: &str, id: u64) -> Option<(String, String)> {
         // The kind comes from the server and ends up in a path: only these two.
         if !matches!(kind, "movie" | "tv") {
             return None;
@@ -73,7 +77,12 @@ impl Seerr {
             .get(key, &format!("/api/v1/{kind}/{id}"), &[])
             .await
             .ok()?;
-        let title = parse_title(&body)?;
+        let date = if kind == "movie" {
+            "releaseDate"
+        } else {
+            "firstAirDate"
+        };
+        let title = (parse_title(&body)?, year(&body[date]));
         let mut titles = self.titles.lock().await;
         if titles.len() >= TITLE_CACHE {
             titles.clear();
@@ -170,13 +179,51 @@ impl RequestProvider for Seerr {
                 None => None,
             };
             MediaRequest {
-                title: title.unwrap_or(found.request.title),
+                title: title.map_or(found.request.title, |(title, _)| title),
                 ..found.request
             }
         }))
         .await;
         Ok(Requests { items, pending })
     }
+
+    async fn tracked(&self) -> ProviderResult<Vec<Tracked>> {
+        let key = secret(&self.key_file, "API key").await?;
+        // No sort direction is sent: the oldest of the three products does
+        // not take one, and newest first is what they all do without it.
+        let list = self
+            .get(
+                &key,
+                "/api/v1/request",
+                &[("take", FOLLOWED), ("skip", "0"), ("sort", "modified")],
+            )
+            .await?;
+        let key = key.as_str();
+        Ok(
+            join_all(parse_tracked(&list)?.into_iter().map(|mut found| async {
+                let kind = match found.kind {
+                    Kind::Movie => "movie",
+                    Kind::Tv => "tv",
+                };
+                if let Some(id) = found.tmdb {
+                    if let Some((title, year)) = self.title(key, kind, id).await {
+                        (found.title, found.year) = (title, year);
+                    }
+                }
+                found
+            }))
+            .await,
+        )
+    }
+}
+
+/// The year of a date such as `2025-11-20`, empty when there is none.
+fn year(date: &Value) -> String {
+    date.as_str()
+        .and_then(|s| s.get(..4))
+        .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+        .unwrap_or_default()
+        .to_owned()
 }
 
 fn submission(kind: Kind, id: u64) -> Value {
@@ -212,12 +259,7 @@ fn search_item(item: &Value) -> Option<Match> {
         "tv" => (Kind::Tv, "firstAirDate"),
         _ => return None,
     };
-    let year = item[date]
-        .as_str()
-        .and_then(|s| s.get(..4))
-        .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
-        .unwrap_or_default()
-        .to_owned();
+    let year = year(&item[date]);
     Some(Match {
         id: item["id"].as_u64().filter(|id| *id > 0)?,
         kind,
@@ -274,6 +316,65 @@ pub fn parse_requests(body: &Value) -> ProviderResult<Vec<FoundRequest>> {
                     kind,
                 },
                 tmdb_id,
+            })
+        })
+        .collect())
+}
+
+/// Reads `GET /api/v1/request` as requests to follow. A request's own
+/// `status` is 1 pending, 2 approved, 3 declined, 4 failed and 5 completed;
+/// its media's is 4 partly and 5 wholly available, 6 and 7 blocked or deleted.
+/// A 4K request reads the media's 4K status. Titles are `TMDB <id>` until the
+/// real ones are asked. A completed request whose media is gone again is left
+/// out, as is a record that says neither.
+///
+/// # Errors
+///
+/// [`ProviderError::Invalid`] when the body has no `results` list.
+pub fn parse_tracked(body: &Value) -> ProviderResult<Vec<Tracked>> {
+    let number = |item: &Value, pointer: &str| item.pointer(pointer).and_then(Value::as_u64);
+    Ok(expect(body.get("results"), "seerr", "request")?
+        .iter()
+        .filter_map(|item| {
+            let kind = match text(item, "/type")
+                .or_else(|| text(item, "/media/mediaType"))?
+                .as_str()
+            {
+                "movie" => Kind::Movie,
+                "tv" => Kind::Tv,
+                _ => return None,
+            };
+            let media = if item["is4k"].as_bool() == Some(true) {
+                number(item, "/media/status4k")
+            } else {
+                number(item, "/media/status")
+            };
+            let state = match (number(item, "/status")?, media) {
+                (1, _) => Progress::Asked,
+                (3, _) => Progress::Declined,
+                (4, _) => Progress::Failed,
+                (2 | 5, Some(4)) => Progress::Partial,
+                (2, Some(5)) => Progress::Available,
+                (2, _) => Progress::Approved,
+                (5, Some(6 | 7)) => return None,
+                (5, _) => Progress::Available,
+                _ => return None,
+            };
+            let tmdb = number(item, "/media/tmdbId").filter(|id| *id > 0);
+            Some(Tracked {
+                id: number(item, "/id")?.to_string(),
+                kind,
+                title: tmdb.map_or_else(|| "?".to_string(), |id| format!("TMDB {id}")),
+                year: String::new(),
+                tmdb,
+                tvdb: number(item, "/media/tvdbId").filter(|id| *id > 0),
+                state,
+                // Who never chose a name is shown by their e-mail, which is
+                // not for the other people of the house.
+                asked_by: text(item, "/requestedBy/displayName")
+                    .or_else(|| text(item, "/requestedBy/username"))
+                    .filter(|name| !name.is_empty() && !name.contains('@')),
+                asked_at: text(item, "/createdAt"),
             })
         })
         .collect())
@@ -360,6 +461,87 @@ mod tests {
             parse_title(&fixture("tv")).as_deref(),
             Some("A Requested Series")
         );
+    }
+
+    #[test]
+    fn a_request_is_read_in_each_state() {
+        let found = parse_tracked(&fixture("followed")).unwrap();
+        let states: Vec<_> = found
+            .iter()
+            .map(|one| (one.id.as_str(), one.state))
+            .collect();
+        assert_eq!(
+            states,
+            [
+                ("48", Progress::Asked),
+                ("47", Progress::Approved),
+                ("46", Progress::Partial),
+                ("45", Progress::Available),
+                ("44", Progress::Declined),
+                ("43", Progress::Failed),
+                // A 4K request is where its 4K copy is; 41 arrived and was
+                // deleted, so there is nothing left to follow.
+                ("42", Progress::Available),
+            ]
+        );
+        assert_eq!(found[0].kind, Kind::Tv);
+        assert_eq!((found[0].tmdb, found[0].tvdb), (Some(1399), Some(121_361)));
+        assert_eq!((found[1].tmdb, found[1].tvdb), (Some(603), None));
+        assert_eq!(found[0].asked_by.as_deref(), Some("Guest"));
+        assert_eq!(found[1].asked_by.as_deref(), Some("owner"));
+        // Without a name the server answers the person's e-mail.
+        assert_eq!(found[3].asked_by, None);
+        assert_eq!(
+            found[0].asked_at.as_deref(),
+            Some("2026-02-08T21:00:00.000Z")
+        );
+        assert!(parse_tracked(&serde_json::json!({"error": "x"})).is_err());
+    }
+
+    #[tokio::test]
+    async fn the_newest_requests_are_followed_with_their_titles() {
+        use axum::extract::RawQuery;
+        use axum::routing::get;
+        let app = axum::Router::new()
+            .route(
+                "/api/v1/request",
+                get(|RawQuery(query): RawQuery| async move {
+                    assert_eq!(query.as_deref(), Some("take=50&skip=0&sort=modified"));
+                    axum::Json(fixture("followed"))
+                }),
+            )
+            .route(
+                "/api/v1/movie/603",
+                get(|| async { axum::Json(fixture("movie")) }),
+            )
+            .route(
+                "/api/v1/tv/1399",
+                get(|| async { axum::Json(fixture("tv")) }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let key_file =
+            std::env::temp_dir().join(format!("paapeos-seerr-followed-{}", std::process::id()));
+        std::fs::write(&key_file, "fixture-key").unwrap();
+        let seerr = Seerr::new(
+            Client::new(),
+            &format!("http://{address}"),
+            None,
+            key_file.clone(),
+        );
+        let found = seerr.tracked().await.unwrap();
+        assert_eq!(found[0].title, "A Requested Series");
+        assert_eq!(found[0].year, "2011");
+        assert_eq!(found[1].title, "A Requested Film");
+        assert_eq!(found[1].year, "1999");
+        // A title the server does not answer for keeps its number.
+        assert_eq!(
+            (found[2].title.as_str(), found[2].year.as_str()),
+            ("TMDB 95479", "")
+        );
+        server.abort();
+        std::fs::remove_file(key_file).unwrap();
     }
 
     #[test]

@@ -174,6 +174,33 @@ selected `id` and `kind` with `confirm: true`. For a series, explicitly
 confirm all seasons with `all_seasons: true`. Submission is audited and
 rate limited. A new device session needs its own authorization.
 
+`GET /api/v1/media/requests` follows the newest 50 requests of every request
+manager, newest first, for whoever may search them:
+
+```json
+{"can_request":true,
+ "items":[{"id":"asks/42","source":"asks","kind":"movie","title":"A Film","year":"2024",
+   "state":"downloading","percent":37,"eta_secs":1260,"reason":null,"detail":null,
+   "asked_by":"ana","asked_at":"2026-12-20T18:00:00Z","tmdb":603,"tvdb":null,
+   "open":null}],
+ "errors":[{"source":"series-manager","error":"queue unavailable"}]}
+```
+
+`state` is `asked` (waiting for approval), `approved`, `searching`,
+`downloading`, `stuck`, `partial`, `available`, `declined` or `failed`. An
+approved request is joined with the media managers' queues, a film by its
+TMDB id and a series by its TVDB id: `downloading` with `percent` and
+`eta_secs` (each `null` when not known), or `stuck` with `reason`, and the
+manager's sentence in `detail`, cut before any address or path. Without an
+entry it is `searching`; it stays `approved` when there is no queue to read or
+the request manager does not give that id, and also carries `reason`
+`manager_unreachable` when a queue did not answer.
+`reason` is `stalled`, `import_blocked`, `client_error`, `no_release`,
+`declined` or `manager_unreachable`. `open` is
+`{"source":"films","item":"123"}` when the title is available and a catalogue
+you may read has an item with its id; today only Plex answers that. A source
+that did not answer is listed in `errors` and the others still answer.
+
 ### Subtitles
 
 Whoever browses media reads which subtitles a title has with
@@ -246,7 +273,7 @@ media catalogue (`GET /api/v1/media/catalog`,
 players (`GET /api/v1/media/players`,
 `POST /api/v1/media/catalog/{source}/watch` and
 `GET /api/v1/media/watch/{id}`), the media requests
-(`GET /api/v1/media/requests/search` and
+(`GET /api/v1/media/requests`, `GET /api/v1/media/requests/search` and
 `POST /api/v1/media/requests/{source}`) and the subtitles
 (`GET /api/v1/media/subtitles` and
 `POST /api/v1/media/subtitles/{source}`): a member is answered from a
@@ -368,6 +395,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/apps` | api | read | Apps with URL, source and health |
 | `GET` | `/api/v1/media` | api | read | Media servers: libraries and current playback |
 | `GET` | `/api/v1/media/requests/search` | api | act | Find films and series that may be requested |
+| `GET` | `/api/v1/media/requests` | api | act | The newest media requests, each followed to where it is now |
 | `POST` | `/api/v1/media/requests/{source}` | api | act | Submit one confirmed media request |
 | `GET` | `/api/v1/media/catalog` | api | act | Libraries available for direct playback |
 | `GET` | `/api/v1/media/home` | api | act | The home screen of the media sources: continue watching, recently added and a shelf for each library |

@@ -222,6 +222,15 @@ impl MediaProvider for Plex {
         Ok(CatalogPage { items, next_offset })
     }
 
+    async fn catalog_find(
+        &self,
+        title: &str,
+        tmdb: Option<u64>,
+        tvdb: Option<u64>,
+    ) -> ProviderResult<Option<String>> {
+        self.find(title, tmdb, tvdb).await
+    }
+
     async fn open_media(&self, library: &str, item: &str) -> ProviderResult<MediaContent> {
         if !numeric_id(library) || !numeric_id(item) {
             return Err(ProviderError::NotFound("plex: media unavailable".into()));
@@ -281,6 +290,8 @@ impl MediaProvider for Plex {
         self.picture(item, kind, width).await
     }
 }
+
+mod find;
 
 fn numeric_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 32 && id.bytes().all(|byte| byte.is_ascii_digit())
