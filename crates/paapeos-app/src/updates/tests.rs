@@ -9,7 +9,7 @@ use paapeos_core::ports::{ManualClock, ProviderError, ProviderResult, StateStore
 use paapeos_core::updates::policy::Why;
 use paapeos_core::updates::run::{RunState, Trigger};
 use paapeos_core::updates::version::ChangeClass;
-use paapeos_core::updates::{ImageRef, Installed, InstalledItem, ItemHealth, Traits};
+use paapeos_core::updates::{ImageRef, Installed, InstalledItem, ItemHealth, Snapshots, Traits};
 use paapeos_store::MemoryStore;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -210,6 +210,22 @@ impl LabHealth for Sick {
     }
 }
 
+/// Snapshots that answer a name, or fail with a reason.
+struct Takes(Result<&'static str, &'static str>);
+
+#[async_trait]
+impl Snapshots for Takes {
+    fn can(&self, _: &ItemRef) -> bool {
+        true
+    }
+
+    async fn snapshot(&self, _: &ItemRef, _: &str) -> ProviderResult<String> {
+        self.0
+            .map(str::to_string)
+            .map_err(|why| ProviderError::Unsupported(why.into()))
+    }
+}
+
 struct Failing;
 
 #[async_trait]
@@ -233,6 +249,7 @@ struct World {
     lab: Arc<Lab>,
     store: Arc<MemoryStore>,
     clock: Arc<ManualClock>,
+    snapshots: Vec<Arc<dyn Snapshots>>,
 }
 
 impl World {
@@ -241,6 +258,7 @@ impl World {
             lab: Lab::new(current),
             store: Arc::new(MemoryStore::default()),
             clock: Arc::new(ManualClock::new(NOON)),
+            snapshots: Vec::new(),
         }
     }
 
@@ -252,6 +270,7 @@ impl World {
             registry: Some(self.lab.clone()),
             updaters: vec![self.lab.clone()],
             lab,
+            snapshots: self.snapshots.clone(),
             ..Adapters::default()
         };
         Arc::new(
@@ -555,6 +574,47 @@ async fn a_stateful_item_without_a_snapshot_is_refused() {
     updates.scan().await.unwrap();
     updates.apply_now(&operator(), &site()).await.unwrap();
     assert_eq!(until_ended(&updates).await.state, RunState::Succeeded);
+}
+
+#[tokio::test]
+async fn a_stateful_item_changes_only_after_its_snapshot() {
+    let without = |mut settings: UpdatesSettings| {
+        settings.rules.push(paapeos_core::updates::settings::Rule {
+            pattern: "image:cluster/web/*".into(),
+            without_snapshot: Some(true),
+            ..Default::default()
+        });
+        settings
+    };
+    let cases = [
+        (Ok("data-1"), settings(true), RunState::Succeeded),
+        (Err("no driver"), settings(true), RunState::Failed),
+        // The owner said it may go without one.
+        (
+            Err("no driver"),
+            without(settings(true)),
+            RunState::Succeeded,
+        ),
+    ];
+    for (takes, settings, state) in cases {
+        let mut world = World::new(&image("1.0.0", Some(A)));
+        world.lab.traits.lock().unwrap().stateful = true;
+        world.snapshots = vec![Arc::new(Takes(takes))];
+        let updates = world.updates(settings, None);
+        updates.scan().await.unwrap();
+        updates.apply_now(&operator(), &site()).await.unwrap();
+        let run = until_ended(&updates).await;
+        assert_eq!(run.state, state, "{run:?}");
+        assert_eq!(run.snapshot.as_deref(), takes.ok());
+        assert_eq!(
+            run.detail.is_some_and(|d| d.contains("no driver")),
+            takes.is_err()
+        );
+        assert_eq!(
+            world.lab.applied.lock().unwrap().is_empty(),
+            state == RunState::Failed
+        );
+    }
 }
 
 #[tokio::test]

@@ -3556,6 +3556,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "toml",
+ "tracing",
  "url",
  "wakey",
  "webpki-roots",

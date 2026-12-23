@@ -641,7 +641,7 @@ async fn serve(
             advisories: built.advisories,
             signals: built.signals,
             updaters,
-            snapshots: Vec::new(),
+            snapshots: built.snapshots,
             proposers: built.proposers,
             // The lab's health from the services as they are at start.
             lab: Some(Arc::new(paapeos_app::updates::ProvidersLab::new(
