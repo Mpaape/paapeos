@@ -135,6 +135,14 @@ pub fn told_app(mut app: InstalledApp, acts: bool) -> InstalledApp {
     app
 }
 
+/// Whether the page `page` of something in the index `index`, read from
+/// `address`, is kept from who may not act (`acts` false): it is on the host
+/// of an index that is not the project's, a place inside the network as a
+/// rule.
+pub(crate) fn keeps_page(index: &str, address: &str, page: &str, acts: bool) -> bool {
+    !acts && index != PROJECT && host_of(page) == host_of(address)
+}
+
 /// Cuts every address of an index in `overview` to what is told of it.
 fn cut_addresses(overview: &mut Overview, acts: bool) {
     let items = overview.scan.iter_mut().flat_map(|scan| &mut scan.items);
@@ -152,16 +160,14 @@ fn cut_addresses(overview: &mut Overview, acts: bool) {
         }
     }
     for index in &mut overview.indexes {
-        let host = host_of(&index.address);
         for view in &mut index.entries {
             for file in &mut view.entry.files {
                 file.url = told_address(&index.id, &file.url, acts);
             }
             // A page about a version may be on the same host.
-            let same = |page: &mut String| host_of(page) == host;
-            if !acts && index.id != PROJECT {
-                view.entry.page.take_if(same);
-            }
+            view.entry
+                .page
+                .take_if(|page| keeps_page(&index.id, &index.address, page, acts));
         }
         index.address = told_address(&index.id, &index.address, acts);
     }
