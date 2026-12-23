@@ -1159,7 +1159,6 @@ fn walk_member(browser: &mut Browser, base: &str, size: &str, phone: bool, own: 
     browser.nothing_went_wrong(&format!("{size}: search"));
 }
 
-/// The window of `open`, asked of the shell as its icon would.
 /// A series asked for season by season, and a request that can be taken back.
 fn walk_requests(browser: &mut Browser, base: &str, size: &str) {
     let step = |browser: &mut Browser, name: &str, condition: &str| {
@@ -1200,6 +1199,7 @@ fn walk_requests(browser: &mut Browser, base: &str, size: &str) {
     browser.nothing_went_wrong(&format!("{size}: asking for a series"));
 }
 
+/// The window of `open`, asked of the shell as its icon would.
 fn open_window(browser: &mut Browser, open: &str) {
     let open = serde_json::to_string(open).expect("a string");
     browser.eval(&format!(
