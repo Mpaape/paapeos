@@ -905,8 +905,29 @@ fn walk_failures(browser: &mut Browser, base: &str, size: &str) {
         "HTTP 502\nno answer from the service",
         "{size}"
     );
-    let report = browser.eval("!!document.querySelector('#wins .fail [data-do=\"report\"]')");
-    assert_eq!(report, false, "{size}: reports are not taken yet");
+    // The report: all that would be sent, a line of one's own, and sent.
+    browser.click("Report", "#wins .fail [data-do='report']");
+    browser.wait_for(
+        "what would be sent",
+        "document.querySelector('#layers .report dd')",
+    );
+    let shown = browser.eval(
+        "Object.fromEntries([...document.querySelectorAll('#layers .report dd')].map(d => [d.dataset.field, d.textContent]))",
+    );
+    assert_eq!(shown["code"], "W-SVC-502", "{size}");
+    assert_eq!(shown["place"], "media", "{size}");
+    assert_eq!(shown["steps"], "media", "{size}: the windows opened");
+    for field in ["application", "version", "system", "time"] {
+        assert_ne!(shown[field], "", "{size}: {field}");
+    }
+    browser.click("the note", "#layers .report textarea");
+    browser.type_text("it stopped twice");
+    browser.shot(&format!("{size}-17-report"));
+    browser.click("Send", "#layers .report button[type='submit']");
+    browser.wait_for(
+        "that it was sent",
+        "!document.querySelector('#layers .report') && document.querySelector('#toast').textContent === window.paapeosShell.failures().sent",
+    );
     browser.call("Fetch.disable", serde_json::json!({}));
     browser.click("Try again", "#wins .fail [data-do='retry']");
     browser.wait_for("the screen", "document.querySelector('#wins .wb .scr')");

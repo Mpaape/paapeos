@@ -93,7 +93,9 @@ pub(crate) async fn failures(State(state): State<Shared>, headers: HeaderMap) ->
         "empty": t("failure.empty"),
         "slow": t("failure.slow"),
         "code": t("failure.code"),
-        "reports": false,
+        "reports": true,
+        "sent": t("failure.sent"),
+        "version": state.version,
     }))
 }
 

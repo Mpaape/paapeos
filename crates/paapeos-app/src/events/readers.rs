@@ -105,6 +105,20 @@ impl Readers {
             .clone()
     }
 
+    /// The notification centres of the roster's operators, by their
+    /// [`state_key`](paapeos_core::roster::state_key).
+    pub(super) fn operators(&self) -> Vec<String> {
+        let Some(roster) = self.roster.as_ref() else {
+            return Vec::new();
+        };
+        let roster = roster.read().unwrap_or_else(PoisonError::into_inner);
+        roster
+            .people()
+            .filter(|person| person.role.may_act())
+            .map(|person| paapeos_core::roster::state_key(&person.name, person.generation))
+            .collect()
+    }
+
     /// Who asks with a request.
     pub(super) fn caller(&self, subject: &Subject<'_>) -> Reader {
         Reader {

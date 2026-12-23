@@ -51,6 +51,18 @@ A report goes **only to the person's own server**, when the person sends it,
 after seeing exactly what it holds. Nothing is sent to the project by itself,
 by a client or by the server.
 
+**Storage and bounds.** The server cleans a report again, refuses one over the
+bounds (ten steps, 500 characters of note, 200 bytes in any other field) and
+throttles each person as their actions are. Reports live in the state store as
+`reports/<key>/<id>`, where the key is the code and the place and the id sorts
+by time, and `reports-solved/<key>` marks a failure solved. At most 500 are
+kept, for 30 days, the oldest going first, pruned when one is stored. The first
+report of a key tells the roster's operators once through the notification
+centre. Operators alone read them, not even the sender their own, and no name
+is kept beyond what the server's request log holds. The address of a new issue
+is written by the server and opened only by the operator's browser; it holds no
+note.
+
 ## Consequences
 
 - A new kind, or a status that changes kind, is one change in the core.
@@ -59,11 +71,12 @@ by a client or by the server.
   is why the report is shown before it is sent.
 - A browser that never reached the server has no sentences yet, and shows the
   shell's one line until it does.
-- This decision comes with the model, the route and the shell. What follows:
-  the television's screen, and the server that takes and groups reports
-  (`reports` is `false` in the route's answer until then). The desktop, the
+- This decision comes with the model, the routes, the shell's report and the
+  operators' page. What follows: the television's screen; the desktop, the
   phone and the terminal keep their own messages for now, and a panic is not
   yet kept for the next start to offer as a report.
+- Two applications that see the same failure have codes with different first
+  letters, so they are two lines, one for each application.
 
 ## Alternatives
 

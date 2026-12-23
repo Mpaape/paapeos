@@ -3,6 +3,7 @@
 
 use super::service_in;
 use crate::apps::AppError;
+use crate::reports::ReportError;
 use crate::screens::settings::{
     self as screens, Basis, CertificateRow, NetworkService, SectionRow, ServiceRow, Thing,
 };
@@ -58,6 +59,10 @@ impl Service {
         });
         if !readable {
             return (403, screens::refused(tx, "settings.forbidden"));
+        }
+        // Reports are no setting: they are there whatever `[settings]` says.
+        if part == Some(SettingsPart::Reports) {
+            return self.reports_place(tx).await;
         }
         let Some(settings) = self.settings() else {
             return (404, screens::refused(tx, "settings.not_here"));
@@ -119,6 +124,14 @@ impl Service {
                 Err(error) => (503, screens::refused(tx, &error.to_string())),
             },
             _ => (404, screens::refused(tx, "settings.not_here")),
+        }
+    }
+
+    async fn reports_place(&self, tx: &Texts<'_>) -> (Status, Screen) {
+        match self.reports(tx).await {
+            Ok(groups) => (200, screens::reports(tx, Some(&groups))),
+            Err(ReportError::Forbidden) => (403, screens::refused(tx, "settings.forbidden")),
+            Err(_) => (200, screens::reports(tx, None)),
         }
     }
 

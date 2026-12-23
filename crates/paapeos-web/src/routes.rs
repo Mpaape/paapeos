@@ -5,8 +5,8 @@
 use crate::controllers::{
     actions, api, apps, catalog, comms, contract, credentials, device, files, games, gaming, home,
     install, mcp, media_catalog, media_requests, media_subtitles, media_titles, media_watch,
-    messages, network, pages, personal, pool, projects, security, session, settings_pages, sso,
-    study, system, topology, updates, workloads,
+    messages, network, pages, personal, pool, projects, reports, security, session, settings_pages,
+    sso, study, system, topology, updates, workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -727,7 +727,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/settings",
             Page,
-            "Settings: services, network, certificates, people, communications, interface and history, changed here over the configuration file (ADR 30)",
+            "Settings: services, network, certificates, people, communications, interface and history, changed here over the configuration file (ADR 30), and the failures reported (ADR 60)",
             || get(settings_pages::settings_index),
         )
         .with(Access::Act),
@@ -1070,6 +1070,31 @@ fn core_catalog() -> Vec<Route> {
             || get(contract::failures),
         )
         .with(Access::Public),
+        route(
+            "POST",
+            "/api/v1/reports",
+            Api,
+            "Send a report of a failure to this server, to be read by its operators; cleaned again here, bounded and throttled",
+            || post(reports::report),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/reports",
+            Api,
+            "The failures reported, grouped by code and place, newest first, each with the address of an issue to open; operators",
+            || get(reports::reports),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/reports/{key}/solved",
+            Api,
+            "Mark the reports of one failure solved; a later report of it opens it again; operators, audited",
+            || post(reports::solve),
+        )
+        .with(Access::Act),
         route(
             "GET",
             "/api/v1/whoami",

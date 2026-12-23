@@ -1563,7 +1563,7 @@ pub enum SettingsCommand {
     /// file, here), and the file's value.
     Show,
     /// One part's screen: services, network, certificates, people, comms,
-    /// interface or history; with an item, a service by id or a route by
+    /// interface, reports or history; with an item, a service by id or a route by
     /// number.
     Open {
         /// The part.
