@@ -509,6 +509,7 @@ pub fn home_row(following: &Following, fresh: &[String], tr: Tr) -> Option<Band>
             item.picture = picture(followed, "backdrop", 480);
             // The wide tile says where it stands, and no more.
             item.eyebrow = None;
+            item.subtitle = Some(words(followed, tr));
             item
         })
         .collect();
@@ -903,6 +904,45 @@ mod tests {
             home.items()[0].picture,
             of("asks", "tv-1399", "backdrop", 480)
         );
+    }
+
+    #[test]
+    fn a_request_says_its_seasons_its_date_and_its_subtitle_and_can_be_taken_back() {
+        let more = json!({"kind": "tv", "seasons": [2, 3], "date": "2027-01-14",
+            "can_cancel": true, "subtitle": {"code": "pt", "state": "waiting"}});
+        let past = json!({"date": "2026-01-14"});
+        let house = following(vec![
+            request("1", "searching", more),
+            request("2", "stuck", json!({"can_cancel": true})),
+            request("3", "asked", past),
+        ])
+        .to_come("2026-12-23");
+        let bands = place(&house, &[], en);
+        let card = |id: &str| {
+            let of = |band: &&Band| {
+                let item = band.items().first();
+                item.is_some_and(|item| item.standing.as_ref().is_some_and(|s| s.id == id))
+            };
+            bands.iter().find(of).expect("its card").items()[0].clone()
+        };
+        let first = card("asks/1");
+        assert_eq!(
+            first.subtitle.as_deref(),
+            Some(
+                "Searching · Seasons 2, 3 · Next episode: 14 January 2027 · \
+                 with a subtitle in Portuguese"
+            )
+        );
+        assert_eq!(first.leads, Leads::Withdraw("asks/1".into()));
+        // The steps are where the button would be.
+        assert_eq!(first.standing.expect("a card").button, None);
+        let stuck = card("asks/2").standing.expect("a card");
+        assert_eq!(stuck.button.as_deref(), Some("Cancel"));
+        assert_eq!(card("asks/3").subtitle.as_deref(), Some("Asked"));
+        assert_eq!(card("asks/3").leads, Leads::Nowhere);
+        // On the home the tile says where it stands, and no more.
+        let home = home_row(&house, &[], en).expect("a row");
+        assert_eq!(home.items()[0].subtitle.as_deref(), Some("Searching"));
     }
 
     #[test]
