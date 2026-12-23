@@ -24,6 +24,7 @@ mod apply;
 mod indexes;
 mod install;
 mod lab;
+mod machines;
 mod notify;
 mod programs;
 mod scan;
@@ -34,6 +35,7 @@ pub(crate) use indexes::SERVER_KEY;
 pub use indexes::{Looked, Looks, Offered};
 pub use install::{AppUpdater, IndexInstall};
 pub use lab::{AppsInventory, PoolPackages, ProvidersLab, ServerInventory};
+pub use machines::MachineUpdater;
 pub use programs::{Kept, KeptFile, KeptPrograms, KeptVersion, ProgramUpdater, Programs};
 
 use crate::comms::Comms;
@@ -441,12 +443,23 @@ impl Updates {
         self.adapters.updaters.iter().find(|u| u.handles(item))
     }
 
-    fn appliable(&self, item: &ItemRef) -> bool {
-        if item.kind.is_indexed() {
-            return self.updater_for(item).is_some() || !self.settings.apply;
-        }
-        if item.kind != ItemKind::Image {
-            return false;
+    fn appliable(&self, status: &ItemStatus) -> bool {
+        let item = &status.installed.item;
+        match item.kind {
+            ItemKind::Image => {}
+            kind if kind.is_indexed() => {
+                return self.updater_for(item).is_some() || !self.settings.apply;
+            }
+            // The machine's administrator decides, on the machine: the scan
+            // gives a target only where that was allowed.
+            ItemKind::Packages => {
+                let allowed = status
+                    .candidate
+                    .as_ref()
+                    .is_some_and(|candidate| !candidate.target.is_empty());
+                return allowed && (self.updater_for(item).is_some() || !self.settings.apply);
+            }
+            _ => return false,
         }
         // Read-only, nothing is built to change items: what the
         // configuration would let change is shown as what would happen.
@@ -472,7 +485,7 @@ impl Updates {
             .cloned()
             .collect();
         status.managed = self.settings.managed_for(item).is_some();
-        status.appliable = self.appliable(item);
+        status.appliable = self.appliable(status);
         status.fit = self.looks.fits(status.candidate.as_ref());
         status.decision = decide(&Facts {
             item: &status.installed,

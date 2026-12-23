@@ -1,0 +1,28 @@
+{
+ "Name": "A Film",
+ "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+ "Id": "00000000000000000000000000000603",
+ "DateCreated": "2026-12-21T00:00:00.0000000Z",
+ "Overview": "One evening.",
+ "RunTimeTicks": 60000000001,
+ "ProductionYear": 2025,
+ "ProviderIds": {
+  "Tmdb": "603",
+  "Imdb": "tt0133093"
+ },
+ "IsFolder": false,
+ "Type": "Movie",
+ "UserData": {
+  "PlaybackPositionTicks": 6000000000,
+  "PlayCount": 0,
+  "IsFavorite": false,
+  "Played": false,
+  "Key": "k"
+ },
+ "ImageTags": {
+  "Primary": "fp"
+ },
+ "BackdropImageTags": [],
+ "LocationType": "FileSystem",
+ "MediaType": "Video"
+}

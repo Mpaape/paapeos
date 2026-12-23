@@ -109,10 +109,11 @@ apps and links are enforced on every page, route, MCP tool and action, and in
 events, notifications and the audit log. Whom a rule names, it lets act or
 keeps from acting, whatever their role: see
 [below](#what-operate-means-for-whom-the-role-does-not-act). Asking for titles
-is given the same way, by `operate` on the request service. A member reaches the services, the apps, the media catalogue
-and the requests through their view, on those routes, the shell and their
-television, and finds there nothing that no rule grants. What a rule cannot cut
-is in the
+is given the same way, by `operate` on the request service, and asking for a
+subtitle by `operate` on the subtitle manager. A member reaches the services,
+the apps, the media catalogue and the requests through their view, on those
+routes, the shell and their television, and finds there nothing that no rule
+grants. What a rule cannot cut is in the
 [security model](../explanation/security.md).
 
 ## What operate means for whom the role does not act
@@ -140,9 +141,11 @@ action out, by a dry run and by the screen that offers its button:
 
 Every other action is about no single service and keeps its role: people,
 settings and rules, credentials, the pool, communications, the speed test,
-updates as a whole, and a person's own things. So do installing, updating,
-removing and switching off an app, also through updates: that is administering
-the server, not using the app. `actions/resource.rs` holds this table, and a
+updates as a whole, and a person's own things. Renewing a certificate
+(`certificates_renew`) names a service and keeps the role all the same, since
+public authorities limit how many they issue; a rule may still take it from an
+operator. Installing, updating, removing and switching off an app keep the role
+too, also through updates: that is administering the server, not using the app. `actions/resource.rs` holds this table, and a
 test fails for an action it does not decide.
 
 What `operate` does not give:

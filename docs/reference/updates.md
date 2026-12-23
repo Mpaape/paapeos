@@ -23,7 +23,7 @@ An item is one thing that can be updated, written
 
 Traits an adapter tells: `stateful` (a StatefulSet, or a workload with any
 volume but `configMap`, `secret`, `projected`, `downwardAPI` and
-`emptyDir`; a machine), `database` (the image's repository is a well-known
+`emptyDir`), `database` (the image's repository is a well-known
 database's), `exposed` (not told by any adapter yet: unknown counts as
 exposed) and `caution`: `runs_paapeos` (the workload paapeOS runs in, by
 its own pod or `[updates] self_image`: only a person updates it) or
@@ -37,7 +37,9 @@ Alpine, which marks none, so advisories decide there. The answer is only as
 new as the package lists, which `apt-get update` or `apk update` refreshes
 with root: the agent's report says when that was (`lists_refreshed_at`, `0`
 when there are none), and no screen shows it yet. The agent does not refresh
-them. When the package manager fails or has no lists, the item says that newer
+them; an update of the machine does ([below](#packages-of-a-machine)).
+`can_apply` in the report says whether the machine's administrator lets paapeOS
+install them. When the package manager fails or has no lists, the item says that newer
 versions could not be looked for, and what waits is unknown.
 
 An `app` or a `program` gets newer versions only from the index it came
@@ -159,16 +161,35 @@ What `coverage` says about an item's vulnerabilities:
 
 | State | Means |
 |---|---|
-| `checked` | its system packages were checked (`scope: os_packages`); libraries inside applications are not read yet |
+| `checked` | what is read of it was checked: a machine's system packages (`scope: os_packages`), or an image's system packages and Python, Node and Rust libraries (`scope: os_packages_and_libraries`). Go, Java and other libraries are not read |
 | `not_checked` | the source that would check it is off |
-| `unsupported` | nothing this build reads can tell: no package database (a static image), a system OSV does not cover, or a digest it does not know |
+| `unsupported` | nothing this build reads can tell: no package database and no library it reads (a static image), a system OSV does not cover with no library beside it, or a digest it does not know |
 | `too_large` | the image is above `[updates.limits]` |
 | `failed` | checking failed, with the reason |
-| `partial` | checked, but the source had more than one scan reads (more than ten pages of one package, or 2000 advisories): what is listed is true, and there may be more |
+| `partial` | checked, but not all of it, with the reason: the source had more than one scan reads (more than ten pages of one package, or 2000 advisories), a file of the image was too large to read, its system's packages could not be read or are not covered. What is listed is true, and there may be more |
 
 Only `checked` with no advisory means "none known". What an image holds
-is kept by digest (`updates.contents/<digest>` in the state store) and read
+is kept by digest (`updates.contents/v2/<digest>` in the state store) and read
 once; it is forgotten when no item runs or could become that digest.
+
+### What is read of an image
+
+With `[updates.sources] image_contents`, the layers of the image are read,
+in order and with their whiteouts:
+
+| What | Read from | Asked of OSV as |
+|---|---|---|
+| system packages | `etc/os-release`, `var/lib/dpkg/status`, `var/lib/dpkg/status.d/*`, `lib/apk/db/installed` | the distribution |
+| Python libraries | each `*.dist-info/METADATA`, except those of Debian's own packages (`usr/lib/python3/dist-packages`), which are checked as system packages | `PyPI` |
+| Node libraries | the `package.json` of each package under `node_modules` with a name and a version; not the application's own | `npm` |
+| Rust crates | executables built with [`cargo auditable`](https://github.com/rust-secure-code/cargo-auditable): the crates of crates.io inside them | `crates.io` |
+
+Go, Java and other libraries, a Python package installed without
+`dist-info`, and a Rust program built without `cargo auditable` are not
+seen. A `METADATA` or `package.json` over 4 MiB, an executable over 256 MiB,
+a list of crates over 8 MiB, more than 100 000 libraries in the files of one
+image or more than 20 000 packages in all are left out, and the coverage is
+`partial` and says so.
 
 Systems OSV is asked about: Debian, Ubuntu, Alpine, Rocky Linux and
 AlmaLinux, by `os-release` `ID` and `VERSION_ID`.
@@ -207,7 +228,7 @@ A run updates one item, journaled in the state store before each step.
 | `succeeded` | yes | done and healthy |
 | `restored` | yes | put back and healthy; stops updates until `resume` |
 | `proposed` | yes | a change request was opened where the item is declared |
-| `failed` | yes | nothing changed |
+| `failed` | yes | nothing changed; or, for a machine's packages, it went wrong and cannot be put back, which stops updates until `resume` |
 | `skipped` | yes | not started: the lab, the item, a snapshot or a rule |
 | `broken` | yes | the previous image could not be put back healthy; stops updates |
 
@@ -246,6 +267,34 @@ asking the cluster what the item runs now:
 | `planned`, `checked`, `snapshotting` | put back | failed | put back |
 | `applying`, `verifying` | verify again | failed | put back |
 | `restoring` | put back | put back | put back |
+
+### Packages of a machine
+
+A machine whose administrator ran `paapeos-agent install --security-updates`
+there ([the agent](agent.md#security-updates),
+[ADR 56](../adr/0056-machine-packages.md)) is updated by the same runs, at the
+same night or window, once `[updates] apply` is on. Any other machine is shown
+for a person (`no_updater`). The run goes from `security updates waiting`, or
+`package lists more than a day old` when an advisory names a fix that the old
+lists do not show, to `no security updates waiting`.
+
+| Step | What happens |
+|---|---|
+| `applying` | the machine is drained, unless an operator already had; its attempts have an hour to end, or the run ends `failed` with nothing changed and the next items go on; then its agent is asked |
+| `verifying` | the machine's helper ends well, the machine is online, it reported its packages afterwards and no security update is pending (a package manager that cannot say what waits is a run that went wrong); all of it within an hour and `health_minutes`, and still so after `settle_seconds` |
+| `succeeded` | the detail says when the machine needs a restart: paapeOS does not restart it |
+| `failed` | the detail says why. **Nothing is put back**: a package manager cannot. Updates stop until `resume`, and an alert goes out |
+
+The drain is lifted when the run ends, however it ended, if the run set it; one
+that could not be lifted then is lifted when the next run of the machine starts.
+`updates_restore` is refused for a machine. A server that starts again finds
+its run in the state store and goes on with it: the machine is not asked
+twice.
+
+One run goes on at a time and is verified before the next begins, so two
+control planes are never changed together. A Kubernetes node is drained in
+paapeOS's pool only, **not in the cluster**, and a package may restart the
+container engine or kubelet: its pods are not moved first.
 
 The lab is unhealthy, and nothing starts, while a `critical` alert fires,
 or another workload of the item's namespace has not rolled out, or the item
@@ -286,6 +335,6 @@ Through `[comms]`, to the users of `[updates] notify`: one `digest` after
 each monthly window (updated, proposed, undone, not started, and what waits
 for a person), and an `alert` once per item and advisory for a known
 exploited vulnerability that will not be fixed alone, and when a run is
-undone or broken. A newer version of an app or a program is one `notice` per
+undone or broken, or fails where nothing can be put back. A newer version of an app or a program is one `notice` per
 item and version, which says why when it is held back; a skipped version is
 not told, and the next one is.

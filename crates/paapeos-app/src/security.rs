@@ -2,6 +2,8 @@
 //! each service, and the two actions that change it: declaring a reach and
 //! applying one.
 
+pub mod certificates;
+
 use crate::access::Decision;
 use crate::network::clipped;
 use crate::{ActionError, Admission, Cached, Service};
@@ -56,6 +58,9 @@ pub struct SecurityPart {
     /// One change of a reach at a time, until it is checked or undone:
     /// what an undo needs is kept under one key.
     apply_lock: Arc<tokio::sync::Mutex<()>>,
+    /// What the renewals of certificates and those who ask for one share:
+    /// the same for as long as the server runs.
+    pub renewals: Arc<certificates::RenewalHandle>,
 }
 
 impl Default for SecurityPart {
@@ -71,6 +76,7 @@ impl Default for SecurityPart {
             issuers_cache: Cached::new(VIEW_TTL),
             declare_lock: Arc::default(),
             apply_lock: Arc::default(),
+            renewals: Arc::default(),
         }
     }
 }
@@ -99,6 +105,7 @@ impl SecurityPart {
             issuers_cache: Cached::new(VIEW_TTL),
             declare_lock: self.declare_lock.clone(),
             apply_lock: self.apply_lock.clone(),
+            renewals: self.renewals.clone(),
         }
     }
 }
@@ -323,6 +330,7 @@ impl Service {
             }
         };
         certificates.authority = authority;
+        certificates.renewals = self.renewals().await;
         certificates
     }
 

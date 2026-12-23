@@ -1,10 +1,12 @@
 //! Advisories from OSV.dev (`/v1/querybatch`, `/v1/vulns/{id}`): free, no
 //! account, and keyed by the same ecosystem, package and version a package
 //! database gives. The distributions' own trackers (Debian, Ubuntu, Alpine,
-//! Rocky, `AlmaLinux`) come through it in one format.
+//! Rocky, `AlmaLinux`) come through it in one format, and so do those of
+//! `PyPI`, npm and crates.io for the libraries of applications.
 
+use super::layers::python_name;
 use paapeos_core::ports::{ProviderError, ProviderResult};
-use paapeos_core::updates::packages::OsRelease;
+use paapeos_core::updates::packages::{Ecosystem, OsRelease};
 use paapeos_core::updates::ports::{Found, PackageQuery};
 use paapeos_core::updates::{Advisories, Advisory, Severity};
 use reqwest::Client;
@@ -64,6 +66,23 @@ pub fn ecosystem(os: &OsRelease) -> Option<String> {
         "almalinux" => format!("AlmaLinux:{major}"),
         _ => return None,
     })
+}
+
+/// OSV's own name for where a library is published.
+fn published(ecosystem: Ecosystem) -> &'static str {
+    match ecosystem {
+        Ecosystem::Python => "PyPI",
+        Ecosystem::Node => "npm",
+        Ecosystem::Rust => "crates.io",
+    }
+}
+
+/// The OSV ecosystem a query is asked in, when OSV covers it.
+fn asked(query: &PackageQuery) -> Option<String> {
+    match query.ecosystem {
+        Some(library) => Some(published(library).to_string()),
+        None => ecosystem(&query.os),
+    }
 }
 
 /// The base score of a CVSS 3.x vector, in tenths.
@@ -182,21 +201,42 @@ fn text(value: &Value, key: &str) -> String {
         .collect()
 }
 
-/// An advisory from an OSV record, as it affects `package`.
+/// Whether an entry of `affected` is about `package`. One record may name
+/// the same word in several ecosystems, so a library's is taken in its own.
+fn about(entry: &Value, package: &str, library: Option<Ecosystem>) -> bool {
+    let named = entry.pointer("/package/name").and_then(Value::as_str);
+    let Some(library) = library else {
+        return named == Some(package);
+    };
+    entry.pointer("/package/ecosystem").and_then(Value::as_str) == Some(published(library))
+        && named.is_some_and(|name| match library {
+            // Records keep the name as it was registered.
+            Ecosystem::Python => python_name(name) == package,
+            _ => name == package,
+        })
+}
+
+/// An advisory from an OSV record, as it affects the system's `package`.
 #[must_use]
 pub fn advisory_of(vuln: &Value, package: &str) -> Advisory {
+    advisory_in(vuln, package, None)
+}
+
+fn advisory_in(vuln: &Value, package: &str, library: Option<Ecosystem>) -> Advisory {
     let fixed = vuln
         .get("affected")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|a| a.pointer("/package/name").and_then(Value::as_str) == Some(package))
+        .filter(|a| about(a, package, library))
         .flat_map(|a| {
             a.get("ranges")
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
         })
+        // A range of commits names no version anybody can install.
+        .filter(|r| r.get("type").and_then(Value::as_str) != Some("GIT"))
         .flat_map(|r| {
             r.get("events")
                 .and_then(Value::as_array)
@@ -260,8 +300,9 @@ impl Osv {
         }
     }
 
-    async fn detail(&self, id: &str, package: &str) -> ProviderResult<Advisory> {
-        let key = format!("{id}\0{package}");
+    async fn detail(&self, id: &str, query: &PackageQuery) -> ProviderResult<Advisory> {
+        let (package, library) = (query.name.as_str(), query.ecosystem);
+        let key = format!("{id}\0{package}\0{}", library.map_or("", published));
         if let Some(found) = self
             .details
             .lock()
@@ -282,7 +323,7 @@ impl Osv {
             RECORD_MAX,
         )
         .await?;
-        let advisory = advisory_of(&vuln, package);
+        let advisory = advisory_in(&vuln, package, library);
         self.details
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -297,7 +338,7 @@ impl Advisories for Osv {
         let mut answers: Vec<Option<Found>> = queries
             .iter()
             .map(|q| {
-                ecosystem(&q.os).map(|_| Found {
+                asked(q).map(|_| Found {
                     advisories: Vec::new(),
                     complete: true,
                 })
@@ -308,7 +349,7 @@ impl Advisories for Osv {
         let mut pending: Vec<(usize, &PackageQuery, String, Option<String>)> = queries
             .iter()
             .enumerate()
-            .filter_map(|(i, q)| ecosystem(&q.os).map(|e| (i, q, e, None)))
+            .filter_map(|(i, q)| asked(q).map(|e| (i, q, e, None)))
             .collect();
         let mut details = 0;
         for _ in 0..PAGES_MAX {
@@ -355,7 +396,7 @@ impl Advisories for Osv {
                             break;
                         }
                         details += 1;
-                        found.advisories.push(self.detail(id, &query.name).await?);
+                        found.advisories.push(self.detail(id, query).await?);
                     }
                     if let Some(token) = result.get("next_page_token").and_then(Value::as_str) {
                         next.push((*index, *query, eco.clone(), Some(token.to_string())));
@@ -425,8 +466,82 @@ mod tests {
         format!("http://127.0.0.1:{port}")
     }
 
+    #[tokio::test]
+    async fn a_library_is_asked_where_it_is_published() {
+        use axum::routing::{get, post};
+        use axum::{Json, Router};
+        let asked = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        let app = Router::new()
+            .route(
+                "/v1/querybatch",
+                post(move |Json(body): Json<Value>| async move {
+                    let queries = body["queries"].as_array().unwrap();
+                    seen.lock()
+                        .unwrap()
+                        .extend(queries.iter().map(|q| q["package"].clone()));
+                    let results: Vec<Value> = queries
+                        .iter()
+                        .map(|q| match q["package"]["ecosystem"].as_str() {
+                            Some("PyPI") => json!({"vulns": [{"id": "GHSA-test"}]}),
+                            _ => json!({}),
+                        })
+                        .collect();
+                    Json(json!({"results": results}))
+                }),
+            )
+            .route(
+                "/v1/vulns/{id}",
+                get(|| async {
+                    let affected = |ecosystem: &str, name: &str, fixed: &str| {
+                        json!({"package": {"ecosystem": ecosystem, "name": name},
+                               "ranges": [{"type": "ECOSYSTEM",
+                                           "events": [{"introduced": "0"}, {"fixed": fixed}]},
+                                          {"type": "GIT", "events": [{"fixed": "0123abc"}]}]})
+                    };
+                    Json(json!({"id": "GHSA-test", "affected": [
+                        affected("PyPI", "Django", "4.2.1"),
+                        affected("npm", "django", "9.9.9"),
+                    ]}))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        // A system OSV does not cover does not keep its libraries from it.
+        let of = |ecosystem, name: &str| PackageQuery {
+            os: paapeos_core::updates::packages::parse_os_release("ID=gentoo\n"),
+            ecosystem,
+            name: name.into(),
+            version: "1.0.0".into(),
+        };
+        let found = Osv::new(reqwest::Client::new(), &url)
+            .affecting(&[
+                of(Some(Ecosystem::Python), "django"),
+                of(Some(Ecosystem::Node), "express"),
+                of(Some(Ecosystem::Rust), "time"),
+                of(None, "openssl"),
+            ])
+            .await
+            .unwrap();
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [
+                json!({"ecosystem": "PyPI", "name": "django"}),
+                json!({"ecosystem": "npm", "name": "express"}),
+                json!({"ecosystem": "crates.io", "name": "time"}),
+            ]
+        );
+        assert_eq!(found[0].as_ref().unwrap().advisories[0].fixed, ["4.2.1"]);
+        assert!(found[1].as_ref().unwrap().advisories.is_empty());
+        assert!(found[3].is_none());
+    }
+
     fn query() -> PackageQuery {
         PackageQuery {
+            ecosystem: None,
             os: paapeos_core::updates::packages::parse_os_release("ID=debian\nVERSION_ID=12\n"),
             name: "openssl".into(),
             version: "3.0.11-1".into(),

@@ -57,6 +57,9 @@ pub(crate) fn about(id: &str) -> Option<About> {
         // the server says it, not who uses one.
         APP_INSTALL | APP_UPDATE | APP_REMOVE | APP_ENABLE | APP_DISABLE => About::Nothing,
         COMMS_SEND | COMMS_TEST | COMMS_RETRY | NETWORKING_SPEEDTEST => About::Nothing,
+        // It names a service, and stays an operator's all the same: public
+        // authorities limit how many certificates they issue.
+        CERTIFICATES_RENEW => About::Nothing,
         // A person's own things: the use case decides whose they are.
         MESSAGES_READ | MESSAGES_REPLY | STUDY_NEW_DECK | STUDY_ADD | STUDY_REVIEW
         | STUDY_DELETE_DECK | STUDY_DELETE_CARD | NOTIFICATIONS_READ => About::Nothing,
