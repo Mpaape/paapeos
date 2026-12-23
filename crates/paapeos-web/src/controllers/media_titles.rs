@@ -11,7 +11,8 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use base64::Engine;
-use paapeos_core::media_catalog::PictureKind;
+use paapeos_core::media_catalog::{Picture, PictureKind};
+use paapeos_core::ports::ProviderResult;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -103,11 +104,33 @@ pub(crate) async fn picture(
     let Some(kind) = picture_kind(&asked.kind) else {
         return unknown_kind();
     };
-    match state
+    let asker = caller.asker();
+    let read = state
         .service
-        .media_picture(&caller.asker(), &source, &item, kind, asked.width)
-        .await
-    {
+        .media_picture(&asker, &source, &item, kind, asked.width);
+    served(read.await)
+}
+
+/// A picture of a title the house does not have, as the request manager
+/// serves it.
+pub(crate) async fn wanted(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    Path((source, item)): Path<(String, String)>,
+    Query(asked): Query<OfPicture>,
+) -> Response {
+    let Some(kind) = picture_kind(&asked.kind) else {
+        return unknown_kind();
+    };
+    let asker = caller.asker();
+    let read = state
+        .service
+        .wanted_picture(&asker, &source, &item, kind, asked.width);
+    served(read.await)
+}
+
+fn served(read: ProviderResult<Picture>) -> Response {
+    match read {
         Ok(picture) => {
             let mut response = image_response(picture.content_type, picture.bytes);
             response.headers_mut().insert(

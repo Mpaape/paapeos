@@ -22,6 +22,8 @@ paapeOS is a kernel and a registry. The kernel is the Rust code that knows what 
 - **A service** is one entry in your configuration: an id, an adapter and an address.
 - **A module** is a screen. It shows capabilities, whoever provides them: the Media screen has no idea whether the libraries come from Plex or from something else.
 
+Seen from the house, a module is more than its screen: it is a neutral API, with its data, screens, actions and events, and an adapter is how that module speaks with a product. So the program behind a module can change while everything above it stays. [The modules of the house](modules.md) maps each one to its API and to the open programs that can stand behind it, and [ADR 66](../adr/0066-modules-are-neutral-apis.md) records the rule and what is not true yet.
+
 ## Adding a service of a kind paapeOS already knows
 
 One block in the configuration file; nothing is compiled. The steps are in

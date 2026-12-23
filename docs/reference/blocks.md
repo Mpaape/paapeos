@@ -373,6 +373,11 @@ with its private key ([ADR 28](../adr/0028-network-services.md)). A front
 end shows it, offers to copy it, draws it as a QR code when `qr` is set,
 and stores it nowhere: no cache, no history, no log.
 
+A front end that draws screens itself asks the server for the code
+(`POST /api/v1/qr`, [the API](api.md)) and draws the squares it answers;
+it needs no library for it. It never reads such a screen again by itself,
+and drops it when the person leaves it.
+
 | Field | Type | Meaning |
 |---|---|---|
 | `title` | `String` | The heading. |
@@ -387,7 +392,16 @@ and stores it nowhere: no cache, no history, no log.
 | Front end | Drawing |
 |---|---|
 | Web | `<section class="shelf">`, `<h2>` title, the note, the QR code (an SVG drawn by the server, dark on light whatever the theme) and the text with a copy button. The page is served `Cache-Control: no-store`, as every page. |
+| Visual shell | The title, the note, the QR code on white, a warning that it shows only now, and the text with a copy button, folded when it is a whole file. A screen that is only a secret ends with one button, and leaving it before that button or a copy asks first. |
 | Text and TUI | The heading, the note as a warning, then the text indented. |
+
+## A command's sentence
+
+A command that names a place to go to (`then`) is answered `done` with that
+place and, when the action said something of what it did, `message`
+([the API](api.md)). A front end goes to the place and says the sentence
+once; without one it says that it was done. It does so for an action still
+under way too (`202`): the place shows how it goes.
 
 ## `Tone`
 
@@ -551,6 +565,7 @@ An action a `command` cell asks for. Tagged by `action`.
 | `network` | `act: NetworkAction` (as `POST /api/v1/network/actions` takes it) | Acts on a network service: pause or resume filtering, remove a local record, take a name off the lists. The button's confirmation is the person's. | An `operator` ([ADR 28](../adr/0028-network-services.md)). |
 | `network_form` | `source: String`, `form: add_record \| list_name \| enrol_device`; its arguments are the fields of a `form` (`name` and `answer`, `name` and `list`, or `device`) | Adds a local record, allows or blocks a name, or lets a device in (answered with a `secret` block). Sending the form is the confirmation. | An `operator`; enrolling only with `[network] remote_access = true`. |
 | `call` | `id: String` (an action of the catalog), `arguments` (fixed by the screen; a `form`'s fields are added), `confirm: String?` (the question to ask first, already translated), `then: Target?` (where to go once it succeeded) | Runs the action through the catalog (ADR 23). Without `confirm` a button sends it when pressed; with it, the front end asks first. A front end that does not know `then` says it was done ([ADR 32](../adr/0032-outbox-and-section-buttons.md)). | Whoever the action's use case allows: the home's `home_act`, a person's own `messages_*` and `study_*`, an operator's `comms_retry`. |
+| `open` | `target: Target` (the place, before a form's fields are added to it: a field's `name` is a field of the target's JSON, an empty field is left out) | Opens a place, such as a search's results. Nothing changes on the server and nothing is audited: it is a reading, and `action_id` is none. | Whoever may open the place, with the reader's own rights. |
 
 The kernel only puts a command on a screen built for a caller who may carry
 it out. The server checks again when it is pressed, and writes the request
@@ -599,6 +614,9 @@ never writes a route.
 | `conversation` | `inbox: String`, `conversation: String` | One conversation of the reader's own inbox: its messages, mark read, reply ([ADR 32](../adr/0032-outbox-and-section-buttons.md)). | `/messages/{inbox}/thread?conversation=` |
 | `study_deck` | `deck: u64` | One of the reader's decks: what is due, add a card, remove it. | `/study/decks/{deck}` |
 | `study_review` | `deck: u64`, `card: u64?` | Reviewing: the next due card's front; with `card`, its answer and the grades. | `/study/decks/{deck}/review[?card=]` |
+| `game_library` | `search: String?`, `platform: String?`, `favourites: bool`, `playable: bool`, `offset: u64?` | The games of the libraries that match, for whom the Games section is shown to ([ADR 50](../adr/0050-playing-games.md)). | `/games/library[?search=&platform=&favourites=true&playable=true&offset=]` |
+| `file_search` | `q: String`, `source: String?` | What the reader's sources of files hold by that name, in one source when named ([ADR 36](../adr/0036-files.md)). | `/files/search[?q=&source=]` |
+| `updates` | none | The updates of the lab: what is old or vulnerable and what is planned ([ADR 34](../adr/0034-updates.md)). | `/updates` |
 | `outbox` | `state: String?` | The outbox of communications, filtered by state. | `/outbox[?state=]` |
 | `settings` | `part: String`, `item: String?` | A part of the settings (ADR 30): `services`, `network`, `certificates`, `people`, `comms`, `interface` or `history`; `item` is a service's id, a route's number under `comms`, or `new:<adapter>` for the form that adds one. Viewers and operators who signed in. | `/settings/{part}`, `/settings/{part}/{item}` |
 

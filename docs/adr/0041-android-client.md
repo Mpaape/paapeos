@@ -59,6 +59,18 @@ carried the credential, the client asks it who this is. Only a confirmed
 refusal forgets the credential and returns to the form with the reason; a
 server that does not answer, or still accepts the device, keeps it.
 
+**Inside the shell.** The page the server draws for a bearer credential has
+two links the client answers itself, as on the desktop (ADR 42): signing out,
+which ends the device's session on the server and then forgets the
+credential and its key, and using another server, which keeps them. What
+another application shares changes what is shown only when it is an
+invitation, or an address while the form asks for one. Android's web view
+drops a download, and `wry` 0.58 passes on nothing about it, so the client
+recognises the server's download addresses, fetches the file with its own
+credential into a private directory emptied at each start, and hands the file,
+with permission to read that one, to the application the person has for it. The
+address is never handed over: it would need the credential.
+
 **The client's own pages** (the form, the connection and the approval)
 take their texts from `locales/` in the system's language, and follow the
 desktop client's pages. They are heard only while one of them is shown:

@@ -1,8 +1,9 @@
 //! Whose data a household section shows (ADR 31).
 //!
 //! Some sections show what belongs to one person: their messages, their
-//! photos, their study decks, their folders. Who may read them is decided here, from who
-//! asks and how, by the use cases and never by a front end:
+//! photos, their study decks, their folders, their screens of installed
+//! apps. Who may read them is decided here, from who asks and how, by the
+//! use cases and never by a front end:
 //!
 //! - **A person** (a session, a sign-in with the identity provider, a token
 //!   of the configuration file) reads their own things, whatever their role:
@@ -18,9 +19,11 @@
 //! by the operator, per account (`options.person` of the service); nothing
 //! is ever matched by a name or an address the product knows.
 
+use crate::apps::AppId;
 use crate::credentials::ActorKind;
 use crate::model::Principal;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 /// A kind of thing that belongs to one person.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -34,6 +37,9 @@ pub enum Own {
     Study,
     /// Their folders and the folders shared with them (ADR 36).
     Files,
+    /// Their screens of installed apps, and the buttons on them: the app is
+    /// told it is them ([`person_key`], ADR 14).
+    Apps,
     /// A kind this build does not know, sent by a newer server; never
     /// granted.
     #[serde(other)]
@@ -42,7 +48,13 @@ pub enum Own {
 
 impl Own {
     /// Every kind a credential may be granted.
-    pub const ALL: [Own; 4] = [Own::Messages, Own::Photos, Own::Study, Own::Files];
+    pub const ALL: [Own; 5] = [
+        Own::Messages,
+        Own::Photos,
+        Own::Study,
+        Own::Files,
+        Own::Apps,
+    ];
 
     /// The kind as one word.
     #[must_use]
@@ -52,6 +64,7 @@ impl Own {
             Own::Photos => "photos",
             Own::Study => "study",
             Own::Files => "files",
+            Own::Apps => "apps",
             Own::Unknown => "unknown",
         }
     }
@@ -62,12 +75,53 @@ impl Own {
     /// use paapeos_core::people::Own;
     ///
     /// assert_eq!(Own::parse("photos"), Some(Own::Photos));
+    /// assert_eq!(Own::parse("apps"), Some(Own::Apps));
     /// assert_eq!(Own::parse("finance"), None);
     /// ```
     #[must_use]
     pub fn parse(text: &str) -> Option<Own> {
         Own::ALL.into_iter().find(|own| own.slug() == text)
     }
+}
+
+/// The key the app `app` is told for the person whose storage key is `owner`
+/// ([`Asker::storage_owner`] of [`Own::Apps`], ADR 14): the same on every
+/// device of theirs, another in every app, and another once they are removed
+/// and added again. `salt` is a random value the installation makes once and
+/// keeps to itself, so an app can neither guess the key of somebody who never
+/// opened it nor compare its keys with another app's. It is the first 128
+/// bits of SHA-256 over `salt`, the length of the app's id (eight bytes), the
+/// id and `owner`, in lower-case hexadecimal.
+///
+/// The same function finds whose a key is, by trying the people who may see
+/// the app.
+///
+/// ```
+/// use paapeos_core::apps::AppId;
+/// use paapeos_core::people::person_key;
+///
+/// let salt = [7; 32];
+/// let chores = AppId::new("chores").unwrap();
+/// let ana = person_key(&salt, &chores, "ana");
+/// assert_eq!(ana.len(), 32);
+/// assert_eq!(ana, person_key(&salt, &chores, "ana"));
+/// assert_ne!(ana, person_key(&salt, &chores, "ana#4"));
+/// assert_ne!(ana, person_key(&salt, &AppId::new("goals").unwrap(), "ana"));
+/// assert_ne!(ana, person_key(&[8; 32], &chores, "ana"));
+/// ```
+#[must_use]
+pub fn person_key(salt: &[u8; 32], app: &AppId, owner: &str) -> String {
+    let app = app.as_str().as_bytes();
+    let mut hash = Sha256::new();
+    hash.update(salt);
+    hash.update((app.len() as u64).to_le_bytes());
+    hash.update(app);
+    hash.update(owner.as_bytes());
+    // Cut to half: what is shown cannot be extended into another key.
+    hash.finalize()[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// What an issued credential was granted of its issuer's own things: the
@@ -157,6 +211,17 @@ impl Asker {
                 .principal
                 .as_ref()
                 .is_some_and(|principal| principal.role.for_people())
+    }
+
+    /// Whether they read who the people are and the rules of access: an
+    /// operator who is a person, never a viewer nor a program (ADR 44, 49).
+    #[must_use]
+    pub fn reads_roster(&self) -> bool {
+        self.is_person()
+            && self
+                .principal
+                .as_ref()
+                .is_some_and(|who| who.role.may_act())
     }
 
     /// The person whose `what` this caller may read: themselves when they

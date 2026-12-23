@@ -420,9 +420,22 @@ pub trait MediaProvider: Send + Sync {
         Vec::new()
     }
 
+    /// The address of the page of the title `item` in the source's own web
+    /// application, for a person's browser. `None` when no address for people
+    /// is known: it is never the one paapeOS reaches the source at.
+    fn title_page(&self, _item: &str) -> Option<String> {
+        None
+    }
+
     /// Source id if the provider supports direct playback.
     fn catalog_id(&self) -> Option<&str> {
         None
+    }
+
+    /// Whether [`MediaProvider::open_media`] can serve this source's titles.
+    /// A source that answers `false` plays them only in its own application.
+    fn plays_here(&self) -> bool {
+        true
     }
 
     /// Libraries available for direct playback.
@@ -652,6 +665,19 @@ pub trait RequestProvider: Send + Sync {
         Err(ProviderError::Unsupported("requests unavailable".into()))
     }
 
+    /// The name of the work `id`, for a sentence about it.
+    ///
+    /// # Errors
+    ///
+    /// The provider is unavailable or names no titles.
+    async fn title_name(
+        &self,
+        _kind: crate::media_requests::Kind,
+        _id: u64,
+    ) -> ProviderResult<String> {
+        Err(ProviderError::Unsupported("titles unavailable".into()))
+    }
+
     /// The newest requests in every state.
     ///
     /// # Errors
@@ -659,6 +685,27 @@ pub trait RequestProvider: Send + Sync {
     /// A [`ProviderError`] when the source cannot be asked.
     async fn tracked(&self) -> ProviderResult<Vec<crate::media_requests::Tracked>> {
         Ok(Vec::new())
+    }
+
+    /// A picture of a title, at one of
+    /// [`PICTURE_WIDTHS`](crate::media_catalog::PICTURE_WIDTHS). `id` is what
+    /// a [`Match`](crate::media_requests::Match) calls `id` and a request
+    /// `tmdb`. Only the request manager is asked for it, never the place the
+    /// picture comes from. Whether the caller may see it is decided before.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::NotFound`] when the title has no such picture,
+    /// [`ProviderError::Unsupported`] when the manager serves none, or
+    /// another provider error.
+    async fn wanted_picture(
+        &self,
+        _kind: crate::media_requests::Kind,
+        _id: u64,
+        _picture: crate::media_catalog::PictureKind,
+        _width: u32,
+    ) -> ProviderResult<crate::media_catalog::Picture> {
+        Err(ProviderError::Unsupported("pictures unavailable".into()))
     }
 }
 
@@ -1656,6 +1703,16 @@ pub trait AppStore: Send + Sync {
     ///
     /// When the store cannot be read.
     async fn manifests(&self, id: &AppId) -> ProviderResult<Vec<ManifestRevision>>;
+
+    /// The random value the keys apps know people by are made with
+    /// ([`person_key`](crate::people::person_key)): the one already kept, or
+    /// else `new`, which is kept from then on. A copy of the store keeps it,
+    /// and with it every key.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read or written.
+    async fn person_salt(&self, new: [u8; 32]) -> ProviderResult<[u8; 32]>;
 }
 
 /// The notification centre's records: what each person subscribed to, and
@@ -1757,6 +1814,10 @@ pub struct AppCall<'a> {
     pub lang: &'a str,
     /// The person the call is made for, for the app's own records only.
     pub actor: Option<&'a crate::model::Principal>,
+    /// An opaque key of the person this call is made for, for this app;
+    /// never a name ([`person_key`](crate::people::person_key)). `None` for
+    /// a caller who is no person and was not granted one's apps.
+    pub person: Option<&'a str>,
     /// A unique id for the call; the same on a retry of an action.
     pub request_id: &'a str,
 }
@@ -1768,6 +1829,7 @@ impl std::fmt::Debug for AppCall<'_> {
             .field("secret", &self.secret.map(|_| "<redacted>"))
             .field("lang", &self.lang)
             .field("actor", &self.actor)
+            .field("person", &self.person.map(|_| "<redacted>"))
             .field("request_id", &self.request_id)
             .finish()
     }

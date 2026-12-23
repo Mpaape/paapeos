@@ -15,6 +15,8 @@ struct Server {
     down: &'static str,
     /// Whether nothing was started yet.
     nothing_started: bool,
+    /// Whether its titles play only in its own application.
+    own_application_only: bool,
     pictures_read: AtomicUsize,
 }
 
@@ -58,6 +60,9 @@ impl MediaProvider for Server {
     }
     fn catalog_id(&self) -> Option<&str> {
         Some(self.id)
+    }
+    fn plays_here(&self) -> bool {
+        !self.own_application_only
     }
     async fn catalog_libraries(&self) -> ProviderResult<Vec<CatalogLibrary>> {
         if self.down == "all" {
@@ -386,4 +391,28 @@ async fn a_member_reads_only_a_source_in_their_view() {
         .media_titles(&asker, "films", "1", 0, 500)
         .await
         .is_ok());
+}
+
+/// The flat catalogue, which the television reads before it offers to play.
+#[tokio::test]
+async fn each_source_says_whether_paapeos_plays_it() {
+    let other = Arc::new(Server {
+        id: "house",
+        own_application_only: true,
+        ..Server::default()
+    });
+    let catalog = service(&[server("films"), other])
+        .media_catalog(&viewer())
+        .await
+        .unwrap();
+    let said: Vec<_> = catalog
+        .sources
+        .iter()
+        .map(|source| (source.id.as_str(), source.plays_here))
+        .collect();
+    assert_eq!(said, [("films", true), ("house", false)]);
+    // A server that does not say is one that plays.
+    let older = serde_json::json!({"id": "films", "name": "Films", "libraries": []});
+    let older: paapeos_core::media_catalog::CatalogSource = serde_json::from_value(older).unwrap();
+    assert!(older.plays_here);
 }

@@ -121,6 +121,7 @@ fn call<'a>(endpoint: &'a str, actor: &'a Principal) -> AppCall<'a> {
         secret: Some("paapeos_app_secret"),
         lang: "pt",
         actor: Some(actor),
+        person: None,
         request_id: "r-1",
     }
 }
@@ -142,6 +143,23 @@ async fn sends_the_protocol_headers_and_reads_json() {
     assert_eq!(headers["x-paapeos-actor"], "owner");
     assert_eq!(headers["x-paapeos-role"], "operator");
     assert!(headers.get("cookie").is_none());
+    assert!(headers.get("x-paapeos-person").is_none());
+}
+
+#[tokio::test]
+async fn sends_the_persons_key_when_the_call_is_made_for_one() {
+    let (endpoint, seen) = serve(String::new()).await;
+    let actor = actor();
+    let call = AppCall {
+        person: Some("0123456789abcdef0123456789abcdef"),
+        ..call(&endpoint, &actor)
+    };
+    client().ask(call, screen("ok")).await.unwrap();
+    let headers = seen.headers.lock().unwrap()[0].clone();
+    assert_eq!(
+        headers["x-paapeos-person"],
+        "0123456789abcdef0123456789abcdef"
+    );
 }
 
 #[tokio::test]

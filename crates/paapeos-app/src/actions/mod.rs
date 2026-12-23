@@ -27,6 +27,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod catalog;
+mod media_calls;
 pub mod operations;
 pub(crate) mod resource;
 mod security_calls;
@@ -558,6 +559,16 @@ impl Service {
                 .media
                 .iter()
                 .any(|provider| provider.catalog_id().is_some())
+        } else if id == MEDIA_REQUEST {
+            self.providers
+                .requests
+                .iter()
+                .any(|provider| provider.request_id().is_some())
+        } else if id == MEDIA_SUBTITLE {
+            self.providers
+                .subtitles
+                .iter()
+                .any(|provider| provider.subtitle_id().is_some())
         } else if id.starts_with("gaming_") {
             !self.providers.gaming.is_empty()
         } else if id.starts_with("consoles_") {
@@ -716,6 +727,8 @@ impl Service {
                     .into())
                 }
             };
+        // What following a subtitle's search takes, kept before the run.
+        let searched = (spec.id == MEDIA_SUBTITLE).then(|| arguments.clone());
         let ran = within(
             &operation.id.0,
             self.run(asker, actor, &spec, arguments, key, lang),
@@ -729,7 +742,9 @@ impl Service {
                     .operations
                     .set(&operation.id, ran.state, ran.detail, stored, now)
                     .unwrap_or(operation);
-                if spec.follows && ran.state == OperationState::Running {
+                if let Some(searched) = searched.filter(|_| ran.state == OperationState::Running) {
+                    self.follow_subtitle(&updated, searched, lang);
+                } else if spec.follows && ran.state == OperationState::Running {
                     match ran
                         .result
                         .as_ref()
@@ -798,7 +813,7 @@ impl Service {
                 return Err(off("[app_platform] enabled", "installing apps").into());
             };
             let done = apps
-                .run_action(actor, app, action, arguments, lang)
+                .run_action(asker, actor, app, action, arguments, lang)
                 .await
                 .map_err(app_error)?;
             let state = match done.event.outcome {
@@ -820,6 +835,8 @@ impl Service {
             NETWORKING_SPEEDTEST => self.run_networking_speedtest(actor).await,
             HOME_ACT => self.run_home(asker, actor, arguments).await,
             MEDIA_WATCH => self.run_watch(asker, arguments, lang).await,
+            MEDIA_REQUEST => self.run_media_request(actor, arguments, lang).await,
+            MEDIA_SUBTITLE => self.run_media_subtitle(actor, arguments, lang).await,
             REPORTS_SOLVE => self.run_reports_solve(actor, &arguments).await,
             GAMING_WAKE | GAMING_WAKE_CANCEL => self.run_gaming(asker, &spec.id, arguments).await,
             CONSOLES_SELECT | CONSOLES_SET | CONSOLES_RESTORE => {
@@ -893,7 +910,7 @@ impl Service {
                 Ok(done(result))
             }
             id if id.starts_with("app_") => {
-                let Some(apps) = self.installed_apps() else {
+                let Some(apps) = self.apps_changed_by(asker) else {
                     return Err(off("[app_platform] enabled", "installing apps").into());
                 };
                 let result = match id {
@@ -977,7 +994,7 @@ impl Service {
                     .map_err(|error| ErrorBody::new(ErrorKind::Unavailable, error.to_string()))?;
                 Ok(done(json!({ "marked": marked })))
             }
-            id if is_settings(id) => self.run_settings_call(actor, id, &arguments).await,
+            id if is_settings(id) => self.run_settings_call(asker, actor, id, &arguments).await,
             PEOPLE_END_SESSION | PEOPLE_REVOKE => {
                 self.run_people(actor, &spec.id, &arguments).await
             }
@@ -1508,7 +1525,7 @@ impl Service {
         arguments: Map<String, Value>,
     ) -> Result<DryRun, ErrorBody> {
         match spec.id.as_str() {
-            id if is_settings(id) => self.settings_dry_run(actor, id, &arguments).await,
+            id if is_settings(id) => self.settings_dry_run(asker, actor, id, &arguments).await,
             EXPOSURE_APPLY => self.exposure_dry_run(actor, &arguments).await,
             MEDIA_WATCH => {
                 let (source, request) = read::<WatchArguments>(&arguments)?.parts();

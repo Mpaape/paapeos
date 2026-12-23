@@ -6,9 +6,10 @@ mod support;
 
 use paapeos_core::api::pool::{ArtifactPiece, PoolRefusalKind};
 use paapeos_core::pool::{Connectivity, TaskState};
+use paapeos_core::presentation::ui::{Block, Cell, Target};
 use sha2::{Digest as _, Sha256};
 use std::time::Duration;
-use support::{pattern, refusal, Lab, Program, RealAgent, Scripted};
+use support::{pattern, refusal, Lab, Program, RealAgent, Scripted, VIEWER_TOKEN};
 
 /// What tasks run; nothing unless an agent runs it as a task.
 #[test]
@@ -77,6 +78,33 @@ async fn a_task_leaves_files_and_a_viewer_downloads_them() {
         .await
         .is_err());
     assert!(lab.viewer.task_artifact(id, 2, "game.pck").await.is_err());
+
+    // The task's page lists them, each a link that downloads it.
+    let screen = lab
+        .viewer
+        .open(&Target::Task { task: id })
+        .await
+        .unwrap()
+        .screen;
+    let link = screen
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            Block::Table { rows, .. } => rows.iter().flatten().find_map(|cell| match cell {
+                Cell::Link { text, url } if text == "web/index.html" => Some(url.clone()),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no link to the file: {screen:?}"));
+    let downloaded = reqwest::Client::new()
+        .get(format!("{}{link}", lab.url()))
+        .bearer_auth(VIEWER_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(downloaded.status(), 200);
+    assert_eq!(downloaded.bytes().await.unwrap(), pattern(10));
     agent.stop().await.unwrap();
 }
 

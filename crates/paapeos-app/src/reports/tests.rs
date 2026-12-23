@@ -103,6 +103,7 @@ fn report(client: Client, place: &str) -> Report {
         at: "2027-01-15T08:00:00Z".to_string(),
         steps: vec!["home".to_string(), place.to_string()],
         note: None,
+        ended: None,
     }
 }
 
@@ -119,6 +120,7 @@ async fn reports_of_one_failure_are_counted_together_and_told_once() {
     let mut desktop = report(Client::Desktop, "media");
     desktop.system = "Windows 11".to_string();
     desktop.note = Some("it stopped twice".to_string());
+    desktop.ended = Some("paapeos-desktop/src/app.rs:120".to_string());
     let second = lab.send(desktop, NOW + 1000).await.unwrap();
     assert_eq!(second.key, first.key);
     lab.send(report(Client::Phone, "games"), NOW - 1000)
@@ -132,6 +134,8 @@ async fn reports_of_one_failure_are_counted_together_and_told_once() {
     assert_eq!(media.count, 2);
     assert_eq!(media.client, Client::Desktop);
     assert_eq!(media.systems, ["Android 14", "Windows 11"]);
+    assert_eq!(media.ended, ["paapeos-desktop/src/app.rs:120"]);
+    assert!(media.issue.contains("app%2Ers%3A120"), "{}", media.issue);
     assert_eq!(media.versions, ["0.14.0"]);
     assert_eq!(media.notes, ["it stopped twice"]);
     assert_eq!(media.first, time::rfc3339(NOW / 1000));

@@ -172,6 +172,8 @@ impl Interface {
             .iter()
             .chain(declared)
             .map(|section| section.id.as_str().to_string())
+            // These may be there without being declared.
+            .chain(crate::sections::IMPLICIT.map(str::to_string))
             .collect();
         for (id, layout) in &self.sections {
             if !known.contains(id) {

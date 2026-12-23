@@ -5,6 +5,7 @@
 //! has a single writer, so a rolling update with a surge pod never finishes.
 
 const KUBERNETES: &str = include_str!("../../../deploy/kubernetes/paapeos.yaml");
+const UPDATER: &str = include_str!("../../../deploy/kubernetes/updates.yaml");
 const COMPOSE: &str = include_str!("../../../deploy/compose/compose.yaml");
 const DEPLOY_DOC: &str = include_str!("../../../docs/how-to/install-offline.md");
 const COMPOSE_TUTORIAL: &str = include_str!("../../../docs/tutorials/first-deploy-compose.md");
@@ -20,6 +21,38 @@ fn the_kubernetes_manifest_runs_this_version() {
         KUBERNETES.contains(&image()),
         "deploy/kubernetes/paapeos.yaml must use {}",
         image()
+    );
+}
+
+/// The rules of a manifest, comments apart: the text from `- apiGroups:` to
+/// the next one or the end of its document.
+fn rules(manifest: &str) -> Vec<String> {
+    let text: String = manifest
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .map(|line| format!("{}\n", line.trim()))
+        .collect();
+    text.split("\n---\n")
+        .flat_map(|document| document.split("- apiGroups:").skip(1))
+        .map(|rule| rule.trim_end().to_string())
+        .collect()
+}
+
+#[test]
+fn the_updater_may_snapshot_claims_and_the_server_account_may_not() {
+    let updater = rules(UPDATER);
+    for rule in [
+        " [\"\"]\nresources: [persistentvolumeclaims]\nverbs: [get]",
+        " [snapshot.storage.k8s.io]\nresources: [volumesnapshots]\nverbs: [create, get, list, delete]",
+    ] {
+        assert!(
+            updater.iter().any(|found| found == rule),
+            "deploy/kubernetes/updates.yaml must have the rule {rule:?}: {updater:?}"
+        );
+    }
+    assert!(
+        !KUBERNETES.contains("volumesnapshots"),
+        "snapshots are the updater's, which is opt-in"
     );
 }
 

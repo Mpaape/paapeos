@@ -8,7 +8,9 @@
 //! any command at all needs a profile that says `free_form = true`.
 
 use super::machine::{Power, Resting, RunnerKind};
-use super::task::{steers_program, Isolation, NetworkAccess, Requirements, TaskRequest, TaskSpec};
+use super::task::{
+    steers_program, Digest, Isolation, NetworkAccess, Requirements, TaskRequest, TaskSpec,
+};
 use super::timing::Timing;
 use super::validate::{limits, validate_name, validate_operator_labels, ValidationError};
 use serde::{Deserialize, Serialize};
@@ -167,8 +169,8 @@ impl PoolSettings {
 
 /// One `[pool.profiles.<name>]`: what tasks submitted under it may do.
 ///
-/// Every limit is a most; a profile without `commands`, `images` or
-/// `free_form` allows nothing to run.
+/// Every limit is a most; a profile without `commands`, `images`,
+/// `vm_images` or `free_form` allows nothing to run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields, default)]
 pub struct Profile {
@@ -178,6 +180,9 @@ pub struct Profile {
     /// The images a container task may use: exact references, or prefixes
     /// ending in `*` (`registry.example.org/team/*`).
     pub images: Vec<String>,
+    /// The images a virtual machine task may start from, by the digest of
+    /// their files (`sha256:` and 64 hexadecimal digits).
+    pub vm_images: Vec<Digest>,
     /// Whether any command or image may run. Remote execution of anything:
     /// only for profiles the operator keeps to trusted callers.
     pub free_form: bool,
@@ -536,6 +541,13 @@ impl Profile {
                         });
                     }
                 }
+                TaskSpec::VirtualMachine(vm) => {
+                    if !self.vm_images.contains(&vm.image) {
+                        return Err(PolicyError::Image {
+                            image: vm.image.to_string(),
+                        });
+                    }
+                }
                 TaskSpec::Unknown => {
                     return Err(PolicyError::Command {
                         command: "unknown".into(),
@@ -640,7 +652,7 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pool::{ContainerSpec, EnvVar, GpuRequest, ProcessSpec};
+    use crate::pool::{ContainerSpec, EnvVar, GpuRequest, ProcessSpec, VmSpec};
 
     fn process(command: &str) -> TaskRequest {
         TaskRequest::new(
@@ -751,6 +763,28 @@ mod tests {
         };
         spec.env = vec![EnvVar::plain("LD_LIBRARY_PATH", "/opt/lib")];
         assert!(profile.admit(&image).is_ok());
+    }
+
+    #[test]
+    fn a_virtual_machine_starts_only_from_an_image_the_profile_names() {
+        let digest =
+            |digit: &str| -> Digest { format!("sha256:{}", digit.repeat(64)).parse().unwrap() };
+        let task = |image: Digest| {
+            let spec = TaskSpec::VirtualMachine(VmSpec::new(image, "cargo"));
+            TaskRequest::new("t", "build", "builds", spec)
+        };
+        let profile: Profile =
+            toml::from_str(&format!("vm_images = [\"{}\"]", digest("a"))).unwrap();
+        assert!(profile.admit(&task(digest("a"))).is_ok());
+        assert_eq!(
+            profile.admit(&task(digest("b"))),
+            Err(PolicyError::Image {
+                image: digest("b").to_string()
+            })
+        );
+        // A command the profile allows says nothing about an image.
+        assert!(builds().admit(&task(digest("a"))).is_err());
+        assert!(toml::from_str::<Profile>("vm_images = [\"alpine\"]").is_err());
     }
 
     #[test]

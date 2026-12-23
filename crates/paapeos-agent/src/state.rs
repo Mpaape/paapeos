@@ -90,6 +90,13 @@ impl AgentPaths {
         self.root.join("bundles")
     }
 
+    /// Where the images of virtual machines are, each a file named by its
+    /// content (`sha256-<64 hexadecimal digits>.qcow2`).
+    #[must_use]
+    pub fn images_dir(&self) -> PathBuf {
+        self.root.join("images")
+    }
+
     /// Where the agent asks root's helper for an upgrade (ADR 53): a
     /// version. The path unit of `deploy/agent` watches it.
     #[must_use]

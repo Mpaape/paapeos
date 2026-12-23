@@ -44,6 +44,7 @@ crate documentation.
 - [Follow events and notifications](how-to/follow-events-and-notifications.md)
 - [Install or build the native Android client](how-to/install-android-client.md)
 - [Open videos in an application](how-to/open-videos-in-an-application.md) on the person's own device
+- [Watch on another device](how-to/watch-on-another-device.md): send a title from the phone or the computer to the television
 - [Build a client app](how-to/build-a-client-app.md) for Android, desktop, Windows or Linux ([português](how-to/build-a-client-app.pt-BR.md))
 - [Run paapeOS as a desktop application](how-to/run-the-desktop-client.md) on Linux, Windows and macOS: the shell in its own window, signed in by approval, services in windows of their own
 - [Try the television prototype](how-to/try-the-tv-prototype.md): build, open in a browser, pack, sign and install on a Samsung television
@@ -94,6 +95,7 @@ crate documentation.
 - [Architecture](explanation/architecture.md): the hexagon, a request end to end, where a change belongs
 - [Widgets and apps](explanation/widgets-and-apps.md): layers and integration levels
 - [Services and adapters](explanation/services-and-adapters.md): how paapeOS grows without changing the kernel
+- [The modules of the house](explanation/modules.md): the question each answers, its API today and the open programs that can stand behind it
 - [UI in blocks](explanation/ui-blocks.md): one screen contract for every front end
 - [Security model](explanation/security.md): threat model, tokens, single sign-on, actions and audit
 - [How paapeOS keeps the lab patched](explanation/updates.md): three ports, one pure decision, runs that can always be finished

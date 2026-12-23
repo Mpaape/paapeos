@@ -91,6 +91,16 @@ pub fn default_path() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join("paapeos").join("config.toml"))
 }
 
+/// Where reports of failures wait on this system (ADR 60): `paapeos` in the
+/// user's state directory, or in the local data directory of a system that
+/// has none.
+#[must_use]
+pub fn default_state_dir() -> Option<PathBuf> {
+    dirs::state_dir()
+        .or_else(dirs::data_local_dir)
+        .map(|dir| dir.join("paapeos"))
+}
+
 /// The configuration file to use: `--config`, else the default.
 ///
 /// # Errors
@@ -111,6 +121,15 @@ impl UserConfig {
     ///
     /// [`ConfigError::File`] when it exists but cannot be read or parsed.
     pub fn load(path: &Path) -> Result<UserConfig, ConfigError> {
+        let config = UserConfig::parse(path)?;
+        if config.token.is_some() {
+            warn_if_others_can_read(path);
+        }
+        Ok(config)
+    }
+
+    /// [`UserConfig::load`], without the warning about who can read it.
+    fn parse(path: &Path) -> Result<UserConfig, ConfigError> {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -123,14 +142,10 @@ impl UserConfig {
                 })
             }
         };
-        let config: UserConfig = toml::from_str(&text).map_err(|error| ConfigError::File {
+        toml::from_str(&text).map_err(|error| ConfigError::File {
             path: path.to_path_buf(),
             message: error.message().to_string(),
-        })?;
-        if config.token.is_some() {
-            warn_if_others_can_read(path);
-        }
-        Ok(config)
+        })
     }
 }
 
@@ -243,6 +258,8 @@ pub struct Settings {
     pub color: bool,
     /// Whether to print JSON.
     pub json: bool,
+    /// Where reports of failures wait.
+    pub state_dir: Option<PathBuf>,
 }
 
 impl Settings {
@@ -256,6 +273,16 @@ impl Settings {
         let file = UserConfig::load(&path)?;
         let env = Environment::current();
         Ok(Settings::combine(global, file, path, &env))
+    }
+
+    /// The settings to say why a command failed with: a file that cannot be
+    /// read counts as empty, and what [`Settings::resolve`] warned about is
+    /// not said again.
+    #[must_use]
+    pub fn for_an_error(global: &Global) -> Settings {
+        let path = path_of(global).unwrap_or_default();
+        let file = UserConfig::parse(&path).unwrap_or_default();
+        Settings::combine(global, file, path, &Environment::current())
     }
 
     /// The pure part of [`Settings::resolve`].
@@ -295,6 +322,7 @@ impl Settings {
             lang,
             color,
             json: global.json,
+            state_dir: global.state_dir.clone().or_else(default_state_dir),
             path,
             file,
         }

@@ -8,9 +8,12 @@
 //! (`com.docker.compose.project`), or `_` for a container outside any
 //! project; the engine is the one node.
 //!
+//! What it reads of Compose projects also makes them items of updates
+//! ([`crate::updates::compose`]).
+//!
 //! Calls: `GET /info`, `/containers/json?all=1`, `/containers/{name}/json`,
-//! `/containers/{name}/logs` and `/events` (bounded by `since` and
-//! `until`, so the stream ends). Tried against Docker Engine 29.10.2.
+//! `/containers/{name}/logs`, `/images/{id}/json` and `/events` (bounded by
+//! `since` and `until`, so the stream ends). Tried against Docker Engine 29.10.2.
 
 use crate::http::{bytes_upto, json, text, HttpSettings};
 use async_trait::async_trait;
@@ -25,10 +28,15 @@ use paapeos_core::workload::{
 };
 use reqwest::Client;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// The label Compose puts on a container with its project's name.
 const PROJECT_LABEL: &str = "com.docker.compose.project";
+/// The label with the service it is a container of.
+const SERVICE_LABEL: &str = "com.docker.compose.service";
+/// The label that says whether it was made for one command (`compose run`).
+const ONE_OFF_LABEL: &str = "com.docker.compose.oneoff";
 /// The scope of a container outside any Compose project. A project name
 /// starts with a letter or a digit, so it never clashes.
 pub const NO_PROJECT: &str = "_";
@@ -102,6 +110,67 @@ impl Docker {
 
     async fn get(&self, path: &str, query: &[(&str, String)]) -> ProviderResult<Value> {
         json(self.request(path).await?.query(query), "docker").await
+    }
+
+    /// The containers Compose keeps for the services `wanted` takes, by
+    /// project and service, each as the Engine describes it in full.
+    pub(crate) async fn services(
+        &self,
+        wanted: impl Fn(&str, &str) -> bool,
+    ) -> ProviderResult<BTreeMap<(String, String), Vec<Value>>> {
+        let list = self
+            .get("/containers/json", &[("all", "1".to_string())])
+            .await?;
+        let mut services: BTreeMap<_, Vec<Value>> = BTreeMap::new();
+        for item in list.as_array().into_iter().flatten() {
+            let label = |name: &str| {
+                item.get("Labels")
+                    .and_then(|labels| labels.get(name))
+                    .and_then(Value::as_str)
+            };
+            let (Some(project), Some(service), Some(id)) = (
+                label(PROJECT_LABEL),
+                label(SERVICE_LABEL),
+                text(item, "/Id"),
+            ) else {
+                continue;
+            };
+            if label(ONE_OFF_LABEL) == Some("True")
+                || !wanted(project, service)
+                || !container_name(&id)
+            {
+                continue;
+            }
+            match self.get(&format!("/containers/{id}/json"), &[]).await {
+                Ok(container) => services
+                    .entry((project.to_string(), service.to_string()))
+                    .or_default()
+                    .push(container),
+                // Removed since the list was made.
+                Err(ProviderError::NotFound(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(services)
+    }
+
+    /// The digests the image `id` is known by in its registries
+    /// (`repository@sha256:...`); none when the Engine no longer has it.
+    pub(crate) async fn repo_digests(&self, id: &str) -> ProviderResult<Vec<String>> {
+        if !paapeos_core::updates::is_digest(id) {
+            return Ok(Vec::new());
+        }
+        match self.get(&format!("/images/{id}/json"), &[]).await {
+            Ok(image) => Ok(image
+                .get("RepoDigests")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|digest| digest.as_str().map(str::to_string))
+                .collect()),
+            Err(ProviderError::NotFound(_)) => Ok(Vec::new()),
+            Err(error) => Err(error),
+        }
     }
 
     /// The container `workload` names, refused unless it is in the scope
@@ -512,4 +581,4 @@ impl WorkloadDiagnostics for Docker {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

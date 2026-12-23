@@ -36,6 +36,12 @@ as for reading.
 4. **Rust clients.** `paapeos-client` has `open` and `run_command`, which
    return the answer whatever its status; CI builds the client for Android.
    `crates/paapeos-client/examples/shell.rs` is a complete, minimal front end.
+5. **A search is a form that opens a place.** The command `open` carries a
+   `Target`, and the form's filled fields are fields of that target's JSON.
+   The front end opens the result itself (`POST /api/v1/ui/open`, or a `GET`
+   page on the web): nothing is run or audited, and the place shows or
+   refuses by its own rules. An older front end reads the command as
+   `Unknown`.
 
 ## Consequences
 

@@ -7,9 +7,17 @@
 //! port as one of them and lies under its path; anything else goes to the
 //! browser, and an address that is neither the web nor mail is refused.
 
+use crate::download::is_download;
 use paapeos_client::Url;
 use paapeos_core::model::App;
 use paapeos_core::service::ServiceStatus;
+
+/// The path of the shell's link that signs this device out. The shell draws it
+/// only for a client; the server serves nothing there, and no client asks it.
+pub const SIGN_OUT: &str = "/shell/client/sign-out";
+
+/// The path of the shell's link that changes the server, like [`SIGN_OUT`].
+pub const CHANGE_SERVER: &str = "/shell/client/server";
 
 /// A service or web app the server declares, that opens in a window of its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,6 +140,13 @@ pub enum Destination {
         /// The app's place among the computer's apps.
         app: usize,
     },
+    /// The file at this path of the server (with its query), which the program
+    /// downloads itself.
+    Download(String),
+    /// Sign this device out, once the person confirms it.
+    SignOut,
+    /// Ask for another server's address.
+    ChangeServer,
     /// The system's browser (or mail program).
     Browser(Url),
     /// Nothing: not an address a person should be sent to.
@@ -186,7 +201,7 @@ pub fn decide(address: &str, server: &Url, local: &Url, declared: &Declared) -> 
             path.push('?');
             path.push_str(query);
         }
-        return play_of(&path).unwrap_or(Destination::Shell(path));
+        return own_step(&path).unwrap_or(Destination::Shell(path));
     }
     match url.scheme() {
         "http" | "https" => {}
@@ -202,6 +217,18 @@ pub fn decide(address: &str, server: &Url, local: &Url, declared: &Declared) -> 
             address: url,
         },
         None => Destination::Browser(url),
+    }
+}
+
+/// What the program does itself at `path`, a path and query of the server,
+/// instead of showing the server's page. `None` for a page.
+#[must_use]
+pub fn own_step(path: &str) -> Option<Destination> {
+    match path.split(['?', '#']).next().unwrap_or_default() {
+        SIGN_OUT => Some(Destination::SignOut),
+        CHANGE_SERVER => Some(Destination::ChangeServer),
+        _ if is_download(path) => Some(Destination::Download(path.to_string())),
+        _ => play_of(path),
     }
 }
 
@@ -324,11 +351,19 @@ pub fn in_service(
         };
     }
     Step::Open(match decide(address, server, local, declared) {
-        // A service's page starts no program.
-        Destination::Shell(_) | Destination::Play { .. } if same_origin(&url, local) => {
-            Destination::Refused
+        // A service's page starts no program, saves no file with the
+        // device's credential and signs nobody out.
+        Destination::Shell(_)
+        | Destination::Play { .. }
+        | Destination::Download(_)
+        | Destination::SignOut
+        | Destination::ChangeServer => {
+            if same_origin(&url, local) {
+                Destination::Refused
+            } else {
+                Destination::Browser(url)
+            }
         }
-        Destination::Shell(_) | Destination::Play { .. } => Destination::Browser(url),
         other => other,
     })
 }

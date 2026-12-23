@@ -169,19 +169,27 @@ pub(crate) async fn json_capped(
         .map_err(|_| ProviderError::Invalid(format!("{provider}: response is not valid JSON")))
 }
 
-/// Sends a request; the answer, when its status is a success.
-pub(crate) async fn send(
+/// Sends a request; the answer, whatever its status.
+pub(crate) async fn answer(
     request: RequestBuilder,
     provider: &str,
 ) -> ProviderResult<reqwest::Response> {
-    let response = request.send().await.map_err(|error| {
+    request.send().await.map_err(|error| {
         let message = format!("{provider}: {}", describe(&error));
         if error.is_timeout() {
             ProviderError::Timeout(message)
         } else {
             ProviderError::Unreachable(message)
         }
-    })?;
+    })
+}
+
+/// Sends a request; the answer, when its status is a success.
+pub(crate) async fn send(
+    request: RequestBuilder,
+    provider: &str,
+) -> ProviderResult<reqwest::Response> {
+    let response = answer(request, provider).await?;
     let status = response.status();
     if !status.is_success() {
         return Err(status_error(provider, status.as_u16()));

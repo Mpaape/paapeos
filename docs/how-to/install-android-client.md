@@ -84,10 +84,46 @@ The application's own pages are in the system's language (English, Spanish
 or Portuguese; English otherwise).
 
 The shell opens after sign-in. The application remembers the server's
-address: the next time it goes straight there, and shows the form again
-only when the server does not answer or no longer accepts the device. To
-use another server, press **Change the server** while it connects, or share
-the new server's address or an invitation to paapeOS from another app.
+address: the next time it goes straight there. When the server does not
+answer, the application says so with a short code, asks again by itself and
+opens the shell when the server is back; **Change the server** leads to the
+form. When something else fails, or after the application ended by itself, it
+offers a [report](read-reports.md#from-the-other-applications) for your own
+server.
+
+If the app says that the visual shell is off, the sign-in worked, and the
+server does not serve the pages the app shows. Set `shell = true` in
+`[server]`, restart the server and press **Try again**.
+
+## Use another server, or sign out
+
+Both are in the shell, in the menu under the paapeOS mark and in Settings, About:
+
+- **Use another server** asks for its address. The phone stays signed in to
+  the present one: type its address again to go back to it. While the app
+  connects, **Change the server** does the same.
+- **Sign out of this device** asks once, ends the phone's session on the
+  server and forgets the credential. If the server cannot be told, the app
+  says so, and you end the device from the server's device list.
+
+Sharing an invitation to paapeOS from another app shows the form with it,
+whatever the app was showing. Sharing a server's address fills the form only
+while the form is open. Anything else you share gets a short message, and
+the shell stays where it was.
+
+## Films and downloads
+
+A film or a song in Files plays in the app, however large it is: the app
+reads it a piece of 8 MiB at a time. Any other file larger than 64 MiB cannot
+be shown in the app, which then says to download it.
+
+**Download**, on a file, shows how far it got and can be cancelled. Once the
+file is here, the phone opens it with the application it has for that kind of
+file. paapeOS keeps its own copy only until it starts again: to keep the
+file, save it from the application that opened it, or go back to paapeOS and
+press **Send or save**. A download needs 64 MiB more of free space than the
+file's size. The other application is given the file alone, never its address
+or your credential.
 
 ## A server with an authority of your own
 
@@ -177,7 +213,8 @@ Android Keystore-backed storage and is used only for the paapeOS server.
 Restarting the app or phone restores the sign-in while the device remains
 admitted. End the device from the server's device list to revoke it: at its
 next request the app confirms this with the server, forgets the credential
-and asks to sign in again. A network failure does not erase it.
+and asks to sign in again. A network failure does not erase it. You can also
+[sign out on the phone](#use-another-server-or-sign-out).
 
 ## Updates
 
