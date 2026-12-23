@@ -52,6 +52,7 @@ use paapeos_core::people::{person_key, Asker, Own};
 use paapeos_core::ports::{
     AppCall, AppClient, AppRequest, AppStore, AuditLog, Clock, EventSink, ProviderError,
 };
+use paapeos_core::presentation::chart::Words;
 use paapeos_core::presentation::i18n::TextKey;
 use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Column, Screen, Status, Tone};
 use paapeos_core::sections::{SectionCatalog, SectionDeclaration};
@@ -1669,7 +1670,12 @@ impl Apps {
                     format!("{}: {}", record.app.id(), clean_to(error.message(), 300)),
                 )
             })?;
-        let blocks = screen_blocks(&bytes, &widget.blocks, &tx.t("apps.block_broken")).map_err(
+        let words = Words {
+            i18n: tx.i18n,
+            lang: tx.lang,
+        };
+        let broken = tx.t("apps.block_broken");
+        let blocks = screen_blocks(&bytes, &widget.blocks, &broken, words).map_err(
             |Unreadable(message)| {
                 AppError::refused(
                     AppRefusalKind::Unreachable,
