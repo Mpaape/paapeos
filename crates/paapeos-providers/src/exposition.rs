@@ -1,8 +1,8 @@
 //! The Prometheus text format, for the adapters that read a `/metrics` page
 //! themselves (`uptime-kuma`, `node-list`).
 
-use crate::http::{capped_body, describe, status_error};
-use paapeos_core::ports::{ProviderError, ProviderResult};
+use crate::http::{capped_body, send};
+use paapeos_core::ports::ProviderResult;
 use prometheus_parse::{Scrape, Value};
 use reqwest::RequestBuilder;
 
@@ -47,18 +47,7 @@ pub(crate) fn parse(text: &str) -> Vec<Line> {
 
 /// Sends a request and reads the text of the page it answers.
 pub(crate) async fn page(request: RequestBuilder, provider: &str) -> ProviderResult<String> {
-    let response = request.send().await.map_err(|error| {
-        let message = format!("{provider}: {}", describe(&error));
-        if error.is_timeout() {
-            ProviderError::Timeout(message)
-        } else {
-            ProviderError::Unreachable(message)
-        }
-    })?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(status_error(provider, status.as_u16()));
-    }
+    let response = send(request, provider).await?;
     let body = capped_body(response, provider, MAX_BYTES).await?;
     Ok(String::from_utf8_lossy(&body).into_owned())
 }

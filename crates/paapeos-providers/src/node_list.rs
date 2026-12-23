@@ -410,8 +410,8 @@ mod tests {
                     } else {
                         // Ten seconds later, one of the two cores busy.
                         FIXTURE
-                            .replace("mode=\"idle\"} 1000", "mode=\"idle\"} 1005")
-                            .replace("mode=\"user\"} 200", "mode=\"user\"} 210")
+                            .replace("mode=\"idle\"} 21.92", "mode=\"idle\"} 31.92")
+                            .replace("mode=\"user\"} 6.04", "mode=\"user\"} 16.04")
                     }
                 }
             }),
@@ -446,14 +446,16 @@ mod tests {
         let alpha = &machines[0];
         assert_eq!(alpha.instance, port);
         assert_eq!(alpha.cpu_percent, None, "one reading says nothing");
-        assert_eq!(alpha.memory_percent, Some(25.0));
-        assert_eq!(alpha.memory_total_bytes, Some(8_589_934_592));
-        assert_eq!(alpha.root_avail_bytes, Some(60_000_000_000));
-        assert_eq!(alpha.root_size_bytes, Some(100_000_000_000));
+        let memory = alpha.memory_percent.unwrap();
+        assert!((memory - 9.366).abs() < 0.001, "{memory}");
+        assert_eq!(alpha.memory_total_bytes, Some(16_758_353_920));
+        assert_eq!(alpha.root_avail_bytes, Some(91_455_770_624));
+        assert_eq!(alpha.root_size_bytes, Some(154_993_672_192));
         // 20 seconds counted, 10 of them idle.
-        assert_eq!(nodes.machines().await.unwrap()[0].cpu_percent, Some(50.0));
+        let cpu = nodes.machines().await.unwrap()[0].cpu_percent;
+        assert!((cpu.unwrap() - 50.0).abs() < 0.001, "{cpu:?}");
         // The same counters again: what was last known.
-        assert_eq!(nodes.machines().await.unwrap()[0].cpu_percent, Some(50.0));
+        assert_eq!(nodes.machines().await.unwrap()[0].cpu_percent, cpu);
 
         let filesystems = nodes.filesystems().await.unwrap();
         assert_eq!(filesystems.len(), 1, "{filesystems:?}");
