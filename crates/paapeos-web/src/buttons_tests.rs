@@ -191,6 +191,12 @@ async fn a_member_studies_with_buttons_and_nothing_goes_without_the_token() {
     .await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("Add a card"), "{}", page.body);
+    // A form is being typed in: the page does not reload over it.
+    assert!(
+        !page.body.contains("http-equiv=\"refresh\""),
+        "{}",
+        page.body
+    );
     let add = Command::call("study_add", json!({ "deck": deck })).then(Target::StudyDeck { deck });
     let added = call(
         &router,

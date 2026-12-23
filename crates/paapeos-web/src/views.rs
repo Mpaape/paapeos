@@ -41,6 +41,8 @@ pub struct Ctx<'a> {
     pub version: &'a str,
     /// Seconds between refreshes the configuration asks for.
     pub refresh_seconds: u64,
+    /// Whether the visual shell is on: the classic pages lead back to it.
+    pub shell: bool,
     /// The reader's theme and refresh choices.
     pub(crate) prefs: Prefs,
     /// The module whose page this is, if any.
@@ -167,6 +169,9 @@ fn account(cx: &Ctx) -> Html {
                     // Members open no Settings: their programs are reached
                     // from here, as everyone's are.
                     a class="chip" href="/credentials" { (icon("key")) span { (cx.t("credentials.title")) } }
+                    @if cx.shell {
+                        a class="chip" href="/shell" { (icon("arrow")) span { (cx.t("shell.back_home")) } }
+                    }
                     @if principal.role.may_read() {
                         a class="chip" href="/outbox" { (icon("inbox")) span { (cx.t("outbox.title")) } }
                     }
@@ -181,6 +186,9 @@ fn account(cx: &Ctx) -> Html {
                     }
                 },
                 (None, _) => {
+                    @if cx.shell && crate::is_open(cx.caller) {
+                        a class="chip" href="/shell" { (icon("arrow")) span { (cx.t("shell.back_home")) } }
+                    }
                     a class="chip" href="/login" { (icon("key")) span { (cx.t("auth.sign_in")) } }
                 },
             }
@@ -560,6 +568,29 @@ pub(crate) fn login(cx: &Ctx, auth: &Auth, next: &str, problem: LoginProblem) ->
                 p class="hint" { (cx.t("device.sign_in_other_hint")) }
             }
         }
+    };
+    bare(cx, title, body)
+}
+
+/// What a member reads in place of a page that is not open to members:
+/// the way to their home and to their devices.
+pub(crate) fn not_yours(cx: &Ctx, home: &str) -> Html {
+    let title = cx.t("page.not_yours");
+    let body = html! {
+        h1 { (title) }
+        p { a class="button primary wide" href=(home) { (cx.t("page.go_home")) } }
+        p { a class="button wide" href="/sessions" { (cx.t("sessions.title")) } }
+    };
+    bare(cx, title, body)
+}
+
+/// A form sent with a token that is no longer good: `back` is the page that
+/// holds it, which draws a fresh one.
+pub(crate) fn expired(cx: &Ctx, back: &str) -> Html {
+    let title = cx.t("form.expired");
+    let body = html! {
+        h1 { (title) }
+        p { a class="button primary wide" href=(back) { (cx.t("form.go_back")) } }
     };
     bare(cx, title, body)
 }

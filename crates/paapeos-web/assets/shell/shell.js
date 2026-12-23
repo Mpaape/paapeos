@@ -13,6 +13,10 @@
   const csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
   /* the page came with a program's own credential: writes need no token */
   const bearer = !!document.querySelector('meta[name="paapeos-bearer"]');
+  /* in a browser the shell installs as the app (ADR 5); in a program's window no worker is left behind */
+  if (!bearer && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+  }
   const mqPhone = matchMedia('(max-width: 720px)');
   const mqDark = matchMedia('(prefers-color-scheme: dark)');
   const mqStill = matchMedia('(prefers-reduced-motion: reduce)');
