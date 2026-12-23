@@ -49,7 +49,7 @@ pub(super) fn show(app: &mut App, source: String, item: String, title: String) -
     if app.recall() {
         app.say("");
     } else {
-        app.wait(tr("Opening…", "Abrindo…"));
+        app.wait(tr().opening);
     }
     let credential = app.settings.credential.clone();
     Some(Ask::Work(Box::pin(load(
@@ -103,7 +103,7 @@ async fn load(shown: u32, server: String, page: (String, String), credential: Op
         return;
     };
     if !matches!(detail.title.kind, Kind::Series | Kind::Season) {
-        let words = catalog::single(&detail, source, tr);
+        let words = catalog::single(&detail, source, tr());
         let Some(work) = Work::of(&detail.title) else {
             arrive(shown, words);
             return;
@@ -119,7 +119,7 @@ async fn load(shown: u32, server: String, page: (String, String), credential: Op
     }
     let season = chosen(&page).or(season);
     let season = catalog::opening(&detail, season.as_deref()).map(|season| season.id.clone());
-    let mut bands = catalog::series(&detail, source, season.as_deref(), tr);
+    let mut bands = catalog::series(&detail, source, season.as_deref(), tr());
     let Some(season) = season else {
         arrive(shown, bands);
         return;
@@ -132,7 +132,7 @@ async fn load(shown: u32, server: String, page: (String, String), credential: Op
     }
     let next = detail.next.as_ref().map(|next| next.id.as_str());
     let row = match ask(&server, source, &season, credential).await {
-        Ok(answer) => catalog::episodes(&answer, source, next, tr),
+        Ok(answer) => catalog::episodes(&answer, source, next, tr()),
         Err(failure) => message("", &super::failure::line("title", &failure), None, true),
     };
     // Another season was chosen meanwhile, and has its own answer.
@@ -222,7 +222,7 @@ pub(super) fn turn(source: String, season: String) {
                 return;
             }
             let row = match answer {
-                Ok(answer) => catalog::episodes(&answer, &source, None, tr),
+                Ok(answer) => catalog::episodes(&answer, &source, None, tr()),
                 Err(failure) => message("", &super::failure::line("title", &failure), None, true),
             };
             let Some(at) = seasons(&app.bands) else {

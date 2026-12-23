@@ -1,12 +1,13 @@
-//! This television: who is signed in, the address of the house, the version,
-//! and signing out. It is the one place that shows the address.
+//! This television: who is signed in and under which name it is, the address
+//! of the house, the language, the version, and signing out. It is the one
+//! place that shows the address.
 //!
 //! The half that asks the server is `web/this_tv.rs`.
 
-use crate::catalog::Tr;
 use crate::draw::{Band, Facts};
 use crate::nav::Whoami;
 use crate::page::{Item, Leads, Part, Row, Shape};
+use crate::words::Tr;
 use paapeos_core::credentials::holder;
 use paapeos_core::model::Role;
 use paapeos_core::session::SessionList;
@@ -43,26 +44,24 @@ pub fn place(tv: &About<'_>, asking: bool, tr: Tr) -> Vec<Band> {
     let nobody = !tv.signed_in && tv.who.is_some_and(Whoami::nobody);
     if let Some((who, name)) = person.and_then(|who| Some((who, who.name.as_deref()?))) {
         // An approved device signs in as `person/device`.
+        card.lead = tr.who_is_signed_in.to_owned();
         card.name = holder(name).to_owned();
-        card.note = if who.role == Some(Role::Operator) {
-            tr(
-                "Signed in on this television, and looks after the house",
-                "Entrou nesta TV e cuida da casa",
-            )
-        } else {
-            tr("Signed in on this television", "Entrou nesta TV")
+        card.note = match who.role {
+            Some(Role::Operator) => tr.looks_after_the_house,
+            Some(Role::Member) => tr.lives_in_the_house,
+            Some(Role::Viewer) => tr.only_watches_along,
+            _ => "",
         }
         .to_owned();
+        if let Some((_, called)) = name.split_once('/') {
+            card.called = tr.this_tv_is_called.replace("{name}", called);
+        }
     }
-    if let Some(house) = tv.house {
-        let name = tr("House address", "Endereço da casa");
-        card.facts.push((name.to_owned(), house.to_owned()));
-    }
-    let version = format!("paapeOS {}", tv.version);
-    card.facts
-        .push((tr("Version", "Versão").to_owned(), version));
+    card.quiet.extend(tv.house.map(str::to_owned));
+    card.quiet.push(tr.own_language.to_owned());
+    card.quiet.push(format!("paapeOS {}", tv.version));
 
-    let out = tr("Sign out of this television", "Sair desta TV");
+    let out = tr.sign_out_of_this_television;
     let with = |card: Facts, action: Item| {
         let row = Row {
             title: String::new(),
@@ -73,12 +72,8 @@ pub fn place(tv: &About<'_>, asking: bool, tr: Tr) -> Vec<Band> {
         vec![Band::Facts(card), Band::Part(Part::Row(row))]
     };
     if nobody && tv.house.is_some() {
-        card.note = tr(
-            "Nobody is signed in on this television",
-            "Ninguém entrou nesta TV",
-        )
-        .to_owned();
-        return with(card, button(tr("Sign in", "Entrar"), Leads::SignIn));
+        card.note = tr.nobody_signed_in.to_owned();
+        return with(card, button(tr.sign_in, Leads::SignIn));
     }
     if !tv.signed_in {
         return vec![Band::Facts(card)];
@@ -88,17 +83,11 @@ pub fn place(tv: &About<'_>, asking: bool, tr: Tr) -> Vec<Band> {
     }
     card.chosen = Some(out.to_owned());
     let question = Band::Question {
-        title: tr("Sign out of this television?", "Sair desta TV?").to_owned(),
-        text: tr(
-            "To use paapeOS here again, somebody of the house will have to approve this \
-             television from a phone.",
-            "Para usar o paapeOS aqui de novo, alguém da casa vai precisar aprovar esta TV \
-             pelo celular.",
-        )
-        .to_owned(),
+        title: tr.sign_out_of_this_television_too.to_owned(),
+        text: tr.to_use_paapeos_here_again_somebody.to_owned(),
         answers: vec![
-            button(tr("Stay", "Ficar"), Leads::Back),
-            button(tr("Sign out", "Sair"), Leads::SignOut),
+            button(tr.stay, Leads::Back),
+            button(tr.sign_out, Leads::SignOut),
         ],
     };
     vec![Band::Facts(card), question]
@@ -121,14 +110,9 @@ pub fn own_session(list: &SessionList) -> Option<&str> {
 #[must_use]
 pub fn signed_out(ended: bool, tr: Tr) -> &'static str {
     if ended {
-        tr("This television is signed out.", "Esta TV saiu do paapeOS.")
+        tr.signed_out
     } else {
-        tr(
-            "This television is signed out, but the house could not be told. Whoever looks \
-             after it can remove this television under Devices.",
-            "Esta TV saiu, mas não deu para avisar a casa. Quem cuida dela pode remover esta \
-             TV em Dispositivos.",
-        )
+        tr.signed_out_untold
     }
 }
 
@@ -136,10 +120,10 @@ pub fn signed_out(ended: bool, tr: Tr) -> &'static str {
 mod tests {
     use super::*;
     use crate::draw::lengths;
+    use paapeos_core::presentation::i18n::Lang;
 
-    fn en(en: &'static str, _: &'static str) -> &'static str {
-        en
-    }
+    #[allow(non_upper_case_globals)]
+    const en: Tr = crate::words::words(Lang::En);
 
     fn who(role: Role) -> Whoami {
         Whoami {
@@ -166,26 +150,26 @@ mod tests {
     }
 
     #[test]
-    fn it_says_who_where_and_which_version() {
+    fn it_says_who_in_words_under_which_name_and_where() {
         let operator = who(Role::Operator);
         let bands = place(&about(Some(&operator)), false, en);
         let facts = card(&bands);
+        assert_eq!(facts.lead, "Who is signed in on this TV");
         assert_eq!(facts.name, "ana", "the person, not the device");
-        assert!(facts.note.contains("looks after the house"));
+        assert_eq!(facts.note, "Looks after the house");
+        assert_eq!(facts.called, "Name of this TV: paapeOS television");
         assert_eq!(
-            facts.facts,
-            [
-                (
-                    "House address".to_owned(),
-                    "https://paapeos.example.org".to_owned()
-                ),
-                ("Version".to_owned(), "paapeOS 1.2.3".to_owned()),
-            ]
+            facts.quiet,
+            ["https://paapeos.example.org", "English", "paapeOS 1.2.3"]
         );
         assert_eq!(lengths(&bands), [0, 1]);
-        let member = who(Role::Member);
-        let bands = place(&about(Some(&member)), false, en);
-        assert_eq!(card(&bands).note, "Signed in on this television");
+        for (role, words) in [
+            (Role::Member, "Lives in the house"),
+            (Role::Viewer, "Only watches along"),
+        ] {
+            let who = who(role);
+            assert_eq!(card(&place(&about(Some(&who)), false, en)).note, words);
+        }
     }
 
     #[test]
@@ -212,7 +196,7 @@ mod tests {
             let bands = place(&tv, asking, en);
             assert_eq!(bands.len(), 1, "{bands:?}");
             assert_eq!(card(&bands).name, "");
-            assert_eq!(card(&bands).facts.len(), 1, "no house is no address");
+            assert_eq!(card(&bands).quiet.len(), 2, "no house is no address");
         }
     }
 
@@ -225,6 +209,7 @@ mod tests {
         };
         let bands = place(&tv(Some(&open)), false, en);
         assert_eq!(card(&bands).note, "Nobody is signed in on this television");
+        assert_eq!(card(&bands).name, "");
         assert_eq!(bands[1].items()[0].leads, Leads::SignIn);
         // Not known yet, or the house does not answer.
         assert_eq!(place(&tv(None), false, en).len(), 1);

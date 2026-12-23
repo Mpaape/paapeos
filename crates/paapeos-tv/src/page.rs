@@ -86,8 +86,6 @@ pub enum Shape {
     Words,
     /// The best answer of a search, large.
     Best,
-    /// The other answers, each with where it stands.
-    Similar,
     /// A game of a shelf: its cover, large, and no words under it.
     Game,
     /// A place to play: a computer, its name and its state.
@@ -209,8 +207,10 @@ pub enum Leads {
         /// The provider's numeric identifier.
         id: u64,
     },
-    /// Find titles available to request.
+    /// The field where a search is written.
     Search,
+    /// Search for what is written.
+    Results,
     /// Return to the previous view.
     Back,
     /// Sign this television in, or ask for another code there.

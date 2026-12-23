@@ -26,7 +26,7 @@ pub(super) fn show(app: &mut App) -> Ask {
 
 /// Draws the place, or the question of signing out over it.
 pub(super) fn draw(app: &mut App) {
-    app.title = tr("This television", "Esta TV").to_owned();
+    app.title = tr().this_television.to_owned();
     let bands = rules::place(
         &About {
             who: app.account.who(),
@@ -35,7 +35,7 @@ pub(super) fn draw(app: &mut App) {
             version: env!("CARGO_PKG_VERSION"),
         },
         *app.history.current() == Place::SigningOut,
-        tr,
+        tr(),
     );
     app.arrived(bands);
 }
@@ -75,7 +75,7 @@ pub(super) fn sign_out() {
         with(|app| {
             // What is left to do is said wherever the person went meanwhile.
             if !ended || Some(app.shown) == shown {
-                app.say(rules::signed_out(ended, tr));
+                app.say(rules::signed_out(ended, tr()));
             }
         });
     });
