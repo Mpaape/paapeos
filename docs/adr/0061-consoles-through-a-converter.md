@@ -66,8 +66,7 @@ Whoever changes the converter on its own page during those seconds may see it
 put back. A slot saved without a profile for the console's signal loads the
 firmware's default, and nothing tells paapeOS so.
 
-A converter reached only through a public address cannot be used. The web
-socket brings one new dependency, `tokio-tungstenite`, without TLS.
+A converter reached only through a public address cannot be used.
 
 ## Alternatives
 

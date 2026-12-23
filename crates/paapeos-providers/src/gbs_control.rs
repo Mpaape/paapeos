@@ -49,6 +49,7 @@ use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
@@ -67,6 +68,9 @@ const FIRST_STATE: Duration = Duration::from_secs(4);
 const SETTLE: Duration = Duration::from_secs(8);
 /// How long resolving a name may hold the start.
 const RESOLVE: Duration = Duration::from_secs(3);
+/// The longest text taken from the socket: a state is six characters, and a
+/// line of the log a few dozen.
+const TEXT_MAX: usize = 16 * 1024;
 /// The longest answer taken: the ones used are `true`, `false` or empty.
 const ANSWER_MAX: usize = 1024;
 /// The resolution the firmware reports for a slot's own profile.
@@ -241,7 +245,11 @@ impl GbsControl {
             let stream = TcpStream::connect(to)
                 .await
                 .map_err(|_| unreachable("nothing answers at its web socket"))?;
-            tokio_tungstenite::client_async(format!("ws://{to}/"), stream)
+            let limits = WebSocketConfig::default()
+                .max_message_size(Some(TEXT_MAX))
+                .max_frame_size(Some(TEXT_MAX));
+            let address = format!("ws://{to}/");
+            tokio_tungstenite::client_async_with_config(address, stream, Some(limits))
                 .await
                 .map_err(|_| invalid("what answers is not its web socket"))
         };

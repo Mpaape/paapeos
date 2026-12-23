@@ -35,6 +35,24 @@ const BANDWIDTH_RECEIVE: &str = r#"rate(node_network_receive_bytes_total{device!
 const BANDWIDTH_TRANSMIT: &str = r#"rate(node_network_transmit_bytes_total{device!="lo"}[5m])"#;
 const BANDWIDTH_UP: &str = r#"node_network_up{device!="lo"}"#;
 
+/// What `FS_FILTER` asks Prometheus for, for the adapter that reads a
+/// `node_exporter` itself.
+pub(crate) fn is_real_filesystem(fstype: &str, mountpoint: &str) -> bool {
+    let kernel = [
+        "tmpfs", "overlay", "squashfs", "ramfs", "devtmpfs", "nsfs", "autofs", "vfat", "efivarfs",
+    ];
+    let inside = ["kubelet", "docker", "containers", "rancher"];
+    !(kernel.contains(&fstype)
+        || fstype.starts_with("fuse")
+        || fstype.starts_with("nfs")
+        || mountpoint.starts_with("/run/")
+        || mountpoint.starts_with("/boot")
+        || mountpoint
+            .strip_prefix("/var/lib/")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(owner, _)| inside.contains(&owner)))
+}
+
 /// One series of an instant vector: its labels and its current value.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sample {

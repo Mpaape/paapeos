@@ -62,6 +62,7 @@ a new status.
 | [53](0053-agent-upgrades.md) | An agent upgrades itself through a small root helper | 2026-12-22 | Proposed |
 | [54](0054-video-links.md) | Video links are handed to an application on the device | 2026-12-22 | Proposed |
 | [55](0055-certificates-and-proxies-outside-a-cluster.md) | Certificates paapeOS obtains itself, and proxies outside a cluster | 2026-12-22 | Proposed |
+| [57](0057-libvirt-remote-protocol.md) | Virtual machines of libvirt, read with a small client of our own | 2026-12-22 | Proposed |
 | [59](0059-updates-of-apps-and-programs.md) | Updates of apps and programs: an index, and items of the updates engine | 2026-12-22 | Proposed |
 | [61](0061-consoles-through-a-converter.md) | Consoles through a video converter: a device without a sign-in, only at a private address | 2026-12-23 | Proposed |
 | [62](0062-the-house-around-the-players.md) | The house around the players: watching in the media server's own application | 2026-12-22 | Proposed |

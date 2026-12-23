@@ -1,0 +1,13 @@
+# HELP monitor_response_time Monitor Response Time (ms)
+# TYPE monitor_response_time gauge
+monitor_response_time{monitor_id="1",monitor_name="Web \"main\", {eu}",monitor_type="http",monitor_url="https://ana:hunter2@example.com/a,b}",monitor_hostname="null",monitor_port="null"} 42
+monitor_response_time{monitor_id="2",monitor_name="Mail",monitor_type="port",monitor_url="https://",monitor_hostname="mail.example.com",monitor_port="25"} -1
+# HELP monitor_status Monitor Status (1 = UP, 0= DOWN, 2= PENDING, 3= MAINTENANCE)
+# TYPE monitor_status gauge
+monitor_status{monitor_id="1",monitor_name="Web \"main\", {eu}",monitor_type="http",monitor_url="https://ana:hunter2@example.com/a,b}",monitor_hostname="null",monitor_port="null"} 1
+monitor_status{monitor_id="2",monitor_name="Mail",monitor_type="port",monitor_url="https://",monitor_hostname="mail.example.com",monitor_port="25"} 0
+monitor_status{monitor_id="3",monitor_name="Starting",monitor_type="ping",monitor_url="https://",monitor_hostname="192.0.2.7",monitor_port="null"} 2
+monitor_status{monitor_id="4",monitor_name="Being serviced",monitor_type="ping",monitor_url="https://",monitor_hostname="192.0.2.8",monitor_port="null"} 3
+# HELP process_cpu_seconds_total Total user and system CPU time spent in seconds.
+# TYPE process_cpu_seconds_total counter
+process_cpu_seconds_total 12.5

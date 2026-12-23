@@ -3,9 +3,9 @@
 //! certificates; and "Trust this device".
 
 use super::Texts;
-use crate::actions::catalog::{EXPOSURE_APPLY, EXPOSURE_DECLARE};
+use crate::actions::catalog::{CERTIFICATES_RENEW, EXPOSURE_APPLY, EXPOSURE_DECLARE};
 use paapeos_core::exposure::certs::{
-    Authority, Constraint, IssuedState, IssuerKind, ServedState, System,
+    Authority, Constraint, IssuedState, IssuerKind, RenewalStatus, ServedState, System,
 };
 use paapeos_core::exposure::reach::{Finding, Reach, ServiceReach, Status, Unknown};
 use paapeos_core::exposure::{Certificates, Concern, View};
@@ -624,7 +624,7 @@ pub fn certificate_blocks(tx: &Texts<'_>, certificates: &Certificates, now: u64)
         detail: Some(tx.t("security.which_fits")),
         code: if certificates.sources.is_empty() {
             Some(
-                "[[services]]\nid = \"certificates\"\nadapter = \"cert-manager\"   # or: certificate-files\n[services.options]\nauthority_file = \"/etc/paapeos/house-ca.pem\""
+                "[[services]]\nid = \"certificates\"\nadapter = \"cert-manager\"   # or: certificate-files, acme\n[services.options]\nauthority_file = \"/etc/paapeos/house-ca.pem\""
                     .into(),
             )
         } else {
@@ -743,6 +743,9 @@ pub fn certificate_blocks(tx: &Texts<'_>, certificates: &Certificates, now: u64)
                 .collect(),
         });
     }
+    if !certificates.renewals.is_empty() {
+        blocks.push(renewals_block(tx, &certificates.renewals));
+    }
     if !certificates.served.is_empty() {
         blocks.push(Block::Table {
             title: tx.t("security.served_title"),
@@ -787,6 +790,59 @@ pub fn certificate_blocks(tx: &Texts<'_>, certificates: &Certificates, now: u64)
         }]],
     });
     blocks
+}
+
+/// The certificates paapeOS renews itself (ADR 55): how that goes, and one
+/// to renew now, for an operator.
+fn renewals_block(tx: &Texts<'_>, renewals: &[RenewalStatus]) -> Block {
+    let operator = tx.caller.is_some_and(|caller| caller.role.may_act());
+    let mut columns = vec![
+        Column::text(tx.t("security.certificate")),
+        Column::text(tx.t("security.state")),
+        Column::text(tx.t("security.renewal_detail")),
+        Column::text(tx.t("security.renewal_next")),
+    ];
+    if operator {
+        columns.push(Column::text(String::new()));
+    }
+    let row = |renewal: &RenewalStatus| {
+        let (health, state) = if renewal.running {
+            (Health::Unknown, "security.renewal_running")
+        } else if renewal.failures > 0 {
+            (Health::Degraded, "security.renewal_failed")
+        } else {
+            (Health::Up, "security.renewal_fine")
+        };
+        // Without a failure the next one is when the certificate is due,
+        // which the table above says.
+        let next = renewal.next_try.filter(|_| renewal.failures > 0);
+        let mut row = vec![
+            Cell::text(renewal.name.clone()),
+            Cell::Status {
+                health,
+                label: tx.t(state),
+            },
+            Cell::optional(renewal.error.as_deref()),
+            Cell::optional(next.map(time::rfc3339).as_deref()),
+        ];
+        if operator {
+            row.push(Cell::Command {
+                label: tx.t("security.renew"),
+                command: Command::call(CERTIFICATES_RENEW, json!({ "service": renewal.id }))
+                    .confirmed(
+                        tx.t("security.renew_confirm")
+                            .replace("{name}", &renewal.name),
+                    ),
+            });
+        }
+        row
+    };
+    Block::Table {
+        title: tx.t("security.renewals"),
+        note: Some(tx.t("security.renewals_note")),
+        columns,
+        rows: renewals.iter().map(row).collect(),
+    }
 }
 
 fn challenge_slug(challenge: paapeos_core::exposure::certs::Challenge) -> &'static str {
