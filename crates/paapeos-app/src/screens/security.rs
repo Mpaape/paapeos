@@ -4,14 +4,17 @@
 
 use super::Texts;
 use crate::actions::catalog::{CERTIFICATES_RENEW, EXPOSURE_APPLY, EXPOSURE_DECLARE};
+use crate::apps::{clean, clean_to};
 use paapeos_core::exposure::certs::{
     Authority, Constraint, IssuedState, IssuerKind, RenewalStatus, ServedState, System,
 };
+use paapeos_core::exposure::enforce::ApplyAnswer;
 use paapeos_core::exposure::reach::{Finding, Reach, ServiceReach, Status, Unknown};
 use paapeos_core::exposure::{Certificates, Concern, View};
 use paapeos_core::model::{time, Health, Module};
 use paapeos_core::presentation::ui::{
-    Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
+    Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, LogLine, Screen, Stream, Target,
+    Tone,
 };
 use paapeos_core::settings::SettingsPart;
 use serde_json::json;
@@ -492,30 +495,36 @@ pub(crate) fn service_by(
             error: None,
         });
         if view.apply && may_apply {
-            blocks.push(Block::Table {
+            // Tried, as Settings asks for it: nothing is written.
+            blocks.push(Block::Form {
                 title: tx.t("security.apply"),
                 note: Some(tx.t("security.apply_note")),
+                command: Command::call(EXPOSURE_APPLY, json!({ "service": id })),
+                fields: vec![Field {
+                    value: "true".into(),
+                    ..Field::new("dry_run", "", FieldKind::Hidden)
+                }],
+                submit: tx.t("security.apply_show"),
+                error: None,
+            });
+            blocks.push(Block::Table {
+                title: String::new(),
+                note: None,
                 columns: vec![Column::text(String::new())],
-                rows: vec![
-                    vec![Cell::Command {
-                        label: tx.t("security.apply_show"),
-                        command: Command::call(EXPOSURE_APPLY, json!({ "service": id })),
-                    }],
-                    vec![Cell::Command {
-                        label: tx.t("security.apply_write"),
-                        command: Command::call(
-                            EXPOSURE_APPLY,
-                            json!({ "service": id, "confirm": true }),
-                        )
-                        .confirmed(
-                            tx.t("security.apply_confirm")
-                                .replace("{service}", &s.service.name),
-                        )
-                        .then(Target::SecurityService {
-                            service: id.to_string(),
-                        }),
-                    }],
-                ],
+                rows: vec![vec![Cell::Command {
+                    label: tx.t("security.apply_write"),
+                    command: Command::call(
+                        EXPOSURE_APPLY,
+                        json!({ "service": id, "confirm": true }),
+                    )
+                    .confirmed(
+                        tx.t("security.apply_confirm")
+                            .replace("{service}", &s.service.name),
+                    )
+                    .then(Target::SecurityService {
+                        service: id.to_string(),
+                    }),
+                }]],
             });
         } else if !view.apply {
             blocks.push(Block::Notice {
@@ -532,6 +541,70 @@ pub(crate) fn service_by(
         title: format!("{} · {}", tx.t("nav.security"), s.service.name),
         blocks,
     })
+}
+
+/// The most lines of one object's text a plan shows, before or after.
+const PLAN_LINES: usize = 500;
+/// The most bytes of one of those lines: an object may be one line of JSON.
+const PLAN_LINE_BYTES: usize = 16 * 1024;
+
+/// Each change of a plan: the object, what it is now and what it would be,
+/// then who loses access. What a proxy or a cluster wrote is text of
+/// another program: cleaned, and never more than text.
+#[must_use]
+pub fn plan_blocks(tx: &Texts<'_>, answer: &ApplyAnswer) -> Vec<Block> {
+    let line = |stream, text: String| LogLine { stream, text };
+    let side = |heading: &str, sign: char, text: Option<&str>, without: &str| {
+        let mut lines = vec![line(Stream::System, tx.t(heading))];
+        let Some(text) = text else {
+            lines.push(line(Stream::System, tx.t(without)));
+            return lines;
+        };
+        lines.extend(text.lines().take(PLAN_LINES).map(|one| {
+            line(
+                Stream::Output,
+                format!("{sign} {}", clean_to(one, PLAN_LINE_BYTES)),
+            )
+        }));
+        if text.lines().count() > PLAN_LINES {
+            lines.push(line(Stream::System, "…".into()));
+        }
+        lines
+    };
+    let mut blocks: Vec<Block> = answer
+        .plan
+        .changes
+        .iter()
+        .map(|change| {
+            let (before, after) = (change.before.as_deref(), change.after.as_deref());
+            let mut lines = side("security.plan_now", '-', before, "security.plan_absent");
+            lines.extend(side(
+                "security.plan_then",
+                '+',
+                after,
+                "security.plan_removed",
+            ));
+            Block::Log {
+                title: clean(&change.object),
+                note: None,
+                lines,
+            }
+        })
+        .collect();
+    if !answer.plan.cut_off.is_empty() {
+        blocks.push(Block::Table {
+            title: tx.t("security.cut_off"),
+            note: None,
+            columns: vec![Column::text(String::new())],
+            rows: answer
+                .plan
+                .cut_off
+                .iter()
+                .map(|who| vec![Cell::text(clean(who))])
+                .collect(),
+        });
+    }
+    blocks
 }
 
 /// A screen that says the service `id` is not known.

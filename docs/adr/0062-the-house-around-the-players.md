@@ -84,7 +84,19 @@ opens the application the server is waiting for.
 
 A device remembers a player only when a watch ended `playing` on it, and
 forgets it when one ended `unconfirmed` or `failed`: the next time it asks
-again.
+again. The screen of a title that plays names the player, and **It is not this
+television** forgets it too and asks again: it may be another room's. Among
+the players to choose from, **None of these** remembers nothing and leads to
+the screen of a title that did not start, which offers first to open the
+application again, without another request to the server. A title begun before
+that plays inside paapeOS instead goes on at the point reached, unless it was
+chosen from the beginning; a player that refuses to move plays it from the
+start.
+
+**The application has its own name.** A source also says what its application
+is called on a device, from its adapter, because that is what a person looks
+for there; the name the house gave the service is only used where it does not
+say.
 
 **Who may watch where.** On their own device, whoever browses that source
 ([ADR 49](0049-access-to-services.md)), through the live session of an

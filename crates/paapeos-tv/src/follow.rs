@@ -8,6 +8,8 @@ use crate::catalog::{Kind, Title};
 use crate::draw::Band;
 use crate::page::{Item, Leads, Part, PictureRef, Row, Shape, Standing};
 use crate::words::Tr;
+use paapeos_core::presentation::format::day;
+use paapeos_core::presentation::i18n::Lang;
 use serde::{Deserialize, Serialize};
 
 /// How many of what arrived the place shows.
@@ -26,6 +28,18 @@ pub struct Following {
     /// The requests, newest first. Required, so that the body of a refusal is
     /// not read as an answer with nothing in it.
     pub items: Vec<Followed>,
+}
+
+impl Following {
+    /// Leaves out the dates before `today` (`YYYY-MM-DD`): only what is still
+    /// to come says when.
+    #[must_use]
+    pub fn to_come(mut self, today: &str) -> Following {
+        for item in &mut self.items {
+            item.date = item.date.take().filter(|date| date.as_str() >= today);
+        }
+        self
+    }
 }
 
 /// How far a request has got.
@@ -91,6 +105,14 @@ pub struct Followed {
     pub open: Option<Open>,
     /// Where the server serves its poster, while the house does not have it.
     pub picture: Option<String>,
+    /// The seasons asked for, of a series.
+    pub seasons: Vec<u32>,
+    /// The day it comes out, or its next episode does, `YYYY-MM-DD`.
+    pub date: Option<String>,
+    /// The subtitle asked for with it.
+    pub subtitle: Option<Ask>,
+    /// Whether this account may take it back now.
+    pub can_cancel: bool,
 }
 
 impl Open {
@@ -234,6 +256,34 @@ pub fn words(item: &Followed, tr: Tr) -> String {
     }
 }
 
+/// The day a film comes out, or the next episode of a series does, as the
+/// server sent it: a date, and no promise.
+#[must_use]
+pub(crate) fn coming(kind: &str, date: Option<&str>, tr: Tr) -> Option<String> {
+    let date = day(Lang::parse(tr.code).unwrap_or(Lang::En), date?)?;
+    let words = if kind == "tv" {
+        tr.next_episode_on
+    } else {
+        tr.release_on
+    };
+    Some(words.replace("{date}", &date))
+}
+
+/// How the subtitle asked for with a title goes. `None` for a state this
+/// build does not know.
+fn with_subtitle(ask: &Ask, tr: Tr) -> Option<String> {
+    let words = match ask.state.as_str() {
+        "waiting" => tr.subtitle_wanted,
+        "searching" => tr.subtitle_searching,
+        "found" => tr.subtitle_there,
+        "not_found" => tr.subtitle_not_found,
+        "failed" => tr.subtitle_failed,
+        _ => return None,
+    };
+    let language = known(&ask.code, tr).map_or_else(|| ask.code.to_uppercase(), str::to_owned);
+    Some(words.replace("{language}", &language))
+}
+
 fn steps(tr: Tr) -> [&'static str; 5] {
     [
         tr.asked,
@@ -274,8 +324,22 @@ fn tile(item: &Followed, tr: Tr) -> Item {
     }
     let leads = match &item.open {
         Some(open) if item.arrived() => open.page(&item.title),
+        _ if item.can_cancel => Leads::Withdraw(item.id.clone()),
         _ => Leads::Nowhere,
     };
+    // Where it stands, then what else is known of it.
+    let mut state = vec![words(item, tr)];
+    state.extend(crate::asking::seasons(&item.seasons, tr));
+    state.extend(coming(
+        &item.kind,
+        item.date.as_deref().filter(|_| !item.wrong()),
+        tr,
+    ));
+    state.extend(
+        item.subtitle
+            .as_ref()
+            .and_then(|ask| with_subtitle(ask, tr)),
+    );
     let percent = (item.state == Progress::Downloading)
         .then_some(item.percent)
         .flatten()
@@ -295,13 +359,21 @@ fn tile(item: &Followed, tr: Tr) -> Item {
             _ => None,
         },
         names: steps(tr).map(str::to_owned).to_vec(),
-        button: matches!(leads, Leads::Title { .. }).then(|| tr.open.to_owned()),
+        button: match leads {
+            Leads::Title { .. } if item.state == Progress::Partial => {
+                Some(tr.watch_what_is_ready.to_owned())
+            }
+            Leads::Title { .. } => Some(tr.open.to_owned()),
+            Leads::Withdraw(_) => Some(tr.cancel.to_owned()),
+            _ => None,
+        },
         large: false,
+        id: item.id.clone(),
     };
     Item {
         title: item.title.clone(),
         eyebrow: Some(meta),
-        subtitle: Some(words(item, tr)),
+        subtitle: Some(state.join(" · ")),
         lines,
         reached: percent,
         leads,
@@ -398,6 +470,11 @@ pub fn place(following: &Following, fresh: &[String], tr: Tr) -> Vec<Band> {
         item.picture = picture(followed, "poster", 320);
         if let Some(standing) = &mut item.standing {
             standing.large = at == 0 && item.reached.is_some();
+            // Where the steps are drawn there is no room for a button: the
+            // centre key leads to the same.
+            if standing.step.is_some() && !standing.large {
+                standing.button = None;
+            }
         }
         bands.push(row(String::new(), None, Shape::Request, vec![item]));
     }
@@ -432,6 +509,7 @@ pub fn home_row(following: &Following, fresh: &[String], tr: Tr) -> Option<Band>
             item.picture = picture(followed, "backdrop", 480);
             // The wide tile says where it stands, and no more.
             item.eyebrow = None;
+            item.subtitle = Some(words(followed, tr));
             item
         })
         .collect();
@@ -604,8 +682,16 @@ fn mine(code: &str, viewer: &str) -> bool {
 
 /// A language by the name the manager sent, or in the viewer's own words for
 /// the few a house here is likely to see.
-fn named(language: &Language, tr: Tr) -> String {
-    let own = match language.code.as_str() {
+pub(crate) fn named(language: &Language, tr: Tr) -> String {
+    // In English the manager's name is the name.
+    known(&language.code, tr)
+        .filter(|_| tr.code != "en")
+        .map_or_else(|| language.name.clone(), str::to_owned)
+}
+
+/// The few languages the application has a word for.
+fn known(code: &str, tr: Tr) -> Option<&'static str> {
+    match code {
         "pt" => Some(tr.lang_pt),
         "pb" => Some(tr.lang_pb),
         "en" => Some(tr.lang_en),
@@ -615,10 +701,7 @@ fn named(language: &Language, tr: Tr) -> String {
         "it" => Some(tr.lang_it),
         "ja" => Some(tr.lang_ja),
         _ => None,
-    };
-    // In English the manager's name is the name.
-    own.filter(|_| tr.code != "en")
-        .map_or_else(|| language.name.clone(), str::to_owned)
+    }
 }
 
 /// The subtitles of a title, under its actions: the line that says which are
@@ -821,6 +904,45 @@ mod tests {
             home.items()[0].picture,
             of("asks", "tv-1399", "backdrop", 480)
         );
+    }
+
+    #[test]
+    fn a_request_says_its_seasons_its_date_and_its_subtitle_and_can_be_taken_back() {
+        let more = json!({"kind": "tv", "seasons": [2, 3], "date": "2027-01-14",
+            "can_cancel": true, "subtitle": {"code": "pt", "state": "waiting"}});
+        let past = json!({"date": "2026-01-14"});
+        let house = following(vec![
+            request("1", "searching", more),
+            request("2", "stuck", json!({"can_cancel": true})),
+            request("3", "asked", past),
+        ])
+        .to_come("2026-12-23");
+        let bands = place(&house, &[], en);
+        let card = |id: &str| {
+            let of = |band: &&Band| {
+                let item = band.items().first();
+                item.is_some_and(|item| item.standing.as_ref().is_some_and(|s| s.id == id))
+            };
+            bands.iter().find(of).expect("its card").items()[0].clone()
+        };
+        let first = card("asks/1");
+        assert_eq!(
+            first.subtitle.as_deref(),
+            Some(
+                "Searching · Seasons 2, 3 · Next episode: 14 January 2027 · \
+                 with a subtitle in Portuguese"
+            )
+        );
+        assert_eq!(first.leads, Leads::Withdraw("asks/1".into()));
+        // The steps are where the button would be.
+        assert_eq!(first.standing.expect("a card").button, None);
+        let stuck = card("asks/2").standing.expect("a card");
+        assert_eq!(stuck.button.as_deref(), Some("Cancel"));
+        assert_eq!(card("asks/3").subtitle.as_deref(), Some("Asked"));
+        assert_eq!(card("asks/3").leads, Leads::Nowhere);
+        // On the home the tile says where it stands, and no more.
+        let home = home_row(&house, &[], en).expect("a row");
+        assert_eq!(home.items()[0].subtitle.as_deref(), Some("Searching"));
     }
 
     #[test]

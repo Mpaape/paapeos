@@ -768,7 +768,7 @@
       case 'tags': return h('span', { class: 'tags' }, (c.tags || []).map(t => h('span', { class: 'tag' }, t)));
       case 'warning': return h('span', { class: 'warnc' }, c.text);
       case 'command': return command(c.command, c.label, ctx, subject);
-      case 'open': { const b = h('button', { class: 'lnk' }, c.text); b.addEventListener('click', () => openPlace(c.target, ctx)); return b; }
+      case 'open': { const b = h('button', { class: 'lnk', 'data-kind': c.target && c.target.kind }, c.text); b.addEventListener('click', () => openPlace(c.target, ctx)); return b; }
       case 'trend': return trend(c.points, c.label);
       default: return document.createTextNode('–');
     }
@@ -808,6 +808,7 @@
     else if (c.module) { el = h('button', { class: 'card' }, kids); el.addEventListener('click', () => S.open('module:' + c.module, el, el)); }
     else if (safeHref(c.url)) el = h('a', { class: 'card', href: safeHref(c.url), target: '_blank', rel: 'noopener noreferrer' }, kids);
     else el = h('div', { class: 'card' }, kids);
+    if (c.command && c.command.command) el = h('div', { class: 'cw' }, el, command(c.command.command, c.command.label, ctx, c.title));
     if (c.action && safeHref(c.action.url)) el = h('div', { class: 'cw' }, el, h('a', { class: 'lnk', href: safeHref(c.action.url), target: '_blank', rel: 'noopener noreferrer' }, c.action.label));
     return el;
   }
@@ -820,6 +821,16 @@
       const k = field.kind || {};
       if (k.type === 'hidden') { f.append(h('input', { type: 'hidden', name: field.name, value: field.value })); continue; }
       const id = 'f-' + Math.random().toString(36).slice(2);
+      /* any of a few: one box each, sent as one text */
+      if (k.type === 'many') {
+        const chosen = String(field.value || '').split(',');
+        const all = h('input', { type: 'hidden', name: field.name, value: field.value });
+        const boxes = (k.options || []).map(o => { const box = h('input', { type: 'checkbox', value: o.value }); box.checked = chosen.includes(o.value); return [box, h('label', {}, box, h('span', {}, o.label))]; });
+        const many = h('fieldset', { class: 'many' }, h('legend', {}, field.label), all, boxes.map(([, label]) => label),
+          field.hint ? h('small', {}, field.hint) : null, field.error ? h('small', { class: 'err' }, field.error) : null);
+        many.addEventListener('change', () => { all.value = boxes.filter(([box]) => box.checked).map(([box]) => box.value).join(','); });
+        set = null; f.append(many); continue;
+      }
       let input;
       const options = k.options || [];
       /* yes or no: both in sight, one of them pressed */
@@ -989,7 +1000,7 @@
     b.addEventListener('click', () => {
       // A call of the catalog without a question is sent at once (ADR 32).
       if (cmd.action === 'call' && !cmd.confirm) { run(cmd, {}, ctx, b); return; }
-      question(ask(cmd, label, subject), b.closest('td,th,.blk') || b.parentElement, b, () => run(cmd, {}, ctx, b));
+      question(ask(cmd, label, subject), b.closest('td,th,.cw,.blk') || b.parentElement, b, () => run(cmd, {}, ctx, b));
     });
     return b;
   }

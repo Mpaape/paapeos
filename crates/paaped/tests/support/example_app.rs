@@ -100,6 +100,20 @@ impl Drop for Running {
     }
 }
 
+/// Starts an app at `authority`, its secret read from `secret_file`.
+pub fn run(binary: &Path, authority: &str, secret_file: &Path) -> Running {
+    Running(
+        Command::new(binary)
+            .env("PAAPEOS_APP_ADDRESS", authority)
+            .env("PAAPEOS_APP_SECRET_FILE", secret_file)
+            .env_remove("PAAPEOS_APP_SECRET")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the app starts"),
+    )
+}
+
 /// Starts the bookmarks app at `authority`, its secret read from
 /// `secret_file` and its list from `bookmarks`.
 pub fn run_bookmarks(

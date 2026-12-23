@@ -68,6 +68,16 @@ pub(super) fn line(place: &str, failure: &net::Failure) -> String {
     format!("{title} ({})", outcome.code())
 }
 
+/// Whether a failure is of a kind that passes by itself.
+pub(super) fn passes(failure: &net::Failure) -> bool {
+    outcome(failure).kind().recovers()
+}
+
+/// How long to wait before the next try, after `tries` of them.
+pub(super) fn wait_ms(tries: u32) -> i32 {
+    i32::try_from(rules::wait_secs(tries).saturating_mul(1000)).unwrap_or(i32::MAX)
+}
+
 /// What the television's own interface says it runs.
 fn system() -> String {
     js::global(&["tizen", "systeminfo"])
@@ -197,7 +207,7 @@ fn again(app: &mut App) {
         return;
     }
     let shown = app.shown;
-    let wait = i32::try_from(rules::wait_secs(app.tries).saturating_mul(1000)).unwrap_or(i32::MAX);
+    let wait = wait_ms(app.tries);
     spawn_local(async move {
         js::sleep(wait).await;
         let due = with(|app| {

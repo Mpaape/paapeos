@@ -271,3 +271,58 @@ async fn the_screen_says_how_it_goes_and_offers_it_to_an_operator() {
         assert_eq!(offered.count(), commands);
     }
 }
+
+/// Due, and an operator asks for it while it says so.
+struct AskedMeanwhile {
+    handle: Arc<RenewalHandle>,
+    forced: Mutex<Vec<bool>>,
+    /// Lets the operator's request in, and waits until it is there.
+    service: std::sync::OnceLock<std::sync::Weak<Service>>,
+}
+
+#[async_trait]
+impl CertificateRenewer for AskedMeanwhile {
+    async fn due(&self, _: u64) -> ProviderResult<bool> {
+        let service = self.service.get().and_then(std::sync::Weak::upgrade);
+        let service = service.expect("the server");
+        service
+            .ask_renewal(&person(Role::Operator), "house")
+            .await
+            .expect("nothing is going on yet");
+        assert!(self.handle.is_running("house"));
+        Ok(true)
+    }
+
+    async fn renew(&self, now: u64, force: bool) -> ProviderResult<Renewal> {
+        held(&self.forced).push(force);
+        Authority::default().renew(now, force).await
+    }
+}
+
+#[tokio::test]
+async fn a_renewal_asked_for_as_one_begins_is_of_whoever_asked() {
+    let store = Arc::new(MemoryStore::default());
+    let mut service = server(&Arc::default(), &store);
+    let renewer = Arc::new(AskedMeanwhile {
+        handle: service.security.renewals.clone(),
+        forced: Mutex::default(),
+        service: std::sync::OnceLock::new(),
+    });
+    service.providers.renewers = vec![Source::new(
+        "house",
+        "House",
+        renewer.clone() as Arc<dyn CertificateRenewer>,
+    )];
+    let service = Arc::new(service);
+    renewer.service.set(Arc::downgrade(&service)).unwrap();
+    assert_eq!(service.renew_tick(NOW).await, Ok(1));
+    assert_eq!(*held(&renewer.forced), [true]);
+    assert_eq!(
+        audited(&store).await,
+        [
+            ("ana".to_string(), AuditOutcome::Requested),
+            ("ana".to_string(), AuditOutcome::Succeeded),
+        ]
+    );
+    assert!(!renewer.handle.is_running("house"));
+}

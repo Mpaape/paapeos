@@ -554,7 +554,10 @@ Overseerr, Jellyseerr or Seerr. `token_file` holds the API key (Settings → Gen
 | Reads | `GET /api/v1/request/count` (how many are pending) and `GET /api/v1/request?take=20&filter=pending&sort=added` |
 | Titles | A request names its media by TMDB id; each title is asked once (`GET /api/v1/movie/{id}` or `/api/v1/tv/{id}`) and kept in memory |
 | Pictures | A poster or a backdrop of a title that was found or asked for, read from the server's own image proxy (`GET /imageproxy/t/p/{size}/{file}`, or `/imageproxy/tmdb/t/p/{size}/{file}`) and never from the site it comes from. Overseerr has it since 1.31.0 and Jellyseerr since 1.3.0. Since Seerr 3.5.2 it works only with **Enable Image Caching** on (Settings → General). Without it a title is shown without a picture |
+| Before asking | The same details of a title say its seasons (`seasons`, and `mediaInfo` for those that are there or asked for) and its date (`releaseDate` of a film, `nextEpisodeToAir` of a series) |
+| Acts | `POST /api/v1/request`, with the numbers of the seasons or `"all"`, and `DELETE /api/v1/request/{id}` to take one back, after reading that nothing of it arrived. The server deletes no file, and a media manager it already told keeps looking for the title |
 | People | Only the display name or user name of who asked is kept; e-mail addresses are not |
+| Not tried | Seasons and cancelling are written from the source of Overseerr 1.33 and Seerr 3 and tested with a stand-in |
 
 ## prowlarr
 
@@ -572,11 +575,11 @@ Missing subtitles of a [Bazarr](https://www.bazarr.media/) subtitle manager, wha
 
 | | |
 |---|---|
-| Reads | `GET /api/badges` (the providers with problems), `GET /api/episodes/wanted?start=0&length=10`, `GET /api/movies/wanted?start=0&length=10` and `GET /api/system/health`. For one title: `GET /api/movies` or `GET /api/series` (which title is which, kept for five minutes), then `GET /api/movies?radarrid[]=N` or `GET /api/episodes?seriesid[]=N` |
+| Reads | `GET /api/badges` (the providers with problems), `GET /api/episodes/wanted?start=0&length=10`, `GET /api/movies/wanted?start=0&length=10` and `GET /api/system/health`. For one title: `GET /api/movies` or `GET /api/series` (which title is which, kept for five minutes; read again for a title that is not there, at most every fifteen seconds), then `GET /api/movies?radarrid[]=N` or `GET /api/episodes?seriesid[]=N` |
 | Shows | The first 10 wanted episodes and 10 wanted films with the missing languages by name, the episode as Bazarr writes it (`1x2 — Title`); how many episodes and films are missing subtitles in all; how many providers have problems; the health issues, each with its object and issue |
 | Acts | `PATCH /api/movies/subtitles` or `PATCH /api/episodes/subtitles`, only when somebody [asks for a subtitle](api.md#subtitles): Bazarr searches its providers and saves the best one. From 1.5.6 the search is a job, followed in `GET /api/system/jobs`. Its answer does not say whether one was found, so the title is read again |
 | Finds a title by | A film by its IMDb id: no version of Bazarr up to 1.6.3 lists the TMDB id, so a film known only by that one answers an error. An episode by its series' TVDB id, or IMDb id, then season and number |
-| Languages | Missing are only those of the title's languages profile (Settings → Languages): add a language there for it to be listed |
+| Languages | A subtitle asked for together with a title is in one of the languages turned on there (`GET /api/system/languages`). Missing are only those of the title's languages profile (Settings → Languages): add a language there for it to be listed |
 | Not tried | Written from Bazarr's source, 1.4.5 to 1.6.3, and tested with a stand-in; not yet against a real search |
 | Healthy | No wanted item and no health issue: a good notice |
 

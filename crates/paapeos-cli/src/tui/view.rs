@@ -229,6 +229,8 @@ fn draw_panel(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
         inner.height = inner.height.saturating_sub(1);
     }
     app.hits.panel = inner;
+    // Two columns are the highlight's mark.
+    app.fit(usize::from(inner.width).saturating_sub(2));
 
     let height = usize::from(inner.height);
     let visible: Vec<TextLine> = app.visible().into_iter().cloned().collect();
@@ -252,6 +254,8 @@ fn draw_panel(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     } else if height > 0 && app.cursor >= app.offset + height {
         app.offset = app.cursor + 1 - height;
     }
+    // Nothing is left above while there is room for it.
+    app.offset = app.offset.min(visible.len().saturating_sub(height));
     let lines: Vec<Line> = visible
         .iter()
         .enumerate()
@@ -672,5 +676,114 @@ mod tests {
             effects,
             vec![crate::tui::app::Effect::Load(View::Module(Module::Infra))]
         );
+    }
+
+    /// A long message and what may be done after it, opened from its list.
+    fn conversation(text: &str) -> App {
+        use paapeos_core::presentation::ui::{Cell, Column, Command, Target};
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let place = Target::Conversation {
+            inbox: "chat".into(),
+            conversation: "a".into(),
+        };
+        let table = |rows| Screen {
+            module: Module::Apps,
+            title: "Ana".into(),
+            blocks: vec![UiBlock::Table {
+                title: String::new(),
+                note: None,
+                columns: vec![Column::text("When"), Column::text("From"), Column::text("")],
+                rows,
+            }],
+        };
+        let mut app = app();
+        app.update(Msg::Screen(
+            Module::Overview,
+            Ok(table(vec![vec![Cell::Open {
+                text: "Ana".into(),
+                target: place.clone(),
+            }]])),
+        ));
+        app.focus = Focus::Panel;
+        app.cursor = 1;
+        app.update(Msg::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+        app.update(Msg::Opened(
+            0,
+            place.clone(),
+            Ok(table(vec![
+                vec![
+                    Cell::text("2026-12-23 10:02"),
+                    Cell::text("Ana"),
+                    Cell::text(text),
+                ],
+                vec![
+                    Cell::Empty,
+                    Cell::Empty,
+                    Cell::Command {
+                        label: "Mark read".into(),
+                        command: Command::call("messages_read", serde_json::json!({})),
+                    },
+                ],
+            ])),
+        ));
+        app
+    }
+
+    #[test]
+    fn a_long_message_is_read_whole_and_the_highlight_stays_on_its_line() {
+        let words: Vec<String> = (0..60).map(|n| format!("word{n}")).collect();
+        let address = "x".repeat(150);
+        let mut app = conversation(&format!("{} {address}", words.join(" ")));
+        let last = |app: &App| app.visible()[app.cursor].plain();
+        for width in [60, 120, 60] {
+            let screen = render(&mut app, width, 40);
+            for word in &words {
+                // Whole, not the start of another.
+                let there = screen
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .any(|piece| piece == word);
+                assert!(there, "{word} at {width}: {screen}");
+            }
+            let long = screen.chars().filter(|c| *c == 'x').count();
+            assert!(long >= address.len(), "{long} at {width}: {screen}");
+            // On the button from the first draw on, wherever it went.
+            let at = app
+                .visible()
+                .iter()
+                .position(|line| line.action.is_some())
+                .unwrap();
+            if app.cursor == 0 {
+                app.cursor = at;
+            }
+            assert_eq!(app.cursor, at, "at {width}: {screen}");
+            assert!(last(&app).contains("Mark read"));
+        }
+        // A panel of 40 columns, as beside the list of modules.
+        app.fit(40);
+        let rows: Vec<String> = app.visible().iter().map(|line| line.plain()).collect();
+        assert!(rows.iter().all(|row| super::width(row) <= 40), "{rows:?}");
+        let text = rows.join(" ");
+        let there: Vec<&str> = text.split_whitespace().collect();
+        assert!(words.iter().all(|word| there.contains(&word.as_str())));
+        assert!(last(&app).contains("Mark read"));
+        render(&mut app, 60, 40);
+        // On a row of the message, still on the message.
+        app.cursor = 5;
+        assert!(last(&app).contains("word"));
+        render(&mut app, 120, 40);
+        assert!(last(&app).contains("word"), "{}", last(&app));
+        // Through the filter too, whose rows are fewer.
+        app.filter = "mark".into();
+        app.cursor = app.visible().len() - 1;
+        render(&mut app, 60, 40);
+        assert!(last(&app).contains("Mark read"));
+    }
+
+    #[test]
+    fn a_tab_is_drawn_as_it_was() {
+        let mut app = app();
+        let lines = app.page().unwrap().lines.clone();
+        render(&mut app, 24, 20);
+        assert_eq!(app.page().unwrap().lines, lines);
     }
 }

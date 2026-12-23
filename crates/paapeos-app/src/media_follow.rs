@@ -152,7 +152,8 @@ pub(crate) struct Looked<'a> {
 
 /// Each request with where it is now. An approved film takes the queue entry
 /// with its TMDB id, a series the one with its TVDB id: it is downloading or
-/// stuck with one, and being searched for without.
+/// stuck with one, and being searched for without, which
+/// [`only_what_was_read`] then holds against the queues that answered.
 fn join(tracked: Vec<(String, Tracked)>, fetching: &[Fetching]) -> Vec<Followed> {
     tracked
         .into_iter()
@@ -178,6 +179,10 @@ fn join(tracked: Vec<(String, Tracked)>, fetching: &[Fetching]) -> Vec<Followed>
                 tvdb: one.tvdb,
                 open: None,
                 picture,
+                seasons: one.seasons,
+                date: one.date,
+                subtitle: None,
+                can_cancel: false,
             };
             // Without the id a queue goes by, nothing says how far it is.
             let known = match one.kind {
@@ -215,6 +220,30 @@ fn join(tracked: Vec<(String, Tracked)>, fetching: &[Fetching]) -> Vec<Followed>
         .collect()
 }
 
+/// The kinds the queues that answered follow, and those of the ones that did
+/// not.
+#[derive(Default)]
+struct Read {
+    answered: Vec<Kind>,
+    silent: Vec<Kind>,
+}
+
+/// "Searching" is only true of a title when every queue that follows its kind
+/// was read, and there is one. Otherwise it is approved, and no more is known.
+fn only_what_was_read(items: &mut [Followed], read: &Read) {
+    for item in items {
+        if item.state != Progress::Searching {
+            continue;
+        }
+        if read.silent.contains(&item.kind) {
+            item.state = Progress::Approved;
+            item.reason = Some(Reason::ManagerUnreachable);
+        } else if !read.answered.contains(&item.kind) {
+            item.state = Progress::Approved;
+        }
+    }
+}
+
 impl Service {
     /// The newest requests of every request manager, each followed to where
     /// it is now. A source that does not answer is named in `errors` and the
@@ -237,6 +266,7 @@ impl Service {
         items.sort_by(|a, b| b.asked_at.cmp(&a.asked_at));
         items.truncate(NEWEST);
         self.find_opens(&mut items).await;
+        self.add_what_is_ours(who, &mut items).await;
 
         Ok(Following {
             can_request: self.can_request(who, device),
@@ -257,7 +287,7 @@ impl Service {
         }));
         let queues = join_all(self.providers.downloads.iter().map(|source| async move {
             let answer = tokio::time::timeout(self.limit, source.fetching()).await;
-            (source.source.clone(), answer)
+            (source.source.clone(), source.follows(), answer)
         }));
         let (asked, queues) = futures::join!(asked, queues);
 
@@ -276,12 +306,15 @@ impl Service {
             }
         }
         let mut fetching = Vec::new();
-        let mut unread = false;
-        for (source, answer) in queues {
+        let mut read = Read::default();
+        for (source, follows, answer) in queues {
             match answer {
-                Ok(Ok(found)) => fetching.extend(found),
+                Ok(Ok(found)) => {
+                    read.answered.extend(follows);
+                    fetching.extend(found);
+                }
                 _ => {
-                    unread = true;
+                    read.silent.extend(follows);
                     errors.push(Unanswered {
                         source,
                         error: "queue unavailable".into(),
@@ -291,15 +324,7 @@ impl Service {
         }
 
         let mut items = join(tracked, &fetching);
-        // "Searching" is only true when every queue there is was read.
-        if unread || self.providers.downloads.is_empty() {
-            for item in &mut items {
-                if item.state == Progress::Searching {
-                    item.state = Progress::Approved;
-                    item.reason = unread.then_some(Reason::ManagerUnreachable);
-                }
-            }
-        }
+        only_what_was_read(&mut items, &read);
         (items, errors)
     }
 
@@ -402,6 +427,8 @@ mod tests {
             asked_by: Some("ana".into()),
             asked_at: Some(format!("2026-12-{day:02}T18:00:00.000Z")),
             poster: false,
+            seasons: Vec::new(),
+            date: None,
         }
     }
 
@@ -578,7 +605,12 @@ mod tests {
         }
     }
 
-    struct Queue(Mutex<Option<Vec<Fetching>>>);
+    /// What a manager's queue holds, if it answers, and the kinds it follows.
+    struct Queue(Mutex<Option<Vec<Fetching>>>, &'static [Kind]);
+
+    fn films_queue(fetching: Option<Vec<Fetching>>) -> Arc<Queue> {
+        Arc::new(Queue(Mutex::new(fetching), &[Kind::Movie]))
+    }
 
     #[async_trait]
     impl DownloadProvider for Queue {
@@ -594,6 +626,9 @@ mod tests {
                 .unwrap()
                 .clone()
                 .ok_or_else(|| ProviderError::Unreachable("no route".into()))
+        }
+        fn follows(&self) -> &'static [Kind] {
+            self.1
         }
     }
 
@@ -653,7 +688,7 @@ mod tests {
     #[tokio::test]
     async fn a_film_is_followed_from_asked_to_what_opens_it() {
         let asks = Arc::new(Asks(Mutex::new(None), "asks"));
-        let queue = Arc::new(Queue(Mutex::new(Some(Vec::new()))));
+        let queue = films_queue(Some(Vec::new()));
         let films = Arc::new(Films::default());
         let service = lab(&asks, &queue, &films);
         let set = |state, fetching: Vec<Fetching>| {
@@ -693,7 +728,7 @@ mod tests {
             "asks",
         ));
         let other = Arc::new(Asks(Mutex::new(None), "other"));
-        let queue = Arc::new(Queue(Mutex::new(None)));
+        let queue = films_queue(None);
         let providers = Providers {
             requests: vec![
                 Sourced::new("asks", asks.clone()),
@@ -730,6 +765,64 @@ mod tests {
         );
     }
 
+    /// The state and the reason of an approved film and of an approved series,
+    /// with these queues, and how many sources did not answer.
+    async fn approved_with(queues: &[Arc<Queue>]) -> ([(Progress, Option<Reason>); 2], usize) {
+        let asks = Arc::new(Asks(
+            Mutex::new(Some(vec![
+                asked("1", Kind::Movie, Progress::Approved, 2),
+                asked("2", Kind::Tv, Progress::Approved, 1),
+            ])),
+            "asks",
+        ));
+        let providers = Providers {
+            requests: vec![Sourced::new("asks", asks)],
+            downloads: queues
+                .iter()
+                .map(|queue| Sourced::new("queue", queue.clone() as Arc<dyn DownloadProvider>))
+                .collect(),
+            ..Providers::default()
+        };
+        let service = Service::new(providers, Vec::new(), Duration::from_millis(200));
+        let found = followed(&service).await;
+        let said = |at: usize| (found.items[at].state, found.items[at].reason);
+        ([said(0), said(1)], found.errors.len())
+    }
+
+    #[tokio::test]
+    async fn searching_is_said_only_by_who_follows_that_kind() {
+        const APPROVED: (Progress, Option<Reason>) = (Progress::Approved, None);
+        const SEARCHING: (Progress, Option<Reason>) = (Progress::Searching, None);
+        const UNKNOWN: (Progress, Option<Reason>) =
+            (Progress::Approved, Some(Reason::ManagerUnreachable));
+        let queue = |answers: bool, follows: &'static [Kind]| {
+            Arc::new(Queue(Mutex::new(answers.then(Vec::new)), follows))
+        };
+        // A download client knows no titles, whether it answers or not.
+        let client = queue(true, &[]);
+        assert_eq!(approved_with(&[client]).await, ([APPROVED, APPROVED], 0));
+        let silent = queue(false, &[]);
+        assert_eq!(
+            approved_with(std::slice::from_ref(&silent)).await,
+            ([APPROVED, APPROVED], 1)
+        );
+        // The manager of series knows no films.
+        let series = queue(true, &[Kind::Tv]);
+        assert_eq!(
+            approved_with(&[silent, series]).await,
+            ([APPROVED, SEARCHING], 1)
+        );
+        let series = queue(false, &[Kind::Tv]);
+        assert_eq!(approved_with(&[series]).await, ([APPROVED, UNKNOWN], 1));
+        // The film may be in the queue of the one that is silent.
+        let two = [queue(true, &[Kind::Movie]), queue(false, &[Kind::Movie])];
+        assert_eq!(approved_with(&two).await, ([UNKNOWN, APPROVED], 1));
+        // One that has it says so, whatever the other does.
+        let has = films_queue(Some(vec![film(Some(37), None)]));
+        let (found, _) = approved_with(&[has, queue(false, &[Kind::Movie])]).await;
+        assert_eq!(found[0], (Progress::Downloading, None));
+    }
+
     #[tokio::test]
     async fn the_newest_fifty_are_listed_newest_first_to_who_signed_in() {
         let many = (1..=28)
@@ -740,7 +833,7 @@ mod tests {
         let asks = Arc::new(Asks(Mutex::new(Some(many)), "asks"));
         let service = lab(
             &asks,
-            &Arc::new(Queue(Mutex::new(Some(Vec::new())))),
+            &films_queue(Some(Vec::new())),
             &Arc::new(Films::default()),
         );
         let found = followed(&service).await;

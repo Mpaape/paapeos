@@ -68,7 +68,7 @@ impl Service {
             return (404, screens::refused(tx, "settings.not_here"));
         };
         // Nothing below names what is hidden from the reader (ADR 49).
-        let current = self.cut_version(settings.current());
+        let current = self.cut_version(tx.asker, settings.current());
         let merged = self.cut_settings(settings.merged());
         let file = self.cut_settings(settings.file().clone());
         let ignored = self.cut_reason(settings.ignored());
@@ -117,8 +117,10 @@ impl Service {
             }
             SettingsPart::History => match settings.history().await {
                 Ok(versions) => {
-                    let versions: Vec<_> =
-                        versions.into_iter().map(|v| self.cut_version(v)).collect();
+                    let versions: Vec<_> = versions
+                        .into_iter()
+                        .map(|v| self.cut_version(tx.asker, v))
+                        .collect();
                     (200, screens::history(tx, &basis, &versions))
                 }
                 Err(error) => (503, screens::refused(tx, &error.to_string())),

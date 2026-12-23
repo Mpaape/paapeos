@@ -8,8 +8,9 @@ version = "0.1.0"
 name = "@name@"
 section = "apps"
 icon = "apps"
-levels = ["shortcut", "health", "screen"]
-paapeos = ">=0.10.0"
+audience = "member"
+levels = ["shortcut", "health", "screen", "actions"]
+paapeos = ">=@paapeos@"
 @license@
 [entry]
 kind = "http"
@@ -23,4 +24,22 @@ id = "hello"
 placement = "section"
 title = "@name@"
 screen = "hello"
-blocks = ["notice"]
+blocks = ["notice", "table"]
+
+# What a person of the house may do here, once an operator granted it. About
+# their own data and with the action that takes it back, it asks no question.
+[[actions]]
+id = "wave"
+label = "Wave"
+role = "member"
+undo = "unwave"
+personal = true
+audit = { verb = "hello.wave", target = "a wave" }
+
+[[actions]]
+id = "unwave"
+label = "Take it back"
+role = "member"
+undo = "wave"
+personal = true
+audit = { verb = "hello.unwave", target = "a wave" }

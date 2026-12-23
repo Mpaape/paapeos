@@ -1159,6 +1159,46 @@ fn walk_member(browser: &mut Browser, base: &str, size: &str, phone: bool, own: 
     browser.nothing_went_wrong(&format!("{size}: search"));
 }
 
+/// A series asked for season by season, and a request that can be taken back.
+fn walk_requests(browser: &mut Browser, base: &str, size: &str) {
+    let step = |browser: &mut Browser, name: &str, condition: &str| {
+        browser.wait_for(name, condition);
+        let wide = browser.eval(
+            "[document.documentElement, document.querySelector('#wins .wb')].some(e => e.scrollWidth > e.clientWidth + 1)",
+        );
+        assert_eq!(wide, false, "{size}: {name} is wider than its window");
+        browser.shot(&format!("{size}-requests-{name}"));
+    };
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    open_window(browser, "place:media_requests");
+    step(
+        browser,
+        "list",
+        "document.querySelector('#wins .c-row .cw > .btn')",
+    );
+    browser.click("cancelling", "#wins .c-row .cw > .btn");
+    step(
+        browser,
+        "question",
+        "document.querySelector('#wins .cw .confirm').textContent.includes('is not deleted')",
+    );
+    browser.click("not now", "#wins .cw .confirm .btn:not(.danger)");
+    browser.eval(
+        "document.querySelector('#wins input[name=q]').value = 'series'; document.querySelector('#wins .frm button').click()",
+    );
+    browser.click("the series", "#wins .lnk[data-kind='media_wanted']");
+    step(
+        browser,
+        "seasons",
+        "document.querySelectorAll('#wins .many input[type=checkbox]:checked').length === 3",
+    );
+    browser.click("one season less", "#wins .many label:nth-of-type(2)");
+    let sent = browser.eval("document.querySelector('#wins input[name=seasons]').value");
+    assert_eq!(sent, "2,4", "{size}: the seasons chosen");
+    browser.nothing_went_wrong(&format!("{size}: asking for a series"));
+}
+
 /// The window of `open`, asked of the shell as its icon would.
 fn open_window(browser: &mut Browser, open: &str) {
     let open = serde_json::to_string(open).expect("a string");
@@ -1824,6 +1864,7 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     for (size, width, height, phone) in sizes {
         browser.emulate(width, height, phone, false);
         walk_failures(&mut browser, &lab.url, size);
+        walk_requests(&mut browser, &lab.url, size);
         walk_converter(&mut browser, &lab.url, size);
         walk_sending(&mut browser, &lab.url, size, &lab.token);
         for dark in [false, true] {

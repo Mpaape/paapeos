@@ -485,6 +485,25 @@ async fn a_member_signs_in_and_gets_the_same_session_a_token_gives() {
 }
 
 #[tokio::test]
+async fn a_member_the_provider_signs_in_lands_on_a_page_they_may_open() {
+    let store = Arc::new(MemoryStore::default());
+    let fake = Arc::new(Fake::new());
+    let raw = format!("{OIDC}member_groups = [\"kids\"]\n");
+    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200));
+    let server = router(state_from(&raw, &store, &fake, true, service));
+    // Pressed on the sign-in page itself: no page was asked for.
+    let (url, state) = start(&server, "/").await;
+    let token = fake.id_token(&param(&url, "nonce"), json!(["kids"]), "alex");
+    let back = come_back(&server, &fake, &url, &state, token).await;
+    let cookie = pair(&back.set_cookie(auth::SESSION_COOKIE).expect("a session"));
+    assert_eq!(whoami(&server, &cookie).await["role"], "member");
+    let to = back.header("refresh").strip_prefix("0;url=").unwrap();
+    assert_ne!(to, "/", "a member's home is not the overview");
+    let home = call(&server, "GET", to, &[("cookie", &cookie)], "").await;
+    assert_eq!(home.status, StatusCode::OK, "{to}: {}", home.body);
+}
+
+#[tokio::test]
 async fn signing_in_again_with_the_provider_ends_the_session_the_browser_had() {
     let store = Arc::new(MemoryStore::default());
     let fake = Arc::new(Fake::new());

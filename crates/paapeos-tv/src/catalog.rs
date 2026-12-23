@@ -383,6 +383,8 @@ impl Title {
                 (Some(series), None) => format!("{series}: {}", self.title),
                 (None, _) => self.title.clone(),
             },
+            episode: self.kind == Kind::Episode,
+            begun: self.begun(),
         }
     }
 
@@ -979,7 +981,9 @@ mod tests {
                 source: "films".into(),
                 library: "2".into(),
                 item: "812".into(),
-                title: "A Series, S2 E3".into()
+                title: "A Series, S2 E3".into(),
+                episode: true,
+                begun: Some(312),
             })
         );
         let kinds: Vec<_> = begun

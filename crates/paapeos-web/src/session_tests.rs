@@ -2342,23 +2342,27 @@ async fn server_with_people_and(
     roster: &str,
     providers: Providers,
 ) -> Router {
-    let settings: auth::AuthSettings = toml::from_str(&both_tokens()).unwrap();
+    let as_is = |auth: Auth| auth;
+    server_of(store, &both_tokens(), as_is, roster, providers).await
+}
+
+/// A server that keeps its sessions in `store`, with the tokens of `raw`, an
+/// `[auth]` section, and the people of `roster`.
+async fn server_of(
+    store: &Arc<MemoryStore>,
+    raw: &str,
+    with: impl FnOnce(Auth) -> Auth,
+    roster: &str,
+    providers: Providers,
+) -> Router {
+    let settings: auth::AuthSettings = toml::from_str(raw).unwrap();
     let auth =
         Auth::from_settings(&settings)
             .unwrap()
             .with_sessions(store.clone(), store.clone(), true);
+    let auth = with(auth);
     let mut table: toml::Table = toml::from_str(roster).unwrap();
-    let tokens: Vec<toml::Value> = [("phone", "operator"), ("tv", "viewer")]
-        .into_iter()
-        .map(|(name, role)| {
-            let mut entry = toml::Table::new();
-            entry.insert("name".into(), name.into());
-            entry.insert("role".into(), role.into());
-            toml::Value::Table(entry)
-        })
-        .collect();
-    let mut auth_table = toml::Table::new();
-    auth_table.insert("tokens".into(), toml::Value::Array(tokens));
+    let auth_table: toml::Table = toml::from_str(raw).unwrap();
     table.insert("auth".into(), toml::Value::Table(auth_table));
     auth.set_roster(paapeos_core::roster::Roster::from_table(&table).unwrap());
     let bus = Arc::new(
@@ -2727,6 +2731,8 @@ async fn media_requests_are_followed_over_the_api() {
                 asked_by: Some("ana".into()),
                 asked_at: Some("2026-12-20T18:00:00Z".into()),
                 poster: true,
+                seasons: Vec::new(),
+                date: None,
             }])
         }
     }
@@ -2780,7 +2786,8 @@ async fn media_requests_are_followed_over_the_api() {
                 "year": "2024", "state": "downloading", "percent": 37, "eta_secs": 1260,
                 "reason": null, "detail": null, "asked_by": "ana",
                 "asked_at": "2026-12-20T18:00:00Z", "tmdb": 603, "tvdb": null, "open": null,
-                "picture": "/api/v1/media/requests/asks/picture/movie-603?kind=poster&width=320"
+                "picture": "/api/v1/media/requests/asks/picture/movie-603?kind=poster&width=320",
+                "can_cancel": false
             }],
             "errors": [{"source": "series-manager", "error": "queue unavailable"}]
         })

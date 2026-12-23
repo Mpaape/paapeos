@@ -548,6 +548,94 @@ fn an_allow_list_is_refused_where_the_client_address_is_lost() {
     assert_eq!(allow_list_refusal(&[r]), None);
 }
 
+/// Every refusal, with the names it carries. The match is here so that a new
+/// one does not compile until somebody comes and adds it to the list too.
+fn refusals() -> Vec<(Refusal, Vec<&'static str>)> {
+    let route = || "media/player".to_string();
+    let object = || "Ingress media/player".to_string();
+    let all = vec![
+        Refusal::ClientAddressNotPreserved { route: route() },
+        Refusal::ClientAddressNotKnown { route: route() },
+        Refusal::NoHouseNetworks,
+        Refusal::NoVpnNetworks,
+        Refusal::NotFound,
+        Refusal::Off,
+        Refusal::ProxyNotSupported { route: route() },
+        Refusal::SeveralSources {
+            sources: vec!["cluster".into(), "edge".into()],
+        },
+        Refusal::WiderThanDeclared {
+            declared: Reach::Vpn,
+        },
+        Refusal::NotOurs { object: object() },
+        Refusal::Shared { object: object() },
+        Refusal::HostNetwork {
+            pod: "media/player-0".into(),
+        },
+        Refusal::RoutesNotKnown,
+        Refusal::NoOwnAddress,
+        Refusal::DeclarationsNotKnown,
+    ];
+    all.into_iter()
+        .map(|refusal| {
+            let names = match &refusal {
+                Refusal::ClientAddressNotPreserved { .. }
+                | Refusal::ClientAddressNotKnown { .. }
+                | Refusal::ProxyNotSupported { .. } => vec!["media/player"],
+                Refusal::SeveralSources { .. } => vec!["cluster", "edge"],
+                Refusal::WiderThanDeclared { .. } => vec!["VPN"],
+                Refusal::NotOurs { .. } | Refusal::Shared { .. } => vec!["Ingress media/player"],
+                Refusal::HostNetwork { .. } => vec!["media/player-0"],
+                Refusal::NoHouseNetworks
+                | Refusal::NoVpnNetworks
+                | Refusal::NotFound
+                | Refusal::Off
+                | Refusal::RoutesNotKnown
+                | Refusal::NoOwnAddress
+                | Refusal::DeclarationsNotKnown => vec![],
+            };
+            (refusal, names)
+        })
+        .collect()
+}
+
+#[test]
+fn every_refusal_says_why_in_every_language_with_the_names_it_carries() {
+    use crate::presentation::i18n::{I18n, Lang};
+    let texts = I18n::load().unwrap();
+    let all = refusals();
+    let slugs: std::collections::BTreeSet<&str> = all.iter().map(|(r, _)| r.slug()).collect();
+    assert_eq!(slugs.len(), all.len(), "each once");
+    for lang in Lang::ALL {
+        // A sentence without its refusal is one nobody can read.
+        let written = texts
+            .keys(lang)
+            .iter()
+            .filter(|key| key.starts_with("security.refusal."))
+            .count();
+        assert_eq!(written, all.len(), "{lang:?}");
+        for (refusal, names) in &all {
+            let slug = refusal.slug();
+            assert!(
+                texts.has(lang, &format!("security.refusal.{slug}")),
+                "{lang:?} {slug}"
+            );
+            let said = refusal.sentence(&texts, lang);
+            assert!(!said.contains(slug) || slug == "off", "{lang:?}: {said}");
+            assert!(
+                said.ends_with('.') && !said.contains('{'),
+                "{lang:?}: {said}"
+            );
+            for name in names {
+                assert!(said.contains(name), "{lang:?} {slug} lacks {name}: {said}");
+            }
+            // What programs read stays as it was.
+            let sent = serde_json::to_value(refusal).unwrap();
+            assert_eq!(sent["refusal"], slug);
+        }
+    }
+}
+
 #[test]
 fn the_profile_is_signed_with_a_certificate_and_its_key_or_not_at_all() {
     let read = |keys: &str| crate::config::Config::from_toml(&format!("[exposure]\n{keys}"));

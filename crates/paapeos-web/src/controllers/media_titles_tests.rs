@@ -155,6 +155,8 @@ impl RequestProvider for Asks {
             asked_by: None,
             asked_at: None,
             poster: true,
+            seasons: Vec::new(),
+            date: None,
         }])
     }
     async fn wanted_picture(

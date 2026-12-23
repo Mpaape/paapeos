@@ -28,13 +28,24 @@ struct TitleArguments {
     kind: Kind,
     id: u64,
     all_seasons: Option<bool>,
+    seasons: Option<Vec<u32>>,
+    subtitle: Option<String>,
     confirm: Option<bool>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CancelArguments {
+    request: String,
+    confirm: Option<bool>,
+}
+
+/// The texts the answers of actions are written from.
+pub(super) static TEXTS: LazyLock<Option<I18n>> = LazyLock::new(|| I18n::load().ok());
+
 /// The sentence `key` of `locales/`, in the language of the tag `lang`, with
 /// each `{name}` filled.
-fn say(lang: &str, key: &str, values: &[(&str, &str)]) -> String {
-    static TEXTS: LazyLock<Option<I18n>> = LazyLock::new(|| I18n::load().ok());
+pub(super) fn say(lang: &str, key: &str, values: &[(&str, &str)]) -> String {
     let lang = Lang::parse(lang).unwrap_or(Lang::En);
     let mut text = match TEXTS.as_ref() {
         Some(texts) => texts.t(lang, key).to_string(),
@@ -83,8 +94,10 @@ impl Service {
             kind: asked.kind,
             confirm: asked.confirm.unwrap_or(false),
             all_seasons: asked.all_seasons.unwrap_or(false),
+            seasons: asked.seasons,
+            subtitle: asked.subtitle,
         };
-        let state = self
+        let done = self
             .request_media(actor, None, &asked.source, &selection)
             .await
             .map_err(|why| {
@@ -103,25 +116,75 @@ impl Service {
                     RequestError::Missing => {
                         (ErrorKind::NotFound, "source", "media.ask.unknown_source")
                     }
-                    RequestError::Upstream => (ErrorKind::Failed, "", "media.ask.unanswered"),
+                    RequestError::Language => {
+                        (ErrorKind::Invalid, "subtitle", "media.ask.language")
+                    }
+                    RequestError::Upstream | RequestError::Finished => {
+                        (ErrorKind::Failed, "", "media.ask.unanswered")
+                    }
                     RequestError::Action(error) => return self.ask_stopped(error, lang),
                 };
                 refusal(kind, needs, say(lang, key, &[]))
             })?;
         let name = self.asked_name(&asked.source, &selection).await;
-        let key = match state {
+        let key = match done.state {
             Availability::Missing | Availability::Requested => "media.ask.requested",
             Availability::Partial => "media.ask.partial",
             Availability::Available => "media.ask.available",
         };
-        let detail = match name {
+        let mut detail = match name {
             Some(name) => say(lang, key, &[("title", &name)]),
             None => say(lang, &format!("{key}_unnamed"), &[]),
         };
+        if let Some(code) = &done.subtitle {
+            let name = language(lang, code);
+            detail.push(' ');
+            detail.push_str(&say(
+                lang,
+                "media.ask.with_subtitle",
+                &[("language", &name)],
+            ));
+        }
+        let mut result = json!(done);
+        result["id"] = selection.id.into();
         Ok(Ran {
             state: OperationState::Succeeded,
             detail: Some(detail),
-            result: Some(json!({ "id": selection.id, "state": state })),
+            result: Some(result),
+        })
+    }
+
+    /// Takes a request back (`media_request_cancel`).
+    pub(super) async fn run_media_request_cancel(
+        &self,
+        actor: &Principal,
+        arguments: Map<String, Value>,
+        lang: &str,
+    ) -> Result<Ran, Refused> {
+        let asked: CancelArguments = read(&arguments)?;
+        // As the requests give it: `<source>/<request id>`. Without a slash it
+        // is no request, and is answered as one that does not exist.
+        let (source, request) = asked.request.split_once('/').unwrap_or_default();
+        self.cancel_media_request(actor, source, request, asked.confirm.unwrap_or(false))
+            .await
+            .map_err(|why| {
+                let (kind, needs, key) = match why {
+                    RequestError::Invalid => {
+                        (ErrorKind::Invalid, "confirm", "media.cancel.unconfirmed")
+                    }
+                    RequestError::Missing | RequestError::Forbidden | RequestError::Language => {
+                        (ErrorKind::NotFound, "request", "media.cancel.unknown")
+                    }
+                    RequestError::Finished => (ErrorKind::Conflict, "", "media.cancel.finished"),
+                    RequestError::Upstream => (ErrorKind::Failed, "", "media.cancel.unanswered"),
+                    RequestError::Action(error) => return self.ask_stopped(error, lang),
+                };
+                refusal(kind, needs, say(lang, key, &[]))
+            })?;
+        Ok(Ran {
+            state: OperationState::Succeeded,
+            detail: Some(say(lang, "media.cancel.done", &[])),
+            result: Some(json!({ "request": asked.request })),
         })
     }
 
@@ -201,7 +264,9 @@ impl Service {
                         "source",
                         "media.subtitle_ask.unknown_source",
                     ),
-                    RequestError::Upstream => (ErrorKind::Failed, "", "media.subtitle_ask.failed"),
+                    RequestError::Upstream | RequestError::Language | RequestError::Finished => {
+                        (ErrorKind::Failed, "", "media.subtitle_ask.failed")
+                    }
                     RequestError::Action(error) => return self.ask_stopped(error, lang),
                 };
                 refusal(kind, needs, say(lang, key, &[]))

@@ -17,9 +17,10 @@ pub(super) const OFFERED: bool = true;
 const AGAIN_MS: i32 = 20_000;
 
 /// How often a title's page asks how a search for a subtitle goes, and how
-/// many times: two minutes of it.
+/// many times: a little longer than the two minutes the server gives one, so
+/// that its last word is heard.
 const SUBTITLE_MS: i32 = 10_000;
-const SUBTITLE_TRIES: u32 = 12;
+const SUBTITLE_TRIES: u32 = 15;
 
 /// Where the television remembers which requests had arrived.
 const SEEN_KEY: &str = "paapeos-tv-arrived";
@@ -57,7 +58,14 @@ pub(super) fn announce(app: &mut App) {
 
 async fn ask(server: &str, credential: Option<&str>) -> Result<Following, net::Failure> {
     let url = format!("{server}/api/v1/media/requests");
-    net::json("GET", &url, None, credential).await
+    let answer = net::json::<Following>("GET", &url, None, credential).await;
+    answer.map(|following| following.to_come(&today()))
+}
+
+/// Today, as the server writes a day.
+pub(super) fn today() -> String {
+    let now = String::from(js_sys::Date::new_0().to_iso_string());
+    now.chars().take(10).collect()
 }
 
 /// Takes an answer: what is new in it is remembered and told.
@@ -189,20 +197,24 @@ fn draw(app: &mut App, bands: Vec<Band>) {
         .focus
         .position()
         .filter(|_| app.drawn == app.shown)
-        .and_then(|at| {
-            let item = app.bands.get(at.row)?.items().get(at.column)?;
-            Some(item.title.clone())
-        });
+        .and_then(|at| request_of(app.bands.get(at.row)?.items().get(at.column)?));
     app.landed(bands);
-    let Some(title) = on else { return };
+    // By what identifies it: a film and a series may share a title.
+    let Some(id) = on else { return };
     let card = app
         .bands
         .iter()
-        .position(|band| band.items().first().is_some_and(|i| i.title == title));
+        .position(|band| band.items().first().and_then(request_of).as_ref() == Some(&id));
     if let Some(row) = card {
         app.focus.go(crate::focus::Position { row, column: 0 });
         app.show_focus();
     }
+}
+
+/// The request a card is of.
+fn request_of(item: &crate::page::Item) -> Option<String> {
+    let id = &item.standing.as_ref()?.id;
+    (!id.is_empty()).then(|| id.clone())
 }
 
 /// The subtitles of the title on the screen, with the page they are under.
@@ -214,6 +226,8 @@ struct Subtitling {
     listing: Listing,
     page: Vec<Band>,
     polling: bool,
+    /// How many more times the search is asked about.
+    tries: u32,
 }
 
 fn subtitling<R>(shown: u32, work: impl FnOnce(&mut Subtitling) -> R) -> Option<R> {
@@ -253,6 +267,7 @@ pub(super) async fn subtitles(
         listing,
         page,
         polling: false,
+        tries: SUBTITLE_TRIES,
     }));
     redraw(shown);
     if searching {
@@ -276,7 +291,8 @@ fn redraw(shown: u32) {
     });
 }
 
-/// Asks what became of a search, until it ends or two minutes went by.
+/// Asks what became of a search, until it ends or its tries are over. Asking
+/// for another language meanwhile gives it all of them again.
 async fn poll(shown: u32) {
     // One at a time for a page.
     let Some(Some((server, credential, work))) = subtitling(shown, |state| {
@@ -287,7 +303,12 @@ async fn poll(shown: u32) {
     }) else {
         return;
     };
-    for _ in 0..SUBTITLE_TRIES {
+    while subtitling(shown, |state| {
+        state.polling = state.tries > 0;
+        state.tries = state.tries.saturating_sub(1);
+        state.polling
+    }) == Some(true)
+    {
         js::sleep(SUBTITLE_MS).await;
         if with(|app| app.shown != shown) != Some(false) {
             return;
@@ -296,13 +317,14 @@ async fn poll(shown: u32) {
             continue;
         };
         let searching = answer.searching();
-        subtitling(shown, |state| state.listing = answer);
+        subtitling(shown, |state| {
+            state.listing = answer;
+            if !searching {
+                state.tries = 0;
+            }
+        });
         redraw(shown);
-        if !searching {
-            break;
-        }
     }
-    subtitling(shown, |state| state.polling = false);
 }
 
 /// Asks a subtitle manager for a language of the title on the screen.
@@ -320,6 +342,7 @@ pub(super) fn ask_subtitle(source: String, language: String) {
         (!asked).then(|| {
             let before = state.listing.clone();
             state.listing.began(&source, &language);
+            state.tries = SUBTITLE_TRIES;
             let url = format!(
                 "{}/api/v1/media/subtitles/{}",
                 state.server,
@@ -335,7 +358,11 @@ pub(super) fn ask_subtitle(source: String, language: String) {
     spawn_local(async move {
         let answer = net::text("POST", &url, Some(&body), credential.as_deref(), None).await;
         let why = match answer {
-            Ok((200..=299, _)) => return poll(shown).await,
+            Ok((200..=299, _)) => {
+                // An answer from before may have ended the tries.
+                subtitling(shown, |state| state.tries = SUBTITLE_TRIES);
+                return poll(shown).await;
+            }
             Ok((status, body)) => net::Failure::Status(status, body),
             Err(failure) => failure,
         };

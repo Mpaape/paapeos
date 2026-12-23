@@ -185,7 +185,12 @@ impl MediaProvider for Jellyfin {
                 Some(types) => self.count(&id, types).await,
                 None => None,
             };
-            Library { title, kind, items }
+            Library {
+                id: Some(id),
+                title,
+                kind,
+                items,
+            }
         });
         Ok(join_all(libraries).await)
     }
@@ -208,6 +213,10 @@ impl MediaProvider for Jellyfin {
 
     fn player_apps(&self) -> Vec<PlayerApp> {
         self.apps.clone()
+    }
+
+    fn application(&self) -> Option<String> {
+        Some("Jellyfin".into())
     }
 
     fn title_page(&self, item: &str) -> Option<String> {
@@ -494,6 +503,7 @@ mod tests {
             .iter()
             .map(|l| (l.title.as_str(), l.items))
             .collect();
+        assert!(libraries.iter().all(|library| library.id.is_some()));
         assert_eq!(
             items,
             [

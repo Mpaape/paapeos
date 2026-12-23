@@ -62,8 +62,13 @@ enum Media {
     /// request for a subtitle and says nothing of them after one. `/break`
     /// makes what it says of requests unreadable.
     Late,
+    /// A house whose server tells what can be chosen of a title before it is
+    /// asked for, and takes a request back.
+    Asking,
     /// All of the house, with its games and its gaming computers.
     Games,
+    /// The same, whose games wait for `/release`.
+    LateGames,
     /// The same, where one game was played yesterday and somebody sends
     /// others here: `/send/steam` a computer's, `/send/castle` one of the
     /// library, and `/late` ends the time to answer.
@@ -83,8 +88,9 @@ struct Told {
     released: AtomicBool,
     broken: AtomicBool,
     approved: AtomicBool,
-    closed: AtomicBool,
+    cancelled: AtomicBool,
     converter: Mutex<house::Converter>,
+    closed: AtomicBool,
     /// The game that waits for an answer here.
     sent: Mutex<Option<&'static str>>,
     /// This television asked for what was sent to it.
@@ -200,6 +206,26 @@ fn following(path: &str, post: bool, told: &Told) -> Option<String> {
     })
 }
 
+/// The routes of a server that lets seasons and a subtitle be chosen.
+fn asking(path: &str, verb: &str, told: &Told) -> Option<String> {
+    let route = path.split('?').next().unwrap_or(path);
+    Some(match (verb, route) {
+        ("GET", "/api/v1/media/search") => house::everywhere_told(),
+        ("GET", "/api/v1/media/requests") => {
+            house::asked_for(told.cancelled.load(Ordering::SeqCst))
+        }
+        ("GET", "/api/v1/media/requests/asks/title/tv-1") => house::askable(),
+        ("POST", "/api/v1/media/requests/asks") => {
+            r#"{"id":1,"state":"requested","request":"asks/1"}"#.to_owned()
+        }
+        ("DELETE", "/api/v1/media/requests/asks/1") => {
+            told.cancelled.store(true, Ordering::SeqCst);
+            String::new()
+        }
+        _ => return None,
+    })
+}
+
 /// Serves the files of `dist` and the answers about media. Any other path
 /// is `404`, which is what a server that is not paapeOS answers.
 fn serve(dist: PathBuf, media: Media) -> (u16, Posted) {
@@ -250,8 +276,14 @@ fn watching(path: &str, body: &str) -> Option<&'static str> {
         "/api/v1/media/watch/w_three" => {
             r#"{"state":"open","player":{"id":"p2","name":"Bedroom"},"reason":"unconfirmed","players":[]}"#
         }
+        "/api/v1/media/watch/w_alone" => {
+            r#"{"state":"open","player":null,"reason":"several","players":[{"id":"p9","name":"Attic"}]}"#
+        }
         "/api/v1/media/watch/w_two" => {
             r#"{"state":"open","player":null,"reason":"several","players":[{"id":"p1","name":"Living room","product":"Films"},{"id":"p2","name":"Bedroom","product":"Films"}]}"#
+        }
+        "/api/v1/media/catalog/films/play" => {
+            r#"{"path":"/api/v1/media/stream/a_12","cookie":"paapeos_media=abc-123","expires_in":60}"#
         }
         _ => return None,
     })
@@ -317,9 +349,27 @@ fn answer(
         _ if media == Media::Late => {
             late(path, line.starts_with("POST "), told).or_else(|| house::answer(path))
         }
+        _ if media == Media::Asking => {
+            let verb = line.split(' ').next().unwrap_or_default();
+            asking(path, verb, told).or_else(|| house::answer(path))
+        }
         _ if media == Media::Consoles => consoles(path, &sent, told),
         _ if media == Media::Sent => {
             sending(path, &sent, line.starts_with("POST "), signed_in, told)
+        }
+        "/release" if media == Media::LateGames => {
+            told.released.store(true, Ordering::SeqCst);
+            Some("{}".to_owned())
+        }
+        _ if media == Media::LateGames => {
+            let started = Instant::now();
+            while path == "/api/v1/games/ui"
+                && !told.released.load(Ordering::SeqCst)
+                && started.elapsed() < PATIENCE
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            house::games(path).or_else(|| house::answer(path))
         }
         _ if media == Media::Games => house::games(path).or_else(|| house::answer(path)),
         "/api/v1/media/home" if media == Media::FilmHouse => Some(house::home_with_a_film()),
@@ -2137,6 +2187,141 @@ fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
 }
 
 #[test]
+fn seasons_and_a_subtitle_are_chosen_and_a_request_is_taken_back() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let down = Arc::new(AtomicBool::new(false));
+    let (port, posted) = serve_while(PathBuf::from(dist), Media::Asking, down.clone());
+    let mut browser = Browser::start(&chromium, "asking");
+    let server = format!("http://127.0.0.1:{port}");
+    let page = format!("{server}/index.html?server={server}");
+    let place = |name: &str| {
+        let name = format!(r#"data-place="{name}""#);
+        move |document: &str| document.contains(&name)
+    };
+    browser.open(&page);
+    browser.wait_for("the home", place("home"));
+    let credential =
+        format!("localStorage.setItem('paapeos-tv-credential:{server}', 'a-credential')");
+    browser.evaluate(&credential);
+    browser.open(&page);
+    browser.wait_for("the home, signed in", |document| {
+        document.contains("Requests on their way")
+    });
+
+    // The search, while the house does not answer: it is asked again by
+    // itself, and the answers do not take the focus then.
+    browser.on("item-1-0");
+    browser.go(UP, "item-0-0");
+    for column in 1..5 {
+        browser.go(RIGHT, &format!("item-0-{column}"));
+    }
+    browser.press(ENTER);
+    browser.on("item-3-0");
+    browser.press(ENTER);
+    browser.press(ENTER);
+    for row in 4..11 {
+        browser.go(DOWN, &format!("item-{row}-0"));
+    }
+    down.store(true, Ordering::SeqCst);
+    browser.press(ENTER);
+    browser.wait_for("the search that failed", |document| {
+        document.contains("(T-NET-000)")
+    });
+    down.store(false, Ordering::SeqCst);
+    let found = browser.wait_for("the answers, by themselves", |document| {
+        document.contains("To ask for")
+    });
+    assert!(found.contains("Ask for other seasons"), "{found}");
+    browser.on("item-10-0");
+
+    // Only what is missing can be chosen, and only that is sent.
+    browser.go(RIGHT, "item-11-0");
+    browser.go(DOWN, "item-12-0");
+    browser.press(ENTER);
+    let choice = browser.wait_for("what can be chosen", |document| {
+        document.contains("Every season</h3>")
+    });
+    for words in [
+        "Next episode: 14 January 2099",
+        "In the house: Season 1",
+        "Already asked for: Season 2",
+        "Season 4</h3>",
+        "Portuguese</h3>",
+        ">Request</h3>",
+    ] {
+        assert!(choice.contains(words), "{words}: {choice}");
+    }
+    assert!(!choice.contains("Season 1</h3>"), "{choice}");
+    browser.shot("tv-choosing.png");
+    browser.on("item-2-0");
+    browser.go(RIGHT, "item-2-1");
+    browser.go(RIGHT, "item-2-2");
+    browser.press(ENTER);
+    browser.on("item-2-2");
+    browser.go(DOWN, "item-3-0");
+    browser.go(RIGHT, "item-3-1");
+    browser.press(ENTER);
+    browser.shot("tv-chosen.png");
+    browser.go(DOWN, "item-4-0");
+    browser.go(RIGHT, "item-4-1");
+    browser.press(ENTER);
+    browser.wait_for("that it was asked for", |document| {
+        document.contains("Requested")
+    });
+    let sent = posted.lock().expect("what was posted").pop();
+    let sent: serde_json::Value = serde_json::from_str(&sent.expect("a request")).expect("JSON");
+    assert_eq!(
+        sent,
+        serde_json::json!({"id": 1, "kind": "tv", "confirm": true, "seasons": [3], "subtitle": "pt"})
+    );
+
+    // On the requests: the seasons, the date and the subtitle, and the way
+    // back out of it, asked first.
+    browser.open(&page);
+    browser.wait_for("the home once more", |document| {
+        document.contains("Requests on their way")
+    });
+    browser.on("item-1-0");
+    browser.go(UP, "item-0-0");
+    for column in 1..4 {
+        browser.go(RIGHT, &format!("item-0-{column}"));
+    }
+    browser.press(ENTER);
+    let requests = browser.wait_for("the requests", place("requests"));
+    for words in [
+        "Season 3 · Next episode: 14 January 2099 · with a subtitle in Portuguese",
+        ">Cancel</span>",
+        ">Watch what is ready</span>",
+    ] {
+        assert!(requests.contains(words), "{words}: {requests}");
+    }
+    browser.on("item-2-0");
+    browser.shot("tv-cancel.png");
+    browser.press(ENTER);
+    browser.wait_for("the question", |document| {
+        document.contains("What was already downloaded is not deleted.")
+    });
+    browser.on("item-2-0");
+    browser.go(RIGHT, "item-2-1");
+    browser.shot("tv-cancel-question.png");
+    browser.press(ENTER);
+    browser.wait_for("that it was cancelled", |document| {
+        document.contains("Request cancelled.")
+    });
+    let asked = posted.lock().expect("what was asked").clone();
+    assert_eq!(
+        asked.last().map(String::as_str),
+        Some("DELETE /api/v1/media/requests/asks/1")
+    );
+    browser.press(ENTER);
+    browser.wait_for("the requests without it", |document| {
+        document.contains(r#"data-place="requests""#) && !document.contains("Next episode")
+    });
+}
+
+#[test]
 fn what_the_server_did_not_do_is_not_shown_as_done() {
     let Some((dist, chromium)) = tools() else {
         return;
@@ -2879,7 +3064,16 @@ fn handing_over(browser: &mut Browser, page: &str, server: &str, posted: &Posted
     // Nothing plays inside paapeOS in this house: only Return is offered.
     browser.on("item-0-0");
     let ways = "[...document.querySelectorAll('.item')].map(e => e.textContent).join('|')";
-    assert_eq!(browser.evaluate(ways), "Return");
+    assert_eq!(
+        browser.evaluate(ways),
+        "Back to the title|It is not this television"
+    );
+    let player = "document.querySelector('#handover .note').textContent";
+    assert_eq!(
+        browser.evaluate(player),
+        "On the television: Living room",
+        "so that another room's is noticed"
+    );
     let key = format!("localStorage.getItem('paapeos-tv-player:{server}|source-a')");
     assert_eq!(browser.evaluate(&key), "p1");
 
@@ -2905,8 +3099,7 @@ fn handing_over(browser: &mut Browser, page: &str, server: &str, posted: &Posted
     });
     browser.evaluate(back_in_front);
     browser.wait_for("the players to choose from", |document| {
-        document.contains("<h1>Which of these is this television?</h1>")
-            && document.contains("Bedroom")
+        document.contains("<h1>Which TV are you at?</h1>") && document.contains("Bedroom")
     });
     browser.press(RIGHT);
     browser.press(ENTER);
@@ -2925,7 +3118,7 @@ fn handing_over(browser: &mut Browser, page: &str, server: &str, posted: &Posted
     // The application only opened: whoever was remembered is asked for again.
     browser.evaluate(back_in_front);
     browser.wait_for("the title to be chosen there", |document| {
-        document.contains("<h1>Films app is open: choose the title there.</h1>")
+        document.contains("<h1>The film did not start</h1>")
     });
     let left = browser.evaluate(&format!("String({key})"));
     assert_eq!(left, "null");
@@ -2936,7 +3129,8 @@ fn handing_over(browser: &mut Browser, page: &str, server: &str, posted: &Posted
     to_the_first_film(browser, &format!("{page}?server={server}"));
     browser.press(ENTER);
     let refused = browser.wait_for("the refusal", |document| {
-        document.contains("<h1>Films app refused the title.</h1>") && document.contains("Return")
+        document.contains("<h1>Films app refused the title.</h1>")
+            && document.contains("Back to the title")
     });
     assert!(!refused.contains("data-launched"), "{refused}");
     let left = browser.evaluate(&format!("String({key})"));
@@ -2962,9 +3156,9 @@ fn handing_over(browser: &mut Browser, page: &str, server: &str, posted: &Posted
 }
 
 /// A server that says paapeOS cannot play a source's titles: whatever keeps
-/// the application from taking the film, "Play here" is not offered.
+/// the application from taking the film, "Watch in paapeOS" is not offered.
 #[test]
-fn a_source_that_plays_only_in_its_application_offers_no_play_here() {
+fn a_source_that_plays_only_in_its_application_is_not_offered_inside_paapeos() {
     let Some((dist, chromium)) = tools() else {
         return;
     };
@@ -2986,7 +3180,7 @@ fn a_source_that_plays_only_in_its_application_offers_no_play_here() {
     assert!(!told.contains(INSECURE), "{told}");
     assert!(told.contains("Play</h3>"), "on its details: {told}");
 
-    // A television: the application takes it, and comes back to Return alone.
+    // A television: the application takes it, and paapeOS never offers to.
     browser.call("Page.enable", serde_json::json!({}));
     browser.call(
         "Page.addScriptToEvaluateOnNewDocument",
@@ -2997,12 +3191,12 @@ fn a_source_that_plays_only_in_its_application_offers_no_play_here() {
     let opened = browser.wait_for("the application opened", |document| {
         document.contains("Films app opened")
     });
-    assert!(!opened.contains("Play here"), "{opened}");
+    assert!(!opened.contains("Watch in paapeOS"), "{opened}");
     browser.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
     let playing = browser.wait_for("what happened", |document| {
         document.contains("<h1>It is playing in Films app.</h1>")
     });
-    assert!(!playing.contains("Play here"), "{playing}");
+    assert!(!playing.contains("Watch in paapeOS"), "{playing}");
 
     // Not installed there: said, and nothing is asked or played.
     let asked = posted.lock().expect("what was posted").len();
@@ -3016,4 +3210,246 @@ fn a_source_that_plays_only_in_its_application_offers_no_play_here() {
     });
     assert!(absent.contains("Play</h3>"), "on its details: {absent}");
     assert_eq!(posted.lock().expect("what was posted").len(), asked);
+}
+
+/// Another room's television is corrected from the film's own screen, "None
+/// of these" remembers nothing, and the application is opened again without
+/// asking the server to watch.
+#[test]
+fn a_wrong_player_is_corrected_and_none_of_them_is_an_answer() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, posted) = serve(PathBuf::from(dist), Media::FilmHouse);
+    let server = format!("http://127.0.0.1:{port}");
+    let mut browser = Browser::start(&chromium, "wrong-player");
+    browser.call("Page.enable", serde_json::json!({}));
+    browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        serde_json::json!({"source": TELEVISION}),
+    );
+    browser.open(&format!("{server}/index.html?server={server}"));
+    let back_in_front = "document.dispatchEvent(new Event('visibilitychange'))";
+    let opened = |document: &str| document.contains("Films app opened");
+    let kept = format!("String(localStorage.getItem('paapeos-tv-player:{server}|films'))");
+
+    browser.wait_for("the shelves", |document| document.contains("See all"));
+    browser.on("item-1-0");
+    browser.press(ENTER);
+    browser.wait_for("the application opened", opened);
+    browser.evaluate(back_in_front);
+    browser.wait_for("where it plays", |document| {
+        document.contains("On the television: Living room")
+    });
+    browser.shot("tv-playing-elsewhere.png");
+    assert_eq!(browser.evaluate(&kept), "p1");
+
+    // It is another room's: forgotten, and asked again without naming it.
+    browser.on("item-0-0");
+    browser.go(RIGHT, "item-0-1");
+    browser.press(ENTER);
+    browser.wait_for("the application opened again", opened);
+    assert_eq!(browser.evaluate(&kept), "null");
+    let watch = r#"{"item":"km94","own":true,"platform":"tizen","resume":true}"#;
+    assert_eq!(*posted.lock().expect("what was posted"), [watch, watch]);
+
+    // The server asks which one it is, and it is none of them.
+    browser.evaluate("sessionStorage.setItem('paapeos-tv-watch', 'w_two')");
+    browser.evaluate(back_in_front);
+    browser.wait_for("the players to choose from", |document| {
+        document.contains("<h1>Which TV are you at?</h1>")
+            && document.contains("Films app shows 2 TVs of the house.")
+    });
+    browser.on("item-0-0");
+    browser.homely();
+    browser.shot("tv-which.png");
+    browser.go(DOWN, "item-1-0");
+    browser.press(ENTER);
+    let unstarted = |document: &str| {
+        document.contains("<h1>The film did not start</h1>")
+            && document.contains("Open Films app and choose the film there:")
+            && document.contains("Stopped at 1:06:00")
+    };
+    browser.wait_for("that the film did not start", unstarted);
+    browser.on("item-0-0");
+    browser.homely();
+    browser.shot("tv-not-started.png");
+    let ways = "[...document.querySelectorAll('.item')].map(e => e.textContent).join('|')";
+    assert_eq!(browser.evaluate(ways), "Open Films app|Back to the title");
+    assert_eq!(browser.evaluate(&kept), "null");
+
+    // The application comes to the front again, and nothing else happens.
+    browser.evaluate("document.documentElement.removeAttribute('data-launched')");
+    browser.press(ENTER);
+    browser.wait_for("the application in front again", |document| {
+        document.contains(r#"data-launched="org.example.films""#)
+    });
+    browser.evaluate(back_in_front);
+    std::thread::sleep(Duration::from_millis(500));
+    let still = browser.document();
+    assert!(unstarted(&still), "the answer stands: {still}");
+    assert_eq!(posted.lock().expect("what was posted").len(), 2);
+
+    // One player alone is a question too.
+    browser.evaluate("sessionStorage.setItem('paapeos-tv-watch', 'w_alone')");
+    browser.press(RIGHT);
+    browser.press(ENTER);
+    browser.wait_for("the home again", |document| document.contains("See all"));
+    browser.on("item-1-0");
+    browser.press(ENTER);
+    browser.wait_for("the application opened a third time", opened);
+    browser.evaluate("sessionStorage.setItem('paapeos-tv-watch', 'w_alone')");
+    browser.evaluate(back_in_front);
+    browser.wait_for("whether it is this one", |document| {
+        document.contains("<h1>Is Attic this TV?</h1>")
+    });
+    assert_eq!(browser.evaluate(ways), "Yes|No");
+    browser.on("item-0-0");
+    browser.go(RIGHT, "item-0-1");
+    browser.press(ENTER);
+    browser.wait_for("that the film did not start", unstarted);
+    assert_eq!(browser.evaluate(&kept), "null");
+}
+
+/// The player of a television, which writes down where it is told to go; and
+/// a house at a secure address, which is the test's own server.
+const PLAYER: &str = r"
+(function () {
+  let state = 'NONE', at = 0;
+  const done = (ok) => { setTimeout(ok, 0); };
+  const player = {
+    open: () => { state = 'IDLE'; }, setListener: () => {}, setStreamingProperty: () => {},
+    setDisplayRect: () => {}, setDisplayMethod: () => {},
+    prepareAsync: (ok) => { state = 'READY'; done(ok); },
+    play: () => { state = 'PLAYING'; at = 40; }, pause: () => { state = 'PAUSED'; },
+    stop: () => { state = 'IDLE'; }, close: () => { state = 'NONE'; },
+    getState: () => state, getCurrentTime: () => at, getDuration: () => 6840000,
+    getTotalTrackInfo: () => [], getCurrentStreamInfo: () => [],
+    jumpForward: (by, ok, fail) => {
+      window.jumps = (window.jumps || []).concat(by);
+      if (location.search.indexOf('stubborn') >= 0) { done(() => fail(new Error('refused'))); return; }
+      at += by; done(ok);
+    }
+  };
+  window.webapis = { avplay: player };
+  const ask = window.fetch.bind(window);
+  window.fetch = async (request) => {
+    const url = request.url.replace('https://paapeos.example.org', location.origin);
+    const body = request.method === 'GET' ? undefined : await request.text();
+    return ask(url, { method: request.method, headers: request.headers, body: body });
+  };
+})();
+";
+
+/// A film that was begun goes on at its point when it plays inside paapeOS,
+/// and starts at its beginning when that is what was chosen.
+#[test]
+fn a_film_begun_goes_on_at_its_point_inside_paapeos() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, _) = serve(PathBuf::from(dist), Media::FilmHouse);
+    let mut browser = Browser::start(&chromium, "inside");
+    browser.call("Page.enable", serde_json::json!({}));
+    browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        serde_json::json!({"source": PLAYER}),
+    );
+    let page = format!("http://127.0.0.1:{port}/index.html?server=https://paapeos.example.org");
+    let jumps = "JSON.stringify(window.jumps || [])";
+    let at = "document.getElementById('film-at').textContent";
+    let shelves = |document: &str| document.contains("See all");
+    let plays = |browser: &mut Browser, point: &str| {
+        eventually("the film at its point", || {
+            let playing = "document.documentElement.classList.contains('playing') && ";
+            (browser.evaluate(&format!("String({playing} {at})")) == point).then_some(())
+        });
+    };
+
+    browser.open(&page);
+    browser.wait_for("the shelves", shelves);
+    browser.on("item-1-0");
+    browser.press(ENTER);
+    plays(&mut browser, "1:06:00");
+    assert_eq!(browser.evaluate(jumps), "[3960000]");
+
+    // A player that refuses plays it from the start, and nothing is said.
+    browser.open(&format!("{page}&stubborn=1"));
+    browser.wait_for("the shelves", shelves);
+    browser.on("item-1-0");
+    browser.press(ENTER);
+    plays(&mut browser, "0:00");
+    eventually("the refusal", || {
+        (browser.evaluate(jumps) == "[3960000]").then_some(())
+    });
+    plays(&mut browser, "0:00");
+    assert!(!browser.document().contains("could not do that"));
+
+    browser.open(&page);
+    browser.wait_for("the shelves", shelves);
+    browser.on("item-1-0");
+    browser.go(RIGHT, "item-1-1");
+    browser.press(ENTER);
+    browser.wait_for("the film's page", |document| {
+        document.contains("From the beginning")
+    });
+    browser.on("item-1-0");
+    browser.go(RIGHT, "item-1-1");
+    browser.press(ENTER);
+    plays(&mut browser, "0:00");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(browser.evaluate(jumps), "[]");
+}
+
+/// The games that answer after somebody signed out are not offered to a
+/// television that is nobody's.
+#[test]
+fn games_that_answer_after_the_sign_out_are_not_offered() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, _) = serve(PathBuf::from(dist), Media::LateGames);
+    let server = format!("http://127.0.0.1:{port}");
+    let page = format!("{server}/index.html?server={server}");
+    let mut browser = Browser::start(&chromium, "late-games");
+    browser.open(&page);
+    browser.wait_for("the shelves", |document| document.contains("See all"));
+    browser.evaluate(&format!(
+        "localStorage.setItem('paapeos-tv-credential:{server}', 'a-credential')"
+    ));
+    browser.open(&page);
+    browser.wait_for("the shelves", |document| document.contains("See all"));
+    browser.on("item-1-0");
+    to_the_gear(&mut browser);
+    browser.press(ENTER);
+    browser.wait_for("this television", |document| {
+        document.contains(r#"data-place="this-tv""#) && document.contains("<h2>Ana</h2>")
+    });
+    browser.on("item-3-0");
+    browser.press(ENTER);
+    browser.wait_for("the question", |document| {
+        document.contains("<h2>Sign out of this television?</h2>")
+    });
+    browser.on("item-3-0");
+    browser.go(RIGHT, "item-3-1");
+    browser.press(ENTER);
+    browser.wait_for("the sign-in place", |document| {
+        document.contains("WDJB-MJHT")
+    });
+    let answered = "String(performance.getEntriesByType('resource')\
+        .filter(e => e.name.endsWith('/api/v1/games/ui') && e.responseEnd > 0).length)";
+    assert_eq!(browser.evaluate(answered), "0", "the games still wait");
+    get(port, "/release").expect("the games answer");
+    eventually("the answer of the games", || {
+        (browser.evaluate(answered) == "1").then_some(())
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    // The bar is drawn again with another place.
+    to_the_gear(&mut browser);
+    browser.press(ENTER);
+    browser.wait_for("this television, nobody's", |document| {
+        document.contains("Nobody is signed in on this television")
+    });
+    let bar = bar(&mut browser);
+    assert!(!bar.contains("Games"), "{bar}");
 }

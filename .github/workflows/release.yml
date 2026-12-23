@@ -3,8 +3,11 @@ name: release
 # Pushing a tag vX.Y.Z runs the CI checks, then builds the binaries, the
 # signed multi-architecture image and the GitHub release. A tag
 # android-vX.Y.Z builds, signs and publishes the Android client alone, with
-# the whole update index (ADR 59). Nothing is published from branches. Every
-# action is pinned by its full commit SHA, with the version in a comment.
+# the whole update index (ADR 59). A version with a "-", such as 1.0.0-rc.1,
+# is a pre-release: published, and the latest of nothing. Nothing is published
+# from branches. The keys that sign are secrets of an environment only the
+# tags reach, never of the repository, which any branch reads. Every action is
+# pinned by its full commit SHA, with the version in a comment.
 # Verification: docs/how-to/verify-a-release.md.
 on:
   push:
@@ -27,6 +30,8 @@ jobs:
       # `all`, or the one program the tag releases.
       program: ${{ steps.version.outputs.program }}
       version: ${{ steps.version.outputs.version }}
+      # `true` for a version with a "-": nothing takes it for the latest.
+      prerelease: ${{ steps.version.outputs.prerelease }}
       image: ${{ steps.version.outputs.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,6 +46,9 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == android-v* ]]; then
             # The client alone: its version is the tag's, whatever Cargo.toml says.
             version=${GITHUB_REF_NAME#android-v}
+            # Servers read it only as the latest, which a pre-release is not.
+            [[ "$version" != *-* ]] ||
+              { echo "::error::$version is a pre-release, and the Android client alone has none"; exit 1; }
             # sign.sh signs only a version whose code is written there.
             awk -v version="$version" '$1 == version { found = 1 } END { exit !found }' packaging/android/version-codes.txt ||
               { echo "::error::$version has no line in packaging/android/version-codes.txt"; exit 1; }
@@ -55,6 +63,7 @@ jobs:
               { echo "::error::the newest full release cannot read the index of a release of one program: publish a full release first ($full is older)"; exit 1; }
             echo "program=android" >> "$GITHUB_OUTPUT"
             echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
@@ -62,6 +71,8 @@ jobs:
           grep -q "^## \[$version\]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section [$version]"; exit 1; }
           echo "program=all" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$version" == *-* ]]; then prerelease=true; else prerelease=false; fi
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
 
   checks:
     # The same checks as every push: format, lint, tests, doc-tests, docs,
@@ -456,6 +467,8 @@ jobs:
     # The television's job is skipped for a release of the phone's client.
     if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
+    # Where the key is: only the tags of a release reach it.
+    environment: android-signing
     permissions:
       contents: read
     outputs:
@@ -607,6 +620,8 @@ jobs:
     needs: [meta, debian, rpm]
     if: needs.meta.outputs.program == 'all'
     runs-on: ubuntu-latest
+    # Where the key is: only the tags of a release reach it.
+    environment: repository-signing
     permissions:
       contents: read
     env:
@@ -681,7 +696,7 @@ jobs:
           push: true
           tags: |
             ${{ env.IMAGE }}:${{ env.VERSION }}
-            ${{ env.IMAGE }}:latest
+            ${{ needs.meta.outputs.prerelease == 'false' && format('{0}:latest', env.IMAGE) || '' }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.version=${{ env.VERSION }}
@@ -886,6 +901,10 @@ jobs:
         with:
           body_path: notes.md
           fail_on_unmatched_files: true
+          # Servers read the index of the latest release, so a pre-release
+          # never becomes it.
+          prerelease: ${{ needs.meta.outputs.prerelease == 'true' }}
+          make_latest: ${{ needs.meta.outputs.prerelease == 'true' && 'false' || 'true' }}
           files: |
             dist/paaped-amd64
             dist/paaped-arm64

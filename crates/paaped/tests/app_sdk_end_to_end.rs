@@ -10,14 +10,20 @@
 mod example_app;
 mod support;
 
+use clap::Parser;
 use example_app::{build, cargo, free_port, root, run_bookmarks};
 use paapeos_cli::app_dev::{self, Seen};
+use paapeos_cli::args::Cli;
+use paapeos_cli::commands::execute;
+use paapeos_cli::config::{Environment, Settings, UserConfig};
+use paapeos_cli::CliError;
 use paapeos_core::api::apps::{ActionRequest, InstallRequest};
 use paapeos_core::api::commands::CommandAnswer;
 use paapeos_core::apps::{Grants, LocalId};
 use paapeos_core::model::{AuditOutcome, Role};
 use paapeos_core::presentation::ui::{Block, Cell, ChartStyle, Command as Press, Screen};
 use serde_json::json;
+use std::path::Path;
 use std::time::Duration;
 use support::{eventually, Lab, LabOptions, TempDir};
 
@@ -35,6 +41,108 @@ fn buttons_of(screen: &Screen) -> (&str, Vec<(String, Press)>) {
         })
         .collect();
     (title, buttons)
+}
+
+/// Runs `paapeos ...` as an operator of `lab`.
+async fn cli(lab: &Lab, home: &Path, args: &[&str]) -> Result<String, CliError> {
+    let url = lab.url();
+    let own = ["paapeos", "--url", &url, "--token", support::OPERATOR_TOKEN];
+    let cli = Cli::try_parse_from(own.iter().chain(args)).expect("arguments parse");
+    let config = home.join("cli.toml");
+    let file = UserConfig::load(&config).unwrap();
+    let settings = Settings::combine(&cli.global, file, config, &Environment::default());
+    let mut out = Vec::new();
+    execute(&cli, &settings, &mut out).await?;
+    Ok(String::from_utf8(out).unwrap())
+}
+
+/// The program `paapeos app new` wrote, `hello`, installed with everything
+/// it asks for: nothing without a yes, and with it exactly what was shown.
+/// Its button is the person's own, and gives way to the one that takes it
+/// back.
+async fn grant_all_asks_and_the_new_app_knows_who_asks(hello: &Path, work: &Path) {
+    let authority = format!("127.0.0.1:{}", free_port());
+    let url = format!("http://{authority}");
+    let secret_file = work.join("hello-secret");
+    let _app = example_app::run(hello, &authority, &secret_file);
+    let lab = Lab::start_with(
+        "sdk-hello",
+        LabOptions {
+            extra: format!("[app_platform]\nenabled = true\nallowed_hosts = [\"{authority}\"]\n"),
+            ..LabOptions::default()
+        },
+    )
+    .await;
+    eventually("the app answers", Duration::from_secs(20), || async {
+        let checks = app_dev::check(&url, None, Duration::from_secs(2), &Seen::default()).await;
+        (checks.first().and_then(|check| check.ok) == Some(true)).then_some(())
+    })
+    .await;
+
+    // Nobody is there to answer: nothing is installed.
+    let install = ["app", "install", "--endpoint", &url, "--grant-all"];
+    let refused = cli(&lab, work, &install).await.unwrap_err();
+    assert!(refused.to_string().contains("--yes"), "{refused}");
+    // What does not fit an app over HTTP is refused, not left out.
+    let native = [&install[..], &["--yes", "--service", "player"]].concat();
+    let refused = cli(&lab, work, &native).await.unwrap_err();
+    assert!(refused.to_string().contains("native app"), "{refused}");
+    assert!(lab.operator.installed_apps().await.unwrap().apps.is_empty());
+
+    let said = cli(&lab, work, &[&install[..], &["--yes"]].concat())
+        .await
+        .unwrap();
+    for shown in ["wave · Wave", "unwave · Take it back", "everybody"] {
+        assert!(said.contains(shown), "{shown}: {said}");
+    }
+    let secret = said.trim().rsplit(' ').next().unwrap();
+    std::fs::write(&secret_file, secret).unwrap();
+    let app = lab.operator.installed_app("hello-lab").await.unwrap().app;
+    assert!(app.enabled());
+    assert_eq!(app.grants, Grants::all(&app.manifest));
+    assert_eq!(app.grants.actions.len(), 2);
+
+    // Checked as the workflow it was written with does.
+    let person = Seen {
+        person: Some("ci".into()),
+        role: Some(Role::Member),
+        expect_buttons: true,
+    };
+    let checks = app_dev::check(&url, Some(secret), Duration::from_secs(5), &person).await;
+    assert!(checks.iter().all(|c| c.ok != Some(false)), "{checks:#?}");
+    let undo = checks.iter().find(|c| c.name == "undo of wave").unwrap();
+    assert!(
+        undo.detail.starts_with("offered after a change"),
+        "{undo:?}"
+    );
+    let nobody = Seen::default();
+    let checks = app_dev::check(&url, Some(secret), Duration::from_secs(5), &nobody).await;
+    assert!(checks.iter().all(|c| c.ok != Some(false)), "{checks:#?}");
+
+    // Through paapeOS: one person waves, and another's screen is their own.
+    let shown = async |client: &paapeos_client::Client| {
+        let screen = client.app_screen("hello-lab", "hello").await.unwrap();
+        let Block::Notice { text, .. } = &screen.blocks[0] else {
+            panic!("a notice: {screen:?}")
+        };
+        let Some(Block::Table { rows, .. }) = screen.blocks.get(1) else {
+            panic!("a button: {screen:?}")
+        };
+        let Cell::Command { label, command } = &rows[0][0] else {
+            panic!("a button: {screen:?}")
+        };
+        (text.clone(), label.clone(), command.clone())
+    };
+    let (text, label, wave) = shown(&lab.operator).await;
+    assert!(text.starts_with("Hello from Hello Lab, person "), "{text}");
+    assert_eq!(label, "Wave");
+    let none = std::collections::BTreeMap::new();
+    let pressed = lab.operator.run_command(&wave, &none).await.unwrap();
+    assert_eq!(pressed.status, 200, "{pressed:?}");
+    let (text, label, _) = shown(&lab.operator).await;
+    assert!(text.starts_with("You waved, person "), "{text}");
+    assert_eq!(label, "Take it back");
+    assert_eq!(shown(&lab.viewer).await.1, "Wave");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -58,7 +166,7 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
         "hello-lab"
     );
     let built = work.path().join("hello-build");
-    build(&fresh, &built, "hello-lab");
+    let hello = build(&fresh, &built, "hello-lab");
     cargo(&built, &["fmt", "--all", "--", "--check"]);
     cargo(
         &built,
@@ -73,6 +181,7 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
         ],
     );
     cargo(&built, &["test", "--offline", "--quiet"]);
+    grant_all_asks_and_the_new_app_knows_who_asks(&hello, work.path()).await;
 
     // The example, from its own workspace.
     let example = root().join("examples/apps/bookmarks");

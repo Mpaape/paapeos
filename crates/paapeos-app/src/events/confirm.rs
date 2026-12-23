@@ -44,10 +44,14 @@ pub(crate) struct Condition {
     module: Module,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source: Option<String>,
+    /// The machine it is in, when its source listed it as it was told: the
+    /// condition cannot end while that source does not say it is up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    machine: Option<String>,
 }
 
 impl Condition {
-    fn of(item: &Attention, part: &str) -> Condition {
+    fn of(item: &Attention, part: &str, machine: Option<String>) -> Condition {
         Condition {
             part: part.to_string(),
             what: item.kind,
@@ -56,6 +60,7 @@ impl Condition {
             detail: clean(&item.detail, 500),
             module: item.module,
             source: item.source.clone(),
+            machine,
         }
     }
 
@@ -246,7 +251,8 @@ impl Confirm {
     ///
     /// A condition is over only when its own part answered in each of the
     /// samples and no longer spoke of it. While the part is away, or cannot
-    /// say, the condition stays as it was told.
+    /// say, or the machine it is in is not known to be up, the condition
+    /// stays as it was told.
     pub fn attention(&mut self, parts: &[Part], found: &[Found]) -> Vec<Telling> {
         // A part that is no longer asked was taken out of the
         // configuration: nobody can say how its conditions went.
@@ -276,9 +282,12 @@ impl Confirm {
                     continue;
                 };
                 let known = match self.told.get(&subject) {
-                    Some(Told::Attention(told)) => Some(told.severity),
+                    Some(Told::Attention(told)) => Some(told),
                     _ => None,
                 };
+                let machine = one.machine.clone();
+                let machine = machine.or_else(|| known.and_then(|told| told.machine.clone()));
+                let known = known.map(|told| told.severity);
                 // Told already, and not worse than told.
                 if known.is_some_and(|known| known.worst(item.severity) == known) {
                     self.streaks.remove(&subject);
@@ -289,7 +298,7 @@ impl Confirm {
                     continue;
                 };
                 let starts_so = from_start && known.is_none() && !self.remembers;
-                let condition = Condition::of(item, &part.id);
+                let condition = Condition::of(item, &part.id, machine);
                 out.push(Telling {
                     event: (!starts_so).then(|| condition.event(&one.key, false)),
                     told: Some(Told::Attention(condition)),
@@ -311,9 +320,16 @@ impl Confirm {
                 })
                 .collect();
             for (subject, condition) in told {
-                if spoken.contains(&subject)
-                    || self.count(&subject, &part.id, None, false).is_none()
-                {
+                if spoken.contains(&subject) {
+                    continue;
+                }
+                // It went with its machine: nobody can say how it is.
+                let away = |machine: &String| !part.up.contains(machine);
+                if condition.machine.as_ref().is_some_and(away) {
+                    self.streaks.remove(&subject);
+                    continue;
+                }
+                if self.count(&subject, &part.id, None, false).is_none() {
                     continue;
                 }
                 let key = subject.strip_prefix(ATTENTION).unwrap_or(&subject);
@@ -367,6 +383,7 @@ mod tests {
                 source: Some("metrics".into()),
             }),
             outage_of: None,
+            machine: None,
         }
     }
 
@@ -397,6 +414,7 @@ mod tests {
                 id: DISKS.into(),
                 at: self.at,
                 answered: answer.is_some(),
+                up: Vec::new(),
             };
             let tellings = self.confirm.attention(&[part], answer.unwrap_or_default());
             self.told(tellings)

@@ -604,6 +604,7 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .c-row .card{display:grid;grid-template-columns:60px minmax(0,1fr) auto;align-content:center;column-gap:14px;row-gap:3px;padding:12px;min-height:84px;border-radius:calc(15px*var(--r,1))}
 .c-row .card>*{grid-column:2;min-width:0;max-width:100%;overflow-wrap:anywhere}
 .c-row .card>.ci,.c-row .card:not(:has(.ci))::before{grid-column:1;grid-row:1/span 6;align-self:center;width:60px;height:90px;max-height:none;margin:0;object-fit:cover;border-radius:calc(10px*var(--r,1))}
+.c-row .cw>.btn{align-self:flex-end;min-height:44px}
 .c-row .card:not(:has(.ci))::before{content:"⌕";display:grid;place-items:center;height:60px;background:var(--fill);color:var(--link);font-size:26px}
 .c-row .card:has(.cmt):not(:has(.ci))::before,.c-row .card[data-kind=media_requests]:not(:has(.ci))::before{content:"↓"}
 .c-row .card:has(.p-up):not(:has(.ci))::before{content:"✓"}
@@ -682,6 +683,11 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .frm{display:flex;flex-direction:column;gap:14px;max-width:520px}
 .frm fieldset{display:flex;flex-direction:column;gap:14px;border:0;margin:0;padding:0;min-width:0}
 .frm legend{font-size:17px;font-weight:700;padding:0;margin-bottom:8px}
+.frm fieldset.many{gap:8px}
+.lnk[data-kind=media_wanted]{min-height:44px;padding:0 18px;border-radius:calc(14px*var(--r,1));background:var(--fill);color:var(--ink);font-weight:650;text-decoration:none}
+.many label{display:flex;align-items:center;gap:12px;min-height:48px;padding:8px 14px;border-radius:calc(12px*var(--r,1));background:var(--fill)}
+.many input{flex:none;width:22px;height:22px;margin:0;accent-color:var(--acc)}
+.many small{color:var(--ink2s)}
 .fl{display:flex;flex-direction:column;gap:6px}
 .fl label{font-weight:650}
 .fl input,.fl select,.fl textarea{min-height:44px;padding:8px 12px;border-radius:calc(12px*var(--r,1));background:var(--fill);color:var(--ink)}
