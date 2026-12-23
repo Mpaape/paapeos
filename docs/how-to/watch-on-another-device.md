@@ -41,10 +41,12 @@ A series' and a season's page offer the same for the episode that comes next.
 
 | The page says | What it means, and what to do |
 |---|---|
-| Looking for Living room… | The command was sent and the server is still asking whether it plays. Wait: the window changes by itself. A page of the portal is read again by hand |
+| Looking for Living room… | The command was sent and the server is still asking whether it plays. Wait: the window changes by itself, and so does a page of the portal unless its automatic refresh is off |
 | Playing on Living room. | The media server shows the title playing there. Pause with the device's own control |
 | …is open on Living room: choose the title there. | The application came up and the title did not start by itself. Choose it on the television, or press **Try again** |
 | Living room did not answer. | Turn the device on, open the application and try again |
+| Living room refused the title. | The device answered and did not take it. Try again, or choose the title on the device |
+| The media server did not answer. | Nothing is known of the device. Try again in a while |
 | That device is no longer there. | The list was old. Choose another one |
 
 The line is about your latest watch of that title and is gone after ten
