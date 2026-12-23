@@ -190,9 +190,23 @@ in order and with their whiteouts:
 | What | Read from | Asked of OSV as |
 |---|---|---|
 | system packages | `etc/os-release`, `var/lib/dpkg/status`, `var/lib/dpkg/status.d/*`, `lib/apk/db/installed` | the distribution |
-| Python libraries | each `*.dist-info/METADATA`, except those of Debian's own packages (`usr/lib/python3/dist-packages`), which are checked as system packages | `PyPI` |
-| Node libraries | the `package.json` of each package under `node_modules` with a name and a version; not the application's own | `npm` |
+| Python libraries | each `*.dist-info/METADATA` that no package of the system owns | `PyPI` |
+| Node libraries | the `package.json` of each package under `node_modules` with a name and a version, that no package of the system owns; not the application's own | `npm` |
 | Rust crates | executables built with [`cargo auditable`](https://github.com/rust-secure-code/cargo-auditable): the crates of crates.io inside them | `crates.io` |
+
+A distribution repairs a library of its own packages without changing its
+version, so its own advisories answer for it and `PyPI`'s or `npm`'s would name
+what is already repaired. Owned means:
+
+- on Debian and Ubuntu, a Python library in `usr/lib/python3/dist-packages`;
+- on Alpine, a file that `lib/apk/db/installed` lists and that still has the
+  checksum written there: one that `pip` or `npm` replaced since counts as the
+  application's;
+- on Rocky Linux, AlmaLinux and others with `rpm`, a Python library whose
+  `INSTALLER` says `rpm`. A Node library that `rpm` installed cannot be told
+  from another without `rpm`'s database, which is not read, and is compared
+  with `npm`'s advisories: when one is listed, look for its CVE in the
+  distribution's own advisories, and skip the update when it is repaired there.
 
 Go, Java and other libraries, a Python package installed without
 `dist-info`, and a Rust program built without `cargo auditable` are not

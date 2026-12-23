@@ -5,19 +5,23 @@
 //! `lib/apk/db/installed`; the libraries of applications from Python's
 //! `*.dist-info/METADATA`, the `package.json` of each package under
 //! `node_modules` and the list of crates `cargo auditable` leaves inside an
-//! executable. Each layer is checked against its digest, nothing larger than
+//! executable. A Python or Node library that a package of the system owns is
+//! left out: the system's advisories answer for it. Each layer is checked against its digest, nothing larger than
 //! the limits is downloaded, and a file above its own limit is left out and
 //! said so.
 
 use super::oci::OciRegistry;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use paapeos_core::updates::packages::{
     parse_apk_installed, parse_dpkg_status, parse_os_release, Ecosystem, Package, PackageReport,
     FIELD_MAX, MAX_PACKAGES,
 };
 use paapeos_core::updates::{Coverage, ImageContents, ImageRef};
 use serde_json::Value;
+use sha1::Sha1;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::sync::Arc;
 
@@ -56,6 +60,11 @@ enum Content {
     Database(Vec<u8>),
     /// The libraries a file names.
     Libraries(Vec<Package>),
+    /// The one a Python or Node package's own file is of, with the file's
+    /// SHA-1, which `apk` keeps of what it installed.
+    Library(Package, [u8; 20]),
+    /// The mark of a Python library that `rpm` installed.
+    OfRpm,
     /// A file that should have been read and was not, and why.
     Unread(&'static str),
 }
@@ -68,6 +77,8 @@ type Files = BTreeMap<String, Content>;
 enum Wanted {
     Database,
     Python,
+    /// What installed a Python library, beside its `METADATA`.
+    Installer,
     Node,
     /// An executable, which may list the crates it was built from.
     Executable,
@@ -105,6 +116,8 @@ fn wanted(path: &str, mode: u32) -> Option<Wanted> {
         None
     } else if name == "METADATA" && dir.ends_with(".dist-info") {
         Some(Wanted::Python)
+    } else if name == "INSTALLER" && dir.ends_with(".dist-info") {
+        Some(Wanted::Installer)
     } else if name == "package.json" && node_package(dir) {
         Some(Wanted::Node)
     } else if mode & 0o111 != 0 {
@@ -231,7 +244,11 @@ fn read_file<R: Read>(
                 Wanted::Python => python_library(&bytes),
                 _ => node_library(&bytes),
             };
-            library.into_iter().collect()
+            return Ok(library.map(|found| Content::Library(found, Sha1::digest(&bytes).into())));
+        }
+        Wanted::Installer => {
+            read(&mut bytes, 16)?;
+            return Ok((bytes.trim_ascii() == b"rpm").then_some(Content::OfRpm));
         }
         Wanted::Executable => {
             read(&mut bytes, 4)?;
@@ -271,6 +288,7 @@ fn read_layer(layer: impl Read, files: &mut Files) -> Result<(), String> {
     let mut added: BTreeMap<String, Option<Content>> = BTreeMap::new();
     let count = |content: &Content| match content {
         Content::Libraries(found) => found.len(),
+        Content::Library(..) => 1,
         _ => 0,
     };
     let mut libraries: usize = files.values().map(count).sum();
@@ -335,7 +353,9 @@ fn read_layer(layer: impl Read, files: &mut Files) -> Result<(), String> {
         libraries += content.as_ref().map_or(0, count);
         if libraries > LIBRARIES_MAX {
             content = content.map(|c| match c {
-                Content::Libraries(_) => Content::Unread("more libraries than are kept"),
+                Content::Libraries(_) | Content::Library(..) => {
+                    Content::Unread("more libraries than are kept")
+                }
                 other => other,
             });
         }
@@ -350,6 +370,42 @@ fn read_layer(layer: impl Read, files: &mut Files) -> Result<(), String> {
         };
     }
     Ok(())
+}
+
+/// The files of `files` that packages of the system own: of a Python or Node
+/// library, and still as the package manager left them. One that `pip` or
+/// `npm` replaced in its place since is the application's. Judged once every
+/// layer was read, since the database is whole in the last that has it.
+fn owned<'a>(files: &'a Files, apk: Option<&str>) -> BTreeSet<&'a str> {
+    let mut owned: BTreeSet<&str> = files
+        .iter()
+        .filter(|(_, content)| matches!(content, Content::OfRpm))
+        .filter_map(|(path, _)| {
+            let metadata = format!("{}METADATA", path.strip_suffix("INSTALLER")?);
+            files.get_key_value(&metadata)
+        })
+        .map(|(path, _)| path.as_str())
+        .collect();
+    // `F:` a directory, `R:` a file in it, `Z:` that file's checksum.
+    let (mut dir, mut file) = ("", None);
+    for line in apk.unwrap_or_default().lines() {
+        match line.split_at_checked(2) {
+            Some(("F:", value)) => (dir, file) = (value, None),
+            Some(("R:", value)) => {
+                file = files.get_key_value(format!("{dir}/{value}").as_str());
+            }
+            Some(("Z:", value)) => {
+                if let Some((path, Content::Library(_, sum))) = file {
+                    let kept = value.strip_prefix("Q1").map(|sum| STANDARD.decode(sum));
+                    if kept.is_some_and(|kept| kept.is_ok_and(|kept| kept == sum)) {
+                        owned.insert(path);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    owned
 }
 
 /// The packages the files say, or why they cannot be told: the system's
@@ -368,6 +424,8 @@ fn report_of(files: &Files) -> Result<PackageReport, Coverage> {
     let mut dpkg: Vec<_> = text("var/lib/dpkg/status")
         .map(|t| parse_dpkg_status(&t))
         .unwrap_or_default();
+    let apk = text("lib/apk/db/installed");
+    let owned = owned(files, apk.as_deref());
     let mut libraries = Vec::new();
     let mut unread = Vec::new();
     for (path, content) in files {
@@ -375,13 +433,15 @@ fn report_of(files: &Files) -> Result<PackageReport, Coverage> {
             Content::Database(bytes) if path.starts_with("var/lib/dpkg/status.d/") => {
                 dpkg.extend(parse_dpkg_status(&String::from_utf8_lossy(bytes)));
             }
-            Content::Database(_) => {}
+            Content::Database(_) | Content::OfRpm => {}
+            Content::Library(..) if owned.contains(path.as_str()) => {}
+            Content::Library(found, _) => libraries.push(found.clone()),
             Content::Libraries(found) => libraries.extend(found.iter().cloned()),
             Content::Unread(why) => unread.push((path, why)),
         }
     }
     let system = if dpkg.is_empty() {
-        text("lib/apk/db/installed").map(|t| ("apk", parse_apk_installed(&t)))
+        apk.map(|t| ("apk", parse_apk_installed(&t)))
     } else {
         Some(("dpkg", dpkg))
     };
@@ -763,6 +823,105 @@ mod tests {
         );
         // No system at all: what there is was read.
         assert_eq!(report_of(&files).unwrap().unread, None);
+    }
+
+    /// What `apk` writes of `package`, which has the file `name` with
+    /// `content` in `dir`.
+    fn apk_package(package: &str, dir: &str, name: &str, content: &[u8]) -> String {
+        let sum = STANDARD.encode(Sha1::digest(content));
+        format!(
+            "P:{package}\nV:1-r0\nF:usr\nF:{dir}\nR:__init__.py\nZ:Q1AAAA\nR:{name}\na:0:0:644\nZ:Q1{sum}\n\n"
+        )
+    }
+
+    #[test]
+    fn what_a_package_of_alpine_owns_is_the_systems() {
+        let site = "usr/lib/python3.12/site-packages";
+        let of = |name: &str, version: &str| {
+            (
+                format!("{site}/{name}-{version}.dist-info"),
+                format!("Name: {name}\nVersion: {version}\n"),
+            )
+        };
+        let (urllib3, flask) = (of("urllib3", "1.26.12"), of("flask", "2.0.0"));
+        let npm = br#"{"name":"npm","version":"10.0.0"}"#;
+        let npm_dir = "usr/lib/node_modules/npm";
+        let database = [
+            apk_package("py3-urllib3", &urllib3.0, "METADATA", urllib3.1.as_bytes()),
+            apk_package("npm", npm_dir, "package.json", npm),
+        ]
+        .concat();
+        let mut files = Files::new();
+        read_layer(
+            &layer(&[
+                ("etc/os-release", b"ID=alpine\nVERSION_ID=3.23.0\n"),
+                (&format!("{}/METADATA", urllib3.0), urllib3.1.as_bytes()),
+                (&format!("{npm_dir}/package.json"), npm),
+                ("lib/apk/db/installed", database.as_bytes()),
+            ])[..],
+            &mut files,
+        )
+        .unwrap();
+        assert_eq!(libraries(&files), []);
+        // Beside it, what `pip` brought; and the system's own replaced, one
+        // by another version, one in the very same place.
+        let newer = of("urllib3", "2.0.0");
+        read_layer(
+            &layer(&[
+                (&format!("{}/METADATA", flask.0), flask.1.as_bytes()),
+                (&format!("{site}/.wh.urllib3-1.26.12.dist-info"), b""),
+                (&format!("{}/METADATA", newer.0), newer.1.as_bytes()),
+                (
+                    &format!("{npm_dir}/package.json"),
+                    br#"{"name":"npm","version":"11.0.0"}"#,
+                ),
+            ])[..],
+            &mut files,
+        )
+        .unwrap();
+        let found = |e, n: &str, v: &str| (e, n.to_string(), v.to_string());
+        assert_eq!(
+            libraries(&files),
+            [
+                found(Ecosystem::Python, "flask", "2.0.0"),
+                found(Ecosystem::Node, "npm", "11.0.0"),
+                found(Ecosystem::Python, "urllib3", "2.0.0"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_python_library_that_rpm_installed_is_the_systems() {
+        let dir = "usr/lib/python3.9/site-packages/urllib3-1.26.5.dist-info";
+        let metadata = b"Name: urllib3\nVersion: 1.26.5\n";
+        let (metadata_at, installer) = (format!("{dir}/METADATA"), format!("{dir}/INSTALLER"));
+        let mut files = Files::new();
+        read_layer(
+            &layer(&[
+                ("etc/os-release", b"ID=rocky\nVERSION_ID=9.6\n"),
+                (&metadata_at, metadata),
+                (&installer, b"rpm\n"),
+                (
+                    "usr/local/lib/python3.9/site-packages/flask-2.0.0.dist-info/METADATA",
+                    b"Name: flask\nVersion: 2.0.0\n",
+                ),
+                (
+                    "usr/local/lib/python3.9/site-packages/flask-2.0.0.dist-info/INSTALLER",
+                    b"pip\n",
+                ),
+            ])[..],
+            &mut files,
+        )
+        .unwrap();
+        let flask = (Ecosystem::Python, "flask".to_string(), "2.0.0".to_string());
+        assert_eq!(libraries(&files), [flask]);
+        // Written again by `pip`, it is the application's.
+        read_layer(
+            &layer(&[(&metadata_at, metadata), (&installer, b"pip\n")])[..],
+            &mut files,
+        )
+        .unwrap();
+        assert_eq!(libraries(&files).len(), 2);
     }
 
     #[test]
