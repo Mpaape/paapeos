@@ -2,6 +2,7 @@
 
 pub mod actions;
 pub mod app_dev;
+pub mod app_index;
 pub mod apps;
 pub mod args;
 pub mod commands;

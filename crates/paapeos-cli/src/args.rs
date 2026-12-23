@@ -816,8 +816,8 @@ pub enum AgentsCommand {
         /// How many days it works; forever when absent.
         #[arg(long, value_name = "DAYS")]
         expires_in_days: Option<u64>,
-        /// What it may read of your own things: messages, photos, study
-        /// (comma separated). Nothing when absent.
+        /// What it may read of your own things: messages, photos, study,
+        /// files, apps (comma separated). Nothing when absent.
         #[arg(long, value_delimiter = ',', value_parser = parse_own)]
         reads: Vec<paapeos_core::people::Own>,
         /// Why, for the audit log.
@@ -847,7 +847,7 @@ fn parse_kind(text: &str) -> Result<ActorKind, String> {
 
 fn parse_own(text: &str) -> Result<paapeos_core::people::Own, String> {
     paapeos_core::people::Own::parse(text.trim())
-        .ok_or_else(|| format!("{text:?} is not one of messages, photos, study"))
+        .ok_or_else(|| format!("{text:?} is not one of messages, photos, study, files, apps"))
 }
 
 fn parse_level(text: &str) -> Result<paapeos_core::access::Level, String> {
@@ -1044,6 +1044,29 @@ pub enum AppCommand {
         /// Seconds each call may take.
         #[arg(long, default_value_t = 10, value_name = "SECONDS")]
         timeout: u64,
+    },
+    /// Write the index of your own app, to publish beside its manifest
+    /// (ADR 59): `index.json` and `app-<id>-<version>.toml`. No server
+    /// needed.
+    Index {
+        /// The app's directory or its manifest file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The index's own id, such as `home`.
+        #[arg(long, value_name = "ID")]
+        id: String,
+        /// The index's name, in English.
+        #[arg(long, value_name = "NAME")]
+        name: String,
+        /// The `https` address the files will be served from.
+        #[arg(long, value_name = "URL")]
+        base: String,
+        /// The directory the two files are written into.
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+        /// The index published before, whose other entries are kept.
+        #[arg(long, value_name = "FILE")]
+        previous: Option<PathBuf>,
     },
     /// Every installed app: version, state, section, health.
     #[command(visible_alias = "ls")]

@@ -31,8 +31,8 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `hangar` | models (and its download queue) | required | optional, bearer | – | unknown |
 | `forgejo` | code, projects | required | optional, `Authorization: token` | `repositories`, `decision_label` | own |
 | `github` | projects | optional (`https://api.github.com`) | optional, `Authorization: Bearer` | `repositories` (required), `decision_label` | own |
-| `plex` | media | required | **required**, `X-Plex-Token` | `player_url`, `player_apps` | own |
-| `jellyfin` | media | required | **required**, `Authorization: MediaBrowser Token` (an API key) | `user`, `player_apps` | own |
+| `plex` | media | required | **required**, `X-Plex-Token` | `player_url`, `player_apps`, `public_url` | own |
+| `jellyfin` | media | required | **required**, `Authorization: MediaBrowser Token` (an API key) | `user`, `player_apps`, `public_url` | own |
 | `sonarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
 | `radarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
 | `qbittorrent` | downloads | required | optional, the password (needs `username`) | `username` | shared |
@@ -46,7 +46,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `miniflux` | news | required | **required**, `X-Auth-Token` (an API key) | – | own |
 | `home-assistant` | home | required | **required**, `Authorization: Bearer` (a long-lived access token) | – | own |
 | `matrix` | messages | required (the homeserver) | **required**, `Authorization: Bearer` (the person's access token) | `person` (required) | own |
-| `romm` | games | required | **required**, `Authorization: Bearer` (a client API token) | – | own |
+| `romm` | games | required | **required**, `Authorization: Bearer` (a client API token) | `public_url` | own |
 | `sunshine` | gaming-computers | required | refused | `mac`, `broadcast`, `apps`, `wake_seconds` | shared |
 | `gbs-control` | consoles | required, a private address over `http` | refused (it has no sign-in) | `consoles` (required), `socket_port` | none |
 | `immich` | photos | required | **required**, `x-api-key` (the person's own API key) | `person` (required) | own |
@@ -478,6 +478,7 @@ Projects on [GitHub](https://docs.github.com/en/rest), through its REST API (ver
 | `token_file` | **Required.** The Plex token, sent as `X-Plex-Token` to the server only, never in an address and never to a player |
 | `player_url` | Where **players** reach the server, which the command tells them: `http://` or `https://`, a host and a port, without a path. The service's `url` when absent; set it when that is a name only paapeOS resolves, `localhost`, or has a path |
 | `player_apps` | The application to open on a kind of device, as `"tizen=<id>,android-tv=<id>"`; the platforms are `tizen`, `android-tv`, `android`, `webos` and `desktop`. It replaces the defaults of the platforms it names |
+| `public_url` | The address **people** open the server at, `http://` or `https://`. With it, the [page of a title](../how-to/watch-on-another-device.md) has a link **Open in** the server: `<public_url>/web/index.html#!/server/<machineIdentifier>/details?key=%2Flibrary%2Fmetadata%2F<item>`, with the identifier read once from `GET /identity`. The form is the one [python-plexapi](https://github.com/pkkid/python-plexapi/blob/master/plexapi/server.py) builds (`_buildWebURL`); it has not been tried against a server. Without it there is no link: the service's `url` may be an address only paapeOS reaches |
 
 A film starts on a player with a **temporary token** the server makes for it: it has the access of the token in `token_file`, is valid for up to 48 hours and ends when the server restarts. When the server makes none, the command carries none and the player uses its own sign-in.
 
@@ -509,6 +510,7 @@ The defaults of `player_apps`, each found in two independent public sources. Nei
 | Confirms that it plays | Yes: `GET /Sessions` must show the player with the title as its `NowPlayingItem`, or an episode of the season or series asked |
 | `player_apps` | The application to open on a kind of device, as `"tizen=<id>,android-tv=<id>"`; the platforms are `tizen`, `android-tv`, `android`, `webos` and `desktop`. It replaces the defaults of the platforms it names |
 | Playing here | paapeOS does not play this server's files itself: it has the title played in Jellyfin's application. The catalogue says so (`plays_here`), and the television offers no **Play here** for these titles |
+| `public_url` | The address **people** open the server at, `http://` or `https://`. With it, the [page of a title](../how-to/watch-on-another-device.md) has a link **Open in** the server: `<public_url>/web/index.html#/details?id=<item>&serverId=<ServerId>`, the form [jellyfin-web](https://github.com/jellyfin/jellyfin-web/blob/v10.9.11/src/components/router/appRouter.js) writes; it has not been tried in a browser against a server. Without it there is no link |
 | Versions | Jellyfin 10.9 or later: before it the catalogue's addresses were others. On 12.4 an API key counts items without naming a user |
 
 The defaults of `player_apps`, each found in two public sources:
@@ -667,7 +669,8 @@ A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/)
 | Reads | `GET /api/platforms` (each platform's `display_name`, `slug`, `rom_count`, `fs_size_bytes`) and `GET /api/roms?limit=10&order_by=created_at&order_dir=desc`, one page (`items`, `total`) of the newest games. A search is `GET /api/roms` by name with `search_term`, `platform_ids` (looked up by the platform's `slug`), `favorite`, `playable`, `limit` and `offset` ([ADR 50](../adr/0050-playing-games.md)) |
 | Covers | Through the server (`GET /api/v1/games/{service}/{id}/cover`): the file `path_cover_small` of `GET /api/roms/{id}` names, only under `/assets/romm/resources/` of this server, at most 2 MiB, only `image/*` types. RomM itself hands those files to anyone who reaches it. `url_cover`, a metadata provider's address, is never used |
 | Shows | Platforms with at least one game, most first, with their size; how many games in all; the ten newest; a page of what a search finds |
-| Plays | Nothing: each title links to `<url>/rom/{id}`, whose Play button picks the player, so `url` must be an address the reader's browser reaches. RomM keeps the saves, for the RomM account that signs in there |
+| Plays | Nothing: each title links to `<page>/rom/{id}`, whose Play button picks the player. `<page>` is `options.public_url`; without it, `url`, only when the service is listed among the apps (`category` set). With neither there is no link, as `url` may be an address only this server reaches. RomM keeps the saves, for the RomM account that signs in there |
+| `public_url` | Optional: the address people's browsers open (`https://games.example.org`), `http` or `https` |
 | Favourites | Those of the account that owns the token |
 | Writes | Nothing |
 

@@ -833,6 +833,13 @@
       new FormData(f).forEach((v, k) => { fields[k] = String(v); });
       /* Enter in a field sends too: the focus leaves what was typed in */
       submit.focus({ preventScroll: true });
+      // A search opens a place: what is filled in joins its target.
+      if (b.command.action === 'open') {
+        const filled = Object.entries(fields).filter(([, v]) => v.trim() !== '');
+        delete f.dataset.touched;
+        openPlace(Object.assign({}, b.command.target, Object.fromEntries(filled)), ctx);
+        return;
+      }
       run(b.command, fields, ctx, submit);
     });
     return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, f);

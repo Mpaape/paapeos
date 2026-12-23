@@ -1427,6 +1427,24 @@
           "type": "object"
         },
         {
+          "description": "Open a place; a form's fields complete it (a search, a filter).\nNothing changes on the server and nothing is audited: it is a\nreading, with the reader's own rights.",
+          "properties": {
+            "action": {
+              "const": "open",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/Target",
+              "description": "The place, before the form's fields are added to it."
+            }
+          },
+          "required": [
+            "action",
+            "target"
+          ],
+          "type": "object"
+        },
+        {
           "description": "An action this build does not know, sent by a newer server. A front\nend shows the cell's label without a button. The kernel never builds\none.",
           "properties": {
             "action": {
@@ -3166,6 +3184,88 @@
             "kind",
             "source",
             "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The games of the libraries that match (ADR 50): the fields of a\n[`crate::games::GameQuery`], each optional.",
+          "properties": {
+            "favourites": {
+              "description": "Only the favourites of the account a library is read with.",
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "game_library",
+              "type": "string"
+            },
+            "offset": {
+              "description": "How many games to skip.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "platform": {
+              "description": "One platform, by its short name.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "playable": {
+              "description": "Only what a library can play in a browser.",
+              "type": "boolean"
+            },
+            "search": {
+              "description": "Text the libraries search their names for.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The files of the reader's sources whose name holds a text\n(ADR 36).",
+          "properties": {
+            "kind": {
+              "const": "file_search",
+              "type": "string"
+            },
+            "q": {
+              "default": "",
+              "description": "The text a name must hold, case ignored.",
+              "type": "string"
+            },
+            "source": {
+              "description": "One source, by its service id; every one of the reader's when\nabsent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The updates of the lab: what is old or vulnerable and what is\nplanned for it (ADR 34).",
+          "properties": {
+            "kind": {
+              "const": "updates",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
           ],
           "type": "object"
         },

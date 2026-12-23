@@ -42,6 +42,11 @@ anything that is not data (commands, forms, links that are not `http` or
 ]}
 ```
 
+To keep something for each person, key it by `caller.person` (the header
+`X-Paapeos-Person`), the same on every device of theirs. When it is `None`,
+show nothing personal; `caller.actor` is a name for your records, not a
+person ([one person's data](../reference/app-manifest.md#one-persons-data)).
+
 ## 4. Carry out actions
 
 For each action, accept `POST /paapeos/v1/actions/{id}` with

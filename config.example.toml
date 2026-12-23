@@ -225,6 +225,7 @@ url = "https://vault.example.internal"
 # [services.options]
 # player_url = "http://192.0.2.10:32400"   # where televisions reach it, when not at url
 # player_apps = "tizen=<id>,webos=<id>"    # the application to open there, when not the known one
+# public_url = "https://films.example.org" # where people open it: a title's page then links there
 
 # Libraries, catalogue, what is playing and the players of a Jellyfin server.
 # token_file holds an API key (Dashboard > API Keys).
@@ -237,6 +238,7 @@ url = "https://vault.example.internal"
 # [services.options]
 # user = "ana"                             # whose watching it shows; needed with several users
 # player_apps = "tizen=<id>,webos=<id>"    # the application to open there, when not the known one
+# public_url = "https://films.example.org" # where people open it: a title's page then links there
 
 # Download queue and missing episodes (sonarr) or films (radarr). token_file
 # holds the API key (Settings > General); it is sent as X-Api-Key.
@@ -811,6 +813,8 @@ machine_labels = { trust = "builds" }
 # adapter = "romm"
 # url = "http://192.0.2.31:8080"
 # token_file = "/run/secrets/paapeos/romm"   # a client API token: platforms.read, roms.read
+# [services.options]                        # where a game's page opens; without it a game
+# public_url = "https://games.example.org"  # links only when the service sets a category
 # [[sections]]
 # id = "games"
 # icon = "games"

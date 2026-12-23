@@ -314,6 +314,7 @@ fn place_command(target: &Target) -> String {
         }
     };
     match target {
+        Target::Updates => "paapeos updates".to_string(),
         Target::Conversation {
             inbox,
             conversation,
@@ -324,6 +325,35 @@ fn place_command(target: &Target) -> String {
         ),
         Target::StudyDeck { deck } => format!("paapeos study cards {deck}"),
         Target::StudyReview { deck, .. } => format!("paapeos study review {deck}"),
+        Target::GameLibrary {
+            search,
+            platform,
+            favourites,
+            playable,
+            offset,
+        } => {
+            let mut command = "paapeos games".to_string();
+            if let Some(search) = search {
+                command.push_str(&format!(" --search {}", word(search)));
+            }
+            if let Some(platform) = platform {
+                command.push_str(&format!(" --platform {}", word(platform)));
+            }
+            if *favourites {
+                command.push_str(" --favourites");
+            }
+            if *playable {
+                command.push_str(" --playable");
+            }
+            if let Some(offset) = offset.filter(|offset| *offset > 0) {
+                command.push_str(&format!(" --offset {offset}"));
+            }
+            // Without a filter or a page, `paapeos games` is the section.
+            if command == "paapeos games" {
+                command.push_str(" --offset 0");
+            }
+            command
+        }
         _ => View::Opened(0).command(),
     }
 }

@@ -170,6 +170,7 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry("GET", "/updates", "updates", Tui::Module("updates")),
     entry("GET", "/updates/items/{*item}", "updates show", Tui::Gap(UPDATES_ITEM)),
+    entry("GET", "/games/library", "games", Tui::Opened),
     entry(
         "GET",
         "/games/computers/{id}/play",
@@ -200,6 +201,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/pool/phone", "--", Tui::Gap("open it on the phone")),
     entry("GET", "/pool/tasks/new", "tasks run", Tui::Gap(ACTS_ON_THE_POOL)),
     entry("GET", "/studio/{part}", "studio", Tui::Module("studio")),
+    entry("GET", "/files/search", "files find", Tui::Gap(FILES)),
     entry("GET", "/files/{source}", "files ls", Tui::Gap(FILES)),
     entry("GET", "/messages/{inbox}/thread", "messages show", Tui::Opened),
     entry("GET", "/study/decks/{deck}", "study cards", Tui::Opened),
@@ -782,13 +784,13 @@ pub const ROUTES: &[Entry] = &[
         "GET",
         "/api/v1/games/library",
         "games",
-        Tui::Gap("the tab shows the games section; searching is the command"),
+        Tui::Opened,
     ),
     entry(
         "GET",
         "/api/v1/games/library/ui",
         "games",
-        Tui::Gap("the tab shows the games section; searching is the command"),
+        Tui::Opened,
     ),
     entry(
         "GET",

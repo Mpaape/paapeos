@@ -18,6 +18,7 @@ use paapeos_core::presentation::ui::{
 use paapeos_core::service::Capability;
 
 mod actions;
+pub use actions::{Offers, OpenAt, Players, Watching};
 
 /// The widths asked for, of [`paapeos_core::media_catalog::PICTURE_WIDTHS`]:
 /// a poster, a wide picture in a row, and the one at the top of a page.
@@ -52,6 +53,8 @@ pub struct TitleView {
     pub seasons: Vec<Title>,
     /// The episodes after this one in its season, in order.
     pub following: Vec<Title>,
+    /// What can be done with the title.
+    pub offers: Offers,
 }
 
 /// Where the card of a library of the media screen leads: its titles, when
@@ -463,7 +466,13 @@ pub fn library(tx: &Texts, view: &LibraryView) -> Screen {
 pub fn title(tx: &Texts, view: &TitleView) -> Screen {
     let title = &view.detail.title;
     let source = &view.source;
-    let mut blocks = vec![feature(head(tx, source, title))];
+    let mut card = head(tx, source, title);
+    // What came of pressing Watch takes the summary's place.
+    let watched = view.offers.watch.as_ref();
+    if watched.is_some_and(|watch| watch.latest.is_some()) {
+        card.lines.clear();
+    }
+    let mut blocks = vec![feature(card)];
     match title.kind {
         TitleKind::Film => blocks.extend(actions::actions(tx, view)),
         TitleKind::Episode => {
@@ -472,10 +481,12 @@ pub fn title(tx: &Texts, view: &TitleView) -> Screen {
         }
         TitleKind::Series => {
             blocks.extend(next(tx, view));
+            blocks.extend(actions::watch(tx, view));
             blocks.extend(seasons(tx, source, &view.detail.children, None));
         }
         TitleKind::Season => {
             blocks.extend(next(tx, view));
+            blocks.extend(actions::watch(tx, view));
             blocks.push(episodes(tx, view));
         }
     }

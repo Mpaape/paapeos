@@ -56,6 +56,8 @@ id = "games"
 adapter = "romm"
 url = "https://romm.homelab.example"
 token_file = "/etc/paapeos/secrets/romm-token"
+[services.options]
+public_url = "https://romm.homelab.example"   # where people open a game
 
 [[sections]]
 id = "games"
@@ -67,6 +69,14 @@ names = { en = "Games", es = "Juegos", pt = "Jogos" }
 [Open the household to its people](open-the-household-to-its-people.md)
 says how members see the section. The library's health shows with the other
 services'. The keys are in the [adapter reference](../reference/adapters.md#romm).
+
+A game links to its page under `public_url`, the address people's browsers
+open. Without it, a link is given only when the service sets a `category`
+(it is then listed among the apps, so `url` is a page people open): `url`
+may be an address only the server reaches.
+
+The Games section searches the library by name; each platform opens its
+games.
 
 **Favourites shown by paapeOS are those of the account that owns the
 token**, for everyone who sees the section.

@@ -7,7 +7,8 @@ one, see what it offers, install an app from it, and paapeOS tells you when
 that index has a newer version of it.
 
 You need an operator's token and the `paapeos` command
-([use the command line](use-the-cli.md)), or the updates screen (`/updates`).
+([use the command line](use-the-cli.md)), or the updates screen: **Updates**
+in the navigation (`/updates`).
 
 ## 1. Turn on apps and updates
 
@@ -138,7 +139,9 @@ the same index is added again at the same address.
 
 ## Publish an index of your own
 
-Any host that serves files over HTTPS will do.
+Any host that serves files over HTTPS will do. `paapeos app index` [makes the
+index of your own app](../reference/update-index.md#making-the-index-of-your-own-app);
+these are the same steps by hand.
 
 1. Put the app's manifest ([app manifest](../reference/app-manifest.md))
    beside the index, with the version in its name: `app-notes-1.0.0.toml`.

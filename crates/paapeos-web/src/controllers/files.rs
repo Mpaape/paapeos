@@ -75,13 +75,15 @@ pub(crate) async fn roots_ui(
 #[derive(Deserialize)]
 pub(crate) struct SearchQuery {
     #[serde(default)]
-    q: String,
+    pub(crate) q: String,
+    #[serde(default)]
+    pub(crate) source: Option<String>,
     #[serde(default)]
     view: Option<String>,
 }
 
 /// `GET /api/v1/files/search?q=`: what the caller's sources hold by that
-/// name; `&view=ui` for a screen.
+/// name, `&source=` for one of them; `&view=ui` for a screen.
 pub(crate) async fn search(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -89,11 +91,12 @@ pub(crate) async fn search(
     Query(query): Query<SearchQuery>,
 ) -> Response {
     let asker = caller.asker();
-    match state.service.file_search(&asker, &query.q).await {
+    let source = query.source.as_deref().filter(|source| !source.is_empty());
+    match state.service.file_search_in(&asker, &query.q, source).await {
         Ok(found) if query.view.as_deref() == Some("ui") => {
             let lang = lang_from(&headers, state.server.default_lang);
             let texts = state.texts_as(lang, &asker);
-            Json(screens::search(&texts, &found)).into_response()
+            Json(screens::search(&texts, &found, source)).into_response()
         }
         Ok(found) => Json(found).into_response(),
         Err(refused) => refusal(refused),
