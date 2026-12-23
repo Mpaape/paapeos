@@ -522,10 +522,11 @@ impl Service {
                 }
             }),
             notifier: root.notifier.clone(),
+            report_writes: root.report_writes.clone(),
             events: root.events.clone(),
             shell: root.shell.clone(),
             // Only the whole service samples health.
-            last_health: std::sync::Mutex::default(),
+            confirm: root.confirm.clone(),
             home: root.home.for_a_view(),
             study: root.study.clone(),
             studio: root.studio.clone(),

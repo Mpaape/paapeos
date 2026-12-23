@@ -149,11 +149,21 @@ the delivery delivered, so it is listed once, also across a restart.
 
 Each `[[comms.events]]` rule turns every event of its `topics` into a
 message of its `kind` and `priority` to each of `to`. The subject and text
-say what happened; an app's own text is cleaned and cut. An app's events
+say what happened, in the server's language (`[server] default_lang`); an app's
+own text is cleaned and cut. An app's events
 (`app:<id>`) give messages only while the app is enabled, granted `notify`,
 and declares the event `notify = "opt_in"`. The relay starts at the end of
 the event log the first time it runs, and keys each message by its event and
 rule, so reading an event again does not send it twice.
+
+For `health_changed` and `attention_changed` the rule's `priority` is the
+loudest it gets ([ADR 63](../adr/0063-what-is-told-without-being-looked-at.md)):
+
+| State | Kind | Priority |
+|---|---|---|
+| down, or began and is down | the rule's | the rule's |
+| degraded, or began and is degraded | the rule's | one step below the rule's |
+| up, unknown, or over | `notice` | `low` |
 
 With rules of [`[access]`](configuration.md#access), a user is sent only what
 they are granted to know of, and an address nothing about what has a rule

@@ -109,6 +109,7 @@ impl Runtime {
             .with_network(config.network.clone())
             .with_networking(config.networking.clone())
             .with_state(self.state.clone())
+            .with_confirmation(config.events.confirm, self.state_settings.path.is_some())
             .with_speedtest_handle(self.speedtest.clone())
             .with_services(services)
             .with_access(config.access.clone())
@@ -208,6 +209,7 @@ impl Prepared for Ready {
         // Here and never in `assemble`, which dry runs call too.
         if let Some(comms) = &self.runtime.comms {
             comms.set_routes(self.routes);
+            comms.set_language(self.state.server.default_lang);
         }
         self.runtime.serve(self.state);
         self.runtime.auth.reconcile_roster_access("settings").await;

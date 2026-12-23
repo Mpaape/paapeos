@@ -12,8 +12,9 @@
 //! its actor and outcome and keeps everything; the event log is a bounded
 //! feed of what changed, for people and programs to follow.
 
+use crate::api::AttentionKind;
 use crate::apps::{AppId, LocalId, Severity, Version};
-use crate::model::{AuditOutcome, Health};
+use crate::model::{AuditOutcome, Health, Module};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -89,6 +90,27 @@ pub enum EventKind {
         /// Its final state, as the API names it (`succeeded`, `failed`...).
         state: String,
     },
+    /// Something began to need attention, got worse, or is over (ADR 63).
+    AttentionChanged {
+        /// The condition: the same from when it begins until it is over.
+        key: String,
+        /// What kind of problem it is.
+        what: AttentionKind,
+        /// How bad it is; when it is over, how bad it was.
+        severity: Health,
+        /// What is affected, such as a machine or alert name.
+        title: String,
+        /// What is wrong with it, in the provider's words.
+        detail: String,
+        /// The module where it can be looked at.
+        module: Module,
+        /// The id of the service it is about, when it is about one. Only who
+        /// may read that service is told.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
+        /// Whether it is over.
+        over: bool,
+    },
     /// An app reported one of the events its manifest declares.
     AppEvent {
         /// The app.
@@ -158,6 +180,7 @@ impl EventKind {
             | EventKind::AppRemoved { .. }
             | EventKind::AppStateChanged { .. } => Topic::Apps,
             EventKind::TaskFinished { .. } => Topic::Tasks,
+            EventKind::AttentionChanged { .. } => Topic::Attention,
             EventKind::AppEvent { app, .. } => Topic::App(app.clone()),
             EventKind::Message { .. } | EventKind::DeviceAdmitted { .. } | EventKind::Unknown => {
                 return None
@@ -177,6 +200,7 @@ impl EventKind {
             EventKind::AppRemoved { .. } => "app_removed",
             EventKind::AppStateChanged { .. } => "app_state_changed",
             EventKind::TaskFinished { .. } => "task_finished",
+            EventKind::AttentionChanged { .. } => "attention_changed",
             EventKind::AppEvent { .. } => "app_event",
             EventKind::Message { .. } => "message",
             EventKind::DeviceAdmitted { .. } => "device_admitted",
@@ -200,7 +224,7 @@ pub struct Event {
 /// What a person may subscribe to. Nobody is subscribed to anything by
 /// default: nobody receives a notification they did not ask for.
 ///
-/// Written `health`, `actions`, `apps`, `tasks` or `app:<id>`.
+/// Written `health`, `actions`, `apps`, `tasks`, `attention` or `app:<id>`.
 ///
 /// # Examples
 ///
@@ -222,6 +246,8 @@ pub enum Topic {
     Apps,
     /// A task of the pool finished.
     Tasks,
+    /// Something began to need attention, or is over.
+    Attention,
     /// The events of one app, when it was granted `notify`.
     App(AppId),
     /// A topic this build does not know, read from a newer server (at most
@@ -230,11 +256,17 @@ pub enum Topic {
 }
 
 /// The topics that are not about one app.
-pub const TOPICS: [Topic; 4] = [Topic::Health, Topic::Actions, Topic::Apps, Topic::Tasks];
+pub const TOPICS: [Topic; 5] = [
+    Topic::Health,
+    Topic::Actions,
+    Topic::Apps,
+    Topic::Tasks,
+    Topic::Attention,
+];
 
 /// A text that is not a topic.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("\"{0}\" is not a topic: health, actions, apps, tasks or app:<app id>")]
+#[error("\"{0}\" is not a topic: health, actions, apps, tasks, attention or app:<app id>")]
 pub struct TopicError(pub String);
 
 impl std::str::FromStr for Topic {
@@ -246,6 +278,7 @@ impl std::str::FromStr for Topic {
             "actions" => Ok(Topic::Actions),
             "apps" => Ok(Topic::Apps),
             "tasks" => Ok(Topic::Tasks),
+            "attention" => Ok(Topic::Attention),
             _ => text
                 .strip_prefix("app:")
                 .and_then(|id| AppId::new(id).ok())
@@ -262,6 +295,7 @@ impl fmt::Display for Topic {
             Topic::Actions => f.write_str("actions"),
             Topic::Apps => f.write_str("apps"),
             Topic::Tasks => f.write_str("tasks"),
+            Topic::Attention => f.write_str("attention"),
             Topic::App(id) => write!(f, "app:{id}"),
             Topic::Unknown(text) => f.write_str(text),
         }
@@ -357,7 +391,14 @@ mod tests {
 
     #[test]
     fn topics_round_trip_and_refuse_the_rest() {
-        for text in ["health", "actions", "apps", "tasks", "app:wiki"] {
+        for text in [
+            "health",
+            "actions",
+            "apps",
+            "tasks",
+            "attention",
+            "app:wiki",
+        ] {
             let topic: Topic = text.parse().unwrap();
             assert_eq!(topic.to_string(), text);
         }
@@ -366,6 +407,37 @@ mod tests {
         }
         let long = "x".repeat(10_000);
         assert!(long.parse::<Topic>().unwrap_err().0.len() <= 64);
+    }
+
+    #[test]
+    fn what_needs_attention_is_an_event_of_its_own_topic() {
+        let kind = EventKind::AttentionChanged {
+            key: "storage-nas-sdb".to_string(),
+            what: AttentionKind::Storage,
+            severity: Health::Down,
+            title: "nas · sdb".to_string(),
+            detail: "Disk 8TB".to_string(),
+            module: Module::Storage,
+            source: Some("metrics".to_string()),
+            over: false,
+        };
+        assert_eq!(kind.topic(), Some(Topic::Attention));
+        assert_eq!(kind.slug(), "attention_changed");
+        let mut json = serde_json::to_value(&kind).unwrap();
+        assert_eq!(json["kind"], "attention_changed");
+        assert_eq!(json["what"], "storage");
+        // A kind of problem from a newer server is still an event to read.
+        json["what"] = "earthquake".into();
+        json.as_object_mut().unwrap().remove("source");
+        let read: EventKind = serde_json::from_value(json).unwrap();
+        assert!(matches!(
+            read,
+            EventKind::AttentionChanged {
+                what: AttentionKind::Other,
+                source: None,
+                ..
+            }
+        ));
     }
 
     #[test]

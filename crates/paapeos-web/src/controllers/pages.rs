@@ -244,6 +244,9 @@ pub(crate) async fn place_screen(
             ),
         });
     }
+    if let Some(answer) = media_place(state, tx, target).await {
+        return Some(answer);
+    }
     if let Target::NetworkFirewall { source } = target {
         return Some(
             match state.service.network_firewall_screen(source, tx).await {
@@ -349,6 +352,86 @@ fn refused_screen(title: String, message: String) -> Screen {
             code: None,
         }],
     }
+}
+
+/// The places of films and series (ADR 64), each built for the asker of
+/// `tx` by its use case; `None` for any other place.
+async fn media_place(
+    state: &Shared,
+    tx: &paapeos_app::screens::Texts<'_>,
+    target: &Target,
+) -> Option<(StatusCode, Screen)> {
+    use paapeos_app::media_page::MediaPlace;
+    let (place, screen) = match target {
+        Target::MediaHome => state.service.media_home_screen(tx).await,
+        Target::MediaLibrary {
+            source,
+            library,
+            offset,
+        } => {
+            state
+                .service
+                .media_library_screen(tx, source, library, offset.unwrap_or(0))
+                .await
+        }
+        Target::MediaTitle { source, item } => {
+            state.service.media_title_screen(tx, source, item).await
+        }
+        _ => return None,
+    };
+    let status = match place {
+        MediaPlace::Shown => StatusCode::OK,
+        MediaPlace::Refused => StatusCode::FORBIDDEN,
+        MediaPlace::Unknown => StatusCode::NOT_FOUND,
+        MediaPlace::Silent => StatusCode::BAD_GATEWAY,
+    };
+    Some((status, screen))
+}
+
+/// `GET /media/titles`: films and series (ADR 64).
+pub(crate) async fn media_titles(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    place_page(&state, &caller, &cx, &Target::MediaHome, false).await
+}
+
+/// `?offset=` of a library's page.
+#[derive(serde::Deserialize)]
+pub(crate) struct LibraryQuery {
+    #[serde(default)]
+    offset: Option<usize>,
+}
+
+/// `GET /media/titles/{source}/{library}?offset=`: one library.
+pub(crate) async fn media_library(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path((source, library)): Path<(String, String)>,
+    axum::extract::Query(query): axum::extract::Query<LibraryQuery>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let target = Target::MediaLibrary {
+        source,
+        library,
+        offset: query.offset,
+    };
+    place_page(&state, &caller, &cx, &target, false).await
+}
+
+/// `GET /media/title/{source}/{item}`: one film, series, season or episode.
+pub(crate) async fn media_title(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path((source, item)): Path<(String, String)>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let target = Target::MediaTitle { source, item };
+    place_page(&state, &caller, &cx, &target, false).await
 }
 
 /// The places of the household and of the outbox (ADR 32), each built for

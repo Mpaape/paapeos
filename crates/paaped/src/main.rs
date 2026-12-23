@@ -15,6 +15,7 @@ use paapeos_app::sso::Sso;
 use paapeos_app::ActionLimit;
 use paapeos_core::comms::CommsSettings;
 use paapeos_core::config::Config;
+use paapeos_core::events::Topic;
 use paapeos_core::model::{time, Role};
 use paapeos_core::ports::{Channel, SystemClock};
 use paapeos_core::sections::SectionCatalog;
@@ -464,6 +465,7 @@ async fn serve(
             )
             .map_err(anyhow::Error::msg)?,
         );
+        comms.set_language(effective.server.default_lang);
         let found = comms
             .recover()
             .await
@@ -720,9 +722,9 @@ async fn serve(
         let service = state.service.clone();
         async move { service.recover_reach().await }
     });
-    // Health is sampled for the history and to publish what changed, only
-    // when one of them is on: with neither, the server asks the services
-    // nothing between pages, as in 0.9.
+    // Health is sampled for the history and to tell what changed, only when
+    // somebody could be told: otherwise the server asks the services nothing
+    // between pages, as in 0.9.
     if samples_health(state_settings.retention().is_some(), &config) {
         tokio::spawn(sample_health(
             runtime.clone(),
@@ -755,11 +757,19 @@ async fn serve(
     Ok(())
 }
 
-/// Whether health is sampled in the background: for the history
-/// (`[state] history_days` above 0) or for the health events of installed
-/// apps (`[app_platform] enabled`).
+/// Whether health and what needs attention are sampled in the background:
+/// for the history (`[state] history_days` above 0), for the health events of
+/// installed apps (`[app_platform] enabled`), or for a rule of
+/// `[[comms.events]]` that sends one of the two (ADR 63).
 fn samples_health(keeps_history: bool, config: &Config) -> bool {
-    keeps_history || config.app_platform.enabled
+    let sampled = |topic: &Topic| matches!(topic, Topic::Health | Topic::Attention);
+    let sent = config.comms.enabled
+        && config
+            .comms
+            .events
+            .iter()
+            .any(|rule| rule.topics.iter().any(sampled));
+    keeps_history || config.app_platform.enabled || sent
 }
 
 /// The built-in speed test worker: one loop per server, woken every five
@@ -802,8 +812,8 @@ async fn renew_certificates(runtime: Arc<Runtime>) {
     }
 }
 
-/// Samples the health of every service once per cycle, for the history and
-/// the events: the services the router serves now, settings included.
+/// Samples the health of every service and what needs attention once per
+/// cycle, for the history and the events, of the services served now.
 async fn sample_health(runtime: Arc<Runtime>, every: Duration) {
     let mut ticker = tokio::time::interval(every);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1058,6 +1068,48 @@ fn config_warnings(
             "[{key}] names nothing of this configuration: check how it is written"
         ));
     }
+    warnings.extend(silent_rules(config, services));
+    warnings
+}
+
+/// The rules of `[[comms.events]]` with a topic nothing here can publish, so
+/// that nobody counts on a message that never comes.
+fn silent_rules(
+    config: &paapeos_core::config::Config,
+    services: &[paapeos_core::service::ServiceInfo],
+) -> Vec<String> {
+    use paapeos_core::service::Capability;
+    if !config.comms.enabled {
+        return Vec::new();
+    }
+    let apps_on = config.app_platform.enabled;
+    let sampled = services.iter().any(|service| {
+        service.health_url.is_some() || service.capabilities.contains(&Capability::Files)
+    });
+    let watched = !services.is_empty()
+        || !config.apps.is_empty()
+        || !config.agents.is_empty()
+        || !config.network.resolvers.is_empty();
+    let why = |topic: &Topic| match topic {
+        Topic::Health if !sampled && !apps_on => {
+            Some("no service of [[services]] has an address to ask, and [app_platform] is off")
+        }
+        Topic::Attention if !watched => Some("nothing is configured to watch"),
+        Topic::Tasks if !config.pool.enabled => Some("[pool] is off"),
+        Topic::Apps | Topic::App(_) if !apps_on => Some("[app_platform] is off"),
+        _ => None,
+    };
+    let mut warnings = Vec::new();
+    for (index, rule) in config.comms.events.iter().enumerate() {
+        for topic in &rule.topics {
+            if let Some(why) = why(topic) {
+                warnings.push(format!(
+                    "[[comms.events]] number {} names \"{topic}\", which nothing publishes: {why}",
+                    index + 1
+                ));
+            }
+        }
+    }
     warnings
 }
 
@@ -1191,7 +1243,26 @@ mod tests {
     }
 
     #[test]
-    fn health_is_sampled_only_for_the_history_or_the_apps() {
+    fn check_warns_about_a_rule_that_never_sends() {
+        let rule = "[comms]\nenabled = true\n[comms.channels.inbox]\nadapter = \"centre\"\n\
+                    [[comms.routes]]\nchannels = [\"inbox\"]\n\
+                    [[comms.events]]\ntopics = [\"health\", \"attention\", \"tasks\", \"apps\", \"actions\"]\nto = [\"ana\"]\n";
+        let warnings = config_warnings(&Config::from_toml(rule).unwrap(), &[]);
+        assert_eq!(warnings.len(), 4, "{warnings:?}");
+        assert!(warnings[0].contains("number 1 names \"health\""));
+        assert!(warnings[2].contains("[pool] is off"));
+        let watched = format!(
+            "{rule}[pool]\nenabled = true\n[app_platform]\nenabled = true\n\
+             [[apps]]\nname = \"Wiki\"\nurl = \"https://wiki.example.org\"\n"
+        );
+        let warnings = config_warnings(&Config::from_toml(&watched).unwrap(), &[]);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let off = rule.replace("enabled = true", "enabled = false");
+        assert!(config_warnings(&Config::from_toml(&off).unwrap(), &[]).is_empty());
+    }
+
+    #[test]
+    fn health_is_sampled_only_when_something_could_be_told() {
         let mut config = Config::default();
         assert!(
             !samples_health(false, &config),
@@ -1200,6 +1271,14 @@ mod tests {
         assert!(samples_health(true, &config));
         config.app_platform.enabled = true;
         assert!(samples_health(false, &config));
+        config.app_platform.enabled = false;
+        for (topic, sampled) in [("health", true), ("attention", true), ("actions", false)] {
+            let rule = format!("events = [{{ topics = [\"{topic}\"], to = [\"ana\"] }}]\n");
+            config.comms = toml::from_str(&format!("enabled = true\n{rule}")).unwrap();
+            assert_eq!(samples_health(false, &config), sampled, "{topic}");
+            config.comms.enabled = false;
+            assert!(!samples_health(false, &config), "nothing is sent");
+        }
     }
 
     #[test]
