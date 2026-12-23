@@ -3434,6 +3434,7 @@ dependencies = [
  "sha2",
  "tar",
  "tokio",
+ "tokio-tungstenite",
  "toml",
  "tracing",
  "tracing-subscriber",
@@ -3718,6 +3719,7 @@ version = "0.14.0"
 dependencies = [
  "clap",
  "paapeos-core",
+ "paapeos-provenance",
  "serde_json",
  "sha2",
 ]

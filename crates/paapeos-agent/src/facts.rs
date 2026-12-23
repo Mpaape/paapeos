@@ -199,6 +199,8 @@ pub struct Sampler {
     seq: u64,
     load: Load,
     power: Box<dyn PowerSource>,
+    /// The temperature that readings without one still carry for a while.
+    heat: power::Heat,
     /// Set when the system hides how busy its processors are, as Android
     /// does from an app.
     own: Option<OwnUse>,
@@ -309,6 +311,7 @@ impl Sampler {
             seq,
             load: Load::Measured,
             power: power::of_this_system(),
+            heat: power::Heat::default(),
         }
     }
 
@@ -402,7 +405,7 @@ impl Sampler {
         };
         Sample {
             power: match self.load {
-                Load::Measured => self.power.read(),
+                Load::Measured => self.heat.kept(self.power.read()),
                 Load::Fixed { .. } => None,
             },
             interfaces,

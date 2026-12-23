@@ -78,6 +78,11 @@ Not promises; the order the work makes sense in. What has shipped is in
   an installed Android application (`paapeos tv pack-android`) with a
   leanback launcher entry, a WebView host and the host's player
   ([ADR 46](adr/0046-television-client-on-android-tv.md)) (unreleased).
+- **A member's own agent**: whoever approves a program chooses which of
+  their own things it reads, and anyone signed in as themselves, a member
+  included, issues credentials for programs of their own
+  ([ADR 52](adr/0052-what-a-program-of-ones-own-reads.md),
+  [#51](https://github.com/Mpaape/paapeos/issues/51)) (unreleased).
 
 ## Next
 
@@ -91,13 +96,11 @@ Not promises; the order the work makes sense in. What has shipped is in
 4. **More adapters behind the existing ports.** Uptime Kuma (checks), plain
    node lists without Kubernetes, Proxmox and libvirt (virtual machines),
    Jellyfin (media), TrueNAS.
-5. **The household, further.** A member giving their own agent their own
-   things (only operators issue credentials today).
-6. **Native clients** (Android) in Rust, on top of
+5. **Native clients** (Android) in Rust, on top of
    `/api/v1/` and the block contract; the desktop and Android TV ones are
    in place. Next for the desktop: the shell's preferences of the person who
    approved it rather than its own, and notifications of the system.
-7. **paapeOS on Samsung TVs** (Tizen). One app installed
+6. **paapeOS on Samsung TVs** (Tizen). One app installed
    once, from which the household opens everything it watches:
    - **Its own media plays inside the app.** Libraries, what is being
      watched, requests and photos come from the services paapeOS already
@@ -126,11 +129,10 @@ Not promises; the order the work makes sense in. What has shipped is in
    long an installation made in developer mode lasts, and the installed
    app against a deployed server with a real library. The Android TV client
    (above) shares everything but the player and the packaging.
-8. **Updates, further.** Applying a machine's security packages through
+7. **Updates, further.** Applying a machine's security packages through
    its agent (one machine at a time, never two control planes together,
    draining first), a snapshot adapter (CSI volume snapshots) so stateful
-   items can be updated alone, the agent reporting its packages
-   periodically and not only when it starts, SBOM attestations and
+   items can be updated alone, SBOM attestations and
    language packages inside images, release notes from the images'
    source, and more updaters (Docker Compose). paapeOS's own new
    releases are already seen through `[updates] self_image`.

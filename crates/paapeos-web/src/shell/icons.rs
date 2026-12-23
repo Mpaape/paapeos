@@ -126,7 +126,7 @@ fn capability_glyph(capability: Capability) -> Option<&'static str> {
         Capability::News => "news",
         Capability::Home => "smart-home",
         Capability::Messages => "messages",
-        Capability::Games | Capability::GamingComputers => "games",
+        Capability::Games | Capability::GamingComputers | Capability::Consoles => "games",
         Capability::Projects => "projects",
         Capability::Photos => "photos",
         Capability::Images => "studio",

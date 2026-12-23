@@ -23,7 +23,7 @@ const LINK: &str = include_str!("../../paapeos-core/src/apps/manifest/fixtures/l
 
 /// Every route a member may call. Opening a route to members means adding
 /// it here, on purpose, with its use case cut to their audience.
-const FOR_MEMBERS: [(&str, &str); 106] = [
+const FOR_MEMBERS: [(&str, &str); 109] = [
     // The projects' pages (ADR 37): the use case shows them to a member
     // only through their declared section.
     ("GET", "/projects"),
@@ -37,6 +37,8 @@ const FOR_MEMBERS: [(&str, &str); 106] = [
     ("GET", "/sections/{id}"),
     ("POST", "/logout"),
     ("GET", "/sessions"),
+    // The applications for every device of the house (ADR 59).
+    ("GET", "/get"),
     ("POST", "/sessions/revoke"),
     // A person's own programs (ADR 52): the use case shows and revokes
     // only theirs.
@@ -110,6 +112,8 @@ const FOR_MEMBERS: [(&str, &str); 106] = [
     ("GET", "/api/v1/games/library"),
     ("GET", "/api/v1/games/library/ui"),
     ("GET", "/api/v1/games/{service}/{id}/cover"),
+    ("GET", "/api/v1/games/{service}/covers"),
+    ("GET", "/api/v1/games/consoles"),
     ("GET", "/api/v1/games/computers"),
     ("GET", "/api/v1/games/computers/ui"),
     ("GET", "/games/computers/{id}/play"),
@@ -441,6 +445,15 @@ async fn what_a_member_reaches_is_cut_to_their_audience() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+    // The applications, and trusting the device, are for everybody.
+    for (kind, title) in [
+        ("programs", "Get the applications"),
+        ("trust", "Trust this device"),
+    ] {
+        let place = Some(json!({ "kind": kind }));
+        let (status, screen) = call(&lab, "POST", "/api/v1/ui/open", MEMBER, place).await;
+        assert_eq!((status, &screen["title"]), (StatusCode::OK, &json!(title)));
+    }
     // A command is carried out for an operator only; a member's is refused.
     let (status, _) = call(
         &lab,
