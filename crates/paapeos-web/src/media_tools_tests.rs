@@ -30,9 +30,10 @@ const OPERATOR: &str = "paapeos_operator-token-0123456789abcdef";
 const VIEWER: &str = "paapeos_viewer-token-0123456789abcdef";
 const MEMBER: &str = "paapeos_member-token-0123456789abcdef";
 
-const READS: [&str; 5] = [
+const READS: [&str; 6] = [
     "media_find",
     "media_title",
+    "media_wanted",
     "media_requests",
     "media_players",
     "media_subtitles",
@@ -188,6 +189,8 @@ impl RequestProvider for Manager {
                 asked_by: None,
                 asked_at: None,
                 poster: false,
+                seasons: Vec::new(),
+                date: None,
             }]
         } else {
             Vec::new()
@@ -436,7 +439,10 @@ async fn a_member_has_none_of_these_tools_and_a_rule_cuts_what_they_read() {
         .iter()
         .filter_map(|tool| tool["name"].as_str())
         .collect();
-    for name in READS.iter().chain(&["media_request", "media_subtitle"]) {
+    for name in READS
+        .iter()
+        .chain(&["media_request", "media_request_cancel", "media_subtitle"])
+    {
         assert!(!names.contains(name), "{name}");
         let (_, error) = tool(&open, MEMBER, name, json!({})).await;
         assert!(error, "{name}");

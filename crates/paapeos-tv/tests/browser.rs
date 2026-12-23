@@ -62,6 +62,9 @@ enum Media {
     /// request for a subtitle and says nothing of them after one. `/break`
     /// makes what it says of requests unreadable.
     Late,
+    /// A house whose server tells what can be chosen of a title before it is
+    /// asked for, and takes a request back.
+    Asking,
     /// All of the house, with its games and its gaming computers.
     Games,
     /// The same, where one game was played yesterday and somebody sends
@@ -83,6 +86,7 @@ struct Told {
     released: AtomicBool,
     broken: AtomicBool,
     approved: AtomicBool,
+    cancelled: AtomicBool,
     closed: AtomicBool,
     converter: Mutex<house::Converter>,
     /// The game that waits for an answer here.
@@ -195,6 +199,26 @@ fn following(path: &str, post: bool, told: &Told) -> Option<String> {
         "/api/v1/media/subtitles/subs" if post => {
             told.asked_subtitle.store(true, Ordering::SeqCst);
             r#"{"state":"searching"}"#.to_owned()
+        }
+        _ => return None,
+    })
+}
+
+/// The routes of a server that lets seasons and a subtitle be chosen.
+fn asking(path: &str, verb: &str, told: &Told) -> Option<String> {
+    let route = path.split('?').next().unwrap_or(path);
+    Some(match (verb, route) {
+        ("GET", "/api/v1/media/search") => house::everywhere_told(),
+        ("GET", "/api/v1/media/requests") => {
+            house::asked_for(told.cancelled.load(Ordering::SeqCst))
+        }
+        ("GET", "/api/v1/media/requests/asks/title/tv-1") => house::askable(),
+        ("POST", "/api/v1/media/requests/asks") => {
+            r#"{"id":1,"state":"requested","request":"asks/1"}"#.to_owned()
+        }
+        ("DELETE", "/api/v1/media/requests/asks/1") => {
+            told.cancelled.store(true, Ordering::SeqCst);
+            String::new()
         }
         _ => return None,
     })
@@ -316,6 +340,10 @@ fn answer(
         }
         _ if media == Media::Late => {
             late(path, line.starts_with("POST "), told).or_else(|| house::answer(path))
+        }
+        _ if media == Media::Asking => {
+            let verb = line.split(' ').next().unwrap_or_default();
+            asking(path, verb, told).or_else(|| house::answer(path))
         }
         _ if media == Media::Consoles => consoles(path, &sent, told),
         _ if media == Media::Sent => {
@@ -2134,6 +2162,141 @@ fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
         document.contains("The request includes every season.")
     });
     browser.on("item-12-0");
+}
+
+#[test]
+fn seasons_and_a_subtitle_are_chosen_and_a_request_is_taken_back() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let down = Arc::new(AtomicBool::new(false));
+    let (port, posted) = serve_while(PathBuf::from(dist), Media::Asking, down.clone());
+    let mut browser = Browser::start(&chromium, "asking");
+    let server = format!("http://127.0.0.1:{port}");
+    let page = format!("{server}/index.html?server={server}");
+    let place = |name: &str| {
+        let name = format!(r#"data-place="{name}""#);
+        move |document: &str| document.contains(&name)
+    };
+    browser.open(&page);
+    browser.wait_for("the home", place("home"));
+    let credential =
+        format!("localStorage.setItem('paapeos-tv-credential:{server}', 'a-credential')");
+    browser.evaluate(&credential);
+    browser.open(&page);
+    browser.wait_for("the home, signed in", |document| {
+        document.contains("Requests on their way")
+    });
+
+    // The search, while the house does not answer: it is asked again by
+    // itself, and the answers do not take the focus then.
+    browser.on("item-1-0");
+    browser.go(UP, "item-0-0");
+    for column in 1..5 {
+        browser.go(RIGHT, &format!("item-0-{column}"));
+    }
+    browser.press(ENTER);
+    browser.on("item-3-0");
+    browser.press(ENTER);
+    browser.press(ENTER);
+    for row in 4..11 {
+        browser.go(DOWN, &format!("item-{row}-0"));
+    }
+    down.store(true, Ordering::SeqCst);
+    browser.press(ENTER);
+    browser.wait_for("the search that failed", |document| {
+        document.contains("(T-NET-000)")
+    });
+    down.store(false, Ordering::SeqCst);
+    let found = browser.wait_for("the answers, by themselves", |document| {
+        document.contains("To ask for")
+    });
+    assert!(found.contains("Ask for other seasons"), "{found}");
+    browser.on("item-10-0");
+
+    // Only what is missing can be chosen, and only that is sent.
+    browser.go(RIGHT, "item-11-0");
+    browser.go(DOWN, "item-12-0");
+    browser.press(ENTER);
+    let choice = browser.wait_for("what can be chosen", |document| {
+        document.contains("Every season</h3>")
+    });
+    for words in [
+        "Next episode: 14 January 2099",
+        "In the house: Season 1",
+        "Already asked for: Season 2",
+        "Season 4</h3>",
+        "Portuguese</h3>",
+        ">Request</h3>",
+    ] {
+        assert!(choice.contains(words), "{words}: {choice}");
+    }
+    assert!(!choice.contains("Season 1</h3>"), "{choice}");
+    browser.shot("tv-choosing.png");
+    browser.on("item-2-0");
+    browser.go(RIGHT, "item-2-1");
+    browser.go(RIGHT, "item-2-2");
+    browser.press(ENTER);
+    browser.on("item-2-2");
+    browser.go(DOWN, "item-3-0");
+    browser.go(RIGHT, "item-3-1");
+    browser.press(ENTER);
+    browser.shot("tv-chosen.png");
+    browser.go(DOWN, "item-4-0");
+    browser.go(RIGHT, "item-4-1");
+    browser.press(ENTER);
+    browser.wait_for("that it was asked for", |document| {
+        document.contains("Requested")
+    });
+    let sent = posted.lock().expect("what was posted").pop();
+    let sent: serde_json::Value = serde_json::from_str(&sent.expect("a request")).expect("JSON");
+    assert_eq!(
+        sent,
+        serde_json::json!({"id": 1, "kind": "tv", "confirm": true, "seasons": [3], "subtitle": "pt"})
+    );
+
+    // On the requests: the seasons, the date and the subtitle, and the way
+    // back out of it, asked first.
+    browser.open(&page);
+    browser.wait_for("the home once more", |document| {
+        document.contains("Requests on their way")
+    });
+    browser.on("item-1-0");
+    browser.go(UP, "item-0-0");
+    for column in 1..4 {
+        browser.go(RIGHT, &format!("item-0-{column}"));
+    }
+    browser.press(ENTER);
+    let requests = browser.wait_for("the requests", place("requests"));
+    for words in [
+        "Season 3 · Next episode: 14 January 2099 · with a subtitle in Portuguese",
+        ">Cancel</span>",
+        ">Watch what is ready</span>",
+    ] {
+        assert!(requests.contains(words), "{words}: {requests}");
+    }
+    browser.on("item-2-0");
+    browser.shot("tv-cancel.png");
+    browser.press(ENTER);
+    browser.wait_for("the question", |document| {
+        document.contains("What was already downloaded is not deleted.")
+    });
+    browser.on("item-2-0");
+    browser.go(RIGHT, "item-2-1");
+    browser.shot("tv-cancel-question.png");
+    browser.press(ENTER);
+    browser.wait_for("that it was cancelled", |document| {
+        document.contains("Request cancelled.")
+    });
+    let asked = posted.lock().expect("what was asked").clone();
+    assert_eq!(
+        asked.last().map(String::as_str),
+        Some("DELETE /api/v1/media/requests/asks/1")
+    );
+    browser.press(ENTER);
+    browser.wait_for("the requests without it", |document| {
+        document.contains(r#"data-place="requests""#) && !document.contains("Next episode")
+    });
 }
 
 #[test]

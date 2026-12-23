@@ -68,6 +68,11 @@ fn reply(proxy: Proxy, path: &str, headers: &HeaderMap) -> Response {
                           "backdropPath": "/aFilmsBackdrop.jpg"});
         return axum::Json(body).into_response();
     }
+    if path == "/api/v1/search" {
+        let film = json!({"id": 603, "mediaType": "movie", "title": "A Film",
+                          "posterPath": "/aFilmsPoster.jpg"});
+        return axum::Json(json!({ "results": [film] })).into_response();
+    }
     assert!(!headers.contains_key("X-Api-Key"), "the proxy takes no key");
     let names_site = path.starts_with("/imageproxy/tmdb/t/p/");
     let known = names_site || path.starts_with("/imageproxy/t/p/");
@@ -149,6 +154,17 @@ async fn a_poster_comes_from_the_manager_s_own_proxy_under_either_name() {
             "/imageproxy/tmdb/t/p/w500/aFilmsPoster.jpg",
             "/imageproxy/tmdb/t/p/w780/aFilmsPoster.jpg",
         ]
+    );
+}
+
+#[tokio::test]
+async fn the_poster_of_a_title_that_was_found_needs_no_more_of_it() {
+    let server = stand_in(Proxy::Plain).await;
+    server.seerr.search_titles("film").await.unwrap();
+    server.poster(603, 320).await.unwrap();
+    assert_eq!(
+        server.asked(),
+        ["/api/v1/search", "/imageproxy/t/p/w342/aFilmsPoster.jpg"]
     );
 }
 

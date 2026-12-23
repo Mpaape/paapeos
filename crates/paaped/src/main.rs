@@ -751,6 +751,7 @@ async fn serve(
         *current = Some(state.service.clone());
     }
     tokio::spawn(renew_certificates(runtime.clone()));
+    tokio::spawn(follow_arrivals(runtime.clone()));
     let (router, live) = paapeos_web::live_router(state);
     let _ = runtime.live.set(live);
     // The peer's address tells a person approving a new device where the
@@ -814,6 +815,18 @@ async fn renew_certificates(runtime: Arc<Runtime>) {
             () = runtime.renewals.notified() => {}
             () = tokio::time::sleep(Duration::from_secs(60)) => {}
         }
+    }
+}
+
+/// Searches for the subtitle somebody asked for with a title once the title
+/// arrived (ADR 62): one loop per server, once a minute. A turn asks nobody
+/// while no such title is waited for.
+async fn follow_arrivals(runtime: Arc<Runtime>) {
+    loop {
+        if let Some(service) = runtime.service() {
+            service.media_arrivals(time::now_unix()).await;
+        }
+        tokio::time::sleep(Duration::from_secs(60)).await;
     }
 }
 

@@ -216,6 +216,17 @@ impl Service {
         self.publish(event).await;
     }
 
+    /// The request `request` of `source` was taken back: nothing more is told
+    /// of it.
+    pub(crate) async fn tell_no_more(&self, source: &str, request: &str) {
+        let Some(store) = &self.state_store else {
+            return;
+        };
+        if let Err(error) = forget(store.as_ref(), &format!("{source}/{request}")).await {
+            tracing::warn!(%error, "a request taken back is still followed");
+        }
+    }
+
     /// Looks once at the requests remembered and tells each step that is new:
     /// its person in private, and the house by an event. Asks no service when
     /// nothing is remembered. To be called on the whole service, every little

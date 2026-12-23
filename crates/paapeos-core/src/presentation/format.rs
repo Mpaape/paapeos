@@ -147,6 +147,51 @@ fn decimal(lang: Lang, number: String) -> String {
     }
 }
 
+/// A day written as `YYYY-MM-DD`, in words: "14 January 2027". `None` for
+/// anything that is not a day.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::presentation::{format::day, i18n::Lang};
+///
+/// assert_eq!(day(Lang::En, "2027-01-14").as_deref(), Some("14 January 2027"));
+/// assert_eq!(day(Lang::Es, "2027-01-04").as_deref(), Some("4 de enero de 2027"));
+/// assert_eq!(day(Lang::Pt, "2027-03-14").as_deref(), Some("14 de março de 2027"));
+/// for text in ["2027-13-01", "2027-01-32", "2027-01", "soon", "2027-01-1x"] {
+///     assert_eq!(day(Lang::En, text), None, "{text}");
+/// }
+/// ```
+#[must_use]
+pub fn day(lang: Lang, date: &str) -> Option<String> {
+    let mut parts = date.split('-');
+    let mut number = |digits: usize| {
+        let part = parts.next().filter(|part| part.len() == digits)?;
+        let digits = part.bytes().all(|byte| byte.is_ascii_digit());
+        digits.then(|| part.parse::<usize>().ok()).flatten()
+    };
+    let (year, month, day) = (number(4)?, number(2)?, number(2)?);
+    if parts.next().is_some() || !(1..=31).contains(&day) {
+        return None;
+    }
+    let months = match lang {
+        Lang::En => {
+            "January February March April May June July August September October November December"
+        }
+        Lang::Es => {
+            "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre"
+        }
+        Lang::Pt => {
+            "janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro"
+        }
+    };
+    let month = months.split(' ').nth(month.checked_sub(1)?)?;
+    Some(match lang {
+        Lang::En => format!("{day} {month} {year}"),
+        Lang::Es | Lang::Pt => format!("{day} de {month} de {year}"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

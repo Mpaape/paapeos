@@ -298,6 +298,8 @@ fn card(card: Card) -> Card {
         url: card.url.as_deref().and_then(web),
         module: None,
         target: None,
+        // An app's buttons are cells of a table.
+        command: None,
         action: card.action.and_then(|action| {
             web(&action.url).map(|url| Action {
                 label: clean_to(&action.label, 120),

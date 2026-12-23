@@ -79,7 +79,8 @@ subscription, to them alone:
    asked, film or series, the title, when, and the steps already told. A
    request made by a program, or by a device approved with a code, is its
    person's. At most 500 are kept, the oldest go first; one goes when its end
-   was told, after 90 days, and when its person leaves the house. A title
+   was told, when the request is cancelled in paapeOS, after 90 days, and when
+   its person leaves the house. A title
    somebody else had asked for before makes no request, and so no record.
 2. **What is told.** That it is available, that the first episodes are, that it
    is stuck (once for each reason), declined, or could not be sent on. Not that

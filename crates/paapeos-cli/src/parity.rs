@@ -191,6 +191,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/media/title/{source}/{item}", "open", Tui::Opened),
     entry("GET", "/media/requests", "open", Tui::Opened),
     entry("GET", "/media/ask", "open", Tui::Opened),
+    entry("GET", "/media/ask/{source}/{item}", "open", Tui::Opened),
     entry(
         "GET",
         "/monitoring",
@@ -1076,6 +1077,18 @@ pub const ROUTES: &[Entry] = &[
         "/api/v1/media/requests/{source}",
         "actions run media_request",
         Tui::Gap("the television and the shell have their own screens; a command asks for a title"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/media/requests/{source}/title/{item}",
+        "call media_wanted",
+        Tui::Gap("the television and the shell have their own screens; a command reads the seasons of a title"),
+    ),
+    entry(
+        "DELETE",
+        "/api/v1/media/requests/{source}/{request}",
+        "actions run media_request_cancel",
+        Tui::Gap("the television and the shell have their own screens; a command takes a request back"),
     ),
     entry("GET", "/api/v1/media/requests/{source}/picture/{item}", "--", Tui::Gap("the television request screen")),
     entry("GET", "/api/v1/media/catalog", "--", Tui::Gap("the television catalogue and native media decoder")),

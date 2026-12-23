@@ -315,18 +315,22 @@ fn poster(card: &Card) -> Html {
 }
 
 fn panel(cx: &Ctx, card: &Card) -> Html {
-    panel_with(card, |item| meter(cx, &item.label, item.percent))
+    panel_with(cx, card, |item| meter(cx, &item.label, item.percent))
 }
 
 /// A title that is watched (ADR 64): a panel whose bars say how far it was,
 /// which is never too full.
-fn watched(card: &Card) -> Html {
-    panel_with(card, |item| {
+fn watched(cx: &Ctx, card: &Card) -> Html {
+    panel_with(cx, card, |item| {
         crate::views::progress(&item.label, item.percent)
     })
 }
 
-fn panel_with(card: &Card, bar: impl Fn(&paapeos_core::presentation::ui::Meter) -> Html) -> Html {
+fn panel_with(
+    cx: &Ctx,
+    card: &Card,
+    bar: impl Fn(&paapeos_core::presentation::ui::Meter) -> Html,
+) -> Html {
     html! {
         article class="card" {
             @if let Some(image) = card.own_image() { img class="card-art" src=(image) alt="" loading="lazy" decoding="async"; }
@@ -350,6 +354,9 @@ fn panel_with(card: &Card, bar: impl Fn(&paapeos_core::presentation::ui::Meter) 
             @if let Some(footer) = &card.footer { p class="card-foot" { (footer) } }
             @if let Some(action) = &card.action {
                 p { a class="button" href=(action.url) rel="noopener noreferrer" { (action.label) } }
+            }
+            @if let Some(asked) = &card.command {
+                div class="card-act" { (command(cx, &asked.label, Some(&card.title), &asked.command)) }
             }
         }
     }
@@ -503,7 +510,7 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                             CardStyle::Panel => { (panel(cx, item)) },
                             CardStyle::Alert => { (alert(item)) },
                             CardStyle::Feature | CardStyle::Still | CardStyle::Row | CardStyle::News => {
-                                (watched(item))
+                                (watched(cx, item))
                             },
                             _ => { (panel(cx, item)) },
                         }
@@ -715,6 +722,25 @@ fn field(item: &Field) -> Html {
                 }
             }
         },
+        FieldKind::Many { options } => {
+            let chosen: Vec<&str> = item.value.split(',').collect();
+            return html! {
+                fieldset class="many" {
+                    legend { (item.label) }
+                    @for option in options {
+                        label {
+                            input type="checkbox" name=(item.name) value=(option.value)
+                                checked[chosen.contains(&option.value.as_str())];
+                            span { (option.label) }
+                        }
+                    }
+                    @if let Some(hint) = &item.hint { p class="hint" { (hint) } }
+                    @if let Some(error) = &item.error {
+                        p class="field-error" { (icon("alert")) span { (error) } }
+                    }
+                }
+            };
+        }
         // Text, and a kind this front end does not know yet.
         _ => html! {
             input id=(id) name=(item.name) type="text" value=(item.value) autocomplete="off"

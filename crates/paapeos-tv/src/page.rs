@@ -86,6 +86,8 @@ pub enum Shape {
     Words,
     /// The best answer of a search, large.
     Best,
+    /// Things to choose, any of them or one: words, the chosen ones marked.
+    Chip,
     /// A game of a shelf: its cover, large, and no words under it.
     Game,
     /// A place to play: a computer or a console, its name and its state.
@@ -171,6 +173,8 @@ pub struct Standing {
     pub button: Option<String>,
     /// Whether it is the card shown large.
     pub large: bool,
+    /// The request it is of, by its identifier: two can have one title.
+    pub id: String,
 }
 
 /// Where a thing leads when it is opened.
@@ -206,7 +210,13 @@ pub enum Leads {
         kind: String,
         /// The provider's numeric identifier.
         id: u64,
+        /// The server tells what can be chosen of it before asking.
+        tells: bool,
     },
+    /// Something to choose of the title about to be asked for.
+    Choose(crate::asking::Pick),
+    /// Take back the request with this identifier: asked first, then done.
+    Withdraw(String),
     /// The search, and in it the field that is written in.
     Search,
     /// Search for what is written.

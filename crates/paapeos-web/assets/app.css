@@ -310,6 +310,11 @@ tbody tr:nth-last-child(-n+2):not(:first-child) .confirm-pop { top: auto; bottom
 /* ---- Forms: fields in groups, errors next to their field -------------- */
 .form { display: flex; flex-direction: column; gap: var(--sp-4); max-width: 880px; padding: var(--sp-5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-1); }
 .form fieldset { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: var(--sp-4); min-width: 0; margin: 0; padding: var(--sp-4) 0 0; border: 0; border-top: 1px solid var(--line); }
+.form fieldset.many { grid-template-columns: 1fr; gap: var(--sp-2); }
+.many label { display: flex; align-items: center; gap: var(--sp-3); min-height: 44px; }
+.many input { flex: none; width: 20px; height: 20px; margin: 0; }
+.card-act { margin-top: auto; }
+.card-act .confirm-pop { position: static; width: auto; margin-top: var(--sp-2); }
 .form legend { padding: 0 var(--sp-2) 0 0; font-weight: 800; color: var(--ink); }
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .field:has(textarea) { grid-column: 1 / -1; }

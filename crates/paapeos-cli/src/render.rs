@@ -111,6 +111,7 @@ pub fn opens(target: &Target) -> bool {
             | Target::Notifications
             | Target::MediaRequests
             | Target::MediaAsk { .. }
+            | Target::MediaWanted { .. }
             | Target::Programs
     )
 }
