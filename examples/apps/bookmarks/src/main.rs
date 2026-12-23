@@ -1,10 +1,10 @@
 //! Bookmarks: an app for paapeOS, served over HTTP, built with
 //! `paapeos-app-sdk` alone.
 //!
-//! It keeps a list of addresses in a JSON file, shows them as a table and
-//! how many were added on each of the last 30 days, adds and removes them
-//! when paapeOS asks (after it checked and audited the request), reports
-//! each addition as an event, and answers search.
+//! It keeps a list of addresses in a JSON file, shows them as a table with a
+//! button to remove each and how many were added on each of the last 30 days,
+//! adds and removes them when paapeOS asks (after it checked and audited the
+//! request), reports each addition as an event, and answers search.
 //!
 //! Configuration, from the environment:
 //!
@@ -17,7 +17,7 @@
 use paapeos_app_sdk::serde::{Deserialize, Serialize};
 use paapeos_app_sdk::ui::{Block, Cell, ChartStyle, Column, Series, Tone};
 use paapeos_app_sdk::{
-    serde_json, ActionAnswer, ActionRequest, App, AppError, Caller, EventLog, EventsAnswer,
+    button, serde_json, ActionAnswer, ActionRequest, App, AppError, Caller, EventLog, EventsAnswer,
     Manifest, ScreenAnswer, SearchAnswer, SearchResult, Secret,
 };
 use std::path::PathBuf;
@@ -161,22 +161,28 @@ impl App for Bookmarks {
                 code: None,
             }]));
         }
+        // A button on every row, for whoever reads: paapeOS writes its label
+        // and its question from the manifest, and keeps it only for who may
+        // press it.
+        let rows = items
+            .iter()
+            .map(|item| {
+                Ok(vec![
+                    Cell::text(item.title.clone()),
+                    Cell::link(item.url.clone(), Some(&item.url)),
+                    button(&self.manifest, "remove", [("title", item.title.clone())])?,
+                ])
+            })
+            .collect::<Result<_, AppError>>()?;
         let mut blocks = vec![Block::Table {
-            title: say(caller, "Bookmarks", "Marcadores", "Favoritos"),
+            title: say(caller, "Addresses", "Direcciones", "Endereços"),
             note: None,
             columns: vec![
                 Column::text(say(caller, "Title", "Título", "Título")),
                 Column::text(say(caller, "Address", "Dirección", "Endereço")),
+                Column::text(""),
             ],
-            rows: items
-                .iter()
-                .map(|item| {
-                    vec![
-                        Cell::text(item.title.clone()),
-                        Cell::link(item.url.clone(), Some(&item.url)),
-                    ]
-                })
-                .collect(),
+            rows,
         }];
         blocks.extend(added_per_day(&items, now(), caller));
         Ok(ScreenAnswer::new(blocks))

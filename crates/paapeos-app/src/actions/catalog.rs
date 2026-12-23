@@ -2,7 +2,7 @@
 
 use paapeos_core::access::Level;
 use paapeos_core::api::actions::{ActionParam, ActionSource, ActionSpec};
-use paapeos_core::apps::{ActionDeclaration, InstalledApp, ParamKind};
+use paapeos_core::apps::{app_action_id, ActionDeclaration, InstalledApp, ParamKind};
 use paapeos_core::model::Role;
 use serde_json::json;
 
@@ -1223,12 +1223,6 @@ pub fn native() -> Vec<ActionSpec> {
     .into_iter()
     .chain(settings())
     .collect()
-}
-
-/// The catalog id of the action `action` of the app `app`.
-#[must_use]
-pub fn app_action_id(app: &str, action: &str) -> String {
-    format!("app.{app}.{action}")
 }
 
 /// The action `action` of `app`. Its texts are the app's own: untrusted.

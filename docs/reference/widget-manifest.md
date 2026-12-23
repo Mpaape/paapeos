@@ -9,6 +9,7 @@ The JSON Schema moved to
 What changed from the draft: icons are names of the front end's set, not
 SVG files; the core makes each app's secret at install instead of reading
 secret files; a native entry only places its adapter in version 1; a
-widget always names the screen the app serves; actions run from the API and
-the command line, not from buttons inside an app's screens; and the section
+widget always names the screen the app serves; actions run from the API,
+the command line and, since [ADR 65](../adr/0065-what-an-apps-screen-may-hold.md),
+the app's own buttons on its screens; and the section
 must exist (built-in or declared in `[[sections]]`).
