@@ -15,6 +15,10 @@ crate is part of the public contract (ADR 21).
 - **An event cursor**, [`EventLog`], that pages events the way the core
   asks for them.
 
+**Buttons.** `button(&manifest, "remove", [("title", "Docs")])` is a cell that runs
+one of the app's own actions; paapeOS writes its label and its question from
+the manifest ([the rules](../../docs/reference/app-manifest.md#buttons)).
+
 **Who asks.** `Caller::person` is an opaque key of the person a call is made
 for, the same on every device of theirs and this app's alone: keep a person's
 data by it, and show nothing personal when it is `None`. `Caller::actor` is

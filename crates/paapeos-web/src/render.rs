@@ -494,6 +494,7 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                     CardStyle::Feature => "feature",
                     CardStyle::Shelf => "posters slide",
                     CardStyle::Still => "grid slide",
+                    CardStyle::Row => "grid rows",
                     _ => "grid",
                 }) {
                     @for item in cards {
@@ -501,7 +502,9 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                             CardStyle::Poster | CardStyle::Shelf => { (poster(item)) },
                             CardStyle::Panel => { (panel(cx, item)) },
                             CardStyle::Alert => { (alert(item)) },
-                            CardStyle::Feature | CardStyle::Still => { (watched(item)) },
+                            CardStyle::Feature | CardStyle::Still | CardStyle::Row => {
+                                (watched(item))
+                            },
                             _ => { (panel(cx, item)) },
                         }
                     }
@@ -780,7 +783,22 @@ fn form(
                 (back(command))
                 (field_groups(fields))
                 div class="form-actions" {
-                    button type="submit" class="button primary" { (submit) }
+                    @if let Some(confirm) = confirmation(cx, None, command) {
+                        // Asked first: the button that sends is behind it. Enter
+                        // in a field presses a form's first button, even one that
+                        // is not shown: this one, which does nothing.
+                        button type="submit" disabled hidden {}
+                        details class="confirm" {
+                            summary class="button primary" { (submit) }
+                            div class="confirm-pop" role="group" aria-label=(confirm.question) {
+                                p class="confirm-title" { (confirm.question) }
+                                p class="hint" { (confirm.hint) }
+                                button type="submit" class="button danger" { (confirm.yes) }
+                            }
+                        }
+                    } @else {
+                        button type="submit" class="button primary" { (submit) }
+                    }
                 }
             }
         }
@@ -926,6 +944,44 @@ mod tests {
     use paapeos_core::presentation::ui::{Column, Status};
 
     #[test]
+    fn a_form_whose_command_has_a_question_asks_it_before_it_sends() {
+        let form = |command: Command| Block::Form {
+            title: "Resolution".into(),
+            note: None,
+            command,
+            fields: Vec::new(),
+            submit: "Change".into(),
+            error: None,
+        };
+        let call = Command::call("consoles_restore", serde_json::json!({}));
+        let html = |command| {
+            with_cx(Some("token"), |cx| {
+                super::block(cx, &form(command)).into_string()
+            })
+        };
+        let plain = html(call.clone());
+        assert!(
+            plain.contains(r#"class="button primary">Change</button>"#),
+            "{plain}"
+        );
+        let asked = html(call.confirmed("Put it back?"));
+        let question = asked
+            .find(r#"<p class="confirm-title">Put it back?</p>"#)
+            .expect("the question");
+        // Enter in a field presses the first of the two, which is disabled.
+        let buttons: Vec<usize> = asked
+            .match_indices(r#"type="submit""#)
+            .map(|(at, _)| at)
+            .collect();
+        let [first, sends] = buttons[..] else {
+            panic!("a button for Enter and the one that sends: {asked}");
+        };
+        assert!(asked[first..].starts_with(r#"type="submit" disabled hidden"#));
+        assert!(first < question && question < sends, "{asked}");
+        assert!(asked.contains(r#"<summary class="button primary">Change</summary>"#));
+    }
+
+    #[test]
     fn a_secret_is_shown_as_text_and_as_a_qr_code() {
         let block = Block::Secret {
             title: "Configuration for phone".into(),
@@ -1025,6 +1081,7 @@ mod tests {
             caller: &caller,
             sections: &sections,
             titles: false,
+            requests: false,
         };
         run(&cx)
     }

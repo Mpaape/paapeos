@@ -21,12 +21,12 @@ a new status.
 | [11](0011-copy-buttons.md) | Copy buttons, revealed by the page's one script | 2026-12-15 | Proposed |
 | [12](0012-remembered-devices.md) | Remembered devices, and signing in from another device | 2026-12-15 | Proposed |
 | [13](0013-app-manifest.md) | The app manifest is a versioned, closed contract | 2026-12-15 | Proposed |
-| [14](0014-app-protocol.md) | The app protocol over HTTP, and its threat model | 2026-12-15 | Proposed |
+| [14](0014-app-protocol.md) | The app protocol over HTTP, and its threat model | 2026-12-15 | Proposed, amended by 65 |
 | [15](0015-event-bus.md) | A typed event bus over a durable log | 2026-12-15 | Proposed |
 | [16](0016-sections-as-data.md) | Sections are declared values | 2026-12-15 | Proposed |
 | [17](0017-single-sign-on.md) | Single sign-on: paapeOS as an OpenID Connect relying party | 2026-12-16 | Proposed |
 | [18](0018-communications.md) | One outbound port for messages, a durable outbox, channels as adapters | 2026-12-16 | Proposed |
-| [19](0019-screens-are-the-front-end-contract.md) | Front ends open places and run commands as the screen carried them | 2026-12-17 | Proposed |
+| [19](0019-screens-are-the-front-end-contract.md) | Front ends open places and run commands as the screen carried them | 2026-12-17 | Proposed, amended by 65 |
 | [20](0020-binaries-install-themselves-as-services.md) | The binaries install themselves as services | 2026-12-17 | Proposed |
 | [21](0021-public-contract-and-extension.md) | A public contract that does not break silently, and extension by a separate process | 2026-12-17 | Proposed, amended by 67 |
 | [22](0022-credentials-and-audience.md) | Credentials of programs, and who sees what | 2026-12-17 | Proposed, amended by 49 and 52 |
@@ -71,6 +71,7 @@ a new status.
 | [62](0062-the-house-around-the-players.md) | The house around the players: watching in the media server's own application | 2026-12-22 | Proposed |
 | [63](0063-what-is-told-without-being-looked-at.md) | What is told without being looked at: confirmed, remembered, and as loud as it is bad | 2026-12-23 | Proposed |
 | [64](0064-films-and-series-in-the-browser.md) | Films and series in the browser and the applications | 2026-12-22 | Proposed |
+| [65](0065-what-an-apps-screen-may-hold.md) | What an app's screen may hold: its own declared actions as buttons | 2026-12-23 | Proposed |
 | [66](0066-modules-are-neutral-apis.md) | Modules are neutral APIs, and the open program behind one is data | 2026-12-23 | Proposed |
 | [67](0067-apps-live-in-repositories-of-their-own.md) | Apps live in repositories of their own | 2026-12-23 | Proposed |
 

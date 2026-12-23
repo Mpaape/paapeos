@@ -10,13 +10,14 @@
 //! a link to the library's screen.
 
 use super::Texts;
-use paapeos_core::consoles::ConvertersView;
+use paapeos_core::consoles::{ConverterEntry, ConvertersView, RESOLUTION, SCANLINES};
 use paapeos_core::games::{cover_path, Game, GameBrowse, GameQuery, GamesView};
 use paapeos_core::gaming::{ComputerEntry, ComputerStatus, ComputersView};
 use paapeos_core::model::{Health, Module};
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
+    Block, Card, CardStyle, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Target,
+    Tone,
 };
 use paapeos_core::Section;
 
@@ -329,7 +330,12 @@ pub fn consoles_blocks(tx: &Texts, view: &ConvertersView) -> Vec<Block> {
         for entry in &converter.consoles {
             let console = &entry.console;
             rows.push(vec![
-                Cell::text(console.name.clone()),
+                Cell::Open {
+                    text: console.name.clone(),
+                    target: Target::Converter {
+                        converter: converter.id.clone(),
+                    },
+                },
                 if entry.current {
                     Cell::Status {
                         health: Health::Up,
@@ -373,6 +379,163 @@ pub fn consoles_blocks(tx: &Texts, view: &ConvertersView) -> Vec<Block> {
         });
     }
     blocks
+}
+
+/// One converter (`Target::Converter`): what it says of itself, a form for
+/// the resolution, a button for each thing that is on or off, going back to
+/// what the slot was saved with, and its consoles. What the converter would
+/// refuse now is not offered, and the page says why.
+#[must_use]
+pub fn converter(tx: &Texts, entry: &ConverterEntry) -> Screen {
+    let changes = entry.may_act && entry.reachable;
+    let set = |setting: &str| {
+        Command::call(
+            "consoles_set",
+            serde_json::json!({ "converter": entry.id, "setting": setting }),
+        )
+    };
+    let mut blocks = Vec::new();
+    if entry.reachable {
+        blocks.push(state_block(tx, entry, changes));
+    }
+    if changes && entry.state.resolution.is_some() {
+        let options = entry
+            .resolutions
+            .iter()
+            .map(|one| Choice::new(one.clone(), tx.known("games.converter.resolution", one)))
+            .collect();
+        let mut field = Field::new(
+            "value",
+            tx.t("games.converter.draw_at"),
+            FieldKind::Choice { options },
+        );
+        field.required = true;
+        field.value = entry.state.resolution.clone().unwrap_or_default();
+        blocks.push(Block::Form {
+            title: tx.t("games.converter.resolution"),
+            note: Some(tx.t("games.converter.not_kept")),
+            command: set(RESOLUTION).confirmed(tx.t("games.converter.ask_resolution")),
+            fields: vec![field],
+            submit: tx.t("games.converter.change"),
+            error: None,
+        });
+    } else if changes {
+        blocks.push(Block::Notice {
+            title: tx.t("games.converter.resolution"),
+            tone: Tone::Empty,
+            text: tx.t("games.converter.no_picture_why"),
+            detail: None,
+            code: None,
+        });
+    }
+    if changes {
+        blocks.push(Block::Form {
+            title: tx.t("games.converter.restore_title"),
+            note: Some(tx.t("games.converter.restore_note")),
+            command: Command::call(
+                "consoles_restore",
+                serde_json::json!({ "converter": entry.id }),
+            )
+            .confirmed(tx.t("games.converter.ask_restore")),
+            fields: Vec::new(),
+            submit: tx.t("games.converter.restore"),
+            error: None,
+        });
+    } else if entry.reachable {
+        blocks.push(Block::Notice {
+            title: tx.t("games.converter.settings"),
+            tone: Tone::Empty,
+            text: tx.t("games.converter.operator_only"),
+            detail: None,
+            code: None,
+        });
+    }
+    // Why it does not answer comes with them.
+    blocks.extend(consoles_blocks(
+        tx,
+        &ConvertersView {
+            converters: vec![entry.clone()],
+        },
+    ));
+    Screen {
+        module: Module::Apps,
+        title: entry.name.clone(),
+        blocks,
+    }
+}
+
+/// What a converter says of itself, with a button beside each thing that is
+/// on or off when `changes`.
+fn state_block(tx: &Texts, entry: &ConverterEntry, changes: bool) -> Block {
+    let state = &entry.state;
+    let resolution = state.resolution.as_ref().map_or_else(
+        || tx.t("games.converter.no_picture"),
+        |one| tx.known("games.converter.resolution", one),
+    );
+    let slot = state.slot.clone().unwrap_or_else(|| "–".to_string());
+    let chosen: Vec<&str> = entry
+        .consoles
+        .iter()
+        .filter(|one| one.current)
+        .map(|one| one.console.name.as_str())
+        .collect();
+    let slot = if chosen.is_empty() {
+        slot
+    } else {
+        format!("{slot} · {}", chosen.join(", "))
+    };
+    let mut rows = vec![
+        vec![
+            Cell::text(tx.t("games.converter.slot")),
+            Cell::text(slot),
+            Cell::Empty,
+        ],
+        vec![
+            Cell::text(tx.t("games.converter.resolution")),
+            Cell::text(resolution),
+            Cell::Empty,
+        ],
+    ];
+    let filters = state.filters.iter().map(|one| (one.id.as_str(), one.on));
+    for (id, on) in std::iter::once((SCANLINES, state.scanlines)).chain(filters) {
+        let name = tx.known("games.converter.setting", id);
+        let (now, turn, question, value) = if on {
+            ("on", "turn_off", "ask_off", "off")
+        } else {
+            ("off", "turn_on", "ask_on", "on")
+        };
+        let text = |key: &str| tx.t(&format!("games.converter.{key}"));
+        rows.push(vec![
+            Cell::text(name.clone()),
+            Cell::text(text(now)),
+            if changes {
+                Cell::Command {
+                    label: text(turn),
+                    command: Command::call(
+                        "consoles_set",
+                        serde_json::json!({
+                            "converter": entry.id,
+                            "setting": id,
+                            "value": value,
+                        }),
+                    )
+                    .confirmed(text(question).replace("{setting}", &name)),
+                }
+            } else {
+                Cell::Empty
+            },
+        ]);
+    }
+    Block::Table {
+        title: tx.t("games.converter.now"),
+        note: None,
+        columns: vec![
+            Column::text(tx.t("games.converter.setting")),
+            Column::text(tx.t("games.col.state")),
+            Column::text(tx.t("games.converter.change")),
+        ],
+        rows,
+    }
 }
 
 /// The libraries, the computers and the consoles, without the screen around
@@ -748,6 +911,11 @@ mod tests {
             rows[1][3],
             Cell::text("then choose HDMI 2 on the television")
         );
+        assert!(matches!(
+            &rows[1][0],
+            Cell::Open { text, target: Target::Converter { converter } }
+                if text == "Console" && converter == "converter"
+        ));
         // Whoever may not act sees no button; one that is away says why.
         let one = &mut view.converters[0];
         (one.may_act, one.reachable) = (false, false);
@@ -758,6 +926,136 @@ mod tests {
             Block::Notice { detail: Some(why), .. } if why == "timed out"
         ));
         assert!(matches!(&blocks[1], Block::Table { rows, .. } if rows[1][2] == Cell::Empty));
+    }
+
+    #[test]
+    fn a_converter_offers_only_what_it_would_do_now() {
+        use paapeos_core::consoles::{
+            Console, ConsoleEntry, ConverterCommand, ConverterState, Filter,
+        };
+        let i18n = I18n::load().unwrap();
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "lab",
+            adapters: &[],
+            caller: None,
+            asker: &paapeos_core::people::NOBODY,
+        };
+        let mut entry = ConverterEntry {
+            id: "converter".into(),
+            name: "Converter".into(),
+            reachable: true,
+            state: ConverterState {
+                slot: Some("B".into()),
+                resolution: Some("1080p".into()),
+                scanlines: false,
+                filters: vec![
+                    Filter {
+                        id: "line_filter".into(),
+                        on: true,
+                    },
+                    Filter {
+                        id: "of_tomorrow".into(),
+                        on: false,
+                    },
+                ],
+            },
+            resolutions: vec!["1080p".into(), "downscale".into()],
+            consoles: vec![ConsoleEntry {
+                console: Console {
+                    id: "console-1".into(),
+                    name: "Console".into(),
+                    slot: "B".into(),
+                    input: "HDMI 2".into(),
+                },
+                current: true,
+            }],
+            may_act: true,
+            error: None,
+        };
+        let screen = converter(&tx, &entry);
+        let [Block::Table { rows, .. }, Block::Form {
+            command,
+            fields,
+            note: Some(_),
+            ..
+        }, Block::Form {
+            command: restore, ..
+        }, Block::Table { .. }] = screen.blocks.as_slice()
+        else {
+            panic!("its state, two forms and its consoles: {screen:?}");
+        };
+        assert_eq!(rows[0][1], Cell::text("B · Console"));
+        assert_eq!(rows[1][1], Cell::text("1080p"));
+        let words = |row: &[Cell]| match row {
+            [Cell::Text { text: name }, Cell::Text { text: now }, Cell::Command {
+                label,
+                command:
+                    Command::Call {
+                        arguments,
+                        confirm: Some(_),
+                        ..
+                    },
+            }] => {
+                let (setting, value) = (&arguments["setting"], &arguments["value"]);
+                // Each is a change the use case takes.
+                assert!(ConverterCommand::from_setting(
+                    setting.as_str().unwrap(),
+                    value.as_str().unwrap()
+                )
+                .is_ok());
+                format!("{name}: {now}, {label} ({setting}={value})")
+            }
+            other => panic!("a setting and its button: {other:?}"),
+        };
+        assert_eq!(
+            rows[2..].iter().map(|row| words(row)).collect::<Vec<_>>(),
+            [
+                r#"Scan lines: Off, Turn on ("scanlines"="on")"#,
+                r#"Line filter: On, Turn off ("line_filter"="off")"#,
+                // One this build has no words for keeps its own name.
+                r#"of_tomorrow: Off, Turn on ("of_tomorrow"="on")"#,
+            ]
+        );
+        assert_eq!(command.action_id(), Some("consoles_set"));
+        assert_eq!(restore.action_id(), Some("consoles_restore"));
+        assert!(matches!(
+            &fields[0].kind,
+            FieldKind::Choice { options } if options.len() == 2
+                && options[1].value == "downscale" && options[1].label != "downscale"
+        ));
+        assert_eq!(fields[0].value, "1080p");
+
+        // No picture: the resolution is not offered, and why.
+        entry.state.resolution = None;
+        let screen = converter(&tx, &entry);
+        assert!(matches!(
+            &screen.blocks[1],
+            Block::Notice { tone: Tone::Empty, text, .. } if text.contains("no picture")
+        ));
+
+        // Whoever may not change it reads it, and who may.
+        entry.may_act = false;
+        let screen = converter(&tx, &entry);
+        let text = serde_json::to_string(&screen).unwrap();
+        assert!(!text.contains("\"action\""), "{text}");
+        assert!(text.contains("Only an operator"), "{text}");
+
+        // One that is away says why, and nothing of its state.
+        (entry.may_act, entry.reachable) = (true, false);
+        entry.error = Some("timed out".into());
+        let screen = converter(&tx, &entry);
+        assert!(matches!(
+            screen.blocks.as_slice(),
+            [
+                Block::Notice {
+                    tone: Tone::Failed,
+                    ..
+                },
+                Block::Table { .. }
+            ]
+        ));
     }
 
     fn computer(status: ComputerStatus) -> ComputerEntry {

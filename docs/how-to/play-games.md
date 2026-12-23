@@ -8,9 +8,10 @@ saves or pair: the products that do that well do it
 | You want | What plays it |
 |---|---|
 | A retro game on whatever screen is at hand | [RomM](https://romm.app), in the browser or a window of your device |
+| A console of your own, on the television | The console itself, through a [video converter](#consoles-through-a-video-converter) paapeOS tells which profile to load |
 | A game of a gaming computer, streamed | [Sunshine](https://docs.lizardbyte.dev/projects/sunshine/) on that computer, [Moonlight](https://moonlight-stream.org) on your device |
 
-Either one works without the other. [What was tried](#what-was-tried) says
+Each works without the others. [What was tried](#what-was-tried) says
 how far this has been proved, and
 [still to be seen by a person](#still-to-be-seen-by-a-person) what has not.
 
@@ -179,6 +180,41 @@ paapeos actions run gaming_wake computer=tower --wait
 paapeos actions run gaming_wake_cancel computer=tower
 ```
 
+## Consoles through a video converter
+
+Declare the converter and its consoles as the
+[adapter `gbs-control`](../reference/adapters.md#gbs-control) says, after
+saving each console's profile in a slot on the converter's own page. Reading
+them is for whoever sees the Games section; changing anything takes the role
+operator, and each attempt is in the audit log.
+
+**Choose a console** with **Select** beside it, or with Enter on its tile in
+the [television application](try-the-tv-prototype.md#games). Its profile is
+loaded in the converter, and paapeOS says which input to choose on the
+television: it does not switch it.
+
+**Change how it is drawn** on the converter's page, which the name of any of
+its consoles opens, in the shell and in the classic pages:
+
+- what the converter says now: its slot, the resolution, the scan lines and
+  each filter, with a button that turns it on or off;
+- **Resolution**, with the converter's own list. It is not offered while there
+  is no picture, since the converter then has nothing to confirm or to go back
+  to: turn the console on first;
+- **Put back as it was**, which loads the profile saved in the slot. What was
+  changed since then is lost. paapeOS never saves to a slot.
+
+Each asks first, because the picture changes for whoever is watching. The
+converter makes one change at a time, and another meanwhile is refused with
+a sentence. A change that fails is put back, and the answer says whether that
+worked.
+
+```sh
+paapeos actions run consoles_select converter=converter console=console-1
+paapeos actions run consoles_set converter=converter setting=scanlines value=on
+paapeos actions run consoles_restore converter=converter
+```
+
 ## What each client does
 
 Choosing an app beside a computer:
@@ -188,10 +224,11 @@ Choosing an app beside a computer:
 | A browser | A page says what to open on this device: the program, the app and the computer. It names no address and no command |
 | The desktop client | Starts Moonlight with the computer and the app, once the server shows that it answers; while it is being woken, the window waits ([how to](run-the-desktop-client.md#play-on-a-gaming-computer)) |
 | The Android client | Opens Moonlight (`com.limelight`) on the computer and app ([how to](install-android-client.md#play-a-gaming-computer)) |
-| The television client | Nothing: it has no Games page and hands nothing over. Moonlight, where it is installed on the television, is opened by you from the television's own list of applications |
+| The television client | Wakes the computer where it may, then opens the streaming application named when it was packed ([how to](try-the-tv-prototype.md#games)) |
 | The command line | Lists and wakes; it starts no program |
 
-No client wakes a computer on its own: press **Wake** first.
+Only the television client wakes a computer by itself: elsewhere, press **Wake**
+first.
 
 ## What was tried
 
@@ -239,7 +276,15 @@ audited.
   itself was not run.
 - Android: unit tests check what would be asked of Moonlight. No telephone
   and no emulator ran it.
-- Television: there is nothing to try.
+- Television: `crates/paapeos-tv/tests/browser.rs` walks the application in a
+  browser against a server the test plays. No television ran it.
+
+**Consoles, against stand-ins.** `crates/paaped/tests/consoles_end_to_end.rs`
+runs the real server against a converter the test plays, which speaks as the
+firmware's source says: a console chosen, a setting changed, a change cut
+half-way put back. The shell's browser test turns a filter off and puts it
+back on such a converter. The television's chooses a console with keys alone
+against a server the test plays.
 
 ## Still to be seen by a person
 
@@ -261,6 +306,10 @@ result: write it too.
 4. **A controller on a television.** On a television, open a game in its
    browser and a stream in Moonlight, and play each with a controller.
 
+5. **A console through a real converter.** From the television's remote,
+   choose a console, switch to the input it names and look at the picture.
+   Change a filter on the converter's page and put it back.
+
 | Check | Date | Devices and versions | Result |
 |---|---|---|---|
 | Retro game saved and restored | | | |
@@ -268,3 +317,4 @@ result: write it too.
 | Paired stream, desktop | | | |
 | Paired stream, Android | | | |
 | Controller on a television | | | |
+| Console through a converter | | | |

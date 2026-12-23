@@ -53,6 +53,8 @@ unicode-width = "0.2"
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }
 axum.workspace = true
 paapeos-app.workspace = true
+# An app for `paapeos app check` to ask.
+paapeos-app-sdk = { workspace = true, features = ["router"] }
 paapeos-store.workspace = true
 paapeos-providers.workspace = true
 paapeos-web.workspace = true
