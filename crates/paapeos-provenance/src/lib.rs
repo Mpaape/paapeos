@@ -1,8 +1,10 @@
 //! Release provenance (ADR 43): the offline check that a release's
 //! `SHA256SUMS` was signed by the release workflow of its repository. It
 //! reads nothing over the network, so both the server and the agent can
-//! link it.
+//! link it; the feature `download` adds what takes a release's files.
 
+#[cfg(feature = "download")]
+pub mod download;
 pub mod sigstore;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

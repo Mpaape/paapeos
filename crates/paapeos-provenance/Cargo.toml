@@ -15,6 +15,8 @@ workspace = true
 [features]
 # Releases signed by a made-up Sigstore, for the tests of other crates.
 testing = ["dep:rcgen"]
+# A release's files, read over HTTP once the release is proven signed.
+download = ["dep:reqwest"]
 
 [dependencies]
 # The release's checksums are signed with Sigstore (ADR 43): the Fulcio
@@ -28,6 +30,7 @@ p384 = { version = "0.14", default-features = false, features = ["ecdsa", "std"]
 x509-parser = { version = "0.18", default-features = false }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"], optional = true }
 paapeos-core.workspace = true
+reqwest = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

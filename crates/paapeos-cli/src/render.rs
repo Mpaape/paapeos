@@ -11,12 +11,14 @@
 //! provider cannot move the cursor or recolour the terminal.
 
 use crate::text::{clean, pad, truncate, width};
+use paapeos_core::apps::{is_app_action, FIELD_PREFIX};
 use paapeos_core::model::{Health, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{MachineId, TaskId};
 use paapeos_core::presentation::chart::{height, scale};
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, ChartStyle, Command, Screen, Series, Target, Tone,
+    Block, Card, CardStyle, Cell, ChartStyle, Command, Field, Screen, Series, Target, Tone,
 };
+use serde_json::{Map, Value};
 
 /// What a piece of text is, which decides how it looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -575,6 +577,30 @@ fn search_command(target: &Target) -> String {
     }
 }
 
+/// The command that runs `action` with what a form of an app fixes, and what
+/// it asks for left to write.
+fn action_command(action: &str, fixed: &Map<String, Value>, fields: &[Field]) -> String {
+    let mut line = format!("paapeos actions run {}", clean(action));
+    if !fixed.is_empty() {
+        // Some of it is the app's: what a shell would read as more than text
+        // is written as JSON escapes.
+        let mut json = String::new();
+        for c in clean(&Value::Object(fixed.clone()).to_string()).chars() {
+            if "'`$%&|<>^!;".contains(c) {
+                json.push_str(&format!("\\u{:04x}", u32::from(c)));
+            } else {
+                json.push(c);
+            }
+        }
+        line.push_str(&format!(" --arguments '{json}'"));
+    }
+    for field in fields {
+        let name = field.name.strip_prefix(FIELD_PREFIX).unwrap_or(&field.name);
+        line.push_str(&format!(" {}=…", clean(name)));
+    }
+    line
+}
+
 /// The lines of some blocks, with a blank line between blocks.
 #[must_use]
 pub fn blocks(blocks: &[Block]) -> Vec<Line> {
@@ -700,6 +726,29 @@ pub fn blocks_in(blocks: &[Block], columns: usize) -> Vec<Line> {
                     action: None,
                 });
             }
+            // A form of an app: the same action, with what it asks for.
+            Block::Form {
+                title,
+                note,
+                command: Command::Call {
+                    action, arguments, ..
+                },
+                fields,
+                submit,
+                ..
+            } if is_app_action(action) => {
+                heading(title, &mut out);
+                if let Some(note) = note {
+                    out.push(Line::of(clean(note), Role::Muted));
+                }
+                out.push(Line {
+                    spans: vec![
+                        Span::new(format!("{}: ", clean(submit)), Role::Muted),
+                        Span::new(action_command(action, arguments, fields), Role::Code),
+                    ],
+                    action: None,
+                });
+            }
             Block::Secret {
                 title, note, text, ..
             } => {
@@ -786,6 +835,32 @@ impl Paint {
 mod tests {
     use super::*;
     use paapeos_core::presentation::ui::{Column, Fact, Meter, Status};
+
+    #[test]
+    fn a_form_of_an_app_says_which_command_asks_for_the_same() {
+        use paapeos_core::presentation::ui::FieldKind;
+        let form = |action: &str| Block::Form {
+            title: "Bills: New".into(),
+            note: Some("Due once".into()),
+            command: Command::call(
+                action,
+                serde_json::json!({ "kind": "it's $(due)", "month": 3 }),
+            ),
+            fields: vec![
+                Field::new("p.bill", "Bill", FieldKind::Text),
+                Field::new("p.sum", "Sum", FieldKind::Text),
+            ],
+            submit: "Add".into(),
+            error: None,
+        };
+        let text = Paint { color: false }.lines(&blocks(&[form("app.bills.add")]));
+        assert_eq!(
+            text,
+            "Bills: New\nDue once\nAdd: paapeos actions run app.bills.add --arguments \
+             '{\"kind\":\"it\\u0027s \\u0024(due)\",\"month\":3}' bill=… sum=…\n"
+        );
+        assert!(blocks(&[form("study_add")]).is_empty());
+    }
 
     #[test]
     fn a_trend_is_a_line_of_blocks() {

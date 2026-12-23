@@ -103,8 +103,8 @@ HTTP.
   `/api/v1/apps/...` on the core.
 - The app keeps its event cursor; a core restart may ask again from the
   last cursor it kept, so an app should honour `after`.
-- An app's screen may hold buttons of its own declared actions, and no other
-  command ([ADR 65](0065-what-an-apps-screen-may-hold.md)).
+- An app's screen may hold buttons and forms of its own declared actions, and
+  no other command ([ADR 65](0065-what-an-apps-screen-may-hold.md)).
 
 ## Alternatives
 

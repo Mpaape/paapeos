@@ -22,6 +22,9 @@ pub struct About<'a> {
     pub signed_in: bool,
     /// The address of the house.
     pub house: Option<&'a str>,
+    /// Whether that address was written on this television, and so can be
+    /// changed here.
+    pub chosen_here: bool,
     /// The version of the application.
     pub version: &'a str,
 }
@@ -62,24 +65,32 @@ pub fn place(tv: &About<'_>, asking: bool, tr: Tr) -> Vec<Band> {
     card.quiet.push(format!("paapeOS {}", tv.version));
 
     let out = tr.sign_out_of_this_television;
-    let with = |card: Facts, action: Item| {
-        let row = Row {
-            title: String::new(),
-            note: None,
-            shape: Shape::Panel,
-            items: vec![action],
-        };
-        vec![Band::Facts(card), Band::Part(Part::Row(row))]
+    let with = |card: Facts, action: Option<Item>| {
+        let change = button(tr.change_the_address, Leads::House);
+        let items: Vec<Item> = action
+            .into_iter()
+            .chain(tv.chosen_here.then_some(change))
+            .collect();
+        let mut bands = vec![Band::Facts(card)];
+        if !items.is_empty() {
+            bands.push(Band::Part(Part::Row(Row {
+                title: String::new(),
+                note: None,
+                shape: Shape::Panel,
+                items,
+            })));
+        }
+        bands
     };
     if nobody && tv.house.is_some() {
         card.note = tr.nobody_signed_in.to_owned();
-        return with(card, button(tr.sign_in, Leads::SignIn));
+        return with(card, Some(button(tr.sign_in, Leads::SignIn)));
     }
     if !tv.signed_in {
-        return vec![Band::Facts(card)];
+        return with(card, None);
     }
     if !asking {
-        return with(card, button(out, Leads::SignOut));
+        return with(card, Some(button(out, Leads::SignOut)));
     }
     card.chosen = Some(out.to_owned());
     let question = Band::Question {
@@ -138,6 +149,7 @@ mod tests {
             who,
             signed_in: true,
             house: Some("https://paapeos.example.org"),
+            chosen_here: false,
             version: "1.2.3",
         }
     }
@@ -217,6 +229,27 @@ mod tests {
         let ana = who(Role::Operator);
         let bands = place(&tv(Some(&ana)), false, en);
         assert_eq!((card(&bands).name.as_str(), bands.len()), ("ana", 1));
+    }
+
+    #[test]
+    fn an_address_written_here_can_be_changed_here_even_when_nobody_answers() {
+        let operator = who(Role::Operator);
+        let open = Whoami::default();
+        for (who, signed_in, before) in [
+            (Some(&operator), true, 1),
+            (Some(&open), false, 1),
+            (None, false, 0),
+        ] {
+            let tv = About {
+                signed_in,
+                chosen_here: true,
+                ..about(who)
+            };
+            let bands = place(&tv, false, en);
+            let actions = bands[1].items();
+            assert_eq!(actions.len(), before + 1, "{actions:?}");
+            assert_eq!(actions[before].leads, Leads::House);
+        }
     }
 
     #[test]
