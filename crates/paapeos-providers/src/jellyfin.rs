@@ -14,7 +14,7 @@
 //!   - playing on one: `POST /Sessions/{sessionId}/Playing` (`playCommand`,
 //!     `itemIds`, `startPositionTicks`);
 //!   - people: `GET /Users` (`isDisabled`);
-//!   - by name: `GET /Items` (`searchTerm`), see [`search`];
+//!   - by name: `GET /Items` (`searchTerm`), see `search.rs`;
 //!   - the catalogue, each with `userId`: `GET /UserViews`, `GET /Items`,
 //!     `GET /Items/{itemId}`, `GET /Items/{itemId}/Ancestors`,
 //!     `GET /Items/Latest`, `GET /UserItems/Resume`, `GET /Shows/NextUp`
