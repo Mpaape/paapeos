@@ -72,8 +72,28 @@ and `media_ask`.
   when a request manager is configured; the end of films and series; and the
   requests listed on the media screen, which say where each one is.
 - **The look.** One more style of card, `row`: cards one under another with a
-  small picture at the side. The titles to ask for are a table with a button,
-  since a card holds no command; the shell draws it as cards.
+  small picture at the side. The titles to ask for are a table with a button;
+  the shell draws it as cards.
+
+**What is chosen before asking.** A third place, `media_wanted`, is one title of
+a request manager: its missing seasons, all ticked, and the language of a
+subtitle, then the button. The button of the search leads there for a series,
+and for a film when a subtitle can be asked for; with a manager that does not
+tell its titles it asks at once, as before. What the house has, or asked for,
+is said and not offered. A form gained a kind of field for it, `many`: any of a
+few values.
+
+**Taking a request back.** The request manager answers to paapeOS's own key, so
+its permission proves nothing about a person. paapeOS keeps who asked, by the
+key that is that person's alone, and lets only them, or an operator, cancel,
+until something arrived. Anybody else is answered as for a request that does
+not exist. The button is on the request's own card, which can now hold a
+command, and its question says that nothing downloaded is deleted. The same
+record holds the subtitle asked for with the title; it is searched for once,
+with that person's rights at that moment, when the whole request arrived. It is
+kept under `media/requests/`, apart from the record of whom to tell how the
+request ends ([ADR 63](0063-what-is-told-without-being-looked-at.md)), which goes
+as soon as that was told.
 
 ## Watching from a title's page
 

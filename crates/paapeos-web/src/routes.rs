@@ -293,6 +293,9 @@ pub fn target_path(target: &Target) -> Option<String> {
                 .collect();
             Some(with_query("/media/ask", &pairs))
         }
+        Target::MediaWanted { source, item } => (service_id(source)
+            && item.parse::<paapeos_core::media_requests::Wanted>().is_ok())
+        .then(|| format!("/media/ask/{source}/{item}")),
         Target::Conversation {
             inbox,
             conversation,
@@ -754,6 +757,15 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "One search over what the house has and what can be asked for, with the button that asks (q=)",
             || get(pages::media_ask),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/media/ask/{source}/{item}",
+            Page,
+            "One title that may be asked for: its seasons and the language of a subtitle to choose, and the button that asks",
+            || get(pages::media_wanted),
         )
         .with(Access::Act)
         .for_members(),
@@ -1462,6 +1474,8 @@ fn core_catalog() -> Vec<Route> {
         route("GET", "/api/v1/media/requests", Api, "The newest media requests, each followed to where it is now", || get(media_requests::followed)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/search", Api, "Find films and series in the house's catalogues and among those that may be requested", || get(media_requests::everywhere)).with(Access::Act).for_members(),
         route("POST", "/api/v1/media/requests/{source}", Api, "Submit one confirmed media request", || post(media_requests::submit)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/requests/{source}/title/{item}", Api, "One title that may be requested, with its seasons and the languages of a subtitle", || get(media_requests::title)).with(Access::Act).for_members(),
+        route("DELETE", "/api/v1/media/requests/{source}/{request}", Api, "Take a media request back, before anything of it arrived", || delete(media_requests::cancel)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/requests/{source}/picture/{item}", Api, "A picture of a title that may be requested or was", || get(media_titles::wanted)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/catalog", Api, "Libraries available for direct playback", || get(media_catalog::catalog)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/home", Api, "The home screen of the media sources: continue watching, recently added and a shelf for each library", || get(media_titles::home)).with(Access::Act).for_members(),

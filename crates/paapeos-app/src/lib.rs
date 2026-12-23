@@ -44,6 +44,7 @@ pub mod games_send;
 pub mod gaming;
 pub mod home;
 pub mod household;
+mod media_asked;
 pub mod media_catalog;
 mod media_follow;
 pub mod media_page;

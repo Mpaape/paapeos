@@ -9,6 +9,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Choose the seasons, ask for the subtitle with the title, and take a request back** ([#121](https://github.com/Mpaape/paapeos/issues/121), [ADR 64](docs/adr/0064-films-and-series-in-the-browser.md#asking-and-following)): on the television, in the shell and on the pages, a series shows the seasons that are missing, and only those chosen are asked for; other seasons of a series the house has in part can be asked for too. A subtitle in a language of the house can be asked for in the same request: it is searched for once, when the title arrives, unless it came with it. Whoever asked can cancel until something arrived, and so can an operator; nothing downloaded is deleted. A request says its seasons, its subtitle, and the day of the release or of the next episode when the request manager gives one. For programs: `seasons` and `subtitle` in `media_request`, the action `media_request_cancel`, the tool `media_wanted` and [two routes](docs/reference/api.md#media-requests). For front ends: the place `media_wanted`, a field of kind `many`, and a command on a card. Not yet tried with a real request manager.
+
+### Changed
+
+- **Red means that something ends**: asking for a film or a subtitle, or any other action that only asks first, is confirmed with a button that says the action's own name; red and the line about the audit log are kept for what is not easily put back, and for an app's action with `danger = true` ([reference](docs/reference/blocks.md#command)).
+- **Breaking (Rust API):** `Command::Call` has the field `danger`. In `paapeos_desktop`, `Screen::SignIn` has `now`, `Answer` has `refused` in the place of `revoked`, and `signin::confirm_revoked` takes the credential asked about and gives a `Standing`.
+
+### Fixed
+
+- **The desktop and Android applications no longer stay on "Connecting" for good** when something of their own fails on the way: the page says so and offers **Try again**.
+- An application that is open when its server begins to ask for a sign-in says so and shows the code to approve, instead of failing at every press until it is closed.
+- Signing in again while the server was still being asked about the old sign-in no longer loses the new one.
+- A browser that opens paapeOS for the first time while the server is away says what happened and what to do, and comes back by itself.
+- The page a phone opens to join the pool keeps its code for 15 minutes in its tab, through a reload and another language, and changing its language or theme no longer leads elsewhere.
+- In the shell, the second tap of a double tap no longer presses the button that came under the finger after the first.
+- On Android, several links opened at once read the server's list of services once, and a gaming computer that answers without what Moonlight needs is no longer said to be off.
+
+## [0.15.0] - 2026-12-23
+
+The house for everybody in it. Each person has their own services and apps
+and shares the rest; apps have buttons, forms and charts, and know who asks.
+Films, series and games are found, asked for and sent to the television from
+any device, the television shows only what is done on one, and what fails says
+what happened and what to do. Asking to connect, approving a device and
+signing in were gone through from end to end, on every device.
+
+**Before you upgrade**
+
+- **The server first, then the agents of your machines**: an older server
+  refuses a machine that offers virtual machines.
+- **Look over your rules of access**: one that says `operate` for a member, a
+  viewer or the household lets them act on that service from this version on.
+  Write `read` where that is all you mean.
+- **Approve your devices again** to open your own installed apps on them,
+  ticking "Open my screens of installed apps and use their buttons".
+- **If your Jellyfin has several users, set `user`** in its service: until
+  then its catalogue says so and shows nothing. The libraries and what is
+  playing go on as before.
+- **If your games stop being links, set `public_url`** in the library's
+  service.
+- **To take a snapshot before an update**, apply
+  `deploy/kubernetes/updates.yaml` again: it has two more rules.
+
+### Added
+
 - **Whoever asks for a film or a series is told when it arrives or gets stuck** ([#121](https://github.com/Mpaape/paapeos/issues/121), [ADR 63](docs/adr/0063-what-is-told-without-being-looked-at.md#what-a-person-is-told-of-their-own-doing)): "A Film is available." is in the bell of the person who asked, and of nobody else, and opens the title. With `[comms]` on it also leaves by the routes for notices. Each step is told once: available, the first episodes, stuck and why, declined, failed. It needs a `[state] path` to outlive a restart, and `paaped --check` says when it is missing. Not yet seen arriving as a push on a real phone.
 - **Everybody chooses what to be told of, from a screen** ([how to](docs/how-to/follow-events-and-notifications.md#get-notifications)): **Notifications**, from the bell of the shell and the foot of the pages, lists what you were told, each line leading to its place, and asks yes or no for each subject you may follow. Members have it too. An assistant can do it with `notifications_choose`.
 - Requests for films and series are events (`request_changed`) of the new topic `media`: asked for, arrived, stuck, declined or failed, never by whom, and only for who may read that request manager. A message may name the `place` it is about; an e-mail, a push or a webhook writes its address under the text when `[server] public_url` is set.
@@ -117,8 +162,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **What stops a program from reaching the house is told apart**: on the command line, the desktop and Android, a certificate for another name, one that expired, a name nobody knows or a port without `https` each have a sentence of their own, and the command line names the command that repairs it, with the server's address. Without `LANG`, as on Windows, the language is the system's. An address needs no `https://`. A program that does not fit the server says so before it asks for a code or spends an invitation.
 - **The television says when it does not recognise the house's certificate**, and what to do, instead of saying that the server is off.
 - `paapeos-agent join` takes `--ca-cert` as well as `--ca`, and says how to get and compare the authority; `status` says when the machine was taken out of the pool.
-- **Red means that something ends**: asking for a film or a subtitle, or any other action that only asks first, is confirmed with a button that says the action's own name; red and the line about the audit log are kept for what is not easily put back, and for an app's action with `danger = true` ([reference](docs/reference/blocks.md#command)).
-- **Breaking (Rust API):** `Command::Call` has the field `danger`. In `paapeos_desktop`, `Screen::SignIn` has `now`, `Answer` has `refused` in the place of `revoked`, and `signin::confirm_revoked` takes the credential asked about and gives a `Standing`.
 - **Breaking (Rust API):** `ServerSettings::trusted_proxies` is a list of `Network`. `ClientError` has the variant `Device`, given for every refusal under `/api/v1/device/`. `paapeos_desktop::config::typed_address` and `check_transport` return `Refused`, and `paapeos_app::credentials::CredentialError` has `NeedsProof`.
 
 ### Fixed
@@ -164,13 +207,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The shell's home says that this device has to sign in again when its session ended while it was open, instead of looking current.
 - `paapeos trust install` runs on a machine that does not trust the house yet, the only one it is for, and the command trusts what it installs.
 - A server that restarts, a proxy that answers 502 or a network that blinks no longer ends a sign-in that waits for approval, on the command line, the desktop and Android.
-- **The desktop and Android applications no longer stay on "Connecting" for good** when something of their own fails on the way: the page says so and offers **Try again**.
-- An application that is open when its server begins to ask for a sign-in says so and shows the code to approve, instead of failing at every press until it is closed.
-- Signing in again while the server was still being asked about the old sign-in no longer loses the new one.
-- A browser that opens paapeOS for the first time while the server is away says what happened and what to do, and comes back by itself.
-- The page a phone opens to join the pool keeps its code for 15 minutes in its tab, through a reload and another language, and changing its language or theme no longer leads elsewhere.
-- In the shell, the second tap of a double tap no longer presses the button that came under the finger after the first.
-- On Android, several links opened at once read the server's list of services once, and a gaming computer that answers without what Moonlight needs is no longer said to be off.
 
 ### Security
 
@@ -853,7 +889,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/Mpaape/paapeos/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/Mpaape/paapeos/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/Mpaape/paapeos/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/Mpaape/paapeos/compare/v0.11.0...v0.12.0

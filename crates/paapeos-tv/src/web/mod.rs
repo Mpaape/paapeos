@@ -248,6 +248,10 @@ enum Act {
     Subtitle(String, String),
     Back,
     Request(Leads),
+    /// Something of the title about to be asked for.
+    Pick(crate::asking::Pick),
+    /// A request to take back, by its identifier.
+    Withdraw(String),
     Playback(Control),
     /// Sign this television out: the question was answered.
     SignOut,
@@ -811,6 +815,12 @@ impl App {
                 Act::Go(Place::Details(item.clone()))
             }
             request @ Leads::Request { .. } => Act::Request(request.clone()),
+            Leads::Choose(pick) => Act::Pick(pick.clone()),
+            // Always asked first, wherever its card is.
+            Leads::Withdraw(_) if !matches!(self.history.current(), Place::Details(_)) => {
+                Act::Go(Place::Details(item.clone()))
+            }
+            Leads::Withdraw(request) => Act::Withdraw(request.clone()),
             Leads::Media(target) => Act::Go(Place::Media(target.clone())),
             Leads::Afresh(target) => Act::Afresh(Place::Media(target.clone())),
             Leads::Playback(control) => Act::Playback(control.clone()),
@@ -885,10 +895,7 @@ fn show() {
                 return None;
             }
             Place::Search => return requests::show(app),
-            Place::Details(item) => {
-                requests::details(app, item);
-                return None;
-            }
+            Place::Details(item) => return requests::details(app, item),
             Place::Report => {
                 app.title = String::new();
                 app.say("");
@@ -1679,6 +1686,8 @@ fn activate(at: Position) {
         }
         Some(Act::Subtitle(source, language)) => follow::ask_subtitle(source, language),
         Some(Act::Request(request)) => requests::submit(request),
+        Some(Act::Pick(pick)) => requests::pick(&pick),
+        Some(Act::Withdraw(request)) => requests::withdraw(&request),
         Some(Act::Retry) => show(),
         Some(Act::SignOut) => this_tv::sign_out(),
         Some(Act::Sent) => sent::chosen(),

@@ -27,6 +27,7 @@
 //! Nothing is made up: the rows come from the server's API, and without a
 //! server the screen asks for its address.
 
+pub mod asking;
 pub mod catalog;
 pub mod consoles;
 pub mod diagnosis;

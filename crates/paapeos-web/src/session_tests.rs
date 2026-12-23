@@ -2727,6 +2727,8 @@ async fn media_requests_are_followed_over_the_api() {
                 asked_by: Some("ana".into()),
                 asked_at: Some("2026-12-20T18:00:00Z".into()),
                 poster: true,
+                seasons: Vec::new(),
+                date: None,
             }])
         }
     }
@@ -2780,7 +2782,8 @@ async fn media_requests_are_followed_over_the_api() {
                 "year": "2024", "state": "downloading", "percent": 37, "eta_secs": 1260,
                 "reason": null, "detail": null, "asked_by": "ana",
                 "asked_at": "2026-12-20T18:00:00Z", "tmdb": 603, "tvdb": null, "open": null,
-                "picture": "/api/v1/media/requests/asks/picture/movie-603?kind=poster&width=320"
+                "picture": "/api/v1/media/requests/asks/picture/movie-603?kind=poster&width=320",
+                "can_cancel": false
             }],
             "errors": [{"source": "series-manager", "error": "queue unavailable"}]
         })

@@ -242,6 +242,7 @@ const DESTRUCTIVE: &[&str] = &[
     "app_remove",
     "exposure_apply",
     "home_act",
+    "media_request_cancel",
     "network_act",
     "people_end_session",
     "people_remove",

@@ -186,9 +186,50 @@ without one. A title is submitted with `POST /api/v1/media/requests/{source}`
 by an operator, by whom a rule grants `operate` on that source (a member
 too), or, the older way, by a viewer's explicitly
 [enabled device](../how-to/try-the-tv-prototype.md). Send the
-selected `id` and `kind` with `confirm: true`. For a series, explicitly
-confirm all seasons with `all_seasons: true`. Submission is audited and
-rate limited. A new device session needs its own authorization.
+selected `id` and `kind` with `confirm: true`. For a series, say which seasons:
+`all_seasons: true`, or `seasons` with a list of 1 to 100 numbers, none twice
+(`400` otherwise, and for a film with either). A season that is not missing any
+more is left out, and one the series does not have is `400`. Submission is
+audited and rate limited. A new device session needs its own authorization.
+
+`subtitle` is optional: the two-letter code of a language the title's own
+answer (below) offers, `400` for another. It is kept with the request, and once
+all that was asked for arrived one search starts, as the person who asked, for
+the film or for each episode of those seasons; what comes with the language
+starts none. It needs `[state] path` to outlive a restart. The answer is
+`{"id":1399,"state":"requested","request":"asks/42","subtitle":"pt"}`;
+`request` is left out when nothing was asked, because all of it is there or on
+its way.
+
+`GET /api/v1/media/requests/{source}/title/{item}` reads one title before it is
+asked for, for whoever may search; `item` is `movie-<id>` or `tv-<id>`:
+
+```json
+{"id":1399,"kind":"tv","title":"A Series","year":"2021","summary":"","state":"partial",
+ "tvdb":121361,"imdb":"tt0944947","date":"2027-01-14",
+ "seasons":[{"number":1,"episodes":10,"date":"2021-01-14","state":"available"},
+   {"number":2,"episodes":8,"date":"2027-01-14","state":"missing"}],
+ "picture":"/api/v1/media/requests/asks/picture/tv-1399?kind=poster&width=320",
+ "can_request":true,"subtitles":[{"code":"pt","name":"Portuguese"}]}
+```
+
+The `state` of a season is `available`, `partial`, `requested` or `missing`,
+and only a missing one can be asked for; specials and seasons without episodes
+are left out. `date` is the day the manager gives, of a film's release or of a
+series' next episode: a date, never a promise. `subtitles` is there only when
+the caller may ask a subtitle manager. `404` is a title that cannot be asked
+for, `501` a manager that does not tell titles; `requests/search` says before
+which does, with `tells_titles` in each source.
+
+`DELETE /api/v1/media/requests/{source}/{request}` takes a request back
+(`204`), and the action `media_request_cancel` does the same with
+`request: "asks/42"` and `confirm: true`. Only the person who asked through
+paapeOS, or an operator, and only while nothing of it arrived (`409` after
+that, or once it was refused). Somebody else's request is `404`, as one that
+does not exist; one nobody is known to have made is an operator's. It is audited as
+`media.request.cancel`. Nothing that was downloaded is deleted, and the title
+may still arrive: a media manager that was already told of it keeps looking for
+it.
 
 The action `media_request` of the [catalog](#action-catalog) asks the same way
 with no device, so a button, an MCP tool and `paapeos actions run` can ask:
@@ -235,7 +276,8 @@ manager, newest first, for whoever may search them:
    "state":"downloading","percent":37,"eta_secs":1260,"reason":null,"detail":null,
    "asked_by":"ana","asked_at":"2026-12-20T18:00:00Z","tmdb":603,"tvdb":null,
    "open":null,
-   "picture":"/api/v1/media/requests/asks/picture/movie-603?kind=poster&width=320"}],
+   "picture":"/api/v1/media/requests/asks/picture/movie-603?kind=poster&width=320",
+   "subtitle":{"code":"pt","state":"waiting"},"can_cancel":true}],
  "errors":[{"source":"series-manager","error":"queue unavailable"}]}
 ```
 
@@ -253,7 +295,15 @@ the request manager does not give that id, and also carries `reason`
 `{"source":"films","item":"123"}` when the title is `available` or `partial`
 and a catalogue you may read has an item with its id, which Plex and Jellyfin answer. A source
 that did not answer is listed in `errors` and the others still answer.
-`picture` is `null` when the request manager has no poster.
+`picture` is `null` when the request manager has no poster. `partial` is a
+request of which some arrived; one whose every season asked for is there is
+`available`, whatever other seasons the series lacks.
+
+`seasons` lists the seasons asked for, `date` is as in the title above, and
+`subtitle` is the one asked for with it, `waiting` for the title, `searching`,
+`found`, `not_found` (for some of it) or `failed`: that never changes the
+request's own state. Each is left out when there is none. `can_cancel` says
+whether the caller may take the request back now.
 
 #### Pictures of what the house does not have
 
@@ -346,8 +396,10 @@ players (`GET /api/v1/media/players`,
 `POST /api/v1/media/catalog/{source}/watch` and
 `GET /api/v1/media/watch/{id}`), the media requests
 (`GET /api/v1/media/requests`, `GET /api/v1/media/requests/search`,
-`GET /api/v1/media/requests/{source}/picture/{item}` and
-`POST /api/v1/media/requests/{source}`), the one
+`GET /api/v1/media/requests/{source}/title/{item}`,
+`GET /api/v1/media/requests/{source}/picture/{item}`,
+`POST /api/v1/media/requests/{source}` and
+`DELETE /api/v1/media/requests/{source}/{request}`), the one
 [search](#media-requests) (`GET /api/v1/media/search`) and the subtitles
 (`GET /api/v1/media/subtitles` and
 `POST /api/v1/media/subtitles/{source}`): a member is answered from a
@@ -387,6 +439,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/media/title/{source}/{item}` | page | act | One film, series, season or episode |
 | `GET` | `/media/requests` | page | act | What was asked of the request managers, each followed to where it is now, under the search (ADR 64) |
 | `GET` | `/media/ask` | page | act | One search over what the house has and what can be asked for, with the button that asks (q=) |
+| `GET` | `/media/ask/{source}/{item}` | page | act | One title that may be asked for: its seasons and the language of a subtitle to choose, and the button that asks |
 | `GET` | `/projects` | page | read | Projects: one sentence, what waits for the owner, one line per project (ADR 37) |
 | `GET` | `/projects/{service}/{owner}/{name}` | page | read | One project: what waits, its roadmap, what is in progress and to do, pull requests with their checks, releases |
 | `GET` | `/updates` | page | read | Updates: one sentence, what is available, everything installed and whether it was checked |
@@ -485,6 +538,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/media/requests` | api | act | The newest media requests, each followed to where it is now |
 | `GET` | `/api/v1/media/search` | api | act | Find films and series in the house's catalogues and among those that may be requested |
 | `POST` | `/api/v1/media/requests/{source}` | api | act | Submit one confirmed media request |
+| `GET` | `/api/v1/media/requests/{source}/title/{item}` | api | act | One title that may be requested, with its seasons and the languages of a subtitle |
+| `DELETE` | `/api/v1/media/requests/{source}/{request}` | api | act | Take a media request back, before anything of it arrived |
 | `GET` | `/api/v1/media/requests/{source}/picture/{item}` | api | act | A picture of a title that may be requested or was |
 | `GET` | `/api/v1/media/catalog` | api | act | Libraries available for direct playback |
 | `GET` | `/api/v1/media/home` | api | act | The home screen of the media sources: continue watching, recently added and a shelf for each library |
@@ -1033,7 +1088,7 @@ The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `pool_cancel`, `pool_retry`, `pool_drain`, `app_install`, `app_update`,
 `app_remove`, `app_enable`, `app_disable`, `comms_send`, `comms_test`,
 `certificates_renew`,
-`comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `media_request`, `media_subtitle`, `gaming_wake`, `gaming_wake_cancel`, `games_send`, `consoles_select`, `consoles_set`, `consoles_restore`, `messages_read`, `messages_reply`,
+`comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `media_request`, `media_request_cancel`, `media_subtitle`, `gaming_wake`, `gaming_wake_cancel`, `games_send`, `consoles_select`, `consoles_set`, `consoles_restore`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
 `studio_build`, `reports_solve`, `notifications_read`, `notifications_choose` and the fourteen `updates_*` actions

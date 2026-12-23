@@ -10,7 +10,7 @@ use paapeos_core::comms::{
 };
 use paapeos_core::credentials::ActorKind;
 use paapeos_core::events::{Event, Topic};
-use paapeos_core::media_requests::{Asked, Availability, Fetching, Reason, Tracked};
+use paapeos_core::media_requests::{Asked, Availability, Fetching, Reason, Tracked, Withdrawn};
 use paapeos_core::model::{Downloads, Library, Playback, Requests};
 use paapeos_core::ports::{
     Channel, DownloadProvider, MediaProvider, PreparedDelivery, Providers, Sourced, SystemClock,
@@ -41,6 +41,10 @@ fn followed(id: &str, state: Progress, reason: Option<Reason>) -> Followed {
         tvdb: None,
         open: None,
         picture: None,
+        seasons: Vec::new(),
+        date: None,
+        subtitle: None,
+        can_cancel: false,
     }
 }
 
@@ -150,7 +154,12 @@ impl RequestProvider for House {
     async fn requests(&self) -> ProviderResult<Requests> {
         unreachable!()
     }
-    async fn request_title_as(&self, kind: Kind, id: u64) -> ProviderResult<Asked> {
+    async fn request_title_as(
+        &self,
+        kind: Kind,
+        id: u64,
+        _: Option<&[u32]>,
+    ) -> ProviderResult<Asked> {
         if id == 7 {
             return Ok(Asked {
                 state: Availability::Requested,
@@ -169,6 +178,8 @@ impl RequestProvider for House {
             asked_by: None,
             asked_at: None,
             poster: false,
+            seasons: Vec::new(),
+            date: None,
         });
         Ok(Asked {
             state: Availability::Requested,
@@ -181,6 +192,13 @@ impl RequestProvider for House {
     async fn tracked(&self) -> ProviderResult<Vec<Tracked>> {
         self.looked.fetch_add(1, Ordering::SeqCst);
         Ok(self.tracked.lock().unwrap().clone())
+    }
+    fn withdraws(&self) -> bool {
+        true
+    }
+    async fn withdraw(&self, request: &str) -> ProviderResult<Withdrawn> {
+        self.tracked.lock().unwrap().retain(|one| one.id != request);
+        Ok(Withdrawn::Done)
     }
 }
 
@@ -311,6 +329,8 @@ impl Lab {
             kind: Kind::Movie,
             confirm: true,
             all_seasons: false,
+            seasons: None,
+            subtitle: None,
         };
         view.request_media(&who, None, "asks", &selection)
             .await
@@ -430,6 +450,33 @@ async fn a_program_asks_for_its_person_and_another_s_request_is_nobody_s_here() 
     lab.service.media_requests_told().await.unwrap();
     assert_eq!(lab.told("ops").await.len(), 1);
     assert!(lab.told("ops/television").await.is_empty());
+}
+
+#[tokio::test]
+async fn who_may_cancel_outlives_the_telling_and_cancelling_ends_it() {
+    let lab = lab(None, Arc::default()).await;
+    let ours = async || lab.store.keys("media/requests/").await.unwrap().len();
+    lab.ask("kid", Role::Member, 603).await;
+    assert_eq!((lab.kept().await, ours().await), (1, 1));
+    // Its end is told and forgotten; what else was wanted with it is not.
+    lab.house.is(Progress::Available);
+    assert_eq!(lab.service.media_requests_told().await.unwrap(), 1);
+    assert_eq!((lab.kept().await, ours().await), (0, 1));
+
+    lab.ask("kid", Role::Member, 604).await;
+    assert_eq!((lab.kept().await, ours().await), (1, 2));
+    let kid = who("kid", Role::Member);
+    let view = lab
+        .service
+        .viewed(&lab.service.visible_to(&Subject::person(&kid)));
+    view.cancel_media_request(&kid, "asks", "2", true)
+        .await
+        .unwrap();
+    assert_eq!((lab.kept().await, ours().await), (0, 1));
+    // Nothing waits any more, so the manager is left alone.
+    let looked = lab.house.looked.load(Ordering::SeqCst);
+    assert_eq!(lab.service.media_requests_told().await.unwrap(), 0);
+    assert_eq!(lab.house.looked.load(Ordering::SeqCst), looked);
 }
 
 #[tokio::test]
