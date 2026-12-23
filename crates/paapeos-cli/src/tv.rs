@@ -1571,7 +1571,7 @@ mod tests {
         assert!(!manifest.contains("<access"));
         assert!(manifest.contains(DEFAULT_PACKAGE));
         let page = String::from_utf8(files[PAGE].clone()).expect("text");
-        assert_eq!(page.matches(r#"content="">"#).count(), 3);
+        assert_eq!(page.matches(r#"content="">"#).count(), 4);
     }
 
     #[test]
