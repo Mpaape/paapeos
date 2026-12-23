@@ -221,7 +221,7 @@ A run updates one item, journaled in the state store before each step.
 |---|---|---|
 | `planned` | | written, nothing done |
 | `checked` | | the lab and the item were healthy |
-| `snapshotting` | | a snapshot is being taken |
+| `snapshotting` | | a [snapshot](#snapshots-before-an-update) is being taken |
 | `applying` | | the change is being made |
 | `verifying` | | the change was accepted; health is watched for `health_minutes` |
 | `restoring` | | it got worse; the previous image is being put back |
@@ -267,6 +267,42 @@ asking the cluster what the item runs now:
 | `planned`, `checked`, `snapshotting` | put back | failed | put back |
 | `applying`, `verifying` | verify again | failed | put back |
 | `restoring` | put back | put back | put back |
+
+### Snapshots before an update
+
+An update of a `stateful` image of a namespace listed in
+[`[[updates.clusters]]`](configuration.md#updatesclusters) starts, unless
+`snapshots = false`, by taking one `snapshot.storage.k8s.io/v1`
+`VolumeSnapshot` of every claim of the workload: those its pods mount and,
+for a StatefulSet, `<template>-<workload>-<n>` of each template and instance.
+The image changes only once every one says `readyToUse`, within
+`health_minutes`. The run keeps their names (`snapshot`).
+
+A run ends `failed`, with nothing changed and the snapshots it had asked for
+deleted, and the reason says which of these it was:
+
+- a volume that holds data is not a claim (`hostPath`, `nfs` and the like),
+  and is named; or there is no claim at all;
+- the cluster has no `VolumeSnapshot` API (the CRDs and the snapshot
+  controller are not installed);
+- a snapshot did not become ready: the claim is named, with what the cluster
+  says. Many storage classes of a home lab take no snapshots, such as
+  `local-path`, `hostPath` and plain NFS;
+- the updater's account may not create them (the manifest's rules are
+  missing).
+
+A rule with `without_snapshot = true` lets the update go on without one, and
+the run's detail says why none was taken. A StatefulSet whose instances start
+one after the other is never updated, with snapshots or not: what gains them
+are Deployments with claims and StatefulSets with `podManagementPolicy:
+Parallel`.
+
+The snapshots of the last three updates of an item are kept; older ones that
+paapeOS made (label and annotation `paapeos.io/item`) are deleted. No other
+snapshot is touched.
+
+**A failed update puts the image back, not the data.** Restoring a snapshot
+is [a person's act](../how-to/keep-the-lab-patched.md#restore-the-data-from-a-snapshot).
 
 ### Packages of a machine
 

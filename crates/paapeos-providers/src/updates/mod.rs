@@ -1,6 +1,7 @@
 //! The adapters of updates (ADR 34): container registries, OSV.dev, CISA's
-//! known exploited catalogue, EPSS, the images of Kubernetes clusters and
-//! their change, change requests in Forgejo or Gitea, and the packages
+//! known exploited catalogue, EPSS, the images of Kubernetes clusters, their
+//! change and the snapshots of their volumes before it, change requests in
+//! Forgejo or Gitea, and the packages
 //! inside image layers. [`index`] reads the indexes of apps and programs
 //! (ADR 59).
 //!
@@ -14,12 +15,13 @@ pub mod layers;
 pub mod oci;
 pub mod osv;
 pub mod signals;
+pub mod snapshots;
 
 use crate::http::HttpSettings;
 use paapeos_core::config::ServiceEntry;
 use paapeos_core::updates::{
-    Advisories, ChangeProposer, ExploitSignals, ImageContents, Inventory, Registry, Updater,
-    UpdatesSettings,
+    Advisories, ChangeProposer, ExploitSignals, ImageContents, Inventory, Registry, Snapshots,
+    Updater, UpdatesSettings,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -40,6 +42,8 @@ pub struct Built {
     pub signals: Vec<(String, Arc<dyn ExploitSignals>)>,
     /// What changes clusters' images.
     pub updaters: Vec<Arc<dyn Updater>>,
+    /// What snapshots clusters' volume claims before a change.
+    pub snapshots: Vec<Arc<dyn Snapshots>>,
     /// Code forges, by service id.
     pub proposers: BTreeMap<String, Arc<dyn ChangeProposer>>,
 }
@@ -83,6 +87,18 @@ pub fn build(
                 })?;
             let api = kubernetes::KubeApi::new(service, cluster.token_file.clone(), http)
                 .map_err(|e| format!("[[updates.clusters]] {}: {e}", cluster.service))?;
+            if cluster.snapshots {
+                built
+                    .snapshots
+                    .push(Arc::new(snapshots::VolumeSnapshots::new(
+                        &cluster.service,
+                        cluster.namespaces.clone(),
+                        cluster.snapshot_class.clone(),
+                        api.clone(),
+                        // As long as a change is given to become healthy.
+                        Duration::from_secs(settings.health_minutes * 60),
+                    )));
+            }
             built
                 .updaters
                 .push(Arc::new(kubernetes::KubernetesUpdater::new(

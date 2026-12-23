@@ -299,7 +299,7 @@ impl Updates {
             .await
         {
             Ok(()) => {
-                run.detail = self.finish(updater, run).await;
+                run.detail = self.finish(updater, run).await.or(run.detail.take());
                 self.journal(run, RunState::Succeeded).await
             }
             Err(why) => self.restore(updater, run, why).await,
@@ -454,11 +454,20 @@ impl Updates {
         self.journal(&mut run, RunState::Checked).await?;
         // A snapshot first, for what keeps data.
         if status.installed.traits.stateful && !returning {
+            let may_go_without = self
+                .settings
+                .rule_for(&item)
+                .without_snapshot
+                .unwrap_or(false);
             match self.adapters.snapshots.iter().find(|s| s.can(&item)) {
                 Some(snapshots) => {
                     self.journal(&mut run, RunState::Snapshotting).await?;
                     match snapshots.snapshot(&item, &run.id).await {
                         Ok(name) => run.snapshot = Some(name),
+                        // The owner said it may go without one.
+                        Err(error) if may_go_without => {
+                            run.detail = Some(format!("no snapshot was taken: {error}"));
+                        }
                         Err(error) => {
                             self.end(
                                 &mut run,
@@ -470,11 +479,7 @@ impl Updates {
                         }
                     }
                 }
-                None if self
-                    .settings
-                    .rule_for(&item)
-                    .without_snapshot
-                    .unwrap_or(false) => {}
+                None if may_go_without => {}
                 None => {
                     self.end(
                         &mut run,

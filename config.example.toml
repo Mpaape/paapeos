@@ -739,6 +739,8 @@ machine_labels = { trust = "builds" }
 # service = "cluster"
 # namespaces = ["web", "media"]
 # token_file = "/run/secrets/paapeos-updater-token"
+# snapshots = true                 # snapshot the claims of what keeps data, first
+# snapshot_class = "csi-class"     # the VolumeSnapshotClass; the cluster's default when not set
 # [[updates.managed]]
 # pattern = "image:cluster/web/*"
 # forge = "forge"
