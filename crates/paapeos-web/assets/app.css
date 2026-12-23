@@ -312,7 +312,9 @@ tbody tr:nth-last-child(-n+2):not(:first-child) .confirm-pop { top: auto; bottom
 
 /* ---- Something to copy: the button only shows when a script can copy -- */
 .code-box { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); min-width: 0; }
-.code-box pre { align-self: stretch; }
+.code-box pre { align-self: stretch; max-width: 100%; }
+/* A fingerprint or a command is read whole, also on a phone. */
+.code-box code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .copy[hidden] { display: none; }
 .copy.done { border-color: var(--ok); color: var(--ok); }
 
@@ -434,6 +436,12 @@ td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); 
   table.stack tbody th { padding: var(--sp-1) 0 var(--sp-2); border: 0; font-size: var(--fs-lg); }
   table.stack td { display: grid; grid-template-columns: minmax(96px, 38%) minmax(0, 1fr); gap: var(--sp-3); align-items: center; padding: 7px 0; border: 0; border-top: 1px solid var(--line); text-align: left; white-space: normal; }
   table.stack td::before { content: attr(data-label); color: var(--soft); font-size: var(--fs-sm); font-weight: 600; }
+  /* What keeps to one line in a table wraps on a card: a reason or a list may be longer than the screen. */
+  table.stack td .pill, table.stack td .tag, table.stack td .tags, table.stack td .missing { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  table.stack td .tags { flex-wrap: wrap; }
+  /* A column without a name, as the steps of a guide have, leaves its place to the value. */
+  table.stack td[data-label=""] { display: block; }
+  table.stack td[data-label=""]::before { content: none; }
   table.stack td.num { text-align: left; }
   table.stack td.wide { min-width: 0; }
   table.stack td.act { width: auto; }
