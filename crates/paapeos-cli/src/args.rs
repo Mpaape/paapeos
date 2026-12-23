@@ -962,11 +962,11 @@ pub enum PoolCommand {
 /// What `paapeos pool bundles` does.
 #[derive(Debug, Clone, Subcommand)]
 pub enum BundleCommand {
-    /// Send a tar archive to the server, which keeps it under the SHA-256
-    /// of its content; run it again to go on after an interruption
-    /// (operator; audited).
+    /// Send a tar archive, or the image of a virtual machine, to the
+    /// server, which keeps it under the SHA-256 of its content; run it again
+    /// to go on after an interruption (operator; audited).
     Add {
-        /// The tar archive.
+        /// The tar archive, or the image.
         file: PathBuf,
     },
     /// Remove a bundle that no unfinished task names. Asks first
