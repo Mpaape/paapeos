@@ -365,6 +365,7 @@ pub fn target_path(target: &Target) -> Option<String> {
             deck,
             card: Some(card),
         } => Some(format!("/study/decks/{deck}/review?card={card}")),
+        Target::Notifications => Some("/notifications".to_string()),
         Target::Outbox { state: None } => Some("/outbox".to_string()),
         Target::Outbox { state: Some(state) } => {
             Some(format!("/outbox?state={}", query_value(state)))
@@ -929,6 +930,16 @@ fn core_catalog() -> Vec<Route> {
             || get(pages::study_review),
         )
         .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/notifications",
+            Page,
+            "The caller's own notifications, and the form that chooses what they are told of (ADR 63)",
+            || get(pages::notifications),
+        )
+        .with(Access::Act)
+        // Each person reads and chooses only their own.
         .for_members(),
         route(
             "GET",
@@ -1756,15 +1767,18 @@ fn core_catalog() -> Vec<Route> {
             "The topics the caller subscribed to",
             || get(apps::subscriptions),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "PUT",
             "/api/v1/notifications/subscriptions",
             Api,
-            "Replace the topics the caller subscribed to (topics); nothing by default",
+            "Replace the topics the caller subscribed to (topics), each one whose events they may read; nothing by default",
             || put(apps::subscribe),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        // The use case refuses a topic whose events they could not read.
+        .for_members(),
         route(
             "GET",
             "/api/v1/shell/prefs",

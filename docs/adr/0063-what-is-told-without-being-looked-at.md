@@ -75,6 +75,48 @@ What was told, was told badly:
    a rule of `[[comms.events]]` sends `health` or `attention`. `paaped --check`
    warns about a rule with a topic nothing publishes.
 
+### What a person is told of their own doing
+
+A person who asks for a film used to hear nothing more of it unless they
+looked. The end of what they asked is an **answer**, so it is told without a
+subscription, to them alone:
+
+1. **What is remembered.** A request made through paapeOS leaves one record
+   under `media/asked/<source>/<request>`: the notification centre of who
+   asked, film or series, the title, when, and the steps already told. A
+   request made by a program, or by a device approved with a code, is its
+   person's. At most 500 are kept, the oldest go first; one goes when its end
+   was told, after 90 days, and when its person leaves the house. A title
+   somebody else had asked for before makes no request, and so no record.
+2. **What is told.** That it is available, that the first episodes are, that it
+   is stuck (once for each reason), declined, or could not be sent on. Not that
+   it is being searched for or downloaded: nothing follows from it. Each step
+   is told once. The requests are looked at every two minutes, and only while
+   something is remembered.
+3. **How.** One private message, in the server's language, that leads to its
+   place: the title, or Requests. It is always in the person's notification
+   centre, and leaves by the routes of `[comms]` as any other notice. It is
+   never in the event log.
+4. **The house's event is another thing.** `request_changed`, topic `media`,
+   says that a title was asked for, arrived or stopped. It names no person and
+   is told to who subscribed and may read that request manager. Who was told in
+   private is not told the same step again by it.
+5. **A message has a place.** `place` is one of the places a screen leads to.
+   The notification centre opens it; a channel that carries only text writes
+   its address under it, when `[server] public_url` is known.
+6. **Everybody chooses, within what they may read.** Members choose too, on the
+   place **Notifications**. A topic is refused by name to who could not read
+   its events: `media` needs a request manager they read, `app:<id>` that app,
+   and the others the lab. Each event is still asked about when it is told, so
+   a right that is lost takes its news with it.
+7. **A device approved with a code keeps notifications of its own.** It has a
+   name of its own ([ADR 42](0042-desktop-client.md)), so the answer goes to
+   its person and not to it. The device says so. Whose list such a device
+   should read is left for another decision.
+
+Without a `[state] path` the records do not outlive a restart: who asked before
+it is then not told, and `paaped --check` says so.
+
 ## Consequences
 
 - An owner can be woken by a failing disk, with one rule, and is not woken by

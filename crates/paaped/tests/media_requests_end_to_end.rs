@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use reqwest::Method;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
-use support::house::{act, browser_of, call, device_of, hidden, page, version};
+use support::house::{act, browser_of, call, device_of, hidden, page, television, version};
 use support::{toml_string, Lab, LabOptions, TempDir, OPERATOR_TOKEN};
 
 const KEY: &str = "a-key-of-the-stand-ins";
@@ -197,6 +197,11 @@ struct House {
 
 impl House {
     async fn start() -> House {
+        House::start_with("requests", "").await
+    }
+
+    /// The house with `extra` in its configuration.
+    async fn start_with(tag: &str, extra: &str) -> House {
         let upstream = Shared::default();
         let router = axum::Router::new()
             .fallback(products)
@@ -208,13 +213,14 @@ impl House {
         let key_file = secrets.path().join("key");
         std::fs::write(&key_file, KEY).unwrap();
         let lab = Lab::start_with(
-            "requests",
+            tag,
             LabOptions {
                 extra: format!(
-                    "[settings]\nfiles_dir = {}\n",
+                    "[settings]\nfiles_dir = {}\n{extra}",
                     toml_string(&secrets.path().display().to_string())
                 ),
                 history: true,
+                public_url: true,
                 ..LabOptions::default()
             },
         )
@@ -501,4 +507,242 @@ async fn a_film_is_searched_asked_for_after_a_question_and_followed_until_it_ope
         assert!(!screen.to_string().contains("Another Film"), "{screen}");
         assert_eq!(buttons(&screen), Vec::<Value>::new(), "{screen}");
     }
+}
+
+/// The notifications of the holder of `token`, the newest first: what each
+/// says, its kind and where it leads.
+async fn told(lab: &Lab, token: &str) -> Vec<(String, String, Value)> {
+    let (status, list) = call(lab, Method::GET, "api/v1/notifications", token, None).await;
+    assert_eq!(status, 200, "{list}");
+    let list: Value = serde_json::from_str(&list).unwrap();
+    let list = list["notifications"].as_array().unwrap().clone();
+    list.into_iter()
+        // That a device was let in for them is told there too.
+        .filter(|one| one["event"]["kind"] != "device_admitted")
+        .map(|one| {
+            let event = &one["event"];
+            let said = ["subject", "state"]
+                .iter()
+                .find_map(|key| event[*key].as_str());
+            (
+                said.unwrap_or_default().to_owned(),
+                event["kind"].as_str().unwrap().to_owned(),
+                event["place"].clone(),
+            )
+        })
+        .collect()
+}
+
+async fn ask(lab: &Lab, token: &str, id: u64) {
+    let body = json!({ "id": id, "kind": "movie", "confirm": true, "all_seasons": false });
+    let (status, answer) = call(
+        lab,
+        Method::POST,
+        "api/v1/media/requests/asks",
+        token,
+        Some(body),
+    )
+    .await;
+    assert!((200..300).contains(&status), "{status}: {answer}");
+}
+
+/// Sends the form of the place of notifications, as the shell does.
+async fn choose(lab: &Lab, token: &str, fields: Value) -> Value {
+    let command = json!({ "action": "call", "id": "notifications_choose",
+        "then": { "kind": "notifications" } });
+    let body = json!({ "command": command, "fields": fields });
+    let (_, answer) = call(lab, Method::POST, "api/v1/commands", token, Some(body)).await;
+    serde_json::from_str(&answer).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn whoever_asked_is_told_how_it_ends_and_others_what_they_chose() {
+    // The operator sends notices to a hook too, and nothing leads to the bell.
+    let hooked: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let hook = axum::Router::new().fallback({
+        let hooked = hooked.clone();
+        move |body: axum::Json<Value>| async move {
+            hooked.lock().unwrap().push(body.0);
+            StatusCode::NO_CONTENT
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, hook).await });
+    let secrets = TempDir::new("requests-hook");
+    let secret = secrets.path().join("hmac");
+    std::fs::write(&secret, "a-secret-of-the-hook").unwrap();
+    let house = House::start_with(
+        "requests-told",
+        &format!(
+            "[comms]\nenabled = true\n[comms.channels.hook]\nadapter = \"webhook\"\n\
+             url = \"http://127.0.0.1:{port}/hook\"\nallow_private = true\nallow_http = true\n\
+             secret_file = {}\n[[comms.routes]]\nkinds = [\"notice\"]\nchannels = [\"hook\"]\n",
+            toml_string(&secret.display().to_string())
+        ),
+    )
+    .await;
+    let lab = &house.lab;
+    for name in ["ana", "bo", "cy"] {
+        set(lab, "people_add", json!({ "name": name, "role": "member" })).await;
+    }
+    for (person, id, may) in [
+        ("ana", "cinema", "read"),
+        ("ana", "asks", "operate"),
+        ("bo", "cinema", "read"),
+        ("bo", "asks", "read"),
+    ] {
+        let grant = json!({ "kind": "service", "id": id, "person": person, "may": may });
+        set(lab, "access_set", grant).await;
+    }
+    let ana_browser = browser_of(lab, "ana").await;
+    let ana = device_of(lab, "ana").await;
+    let bo = device_of(lab, "bo").await;
+    let cy = device_of(lab, "cy").await;
+    let coded = television(lab, "ana").await;
+
+    // Bo chooses films and series, the one subject open to him. Cy, who may
+    // not read the request manager, is offered none, and refused by name.
+    let (status, place) = open(lab, &bo, json!({ "kind": "notifications" })).await;
+    assert_eq!(status, 200, "{place}");
+    let offered = place.to_string();
+    assert!(offered.contains("Films and series"), "{offered}");
+    assert!(!offered.contains("A disk that fails"), "{offered}");
+    let chosen = choose(lab, &bo, json!({ "media": "yes" })).await;
+    assert_eq!(chosen["outcome"], "done", "{chosen}");
+    assert_eq!(chosen["target"]["kind"], "notifications", "{chosen}");
+    let (_, place) = open(lab, &cy, json!({ "kind": "notifications" })).await;
+    assert!(!place.to_string().contains("Films and series"), "{place}");
+    for (who, topic) in [(&cy, "media"), (&bo, "health"), (&bo, "app:wiki")] {
+        let (status, refused) = call(
+            lab,
+            Method::PUT,
+            "api/v1/notifications/subscriptions",
+            who,
+            Some(json!({ "topics": [topic] })),
+        )
+        .await;
+        assert_eq!(status, 403, "{topic}: {refused}");
+        assert!(refused.contains(topic), "{refused}");
+    }
+    let (_, kept) = call(
+        lab,
+        Method::GET,
+        "api/v1/notifications/subscriptions",
+        &bo,
+        None,
+    )
+    .await;
+    assert_eq!(kept, r#"{"topics":["media"]}"#);
+
+    // Ana asks for two: one arrives and the other one stops.
+    ask(lab, &ana, 603).await;
+    ask(lab, &ana, 604).await;
+    {
+        let mut upstream = house.upstream.lock().unwrap();
+        upstream.fetching = true;
+        upstream.arrived = true;
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    while told(lab, &ana).await.len() < 2 || hooked.lock().unwrap().len() < 2 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{:?}\n{}",
+            told(lab, &ana).await,
+            lab.server_log()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    // Two more looks at the requests, and nothing is told again.
+    tokio::time::sleep(std::time::Duration::from_secs(41)).await;
+    let mut hers = told(lab, &ana).await;
+    hers.sort_by(|a, b| a.0.cmp(&b.0));
+    let title = json!({ "kind": "media_title", "source": "cinema", "item": "77" });
+    assert_eq!(
+        hers,
+        [
+            (
+                "A Film is available.".to_owned(),
+                "message".to_owned(),
+                title
+            ),
+            (
+                "A Slow Film is stuck: the download stopped.".to_owned(),
+                "message".to_owned(),
+                json!({ "kind": "media_requests" })
+            ),
+        ]
+    );
+    // The house tells Bo, who asked to know, and names nobody.
+    let mut his: Vec<_> = told(lab, &bo).await;
+    his.sort_by(|a, b| a.0.cmp(&b.0));
+    let states: Vec<_> = his
+        .iter()
+        .map(|(state, kind, _)| (state.as_str(), kind.as_str()))
+        .collect();
+    assert_eq!(
+        states,
+        [
+            ("asked", "request_changed"),
+            ("asked", "request_changed"),
+            ("available", "request_changed"),
+            ("stuck", "request_changed")
+        ]
+    );
+    assert!(told(lab, &cy).await.is_empty());
+    assert!(told(lab, OPERATOR_TOKEN).await.is_empty());
+    let (_, log) = call(
+        lab,
+        Method::GET,
+        "api/v1/events?limit=200",
+        OPERATOR_TOKEN,
+        None,
+    )
+    .await;
+    let log: Value = serde_json::from_str(&log).unwrap();
+    for event in log["events"].as_array().unwrap() {
+        assert_ne!(event["kind"], "message", "{event}");
+        if event["kind"] == "request_changed" {
+            assert!(!event.to_string().contains("ana"), "{event}");
+        }
+    }
+
+    // The same message left by the route, with the address of its place.
+    let sent = hooked.lock().unwrap().clone();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    let arrived = sent
+        .iter()
+        .find(|one| one["subject"] == "A Film is available.")
+        .unwrap();
+    assert_eq!(arrived["recipient"], "user:ana");
+    assert!(
+        arrived["text"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("{}/media/title/cinema/77", lab.url())),
+        "{arrived}"
+    );
+
+    // On her pages the notice leads to the title; on a device approved with a
+    // code there is none, and it says where to look.
+    let (status, own) = page(lab, "notifications", &ana_browser).await;
+    assert_eq!(status, 200, "{own}");
+    reads(
+        &own,
+        &[
+            "href=\"/notifications\"",
+            "href=\"/media/title/cinema/77\"",
+            "A Film is available.",
+            "What to tell me",
+        ],
+    );
+    assert!(!own.contains("approved with a code"), "{own}");
+    assert!(told(lab, &coded).await.is_empty());
+    let (_, place) = open(lab, &coded, json!({ "kind": "notifications" })).await;
+    assert!(
+        place
+            .to_string()
+            .contains("This device was approved with a code"),
+        "{place}"
+    );
 }

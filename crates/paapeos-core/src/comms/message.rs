@@ -259,6 +259,7 @@ impl std::fmt::Display for Recipient {
 ///     text: "92% used.".into(),
 ///     html: None,
 ///     dedup_key: Some("disk-full/node-1".into()),
+///     place: None,
 /// };
 /// assert!(message.validate().is_ok());
 ///
@@ -290,6 +291,11 @@ pub struct Message {
     /// [`CommsSettings::dedup_seconds`](crate::comms::CommsSettings::dedup_seconds)).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dedup_key: Option<String>,
+    /// The place inside paapeOS it is about: the notification centre leads
+    /// there, and every other channel writes its address under the text when
+    /// the server knows its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<crate::presentation::ui::Target>,
 }
 
 /// Why a message, or a part of it, was refused.
@@ -485,6 +491,7 @@ mod tests {
             text: "All good.\nNothing to do.".into(),
             html: Some("<p>All good.</p>".into()),
             dedup_key: None,
+            place: None,
         }
     }
 

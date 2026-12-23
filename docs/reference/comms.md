@@ -142,8 +142,16 @@ failed. At most 64 KiB of an answer is read.
 
 A notification of kind `message` in the recipient's notification centre
 (`GET /api/v1/notifications`), with `message_kind`, `priority`, `subject`,
-`text`, `source` and `delivery`. It is written in the transaction that marks
+`text`, `source`, `delivery` and, when the message is about one, the `place` it
+leads to. It is written in the transaction that marks
 the delivery delivered, so it is listed once, also across a restart.
+
+## The place of a message
+
+A message may name a place inside paapeOS (`place`, one of the
+[places](blocks.md#target) of a screen). The `centre` channel keeps it, and the
+notification opens it. Every other channel writes its address on a line of its
+own under the text, when `[server] public_url` is set and the place has a page.
 
 ## Events into messages
 

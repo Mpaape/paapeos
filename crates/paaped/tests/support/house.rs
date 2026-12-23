@@ -217,3 +217,32 @@ pub async fn browser_of(lab: &Lab, name: &str) -> String {
         .collect::<Vec<_>>()
         .join("; ")
 }
+
+/// Lets a program in as `<person>/tv`, the way the person does it: from
+/// their own browser, on the page that shows the code.
+pub async fn television(lab: &Lab, person: &str) -> String {
+    let cookie = browser_of(lab, person).await;
+    let (device_code, code) = ask_to_sign_in(lab).await;
+    let (status, asking) = page(lab, &format!("device?code={code}"), &cookie).await;
+    assert_eq!(status, 200, "{asking}");
+    let csrf = hidden(&asking, "csrf").expect("the form that approves");
+    let approved = reqwest::Client::new()
+        .post(format!("{}/device", lab.url()))
+        .header(reqwest::header::COOKIE, &cookie)
+        .header(reqwest::header::ORIGIN, lab.url())
+        .form(&[
+            ("code", code.as_str()),
+            ("role", "member"),
+            ("name", "tv"),
+            ("decision", "approve"),
+            ("csrf", &csrf),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(approved.status().as_u16(), 200);
+    let (status, credential) = collect(lab, &device_code).await;
+    assert_eq!(status, 200, "{credential}");
+    assert_eq!(credential["name"], format!("{person}/tv"));
+    credential["access_token"].as_str().unwrap().to_string()
+}

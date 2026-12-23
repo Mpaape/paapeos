@@ -170,6 +170,7 @@ fn account(cx: &Ctx) -> Html {
                         }
                     }
                     a class="chip" href="/sessions" { (icon("devices")) span { (cx.t("sessions.title")) } }
+                    a class="chip" href="/notifications" { (icon("bell")) span { (cx.t("shell.notifications")) } }
                     a class="chip" href="/get" { (icon("apps")) span { (cx.t("programs.title")) } }
                     // Members open no Settings: their programs are reached
                     // from here, as everyone's are.

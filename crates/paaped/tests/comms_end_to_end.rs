@@ -108,6 +108,7 @@ fn alert(subject: &str) -> Message {
         text: "node-1 is at 97%".into(),
         html: None,
         dedup_key: None,
+        place: None,
     }
 }
 
