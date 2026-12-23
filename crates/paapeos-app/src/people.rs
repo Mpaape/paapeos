@@ -47,6 +47,21 @@ pub trait Directory: Send + Sync {
     ///
     /// When it cannot be ended or recorded.
     async fn end_session(&self, by: &Principal, id: &str) -> Result<Option<AuditEvent>, String>;
+    /// The live sessions of televisions, whoever signed in there, the one
+    /// used last first.
+    ///
+    /// # Errors
+    ///
+    /// When they cannot be read.
+    async fn televisions(&self) -> Result<Vec<SessionRecord>, String>;
+    /// Remembers that the session `id` is a television's application.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be written.
+    async fn mark_television(&self, id: &str) -> Result<(), String>;
+    /// The name people read of the person `name`; never an address.
+    fn shown_name(&self, name: &str) -> String;
     /// The credentials issued, for an operator.
     ///
     /// # Errors

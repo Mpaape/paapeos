@@ -124,7 +124,7 @@ pub fn cover(path: &str) -> Option<PictureRef> {
 }
 
 /// The computer a row of the server's table leads to the page of.
-fn played(cells: &[Cell]) -> Option<&str> {
+fn played_on(cells: &[Cell]) -> Option<&str> {
     cells.iter().find_map(|cell| match cell {
         Cell::Link { url, .. } => url
             .strip_prefix(PLAY_PAGE)?
@@ -144,7 +144,7 @@ pub fn computers(screen: &Screen) -> Vec<(Computer, String)> {
             continue;
         };
         for cells in rows {
-            let Some(id) = played(cells) else {
+            let Some(id) = played_on(cells) else {
                 continue;
             };
             // Further rows of a computer are only its further apps.
@@ -242,6 +242,29 @@ pub fn titles<'a>(screens: impl IntoIterator<Item = &'a Screen>) -> Vec<Item> {
         .flatten()
         .map(title_item)
         .collect()
+}
+
+/// The games the house played last, as the server's games screen has them:
+/// its one row that slides.
+#[must_use]
+pub fn played(games: &Screen) -> Vec<Item> {
+    let shelves = games.blocks.iter().filter_map(|block| match block {
+        Block::Cards {
+            style: CardStyle::Shelf,
+            cards,
+            ..
+        } => Some(cards),
+        _ => None,
+    });
+    shelves.flatten().map(title_item).collect()
+}
+
+/// The row of them for the home screen; `None` when there are none.
+#[must_use]
+pub fn played_row(games: &Screen, tr: Tr) -> Option<Band> {
+    let mut items = played(games);
+    items.truncate(ON_HOME);
+    row(tr.continue_playing, Shape::Cover, items)
 }
 
 /// The libraries of a screen that did not answer, by name.
@@ -371,8 +394,8 @@ fn hero(eyebrow: &str, item: &Item, device: Device, tr: Tr) -> Band {
 
 /// The place of the games, from the server's games screen and, when it
 /// answered them, the searches for the favourites and for the library, a
-/// page after another, and its consoles: the game presented large, where to
-/// play, the favourites and the library.
+/// page after another, and its consoles: the game presented large, what was
+/// played last, where to play, the favourites and the library.
 #[must_use]
 pub fn place(
     games: &Screen,
@@ -382,6 +405,7 @@ pub fn place(
     device: Device,
     tr: Tr,
 ) -> Vec<Band> {
+    let played = played(games);
     let favourites = titles(favourites);
     let added = titles(Some(games));
     let (_, find) = end(library.last(), titles(library).len(), tr);
@@ -394,11 +418,14 @@ pub fn place(
         (tr.your_library, library)
     };
     let mut bands = Vec::new();
-    if let Some(item) = favourites.first() {
+    if let Some(item) = played.first() {
+        bands.push(hero(tr.continue_playing, item, device, tr));
+    } else if let Some(item) = favourites.first() {
         bands.push(hero(tr.favourite, item, device, tr));
     } else if let Some(item) = added.first() {
         bands.push(hero(tr.added_lately, item, device, tr));
     }
+    bands.extend(row(tr.continue_playing, Shape::Game, played));
     let places = computers(games)
         .into_iter()
         .map(|computer| computer_item(computer, tr))
@@ -431,11 +458,13 @@ pub fn place(
                 counted = matches!(block, Block::Hero { .. });
                 match block {
                     Block::Notice { title, .. } => !silent(title),
-                    Block::Cards { style, .. } => *style != CardStyle::Poster,
+                    Block::Cards { style, .. } => {
+                        !matches!(style, CardStyle::Poster | CardStyle::Shelf)
+                    }
                     Block::Table { rows, .. } => {
                         !platforms
                             && !narrows(rows)
-                            && !rows.iter().any(|cells| played(cells).is_some())
+                            && !rows.iter().any(|cells| played_on(cells).is_some())
                             && !(consoles.is_some() && of_consoles(rows))
                     }
                     _ => false,
@@ -944,6 +973,27 @@ mod tests {
         assert!(matches!(&bands[0], Band::Hero(hero)
             if hero.title == "Newest" && hero.eyebrow == "Adicionado há pouco"));
         assert_eq!(rows(&bands)[1], ("Adicionado há pouco", vec!["Newest"]));
+    }
+
+    #[test]
+    fn what_was_played_last_comes_first() {
+        let mut games = house();
+        let shelf = json!([{"type": "cards", "title": "Continue playing", "style": "shelf",
+                            "cards": [poster("Yesterday", 5), poster("Before", 6)]}]);
+        games.blocks.splice(0..0, screen(shelf).blocks);
+        let favourites = library(&[("Loved", 1)]);
+        let bands = place(&games, Some(&favourites), &[], None, Device::Tizen, EN);
+        assert!(matches!(&bands[0], Band::Hero(hero)
+            if hero.title == "Yesterday" && hero.eyebrow == "Continue playing"));
+        assert_eq!(
+            rows(&bands)[0],
+            ("Continue playing", vec!["Yesterday", "Before"])
+        );
+        assert_eq!(rows(&bands).len(), 4, "{bands:?}");
+        let home = played_row(&games, EN).expect("a row");
+        assert_eq!(home.items()[0].title, "Yesterday");
+        // Only the server's own row counts as played.
+        assert_eq!(played_row(&house(), EN), None);
     }
 
     #[test]

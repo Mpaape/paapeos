@@ -108,6 +108,15 @@ fn coverage_text(tx: &Texts<'_>, coverage: &Coverage) -> String {
     }
 }
 
+/// What a full check of `scope` read, and what it does not read.
+fn checked_text(tx: &Texts<'_>, scope: &str) -> String {
+    tx.t(if scope == SCOPE_LIBRARIES {
+        "updates.read_libraries"
+    } else {
+        "updates.os_only"
+    })
+}
+
 fn open(tx: &Texts<'_>, status: &ItemStatus) -> Cell {
     let item = &status.installed.item;
     let part = item.part.as_ref().map(|p| format!(" ({p})"));
@@ -476,18 +485,18 @@ fn index_blocks(tx: &Texts<'_>, overview: &Overview) -> Vec<Block> {
     } else {
         let mut columns = vec![
             Column::text(tx.t("updates.indexes.col.index")),
-            Column::text(tx.t("updates.indexes.col.address")),
             Column::text(tx.t("updates.indexes.col.signed")),
             Column::text(tx.t("updates.indexes.col.looked")),
             Column::text(tx.t("updates.indexes.col.look")),
         ];
+        // Where one is read from is told to who may act alone.
         if acting {
+            columns.insert(1, Column::text(tx.t("updates.indexes.col.address")));
             columns.push(Column::text(tx.t("updates.col.action")));
         }
         let row = |index: &IndexView| {
             let mut row = vec![
                 Cell::text(format!("{} ({})", index.name, index.id)),
-                Cell::code(index.address.clone()),
                 signed_by(tx, index),
                 Cell::text(index.looked_at.map_or_else(
                     || tx.t("updates.indexes.never"),
@@ -507,6 +516,7 @@ fn index_blocks(tx: &Texts<'_>, overview: &Overview) -> Vec<Block> {
                 },
             ];
             if acting {
+                row.insert(1, Cell::code(index.address.clone()));
                 row.push(if index.added {
                     Cell::Command {
                         label: tx.t("updates.indexes.remove"),
@@ -1029,6 +1039,15 @@ pub fn item(
                 },
             ]);
         }
+        if report.lists_refreshed_at > 0 && report.lists_are_old() {
+            let (date, _) = day_and_time(report.lists_refreshed_at);
+            changes.push(vec![
+                Cell::text(tx.t("updates.lists")),
+                Cell::Warning {
+                    text: tx.t("updates.lists_old").replace("{date}", &date),
+                },
+            ]);
+        }
         if candidate.is_some() && !report.can_apply {
             changes.push(vec![Cell::text(tx.t("updates.allow")), Cell::code(ALLOW)]);
         }
@@ -1053,11 +1072,7 @@ pub fn item(
             title: tx.t("updates.advisories"),
             tone: Tone::Good,
             text: tx.t("updates.none_found"),
-            detail: Some(tx.t(if scope == SCOPE_LIBRARIES {
-                "updates.read_libraries"
-            } else {
-                "updates.os_only"
-            })),
+            detail: Some(checked_text(tx, scope)),
             code: None,
         }),
         (coverage, true) => blocks.push(Block::Notice {
@@ -1080,9 +1095,20 @@ pub fn item(
                     .then(b.severity.cmp(&a.severity))
                     .then(a.id.cmp(&b.id))
             });
+            // What was looked at to find them, and what was not.
+            let read = match &status.coverage {
+                Coverage::Checked { scope, .. } => checked_text(tx, scope),
+                Coverage::Unsupported { reason }
+                | Coverage::Failed { reason }
+                | Coverage::Partial { reason, .. } => {
+                    let state = coverage_text(tx, &status.coverage);
+                    format!("{state}: {}.", reason.trim_end_matches('.'))
+                }
+                other => format!("{}.", coverage_text(tx, other)),
+            };
             blocks.push(Block::Table {
                 title: tx.t("updates.advisories"),
-                note: Some(tx.t("updates.advisories_note")),
+                note: Some(format!("{read} {}", tx.t("updates.advisories_note"))),
                 columns: vec![
                     Column::text(tx.t("updates.col.advisory")),
                     Column::text(tx.t("updates.col.severity")),
@@ -1240,10 +1266,11 @@ mod tests {
     use super::*;
     use paapeos_core::presentation::i18n::{I18n, Lang};
     use paapeos_core::updates::index::ServerRange;
+    use paapeos_core::updates::packages::PackageReport;
     use paapeos_core::updates::policy::{Candidate, Decision, ItemPrefs, Why};
     use paapeos_core::updates::version::ChangeClass;
     use paapeos_core::updates::view::Scan;
-    use paapeos_core::updates::{InstalledItem, Traits};
+    use paapeos_core::updates::{Advisory, InstalledItem, Traits};
 
     /// The app `name` with a newer version that `fit`s this server or not.
     fn app(name: &str, fit: Fit) -> ItemStatus {
@@ -1349,6 +1376,75 @@ mod tests {
         };
         assert!(looks(paapeos_core::model::Role::Operator));
         assert!(!looks(paapeos_core::model::Role::Viewer));
+    }
+
+    /// The page of `status`, as text.
+    fn page(status: ItemStatus) -> String {
+        let i18n = I18n::load().unwrap();
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "Home lab",
+            adapters: &[],
+            caller: None,
+            asker: &paapeos_core::people::NOBODY,
+        };
+        serde_json::to_string(&super::item(&tx, &Ok(status), &[], true, false)).unwrap()
+    }
+
+    #[test]
+    fn an_items_flaws_come_with_what_was_read() {
+        let found = |coverage| ItemStatus {
+            advisories: vec![Advisory {
+                id: "CVE-2026-0001".into(),
+                aliases: Vec::new(),
+                package: "openssl".into(),
+                severity: Default::default(),
+                fixed: Vec::new(),
+                exploited: None,
+                epss: None,
+                summary: String::new(),
+                url: None,
+            }],
+            coverage,
+            ..app("notes", Fit::Fits)
+        };
+        let partial = page(found(Coverage::Partial {
+            at: 1,
+            reason: "a layer was too large to read".into(),
+        }));
+        assert!(partial.contains("CVE-2026-0001"));
+        assert!(
+            partial.contains("Partly checked: a layer was too large to read"),
+            "{partial}"
+        );
+        let whole = page(found(Coverage::Checked {
+            scope: SCOPE_LIBRARIES.into(),
+            at: 1,
+        }));
+        assert!(whole.contains("Not read: Go, Java"), "{whole}");
+    }
+
+    #[test]
+    fn a_machines_page_says_when_its_package_lists_are_old() {
+        let of = |refreshed| {
+            let mut status = app("nas", Fit::Fits);
+            status.candidate = None;
+            status.installed.installed = Installed::Packages(PackageReport {
+                at: 1_797_501_600,
+                lists_refreshed_at: refreshed,
+                ..PackageReport::default()
+            });
+            page(status)
+        };
+        let old = of(1_789_000_000);
+        assert!(
+            old.contains("The package lists are from 2026-09-10: newer updates may exist."),
+            "{old}"
+        );
+        for quiet in [1_797_501_000, 0] {
+            assert!(!of(quiet).contains("The package lists are from"));
+        }
     }
 
     #[test]

@@ -296,6 +296,10 @@ pub struct SessionRecord {
     /// not one of its people, and when nothing was granted.
     #[serde(default)]
     pub owner_generation: Option<u64>,
+    /// Whether it is the application of a television, which asked for the
+    /// games sent to it at least once (ADR 50).
+    #[serde(default)]
+    pub television: bool,
     /// Whether the person asked to stay signed in on this device: the
     /// session then renews itself as it is used, up to a limit.
     pub remember: bool,
@@ -632,6 +636,7 @@ mod tests {
             approved_by: None,
             reads: Vec::new(),
             owner_generation: None,
+            television: false,
             remember: true,
             created_at: 0,
             last_used_at: 60,

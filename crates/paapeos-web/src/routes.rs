@@ -343,6 +343,12 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::Converter { converter } => {
             service_id(converter).then(|| format!("/games/converters/{converter}"))
         }
+        Target::GameSend { source, game, app } => service_id(source).then(|| {
+            let mut pairs = vec![format!("source={source}")];
+            pairs.extend(game.map(|game| format!("game={game}")));
+            pairs.extend(app.map(|app| format!("app={app}")));
+            with_query("/games/send", &pairs)
+        }),
         Target::FileSearch { q, source } => {
             let mut pairs = Vec::new();
             if !q.is_empty() {
@@ -1960,6 +1966,30 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/api/v1/games/televisions",
+            Api,
+            "The televisions of the house the caller may send a game to with games_send, the one used last first (ADR 50)",
+            || get(games::televisions),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/games/sent",
+            Api,
+            "For the application of a television, with its own credential: the game sent to it that waits for an answer, if any (ADR 50)",
+            || get(games::sent),
+        )
+        .for_members(),
+        route(
+            "POST",
+            "/api/v1/games/sent/{id}",
+            Api,
+            "For the same television: what somebody there answered ({\"answer\": \"play\" or \"not_now\"}), then \"opened\" or \"not_opened\" (ADR 50)",
+            || post(games::sent_answer),
+        )
+        .for_members(),
+        route(
+            "GET",
             "/api/v1/games/computers",
             Api,
             "The gaming computers: off, free or busy, the apps declared, whether one is being woken and whether the caller may wake it (ADR 50)",
@@ -1988,6 +2018,14 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "What to open on this device to play ?app=N of a gaming computer: it names the program, and no address or command (ADR 50)",
             || get(gaming::play),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/games/send",
+            Page,
+            "One thing to play (?source=, and &game= of a library or &app= of a computer): here, or on a television of the house, and what became of the last time it was sent (ADR 50)",
+            || get(pages::games_send),
         )
         .for_members(),
         route(

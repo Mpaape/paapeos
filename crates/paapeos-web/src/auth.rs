@@ -2394,6 +2394,42 @@ impl paapeos_app::people::Directory for Auth {
         self.revoke(by, id).await.map_err(|error| error.to_string())
     }
 
+    async fn televisions(&self) -> Result<Vec<SessionRecord>, String> {
+        let Some(sessions) = &self.sessions else {
+            return Ok(Vec::new());
+        };
+        let now = time::now_unix();
+        let mut found = sessions
+            .televisions(now)
+            .await
+            .map_err(|error| error.to_string())?;
+        found.retain(|record| self.still_valid(record, now).is_ok());
+        Ok(found)
+    }
+
+    async fn mark_television(&self, id: &str) -> Result<(), String> {
+        match &self.sessions {
+            Some(sessions) => sessions
+                .mark_television(id)
+                .await
+                .map_err(|error| error.to_string()),
+            None => Ok(()),
+        }
+    }
+
+    fn shown_name(&self, name: &str) -> String {
+        let holder = paapeos_core::credentials::holder(name);
+        if let Some(display) = self
+            .roster()
+            .get(holder)
+            .and_then(|person| person.display.clone())
+        {
+            return display;
+        }
+        // Who signs in with a provider may be known by an e-mail address.
+        holder.split('@').next().unwrap_or(holder).to_string()
+    }
+
     async fn credentials(&self, by: &Principal) -> Result<Vec<CredentialRecord>, String> {
         if self.credentials.is_none() {
             return Ok(Vec::new());
@@ -2477,6 +2513,7 @@ mod tests {
             approved_by: None,
             reads: vec![Own::Messages],
             owner_generation: Some(1),
+            television: false,
             remember: true,
             created_at: 0,
             last_used_at: 0,

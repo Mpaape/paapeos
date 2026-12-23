@@ -62,6 +62,8 @@ pub const MEDIA_SUBTITLE: &str = "media_subtitle";
 pub const GAMING_WAKE: &str = "gaming_wake";
 /// Stops waiting for a gaming computer (ADR 50).
 pub const GAMING_WAKE_CANCEL: &str = "gaming_wake_cancel";
+/// Sends a game to a television of the house (ADR 50).
+pub const GAMES_SEND: &str = "games_send";
 /// Chooses a console on its video converter (ADR 61).
 pub const CONSOLES_SELECT: &str = "consoles_select";
 /// Changes a setting of a video converter (ADR 61).
@@ -942,6 +944,21 @@ pub fn native() -> Vec<ActionSpec> {
                 GAMING_WAKE_CANCEL,
                 "Stop waiting for a computer",
                 "End the wait of a wake-up: its operation fails as cancelled. A wake-up packet already sent cannot be withdrawn, so the computer may still start. A rule of access may grant it, as waking. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            follows: true,
+            params: vec![
+                text("source", 64, "The [[services]] id of the game library or the gaming computer"),
+                from(0, "game", "For a library: the game's id, as GET /api/v1/games/library lists it").optional(),
+                from(0, "app", "For a computer: the place in its apps, from 0, as GET /api/v1/games/computers lists them").optional(),
+                text("television", 64, "The television's id, as GET /api/v1/games/televisions lists it"),
+            ],
+            ..Native::own(
+                GAMES_SEND,
+                "Send a game to a television",
+                "Ask on a television of the house whether to play a game there. The application on the television shows the question while nothing plays in it, and opens nothing by itself. The operation runs until somebody there answers: it succeeds when the game was opened, and its detail says when it was not now, when nobody answered in 60 seconds and when another game was sent after it. For who is signed in on that television, an operator, or a person a rule of access lets operate it. Use it only when the person asked. Audited without the game's name, and limited.",
             )
         }
         .spec(),

@@ -178,6 +178,7 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("the page says what to open on the device that shows it"),
     ),
     entry("GET", "/games/converters/{id}", "games", Tui::Opened),
+    entry("GET", "/games/send", "actions run", Tui::Opened),
     entry("GET", "/projects", "projects", Tui::Module("projects")),
     entry(
         "GET",
@@ -772,6 +773,24 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/games", "games", Tui::Module("games")),
     entry("GET", "/api/v1/games/ui", "games", Tui::Module("games")),
     entry("GET", "/api/v1/games/consoles", "games", Tui::Module("games")),
+    entry(
+        "GET",
+        "/api/v1/games/televisions",
+        "games televisions",
+        Tui::Opened,
+    ),
+    entry(
+        "GET",
+        "/api/v1/games/sent",
+        "--",
+        Tui::Gap("a television asks it for itself, with its own credential"),
+    ),
+    entry(
+        "POST",
+        "/api/v1/games/sent/{id}",
+        "--",
+        Tui::Gap("a television answers for itself, with its own credential"),
+    ),
     entry(
         "GET",
         "/api/v1/games/computers",

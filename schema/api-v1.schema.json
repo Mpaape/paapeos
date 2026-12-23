@@ -3309,6 +3309,42 @@
           "type": "object"
         },
         {
+          "description": "One thing to play on a television of the house (ADR 50): a game of a\nlibrary or an application of a gaming computer, the televisions the\nreader may send it to, and what became of the last time they did.",
+          "properties": {
+            "app": {
+              "description": "The application's place in the computer's declared list.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "game": {
+              "description": "The game's id in the library.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "game_send",
+              "type": "string"
+            },
+            "source": {
+              "description": "The service id of the library or the computer.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "source"
+          ],
+          "type": "object"
+        },
+        {
           "description": "The files of the reader's sources whose name holds a text\n(ADR 36).",
           "properties": {
             "kind": {
