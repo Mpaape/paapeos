@@ -56,8 +56,9 @@ the program `hostname` (which Linux, macOS and Windows all have), asking
 for at most one processor, 512 MiB and an hour, which are also what a task
 asks for when it does not say. Every task names a profile, and gets nothing
 it does not allow. `[state] path` keeps the pool's machines
-and tasks across restarts; it must be somewhere the server can write (with
-Compose, mount a volume there, such as `./data:/var/lib/paapeos`).
+and tasks across restarts; it must be somewhere the server can write. The
+file of the Compose tutorial already has this `[state]` section, over a named
+volume of `compose.yaml`: keep that one and leave this one out.
 
 Check the file and restart the server:
 

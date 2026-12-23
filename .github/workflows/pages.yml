@@ -1,6 +1,6 @@
 # Publishes site/ to GitHub Pages, and beside it the APT and DNF repositories
-# of the newest release. No build step: the files are copied as they are, and
-# each deploy replaces everything, so both go in every time.
+# of the newest full release. No build step: the files are copied as they
+# are, and each deploy replaces everything, so both go in every time.
 name: pages
 
 on:
@@ -41,7 +41,8 @@ jobs:
           mkdir _site
           cp -r site/index.html site/pt site/es site/assets _site/
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-      - name: The package repositories of the newest release
+      - name: The package repositories of the newest full release
+        # Not the one marked latest, which may be of the Android client alone.
         # Only the newest version: a site holds 1 GB at most. A release
         # without the metadata (no signing key) leaves only the site; anything
         # that fails to answer or to verify stops the deploy.
@@ -49,15 +50,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          tag=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 30 \
-            --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+          tag=$(bash .github/scripts/newest-full-release.sh)
           archive=paapeos-repositories-${tag#v}.tar.gz
           assets=""
           if [ -n "$tag" ]; then
             assets=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
           fi
           if ! grep -qxF "$archive" <<< "$assets"; then
-            echo "::notice::the newest release has no package repositories: only the site is published"
+            echo "::notice::the newest full release has no package repositories: only the site is published"
             exit 0
           fi
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir release \

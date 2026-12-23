@@ -2,7 +2,9 @@
 
 Every release is built by the release workflow
 (`.github/workflows/release.yml`) from a tag `vX.Y.Z`, after the same checks
-as CI. It publishes these things you can check before you run them:
+as CI. A release of the Android client alone has a tag `android-vX.Y.Z` and
+only the Android packages, `index.json` and `SHA256SUMS`. A release publishes
+these things you can check before you run them:
 
 | What | How it is protected |
 |---|---|
@@ -38,6 +40,15 @@ IMAGE="ghcr.io/$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')"
 IDENTITY="https://github.com/$REPO/.github/workflows/release.yml@refs/tags/v$VERSION"
 ISSUER="https://token.actions.githubusercontent.com"
 ```
+
+For a release of the Android client alone, the identity ends in its own tag:
+
+```sh
+IDENTITY="https://github.com/$REPO/.github/workflows/release.yml@refs/tags/android-v$VERSION"
+```
+
+What was signed for one tag does not verify with the identity of the other,
+even at the same version.
 
 ## Check downloaded files
 

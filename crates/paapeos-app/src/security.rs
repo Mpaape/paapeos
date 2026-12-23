@@ -4,9 +4,9 @@
 
 pub mod certificates;
 
+use crate::access::Decision;
 use crate::network::clipped;
 use crate::{ActionError, Admission, Cached, Service};
-use paapeos_core::access::Level;
 use paapeos_core::exposure::certs::{judge, Authority, IssuerKind, Served};
 use paapeos_core::exposure::enforce::{
     ApplyAnswer, ApplyOutcome, ApplyRequest, Plan, ReachEnforcer, Refusal, Target,
@@ -386,7 +386,15 @@ impl Service {
         tx: &crate::screens::Texts<'_>,
     ) -> Option<paapeos_core::presentation::ui::Screen> {
         let view = self.security().await;
-        crate::screens::security::service(tx, &view, id, self.may_change_reach(tx.caller))
+        let declares = self.may_change_reach(tx.caller, id);
+        // Applying writes in what publishes the service: whoever a rule keeps
+        // from acting there is not offered it.
+        let whole = self.whole();
+        let routes = view.reach.service(id).map_or(&[][..], |s| &s.routes);
+        let applies = declares
+            && (whole.providers.enforcers.is_empty() || !self.providers.enforcers.is_empty())
+            && (whole.enforcer_of(routes).is_err() || self.enforcer_of(routes).is_ok());
+        crate::screens::security::service_by(tx, &view, id, declares, applies)
     }
 
     /// Trust this device, with the steps for `system` first.
@@ -406,10 +414,13 @@ impl Service {
         self.issuers().await.authority.clone()
     }
 
-    /// Whether `caller` may change a reach: an operator, with an audit log.
+    /// Whether `caller` may change the reach of the service `id`: an
+    /// operator, or whom a rule grants the whole of it to operate, with an
+    /// audit log.
     #[must_use]
-    pub fn may_change_reach(&self, caller: Option<&Principal>) -> bool {
-        caller.is_some_and(|caller| caller.role.may_act()) && self.audit_log.is_some()
+    pub fn may_change_reach(&self, caller: Option<&Principal>, id: &str) -> bool {
+        self.audit_log.is_some()
+            && caller.is_some_and(|caller| self.may_act_on(caller, id, None) == Decision::Allowed)
     }
 
     fn event(actor: &Principal, action: &str, target: &str, outcome: AuditOutcome) -> AuditEvent {
@@ -487,7 +498,8 @@ impl Service {
     }
 
     /// Declares how far one service may be reached (ADR 33). Going back to
-    /// `house` needs an operator; opening to `vpn` or `internet` also needs
+    /// `house` needs an operator, or whom a rule grants the whole service to
+    /// operate (ADR 49); opening to `vpn` or `internet` also needs
     /// `confirm`, a reason, an end in the future when one is given, and
     /// sign-in seen in front of the service. Audited, before and after.
     ///
@@ -561,7 +573,8 @@ impl Service {
         actor: &Principal,
         request: &DeclareRequest,
     ) -> Result<(), ExposureError> {
-        if !actor.role.may_act() {
+        let decision = self.may_act_on(actor, &request.service, None);
+        if decision == Decision::ByRole {
             return Err(ExposureError::Refused {
                 reason: "only an operator may declare how far a service is reached".into(),
                 field: "role",
@@ -574,7 +587,7 @@ impl Service {
                 "service",
             ));
         }
-        if !self.grants(&request.service, None, Level::Operate) {
+        if decision == Decision::ByRule {
             return Err(not_operated());
         }
         if request.reach == Reach::House {
@@ -909,7 +922,8 @@ impl Service {
                 forbidden: false,
             });
         }
-        if !actor.role.may_act() {
+        let decision = self.may_act_on(actor, &request.service, None);
+        if decision == Decision::ByRole {
             return Err(ExposureError::Refused {
                 reason: "only an operator may apply a reach".into(),
                 field: "role",
@@ -922,7 +936,7 @@ impl Service {
                 "service",
             ));
         }
-        if !self.grants(&request.service, None, Level::Operate) {
+        if decision == Decision::ByRule {
             return Err(not_operated());
         }
         if self.security.prober.is_none() {

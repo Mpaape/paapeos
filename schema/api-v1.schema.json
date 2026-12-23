@@ -637,6 +637,11 @@
           "type": "string"
         },
         {
+          "const": "consoles",
+          "description": "Consoles behind a video converter (ADR 61): the profile it has loaded\nand how it draws.",
+          "type": "string"
+        },
+        {
           "const": "projects",
           "description": "Projects on a code host (ADR 37): milestones, issues, pull requests\nwith their checks, and releases of the repositories the owner named.",
           "type": "string"

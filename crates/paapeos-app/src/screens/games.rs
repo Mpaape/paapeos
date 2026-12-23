@@ -3,9 +3,12 @@
 //! a search found. A game is a poster, with its cover when the library holds
 //! one, and leads to the game's page in its library. Below, the gaming
 //! computers (ADR 50): off, free or busy, with a button that wakes one and a
-//! link to the page that says what to open to play.
+//! link to the page that says what to open to play; and the consoles behind
+//! a video converter (ADR 61), each with a button that chooses it and the
+//! input to choose on the television.
 
 use super::Texts;
+use paapeos_core::consoles::ConvertersView;
 use paapeos_core::games::{cover_path, Game, GameBrowse, GameQuery, GamesView};
 use paapeos_core::gaming::{ComputerEntry, ComputerStatus, ComputersView};
 use paapeos_core::model::{Health, Module};
@@ -217,26 +220,105 @@ pub fn computers_blocks(tx: &Texts, view: &ComputersView) -> Vec<Block> {
     }]
 }
 
-/// The libraries and the computers, without the screen around them. A house
-/// with computers and no library is not told to configure one.
+/// The consoles' blocks: one row per console of each converter, and why a
+/// converter does not answer. Nothing without a converter.
 #[must_use]
-pub fn section_blocks(tx: &Texts, view: &GamesView, computers: &ComputersView) -> Vec<Block> {
-    let mut blocks = if view.libraries.is_empty() && !computers.computers.is_empty() {
+pub fn consoles_blocks(tx: &Texts, view: &ConvertersView) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut rows = Vec::new();
+    for converter in &view.converters {
+        if let Some(error) = &converter.error {
+            blocks.push(Block::Notice {
+                title: converter.name.clone(),
+                tone: Tone::Failed,
+                text: tx.t("games.console.unreachable"),
+                detail: Some(error.clone()),
+                code: None,
+            });
+        }
+        for entry in &converter.consoles {
+            let console = &entry.console;
+            rows.push(vec![
+                Cell::text(console.name.clone()),
+                if entry.current {
+                    Cell::Status {
+                        health: Health::Up,
+                        label: tx.t("games.console.current"),
+                    }
+                } else {
+                    Cell::Empty
+                },
+                if converter.may_act && converter.reachable {
+                    Cell::Command {
+                        label: tx.t("games.console.select"),
+                        command: Command::call(
+                            "consoles_select",
+                            serde_json::json!({
+                                "converter": converter.id,
+                                "console": console.id,
+                            }),
+                        ),
+                    }
+                } else {
+                    Cell::Empty
+                },
+                Cell::text(
+                    tx.t("games.console.then")
+                        .replace("{input}", &console.input),
+                ),
+            ]);
+        }
+    }
+    if !rows.is_empty() {
+        blocks.push(Block::Table {
+            title: tx.t("games.consoles"),
+            note: None,
+            columns: vec![
+                Column::text(tx.t("games.col.console")),
+                Column::text(tx.t("games.col.state")),
+                Column::text(tx.t("games.col.select")),
+                Column::text(tx.t("games.col.input")),
+            ],
+            rows,
+        });
+    }
+    blocks
+}
+
+/// The libraries, the computers and the consoles, without the screen around
+/// them. A house with computers or consoles and no library is not told to
+/// configure one.
+#[must_use]
+pub fn section_blocks(
+    tx: &Texts,
+    view: &GamesView,
+    computers: &ComputersView,
+    consoles: &ConvertersView,
+) -> Vec<Block> {
+    let others = !computers.computers.is_empty() || !consoles.converters.is_empty();
+    let mut blocks = if view.libraries.is_empty() && others {
         Vec::new()
     } else {
         games_blocks(tx, view)
     };
     blocks.extend(computers_blocks(tx, computers));
+    blocks.extend(consoles_blocks(tx, consoles));
     blocks
 }
 
-/// The libraries and the computers as a screen (`GET /api/v1/games/ui`).
+/// The libraries, the computers and the consoles as a screen
+/// (`GET /api/v1/games/ui`).
 #[must_use]
-pub fn games(tx: &Texts, view: &GamesView, computers: &ComputersView) -> Screen {
+pub fn games(
+    tx: &Texts,
+    view: &GamesView,
+    computers: &ComputersView,
+    consoles: &ConvertersView,
+) -> Screen {
     Screen {
         module: Module::Apps,
         title: tx.t("games.title"),
-        blocks: section_blocks(tx, view, computers),
+        blocks: section_blocks(tx, view, computers, consoles),
     }
 }
 
@@ -438,6 +520,69 @@ mod tests {
         assert_eq!(cards[0].own_image(), Some("/api/v1/games/romm/7/cover"));
     }
 
+    #[test]
+    fn a_console_has_select_and_the_input_to_choose() {
+        use paapeos_core::consoles::{Console, ConsoleEntry, ConverterEntry, ConverterState};
+        let i18n = I18n::load().unwrap();
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "lab",
+            adapters: &[],
+            caller: None,
+            asker: &paapeos_core::people::NOBODY,
+        };
+        let entry = |id: &str, current| ConsoleEntry {
+            console: Console {
+                id: id.into(),
+                name: "Console".into(),
+                slot: "B".into(),
+                input: "HDMI 2".into(),
+            },
+            current,
+        };
+        let mut view = ConvertersView {
+            converters: vec![ConverterEntry {
+                id: "converter".into(),
+                name: "Converter".into(),
+                reachable: true,
+                state: ConverterState::default(),
+                resolutions: Vec::new(),
+                consoles: vec![entry("console-1", true), entry("console-2", false)],
+                may_act: true,
+                error: None,
+            }],
+        };
+        // Consoles and no library: no notice about the library.
+        let none = (GamesView::default(), ComputersView::default());
+        let blocks = section_blocks(&tx, &none.0, &none.1, &view);
+        let [Block::Table { rows, .. }] = blocks.as_slice() else {
+            panic!("one table: {blocks:?}");
+        };
+        assert!(matches!(&rows[0][1], Cell::Status { label, .. } if label == "Chosen"));
+        assert_eq!(rows[1][1], Cell::Empty);
+        let Cell::Command { label, command } = &rows[1][2] else {
+            panic!("a button");
+        };
+        assert_eq!(label, "Select");
+        let sent = serde_json::to_value(command).unwrap();
+        assert_eq!(sent["arguments"]["console"], "console-2");
+        assert_eq!(
+            rows[1][3],
+            Cell::text("then choose HDMI 2 on the television")
+        );
+        // Whoever may not act sees no button; one that is away says why.
+        let one = &mut view.converters[0];
+        (one.may_act, one.reachable) = (false, false);
+        one.error = Some("timed out".into());
+        let blocks = consoles_blocks(&tx, &view);
+        assert!(matches!(
+            &blocks[0],
+            Block::Notice { detail: Some(why), .. } if why == "timed out"
+        ));
+        assert!(matches!(&blocks[1], Block::Table { rows, .. } if rows[1][2] == Cell::Empty));
+    }
+
     fn computer(status: ComputerStatus) -> ComputerEntry {
         ComputerEntry {
             id: "tower".into(),
@@ -473,6 +618,7 @@ mod tests {
             &tx,
             &GamesView::default(),
             &view(computer(ComputerStatus::Off)),
+            &ConvertersView::default(),
         );
         let [Block::Table { rows, note, .. }] = blocks.as_slice() else {
             panic!("one table: {blocks:?}");

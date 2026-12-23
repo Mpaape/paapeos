@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+use access::Decision;
 use futures::future::join_all;
 use paapeos_core::api::apps::{AppRefusal, AppRefusalKind};
 use paapeos_core::config::{
@@ -31,6 +32,7 @@ pub mod apps;
 mod attention;
 pub mod audit;
 pub mod comms;
+pub mod consoles;
 pub mod credentials;
 pub mod device_login;
 pub mod domains;
@@ -408,6 +410,8 @@ pub struct Service {
     follow: actions::Follow,
     /// The wake-ups of gaming computers being waited for (ADR 50).
     wakes: Arc<gaming::Wakes>,
+    /// The video converters being changed, and what each last said (ADR 61).
+    converters: Arc<consoles::Converters>,
     /// The subtitles asked for lately.
     subtitle_asks: Arc<media_subtitles::Asks>,
     apps: Option<Arc<apps::Apps>>,
@@ -557,6 +561,7 @@ impl Service {
             operations: Arc::default(),
             follow: actions::Follow::default(),
             wakes: Arc::default(),
+            converters: Arc::default(),
             subtitle_asks: Arc::default(),
             apps: None,
             notifier: None,
@@ -599,6 +604,7 @@ impl Service {
         self.throttle = previous.throttle.clone();
         self.wakes = previous.wakes.clone();
         self.confirm = previous.confirm.clone();
+        self.converters = previous.converters.clone();
         self.subtitle_asks = previous.subtitle_asks.clone();
         self
     }
@@ -796,6 +802,7 @@ impl Service {
             Capability::GamingComputers => {
                 json(serde_json::to_value(self.gaming_computers().await))
             }
+            Capability::Consoles => json(serde_json::to_value(self.converters().await)),
             Capability::Projects => json(serde_json::to_value(self.projects().await)),
             // An inbox is its person's, never an app's (ADR 26).
             Capability::Messages => Err(apps::AppError::Refused(AppRefusal::new(
@@ -931,24 +938,36 @@ impl Service {
     }
 
     /// Whether `caller` may restart workloads of `scope` in `source`: an
-    /// operator, a scope allowed for that source in `[actions]`, and a
-    /// service that can restart its workloads.
+    /// operator or whom a rule grants its actions (ADR 49), a scope allowed
+    /// for that source in `[actions]`, and a service that can restart its
+    /// workloads.
     pub fn may_restart(&self, caller: Option<&Principal>, source: &str, scope: &str) -> bool {
-        caller.is_some_and(|caller| caller.role.may_act())
-            && self.control_of(source).is_some()
+        caller.is_some_and(|caller| {
+            self.may_act_on(caller, source, Some(Capability::Cluster)) == Decision::Allowed
+        }) && self.control_of(source).is_some()
             && self.audit_log.is_some()
             && self.actions.may_restart_in(source, scope)
     }
 
     /// `workload`, with the source filled in when it names none and one
     /// service can restart workloads: what a client of one source at a time
-    /// (before ADR 24) sends.
+    /// (before ADR 24) sends. When the caller acts on none, the only one
+    /// there is, if they see its workloads: a refusal then names it.
     #[must_use]
     pub fn with_source(&self, mut workload: WorkloadRef) -> WorkloadRef {
-        if workload.source.is_empty() && self.providers.control.len() == 1 {
-            workload
-                .source
-                .clone_from(&self.providers.control[0].source);
+        if workload.source.is_empty() {
+            let sees = |id: &str| self.providers.cluster.iter().any(|one| one.source == id);
+            let source = match (
+                self.providers.control.as_slice(),
+                self.whole().providers.control.as_slice(),
+            ) {
+                ([one], _) => Some(&one.source),
+                ([], [one]) if sees(&one.source) => Some(&one.source),
+                _ => None,
+            };
+            if let Some(source) = source {
+                workload.source.clone_from(source);
+            }
         }
         workload
     }
@@ -971,13 +990,19 @@ impl Service {
         workload: &WorkloadRef,
     ) -> Option<paapeos_core::api::actions::ErrorBody> {
         use paapeos_core::api::actions::{ErrorBody, ErrorKind};
-        if !actor.role.may_act() {
+        let decision = self.may_act_on(actor, &workload.source, Some(Capability::Cluster));
+        if decision == Decision::ByRole {
             Some(
                 ErrorBody::new(
                     ErrorKind::Forbidden,
                     "only an operator may restart workloads",
                 )
                 .needs("role operator"),
+            )
+        } else if decision == Decision::ByRule {
+            Some(
+                ErrorBody::new(ErrorKind::Forbidden, access::only_shown(&workload.source))
+                    .needs("[access]"),
             )
         } else if !WorkloadKind::ALL.contains(&kind) {
             Some(
@@ -1915,13 +1940,9 @@ impl Service {
                 let data = self.network().await;
                 let mut screen = screens::network(tx, &data);
                 // The buttons are on the rows of the filters.
-                let may_act = self.may_act_on_network(tx.caller)
-                    && data
-                        .filters
-                        .iter()
-                        .all(|filter| self.operates(&filter.id, Capability::DnsFilter));
+                let acts = |id: &str| self.may_act_on_network(tx.caller, id, Capability::DnsFilter);
                 let mut blocks =
-                    screens::network::services(tx, &data.filters, &data.access, may_act);
+                    screens::network::services_by(tx, &data.filters, &data.access, &acts);
                 let alone = blocks.is_empty();
                 blocks.extend(screens::network::firewall::blocks(
                     tx,
