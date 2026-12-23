@@ -130,6 +130,10 @@ is read from: its address, and those of its files, are empty for them, here
 and in what `GET /api/v1/apps/installed` says of an app's `origin`. Operators
 see them without their query, where a key may be.
 
+The project's own index was read as a server reads it, from the release
+v0.14.0, and believed by the signature of that release
+([`updates/index`](https://github.com/Mpaape/paapeos/blob/main/.github/live/updates/index.sh)).
+
 ## Apps from an index
 
 | Action | Does | Refused when |
@@ -214,6 +218,13 @@ seen. A `METADATA` or `package.json` over 4 MiB, an executable over 256 MiB,
 a list of crates over 8 MiB, more than 100 000 libraries in the files of one
 image or more than 20 000 packages in all are left out, and the coverage is
 `partial` and says so.
+
+Tried on hosted runners against real images, which `updates/contents` of the
+[live workflow](https://github.com/Mpaape/paapeos/blob/main/.github/live/updates/contents.sh)
+builds and pushes to a registry: Alpine 3.23.4 with its own `py3-pip`,
+`py3-urllib3` and `npm`, and Rocky Linux 9.7 with its own `python3-pip`. Of
+what `pip` and `npm` added, and of a program built with `cargo auditable`
+0.7.8, each library was read with its version; none of the systems' own was.
 
 Systems OSV is asked about: Debian, Ubuntu, Alpine, Rocky Linux and
 AlmaLinux, by `os-release` `ID` and `VERSION_ID`.
