@@ -90,6 +90,7 @@ impl AppState {
             active,
             caller,
             sections: &self.sections,
+            titles: self.service.has_titles(&caller.asker()),
         }
     }
 
@@ -897,6 +898,8 @@ mod files_tests;
 mod network_tests;
 #[cfg(test)]
 mod personal_tests;
+#[cfg(test)]
+mod reports_tests;
 #[cfg(test)]
 mod studio_tests;
 #[cfg(test)]

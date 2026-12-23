@@ -247,7 +247,7 @@ impl Service {
         // While it is being changed it is not asked: it does one thing at a
         // time.
         if locked(&self.converters.changing).contains(&one.source) {
-            if let Some(state) = last.peek(None) {
+            if let Some((_, state)) = last.peek_at(None) {
                 return state;
             }
         }

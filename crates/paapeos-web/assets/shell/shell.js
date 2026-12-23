@@ -413,6 +413,7 @@
         const words = { succeeded: T.task_finished, failed: T.task_failed, attempts_exhausted: T.task_failed }[e.state] || T.task_ended;
         return words.replace('{task}', e.task).replace('{state}', (T.task_states || {})[e.state] || e.state);
       }
+      case 'attention_changed': return [e.title, e.detail].filter(Boolean).join(': ') + (e.over ? ` · ${T.over}` : '');
       case 'app_event': return `${e.app}: ${e.text || e.event}`;
       case 'message': return e.subject || e.text || '';
       case 'device_admitted': return e.text || e.subject || '';
@@ -442,10 +443,11 @@
       if (subject.startsWith('app:')) return section(subject.slice(4));
       return document.getElementById('svc-' + subject) ? from => SHELL.open('service:' + subject, null, from) : null;
     }
+    if (e.kind === 'attention_changed') return tile('module:' + e.module) ? from => place({ kind: 'module', module: e.module }, from) : null;
     return String(e.kind).startsWith('app_') ? section(e.app) : null;
   }
   /* what needs somebody is marked with more than a dot */
-  const needs = e => (e.kind === 'health_changed' && (e.to === 'down' || e.to === 'degraded')) || (e.kind === 'task_finished' && e.state !== 'succeeded' && e.state !== 'cancelled');
+  const needs = e => (e.kind === 'attention_changed' && !e.over) || (e.kind === 'health_changed' && (e.to === 'down' || e.to === 'degraded')) || (e.kind === 'task_finished' && e.state !== 'succeeded' && e.state !== 'cancelled');
   function notice(n, opener) {
     const e = n.event || {};
     const go = leads(e);
@@ -1090,13 +1092,14 @@
     if (!r.status) S.poll();
     if (!f) { S.readFailures(); win.body.replaceChildren(h('p', { class: 'note', role: 'alert' }, T.failed)); return; }
     const words = S.failures().do;
+    const at = new Date().toISOString();
     const does = {
       retry: () => again(0, false),
       back: () => { if (!backOut(win)) closeWin(win); },
       sign_in: () => { location.href = '/login?next=/shell'; },
       // The state of the services is not among what a member reads.
       status: S.DATA.lab ? e => S.services(e.currentTarget) : null,
-      report: S.failures().reports && S.report ? () => S.report(win, f) : null,
+      report: S.failures().reports ? e => S.report(win, f, at, e.currentTarget) : null,
     };
     const keys = [...f.remedies, 'report'].filter(k => does[k]).map((k, i) => {
       const b = h('button', { class: i ? 'btn' : 'btn acc', type: 'button', 'data-do': k }, words[k]);
@@ -1121,6 +1124,49 @@
       h('h2', { class: 'h1' }, f.title), h('p', {}, f.text), acts, h('p', { class: 'fcode' }, S.failures().code + ' ', h('code', {}, f.code)), said));
     if (held) keys[0].focus({ preventScroll: true });
   }
+  /* ---------- reporting a failure (ADR 60): the person sees all that would be
+     sent, may add a line, and sends it to their own server ---------- */
+  /* the last ten windows opened, as words of the application: never a name of
+     the house or of what a window held */
+  const steps = [];
+  function placeOf(key) {
+    const own = /^(?:m:|sys:|place:)([a-z_]+)$/.exec(key);
+    if (own) return own[1];
+    return { s: 'section', app: 'app', svc: 'service' }[key.split(':')[0]] || 'window';
+  }
+  /* a browser and a system, short: a user agent holds more than is needed */
+  function system() {
+    const ua = navigator.userAgent;
+    const found = ['Edg', 'OPR', 'Firefox', 'Chrome', 'Version'].map(n => [n, new RegExp(n + '/(\\d+)').exec(ua)]).find(x => x[1]);
+    const browser = found ? `${{ Edg: 'Edge', OPR: 'Opera', Version: 'Safari' }[found[0]] || found[0]} ${found[1][1]}` : 'Browser';
+    const on = [['Tizen', /Tizen/], ['webOS', /Web0S|webOS/], ['Android', /Android/], ['iOS', /iPhone|iPad/], ['Windows', /Windows/], ['ChromeOS', /CrOS/], ['macOS', /Mac OS X/], ['Linux', /Linux/]].find(x => x[1].test(ua));
+    return on ? `${browser}, ${on[0]}` : browser;
+  }
+  S.report = (win, f, at, opener) => {
+    const words = S.failures();
+    const sent = { client: 'web', version: words.version, system: system(), place: placeOf(win.key), code: f.code, at, steps: steps.slice() };
+    const lines = [['application', T.report_web], ['version', sent.version], ['system', sent.system], ['place', sent.place], ['code', sent.code], ['time', sent.at], ['steps', sent.steps.join(' → ')]];
+    const note = h('textarea', { id: 'r-note', rows: '3', maxlength: '500' });
+    const send = h('button', { class: 'btn acc', type: 'submit' }, words.do.send);
+    const cancel = h('button', { class: 'btn', type: 'button' }, T.cancel);
+    const said = h('p', { class: 'note', role: 'status' });
+    const form = h('form', { class: 'frm report', novalidate: true }, h('h2', {}, words.do.report), h('p', { class: 'note' }, T.report_preview),
+      h('dl', {}, lines.map(([name, value]) => h('div', {}, h('dt', {}, T['report_' + name]), h('dd', { 'data-field': name }, value)))),
+      h('div', { class: 'fl' }, h('label', { for: 'r-note' }, T.report_note), note), said, h('div', { class: 'acts' }, send, cancel));
+    S.layer('panel glass', form, opener, { label: words.do.report, modal: true });
+    cancel.addEventListener('click', () => S.closeLayer());
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (!S.csrf && !S.bearer) { S.toast(T.no_session); return; }
+      send.disabled = true;
+      const line = note.value.trim();
+      const r = await api('POST', '/api/v1/reports', line ? Object.assign({ note: line }, sent) : sent, PATIENCE).catch(() => null);
+      if (r && r.status === 201) { if (form.isConnected) S.closeLayer(); S.toast(words.sent); return; }
+      send.disabled = false;
+      said.textContent = [T.report_not_sent, r && r.body && r.body.error].filter(Boolean).join(' ');
+    });
+    send.focus();
+  };
   /* from a failure to the view it was drawn over */
   function backOut(win) {
     if (!win.broken || !win.views.length) return false;
@@ -1293,6 +1339,8 @@
     if (open === 'settings' && !S.settings) return false;
     const key = open.startsWith('service:') || open === 'services' ? 'sys:services' : open === 'settings' ? 'sys:settings' : (el && el.dataset.key) || open.replace('module:', 'm:').replace('section:', 's:');
     if (S.phone()) for (const w of W.values()) if (w.key !== key) closeWin(w);
+    steps.push(placeOf(key));
+    if (steps.length > 10) steps.shift();
     let win = W.get(key);
     if (win) { restore(win); if (open.startsWith('service:')) services(win, open.slice(8)); return true; }
     win = makeWin(key, key === 'sys:services' ? T.services : key === 'sys:settings' ? T.settings : nameOf(el, key), tileOf(el, key), from || el);

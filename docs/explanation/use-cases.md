@@ -16,7 +16,7 @@ fills them. A module shows data only when a provider supplies it.
 
 - **Who and when:** anyone in the house, glancing at a phone or a TV.
 - **Shows:** one headline (everything is running, or something needs you), how many health checks pass, how many machines are up.
-- **Needs attention:** firing alerts, failing health checks, machines down, apps that do not answer, and providers paapeOS itself could not reach. Each item links to the module where it is explained.
+- **Needs attention:** firing alerts, failing health checks, machines down, apps that do not answer, certificates that end within 14 days with nothing to renew them, and providers paapeOS itself could not reach. Each item links to the module where it is explained.
 - **Never:** a green screen because a provider is unreachable. A provider failure is itself an item that needs attention.
 
 ## Apps: "Where is that thing?"
@@ -28,8 +28,9 @@ fills them. A module shows data only when a provider supplies it.
 ## Media: "What can we watch, and what is playing?"
 
 - **Shows:** each library of the media server with how many titles it holds, and what is playing right now, for whom and on which player; download queues and speeds; what the media managers are missing; requests waiting for approval.
-- **Needs** a token the server accepts, kept in a file. paapeOS reads libraries and sessions with it and nothing else.
-- **Does not** play, transcode or control playback yet.
+- **Films and series**, for whoever may browse a media server, members included: a place of its own that opens with what that person was watching, then a row for each shelf and library with its pictures; a library a page at a time; a series with its seasons and episodes, how far each was watched and which comes next. It is on the home of the shell and in the navigation of the pages, and draws the same on a phone, a computer and in the applications ([ADR 64](../adr/0064-films-and-series-in-the-browser.md)).
+- **Needs** a token the server accepts, kept in a file. No page and no answer holds it, nor the address of the server: pictures are served by paapeOS.
+- **Does not** play in a browser, nor transcode anywhere. A television or a phone of the house plays in the media server's own application ([ADR 62](../adr/0062-the-house-around-the-players.md)).
 
 ## Code: "Where are my repositories?"
 
@@ -68,7 +69,8 @@ fills them. A module shows data only when a provider supplies it.
 ## Monitoring: "What is wrong right now?"
 
 - **Shows:** firing alerts (not silenced, not inhibited), most severe first, and every health check grouped as the provider groups them, with response time.
-- **Does not** send notifications. That stays with Alertmanager.
+- **Tells you without being looked at**, when you ask it to: an alert, a failing check or anything else that needs attention becomes a notification, an e-mail, a push or a webhook, once it is confirmed and once more when it is over ([how to](../how-to/set-up-communications.md#turn-events-into-messages)).
+- **Does not** decide when an alert fires, silence it or group it. That stays with Alertmanager.
 
 ## Machine learning: "Which models do I have?"
 

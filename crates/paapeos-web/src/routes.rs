@@ -5,12 +5,13 @@
 use crate::controllers::{
     actions, api, apps, catalog, comms, contract, credentials, device, files, games, gaming, home,
     install, mcp, media_catalog, media_requests, media_subtitles, media_titles, media_watch,
-    messages, network, pages, personal, pool, projects, security, session, settings_pages, sso,
-    study, system, topology, updates, workloads,
+    messages, network, pages, personal, pool, projects, reports, security, session, settings_pages,
+    sso, study, system, topology, updates, workloads,
 };
 use crate::shell;
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
+use paapeos_core::media_catalog::valid_id;
 use paapeos_core::model::Module;
 use paapeos_core::presentation::ui::Target;
 use serde_json::{json, Value};
@@ -268,6 +269,20 @@ pub fn target_path(target: &Target) -> Option<String> {
             .parse::<paapeos_core::projects::ProjectRef>()
             .ok()
             .map(|project| format!("/projects/{project}")),
+        Target::MediaHome => Some("/media/titles".to_string()),
+        Target::MediaLibrary {
+            source,
+            library,
+            offset,
+        } => (service_id(source) && valid_id(library)).then(|| {
+            let page = offset
+                .filter(|offset| *offset > 0)
+                .map_or_else(String::new, |offset| format!("?offset={offset}"));
+            format!("/media/titles/{source}/{library}{page}")
+        }),
+        Target::MediaTitle { source, item } => {
+            (service_id(source) && valid_id(item)).then(|| format!("/media/title/{source}/{item}"))
+        }
         Target::Conversation {
             inbox,
             conversation,
@@ -635,6 +650,33 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/media/titles",
+            Page,
+            "Films and series: what the caller was watching, then a row for each library (ADR 64)",
+            || get(pages::media_titles),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/media/titles/{source}/{library}",
+            Page,
+            "The films or series of one library, a page at a time (offset=)",
+            || get(pages::media_library),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/media/title/{source}/{item}",
+            Page,
+            "One film, series, season or episode",
+            || get(pages::media_title),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
             "/security",
             Page,
             "Who may reach each service, what publishes it, and the house's certificates: one sentence, then what to look at (ADR 33)",
@@ -728,7 +770,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/settings",
             Page,
-            "Settings: services, network, certificates, people, communications, interface and history, changed here over the configuration file (ADR 30)",
+            "Settings: services, network, certificates, people, communications, interface and history, changed here over the configuration file (ADR 30), and the failures reported (ADR 60)",
             || get(settings_pages::settings_index),
         )
         .with(Access::Act),
@@ -1087,6 +1129,31 @@ fn core_catalog() -> Vec<Route> {
             || get(contract::failures),
         )
         .with(Access::Public),
+        route(
+            "POST",
+            "/api/v1/reports",
+            Api,
+            "Send a report of a failure to this server, to be read by its operators; cleaned again here, bounded and throttled",
+            || post(reports::report),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/reports",
+            Api,
+            "The failures reported, grouped by code and place, newest first, each with the address of an issue to open; operators",
+            || get(reports::reports),
+        )
+        .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/reports/{key}/solved",
+            Api,
+            "Mark the reports of one failure solved; a later report of it opens it again; operators, audited",
+            || post(reports::solve),
+        )
+        .with(Access::Act),
         route(
             "GET",
             "/api/v1/whoami",

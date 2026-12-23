@@ -8,12 +8,12 @@
 //! as data: escaped on the web pages, marked untrusted for agents.
 
 use crate::Service;
-use paapeos_core::api::{Attention, AttentionKind};
-use paapeos_core::model::{time, AuditEvent, AuditOutcome, Module, Principal, WorkloadRef};
+use paapeos_core::model::{time, AuditEvent, AuditOutcome, Health, Principal, WorkloadRef};
 use paapeos_core::model::{Workload, WorkloadVerb};
 use paapeos_core::ports::{ProviderError, Sourced, WorkloadDiagnostics};
 use paapeos_core::section::Failure;
 use paapeos_core::workload::{Diagnosis, LogLimits, WorkloadLogs, WorkloadSuggestion};
+use std::time::Instant;
 
 /// The audit name of reading a workload's logs.
 pub const LOGS_ACTION: &str = "workload.logs";
@@ -202,59 +202,96 @@ impl Service {
         result
     }
 
-    /// Attention items for unhealthy workloads whose source says why: at
-    /// most [`MAX_DIAGNOSED`] are diagnosed, each item names the reason and
-    /// points at the suggested action.
-    pub(crate) async fn workload_attention(&self) -> Vec<Attention> {
+    /// The unhealthy workloads, with the suggested action for those whose
+    /// source says why (at most [`MAX_DIAGNOSED`] are diagnosed), which
+    /// sources of workloads answered, and when they were read. Nothing
+    /// without a source that diagnoses.
+    pub(crate) async fn unhealthy_workloads(
+        &self,
+    ) -> (Instant, Vec<Unhealthy>, Vec<(String, bool)>) {
         if self.providers.diagnostics.is_empty() {
-            return Vec::new();
+            return (Instant::now(), Vec::new(), Vec::new());
         }
-        let infra = self.infra().await;
+        let (at, infra) = self
+            .caches
+            .infra
+            .get_at(crate::DATA_TTL, || self.load_infra())
+            .await;
+        let answered = |source: &str| {
+            infra.sources.iter().any(|outcome| {
+                outcome.part == "workloads"
+                    && outcome.source == source
+                    && outcome.section.ready().is_some()
+            })
+        };
+        let parts = self
+            .providers
+            .cluster
+            .iter()
+            .map(|cluster| (cluster.source.clone(), answered(&cluster.source)))
+            .collect();
         let unhealthy: Vec<&Workload> = infra
             .workloads
             .ready()
             .into_iter()
             .flatten()
+            .filter(|workload| matches!(workload.health(), Health::Down | Health::Degraded))
+            .collect();
+        let diagnoses = unhealthy
+            .iter()
             .filter(|workload| {
-                matches!(
-                    workload.health(),
-                    paapeos_core::model::Health::Down | paapeos_core::model::Health::Degraded
-                ) && workload.can(WorkloadVerb::Diagnose)
+                workload.can(WorkloadVerb::Diagnose)
                     && self.diagnostics_of(&workload.source).is_some()
             })
             .take(MAX_DIAGNOSED)
-            .collect();
-        let diagnoses = futures::future::join_all(unhealthy.iter().map(|workload| async move {
-            (*workload, self.diagnose(&workload.reference()).await)
-        }))
-        .await;
-        diagnoses
-            .into_iter()
-            .filter_map(|(workload, diagnosis)| {
-                let diagnosis = diagnosis.ok()?;
-                let reason = diagnosis.reason()?;
-                let action = reason.suggestion();
-                Some(Attention {
-                    kind: AttentionKind::Workload,
-                    severity: workload.health(),
-                    title: workload.reference().to_string(),
-                    detail: action.english().to_string(),
-                    module: Module::Infra,
-                    suggestion: Some(WorkloadSuggestion {
-                        workload: workload.reference(),
+            .map(|workload| async move {
+                let reference = workload.reference();
+                let reason = self.diagnose(&reference).await.ok()?.reason()?;
+                Some((
+                    reference.to_string(),
+                    WorkloadSuggestion {
+                        workload: reference,
                         reason,
-                        action,
-                    }),
-                })
+                        action: reason.suggestion(),
+                    },
+                ))
+            });
+        let mut diagnosed: std::collections::HashMap<String, WorkloadSuggestion> =
+            futures::future::join_all(diagnoses)
+                .await
+                .into_iter()
+                .flatten()
+                .collect();
+        let unhealthy = unhealthy
+            .into_iter()
+            .map(|workload| {
+                let title = workload.reference().to_string();
+                Unhealthy {
+                    source: workload.source.clone(),
+                    severity: workload.health(),
+                    suggestion: diagnosed.remove(&title),
+                    title,
+                }
             })
-            .collect()
+            .collect();
+        (at, unhealthy, parts)
     }
+}
+
+/// A workload that is not running well.
+pub(crate) struct Unhealthy {
+    pub source: String,
+    pub severity: Health,
+    /// Its reference, as text.
+    pub title: String,
+    /// What to do; `None` when nobody said why it is so.
+    pub suggestion: Option<WorkloadSuggestion>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Providers;
+    use crate::{AttentionKind, Providers};
     use async_trait::async_trait;
     use paapeos_core::config::Actions;
     use paapeos_core::model::{Alert, ClusterNode, Health, Role, WorkloadKind};
