@@ -1853,7 +1853,7 @@ fn what_the_server_did_not_do_is_not_shown_as_done() {
     });
     browser.on("item-1-0");
     browser.go(UP, "item-0-0");
-    for column in 1..5 {
+    for column in 1..4 {
         browser.go(RIGHT, &format!("item-0-{column}"));
     }
     browser.press(ENTER);
@@ -1861,8 +1861,8 @@ fn what_the_server_did_not_do_is_not_shown_as_done() {
     get(port, "/release").expect("the requests are answered");
     std::thread::sleep(Duration::from_secs(1));
     browser.go(UP, "item-2-0");
-    browser.go(UP, "item-0-4");
-    browser.go(RIGHT, "item-0-5");
+    browser.go(UP, "item-0-3");
+    browser.go(RIGHT, "item-0-4");
     browser.press(ENTER);
     browser.wait_for("this television", |document| {
         document.contains(r#"data-place="this-tv""#)
