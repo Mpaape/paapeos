@@ -109,6 +109,12 @@ table! {
     it_opens_in_the_application_this: "It opens in the application this television has for it.", "Se abre en la aplicación que esta TV tiene para él.", "Abre no aplicativo que esta televisão tem para ele.";
     it_does_not_open_on_this: "It does not open on this television.", "No se abre en esta TV.", "Não abre nesta televisão.";
     play: "Play", "Jugar", "Jogar";
+    continue_playing: "Continue playing", "Seguir jugando", "Continuar jogando";
+    somebody: "Somebody", "Alguien", "Alguém";
+    person_sends_game: "{person} sends {game}.", "{person} envía {game}.", "{person} enviou {game}.";
+    play_it_here: "Play it here?", "¿Jugar aquí?", "Jogar aqui?";
+    not_now: "Not now", "Ahora no", "Agora não";
+    it_no_longer_waits: "It no longer waits for an answer. Send it again to play it here.", "Ya no espera una respuesta. Envíalo otra vez para jugarlo aquí.", "Ele não espera mais uma resposta. Envie de novo para jogar aqui.";
     added_lately: "Added lately", "Añadidos hace poco a tus juegos", "Adicionado há pouco";
     your_library: "Your library", "Tu biblioteca", "Sua biblioteca";
     favourite: "Favourite", "Favorito", "Favorito";
@@ -432,7 +438,7 @@ mod tests {
     /// application, and says English.
     #[test]
     fn no_drawing_file_shows_a_sentence_from_outside_the_table() {
-        const DRAWING: [(&str, &str); 14] = [
+        const DRAWING: [(&str, &str); 15] = [
             ("consoles", include_str!("web/consoles.rs")),
             ("detail", include_str!("web/detail.rs")),
             ("failure", include_str!("web/failure.rs")),
@@ -445,6 +451,7 @@ mod tests {
             ("net", include_str!("web/net.rs")),
             ("pictures", include_str!("web/pictures.rs")),
             ("requests", include_str!("web/requests.rs")),
+            ("sent", include_str!("web/sent.rs")),
             ("this_tv", include_str!("web/this_tv.rs")),
             ("watch", include_str!("web/watch.rs")),
         ];

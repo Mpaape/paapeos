@@ -14,8 +14,8 @@
 //!   the media servers hold, as shelves and pages), [`follow`] (what was asked
 //!   for, and the subtitles of a title), [`watch`] (handing a film
 //!   to the media server's application), [`games`] (the games of the house
-//!   and its computers), [`consoles`] (its consoles), [`player`] (the keys over a film
-//!   played here), [`this_tv`] (who is signed in, and signing out),
+//!   and its computers), [`sent`] (a game sent here from a telephone),
+//!   [`consoles`] (its consoles), [`player`] (the keys over a film played here), [`this_tv`] (who is signed in, and signing out),
 //!   [`failure`] (what went wrong, and the report of it) and
 //!   [`diagnosis`] (what is measured);
 //! - the half that draws and measures, compiled only for
@@ -38,6 +38,7 @@ pub mod nav;
 pub mod page;
 pub mod player;
 pub mod search;
+pub mod sent;
 pub mod settings;
 pub mod signin;
 pub mod this_tv;
