@@ -825,4 +825,4 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 /* somebody shown no group: their own applications, or who can give them some */
 .own-apps{justify-content:start}
 .own-none{color:var(--on-wall);text-shadow:var(--wall-glow);max-width:44ch}
-#offline a{color:inherit}
+#offline a{color:inherit;text-decoration:underline;font-weight:800}

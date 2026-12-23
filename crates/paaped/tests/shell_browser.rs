@@ -1559,6 +1559,33 @@ fn no_page_is_wider_than_a_phone() {
     );
 }
 
+/// A home that stays open after its session ended, as a screen on a wall
+/// does, says so and leads back in.
+#[test]
+fn a_home_whose_session_ended_says_so() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start();
+    let mut browser = Browser::start(&chromium);
+    browser.emulate(390, 844, true, false);
+    sign_in(&mut browser, &lab.url, &lab.token);
+    browser.wait_for("the home", "window.paapeosShell && paapeosShell.poll");
+    browser.eval("paapeosShell.poll()");
+    assert_eq!(
+        browser.eval("document.querySelector('#offline').hidden"),
+        true
+    );
+    browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+    browser.eval("paapeosShell.poll()");
+    browser.wait_for(
+        "the way back in",
+        "document.querySelector('#offline:not([hidden]) a[href^=\"/login\"]') \
+         && document.querySelector('#os').dataset.health === 'unknown'",
+    );
+}
+
 /// What the tab holds of an invitation.
 const HELD: &str = "JSON.parse(sessionStorage.getItem('paapeos.invitation'))";
 
