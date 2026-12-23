@@ -547,6 +547,23 @@ pub trait MediaProvider: Send + Sync {
             "media catalogue unavailable".into(),
         ))
     }
+
+    /// The films and series whose name holds `query`, at most `limit`; never
+    /// loose episodes.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::Unsupported`] when the source does not search, and the
+    /// other variants when it cannot be asked.
+    async fn catalog_search(
+        &self,
+        _query: &str,
+        _limit: usize,
+    ) -> ProviderResult<Vec<crate::media_catalog::Title>> {
+        Err(ProviderError::Unsupported(
+            "media catalogue unavailable".into(),
+        ))
+    }
 }
 
 /// A download client or a media manager's queue.

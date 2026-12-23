@@ -1,0 +1,47 @@
+{
+  "MediaContainer": {
+    "size": 2,
+    "allowSync": false,
+    "identifier": "com.plexapp.plugins.library",
+    "librarySectionID": 1,
+    "librarySectionTitle": "Films",
+    "totalSize": 2,
+    "offset": 0,
+    "viewGroup": "movie",
+    "Metadata": [
+      {
+        "ratingKey": "123",
+        "key": "/library/metadata/123",
+        "guid": "plex://movie/123",
+        "type": "movie",
+        "title": "A Film",
+        "summary": "A house by the water.",
+        "year": 1999,
+        "thumb": "/library/metadata/123/thumb/1766000000",
+        "art": "/library/metadata/123/art/1766000000",
+        "duration": 8160000,
+        "addedAt": 1760000000,
+        "Guid": [
+          {
+            "id": "tmdb://603"
+          },
+          {
+            "id": "imdb://tt0000603"
+          }
+        ]
+      },
+      {
+        "ratingKey": "124",
+        "key": "/library/metadata/124",
+        "guid": "plex://movie/124",
+        "type": "movie",
+        "title": "A Film Returns",
+        "year": 2003,
+        "thumb": "/library/metadata/124/thumb/1766000000",
+        "duration": 7200000,
+        "addedAt": 1761000000,
+        "Guid": []
+      }
+    ]
+  }
+}
