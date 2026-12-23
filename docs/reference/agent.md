@@ -40,7 +40,7 @@ enough.
 | `--max-tasks` | | one per processor | The most attempts it runs at once (1 to 1024). |
 | `--storage-group` | | none | The group of machines whose scratch space is the same storage, so its free space is counted once. |
 | `--phone` | | no; yes on Android | The machine is a phone: `[pool.power]` rules it, and only tasks of a profile whose `phones` allows it run there. It is kept in the state file. |
-| `--virtual-machines` | | `auto` | `auto` offers the `vm` runner where QEMU answers and the machine has room; `none` never does. A server older than 0.14 does not know that runner and refuses a machine that offers it: join it with `none`. It is kept in the state file (`virtual_machines = false`). |
+| `--virtual-machines` | | `auto` | `auto` offers the `vm` runner where QEMU answers and the machine has room; `none` never does. A server of 0.14.0 or older does not know that runner and refuses a machine that offers it: join it with `none`. It is kept in the state file (`virtual_machines = false`). |
 | `--ca` | | none | A certificate authority (PEM file) to trust for the server, besides the usual ones. It is kept in the state file. |
 | `--identity` | | the system's | The machine's physical identity, any text (hashed), for systems whose own id is not unique, such as cloned virtual machines. |
 | `--gpu SPEC` | | none | A GPU the agent cannot detect (on Windows and macOS, or not NVIDIA's on Linux), repeatable: `id=0,name=TEXT,vendor=TEXT,memory=24GiB`; only `id` is required. It is kept in the state file and replaces a detected GPU of the same id. |

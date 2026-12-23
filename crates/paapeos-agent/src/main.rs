@@ -243,7 +243,7 @@ struct Describe {
     #[arg(long)]
     phone: bool,
     /// Whether to offer virtual machines: when QEMU is found and answers,
-    /// or never. A server older than 0.14 lets no machine join that offers
+    /// or never. A server of 0.14.0 or older refuses a machine that offers
     /// them: `none` is the way in. It is kept for every `run`.
     #[arg(long, value_enum, default_value_t = VmChoice::Auto)]
     virtual_machines: VmChoice,

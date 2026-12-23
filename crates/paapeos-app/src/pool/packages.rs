@@ -51,7 +51,7 @@ impl Pool {
 
     /// Keeps the report that came with a registration of `machine`. Its agent
     /// reads what is installed for it and does not ask the package manager,
-    /// whatever one of before 0.14 says: what waits stays what was last
+    /// whatever one of 0.14.0 or older says: what waits stays what was last
     /// known, with how old the lists were that said it, while the same
     /// packages are installed, and is unknown otherwise.
     pub(super) async fn keep_registered(&self, machine: MachineId, report: Option<PackageReport>) {
