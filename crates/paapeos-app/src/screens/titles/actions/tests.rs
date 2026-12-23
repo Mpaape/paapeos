@@ -6,10 +6,10 @@ use paapeos_core::api::actions::CallRequest;
 use paapeos_core::async_trait;
 use paapeos_core::media_catalog::{CatalogLibrary, TitleDetail, TitleIds};
 use paapeos_core::media_players::PlayerApp;
-use paapeos_core::media_subtitles::{Ask, Subtitled};
-use paapeos_core::model::{Library, Playback, Principal, Role};
+use paapeos_core::media_subtitles::{Ask, Subtitled, Work};
+use paapeos_core::model::{Library, Playback, Principal, Role, Subtitles};
 use paapeos_core::people::Asker;
-use paapeos_core::ports::{MediaProvider, ProviderResult, Providers, Sourced};
+use paapeos_core::ports::{MediaProvider, ProviderResult, Providers, Sourced, SubtitleProvider};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::presentation::ui::Screen;
 use std::sync::Arc;
@@ -570,4 +570,74 @@ async fn a_member_granted_to_act_has_the_button_and_is_obeyed_and_one_to_read_is
         let called = view.call(&asker, "media_watch", request, None, "en").await;
         assert_eq!(called.is_ok(), may, "{name}: {called:?}");
     }
+}
+
+/// A subtitle manager that knows the film and whose searches do not end.
+struct Searcher;
+
+#[async_trait]
+impl SubtitleProvider for Searcher {
+    fn name(&self) -> String {
+        "Subtitles".into()
+    }
+    async fn subtitles(&self) -> ProviderResult<Subtitles> {
+        std::future::pending().await
+    }
+    fn subtitle_id(&self) -> Option<&str> {
+        Some("subs")
+    }
+    async fn subtitles_of(&self, _: &Work) -> ProviderResult<Subtitled> {
+        Ok(manager(&[], true).subtitled)
+    }
+    async fn ask_subtitle(&self, _: &Work, _: &str) -> ProviderResult<Asked> {
+        std::future::pending().await
+    }
+}
+
+#[tokio::test]
+async fn a_subtitle_asked_from_the_page_is_read_there_as_being_searched() {
+    let providers = Providers {
+        media: vec![Sourced::new("films", Arc::new(Cinema))],
+        subtitles: vec![Sourced::new("subs", Arc::new(Searcher))],
+        ..Providers::default()
+    };
+    let service = Service::new(providers, Vec::new(), Duration::from_secs(2))
+        .with_audit(Arc::new(paapeos_store::MemoryStore::default()));
+    let service = Arc::new(service);
+    let i18n = I18n::load().unwrap();
+    let asker = person("olga", Role::Operator);
+    let tx = texts(&i18n, &asker);
+    let line = |screen: Screen| {
+        let row = screen.blocks.into_iter().find_map(|block| match block {
+            Block::Table { mut rows, .. } => Some(rows.remove(0)),
+            _ => None,
+        });
+        row.expect("the subtitles' line")
+    };
+    let (_, screen) = service.media_title_screen(&tx, "films", "5").await;
+    // What the page's own button sends is what the action takes.
+    let sent = line(screen).into_iter().find_map(|cell| match cell {
+        Cell::Command { command, .. } => Some(command),
+        _ => None,
+    });
+    let Some(Command::Call {
+        action, arguments, ..
+    }) = sent
+    else {
+        panic!("no button: {sent:?}");
+    };
+    let request = CallRequest {
+        arguments,
+        dry_run: false,
+    };
+    let called = service.call(&asker, &action, request, None, "en").await;
+    assert!(called.is_ok(), "{called:?}");
+    let (_, screen) = service.media_title_screen(&tx, "films", "5").await;
+    assert_eq!(
+        line(screen),
+        [
+            Cell::text("Subtitles: English, Portuguese"),
+            Cell::text("Searching for Spanish…"),
+        ]
+    );
 }
