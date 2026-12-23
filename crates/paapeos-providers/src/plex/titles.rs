@@ -11,7 +11,7 @@
 //! which takes one more read of the series, kept in memory.
 
 use super::{list, numeric_id, parse_total, Plex};
-use crate::http::{capped_body, secret, status_error, text};
+use crate::http::{capped_body, secret, send, text};
 use futures::stream::{self, StreamExt};
 use paapeos_core::media_catalog::{
     picture_type, Picture, PictureKind, ShelfKind, Title, TitleDetail, TitleIds, TitleKind,
@@ -183,7 +183,7 @@ impl Plex {
             PictureKind::Backdrop | PictureKind::Still => width * 9 / 16,
         };
         let token = secret(&self.token_file, "Plex token").await?;
-        let response = self
+        let request = self
             .client
             .get(format!("{}/photo/:/transcode", self.url))
             .query(&[
@@ -192,13 +192,8 @@ impl Plex {
                 ("height", &height.to_string()),
                 ("minSize", "1"),
             ])
-            .header("X-Plex-Token", token)
-            .send()
-            .await
-            .map_err(|_| ProviderError::Unreachable("plex: picture request failed".into()))?;
-        if !response.status().is_success() {
-            return Err(status_error("plex", response.status().as_u16()));
-        }
+            .header("X-Plex-Token", token);
+        let response = send(request, "plex").await?;
         let content_type = response
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
