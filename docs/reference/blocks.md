@@ -13,6 +13,9 @@ front end draws it. Why the contract exists is in
 > 0.9 has no `feeds` capability and no `rss-reader` adapter, so it never
 > returns them. The app protocol of 0.10 reuses these types unchanged, and reads what an
 > app sends as untrusted data; see [the app manifest and protocol](app-manifest.md).
+> Of the commands on this page an app may send one, a `call` of its own declared
+> actions, and the core writes its label and its question
+> ([buttons of an app](app-manifest.md#buttons)).
 >
 > **Added after 0.9, not released yet:** the `form` and `log` blocks, the
 > `open` cell, `Card::target`, the `Target`, `Field`, `FieldKind`, `Choice`,
@@ -564,7 +567,7 @@ An action a `command` cell asks for. Tagged by `action`.
 | `drain_machine` | `machine: MachineId`, `drain: bool` | Drains a machine (it finishes what it runs and takes nothing new), or lets it take work again. | An `operator`. |
 | `network` | `act: NetworkAction` (as `POST /api/v1/network/actions` takes it) | Acts on a network service: pause or resume filtering, remove a local record, take a name off the lists. The button's confirmation is the person's. | An `operator` ([ADR 28](../adr/0028-network-services.md)). |
 | `network_form` | `source: String`, `form: add_record \| list_name \| enrol_device`; its arguments are the fields of a `form` (`name` and `answer`, `name` and `list`, or `device`) | Adds a local record, allows or blocks a name, or lets a device in (answered with a `secret` block). Sending the form is the confirmation. | An `operator`; enrolling only with `[network] remote_access = true`. |
-| `call` | `id: String` (an action of the catalog), `arguments` (fixed by the screen; a `form`'s fields are added), `confirm: String?` (the question to ask first, already translated), `then: Target?` (where to go once it succeeded) | Runs the action through the catalog (ADR 23). Without `confirm` a button sends it when pressed; with it, the front end asks first. A front end that does not know `then` says it was done ([ADR 32](../adr/0032-outbox-and-section-buttons.md)). | Whoever the action's use case allows: the home's `home_act`, a person's own `messages_*` and `study_*`, an operator's `comms_retry`. |
+| `call` | `id: String` (an action of the catalog), `arguments` (fixed by the screen; a `form`'s fields are added), `confirm: String?` (the question to ask first, already translated), `then: Target?` (where to go once it succeeded) | Runs the action through the catalog (ADR 23). Without `confirm` a button sends it when pressed; with it, the front end asks first. A front end that does not know `then` says it was done ([ADR 32](../adr/0032-outbox-and-section-buttons.md)). | Whoever the action's use case allows: the home's `home_act`, a person's own `messages_*` and `study_*`, an operator's `comms_retry`, an installed app's own (`app.<app>.<action>`). |
 
 The kernel only puts a command on a screen built for a caller who may carry
 it out. The server checks again when it is pressed, and writes the request
