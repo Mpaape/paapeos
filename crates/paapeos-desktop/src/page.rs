@@ -7,6 +7,7 @@
 //! as text, never as markup, and the QR code the server drew is shown as an
 //! image, so its markup never enters the page.
 
+use crate::failure::{self, Failure, Sheet};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use serde::Deserialize;
 
@@ -48,9 +49,49 @@ pub enum Screen {
         /// How far it got.
         state: Play,
     },
-    /// Something went wrong.
+    /// Whether to sign this device out.
+    SignOut {
+        /// It was confirmed, and is being done.
+        doing: bool,
+    },
+    /// Downloading a file.
+    Download {
+        /// The file's name.
+        name: String,
+        /// How far it got.
+        state: Download,
+    },
+    /// The server could not be used, and what can be done (ADR 60).
+    Failure(Failure),
+    /// The report of a failure, before and after it is sent.
+    Report(Sheet),
+    /// Something of the program's own went wrong.
     Problem {
         /// What, in a sentence.
+        message: String,
+    },
+}
+
+/// How far a download got.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Download {
+    /// It is on its way. The page's function `paapeosProgress(done, total)`
+    /// moves its bar.
+    Running,
+    /// It is in a folder of the person's.
+    Saved {
+        /// The folder.
+        folder: String,
+    },
+    /// It is in the program's own folder, from where another program opens
+    /// it or keeps it (on a phone).
+    Here {
+        /// No program could be opened for it.
+        unopened: bool,
+    },
+    /// There is no file.
+    Failed {
+        /// Why, in a sentence.
         message: String,
     },
 }
@@ -86,6 +127,16 @@ pub enum Message {
     Address(String),
     /// Try again.
     Retry,
+    /// The page of a failure asks again, nobody having pressed anything.
+    KeepTrying,
+    /// See the report of the failure.
+    Report,
+    /// Send the report, with this line of the person's own.
+    ReportSend(String),
+    /// Leave the report.
+    ReportClose,
+    /// Leave the report and throw it away.
+    ReportDiscard,
     /// Show the address page.
     ChangeAddress,
     /// Go on to the shell.
@@ -94,6 +145,16 @@ pub enum Message {
     Back,
     /// Try to play again.
     PlayAgain,
+    /// Sign this device out: the person confirmed it.
+    SignOut,
+    /// Stop the download.
+    DownloadCancel,
+    /// Download it again.
+    DownloadRetry,
+    /// Open the downloaded file in another program.
+    DownloadOpen,
+    /// Send the downloaded file to another program, to keep it.
+    DownloadSend,
 }
 
 #[derive(Deserialize)]
@@ -101,10 +162,20 @@ pub enum Message {
 enum Wire {
     Address { value: String },
     Retry,
+    KeepTrying,
+    Report,
+    ReportSend { note: String },
+    ReportClose,
+    ReportDiscard,
     ChangeAddress,
     Continue,
     Back,
     PlayAgain,
+    SignOut,
+    DownloadCancel,
+    DownloadRetry,
+    DownloadOpen,
+    DownloadSend,
 }
 
 /// The message a page sent, or `None` for anything else.
@@ -113,10 +184,20 @@ pub fn read_message(text: &str) -> Option<Message> {
     Some(match serde_json::from_str::<Wire>(text).ok()? {
         Wire::Address { value } => Message::Address(value),
         Wire::Retry => Message::Retry,
+        Wire::KeepTrying => Message::KeepTrying,
+        Wire::Report => Message::Report,
+        Wire::ReportSend { note } => Message::ReportSend(note),
+        Wire::ReportClose => Message::ReportClose,
+        Wire::ReportDiscard => Message::ReportDiscard,
         Wire::ChangeAddress => Message::ChangeAddress,
         Wire::Continue => Message::Continue,
         Wire::Back => Message::Back,
         Wire::PlayAgain => Message::PlayAgain,
+        Wire::SignOut => Message::SignOut,
+        Wire::DownloadCancel => Message::DownloadCancel,
+        Wire::DownloadRetry => Message::DownloadRetry,
+        Wire::DownloadOpen => Message::DownloadOpen,
+        Wire::DownloadSend => Message::DownloadSend,
     })
 }
 
@@ -283,6 +364,10 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
                 t("desktop.play.back"),
             )
         }
+        Screen::SignOut { doing } => sign_out(*doing, i18n, lang),
+        Screen::Download { name, state } => download(name, state, i18n, lang),
+        Screen::Failure(failure) => failure::page(failure, i18n, lang),
+        Screen::Report(sheet) => failure::sheet(sheet, i18n, lang),
         Screen::Problem { message } => format!(
             "<h1>{}</h1><p class=\"problem\" role=\"alert\">{}</p>\
              <button data-send=\"retry\">{}</button> \
@@ -302,6 +387,94 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
     )
 }
 
+/// A button that sends the message `kind`, `plain` when it is not the first
+/// thing to do.
+pub(crate) fn button(kind: &str, plain: bool, text: &str) -> String {
+    let class = if plain { " class=\"plain\"" } else { "" };
+    format!(
+        "<button{class} data-send=\"{kind}\">{}</button> ",
+        escape(text)
+    )
+}
+
+/// What the page that asks whether to sign the device out shows, on a desktop
+/// and on a phone. `doing` is once it was confirmed.
+#[must_use]
+pub fn sign_out(doing: bool, i18n: &I18n, lang: Lang) -> String {
+    let t = |key: &'static str| i18n.t(lang, key);
+    if doing {
+        return format!(
+            "<p class=\"quiet\">{}</p>",
+            escape(t("desktop.signout.doing"))
+        );
+    }
+    format!(
+        "<h1>{}</h1><p>{}</p>{}{}",
+        escape(t("desktop.signout.title")),
+        escape(t("desktop.signout.lead")),
+        button("sign_out", false, t("shell.sign_out")),
+        button("back", true, t("desktop.play.back")),
+    )
+}
+
+/// What the page of a download shows, on a desktop and on a phone.
+#[must_use]
+pub fn download(name: &str, state: &Download, i18n: &I18n, lang: Lang) -> String {
+    let t = |key: &'static str| i18n.t(lang, key);
+    let said = |key: &'static str| escape(&t(key).replace("{name}", name));
+    let problem = |text: &str| {
+        let text = escape(text);
+        format!("<p class=\"problem\" role=\"alert\">{text}</p>")
+    };
+    let back = || button("back", true, t("desktop.play.back"));
+    match state {
+        Download::Running => format!(
+            "<h1 id=\"what\">{}</h1><progress id=\"progress\" style=\"width:100%\" \
+             aria-labelledby=\"what\"></progress><p>{}</p>{PROGRESS}",
+            said("desktop.download.running"),
+            button("download_cancel", true, t("android.update.cancel")),
+        ),
+        Download::Saved { folder } => format!(
+            "<h1>{}</h1><p>{}</p>{}",
+            said("desktop.download.done"),
+            escape(&t("desktop.download.folder").replace("{folder}", folder)),
+            button("back", false, t("desktop.play.back")),
+        ),
+        Download::Here { unopened } => format!(
+            "<h1>{}</h1>{}<p>{}</p>{}{}{}",
+            said("desktop.download.done"),
+            if *unopened {
+                problem(t("android.download.unopened"))
+            } else {
+                String::new()
+            },
+            escape(t("android.download.keep")),
+            button("download_open", false, t("shell.open")),
+            button("download_send", true, t("android.download.send")),
+            back(),
+        ),
+        Download::Failed { message } => format!(
+            "<h1>{}</h1>{}{}{}",
+            said("desktop.download.stopped"),
+            problem(message),
+            button("download_retry", false, t("desktop.problem.retry")),
+            back(),
+        ),
+    }
+}
+
+/// What moves the bar `#progress` of a page: `paapeosProgress(done, total)`,
+/// with a `total` of 0 when nobody knows it.
+pub const PROGRESS: &str = "<script>function paapeosProgress(done,total){\
+var bar=document.getElementById('progress');if(bar&&total>0){bar.max=total;bar.value=done;}}</script>";
+
+/// The script that moves the bar of a page with [`PROGRESS`].
+#[must_use]
+pub fn progress(done: u64, total: Option<u64>) -> String {
+    let total = total.unwrap_or_default();
+    format!("window.paapeosProgress&&paapeosProgress({done},{total})")
+}
+
 /// The style of the program's own pages, which the phone's client draws too.
 pub const STYLE: &str = "\
 :root{color-scheme:light dark;--bg:#f6f7f9;--fg:#16181d;--muted:#5b6270;--accent:#0e7490;--bad:#b42318}\
@@ -312,16 +485,21 @@ h1{font-size:1.5rem;margin:0 0 .75rem}p{margin:.5rem 0}.quiet{color:var(--muted)
 .problem{color:var(--bad)}.code{font:600 2.25rem/1.2 ui-monospace,monospace;letter-spacing:.12em;margin:1rem 0}\
 .qr{width:12rem;height:12rem;background:#fff;padding:.5rem;border-radius:.5rem;margin:1rem auto 0;display:block}\
 form{display:flex;flex-direction:column;gap:.5rem;text-align:left;margin-top:1.5rem}\
-input{font:inherit;padding:.6rem .75rem;border:1px solid var(--muted);border-radius:.5rem;background:transparent;color:inherit}\
+input,textarea{font:inherit;padding:.6rem .75rem;border:1px solid var(--muted);border-radius:.5rem;background:transparent;color:inherit}\
 button{font:inherit;padding:.6rem 1.25rem;border:0;border-radius:.5rem;background:var(--accent);color:#fff;cursor:pointer;margin-top:1rem}\
-button.plain{background:transparent;color:var(--accent)}";
+button.plain{background:transparent;color:var(--accent)}\
+.small{font-size:.875rem;margin-top:1.5rem}details{color:var(--muted);overflow-wrap:anywhere}summary{cursor:pointer}\
+dl{display:grid;grid-template-columns:auto 1fr;gap:.25rem 1rem;text-align:left}\
+dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}";
 
-/// What makes a page's form (`#address`, its field `#url`) and its
-/// `data-send` buttons post a [`Message`].
+/// What makes a page's form (`#address` with its field `#url`, or `#report`
+/// with its `#note`) and its `data-send` buttons post a [`Message`].
 pub const SCRIPT: &str = "\
 (function(){var send=function(m){window.ipc.postMessage(JSON.stringify(m));};\
 var f=document.getElementById('address');if(f){f.addEventListener('submit',function(e){e.preventDefault();\
 send({kind:'address',value:document.getElementById('url').value});});}\
+var r=document.getElementById('report');if(r){r.addEventListener('submit',function(e){e.preventDefault();\
+send({kind:'report_send',note:document.getElementById('note').value});});}\
 document.querySelectorAll('[data-send]').forEach(function(b){b.addEventListener('click',function(){\
 send({kind:b.getAttribute('data-send')});});});})();";
 

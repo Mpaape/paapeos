@@ -6,7 +6,7 @@ use super::{actions, provider, refused, Pool, PoolError, SCHEDULER};
 use paapeos_core::api::pool::{BundleAnswer, BundlePiece, PoolRefusalKind};
 use paapeos_core::model::{AuditOutcome, Principal};
 use paapeos_core::pool::{
-    BundleError, BundleInfo, BundleStore, Digest, Input, MachineId, TaskQuery,
+    BundleError, BundleInfo, BundleStore, Digest, MachineId, Task, TaskQuery,
     BUNDLE_PIECE_MAX_BYTES,
 };
 use std::collections::BTreeSet;
@@ -32,7 +32,7 @@ impl Pool {
             .ok_or_else(|| PoolError::Unavailable("no bundle store is configured".into()))
     }
 
-    /// The digests named by the inputs of tasks that are not final.
+    /// The digests that tasks that are not final name.
     async fn bundles_in_use(&self) -> Result<BTreeSet<Digest>, PoolError> {
         let query = TaskQuery {
             active_only: true,
@@ -40,14 +40,7 @@ impl Pool {
             limit: usize::MAX,
         };
         let tasks = self.store.tasks(query).await.map_err(provider)?;
-        Ok(tasks
-            .into_iter()
-            .flat_map(|task| task.inputs)
-            .filter_map(|input| match input {
-                Input::Bundle { digest, .. } => Some(digest),
-                _ => None,
-            })
-            .collect())
+        Ok(tasks.iter().flat_map(Task::bundles).cloned().collect())
     }
 
     /// An operator sends a piece of the bundle `digest`; with the last
@@ -271,9 +264,7 @@ impl Pool {
                 task.current == Some(attempt.generation)
                     && attempt.incarnation == machine.incarnation
                     && !attempt.state.is_final()
-                    && task.inputs.iter().any(
-                        |input| matches!(input, Input::Bundle { digest: named, .. } if named == digest),
-                    )
+                    && task.bundles().any(|named| named == digest)
             });
         if !needed {
             let error = refused(

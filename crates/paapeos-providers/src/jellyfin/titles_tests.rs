@@ -244,4 +244,6 @@ async fn a_file_is_not_played_by_paapeos_and_the_refusal_says_where() {
     let server = stand_in(Some("ana"), 204).await;
     let error = server.media.open_media(FILMS, FILM).await.err().unwrap();
     assert!(error.message().contains("application"), "{error:?}");
+    // And says so beforehand, so that no screen offers it.
+    assert!(!server.media.plays_here());
 }

@@ -97,30 +97,38 @@ fn reference_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | ':' | '@')
 }
 
-/// `file` with every whole occurrence of `old` replaced by `new` (`x:1.2`
-/// is not in `x:1.25`, nor in `my-x:1.2`); `None` when there is none.
-fn replace_whole(file: &str, old: &str, new: &str) -> Option<String> {
+/// Where `file` holds `old` whole (`x:1.2` is not in `x:1.25`, nor in
+/// `my-x:1.2`).
+pub(super) fn occurrences(file: &str, old: &str) -> Vec<usize> {
     if old.is_empty() {
+        return Vec::new();
+    }
+    file.match_indices(old)
+        .map(|(at, _)| at)
+        .filter(|at| {
+            let before = file[..*at].chars().next_back();
+            let after = file[at + old.len()..].chars().next();
+            !before.is_some_and(reference_char) && !after.is_some_and(reference_char)
+        })
+        .collect()
+}
+
+/// `file` with every whole occurrence of `old` replaced by `new`; `None`
+/// when there is none.
+fn replace_whole(file: &str, old: &str, new: &str) -> Option<String> {
+    let places = occurrences(file, old);
+    if places.is_empty() {
         return None;
     }
     let mut out = String::with_capacity(file.len());
-    let mut rest = file;
-    let mut found = false;
-    while let Some(at) = rest.find(old) {
-        let before = rest[..at].chars().next_back().or(out.chars().next_back());
-        let after = rest[at + old.len()..].chars().next();
-        let whole = !before.is_some_and(reference_char) && !after.is_some_and(reference_char);
-        if whole {
-            out.push_str(&rest[..at]);
-            out.push_str(new);
-            found = true;
-        } else {
-            out.push_str(&rest[..at + old.len()]);
-        }
-        rest = &rest[at + old.len()..];
+    let mut from = 0;
+    for at in places {
+        out.push_str(&file[from..at]);
+        out.push_str(new);
+        from = at + old.len();
     }
-    out.push_str(rest);
-    found.then_some(out)
+    out.push_str(&file[from..]);
+    Some(out)
 }
 
 #[paapeos_core::async_trait]

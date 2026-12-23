@@ -3,6 +3,11 @@
 
 use paapeos_client::Url;
 
+/// The directory of downloaded files among the application's own: the only one
+/// there that `file_paths.xml` lets another application read from, one file at
+/// a time, when it is handed over.
+pub const DOWNLOADS: &str = "downloads";
+
 /// Which application an [`Intent`] is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
@@ -195,6 +200,20 @@ mod android {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_downloads_are_shared_from_the_applications_files() {
+        let shared = include_str!("../../../packaging/android/src/main/res/xml/file_paths.xml");
+        let paths: Vec<&str> = shared
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("<files-path "))
+            .collect();
+        let name = super::DOWNLOADS;
+        let entry = format!("<files-path name=\"{name}\" path=\"{name}/\" />");
+        assert_eq!(paths, [entry]);
+        assert!(!shared.contains("<root-path"));
+    }
+
     #[test]
     fn the_manifest_names_every_application_the_client_starts() {
         // Without its <queries>, Android hides an application from this one.

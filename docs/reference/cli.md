@@ -25,6 +25,8 @@ Each setting comes from the first of: a command-line option, its environment var
 | `--no-color` | `NO_COLOR` | `color = false` | No colours. Also when `TERM=dumb` or the output is not a terminal. |
 | `--config` | `PAAPEOS_CONFIG` | | The configuration file. |
 | `--json` | | | Print JSON instead of text. |
+| `--verbose` | | | When a command fails, also say what the machine said about it. |
+| `--state-dir` | `PAAPEOS_STATE_DIR` | | Where reports of failures wait to be sent. By default `paapeos` in the user's state directory (`$XDG_STATE_HOME`, `~/.local/state`), or in the local data directory on macOS and Windows. |
 
 Of the three token sources, the first one set wins, command line before file. A token on the command line shows in the process list; prefer `paapeos login`, a token file or a token command.
 
@@ -63,7 +65,15 @@ Without `--json`, module commands draw the module's screen, the same blocks as t
 
 Text from the server is cleaned before it is printed: control characters (escape sequences, carriage returns) and bidirectional overrides are shown escaped (`\x1B`), so a provider cannot move the cursor or recolour the terminal.
 
-With `--json`, every command prints JSON on standard output: module commands print the JSON API's answer as the server sent it (`/api/v1/<module>`), so the shape is the one documented in [the API reference](api.md). An error is printed as `{"error": {"kind": "...", "message": "..."}}`.
+With `--json`, every command prints JSON on standard output: module commands print the JSON API's answer as the server sent it (`/api/v1/<module>`), so the shape is the one documented in [the API reference](api.md). An error is printed as `{"error": {"kind": "...", "message": "...", "code": "..."}}`, `code` only when the server failed or could not be reached.
+
+A command that fails says on standard error what happened, what to do and a short code ([ADR 60](../adr/0060-failures-and-reports.md)), in the language of `--lang`. A server that explains a refusal in its own words is quoted.
+
+```
+paapeos: The server is not answering.
+  It may be turned off or restarting, or this computer may be off the network. Check the address, then try again.
+  Code C-NET-000 · --verbose says the cause · paapeos report sends it to your server
+```
 
 ## Exit codes
 
@@ -247,6 +257,7 @@ A bridge to the MCP endpoint, for agents and scripts that cannot speak MCP. With
 ```sh
 paapeos call infra --json
 paapeos call restart_workload '{"source":"cluster","scope":"web","kind":"service","name":"site"}'
+paapeos call media_find '{"query":"A Film"}'
 ```
 
 `call` asks for no confirmation: the server enforces the role and audits the action. A tool that reports a failure exits with code 6.
@@ -346,6 +357,8 @@ paapeos actions                                   # the list: id, role, what it 
 paapeos actions run restart_workload namespace=web kind=Deployment name=site --wait
 paapeos actions run pool_submit --arguments "$(cat task.json)" --dry-run
 paapeos actions run pool_cancel task=7 --idempotency-key cancel-7 --yes
+paapeos actions run media_request source=requests kind=movie id=603 confirm=true
+paapeos actions run media_subtitle source=subtitles kind=film tmdb=603 imdb=tt0133093 language=pt confirm=true --wait
 paapeos actions operation op-3f2a9c0d1e4b5a67 --wait
 ```
 
@@ -425,8 +438,8 @@ Tasks of the machine pool. A task says what it needs; it never names a machine. 
 
 - `paapeos tasks list [--active] [--limit N] [--before ID]` (`ls`): newest first (50), with the state, the current attempt and its machine, the profile, and why it waits. `--active` leaves out the ones that ended; `--before` reads the next page, and the last line says which id to give it. `--json`: `/api/v1/tasks`.
 - `paapeos tasks run --profile NAME [options] -- PROGRAM [ARGS...]`: submits a task. What follows `--` runs as it is, with no shell. The profile is the operator's (`[pool.profiles.<name>]` on the server, or `PAAPEOS_PROFILE`), and says which programs or images may run and how big. The command checks the request the way the server will, so a mistake is a usage error (code 2) before anything is sent. Options:
-  - what it needs: `--cpu 2` (or `0.5`, `1500m`; 1 by default), `--memory 4G` (512M), `--disk 10G`, `--timeout 30m` (1h), `--arch arm64`, `--os linux`, `--gpu N` with `--gpu-vendor` and `--gpu-memory`, `--label KEY=VALUE` (the machine must have it), `--prefer KEY=VALUE` (only breaks a tie, such as data locality), `--runner process|container|cluster`, `--isolated` (only where its limits are enforced), `--no-network`;
-  - what runs: `--image IMAGE` runs a container of the image instead of a process, and what follows `--` replaces the image's program; `--workdir PATH`; `--env NAME=VALUE`; `--sensitive-env NAME` takes the value from this command's own environment, so it is not on the command line, and the server keeps it out of every read and redacts it from the output on a best-effort basis; `--secret NAME=SECRET` lets the machine fill the variable from a secret of its own, so the value never travels; `--bundle sha256:<digest>[#PATH]`, `--input-dir DIR[#PATH]` and `--git URL#COMMIT[#PATH]` are inputs the agent verifies before the task starts, and `#PATH` unpacks or checks out under that path of the scratch directory. `--input-dir` packs what the directory holds into a tar archive, with sorted names and fixed times, owners and modes (on Unix, whether a file can be run is kept), so the same content has the same digest; a link is sent as a link, never what it points to, and nothing is left out, hidden files included. It sends the archive if the server does not have it (a viewer's read, then the upload) and names it as a bundle; `#` cannot be part of the directory's name;
+  - what it needs: `--cpu 2` (or `0.5`, `1500m`; 1 by default), `--memory 4G` (512M), `--disk 10G`, `--timeout 30m` (1h), `--arch arm64`, `--os linux`, `--gpu N` with `--gpu-vendor` and `--gpu-memory`, `--label KEY=VALUE` (the machine must have it), `--prefer KEY=VALUE` (only breaks a tie, such as data locality), `--runner process|container|cluster|vm`, `--isolated` (only where its limits are enforced), `--no-network`;
+  - what runs: `--image IMAGE` runs a container of the image instead of a process, and what follows `--` replaces the image's program; `--vm-image sha256:<digest>` runs what follows `--` in a virtual machine started from that image; `--workdir PATH`; `--env NAME=VALUE`; `--sensitive-env NAME` takes the value from this command's own environment, so it is not on the command line, and the server keeps it out of every read and redacts it from the output on a best-effort basis; `--secret NAME=SECRET` lets the machine fill the variable from a secret of its own, so the value never travels; `--bundle sha256:<digest>[#PATH]`, `--input-dir DIR[#PATH]` and `--git URL#COMMIT[#PATH]` are inputs the agent verifies before the task starts, and `#PATH` unpacks or checks out under that path of the scratch directory. `--input-dir` packs what the directory holds into a tar archive, with sorted names and fixed times, owners and modes (on Unix, whether a file can be run is kept), so the same content has the same digest; a link is sent as a link, never what it points to, and nothing is left out, hidden files included. It sends the archive if the server does not have it (a viewer's read, then the upload) and names it as a bundle; `#` cannot be part of the directory's name;
   - what happens if it fails: `--retry never|idempotent` (`never` by default: an attempt whose outcome is not known waits for an operator instead of running again), `--max-attempts N`, `--priority interactive|normal|batch`, `--idempotency-key KEY` (submitting again with the same key gives back the same task).
 
   It prints the task's id and state, and the commands that follow it. `--follow` (`-f`) prints its output until it ends, and exits with 0 only when it succeeded (6 otherwise). `--json` prints `{"task", "replayed"}`; with `--follow`, one JSON object per line: that, each chunk of output, and the task as it ended.
@@ -645,6 +658,10 @@ Your own notifications: the events of the topics you subscribed to. Nobody is su
 ### `paapeos ui <module>`
 
 Any module's screen by its slug (`overview`, `apps`, `media`, `code`, `agents`, `network`, `security`, `infra`, `storage`, `monitoring`, `ml`, `vault`, `services`). `--json` prints the screen's blocks as the server sent them (`/api/v1/ui/{module}`), translated into `--lang`: what a new front end draws.
+
+### `paapeos report [--note TEXT] [--yes] [--discard]`
+
+Shows the reports of failures that wait on this computer, with everything each one holds, and sends them to your own server once you say yes ([how to](../how-to/read-reports.md)). At most two wait: the last failure of a command or of `paapeos tui` that was not a refusal, and where `paapeos tui` ended by itself. `--note` adds a line of yours, `--yes` sends without asking (without it, a script gets exit code 2 and nothing is sent), and `--discard` throws away what waits. `--json` lists what waits; with `--yes`, the id and key of each one sent. One the server does not take still waits.
 
 ### `paapeos tui [--interval SECONDS] [--mouse] [--module MODULE]`
 

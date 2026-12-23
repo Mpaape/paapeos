@@ -8,10 +8,17 @@
 //! the headers a page needs go out, cookies and strict transport rules do
 //! not come back, and a redirect to the server is turned back into the
 //! local origin.
+//!
+//! A film or any other large file is never held whole: what a page asks with
+//! a `Range` is forwarded a piece of at most [`PIECE`] at a time, and the
+//! engine asks for the next one by itself.
 
+use crate::links::{own_step, Destination};
+use crate::page::escape;
 use paapeos_client::Url;
+use paapeos_core::presentation::i18n::{I18n, Lang};
 use reqwest::header::{HeaderName, HeaderValue, AUTHORIZATION};
-use std::sync::RwLock;
+use std::sync::{OnceLock, RwLock};
 use std::time::Duration;
 
 /// The scheme of the local origin, where the system's webview lets a
@@ -120,14 +127,111 @@ fn same_origin(a: &Url, b: &Url) -> bool {
 }
 
 /// The headers of a page's request that are forwarded to the server.
-const FORWARDED: [&str; 3] = ["accept", "content-type", "accept-language"];
+const FORWARDED: [&str; 5] = [
+    "accept",
+    "content-type",
+    "accept-language",
+    "range",
+    "if-range",
+];
 
-/// The headers of the server's answer that never reach the webview.
 /// The largest body forwarded either way, by default: far above any page,
 /// script, image or answer of the shell, and a bound on what a page or the
 /// server can make the program hold in memory.
 pub const DEFAULT_LIMIT: usize = 64 * 1024 * 1024;
 
+/// The most bytes of a file asked for, and held, by one request with a
+/// `Range`.
+pub const PIECE: u64 = 8 * 1024 * 1024;
+
+/// Whether the answer to `/shell` with this `status` says that the server
+/// does not serve the visual shell (`[server] shell` is off), and not that
+/// something else went wrong.
+#[must_use]
+pub fn shell_is_off(status: u16) -> bool {
+    status == 404
+}
+
+/// The first and the last byte a `Range` of one part names, either of which
+/// may be missing (`bytes=N-`, `bytes=-N`). `None` for anything else.
+fn single_range(range: &str) -> Option<(Option<u64>, Option<u64>)> {
+    let (first, last) = range.trim().strip_prefix("bytes=")?.split_once('-')?;
+    let number = |text: &str| -> Option<Option<u64>> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Some(None);
+        }
+        let digits = text.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| text.parse().ok().map(Some)).flatten()
+    };
+    match (number(first)?, number(last)?) {
+        (None, None) => None,
+        (Some(first), Some(last)) if first > last => None,
+        range => Some(range),
+    }
+}
+
+/// The `Range` to forward for the `range` a page asked, so that the answer
+/// holds at most `piece` bytes: an open one, as a media element asks, gets an
+/// end, and one that is too long a nearer end. The server answers with the
+/// file's real size, and the engine asks for what follows. `None` when none
+/// can be forwarded (several ranges, more than `piece` bytes counted from the
+/// file's end, or not a range of bytes): the server then answers the whole
+/// file, within the limit of any other answer.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_desktop::proxy::bounded;
+///
+/// assert_eq!(bounded("bytes=100-", 50).as_deref(), Some("bytes=100-149"));
+/// assert_eq!(bounded("bytes=0-9", 50).as_deref(), Some("bytes=0-9"));
+/// assert_eq!(bounded("bytes=0-9,20-29", 50), None);
+/// ```
+#[must_use]
+pub fn bounded(range: &str, piece: u64) -> Option<String> {
+    match single_range(range)? {
+        (Some(first), last) => {
+            let end = first.saturating_add(piece.saturating_sub(1));
+            let last = last.map_or(end, |last| last.min(end));
+            Some(format!("bytes={first}-{last}"))
+        }
+        (None, Some(count)) if count <= piece => Some(format!("bytes=-{count}")),
+        _ => None,
+    }
+}
+
+/// How many bytes a `206` with these `Content-Range` headers carries, when
+/// it is an answer to `asked`, a range [`bounded`] gave: one part, that
+/// starts where it was asked, holds no more, and lies in the file it names.
+fn answered(asked: &str, content_ranges: &[&str]) -> Option<u64> {
+    let [content_range] = content_ranges else {
+        return None;
+    };
+    let (part, total) = content_range
+        .trim()
+        .strip_prefix("bytes ")?
+        .split_once('/')?;
+    let (Some(start), Some(end)) = single_range(&format!("bytes={}", part.trim()))? else {
+        return None;
+    };
+    let total = match total.trim() {
+        "*" => None,
+        total => Some(total.parse::<u64>().ok()?),
+    };
+    if total.is_some_and(|total| end >= total) {
+        return None;
+    }
+    let length = (end - start).checked_add(1)?;
+    let fits = match single_range(asked)? {
+        (Some(first), Some(last)) => start == first && end <= last,
+        (None, Some(count)) => length <= count && total.is_none_or(|total| end + 1 == total),
+        _ => false,
+    };
+    fits.then_some(length)
+}
+
+/// The headers of the server's answer that never reach the webview.
 const DROPPED: [&str; 8] = [
     "set-cookie",
     "set-cookie2",
@@ -193,10 +297,11 @@ pub fn target(server: &Url, path: &str) -> Option<Url> {
 
 /// The headers of a page's request to forward, by lower-case name: only
 /// what a page needs, never a cookie, an authorisation, an origin or a
-/// referrer.
+/// referrer. A `Range` asks for at most [`PIECE`] bytes ([`bounded`]); one
+/// that cannot be bounded is left out, with its `If-Range`.
 #[must_use]
 pub fn request_headers(headers: &[(String, String)]) -> Vec<(String, String)> {
-    headers
+    let mut kept: Vec<(String, String)> = headers
         .iter()
         .filter_map(|(name, value)| {
             let name = name.to_ascii_lowercase();
@@ -204,7 +309,15 @@ pub fn request_headers(headers: &[(String, String)]) -> Vec<(String, String)> {
                 .contains(&name.as_str())
                 .then(|| (name, value.clone()))
         })
-        .collect()
+        .collect();
+    let mut ranges = kept.iter().filter(|(name, _)| name == "range");
+    let range = match (ranges.next(), ranges.next()) {
+        (Some((_, range)), None) => bounded(range, PIECE),
+        _ => None,
+    };
+    kept.retain(|(name, _)| name != "range" && (name != "if-range" || range.is_some()));
+    kept.extend(range.map(|range| ("range".to_string(), range)));
+    kept
 }
 
 /// The headers of the server's answer to give the webview, by lower-case
@@ -307,6 +420,83 @@ pub struct Answer {
     pub revoked: bool,
 }
 
+/// What the program itself answers a page, in the person's language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Texts {
+    lang: &'static str,
+    request: String,
+    address: String,
+    method: String,
+    unreachable: String,
+    large: String,
+    cut: String,
+    odd: String,
+    back: String,
+}
+
+impl Texts {
+    /// The texts in `lang`.
+    #[must_use]
+    pub fn new(i18n: &I18n, lang: Lang) -> Texts {
+        let t = |key: &str| i18n.t(lang, key).to_string();
+        Texts {
+            lang: lang.code(),
+            request: t("desktop.forward.request"),
+            address: t("desktop.forward.address"),
+            method: t("desktop.forward.method"),
+            unreachable: t("desktop.unreachable"),
+            large: t("desktop.forward.large"),
+            cut: t("desktop.forward.cut"),
+            odd: t("desktop.forward.odd"),
+            back: t("desktop.play.back"),
+        }
+    }
+}
+
+/// A page that plays the film or the sound at `path`, a path of the local
+/// origin. An engine that is sent to such a file asks for it whole, and its
+/// own player then speaks for a page with no origin (the server puts its
+/// files in a sandbox), which the program refuses: this page is the local
+/// origin's, and asks for the file piece by piece.
+fn player(path: &str, texts: &Texts) -> Answer {
+    const POLICY: &str = "default-src 'none'; media-src 'self'; style-src 'unsafe-inline'; \
+                          base-uri 'none'; form-action 'none'";
+    let html = format!(
+        "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <title>paapeOS</title><style>html,body{{margin:0;height:100%;background:#000}}\
+         body{{display:flex;flex-direction:column;font:16px/1.5 system-ui,sans-serif}}\
+         a{{color:#fff;padding:.75rem 1rem}}video{{flex:1;min-height:0;width:100%}}</style></head>\
+         <body><a href=\"/shell\">{}</a>\
+         <video controls autoplay playsinline src=\"{}\"></video></body></html>",
+        texts.lang,
+        escape(&texts.back),
+        escape(path),
+    );
+    Answer {
+        status: 200,
+        headers: [
+            ("content-type", "text/html; charset=utf-8"),
+            ("content-security-policy", POLICY),
+            ("x-content-type-options", "nosniff"),
+            ("cache-control", "no-store"),
+        ]
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .to_vec(),
+        body: html.into_bytes(),
+        revoked: false,
+    }
+}
+
+/// The values of the header `name` (in lower case) among `headers`.
+fn values<'a>(headers: &'a [(String, String)], name: &str) -> Vec<&'a str> {
+    headers
+        .iter()
+        .filter(|(header, _)| header.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_str())
+        .collect()
+}
+
 impl Answer {
     fn plain(status: u16, text: &str) -> Answer {
         Answer {
@@ -318,6 +508,11 @@ impl Answer {
     }
 }
 
+/// The header of an answer the program made because the server gave none
+/// (`away`, or `slow`): the shell then says so, as it does in a browser,
+/// instead of taking the `502` for a service behind paapeOS (ADR 60).
+pub const SERVER_HEADER: &str = "x-paapeos-server";
+
 /// Forwards the page's requests to the server.
 pub struct Proxy {
     http: reqwest::Client,
@@ -327,6 +522,8 @@ pub struct Proxy {
     ca_pem: Option<Vec<u8>>,
     timeout: Duration,
     limit: usize,
+    /// English when nobody said.
+    texts: OnceLock<Texts>,
 }
 
 impl std::fmt::Debug for Proxy {
@@ -361,7 +558,37 @@ impl Proxy {
             ca_pem,
             timeout,
             limit: DEFAULT_LIMIT,
+            texts: OnceLock::new(),
         })
+    }
+
+    /// This proxy, telling a page what went wrong with `texts`.
+    #[must_use]
+    pub fn with_texts(mut self, texts: Texts) -> Proxy {
+        self.texts = OnceLock::from(texts);
+        self
+    }
+
+    fn texts(&self) -> &Texts {
+        self.texts.get_or_init(|| {
+            let i18n = I18n::load().expect("the embedded translations");
+            Texts::new(&i18n, Lang::En)
+        })
+    }
+
+    /// Asks the server whether it leaves its visual shell off
+    /// ([`shell_is_off`]). Any other failure is not that, and the shell's
+    /// own page then says it.
+    pub async fn shell_is_off(&self) -> bool {
+        let probe = self
+            .forward(Incoming {
+                method: "HEAD".into(),
+                path: "/shell".into(),
+                headers: Vec::new(),
+                body: Vec::new(),
+            })
+            .await;
+        shell_is_off(probe.status)
     }
 
     /// This proxy, forwarding bodies of at most `limit` bytes either way.
@@ -398,19 +625,35 @@ impl Proxy {
     }
 
     /// Forwards one request and returns the answer for the page. A server
-    /// that cannot be reached is a `502` that says so.
+    /// that cannot be reached is a `502` that says so. An answer to a `Range`
+    /// holds at most [`PIECE`] bytes; a film or a sound the web view is sent
+    /// to is answered with a page that plays it.
     pub async fn forward(&self, incoming: Incoming) -> Answer {
         if incoming.body.len() > self.limit {
-            return Answer::plain(413, "this request is larger than the program forwards");
+            return Answer::plain(413, &self.texts().request);
         }
-        let Some(url) = target(&self.server, &incoming.path) else {
-            return Answer::plain(404, "not an address of this server");
+        let clients = matches!(
+            own_step(&incoming.path),
+            Some(Destination::SignOut | Destination::ChangeServer)
+        );
+        let Some(url) = target(&self.server, &incoming.path).filter(|_| !clients) else {
+            return Answer::plain(404, &self.texts().address);
         };
         let Ok(method) = reqwest::Method::from_bytes(incoming.method.as_bytes()) else {
-            return Answer::plain(405, "not a method this program forwards");
+            return Answer::plain(405, &self.texts().method);
         };
+        let reads = method == reqwest::Method::GET;
         let mut request = self.http.request(method, url);
+        let mut asked = None;
         for (name, value) in request_headers(&incoming.headers) {
+            if name.ends_with("range") {
+                if !reads {
+                    continue;
+                }
+                if name == "range" {
+                    asked = Some(value.clone());
+                }
+            }
             if let (Ok(name), Ok(value)) = (
                 HeaderName::from_bytes(name.as_bytes()),
                 HeaderValue::from_str(&value),
@@ -428,17 +671,20 @@ impl Proxy {
         if !incoming.body.is_empty() {
             request = request.body(incoming.body);
         }
-        let response = match request.send().await {
+        let mut response = match request.send().await {
             Ok(response) => response,
             Err(error) => {
-                return Answer::plain(
-                    502,
-                    &format!(
-                        "paapeOS cannot reach {}: {}",
-                        crate::links::shown(&self.server),
-                        error.without_url()
-                    ),
-                )
+                let error = error.without_url();
+                let reason = error.to_string();
+                let text = self
+                    .texts()
+                    .unreachable
+                    .replace("{url}", &crate::links::shown(&self.server))
+                    .replace("{reason}", &reason);
+                let mut answer = Answer::plain(502, &text);
+                let how = if error.is_timeout() { "slow" } else { "away" };
+                answer.headers.push((SERVER_HEADER.into(), how.into()));
+                return answer;
             }
         };
         let status = response.status().as_u16();
@@ -452,40 +698,70 @@ impl Proxy {
                     .map(|value| (name.as_str().to_string(), value.to_string()))
             })
             .collect();
-        let too_large = || {
-            Answer::plain(
-                502,
-                "the server's answer is larger than the program forwards",
-            )
-        };
-        if response
-            .content_length()
-            .is_some_and(|length| length > self.limit as u64)
-        {
-            return too_large();
+        let navigates = asked.is_none()
+            && values(&incoming.headers, "accept")
+                .iter()
+                .any(|accept| accept.contains("text/html"));
+        let plays = values(&headers, "content-type")
+            .iter()
+            .any(|kind| kind.starts_with("video/") || kind.starts_with("audio/"));
+        if reads && status == 200 && navigates && plays {
+            return player(&incoming.path, self.texts());
         }
-        let mut response = response;
-        let mut body = Vec::new();
+        // A piece is exactly what it says it is, or it is refused.
+        let piece = if status == 206 {
+            let ranges = values(&headers, "content-range");
+            match asked.as_deref().and_then(|asked| answered(asked, &ranges)) {
+                Some(length) => Some(length),
+                None => return Answer::plain(502, &self.texts().odd),
+            }
+        } else {
+            None
+        };
+        let most = piece.unwrap_or(self.limit as u64);
+        let too_much = || {
+            let texts = self.texts();
+            let text = if piece.is_some() {
+                &texts.odd
+            } else {
+                &texts.large
+            };
+            Answer::plain(502, text)
+        };
+        let announced = response.content_length();
+        if announced.is_some_and(|length| length > most) {
+            return too_much();
+        }
+        let expected = piece.or(announced).unwrap_or_default();
+        let mut body = Vec::with_capacity(usize::try_from(expected).unwrap_or_default());
         loop {
             match response.chunk().await {
                 Ok(Some(chunk)) => {
-                    if body.len() + chunk.len() > self.limit {
-                        return too_large();
+                    if (body.len() + chunk.len()) as u64 > most {
+                        return too_much();
                     }
                     body.extend_from_slice(&chunk);
                 }
                 Ok(None) => break,
                 Err(error) => {
-                    return Answer::plain(
-                        502,
-                        &format!("the server's answer was cut: {}", error.without_url()),
-                    )
+                    let reason = error.without_url().to_string();
+                    let text = self.texts().cut.replace("{reason}", &reason);
+                    return Answer::plain(502, &text);
                 }
             }
         }
+        if piece.is_some_and(|length| length != body.len() as u64) {
+            return Answer::plain(502, &self.texts().odd);
+        }
+        let mut headers = response_headers(&headers, &self.server, &self.local);
+        if piece.is_some() {
+            headers.push(("content-length".into(), body.len().to_string()));
+        } else if status != 416 {
+            headers.retain(|(name, _)| name != "content-range");
+        }
         Answer {
             status,
-            headers: response_headers(&headers, &self.server, &self.local),
+            headers,
             body,
             revoked: status == 401 && credential.is_some(),
         }

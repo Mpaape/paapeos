@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 pub(super) const TICKS_PER_SECOND: u64 = 10_000_000;
 
 /// What a list is asked to say beyond names, numbers and what was watched.
-const FIELDS: &str = "Overview,ProviderIds,DateCreated,ChildCount";
+pub(super) const FIELDS: &str = "Overview,ProviderIds,DateCreated,ChildCount";
 
 /// How long the answer to "which user is it" is believed.
 const USER_KEPT: Duration = Duration::from_secs(300);
@@ -455,11 +455,11 @@ fn parse_views(body: &Value) -> ProviderResult<Vec<CatalogLibrary>> {
 }
 
 /// The list of an answer that comes in pages.
-fn items(body: &Value) -> ProviderResult<&Vec<Value>> {
+pub(super) fn items(body: &Value) -> ProviderResult<&Vec<Value>> {
     expect(body.get("Items"), "jellyfin", "title")
 }
 
-fn titles(entries: &[Value], library: Option<&str>) -> Vec<Title> {
+pub(super) fn titles(entries: &[Value], library: Option<&str>) -> Vec<Title> {
     entries
         .iter()
         .filter_map(|entry| title(entry, library))

@@ -924,6 +924,7 @@ impl Config {
             .map_err(ConfigError::Invalid)?;
         self.studio.validate().map_err(ConfigError::Invalid)?;
         self.access.validate().map_err(ConfigError::Invalid)?;
+        self.exposure.validate().map_err(ConfigError::Invalid)?;
         self.interface
             .validate(&self.sections)
             .map_err(ConfigError::Invalid)?;

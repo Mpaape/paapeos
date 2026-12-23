@@ -4,20 +4,26 @@
 //! module only wires them to `tao` and `wry`.
 
 use crate::{icon, outside};
+use paapeos_client::reports;
 use paapeos_client::{Client, Url};
+use paapeos_core::failure::{self, Report};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_desktop::config::{is_loopback, typed_address, Options, Settings};
+use paapeos_desktop::download::{self, Cancel, Saved};
+use paapeos_desktop::failure::{Desk, Failure};
 use paapeos_desktop::links::{
     decide, in_service, Ask, Declared, DeclaredApp, Destination, Pace, Step,
 };
 use paapeos_desktop::page::{
-    message_from, native_navigation, render, take_native_navigation, Message, Play, Screen,
-    OWN_PAGE,
+    message_from, native_navigation, progress, render, take_native_navigation, Download, Message,
+    Play, Screen, OWN_PAGE,
 };
 use paapeos_desktop::place::{Area, Placement};
 use paapeos_desktop::profile;
-use paapeos_desktop::proxy::{admit, local_origin, Answer, Incoming, Proxy, SCHEME, SHELL_WEBVIEW};
-use paapeos_desktop::signin::{self, Credential, SignInError, Start};
+use paapeos_desktop::proxy::{
+    admit, local_origin, Answer, Incoming, Proxy, Texts, SCHEME, SHELL_WEBVIEW,
+};
+use paapeos_desktop::signin::{self, Credential, SignInError, SignedOut, Start};
 use paapeos_desktop::stream::{self, Next, Places};
 use paapeos_desktop::vault::{Keeper, Kept, SystemVault};
 use std::collections::HashMap;
@@ -51,6 +57,11 @@ const PLAY_LONGEST: Duration = Duration::from_secs(16 * 60);
 enum UserEvent {
     /// Show one of the program's own pages.
     Show(Screen),
+    /// What an attempt to reach the server came to, for the attempt of this
+    /// number.
+    Reached(u64, Box<UserEvent>),
+    /// What became of sending a report.
+    Reported(Result<(), paapeos_client::ClientError>),
     /// Signed in, or no sign-in needed: open the shell.
     Shell(Option<Credential>),
     /// Signed in; the vault could not keep the credential.
@@ -74,6 +85,13 @@ enum UserEvent {
     /// What became of reading a computer to play on, for the page of this
     /// number.
     Play(u64, Next),
+    /// How far a download got, unless it was cancelled: what arrived, of how
+    /// much.
+    Progress(Cancel, u64, Option<u64>),
+    /// How a download ended.
+    Downloaded(Cancel, Result<Saved, download::Failure>),
+    /// This device signed out.
+    SignedOut(Option<SignedOut>),
 }
 
 /// Each shell webview has its own credential-bearing proxy slot. A retired
@@ -160,7 +178,14 @@ struct App {
     apps: HashMap<WindowId, AppWindow>,
     waiting: Option<Credential>,
     normal: Placement,
-    connecting: Arc<AtomicBool>,
+    /// The number of the last attempt to reach the server: what an older one
+    /// comes to is ignored.
+    attempt: u64,
+    /// That attempt is not over yet.
+    connecting: bool,
+    /// What an attempt came to while the person looks at a report.
+    held: Option<UserEvent>,
+    desk: Desk,
     checking: Arc<AtomicBool>,
     /// Windows and browser tabs open at a bounded pace, whatever a page
     /// asks: the shell's links on one count, the services' on another, so
@@ -172,6 +197,11 @@ struct App {
     page: Arc<AtomicU64>,
     /// What the person last asked to play: the computer and the app's place.
     play: Option<(String, usize)>,
+    /// The file the person last asked to download, by its path on the server.
+    file: String,
+    /// Stops the download under way. What a stopped one still says is
+    /// ignored by it.
+    download: Cancel,
 }
 
 /// Opens paapeOS. Returns only when it cannot start; the window's loop
@@ -280,7 +310,6 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
         window,
         webview,
         _context: context,
-        profiles,
         shell_profile,
         services: WebContext::new(Some(services_profile)),
         apps: HashMap::new(),
@@ -293,20 +322,27 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
             maximized: false,
             fullscreen: false,
         },
-        connecting: Arc::new(AtomicBool::new(false)),
+        attempt: 0,
+        connecting: false,
+        held: None,
+        desk: Desk::open(
+            reports::App::new(
+                failure::Client::Desktop,
+                env!("CARGO_PKG_VERSION"),
+                std::env::consts::OS,
+            ),
+            Some(profiles.join("reports")),
+        ),
+        profiles,
         checking: Arc::new(AtomicBool::new(false)),
         pace: Pace::new(OPENINGS, Duration::from_secs(10)),
         service_pace: Pace::new(OPENINGS, Duration::from_secs(10)),
         page: Arc::default(),
         play: None,
+        file: String::new(),
+        download: Cancel::default(),
     };
-    match app.url.clone() {
-        Some(url) => app.connect(url),
-        None => app.show(Screen::Address {
-            value: String::new(),
-            problem: None,
-        }),
-    }
+    app.begin();
 
     event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -492,7 +528,31 @@ fn respond(answer: &Answer) -> http::Response<Vec<u8>> {
 }
 
 impl App {
+    /// Offers what waits from an earlier start, then goes to the server.
+    /// Without a server nothing could be sent, so nothing is offered.
+    fn begin(&mut self) {
+        match self.url.clone() {
+            Some(url) => match self.desk.offer() {
+                Some(sheet) => self.show(Screen::Report(sheet)),
+                None => self.connect(url, false),
+            },
+            None => self.show(Screen::Address {
+                value: String::new(),
+                problem: None,
+            }),
+        }
+    }
+
     fn show(&mut self, screen: Screen) {
+        match &screen {
+            Screen::Failure(failure) => {
+                if !self.desk.failed(failure) {
+                    return;
+                }
+            }
+            Screen::Report(_) => {}
+            other => self.desk.visit(place_of(other)),
+        }
         self.page.fetch_add(1, Ordering::SeqCst);
         self.shared.own_loaded.store(false, Ordering::SeqCst);
         self.shared.own_page.store(true, Ordering::SeqCst);
@@ -508,89 +568,98 @@ impl App {
         self.i18n.t(self.lang, key).to_string()
     }
 
-    /// Reaches the server at `url`, and signs in when it must.
-    fn connect(&mut self, url: String) {
-        if self.connecting.swap(true, Ordering::SeqCst) {
+    /// Reaches the server at `url`, and signs in when it must. `quietly`,
+    /// the page stays as it is until there is something else to say.
+    fn connect(&mut self, url: String, quietly: bool) {
+        if self.connecting {
+            if !quietly {
+                self.show(Screen::Connecting { url });
+            }
             return;
         }
         let config = match self.settings.client_config(&url) {
             Ok(config) => config,
             Err(error) => {
-                self.connecting.store(false, Ordering::SeqCst);
                 return self.show(Screen::Problem {
                     message: error.to_string(),
                 });
             }
         };
         if let Err(message) = self.use_shell_profile(config.base()) {
-            self.connecting.store(false, Ordering::SeqCst);
             return self.show(Screen::Problem { message });
         }
-        self.show(Screen::Connecting { url: url.clone() });
+        if !quietly {
+            self.show(Screen::Connecting { url });
+        }
         let ca = match &self.settings.ca_cert {
             Some(path) => std::fs::read(path).ok(),
             None => None,
         };
         let server = config.base().clone();
-        let proxy = match Proxy::new(server.clone(), local_origin(), ca, PAGE_TIMEOUT) {
+        let texts = Texts::new(&self.i18n, self.lang);
+        let proxy = Proxy::new(server.clone(), local_origin(), ca, PAGE_TIMEOUT)
+            .map(|proxy| proxy.with_texts(texts));
+        let proxy = match proxy {
             Ok(proxy) if is_loopback(&server) => Arc::new(proxy.without_system_proxy()),
             Ok(proxy) => Arc::new(proxy),
-            Err(message) => {
-                self.connecting.store(false, Ordering::SeqCst);
-                return self.show(Screen::Problem { message });
-            }
+            Err(message) => return self.show(Screen::Problem { message }),
         };
         *write(&self.shared.server) = Some(server.clone());
         *write(&read(&self.shared.proxy)) = Some(proxy.clone());
         let shared = self.shared.clone();
         let keeper = self.keeper.clone();
-        let connecting = self.connecting.clone();
-        let unreachable = self.text("desktop.unreachable");
+        self.connecting = true;
+        self.attempt += 1;
+        let attempt = self.attempt;
         let denied = self.text("desktop.denied");
         let expired = self.text("desktop.expired");
         let shell_off = self.text("desktop.shell_off");
         self.runtime.spawn(async move {
-            let problem = |message: String| UserEvent::Show(Screen::Problem { message });
+            let failed = |place: &'static str, error: paapeos_client::ClientError| {
+                let client = failure::Client::Desktop;
+                match Failure::met(client, place, server.as_str(), &error) {
+                    Some(failure) => Screen::Failure(failure),
+                    None => Screen::Problem {
+                        message: error.to_string(),
+                    },
+                }
+            };
+            let problem = |message: &str| Screen::Problem {
+                message: message.to_string(),
+            };
             let outcome = async {
-                let start = signin::start(&config, &keeper).await.map_err(|error| {
-                    unreachable
-                        .replace("{url}", server.as_str())
-                        .replace("{reason}", &error.to_string())
-                })?;
+                let start = signin::start(&config, &keeper)
+                    .await
+                    .map_err(|error| failed("connecting", error))?;
                 // A server whose shell is off answers 404: say so, rather
                 // than open a blank window.
-                let probe = proxy
-                    .forward(Incoming {
-                        method: "HEAD".into(),
-                        path: "/shell".into(),
-                        headers: Vec::new(),
-                        body: Vec::new(),
-                    })
-                    .await;
-                if probe.status == 404 {
-                    return Err(shell_off.clone());
+                if proxy.shell_is_off().await {
+                    return Err(problem(&shell_off));
                 }
                 match start {
                     Start::Open => Ok(UserEvent::Shell(None)),
                     Start::SignedIn { credential, .. } => Ok(UserEvent::Shell(Some(credential))),
                     Start::SignIn => {
-                        let client = Client::new(config.clone()).map_err(|e| e.to_string())?;
+                        let client = Client::new(config.clone())
+                            .map_err(|error| failed("sign_in", error))?;
                         let pending = signin::ask(&client, &signin::device_name())
                             .await
-                            .map_err(|e| e.to_string())?;
-                        shared.send(UserEvent::Show(Screen::SignIn {
+                            .map_err(|error| failed("sign_in", error))?;
+                        let page = UserEvent::Show(Screen::SignIn {
                             user_code: pending.user_code.clone(),
                             verification_uri: pending.verification_uri.clone(),
                             qr_svg: pending.qr_svg.clone(),
                             expires_in: pending.expires_in,
-                        }));
+                        });
+                        shared.send(UserEvent::Reached(attempt, Box::new(page)));
                         let credential =
                             signin::wait(&client, &pending)
                                 .await
                                 .map_err(|error| match error {
-                                    SignInError::Denied => denied.clone(),
-                                    SignInError::Expired => expired.clone(),
-                                    other => other.to_string(),
+                                    SignInError::Denied => problem(&denied),
+                                    SignInError::Expired => problem(&expired),
+                                    SignInError::Client(error) => failed("sign_in", error),
+                                    other => problem(&other.to_string()),
                                 })?;
                         Ok(match signin::finish(&config, &keeper, &credential) {
                             Kept::InTheVault => UserEvent::Shell(Some(credential)),
@@ -600,13 +669,30 @@ impl App {
                 }
             }
             .await;
-            connecting.store(false, Ordering::SeqCst);
-            shared.send(outcome.unwrap_or_else(problem));
+            let outcome = outcome.unwrap_or_else(UserEvent::Show);
+            shared.send(UserEvent::Reached(attempt, Box::new(outcome)));
         });
     }
 
     fn on_event(&mut self, event: UserEvent, target: &EventLoopWindowTarget<UserEvent>) {
         match event {
+            UserEvent::Reached(attempt, reached) => {
+                if attempt != self.attempt {
+                    return;
+                }
+                // Only the code to approve comes before the end of one.
+                self.connecting = matches!(*reached, UserEvent::Show(Screen::SignIn { .. }));
+                if self.desk.is_open() {
+                    self.held = Some(*reached);
+                } else {
+                    self.on_event(*reached, target);
+                }
+            }
+            UserEvent::Reported(result) => {
+                if let Some(sheet) = self.desk.answered(result) {
+                    self.show(Screen::Report(sheet));
+                }
+            }
             UserEvent::Show(screen) => self.show(screen),
             UserEvent::Shell(credential) => self.open_shell(credential),
             UserEvent::SignedInForThisRun(credential) => {
@@ -620,10 +706,10 @@ impl App {
                     proxy.set_credential(None);
                 }
                 if let Some(url) = self.url.clone() {
-                    self.connect(url);
+                    self.connect(url, false);
                 }
             }
-            UserEvent::Message(message) => self.on_message(message),
+            UserEvent::Message(message) => self.on_message(message, target),
             UserEvent::Load(path) => {
                 let address = format!("{}{}", local_origin(), path.trim_start_matches('/'));
                 if let Err(error) = self.webview.load_url(&address) {
@@ -641,6 +727,24 @@ impl App {
                 if page == self.page.load(Ordering::SeqCst) {
                     self.on_play(next);
                 }
+            }
+            UserEvent::Progress(cancel, done, total) => {
+                if !cancel.is_cancelled() {
+                    let _ = self.webview.evaluate_script(&progress(done, total));
+                }
+            }
+            UserEvent::Downloaded(cancel, result) => {
+                if !cancel.is_cancelled() {
+                    self.on_downloaded(result);
+                }
+            }
+            UserEvent::SignedOut(told) => {
+                let _ = self.webview.clear_all_browsing_data();
+                *write(&self.shared.declared) = Declared::default();
+                self.show(Screen::Address {
+                    value: self.url.clone().unwrap_or_default(),
+                    problem: told.and_then(|told| told.text(&self.i18n, self.lang)),
+                });
             }
         }
     }
@@ -671,7 +775,47 @@ impl App {
         });
     }
 
-    fn on_message(&mut self, message: Message) {
+    /// Sends the report the person looked at, with the program's own
+    /// credential.
+    fn send_report(&mut self, note: &str) {
+        let Some((report, sheet)) = self.desk.send(note) else {
+            return;
+        };
+        self.show(Screen::Report(sheet));
+        let config = self
+            .url
+            .as_deref()
+            .ok_or_else(|| self.text("cli.no_server"))
+            .and_then(|url| {
+                self.settings
+                    .client_config(url)
+                    .map_err(|error| error.to_string())
+            });
+        let (keeper, shared) = (self.keeper.clone(), self.shared.clone());
+        self.runtime.spawn(async move {
+            let send = async {
+                let mut config = config.map_err(paapeos_client::ClientError::Config)?;
+                if let Some(credential) = keeper.load(config.base().as_str()) {
+                    config = config.with_token(credential);
+                }
+                send(config, &report).await
+            };
+            shared.send(UserEvent::Reported(send.await));
+        });
+    }
+
+    /// Leaves the report for what comes after it: what the server came to
+    /// meanwhile, the failure it was about, or the start it was offered in.
+    fn close_report(&mut self, discard: bool, target: &EventLoopWindowTarget<UserEvent>) {
+        let failure = self.desk.close(discard);
+        match (self.held.take(), failure) {
+            (Some(reached), _) => self.on_event(reached, target),
+            (None, Some(failure)) => self.show(Screen::Failure(failure)),
+            (None, None) => self.begin(),
+        }
+    }
+
+    fn on_message(&mut self, message: Message, target: &EventLoopWindowTarget<UserEvent>) {
         match message {
             Message::Address(typed) => match typed_address(&typed) {
                 Ok(url) => {
@@ -679,7 +823,7 @@ impl App {
                         eprintln!("paapeos-desktop: {error}");
                     }
                     self.url = Some(url.clone());
-                    self.connect(url);
+                    self.connect(url, false);
                 }
                 Err(problem) => self.show(Screen::Address {
                     value: typed,
@@ -687,16 +831,26 @@ impl App {
                 }),
             },
             Message::Retry => match self.url.clone() {
-                Some(url) => self.connect(url),
+                Some(url) => self.connect(url, false),
                 None => self.show(Screen::Address {
                     value: String::new(),
                     problem: None,
                 }),
             },
-            Message::ChangeAddress => self.show(Screen::Address {
-                value: self.url.clone().unwrap_or_default(),
-                problem: None,
-            }),
+            Message::KeepTrying => {
+                if let Some(url) = self.url.clone() {
+                    self.connect(url, true);
+                }
+            }
+            Message::Report => {
+                if let Some(sheet) = self.desk.ask() {
+                    self.show(Screen::Report(sheet));
+                }
+            }
+            Message::ReportSend(note) => self.send_report(&note),
+            Message::ReportClose => self.close_report(false, target),
+            Message::ReportDiscard => self.close_report(true, target),
+            Message::ChangeAddress => self.change_server(),
             Message::Continue => {
                 if let Some(credential) = self.waiting.take() {
                     self.open_shell(Some(credential));
@@ -704,7 +858,109 @@ impl App {
             }
             Message::Back => self.load_shell(),
             Message::PlayAgain => self.play(),
+            Message::SignOut => self.sign_out(),
+            Message::DownloadRetry => self.download(),
+            Message::DownloadCancel => {
+                self.download.cancel();
+                self.load_shell();
+            }
+            // Of the phone's page: here the file is in the person's folder.
+            Message::DownloadOpen | Message::DownloadSend => {}
         }
+    }
+
+    /// Asks for a server's address. The credential of the present one stays
+    /// in the vault: typing its address again opens it.
+    fn change_server(&mut self) {
+        // One under way would come back over the page.
+        self.attempt += 1;
+        self.connecting = false;
+        if let Some(proxy) = self.shared.proxy() {
+            proxy.set_credential(None);
+        }
+        self.show(Screen::Address {
+            value: self.url.clone().unwrap_or_default(),
+            problem: None,
+        });
+    }
+
+    /// Signs this device out, now that the person confirmed it.
+    fn sign_out(&mut self) {
+        // First, so that no request of the shell under way is refused with it
+        // and asks for a new sign-in.
+        if let Some(proxy) = self.shared.proxy() {
+            proxy.set_credential(None);
+        }
+        self.show(Screen::SignOut { doing: true });
+        let config = self
+            .url
+            .as_deref()
+            .and_then(|url| self.settings.client_config(url).ok());
+        let (keeper, shared) = (self.keeper.clone(), self.shared.clone());
+        self.runtime.spawn(async move {
+            let told = match config {
+                Some(config) => signin::sign_out(&config, &keeper).await,
+                None => None,
+            };
+            shared.send(UserEvent::SignedOut(told));
+        });
+    }
+
+    /// Downloads the file last asked for, with the program's own credential,
+    /// to the person's folder of downloads.
+    fn download(&mut self) {
+        let name = download::name_in(&self.file);
+        let Some(folder) = dirs::download_dir().or_else(dirs::home_dir) else {
+            let message = self.text("desktop.download.nowhere");
+            let state = Download::Failed { message };
+            return self.show(Screen::Download { name, state });
+        };
+        let Some(Ok(mut config)) = self
+            .url
+            .as_deref()
+            .map(|url| self.settings.client_config(url))
+        else {
+            return;
+        };
+        if let Some(credential) = self.keeper.load(config.base().as_str()) {
+            config = config.with_token(credential);
+        }
+        self.download.cancel();
+        let cancel = Cancel::default();
+        self.download = cancel.clone();
+        self.show(Screen::Download {
+            name,
+            state: Download::Running,
+        });
+        let (file, shared) = (self.file.clone(), self.shared.clone());
+        self.runtime.spawn(async move {
+            let result = match Client::new(config) {
+                Ok(client) => {
+                    let tell = |done, total| {
+                        shared.send(UserEvent::Progress(cancel.clone(), done, total));
+                    };
+                    download::fetch(&client, &file, &folder, None, &cancel, tell).await
+                }
+                Err(error) => Err(error.into()),
+            };
+            shared.send(UserEvent::Downloaded(cancel, result));
+        });
+    }
+
+    fn on_downloaded(&mut self, result: Result<Saved, download::Failure>) {
+        let (name, state) = match result {
+            Ok(saved) => {
+                let folder = saved.path.parent().unwrap_or(&saved.path);
+                let folder = folder.display().to_string();
+                (saved.name, Download::Saved { folder })
+            }
+            Err(failure) => {
+                let message = failure.text(&self.i18n, self.lang);
+                let name = download::name_in(&self.file);
+                (name, Download::Failed { message })
+            }
+        };
+        self.show(Screen::Download { name, state });
     }
 
     fn open_shell(&mut self, credential: Option<Credential>) {
@@ -718,6 +974,7 @@ impl App {
 
     /// Draws the shell in the main window, in place of a program's page.
     fn load_shell(&mut self) {
+        self.desk.visit("shell");
         self.page.fetch_add(1, Ordering::SeqCst);
         self.shared.own_page.store(false, Ordering::SeqCst);
         *write(&self.shared.native_pending) = None;
@@ -877,6 +1134,17 @@ impl App {
                     self.play();
                 }
             }
+            // A service's window is never answered these (`links::in_service`).
+            Destination::Download(_) | Destination::SignOut | Destination::ChangeServer
+                if from_service => {}
+            Destination::Download(path) => {
+                if self.may_open(from_service) {
+                    self.file = path;
+                    self.download();
+                }
+            }
+            Destination::SignOut => self.show(Screen::SignOut { doing: false }),
+            Destination::ChangeServer => self.change_server(),
             Destination::Refused => {}
         }
     }
@@ -1071,6 +1339,27 @@ impl App {
                 path.display()
             );
         }
+    }
+}
+
+/// Sends `report` to the server `config` names.
+async fn send(
+    config: paapeos_client::ClientConfig,
+    report: &Report,
+) -> Result<(), paapeos_client::ClientError> {
+    Client::new(config)?.report(report).await.map(|_| ())
+}
+
+/// The name of a page in a report: never what is on it.
+fn place_of(screen: &Screen) -> &'static str {
+    match screen {
+        Screen::Address { .. } => "address",
+        Screen::Connecting { .. } => "connecting",
+        Screen::SignIn { .. } | Screen::Kept { .. } => "sign_in",
+        Screen::Play { .. } => "play",
+        Screen::SignOut { .. } => "sign_out",
+        Screen::Download { .. } => "download",
+        Screen::Failure(_) | Screen::Report(_) | Screen::Problem { .. } => "problem",
     }
 }
 

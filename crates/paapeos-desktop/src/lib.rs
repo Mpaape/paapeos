@@ -1,6 +1,8 @@
 #![doc = include_str!("../README.md")]
 
 pub mod config;
+pub mod download;
+pub mod failure;
 pub mod install;
 pub mod links;
 pub mod page;

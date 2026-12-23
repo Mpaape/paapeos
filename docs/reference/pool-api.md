@@ -175,11 +175,11 @@ The task never names a machine: it says what it needs.
 | Field | Default | Rules |
 |---|---|---|
 | `name`, `kind`, `profile` | required | letters, digits, `-`, `_`, `.`; at most 63 |
-| `spec` | required | `{"type": "process", "command", "args", "env", "workdir"}` or `{"type": "container", "image", "command", "args", "env"}`. A command runs as it is, with no shell; at most 256 arguments |
+| `spec` | required | `{"type": "process", "command", "args", "env", "workdir"}`, `{"type": "container", "image", "command", "args", "env"}` or `{"type": "vm", "image": "sha256:<64 hex>", "command", "args", "env"}`. A command runs as it is, with no shell; at most 256 arguments |
 | `spec.env[]` | none | `{"name", "value"}`, `{"name", "value", "sensitive": true}` (kept out of every read, redacted from output on a best-effort basis) or `{"name", "secret"}` (the machine fills it from a secret of its own: the value never travels). At most 128 |
 | `inputs[]` | none | `{"type": "bundle", "digest": "sha256:<64 hex>", "path"}` or `{"type": "git", "url", "commit": "<40 or 64 hex>", "path"}`; paths relative to the scratch directory. At most 32 |
 | `requirements.cpu_millis` | `1000` | thousandths of a processor |
-| `requirements.memory_bytes` | 512 MiB | |
+| `requirements.memory_bytes` | 512 MiB | at least 256 MiB for a `vm` |
 | `requirements.disk_bytes` | `0` | scratch disk |
 | `requirements.timeout_seconds` | `3600` | at most 7 days |
 | `requirements.arch` | any | `amd64`, `arm64`, `arm`, `x86`, `riscv64`, `ppc64le`, `s390x`, `loongarch64` |
