@@ -47,8 +47,10 @@ added. The links come from what paapeOS already shows, such as the headlines of
 a feed reader that follows a channel. paapeOS cannot know whether a video
 played: it can only say that the application could not be started. The person
 installs and updates the application themselves. A member sees the entry, and
-so gets the handover, only where a rule of `[access]` grants it. The clients'
-half is separate work; until then the entry changes nothing on a device.
+so gets the handover, only where a rule of `[access]` grants it. The Android
+telephone's half is in the Android client, which keeps the package ids and the
+few addresses it hands over, and falls back to the browser with a message; the
+television's is separate work.
 
 ## Alternatives
 

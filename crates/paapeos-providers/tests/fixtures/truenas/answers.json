@@ -1,0 +1,122 @@
+{
+  "system.info": {
+    "version": "25.10.0",
+    "hostname": "nas",
+    "physmem": 34359738368,
+    "model": "Example CPU",
+    "cores": 8,
+    "physical_cores": 4,
+    "loadavg": [0.42, 0.31, 0.27],
+    "uptime_seconds": 86400.5,
+    "datetime": { "$date": 1790000000000 }
+  },
+  "pool.query": [
+    {
+      "id": 2,
+      "name": "tank",
+      "status": "DEGRADED",
+      "healthy": false,
+      "warning": false,
+      "path": "/mnt/tank",
+      "size": 7985000000000,
+      "allocated": 3000000000000,
+      "free": 4985000000000
+    },
+    {
+      "id": 1,
+      "name": "apps",
+      "status": "ONLINE",
+      "healthy": true,
+      "warning": false,
+      "path": "/mnt/apps",
+      "size": 996000000000,
+      "allocated": 96000000000,
+      "free": 900000000000
+    },
+    {
+      "id": 3,
+      "name": "cold",
+      "status": "FAULTED",
+      "healthy": false,
+      "warning": false,
+      "path": "/mnt/cold",
+      "size": null,
+      "allocated": null,
+      "free": null
+    }
+  ],
+  "disk.query": [
+    {
+      "identifier": "{serial_lunid}EXAMPLE2",
+      "name": "sdb",
+      "serial": "EXAMPLE2",
+      "size": 4000787030016,
+      "model": "Example HDD 4TB",
+      "type": "HDD"
+    },
+    {
+      "identifier": "{serial_lunid}EXAMPLE1",
+      "name": "sda",
+      "serial": "EXAMPLE1",
+      "size": 4000787030016,
+      "model": "Example HDD 4TB",
+      "type": "HDD"
+    },
+    {
+      "identifier": "{serial}EXAMPLE3",
+      "name": "nvme0n1",
+      "serial": "EXAMPLE3",
+      "size": null,
+      "model": null,
+      "type": "SSD"
+    }
+  ],
+  "disk.temperatures": { "sda": 34, "sdb": null, "nvme0n1": 41 },
+  "alert.list": [
+    {
+      "uuid": "00000000-0000-0000-0000-000000000001",
+      "klass": "ScrubStarted",
+      "args": "apps",
+      "level": "INFO",
+      "text": "Scrub of pool %r started.",
+      "formatted": "Scrub of pool 'apps' started.",
+      "dismissed": false,
+      "datetime": { "$date": 1790000000000 }
+    },
+    {
+      "uuid": "00000000-0000-0000-0000-000000000002",
+      "klass": "ZpoolCapacityWarning",
+      "args": { "volume": "tank", "capacity": 81 },
+      "level": "WARNING",
+      "text": "Space usage for pool \"%(volume)s\" is %(capacity)d%%.",
+      "formatted": "Space usage for pool \"tank\" is 81%.",
+      "dismissed": false,
+      "datetime": { "$date": 1789990000000 }
+    },
+    {
+      "uuid": "00000000-0000-0000-0000-000000000003",
+      "klass": "VolumeStatus",
+      "args": {
+        "volume": "tank",
+        "state": "DEGRADED",
+        "status": "One or more devices has been removed.",
+        "devices": "<br>The following devices are not healthy:<ul><li>Disk Example HDD 4TB EXAMPLE2 is REMOVED</li></ul>"
+      },
+      "level": "CRITICAL",
+      "text": "Pool %(volume)s state is %(state)s: %(status)s%(devices)s",
+      "formatted": "Pool tank state is DEGRADED: One or more devices has been removed.<br>The following devices are not healthy:<ul><li>Disk Example HDD 4TB EXAMPLE2 is REMOVED</li></ul>",
+      "dismissed": false,
+      "datetime": { "$date": 1790000100000 }
+    },
+    {
+      "uuid": "00000000-0000-0000-0000-000000000004",
+      "klass": "SMARTFailed",
+      "args": null,
+      "level": "CRITICAL",
+      "text": "A disk failed its test.",
+      "formatted": "A disk failed its test.",
+      "dismissed": true,
+      "datetime": { "$date": 1780000000000 }
+    }
+  ]
+}

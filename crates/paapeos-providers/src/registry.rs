@@ -20,23 +20,28 @@ use crate::immich::Immich;
 use crate::jellyfin::Jellyfin;
 use crate::kavita::Kavita;
 use crate::kubernetes::{Kubernetes, KubernetesSettings};
+use crate::libvirt::Libvirt;
 use crate::matrix::Matrix;
 use crate::miniflux::Miniflux;
 use crate::models::{Hangar, Hub, OpenAiCompatible};
 use crate::netprobe::NetProber;
+use crate::node_list::NodeList;
 use crate::plex::Plex;
 use crate::probe::HttpProber;
 use crate::prometheus::Prometheus;
 use crate::prowlarr::Prowlarr;
+use crate::proxmox::Proxmox;
 use crate::qbittorrent::{Login, QBittorrent};
 use crate::romm::Romm;
 use crate::seerr::Seerr;
 use crate::speedtest_tracker::SpeedTestTracker;
 use crate::sunshine::{Sunshine, SunshineOptions};
+use crate::truenas::Truenas;
+use crate::uptime_kuma::UptimeKuma;
 use crate::vaultwarden::Vaultwarden;
 use crate::wger::Wger;
 use paapeos_core::config::ServiceEntry;
-use paapeos_core::exposure::certs::CertificateIssuer;
+use paapeos_core::exposure::certs::{CertificateIssuer, CertificateRenewer};
 use paapeos_core::exposure::enforce::ReachEnforcer;
 use paapeos_core::exposure::reach::PublishedRoutes;
 use paapeos_core::network::{AccessPath, DnsFilter, Firewall, Source};
@@ -135,6 +140,8 @@ pub struct Plug {
     pub firewall: Option<Arc<dyn Firewall>>,
     /// Who issues the house's certificates (ADR 33).
     pub issuer: Option<Arc<dyn CertificateIssuer>>,
+    /// What renews that issuer's certificate (ADR 55); comes with the issuer.
+    pub renewer: Option<Arc<dyn CertificateRenewer>>,
     /// What a proxy or a tunnel publishes (ADR 33).
     pub routes: Option<Arc<dyn PublishedRoutes>>,
     /// What applies a reach; comes with the routes it reads.
@@ -224,6 +231,16 @@ pub const ADAPTERS: &[Adapter] = &[
         build: prometheus,
     },
     Adapter {
+        name: "truenas",
+        summary: "A TrueNAS (25.04 or newer): the machine, its pools, disks and temperatures, and its alerts",
+        capabilities: &[Capability::Machines, Capability::Alerts],
+        needs_url: true,
+        options: &["username", "ca_file"],
+        token: TokenUse::Required,
+        accounts: Accounts::Own,
+        build: truenas,
+    },
+    Adapter {
         name: "alertmanager",
         summary: "Alerts that are firing in Alertmanager",
         capabilities: &[Capability::Alerts],
@@ -244,6 +261,26 @@ pub const ADAPTERS: &[Adapter] = &[
         build: gatus,
     },
     Adapter {
+        name: "uptime-kuma",
+        summary: "Health checks from Uptime Kuma, read from its Prometheus metrics",
+        capabilities: &[Capability::Checks],
+        needs_url: true,
+        options: &["username"],
+        token: TokenUse::Required,
+        accounts: Accounts::Shared,
+        build: uptime_kuma,
+    },
+    Adapter {
+        name: "node-list",
+        summary: "Machines from a plain list: a node_exporter read directly, or a port that answers",
+        capabilities: &[Capability::Machines],
+        needs_url: false,
+        options: &["nodes"],
+        token: TokenUse::None,
+        accounts: Accounts::None,
+        build: node_list,
+    },
+    Adapter {
         name: "kubernetes",
         summary: "Nodes, workloads and exposed apps of a Kubernetes cluster; Longhorn volumes; what its ingresses publish, and applying a reach (ADR 33)",
         capabilities: &[Capability::Cluster, Capability::Volumes, Capability::Routes],
@@ -262,6 +299,26 @@ pub const ADAPTERS: &[Adapter] = &[
         token: TokenUse::Optional,
         accounts: Accounts::None,
         build: docker,
+    },
+    Adapter {
+        name: "proxmox",
+        summary: "Nodes, virtual machines and containers of a Proxmox VE cluster, read-only, with why a guest is not running",
+        capabilities: &[Capability::Machines, Capability::Cluster],
+        needs_url: true,
+        options: &["ca_file", "machines"],
+        token: TokenUse::Required,
+        accounts: Accounts::Own,
+        build: proxmox,
+    },
+    Adapter {
+        name: "libvirt",
+        summary: "Virtual machines of a libvirt host with their states, and the host itself, read-only (local socket, or TLS with a client certificate)",
+        capabilities: &[Capability::Machines, Capability::Cluster],
+        needs_url: false,
+        options: &["uri", "socket", "ca_file", "cert_file", "key_file"],
+        token: TokenUse::None,
+        accounts: Accounts::Shared,
+        build: libvirt,
     },
     Adapter {
         name: "vaultwarden",
@@ -615,6 +672,30 @@ pub const ADAPTERS: &[Adapter] = &[
         build: certificate_files,
     },
     Adapter {
+        name: "acme",
+        summary: "A certificate paapeOS obtains and renews itself from a public authority, proved with a DNS record; its key and chain are files for a proxy to read",
+        capabilities: &[Capability::Certificates],
+        needs_url: false,
+        options: &[
+            "names",
+            "directory",
+            "contact",
+            "agree_terms",
+            "state_dir",
+            "resolver",
+            "dns",
+            "server",
+            "zone",
+            "key_name",
+            "algorithm",
+            "username",
+            "subdomain",
+        ],
+        token: TokenUse::Required,
+        accounts: Accounts::Shared,
+        build: acme,
+    },
+    Adapter {
         name: "newpipe",
         summary: "Video links open in NewPipe on the person's Android device; the server reads nothing and needs no address",
         capabilities: &[Capability::VideoLinks],
@@ -645,6 +726,26 @@ pub const ADAPTERS: &[Adapter] = &[
         build: caddy,
     },
     Adapter {
+        name: "cloudflared",
+        summary: "What a cloudflared tunnel publishes, from its metrics server; read only (ADR 55)",
+        capabilities: &[Capability::Routes],
+        needs_url: true,
+        options: &["machine"],
+        token: TokenUse::None,
+        accounts: Accounts::None,
+        build: cloudflared,
+    },
+    Adapter {
+        name: "frp",
+        summary: "What a frp client publishes, from its web server; read only (ADR 55)",
+        capabilities: &[Capability::Routes],
+        needs_url: true,
+        options: &["username", "machine"],
+        token: TokenUse::Optional,
+        accounts: Accounts::Shared,
+        build: frp,
+    },
+    Adapter {
         name: "web",
         summary: "Any service with an address: it is mapped and checked, nothing is read from it",
         capabilities: &[],
@@ -670,6 +771,28 @@ fn prometheus(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
         machines: Some(prometheus.clone()),
         bandwidth: Some(prometheus),
+        ..Plug::default()
+    })
+}
+
+fn truenas(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let Some(username) = entry.string("username").map_err(|e| e.to_string())? else {
+        return Err("options.username (the user the API key belongs to) is required".into());
+    };
+    let ca_file = entry
+        .string("ca_file")
+        .map_err(|e| e.to_string())?
+        .map(PathBuf::from);
+    let nas = Arc::new(Truenas::new(
+        url(entry),
+        username,
+        required_token(entry)?,
+        ca_file.as_deref(),
+        cx.http,
+    )?);
+    Ok(Plug {
+        machines: Some(nas.clone()),
+        alerts: Some(nas),
         ..Plug::default()
     })
 }
@@ -702,6 +825,33 @@ fn gatus(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             url(entry),
             entry.token_file.clone(),
         ))),
+        ..Plug::default()
+    })
+}
+
+fn uptime_kuma(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let username = entry.string("username").map_err(|e| e.to_string())?;
+    // `build` refuses an adapter that needs a token without one.
+    let token_file = entry.token_file.clone().unwrap_or_default();
+    Ok(Plug {
+        checks: Some(Arc::new(UptimeKuma::new(
+            cx.client.clone(),
+            url(entry),
+            username.as_deref().unwrap_or_default(),
+            token_file,
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn node_list(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let nodes = entry
+        .strings("nodes")
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let limit = Duration::from_secs(cx.http.timeout_seconds.max(1));
+    Ok(Plug {
+        machines: Some(Arc::new(NodeList::new(cx.client.clone(), &nodes, limit)?)),
         ..Plug::default()
     })
 }
@@ -751,6 +901,73 @@ fn docker(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
         cluster: Some(docker.clone()),
         diagnostics: Some(docker),
+        ..Plug::default()
+    })
+}
+
+fn proxmox(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let ca_file = entry
+        .string("ca_file")
+        .map_err(|e| e.to_string())?
+        .map(PathBuf::from);
+    let client = match &ca_file {
+        Some(ca) => http::client(cx.http, Some(ca)).map_err(|error| error.to_string())?,
+        None => cx.client.clone(),
+    };
+    let machines = entry.boolean("machines").map_err(|e| e.to_string())?;
+    let proxmox = Arc::new(Proxmox::new(client, url(entry), required_token(entry)?));
+    Ok(Plug {
+        machines: machines
+            .unwrap_or(true)
+            .then(|| proxmox.clone() as Arc<dyn MachineProvider>),
+        cluster: Some(proxmox.clone()),
+        diagnostics: Some(proxmox),
+        ..Plug::default()
+    })
+}
+
+fn libvirt(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let option = |key: &str| entry.string(key).map_err(|e| e.to_string());
+    let uri = option("uri")?.unwrap_or_else(|| crate::libvirt::URI.to_string());
+    let socket = option("socket")?;
+    let files = (
+        option("ca_file")?,
+        option("cert_file")?,
+        option("key_file")?,
+    );
+    let host = match (&entry.url, socket, files) {
+        (Some(_), Some(_), _) => {
+            return Err("url and options.socket cannot both be set: one or the other".to_string())
+        }
+        (Some(url), None, (ca, Some(cert), Some(key))) => Libvirt::over_tls(
+            url,
+            &uri,
+            ca.map(PathBuf::from),
+            cert.into(),
+            key.into(),
+            cx.http,
+        )?,
+        (Some(_), None, _) => {
+            return Err(
+                "options.cert_file and options.key_file are required with a url: the server knows paapeOS by its certificate"
+                    .to_string(),
+            )
+        }
+        (None, socket, (None, None, None)) => {
+            let socket = socket.unwrap_or_else(|| crate::libvirt::SOCKET.to_string());
+            Libvirt::on_socket(socket.into(), &uri, cx.http)?
+        }
+        (None, _, _) => {
+            return Err(
+                "options.ca_file, cert_file and key_file go with a url (tls://host:16514)"
+                    .to_string(),
+            )
+        }
+    };
+    let host = Arc::new(host);
+    Ok(Plug {
+        machines: Some(host.clone()),
+        cluster: Some(host),
         ..Plug::default()
     })
 }
@@ -1094,7 +1311,11 @@ fn immich(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
 /// The scheme of an adapter that does not speak HTTP; `None` for one that
 /// does.
 fn adapter_scheme(adapter: &str) -> Option<&'static str> {
-    (adapter == "smb").then_some("smb")
+    match adapter {
+        "smb" => Some("smb"),
+        "libvirt" => Some("tls"),
+        _ => None,
+    }
 }
 
 /// Whether `name` can be a person's name: what a token, a credential or a
@@ -1269,6 +1490,92 @@ fn certificate_files(entry: &ServiceEntry, _: &Build<'_>) -> Result<Plug, String
     })
 }
 
+fn acme(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    use crate::acme::{acme_dns::AcmeDns, client, cloudflare, dns01::DnsChallenge, rfc2136};
+    let text = |key: &str| entry.string(key).map_err(|e| e.to_string());
+    let needed =
+        |key: &str| text(key)?.ok_or_else(|| format!("the acme adapter needs options.{key}"));
+    if entry.boolean("agree_terms").map_err(|e| e.to_string())? != Some(true) {
+        return Err(
+            "read the authority's terms of service, then set options.agree_terms = true".into(),
+        );
+    }
+    let token_file = entry.token_file.clone().ok_or("no token_file")?;
+    let kind = needed("dns")?;
+    let own: &[&str] = match kind.as_str() {
+        "rfc2136" => &["server", "zone", "key_name", "algorithm"],
+        "cloudflare" => &[],
+        "acme-dns" => &["username", "subdomain"],
+        _ => return Err("options.dns is rfc2136, cloudflare or acme-dns".into()),
+    };
+    for key in [
+        "server",
+        "zone",
+        "key_name",
+        "algorithm",
+        "username",
+        "subdomain",
+    ] {
+        if !own.contains(&key) && text(key)?.is_some() {
+            return Err(format!("options.{key} is not used with dns = \"{kind}\""));
+        }
+    }
+    if entry.url.is_some() != (kind == "acme-dns") {
+        return Err("url is the address of the acme-dns server: only dns = \"acme-dns\" takes it, and it needs it".into());
+    }
+    let dns: Box<dyn DnsChallenge> = match kind.as_str() {
+        "rfc2136" => Box::new(
+            rfc2136::Rfc2136::new(
+                &needed("server")?,
+                &needed("zone")?,
+                &needed("key_name")?,
+                text("algorithm")?.as_deref().unwrap_or("hmac-sha256"),
+                token_file,
+                Duration::from_secs(cx.http.timeout_seconds.max(1)),
+            )
+            .map_err(|e| e.to_string())?,
+        ),
+        "cloudflare" => Box::new(cloudflare::Cloudflare::new(
+            cx.client.clone(),
+            cloudflare::API,
+            token_file,
+        )),
+        _ => Box::new(AcmeDns::new(
+            cx.client.clone(),
+            url(entry),
+            &needed("username")?,
+            &needed("subdomain")?,
+            token_file,
+        )),
+    };
+    let names = entry
+        .strings("names")
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    if kind == "acme-dns" && names.len() > 2 {
+        return Err(
+            "acme-dns keeps two records for each account: at most two options.names".into(),
+        );
+    }
+    let resolver = paapeos_core::config::resolver_address(&needed("resolver")?)
+        .ok_or("options.resolver is an address, such as 192.0.2.53 or 192.0.2.53:5353")?;
+    let settings = client::Settings::new(
+        &entry.id,
+        entry.display_name(),
+        names,
+        text("directory")?,
+        text("contact")?,
+        PathBuf::from(needed("state_dir")?),
+        resolver,
+    )?;
+    let client = Arc::new(client::AcmeClient::new(cx.client.clone(), settings, dns));
+    Ok(Plug {
+        issuer: Some(client.clone()),
+        renewer: Some(client),
+        ..Plug::default()
+    })
+}
+
 /// Where a proxy outside a cluster answers, and how to sign in to its API.
 fn proxy(
     entry: &ServiceEntry,
@@ -1336,6 +1643,58 @@ fn traefik(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
         routes: Some(proxy.clone()),
         enforcer: Some(proxy),
+        ..Plug::default()
+    })
+}
+
+/// `options.machine`: the address of a tunnel daemon's own machine.
+fn daemon_machine(entry: &ServiceEntry) -> Result<Option<std::net::IpAddr>, String> {
+    let Some(given) = entry.string("machine").map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    given
+        .parse::<std::net::IpAddr>()
+        .ok()
+        .filter(|address| !address.is_loopback() && !address.is_unspecified())
+        .map(Some)
+        .ok_or_else(|| {
+            format!("options.machine: {given:?} is not the IP address of a machine of the house")
+        })
+}
+
+fn cloudflared(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let daemon = crate::exposure::tunnels::Cloudflared::new(
+        cx.client.clone(),
+        url(entry),
+        daemon_machine(entry)?,
+    );
+    Ok(Plug {
+        routes: Some(Arc::new(daemon)),
+        ..Plug::default()
+    })
+}
+
+fn frp(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let username = entry.string("username").map_err(|e| e.to_string())?;
+    match (&username, &entry.token_file) {
+        (Some(_), None) => {
+            return Err("options.username needs a token_file with the password".into())
+        }
+        (None, Some(_)) => return Err("token_file (the password) needs options.username".into()),
+        _ => {}
+    }
+    let login = crate::exposure::traefik::Login {
+        username,
+        token_file: entry.token_file.clone(),
+    };
+    let daemon = crate::exposure::tunnels::Frp::new(
+        cx.client.clone(),
+        url(entry),
+        login,
+        daemon_machine(entry)?,
+    );
+    Ok(Plug {
+        routes: Some(Arc::new(daemon)),
         ..Plug::default()
     })
 }
@@ -1673,6 +2032,11 @@ pub fn build(
                 .issuers
                 .push(Source::new(entry.id.clone(), entry.display_name(), issuer));
         }
+        if let Some(renewer) = plug.renewer.take() {
+            providers
+                .renewers
+                .push(Source::new(entry.id.clone(), entry.display_name(), renewer));
+        }
         if let Some(routes) = plug.routes.take() {
             providers
                 .routes
@@ -1988,6 +2352,33 @@ mod tests {
     }
 
     #[test]
+    fn a_hypervisor_cluster_gives_machines_and_workloads_and_restarts_nothing() {
+        let raw = "[[services]]\nid = \"pve\"\nadapter = \"proxmox\"\nurl = \"https://192.0.2.30:8006\"\ntoken_file = \"/run/secrets/pve\"\n";
+        let (providers, services) = built(raw).expect("builds");
+        assert_eq!(
+            services[0].capabilities,
+            vec![Capability::Machines, Capability::Cluster]
+        );
+        assert_eq!(providers.machines.len(), 1);
+        assert_eq!(providers.cluster.len(), 1);
+        assert_eq!(providers.diagnostics.len(), 1);
+        assert!(providers.control.is_empty());
+
+        // Read from a metrics system too, its machines would be listed twice.
+        let (providers, services) =
+            built(&format!("{raw}[services.options]\nmachines = false\n")).expect("builds");
+        assert!(providers.machines.is_empty());
+        assert_eq!(services[0].capabilities, vec![Capability::Cluster]);
+
+        let wrong = format!("{raw}[services.options]\nmachines = \"no\"\n");
+        assert!(built(&wrong).err().unwrap().contains("options.machines"));
+        let ca = format!("{raw}[services.options]\nca_file = \"/nowhere/ca.pem\"\n");
+        assert!(built(&ca).err().unwrap().contains("services \"pve\""));
+        let bare = "[[services]]\nid = \"pve\"\nadapter = \"proxmox\"\nurl = \"https://p\"\n";
+        assert!(built(bare).err().unwrap().contains("token_file"));
+    }
+
+    #[test]
     fn a_wrong_service_is_named_in_the_error() {
         let unknown = "[[services]]\nid = \"x\"\nadapter = \"teapot\"\n";
         assert!(built(unknown).err().unwrap().contains("Known adapters"));
@@ -2059,6 +2450,42 @@ mod tests {
     }
 
     #[test]
+    fn libvirt_plugs_a_host_and_its_virtual_machines() {
+        let host = |rest: &str| {
+            built(&format!(
+                "[[services]]\nid = \"vms\"\nadapter = \"libvirt\"\n{rest}"
+            ))
+        };
+        let tls = "url = \"tls://192.0.2.30:16514\"\n[services.options]\n";
+        let files = "cert_file = \"/run/c.pem\"\nkey_file = \"/run/k.pem\"\n";
+        let (providers, services) = host(&format!("{tls}{files}")).expect("builds");
+        assert_eq!(providers.machines.len(), 1);
+        assert_eq!(providers.cluster.len(), 1);
+        assert!(providers.control.is_empty(), "it only reads");
+        assert_eq!(
+            services[0].capabilities,
+            vec![Capability::Machines, Capability::Cluster]
+        );
+        // Without a url it reads this machine's socket, where there is one.
+        assert_eq!(host("").is_ok(), cfg!(unix));
+        let other = "[services.options]\nsocket = \"/run/libvirt/virtqemud-sock-ro\"\nuri = \"test:///default\"\n";
+        assert_eq!(host(other).is_ok(), cfg!(unix));
+
+        let refused = |rest: &str| host(rest).err().expect(rest);
+        assert!(refused(tls).contains("cert_file"));
+        for plain in ["http://192.0.2.30", "tcp://192.0.2.30:16509"] {
+            assert!(refused(&format!("url = \"{plain}\"\n")).contains("tls://"));
+        }
+        assert!(refused(&format!("[services.options]\n{files}")).contains("url"));
+        assert!(refused(&format!("{tls}{files}socket = \"/run/s\"\n")).contains("both"));
+        assert!(refused(&format!(
+            "{tls}{files}uri = \"qemu+ssh://192.0.2.31/system\"\n"
+        ))
+        .contains("options.uri"));
+        assert!(refused("token_file = \"/run/t\"\n").contains("token"));
+    }
+
+    #[test]
     fn speed_test_sources_and_bandwidth_plug_into_networking() {
         let raw = "[[services]]\nid = \"metrics\"\nadapter = \"prometheus\"\nurl = \"http://p:9090\"\n\
                    [[services]]\nid = \"speed\"\nadapter = \"speedtest-tracker\"\nurl = \"http://s:8080\"\ntoken_file = \"/run/t\"\n";
@@ -2111,6 +2538,49 @@ mod tests {
         assert!(built(bad).err().unwrap().contains("namespace/name/key"));
     }
 
+    /// What every way of proving a name needs.
+    #[cfg(windows)]
+    const ACME: &str = "[services.options]\nagree_terms = true\nnames = [\"home.example.org\", \"*.home.example.org\"]\nstate_dir = \"C:/certificates\"\nresolver = \"192.0.2.53\"\n";
+    #[cfg(not(windows))]
+    const ACME: &str = "[services.options]\nagree_terms = true\nnames = [\"home.example.org\", \"*.home.example.org\"]\nstate_dir = \"/certificates\"\nresolver = \"192.0.2.53\"\n";
+
+    #[test]
+    fn a_certificate_paapeos_renews_is_an_issuer_and_a_renewer() {
+        let entry = "[[services]]\nid = \"house\"\nadapter = \"acme\"\ntoken_file = \"/run/key\"\n";
+        let rfc2136 = "dns = \"rfc2136\"\nserver = \"192.0.2.53\"\nzone = \"example.org\"\nkey_name = \"paapeos\"\n";
+        let (providers, services) = built(&format!("{entry}{ACME}{rfc2136}")).unwrap();
+        assert_eq!(providers.issuers.len(), 1);
+        assert_eq!(providers.renewers[0].id, "house");
+        assert_eq!(services[0].capabilities, [Capability::Certificates]);
+        assert!(built(&format!("{entry}{ACME}dns = \"cloudflare\"\n")).is_ok());
+
+        let refused = |options: &str| built(&format!("{entry}{options}")).err().unwrap();
+        let terms = refused(&ACME.replace("true", "false"));
+        assert!(terms.contains("agree_terms"), "{terms}");
+        for (options, says) in [
+            ("", "options.dns"),
+            ("dns = \"route53\"\n", "options.dns"),
+            ("dns = \"rfc2136\"\n", "options.server"),
+            (
+                "dns = \"cloudflare\"\nzone = \"example.org\"\n",
+                "options.zone",
+            ),
+            (
+                "dns = \"acme-dns\"\nusername = \"u\"\nsubdomain = \"s\"\n",
+                "url",
+            ),
+        ] {
+            let error = refused(&format!("{ACME}{options}"));
+            assert!(error.contains(says), "{options}: {error}");
+        }
+        let three = ACME.replace("[\"home", "[\"a.example.org\", \"home");
+        let error = built(&format!(
+            "{}{three}dns = \"acme-dns\"\nusername = \"u\"\nsubdomain = \"s\"\n",
+            entry.replace("token_file", "url = \"http://192.0.2.9\"\ntoken_file")
+        ));
+        assert!(error.err().unwrap().contains("at most two"));
+    }
+
     #[test]
     fn a_proxy_applies_a_reach_only_when_told_where() {
         let proxy = |options: &str| {
@@ -2160,6 +2630,34 @@ mod tests {
     }
 
     #[test]
+    fn a_tunnel_daemon_is_read_and_applies_nothing() {
+        for (adapter, options) in [
+            ("cloudflared", "machine = \"192.0.2.30\""),
+            ("frp", "machine = \"2001:db8::30\""),
+        ] {
+            let entry = |options: &str| {
+                built(&format!(
+                    "[[services]]\nid = \"tunnel\"\nadapter = \"{adapter}\"\n\
+                     url = \"http://127.0.0.1:7400\"\n[services.options]\n{options}\n"
+                ))
+            };
+            let (providers, services) = entry(options).unwrap();
+            assert_eq!(services[0].capabilities, vec![Capability::Routes]);
+            assert_eq!(providers.routes[0].id, "tunnel");
+            assert!(providers.enforcers.is_empty());
+            for wrong in ["machine = \"localhost\"", "machine = \"127.0.0.1\""] {
+                let error = entry(wrong).err().expect(wrong);
+                assert!(error.contains("options.machine"), "{error}");
+            }
+        }
+        let half = "[[services]]\nid = \"t\"\nadapter = \"frp\"\nurl = \"http://f:7400\"\n";
+        let user = format!("{half}[services.options]\nusername = \"ana\"\n");
+        assert!(built(&user).err().unwrap().contains("token_file"));
+        let password = format!("{half}token_file = \"/run/p\"\n");
+        assert!(built(&password).err().unwrap().contains("username"));
+    }
+
+    #[test]
     fn every_adapter_delivers_only_what_it_declares() {
         for adapter in ADAPTERS {
             let mut raw = format!(
@@ -2172,8 +2670,18 @@ mod tests {
             if adapter.name == "wg-easy" {
                 raw.push_str("[services.options]\nusername = \"admin\"\n");
             }
+            if adapter.name == "truenas" {
+                raw = raw.replace("http://x", "https://x");
+                raw.push_str("[services.options]\nusername = \"paapeos\"\n");
+            }
             if adapter.name == "kubernetes" {
                 raw.push_str("[services.options]\nlonghorn = true\n");
+            }
+            if adapter.name == "libvirt" {
+                raw = raw.replace("http://x", "tls://x");
+                raw.push_str(
+                    "[services.options]\ncert_file = \"/run/c.pem\"\nkey_file = \"/run/k.pem\"\n",
+                );
             }
             if adapter.name == "smb" {
                 raw = raw.replace("http://x", "smb://x/share");
@@ -2187,6 +2695,13 @@ mod tests {
             }
             if adapter.name == "certificate-files" {
                 raw.push_str("[services.options]\nauthority_file = \"/run/ca.pem\"\n");
+            }
+            if adapter.name == "node-list" {
+                raw.push_str("[services.options]\nnodes = [\"a=tcp://192.0.2.20:22\"]\n");
+            }
+            if adapter.name == "acme" {
+                raw.push_str(ACME);
+                raw.push_str("username = \"u\"\nsubdomain = \"s\"\ndns = \"acme-dns\"\n");
             }
             if adapter.name == "github" {
                 raw.push_str("[services.options]\nrepositories = [\"example/site\"]\n");
@@ -2281,6 +2796,19 @@ mod tests {
             built(&format!("{bare}[services.options]\nperson = \"alice\"\n")).unwrap();
         assert_eq!(providers.photos[0].person, "alice");
         assert_eq!(services[0].capabilities, vec![Capability::Photos]);
+    }
+
+    #[test]
+    fn uptime_kuma_and_a_node_list_plug_in() {
+        let raw = "[[services]]\nid = \"uptime\"\nadapter = \"uptime-kuma\"\nurl = \"http://192.0.2.44:3001\"\ntoken_file = \"/run/secrets/kuma\"\n\
+                   [[services]]\nid = \"nodes\"\nadapter = \"node-list\"\n[services.options]\nnodes = [\"a=http://192.0.2.11:9100\", \"b=tcp://192.0.2.20:22\"]\n";
+        let (providers, services) = built(raw).expect("builds");
+        assert_eq!(providers.checks.len(), 1);
+        assert_eq!(providers.machines.len(), 1);
+        assert_eq!(services[0].capabilities, vec![Capability::Checks]);
+        assert_eq!(services[1].capabilities, vec![Capability::Machines]);
+        let bare = "[[services]]\nid = \"nodes\"\nadapter = \"node-list\"\n";
+        assert!(built(bare).err().unwrap().contains("options.nodes"));
     }
 
     #[test]
