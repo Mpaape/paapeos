@@ -1,35 +1,64 @@
 # Open videos in an application
 
-paapeOS does not extract, play or download video. It can hand a video link to
-an application the person installed on their device
-([ADR 54](../adr/0054-video-links.md)), such as
-[NewPipe](https://newpipe.net) on Android.
+paapeOS can hand the links of video sites to an application on the person's
+own device, [NewPipe](https://newpipe.net), instead of the browser. It only
+starts that application: it does not play, download or keep any video, and
+subscriptions and playlists stay in the application
+([ADR 54](../adr/0054-video-links.md)).
 
-## Say that the house does it
+## Turn it on
 
-Add the service to the configuration. It needs no address and no token, and
-the server calls nothing:
+1. Add the entry to the server's configuration. It needs no address:
 
-```toml
-[[services]]
-id = "videos"
-name = "NewPipe"
-adapter = "newpipe"
-```
+   ```toml
+   [[services]]
+   id = "videos"
+   adapter = "newpipe"
+   ```
 
-Clients then find the capability `video-links` in `GET /api/v1/services`. A
-member sees it only where a rule of [`[access]`](../reference/configuration.md#access)
-grants the service.
+   Members see the entry, and so get the handover, only where a rule of
+   `[access]` grants it.
 
-## On a television
+2. Install NewPipe on the device yourself, and keep it up to date there.
+   paapeOS neither ships nor installs it.
 
-| Television | A video link |
+The links come from what paapeOS already shows, such as the headlines of a
+feed reader that follows a channel.
+
+## What happens on each device
+
+| Device | A video link |
 |---|---|
-| Android TV, with the service above | handed to NewPipe, when it is installed and takes that address; else opened as any other address, by the application the television has for it |
-| Android TV, without it | opened by the application the television has for the address |
-| Tizen | not available, and the television says so |
+| Android telephone, in the [Android client](install-android-client.md) | Opens in NewPipe. Without it, a short message says so and the link opens in the browser |
+| Android television | Offered to NewPipe; opened as any other link when NewPipe does not take it |
+| Samsung television (Tizen) | Not available, and the television says so |
+| Browser | An ordinary link |
+| Desktop client | Not available: the ordinary link, in the browser |
 
-Which addresses are video links is what the application's own manifest says.
-paapeOS cannot know whether the video played.
+Without the entry on the server, the Android client opens a video link as any
+other.
 
-Not yet confirmed on a real Android television.
+## Which links
+
+The Android client hands over the pages of `youtube.com` (also `www.`, `m.`
+and `music.`) that are a video, a short, a live stream, a playlist or a
+channel, and the short links of `youtu.be`. Any other page, the site's front
+page included, goes to the browser. A link inside a service's own screen
+stays there. If you declare a service at one of these addresses, its links
+open in the service's screen.
+
+An Android television has no list of its own: it offers every link to
+NewPipe, which takes the addresses its own manifest declares. None of this has
+been confirmed on a real television.
+
+## When it does not work
+
+- **The browser opens, with a message.** The application is not installed, or
+  did not accept the link. The package ids tried are `org.schabi.newpipe` and
+  `net.newpipe.app`, the one its project names for a later version.
+- **The browser opens, without a message.** The server does not list the entry
+  for you: look for it in `GET /api/v1/services`. The client reads the list
+  again after half a minute.
+- **The application opens and the video does not play.** The application says
+  why. paapeOS cannot know whether a video played; look for a newer version of
+  the application first.

@@ -16,7 +16,7 @@ use axum::{Json, Router};
 use paapeos_client::{Called, Client, ClientConfig, ClientError};
 use paapeos_core::api::actions::{CallRequest, OperationState};
 use paapeos_core::exposure::certs::{fingerprint, Constraint};
-use paapeos_core::exposure::reach::Reach;
+use paapeos_core::exposure::reach::{Finding, Reach, Unknown};
 use paapeos_core::model::AuditOutcome;
 use serde_json::{json, Map, Value};
 use std::sync::{Arc, Mutex};
@@ -317,6 +317,101 @@ async fn call(
             None,
         )
         .await
+}
+
+/// A `cloudflared` and a frp client, as their sources write their answers.
+async fn tunnel(uri: Uri) -> impl IntoResponse {
+    let rule = |hostname: &str, service: &str| json!({"hostname": hostname, "path": null, "service": service, "originRequest": {}});
+    match uri.path() {
+        "/config" => Json(json!({"version": 1, "config": {"ingress": [
+            rule("wiki.example.org", "http://192.0.2.10:3000"),
+            rule("photos.example.org", "http://localhost:9000"),
+            rule("", "http_status:404"),
+        ]}}))
+        .into_response(),
+        "/api/status" => Json(json!({"http": [{
+            "name": "notes", "type": "http", "status": "running", "err": "",
+            "local_addr": "192.0.2.11:8080", "plugin": "", "remote_addr": "notes.example.org"
+        }]}))
+        .into_response(),
+        // A metrics server that answers something else.
+        "/other/config" => Json(json!({"status": "ok"})).into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tunnel_to_a_service_of_the_house_is_published_beyond() {
+    let port = serve(Router::new().fallback(tunnel)).await;
+    let web = |id: &str, address: &str| {
+        format!("[[services]]\nid = \"{id}\"\nadapter = \"web\"\nurl = \"http://{address}/\"\n")
+    };
+    let extra = format!(
+        r#"
+[[services]]
+id = "cloudflare"
+adapter = "cloudflared"
+url = "http://127.0.0.1:{port}"
+[services.options]
+machine = "192.0.2.12"
+
+[[services]]
+id = "frp"
+adapter = "frp"
+url = "http://127.0.0.1:{port}"
+
+[[services]]
+id = "other"
+adapter = "cloudflared"
+url = "http://127.0.0.1:{port}/other"
+
+{}{}{}{}
+[exposure]
+house_networks = ["192.0.2.0/24"]
+probe = false
+"#,
+        web("wiki", "192.0.2.10:3000"),
+        web("photos", "192.0.2.12:9000"),
+        web("notes", "192.0.2.11:8080"),
+        web("printer", "192.0.2.13:631"),
+    );
+    let lab = Lab::start_with(
+        "security-tunnels",
+        LabOptions {
+            extra,
+            ..LabOptions::default()
+        },
+    )
+    .await;
+
+    let view = lab.viewer.security().await.unwrap();
+    for (id, route) in [
+        ("wiki", "wiki.example.org"),
+        // By the daemon's machine, which calls it `localhost`.
+        ("photos", "photos.example.org"),
+        ("notes", "notes"),
+    ] {
+        let service = view.reach.service(id).unwrap();
+        assert_eq!(service.declared, Reach::House);
+        assert_eq!(service.observed, Some(Reach::Internet), "{service:?}");
+        let beyond = Finding::PublishedBeyond {
+            via: "tunnel".into(),
+            name: route.into(),
+            reach: Reach::Internet,
+        };
+        assert!(service.findings.contains(&beyond), "{service:?}");
+    }
+    // No tunnel leads to it, and the daemon that answered something else is
+    // not read as publishing nothing.
+    let printer = view.reach.service("printer").unwrap();
+    assert!(printer.routes.is_empty(), "{printer:?}");
+    assert!(
+        printer
+            .unknown
+            .iter()
+            .any(|u| matches!(u, Unknown::RoutesUnreadable { source, .. } if source == "other")),
+        "{printer:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
