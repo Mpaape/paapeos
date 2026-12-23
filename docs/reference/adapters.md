@@ -173,7 +173,7 @@ Obtains one certificate from a public authority and renews it, for a house witho
 
 It writes, under `state_dir`: `<id>/privkey.pem` (ECDSA P-384) and `<id>/fullchain.pem`, which change together, and in `.acme` its account and which directory issued the certificate. Every file has mode 0600 and its directories 0700, for the user the server runs as. Windows has no such modes: give `state_dir` an access list that lets only that user in, which the files inherit. The keys are in these files only, never in the store, a log, the API or the audit log.
 
-It renews when two thirds of the certificate's life have passed, when `names` gains a name and when `directory` changes, or when an operator asks (the action `certificates_renew`). After a failure it waits an hour, then twice as long each time, up to a day, a restart of the server included. Each try is in the audit log as `certificates.renew`. It does not ask the authority for its suggested renewal window, nor use external account binding, which some authorities require.
+It renews when two thirds of the certificate's life have passed, when `names` gains a name and when `directory` changes, or when an operator asks (the action `certificates_renew`). After a failure it waits an hour, then twice as long each time, up to a day, a restart of the server included when `[state] path` is set: without it the waits are forgotten, and a server that restarts in a loop asks the authority each time. Each try is in the audit log as `certificates.renew`. It does not ask the authority for its suggested renewal window, nor use external account binding, which some authorities require.
 
 ## traefik
 
