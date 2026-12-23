@@ -4,9 +4,10 @@
 
 use crate::auth::{AuthMode, Caller, OpenError, SessionCookie, Via};
 use crate::controllers::actions::CSRF_HEADER;
+use crate::controllers::pages::expired;
 use crate::controllers::sso;
 use crate::views::{self, LoginProblem};
-use crate::{page, safe_local_path, same_origin, Shared};
+use crate::{home_of, landing, page, safe_local_path, same_origin, Shared};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -81,14 +82,15 @@ pub(crate) async fn login(
         .open_session(&form.token, user_agent, form.remember.is_some())
         .await;
     let problem = match opened {
-        Ok(Some((_, cookie))) => {
+        Ok(Some((principal, cookie))) => {
             // The session this browser had, if any, ends: left open, a copy
             // of its cookie would work on, and its owner would never present
             // it again for the copy to be found out.
             if let (Via::Session, Some(old)) = (caller.via, &caller.session) {
                 state.auth.end_session(old).await;
             }
-            return ([(header::SET_COOKIE, cookie.header())], Redirect::to(&next)).into_response();
+            let to = landing(&state, principal, &next);
+            return ([(header::SET_COOKIE, cookie.header())], Redirect::to(&to)).into_response();
         }
         Ok(None) => (StatusCode::UNAUTHORIZED, LoginProblem::WrongToken),
         Err(OpenError::Sessions(SessionError::TooMany { .. } | SessionError::Full)) => {
@@ -125,7 +127,7 @@ pub(crate) async fn logout(
     Form(form): Form<CsrfForm>,
 ) -> Response {
     if !same_origin(&headers) || !caller.csrf_matches(&form.csrf) {
-        return (StatusCode::FORBIDDEN, "this form has expired").into_response();
+        return expired(&state, &caller, &headers, &home_of(&state, &caller));
     }
     if let Some(id) = &caller.session {
         if state.auth.end_session(id).await {
@@ -182,7 +184,7 @@ pub(crate) async fn form_revoke(
     let session_ok =
         caller.via == Via::Session && same_origin(&headers) && caller.csrf_matches(&form.csrf);
     let Some(principal) = caller.principal.clone().filter(|_| session_ok) else {
-        return (StatusCode::FORBIDDEN, "this form has expired").into_response();
+        return expired(&state, &caller, &headers, "/sessions");
     };
     match state.auth.revoke(&principal, &form.id).await {
         Ok(Some(_)) if caller.session.as_deref() == Some(form.id.as_str()) => signed_out(&state),

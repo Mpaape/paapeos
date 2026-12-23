@@ -85,6 +85,7 @@ impl AppState {
             title: &self.server.title,
             version: self.version,
             refresh_seconds: self.server.refresh_seconds,
+            shell: self.server.shell,
             prefs: prefs::Prefs::from_headers(headers),
             active,
             caller,
@@ -211,8 +212,11 @@ fn routes_over(shared: Shared) -> Router {
     let mut router: Router<Shared> = Router::new();
     for route in routes::catalog() {
         let (access, kind, members) = (route.access, route.kind, route.members);
+        let state = shared.clone();
         let mut handler = (route.handler)().route_layer(middleware::from_fn(
-            move |request: Request, next: Next| guard(access, kind, members, request, next),
+            move |request: Request, next: Next| {
+                guard(state.clone(), access, kind, members, request, next)
+            },
         ));
         if let Some(deprecation) = route.deprecated {
             handler =
@@ -580,11 +584,50 @@ fn may_carry_a_session(response: &Response) -> bool {
     uncached && !sets_session
 }
 
+/// Where a person's home is: the visual shell when it is on; else the
+/// overview for who may read it; else the first section they may open; else
+/// their devices.
+pub(crate) fn home_of(state: &AppState, caller: &Caller) -> String {
+    let first = state
+        .sections
+        .shown_to(caller.principal.as_ref())
+        .into_iter()
+        .find(|section| controllers::personal::seen_by(section, caller));
+    home(
+        state.server.shell,
+        caller.may_read(),
+        first.as_ref().map(|section| section.id.as_str()),
+    )
+}
+
+fn home(shell: bool, may_read: bool, first_section: Option<&str>) -> String {
+    match first_section {
+        _ if shell => "/shell".to_string(),
+        _ if may_read => "/".to_string(),
+        Some(id) => format!("/sections/{id}"),
+        None => "/sessions".to_string(),
+    }
+}
+
+/// Where a person who has just signed in goes: `next` when it names a page,
+/// else their home.
+pub(crate) fn landing(state: &AppState, principal: Principal, next: &str) -> String {
+    if next != "/" {
+        return next.to_string();
+    }
+    let caller = Caller {
+        principal: Some(principal),
+        ..Caller::nobody(state.auth.mode())
+    };
+    home_of(state, &caller)
+}
+
 /// Applies one route's access rule to the caller `identify` found. A
 /// caller who is known but may not use the route (a machine on any other
 /// route, a person on a machine's route, a member on a route that is not
 /// open to members) is refused with 403.
 async fn guard(
+    state: Shared,
     access: Access,
     kind: Kind,
     members: bool,
@@ -605,7 +648,17 @@ async fn guard(
     let member = caller.as_ref().is_some_and(Caller::is_member);
     if member && !members && access != Access::Public {
         // A member reaches only the routes opened to members, whose use
-        // cases show them what is in their audience (ADR 22).
+        // cases show them what is in their audience (ADR 22). A person in
+        // a browser is answered with their home, or a page saying so.
+        if let Some(caller) = caller
+            .as_ref()
+            .filter(|_| kind == Kind::Page && request.method() == Method::GET)
+        {
+            if request.uri().path() == "/" {
+                return Redirect::to(&home_of(&state, caller)).into_response();
+            }
+            return controllers::pages::not_yours(&state, caller, request.headers());
+        }
         return (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({ "error": "a member may not use this route" })),
@@ -1576,3 +1629,17 @@ mod tests {
 }
 #[cfg(test)]
 mod shell_tests;
+
+#[cfg(test)]
+mod home_tests {
+    use super::home;
+
+    #[test]
+    fn a_home_is_the_shell_the_overview_a_section_or_the_devices() {
+        assert_eq!(home(true, false, Some("home")), "/shell");
+        assert_eq!(home(true, true, None), "/shell");
+        assert_eq!(home(false, true, Some("home")), "/");
+        assert_eq!(home(false, false, Some("home")), "/sections/home");
+        assert_eq!(home(false, false, None), "/sessions");
+    }
+}

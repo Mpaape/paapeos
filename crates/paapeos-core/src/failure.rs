@@ -462,7 +462,8 @@ fn scrub_line(line: &str) -> String {
         }
         // What stands alone after "password" may be only a colon.
         if !bare.is_empty() {
-            secret_next = announces_secret(bare);
+            // "the password is ...": a short word between passes it on.
+            secret_next = announces_secret(bare) || (secret_next && bare.chars().count() <= 3);
         }
     }
     out.join(" ")
@@ -489,15 +490,17 @@ fn announces_secret(bare: &str) -> bool {
     )
 }
 
-/// Whether a path of a file system begins here.
+/// Whether a path of a file system begins in this word: a backslash, or a
+/// slash that does not follow a letter or a digit (`/srv`, `~/films`,
+/// `C:/films`, `path=/srv`, `smb://nas`). An address of the web is not one.
 fn is_path(word: &str) -> bool {
-    let start = word.trim_start_matches(['(', '[', '<', '{', '=', ':']);
+    let lower = word.to_ascii_lowercase();
     word.contains('\\')
-        || (start.starts_with('/') && start.len() > 1)
-        || start.starts_with("~/")
-        || start.starts_with("./")
-        || start.starts_with("../")
-        || word.to_ascii_lowercase().contains("file:/")
+        || (!lower.contains("http://")
+            && !lower.contains("https://")
+            && word.char_indices().any(|(at, c)| {
+                c == '/' && at + 1 < word.len() && !word[..at].ends_with(char::is_alphanumeric)
+            }))
 }
 
 /// Whether one word is an address, a host name, a path or a secret.
@@ -638,6 +641,7 @@ mod tests {
             ("0123456789abcdef0123456789abcdef", &["0123456789"]),
             ("Authorization: Bearer hunter2", &["hunter2"]),
             ("password : swordfish", &["swordfish"]),
+            ("a senha é swordfish", &["swordfish"]),
             ("token=swordfish", &["swordfish"]),
             (
                 "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl",
@@ -656,6 +660,15 @@ mod tests {
             (r"C:\Users\ana\My Films\Great", &["ana", "Films", "Great"]),
             (r"\\nas\films\Great", &["nas", "films", "Great"]),
             ("~/films/Great", &["films", "Great"]),
+            (
+                "path=/srv/films/A Great Film.mkv",
+                &["srv", "Great", "Film"],
+            ),
+            ("C:/Users/ana/A Great Film.mkv", &["ana", "Great", "Film"]),
+            (
+                "smb://nas/films/A Great Film.mkv",
+                &["nas", "Great", "Film"],
+            ),
             ("\"A Great Film\"", &["Great", "Film"]),
             ("“A Great Film”", &["Great", "Film"]),
             ("«A Great Film»", &["Great", "Film"]),

@@ -1,0 +1,31 @@
+{
+ "Name": "A Series",
+ "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+ "Id": "00000000000000000000000000000800",
+ "DateCreated": "2026-12-01T00:00:00.0000000Z",
+ "Overview": "People and what happens to them.",
+ "ProductionYear": 2023,
+ "ProviderIds": {
+  "Tvdb": "12345",
+  "Tmdb": "678",
+  "Imdb": "tt0000800"
+ },
+ "IsFolder": true,
+ "Type": "Series",
+ "UserData": {
+  "PlaybackPositionTicks": 0,
+  "PlayCount": 0,
+  "IsFavorite": false,
+  "Played": false,
+  "Key": "k",
+  "UnplayedItemCount": 2
+ },
+ "ChildCount": 2,
+ "ImageTags": {
+  "Primary": "sp1"
+ },
+ "BackdropImageTags": [
+  "bd1"
+ ],
+ "LocationType": "FileSystem"
+}

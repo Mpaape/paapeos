@@ -7,12 +7,13 @@
 
 use super::{list, numeric_id, Plex};
 use crate::http::{capped_body, describe, json, text};
-use paapeos_core::media_players::{Player, PlayerApp, PLATFORMS};
+use crate::player_apps::{self, plain};
+use paapeos_core::media_players::{Player, PlayerApp};
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use reqwest::{Method, Url};
 use serde_json::Value;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How long the server is given to bring the player's answer. It waits for
 /// the player itself, so this is longer than for its own answers.
@@ -37,6 +38,23 @@ const APPS: [(&str, &str); 4] = [
     // and github.com/klein0r/fhem-docker, FHEM/82_LGTV_WebOS.pm.
     ("webos", "cdp-30"),
 ];
+
+/// The number of the next command. A player ignores one that is not above
+/// the last it took from the same controller, before a restart of this
+/// server too, so the numbers follow the clock, in milliseconds, and only
+/// grow. One count serves the whole process: a service that is set up again
+/// keeps its name, and its player remembers.
+fn next_command() -> u64 {
+    static LAST: Mutex<u64> = Mutex::new(0);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        });
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    *last = now.max(last.saturating_add(1));
+    *last
+}
 
 /// Where a player reaches the media server.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,7 +90,6 @@ impl Reach {
 pub(super) struct Companion {
     reach: Option<Reach>,
     apps: Vec<PlayerApp>,
-    commands: AtomicU64,
     patience: Duration,
 }
 
@@ -80,14 +97,7 @@ impl Companion {
     pub(super) fn new(url: &str) -> Companion {
         Companion {
             reach: Reach::of(url),
-            apps: APPS
-                .iter()
-                .map(|(platform, id)| PlayerApp {
-                    platform: (*platform).to_owned(),
-                    id: (*id).to_owned(),
-                })
-                .collect(),
-            commands: AtomicU64::new(0),
+            apps: player_apps::known(&APPS),
             patience: PATIENCE,
         }
     }
@@ -103,50 +113,13 @@ impl Companion {
                 "options.player_url must be an http or https address without a path, such as \"http://media.example.org:32400\"",
             )?);
         }
-        for app in player_apps.map(parse_apps).transpose()?.unwrap_or_default() {
-            self.apps.retain(|known| known.platform != app.platform);
-            self.apps.push(app);
-        }
+        self.apps = player_apps::player_apps(&APPS, player_apps)?;
         Ok(())
     }
 
     pub(super) fn apps(&self) -> Vec<PlayerApp> {
         self.apps.clone()
     }
-}
-
-/// Reads `tizen=<id>,android-tv=<id>`.
-fn parse_apps(raw: &str) -> Result<Vec<PlayerApp>, String> {
-    let mut apps: Vec<PlayerApp> = Vec::new();
-    for pair in raw.split(',') {
-        let (platform, id) = pair
-            .split_once('=')
-            .map(|(platform, id)| (platform.trim(), id.trim()))
-            .filter(|(_, id)| plain(id))
-            .ok_or("options.player_apps must read \"tizen=<id>,android-tv=<id>\"")?;
-        if !PLATFORMS.contains(&platform) {
-            return Err(format!(
-                "options.player_apps knows the platforms {}",
-                PLATFORMS.join(", ")
-            ));
-        }
-        if apps.iter().any(|app| app.platform == platform) {
-            return Err(format!("options.player_apps names {platform} twice"));
-        }
-        apps.push(PlayerApp {
-            platform: platform.to_owned(),
-            id: id.to_owned(),
-        });
-    }
-    Ok(apps)
-}
-
-/// An identifier that can go in a header or an address as it is.
-fn plain(id: &str) -> bool {
-    (1..=128).contains(&id.len())
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
 impl Plex {
@@ -195,11 +168,10 @@ impl Plex {
         let queue = parse_queue(&json(queue, "plex").await?)?;
         let token = self.temporary_token().await?;
 
-        let number = self.companion.commands.fetch_add(1, Ordering::Relaxed) + 1;
         let port = reach.port.to_string();
         let offset = offset.to_string();
         let container = format!("/playQueues/{queue}?window=100&own=1");
-        let number = number.to_string();
+        let number = next_command().to_string();
         let mut query = vec![
             ("commandID", number.as_str()),
             ("type", "video"),
@@ -320,6 +292,18 @@ fn parse_players(body: &Value) -> ProviderResult<Vec<Player>> {
         });
     }
     Ok(players)
+}
+
+/// Whether `GET /status/sessions` has `player` on `item`, or on an episode of
+/// the season or series `item` names.
+pub(super) fn parse_plays(body: &Value, player: &str, item: &str) -> ProviderResult<bool> {
+    const KEYS: [&str; 3] = ["/ratingKey", "/parentRatingKey", "/grandparentRatingKey"];
+    Ok(list(body, "Metadata")?.iter().any(|entry| {
+        text(entry, "/Player/machineIdentifier").as_deref() == Some(player)
+            && KEYS
+                .iter()
+                .any(|key| text(entry, key).as_deref() == Some(item))
+    }))
 }
 
 /// The kind of device of an entry, from what it says of its platform and its

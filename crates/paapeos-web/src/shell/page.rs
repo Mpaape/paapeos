@@ -376,10 +376,16 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                 meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover";
                 meta name="color-scheme" content="light dark";
                 meta name="referrer" content="same-origin";
+                meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f6f6";
+                meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b1114";
                 @if let Some(csrf) = input.csrf { meta name="csrf-token" content=(csrf); }
                 @if input.bearer { meta name="paapeos-bearer" content="true"; }
                 title { (input.site) }
                 link rel="icon" href="/assets/icon.svg" type="image/svg+xml";
+                link rel="apple-touch-icon" href="/assets/apple-touch-icon.png";
+                link rel="manifest" href="/manifest.webmanifest";
+                meta name="apple-mobile-web-app-capable" content="yes";
+                meta name="mobile-web-app-capable" content="yes";
                 link rel="stylesheet" href="/shell/assets/shell.css";
                 link rel="stylesheet" href="/shell/theme.css" id="theme-css";
                 script src="/shell/assets/shell.js" defer {}
@@ -514,6 +520,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             button role="menuitem" data-act="edit" { span { (tx.t("shell.edit_home")) } (line("pen")) }
                             button role="menuitem" data-act="settings" { span { (tx.t("shell.settings")) } (line("chev")) }
                             a role="menuitem" href="/" { span { (tx.t("shell.classic")) } (line("arrow")) }
+                            a role="menuitem" href="/sessions" { span { (tx.t("sessions.title")) } (line("arrow")) }
+                            a role="menuitem" href="/device" { span { (tx.t("device.approve_title")) } (line("arrow")) }
                             @if input.csrf.is_some() {
                                 a role="menuitem" href="/credentials" { span { (tx.t("credentials.title")) } (line("arrow")) }
                                 form method="post" action="/logout" {
@@ -792,6 +800,18 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                             }
                         }
                         (range("tr-fine", tx.t("shell.fine"), 0, 100))
+                        // Links that set the language's cookie and come back.
+                        div class="fld" {
+                            span { (tx.t("lang.label")) }
+                            div class="acts" role="group" aria-label=(tx.t("lang.label")) {
+                                @for lang in Lang::ALL {
+                                    a class="lnk" href={ "/lang/" (lang.code()) } hreflang=(lang.code()) lang=(lang.code())
+                                        aria-current=[(lang == input.lang).then_some("true")] {
+                                        (lang.code().to_uppercase())
+                                    }
+                                }
+                            }
+                        }
                         div class="acts" {
                             button class="lnk" data-act="themes" { (tx.t("shell.edit_themes")) " ›" }
                         }

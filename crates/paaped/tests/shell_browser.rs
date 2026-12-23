@@ -580,6 +580,12 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     let shot = |browser: &mut Browser, step: &str| browser.shot(&format!("{size}-{step}"));
     browser.open(&format!("{base}/shell"));
     home(browser);
+    // A browser's session installs the shell's worker (ADR 5).
+    eventually("the service worker", || {
+        let found =
+            browser.eval("navigator.serviceWorker.getRegistration('/').then(found => !!found)");
+        (found == true).then_some(())
+    });
     browser.nothing_went_wrong(&format!("{size}: home"));
     shot(browser, "1-home");
 
@@ -940,6 +946,9 @@ fn walk_failures(browser: &mut Browser, base: &str, size: &str) {
     assert_eq!(browser.eval(code), "W-NET-000", "{size}");
     assert_eq!(browser.eval(focused), "retry", "{size}");
     browser.shot(&format!("{size}-18-server-gone"));
+    // On a desktop the person goes on in another window meanwhile.
+    let elsewhere =
+        browser.eval("(S => !S.phone() && S.open('services', null, null))(window.paapeosShell)");
     browser.offline(false);
     browser.wait_for(
         "the window back by itself",
@@ -949,6 +958,15 @@ fn walk_failures(browser: &mut Browser, base: &str, size: &str) {
         &format!("{size}: the server gone"),
         "ERR_INTERNET_DISCONNECTED",
     );
+    if elsewhere == true {
+        let stayed = browser.eval(
+            "(w => w.classList.contains('on') && w.contains(document.activeElement))(window.paapeosShell.window.W.get('sys:services').el)",
+        );
+        assert_eq!(
+            stayed, true,
+            "{size}: the window that came back took the focus"
+        );
+    }
 
     // Nothing there, and still coming: quiet lines, not failures.
     let empty = browser.eval(
