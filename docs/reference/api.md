@@ -420,7 +420,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/login/sso/callback` | page | public | Where the identity provider sends the browser back (state, code, iss, error): checks the ID token and opens a session |
 | `POST` | `/login/sso/logout` | api | public | Back-channel logout from the identity provider (form: logout_token): ends the sessions it names |
 | `GET` | `/login/device` | page | public | Sign in from another device: the code and QR code to approve, looked at again until approved |
-| `POST` | `/login/device` | page | public | Ask for a code to be approved from a signed-in device; same site only |
+| `POST` | `/login/device` | page | public | Ask for a code to be approved from a signed-in device, to go to `next` once approved; `cancel` gives the one that waits up; same site only |
 | `GET` | `/device/enrol` | page | public | The page an invitation's link opens (its ticket in the fragment): the same for every invitation, with a button; spends and reveals nothing |
 | `POST` | `/device/enrol` | page | public | Redeem a single-use invitation (form: ticket) for a remembered browser session; same site only, the same answer for an unknown, spent or expired ticket |
 | `POST` | `/device/enrol/app` | page | public | Download the kept Android application with a live invitation (form: ticket, platform), which stays good; same site only, one same page for any other ticket or when nothing is kept |
@@ -823,7 +823,7 @@ Each route has an access rule, listed as **Access** in the [route table](#routes
 | 401 | no token or session where one is needed, or a bearer token that is not valid (`WWW-Authenticate: Bearer`) |
 | 403 | the action was refused (body: the audit event), or a browser form without its CSRF token |
 
-People sign in on `/login`, which exchanges a token for a session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), on `/login/device` by approving the browser from a device that is already signed in, or, in `oidc` mode, with the identity provider (`/login/sso`, [ADR 17](../adr/0017-single-sign-on.md)). A page asked for without a session in token mode redirects to `/login`.
+People sign in on `/login`, which exchanges a token for a session cookie (`__Host-paapeos_session`: `HttpOnly`, `Secure`, `SameSite=Strict`), on `/login/device` by approving the browser from a device that is already signed in, or, in `oidc` mode, with the identity provider (`/login/sso`, [ADR 17](../adr/0017-single-sign-on.md)). A page asked for without a session in token mode redirects to `/login?next=…`, with `why=ended` when the browser brought a session that is over and `why=unsaved` for a form, which was not carried out.
 
 A session ends after `[auth] session_hours`, and its cookie has no `Max-Age`, so it also goes when the browser closes. With "Remember this device" ticked it renews itself as it is used, ends after `remember_idle_days` without use and after `remember_max_days` in any case, survives a restart when `[state] path` is set, and its cookie lasts as long. Signing in again in a browser that has a session ends that session. One token keeps at most 32 sessions: beyond it, its own least recently used one ends (audited as `session.evict`). With 1024 sessions open, a new sign-in is refused (`429`). Its secret is replaced as it is used: the answer that carries a new one also carries `Cache-Control: no-store`. See [stay signed in on your devices](../how-to/stay-signed-in.md) and [ADR 12](../adr/0012-remembered-devices.md).
 
@@ -1189,7 +1189,10 @@ kept, and it is checked at every request.
 and not the name of a token of the configuration nor of another
 credential (409). `kind`: `agent`, `client`, `machine` or `app`. `role`:
 `member`, `viewer` (when absent) or `operator`, at most the caller's own: a
-role is never raised by issuing a credential (403). Who is no operator
+role is never raised by issuing a credential (403). From a browser's
+session `operator` also needs the holder's own proof, which only the page
+`/credentials` asks for, unless they signed in at the identity provider in the
+last five minutes (403). Who is no operator
 issues only an `agent` or a `client` (403), and keeps at most 8 (409; revoke
 one first). `expires_in_days`: 1 to
 3650; never when absent. `reads`: what the program may read of the
@@ -1358,7 +1361,7 @@ curl -s -X POST -d device_name=laptop https://paapeos.homelab.example/api/v1/dev
   "expires_in": 600, "interval": 5, "qr_svg": "<svg …>" }
 ```
 
-`device_code` is a secret for the asking device only; a person approves `user_code` (eight consonants, no vowel or digit to mistake) on `/device`, typed or through `verification_uri_complete` and its QR code. The links start with `[server] public_url` when it is set, else with the request's `Host`. A code lasts 10 minutes and works once; at most 16 wait at once, at most 3 from one address, and each address may ask 5 times a minute (`429 too_many_requests`, with `Retry-After` for the rate). The address is the peer's: `X-Forwarded-For` counts only from a peer listed in `[server] trusted_proxies`.
+`device_code` is a secret for the asking device only; a person approves `user_code` (eight consonants, no vowel or digit to mistake) on `/device`, typed or through `verification_uri_complete` and its QR code. The links start with `[server] public_url` when it is set, else with the request's `Host`. A code lasts 10 minutes and works once; at most 16 wait at once, at most 3 from one address (one more takes the place of the oldest of the address that holds most), and each address, or /64 network of an IPv6 one, may ask 5 times a minute (`429 too_many_requests`, with `Retry-After`). The address is the peer's: `X-Forwarded-For` counts only from a peer listed in `[server] trusted_proxies`.
 
 ### `POST /api/v1/device/token`
 
@@ -1377,10 +1380,10 @@ Until then the answer is `400` with `{"error": …, "error_description": …}` a
 | `slow_down` | polled too soon: wait 5 seconds more from now on |
 | `access_denied` | a person denied it |
 | `expired_token` | it expired before it was approved |
-| `invalid_grant` | not a device code this server handed out, or already collected |
+| `invalid_grant` | not a device code this server handed out (a restart forgets them), already collected, or replaced by a newer request: ask for another |
 | `unsupported_grant_type`, `invalid_request` | the form is wrong |
 
-On `/device`, granting `operator` needs the approver's token typed again in the `token` field (a copy of the browser's cookie alone grants `viewer` at most), and a browser is remembered only when the approver ticks `remember`.
+On `/device`, granting `operator` needs the approver's token typed again in the `token` field (a copy of the browser's cookie alone grants `viewer` at most), and a browser is remembered only when the approver ticks `remember`. An approval ends with the session that gave it when that is revoked, collected or not; until it is collected, the approver may take it back.
 
 `temporarily_unavailable` (503) means the server has no session store or cannot write its audit log. Requests, approvals, denials and expiries are audited (`device.request`, `device.approve`, `device.deny`, `device.expire`).
 

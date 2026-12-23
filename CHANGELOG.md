@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tunnels outside a cluster** ([#49](https://github.com/Mpaape/paapeos/issues/49)): the adapters `cloudflared` and `frp` read, from the daemon itself, what it publishes, so that a tunnel to a service declared for the house shows on the Security page as published beyond it. Both only read ([how to](docs/how-to/keep-services-in-the-house.md#tunnels)).
 - **Report a failure to your own server** ([#119](https://github.com/Mpaape/paapeos/issues/119), [ADR 60](docs/adr/0060-failures-and-reports.md)): **Report** in the shell shows exactly what would be sent, takes a line of your own and sends it to your server, never to the project. Operators find the reports in Settings, grouped by code and place, mark them solved, and open an issue in their own browser with the facts already written ([how to](docs/how-to/read-reports.md)).
 - The app SDK exports `Lang`, the type of `Caller::lang`, so an app can write a function by language without depending on another crate.
+- **`paapeos login` works at a house with a certificate authority of its own**: it shows the authority's fingerprint, asks whether it is the one a device already in the house shows, and remembers it. The desktop client asks the same in its window, instead of a dead end that said the server had not answered.
+- An approval can be taken back until the device collects it, and a browser that waits for one can cancel.
+- `[server] trusted_proxies` takes networks (`198.51.100.0/24`) besides addresses, for a proxy whose address changes, as in a cluster; the log says when a proxy that is not listed forwards for others.
 
 ### Changed
 
@@ -72,6 +75,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A credential of somebody known only through single sign-on, not a person of the house, now lasts at most 30 days, whatever was asked, and their next sign-in extends it: the server cannot see when the identity provider lets them go ([#51](https://github.com/Mpaape/paapeos/issues/51), [ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)). Credentials issued before are unchanged.
 - **Breaking (Rust API):** `CredentialRecord` has the field `sso`, and `paapeos_app::credentials::Issue` has `sso`.
 - The Compose file keeps the server's state on a named volume at `/var/lib/paapeos`, and [the tutorial](docs/tutorials/first-deploy-compose.md)'s configuration sets `[state] path` there; before, people, devices and settings changed in the interface were lost when the container was made again. To get this on an installation you have, take the image of this version first (the one before has no such directory, so the volume would belong to root and the server could not write there), then add the volume to your `compose.yaml` and `[state] path` to your `config.toml`.
+- **The sign-in page starts with what needs nothing at hand**: signing in from another device, or an invitation to ask for. The API token is under **I have a token**. It leads whoever the browser warned about the certificate to `/trust`, and says when a session ended, when what was sent was not saved, or that you signed out.
+- **The page a device trusts the house from is redrawn**: one large button for the device you are on, the steps in one column, the fingerprint under **Compare before installing** with why, the other systems folded, and signing in as the next step. It is now called **Trust this house**.
+- **Devices, approving one and signing out are within a phone's reach in the shell**, for every role: in All apps, in the search and under your name in Settings. Somebody shown no group sees their own applications on the home, or who can give them some.
+- The Devices page asks before revoking, naming the device. Waiting, approving and inviting say how many minutes are left or have passed, not a time in UTC.
+- One more device asking to sign in takes the place of the oldest that waits from the address that holds most, instead of being refused for up to ten minutes; a browser that asks twice keeps its code. An IPv6 client is counted by its /64 network.
+- What goes wrong on the command line, in the terminal interface, the desktop and Android is said in the person's language, with what to do next; the technical reason comes second. Without `LANG`, as on Windows, the language is the system's. An address needs no `https://`. A program that does not fit the server says so.
+- `paapeos-agent join` takes `--ca-cert` as well as `--ca`, and says how to get and compare the authority; `status` says when the machine was taken out of the pool.
+- **Breaking (Rust API):** `ServerSettings::trusted_proxies` is a list of `Network`. `ClientError` has the variant `Device`, given for every refusal under `/api/v1/device/`. `paapeos_desktop::config::typed_address` and `check_transport` return `Refused`, `paapeos_android::page::Problem` has `Trouble` in the place of `Unreachable`, and `paapeos_app::credentials::CredentialError` has `NeedsProof`.
 
 ### Fixed
 
@@ -94,6 +105,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Android TV application passes the media address and the application id it was packed with to its page: the diagnosis page no longer reads them as not asked.
 - **Saving a setting no longer stops every film that is playing** ([#111](https://github.com/Mpaape/paapeos/issues/111)): a film ends only when the change concerns its media server, the person who watches, or a rule of access that names either.
 - Pages fit a phone's screen: the one a device trusts the house's certificate from was twice as wide, with its steps squeezed into half a column, and so was a part of the project's site.
+- **The page that approves a device fits a phone**: the code, the device and where it asks from were off the screen. The house's fingerprint is in a part of its own.
+- **Letting in somebody else's device by its code works for an operator who signed in with a token**: the page asks for the token the server wants. A mistyped code, a refusal or a sign-in at the identity provider no longer forgets whom the device is for, which then let it in as the operator; a name that is nobody's is said.
+- An approval refused for lack of proof keeps the code and what was chosen, instead of sending you back to the other device to read the code again.
+- A waiting browser says that its code expired, and goes on to the page that was asked for once approved. Its page fits a phone whatever the house's address.
+- The shell's home says that this device has to sign in again when its session ended while it was open, instead of looking current.
+- `paapeos trust install` runs on a machine that does not trust the house yet, the only one it is for, and the command trusts what it installs.
+- A server that restarts, a proxy that answers 502 or a network that blinks no longer ends a sign-in that waits for approval, on the command line, the desktop and Android.
 
 ### Security
 
@@ -102,6 +120,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **What a rule hides from an agent, the agent can no longer change** ([#111](https://github.com/Mpaape/paapeos/issues/111), [ADR 49](docs/adr/0049-access-to-services.md#what-a-rule-keeps-from-settings-the-audit-log-and-a-film)): one that `[settings] agents` names could change, disable or remove a service or an app hidden from it, and give itself access to it. It is now answered as if that did not exist. Operators who sign in themselves still administer everything.
 - The audit log and the answer of a change of settings no longer show the text of a rule of access, or of a change to a person, to viewers, clients and agents: they read that it changed, when and by whom ([#111](https://github.com/Mpaape/paapeos/issues/111)).
 - **A screen of an installed app is no longer shown to another person.** The answer an app gave one person was kept for its `refresh_seconds` and could be shown, in that time, to the next person who opened the same screen. It is now kept for whoever asked. Since 0.10.0; only apps that answer each person differently were affected.
+- **A copied operator cookie can no longer issue a credential that acts**: the Programs page asks for your token again, or a fresh sign-in at the identity provider, as approving a device does, and the API and MCP refuse a browser's session alone.
+- **Another application under the same parent domain can no longer take a sign-in** by planting its own waiting or session cookie: both now have the `__Host-` prefix. Nobody is signed out by the upgrade: the old session cookie is read for one release.
+- **An approval ends with the session that gave it also before the device collects it.** Revoking a stolen session left up to ten minutes to collect what it had approved.
+- **The command line sends the credential of its file only to the server the file names**, not to a mistyped `--url` or one left in the environment, and warns when a credential goes over plain `http` to another machine.
+- **The command line no longer vouches for a false authority**: the signed-in session confirms a fingerprint only over a connection checked without that authority, and `login --ca-cert` shows the fingerprint the first time.
+- A word that is not an address in `X-Forwarded-For` no longer hides where a request came from behind the house's own proxy.
+- Refused tokens are in the audit log with the address they came from, within limits. The guides say that a new hash for a leaked token does not end the credentials it issued, and what to revoke.
 
 ## [0.14.0] - 2026-12-22
 

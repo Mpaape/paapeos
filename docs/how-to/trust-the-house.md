@@ -153,8 +153,11 @@ new one, and that the new one is refused for a name outside the house.
 
 ## 4. Trust it on each device
 
-Open `/trust` on the device (Settings, Certificates, Trust this device).
-It shows the one right step for that system first:
+Open `/trust` on the device. The sign-in page leads there (**Did this device
+warn that the page is not safe?**), and so does Settings, Certificates, **Trust
+this house**. It has one button for the device you are on, its steps, the
+fingerprint under **Compare before installing**, the other systems under
+**Another device**, and then **Now sign in**:
 
 - **iPhone, iPad, Mac**: download the profile, install it in Settings,
   then (iPhone and iPad) turn on full trust in General, About,
@@ -163,10 +166,12 @@ It shows the one right step for that system first:
   Encryption and credentials, Install a certificate, CA certificate. Some
   apps trust only their own list and will still warn.
 - **Windows**: open the certificate, Install Certificate, Local Machine,
-  Trusted Root Certification Authorities; or `paapeos trust install` in a
+  Trusted Root Certification Authorities; or
+  `paapeos trust install --url https://paapeos.homelab.example` in a
   terminal run as administrator.
-- **Linux**: `paapeos trust install --dry-run`, then
-  `sudo paapeos trust install`. Firefox keeps its own list: turn on
+- **Linux**: `sudo paapeos trust install --url https://paapeos.homelab.example`
+  (`sudo` does not read your configuration file, so it is told the address;
+  `--dry-run` only says what it would do). Firefox keeps its own list: turn on
   `security.enterprise_roots.enabled` or import it there.
 
 ### Sign the profile for iPhone, iPad and Mac
@@ -210,8 +215,22 @@ could have handed it another one. The page shows the SHA-256 fingerprint
 as text and as a QR code; compare it with the one a device you already
 trust shows (its Certificates page, the device approval page when you
 approve this device's sign-in, or `paapeos trust status`).
-`paapeos trust install` refuses by itself when the fingerprint differs
-from the one your signed-in session gives, and asks you to confirm it.
+`paapeos trust install` needs no trust beforehand: it asks the server without
+checking who answers and without sending your credential, shows the
+fingerprint, and installs nothing until you say that it is the same, or give it
+with `--fingerprint`. Your signed-in session confirms it only when its own
+connection could be checked without this authority; otherwise the program says
+that only you can.
+
+**The `paapeos` command, the desktop client and the machine agent do not read
+the system's store.** They trust the public authorities and the one in their
+own configuration:
+
+- `paapeos login` at a house it does not know shows the fingerprint, asks the
+  same question and remembers the authority. So does `paapeos trust install`
+  when the configuration file already names the house.
+- The desktop client asks the same on its first page.
+- `paapeos-agent join` takes the downloaded file with `--ca house.crt`.
 
 `paapeos trust` remembers what it installed (in your data directory);
 `paapeos trust remove` takes out exactly those, showing each fingerprint

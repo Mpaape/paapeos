@@ -1478,7 +1478,7 @@ pub(crate) enum ApproveView<'a> {
         /// sign-in there instead of a token.
         provider: Option<(String, ProviderSession)>,
         /// What was sent and not accepted, to be sent again.
-        refused: Option<Refused>,
+        refused: Option<Box<Refused>>,
     },
     /// The decision was recorded.
     Done {

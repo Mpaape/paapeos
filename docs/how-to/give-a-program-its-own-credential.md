@@ -25,6 +25,10 @@ paapeos agents new hermes --kind agent --role viewer --expires-in-days 90 \
   --reason "reads the lab for the morning report"
 ```
 
+On the page **Programs**, a credential that may act (`operator`) asks for the
+token you signed in with, typed again, or a fresh sign-in at the identity
+provider: a copied cookie must not become a credential that outlives it.
+
 The last line printed is the token, shown this once: give it to the
 program (as `Authorization: Bearer`, or `PAAPEOS_TOKEN` for `paapeos`).
 The server keeps only its digest.

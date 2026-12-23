@@ -57,9 +57,16 @@ manager, save a command that prints it:
 paapeos login --url https://paapeos.homelab.example --token-cmd "pass show homelab/paapeos"
 ```
 
-Against a server with an internal certificate authority, add
-`--ca-cert /path/to/ca.pem` when signing in. The file's path is remembered
-beside the address, so the commands that follow need neither.
+Against a server with an internal certificate authority, `paapeos login` shows
+the authority's SHA-256 fingerprint and asks you to compare it with the one a
+device already in the house shows (Settings, Certificates). It is then
+remembered beside the address. Where nobody can answer, as in a script, give the
+authority with `--ca-cert /path/to/ca.pem`: its path is remembered the same way.
+
+The credential in the file is sent to the server the file names, and to no
+other: with another `--url`, give a `--token` too. An address without a scheme
+is taken as `https://`. A warning says when a credential goes over plain `http`
+to another machine.
 
 In open mode the commands that only read work without signing in: set
 `PAAPEOS_URL` (or `--url`) and go.
@@ -75,7 +82,23 @@ paapeos infra --json | jq .    # the server's JSON, for scripts
 
 Every state carries a symbol (`●` up, `▲` degraded, `✖` down, `○` unknown),
 so colour is never the only sign. `--no-color`, `NO_COLOR=1` and `TERM=dumb`
-turn colours off; `--lang en|es|pt` picks the language.
+turn colours off; `--lang en|es|pt` picks the language, which is otherwise the
+one this system is set to.
+
+## When it does not work
+
+What went wrong is said in your language, with the command that repairs it; the
+technical reason is on the line below. With `--json` it stays as the server and
+the libraries wrote it.
+
+| It says | What to do |
+|---|---|
+| You are not signed in / no longer accepts this computer | `paapeos login` |
+| This device does not know who signs the certificate | `paapeos login`: it shows the fingerprint to compare |
+| The certificate is for another name | Use the name the house uses, not another name or the bare address |
+| Does not speak https | The port is of a plain `http` server, or of something else |
+| You are signed in as … (member), which may not do this | Ask whoever looks after paapeOS |
+| This program does not fit this server | Update the one that is behind: `paapeos updates` |
 
 ## The terminal interface
 

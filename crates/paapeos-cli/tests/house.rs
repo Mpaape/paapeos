@@ -38,6 +38,7 @@ impl House {
             .unwrap()
             .signed_by(&key, &authority)
             .unwrap();
+        #[allow(deprecated)]
         let config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
             .with_safe_default_protocol_versions()
             .unwrap()

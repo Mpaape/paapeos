@@ -1343,7 +1343,7 @@ async fn confirm(
     approver: Principal,
     code: &str,
     person: Option<Principal>,
-    refused: Option<Refused>,
+    refused: Option<Box<Refused>>,
 ) -> Response {
     let cx = state.ctx(headers, caller, None);
     let name = person.as_ref().map(|person| person.name.clone());
@@ -1556,7 +1556,7 @@ pub(crate) async fn decide(
                 principal,
                 &form.code,
                 person,
-                Some(refused),
+                Some(Box::new(refused)),
             )
             .await;
         }

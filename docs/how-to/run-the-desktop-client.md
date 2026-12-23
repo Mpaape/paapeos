@@ -233,7 +233,8 @@ approved again the next time it talks to the server.
 | The window says | Why, and what to do |
 |---|---|
 | This server does not serve the visual shell yet | Set `shell = true` in `[server]` and restart the server. |
-| The server at … did not answer | The address is wrong, the server is down, or its certificate is not trusted: pass `--ca-cert` with the authority that signed it. **Change the server** asks for the address again. |
+| Is this your house? | Nobody this computer trusts signed the server's certificate. Compare the fingerprint shown with the one a device already in the house shows (Settings, Certificates) and say that it is the same: the program keeps the authority. `--ca-cert` gives it beforehand, and is remembered too. |
+| Nothing answers at … | The address is wrong, or the server or the network is off. **Change the server** asks for the address again. |
 | The sign-in was denied, or the code expired | **Try again** asks for a new code. |
 | Moonlight was not found on this computer | Install it, or put it on `PATH` ([where it is looked for](#play-on-a-gaming-computer)). |
 | The computer is off | Wake it from the Games section, then **Try again**. |
