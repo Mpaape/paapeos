@@ -128,6 +128,10 @@ table! {
     opening_another_application: "Opening another application.", "Abriendo otra aplicación.", "Abrindo outro aplicativo.";
     no_application_on_this_television_opens: "No application on this television opens this.", "Ninguna aplicación de esta TV abre esto.", "Nenhum aplicativo desta televisão abre isto.";
     on_your_gaming_computers: "On your gaming computers", "En tus ordenadores de juegos", "Nos seus computadores de jogos";
+    computer_free: "Free", "Libre", "Livre";
+    computer_off: "Turned off", "Apagado", "Desligado";
+    computer_waking: "Waking", "Encendiéndose", "Ligando";
+    computer_in_use: "In use", "En uso", "Em uso";
     change_computer: "Change computer", "Cambiar de ordenador", "Trocar de computador";
     give_computer_back: "Give {computer} back", "Devolver {computer}", "Devolver {computer}";
     giving_computer_back: "Closing the game on {computer}…", "Cerrando el juego en {computer}…", "Fechando o jogo no {computer}…";

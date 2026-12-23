@@ -714,15 +714,22 @@ pub fn chosen(tile: &GameTile, tr: Tr) -> Chosen {
         .filter(|one| several && Some(&one.id) != tile.computer.as_ref())
         .map(|one| Item {
             title: one.name.clone(),
-            status: Some((
-                match one.reason {
-                    Reason::Yours | Reason::Free => Health::Up,
-                    Reason::Waking | Reason::Busy | Reason::OtherGame => Health::Degraded,
-                    Reason::Unread => Health::Down,
-                    _ => Health::Unknown,
-                },
-                one.text.clone(),
-            )),
+            // Few words on a tile: choosing it says the whole sentence.
+            status: Some(match one.reason {
+                Reason::Free => (Health::Up, tr.computer_free.to_owned()),
+                Reason::Waking => (Health::Degraded, tr.computer_waking.to_owned()),
+                Reason::Off => {
+                    let words = format!("{}, {}", tr.computer_off, tr.wakes_from_here);
+                    (Health::Unknown, words)
+                }
+                Reason::MayNotWake | Reason::CannotWake => {
+                    (Health::Unknown, tr.computer_off.to_owned())
+                }
+                Reason::Yours | Reason::Busy | Reason::OtherGame => {
+                    (Health::Degraded, tr.computer_in_use.to_owned())
+                }
+                _ => (Health::Down, one.text.clone()),
+            }),
             leads: Leads::Play(Play::Computer(played_there(one, &tile.id))),
             ..Item::default()
         })

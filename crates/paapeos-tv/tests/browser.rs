@@ -2625,7 +2625,7 @@ fn a_game_is_chosen_and_not_a_computer_with_the_remote_alone() {
     for words in [
         "<h1>Rally</h1>",
         "Change computer",
-        "Living room computer is being used by somebody else",
+        "In use",
     ] {
         assert!(choice.contains(words), "{words}: {choice}");
     }
@@ -2634,7 +2634,7 @@ fn a_game_is_chosen_and_not_a_computer_with_the_remote_alone() {
     assert!(posted.lock().expect("what was posted").is_empty());
 
     // One in use is not taken: the server's sentence says so.
-    browser.go(DOWN, "item-1-0");
+    browser.go(DOWN, "item-2-0");
     browser.press(ENTER);
     let refused = browser.wait_for("why not", |document| {
         document.contains("<h1>Living room computer is being used by somebody else</h1>")
@@ -2644,7 +2644,8 @@ fn a_game_is_chosen_and_not_a_computer_with_the_remote_alone() {
     browser.wait_for("the choice again", |document| {
         document.contains("Change computer")
     });
-    browser.go(UP, "item-0-0");
+    browser.on("item-2-0");
+    browser.go(UP, "item-1-0");
     browser.press(ENTER);
     browser.wait_for("the wake-up", |document| {
         document.contains("<h1>Waking Attic computer…</h1>")
@@ -2673,7 +2674,7 @@ fn a_game_is_chosen_and_not_a_computer_with_the_remote_alone() {
         document.contains("On Attic computer, where you left it")
             && document.contains("Give Attic computer back")
     });
-    browser.go(RIGHT, "item-0-1");
+    browser.go(RIGHT, "item-1-1");
     browser.shot("tv-choice-back.png");
     browser.press(ENTER);
     hint(&mut browser, "Attic computer is free.");
@@ -2686,14 +2687,19 @@ fn a_game_is_chosen_and_not_a_computer_with_the_remote_alone() {
         Some(r#"{"arguments":{"computer":"attic"}}"#)
     );
 
-    // A game of one computer that is free asks nothing.
+    // A game of one computer that is free asks nothing, and nothing woke.
     browser.go(RIGHT, "item-2-1");
     browser.press(ENTER);
-    let ready = browser.wait_for("the application opened", |document| {
+    browser.wait_for("the application opened", |document| {
         document.contains("<h1>Attic computer is ready</h1>")
             && document.contains("Stream app was opened")
+            && !document.contains("woke up")
     });
-    assert!(!ready.contains("woke up"), "{ready}");
+    let last = posted.lock().expect("what was posted").last().cloned();
+    assert_eq!(
+        last.as_deref(),
+        Some(r#"{"arguments":{"computer":"attic","game":"chess"}}"#)
+    );
 }
 
 /// Waits for the question of a game sent here, over the screen it came to.
