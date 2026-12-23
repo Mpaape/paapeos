@@ -1,0 +1,24 @@
+{
+  "MediaContainer": {
+    "size": 2,
+    "librarySectionID": 1,
+    "Metadata": [
+      {
+        "ratingKey": "101",
+        "type": "movie",
+        "title": "A Film",
+        "year": 1958,
+        "guid": "plex://movie/000000000000000000000101",
+        "Guid": [ { "id": "imdb://tt0000101" }, { "id": "tmdb://6030" }, { "id": "tvdb://101" } ]
+      },
+      {
+        "ratingKey": "123",
+        "type": "movie",
+        "title": "A Film",
+        "year": 1999,
+        "guid": "plex://movie/000000000000000000000123",
+        "Guid": [ { "id": "imdb://tt0000123" }, { "id": "tmdb://603" } ]
+      }
+    ]
+  }
+}
