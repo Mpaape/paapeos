@@ -33,8 +33,23 @@ struct Cinema {
     down: Mutex<bool>,
     played: Mutex<Vec<(String, String, bool)>>,
     refuses: bool,
+    /// How many of its first commands no player answers.
+    lost: usize,
+    shows: Shows,
     /// How long a player takes to answer.
     slow: Duration,
+}
+
+/// When the title shows as playing on the player that was told.
+#[derive(Default, Clone, Copy)]
+enum Shows {
+    /// After this many commands.
+    After(usize),
+    /// The product accepts commands and says nothing of what plays.
+    #[default]
+    Unsaid,
+    /// The question fails.
+    Fails,
 }
 
 #[async_trait]
@@ -69,7 +84,20 @@ impl MediaProvider for Cinema {
         if self.refuses {
             return Err(ProviderError::NotFound("the player left".into()));
         }
+        if self.played.lock().unwrap().len() <= self.lost {
+            return Err(ProviderError::Timeout("no answer".into()));
+        }
         Ok(())
+    }
+    async fn plays(&self, player: &str, item: &str) -> ProviderResult<bool> {
+        let played = self.played.lock().unwrap();
+        let (told, title, _) = played.last().expect("asked before any command");
+        assert_eq!((told.as_str(), title.as_str()), (player, item));
+        match self.shows {
+            Shows::After(commands) => Ok(played.len() >= commands),
+            Shows::Unsaid => Err(ProviderError::Unsupported("sessions".into())),
+            Shows::Fails => Err(ProviderError::Timeout("sessions".into())),
+        }
     }
     fn player_apps(&self) -> Vec<PlayerApp> {
         vec![PlayerApp {
@@ -101,19 +129,6 @@ impl MediaProvider for Shelf {
     }
 }
 
-const QUICK: Wait = Wait {
-    interval: Duration::from_millis(5),
-    settle: Duration::from_millis(40),
-    deadline: Duration::from_millis(500),
-};
-
-/// For a player that will appear, however slow this computer is.
-const PATIENT: Wait = Wait {
-    settle: Duration::from_secs(20),
-    deadline: Duration::from_secs(20),
-    ..QUICK
-};
-
 fn service(cinema: Cinema) -> (Service, Arc<Cinema>, Arc<MemoryStore>) {
     let cinema = Arc::new(cinema);
     let store = Arc::new(MemoryStore::default());
@@ -124,9 +139,8 @@ fn service(cinema: Cinema) -> (Service, Arc<Cinema>, Arc<MemoryStore>) {
         ],
         ..Providers::default()
     };
-    let service = Service::new(providers, Vec::new(), Duration::from_secs(2))
-        .with_audit(store.clone())
-        .with_watch_wait(QUICK);
+    let service =
+        Service::new(providers, Vec::new(), Duration::from_secs(2)).with_audit(store.clone());
     (service, cinema, store)
 }
 
@@ -172,7 +186,7 @@ async fn ended(service: &Service, asker: &Asker, watch: &str) -> WatchStatus {
         if status.state != WatchState::Waiting {
             return status;
         }
-        tokio::time::sleep(Duration::from_millis(5)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("the watch never ended");
 }
@@ -189,13 +203,13 @@ async fn outcomes(store: &MemoryStore, count: usize) -> Vec<(String, AuditOutcom
                 .map(|event| (event.target, event.outcome))
                 .collect();
         }
-        tokio::time::sleep(Duration::from_millis(5)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("fewer than {count} events were written");
 }
 
 #[test]
-fn the_player_is_the_one_asked_for_else_the_one_that_appeared_else_the_only_one() {
+fn the_player_is_the_one_asked_for_else_the_one_that_appeared_else_a_question() {
     let (a, b) = (tv("a"), tv("b"));
     let phone = player("phone", Some("android"), true);
     let deaf = player("deaf", Some("tizen"), false);
@@ -228,20 +242,23 @@ fn the_player_is_the_one_asked_for_else_the_one_that_appeared_else_the_only_one(
         pick(&before, &all, Some("gone"), tizen),
         Pick::One(b.clone())
     );
-    // The only one that takes commands.
+    // One that was there is a question, even alone.
     let now = [a.clone(), deaf, phone.clone()];
-    assert_eq!(pick(&now, &now, None, tizen), Pick::One(a.clone()));
+    assert_eq!(pick(&now, &now, None, tizen), Pick::Ask(vec![a.clone()]));
     // Several, that appeared or that were there.
-    let both = Pick::Several(vec![a, b]);
+    let both = Pick::Ask(vec![a, b]);
     assert_eq!(pick(&[], &all, None, tizen), both);
     assert_eq!(pick(&all, &all, None, tizen), both);
     assert_eq!(pick(&[], &[phone], None, tizen), Pick::Nobody);
     assert_eq!(pick(&[], &[], None, tizen), Pick::Nobody);
 }
 
-#[tokio::test]
-async fn the_named_player_plays_at_once() {
-    let (service, cinema, store) = service(with(&[tv("a"), tv("b")]));
+#[tokio::test(start_paused = true)]
+async fn the_named_player_is_told_at_once_and_plays_when_a_session_says_so() {
+    let (service, cinema, store) = service(Cinema {
+        shows: Shows::After(1),
+        ..with(&[tv("a"), tv("b")])
+    });
     let ana = who("ana", Role::Viewer);
     let answer = service
         .media_watch(&ana, Some("d1"), "films", here(Some("b")))
@@ -251,10 +268,13 @@ async fn the_named_player_plays_at_once() {
     assert!(answer.watch.starts_with("w_"), "{}", answer.watch);
     assert_eq!(
         json,
-        json!({ "watch": answer.watch, "state": "playing",
+        json!({ "watch": answer.watch, "state": "waiting",
             "app": { "platform": "tizen", "id": "example.app" },
-            "player": { "id": "b", "name": "The b" }, "wait_secs": 0 })
+            "player": { "id": "b", "name": "The b", "product": "Test player" },
+            "wait_secs": 25 })
     );
+    let end = ended(&service, &ana, &answer.watch).await;
+    assert_eq!(end.state, WatchState::Playing);
     let played = vec![("b".to_string(), "812".to_string(), true)];
     assert_eq!(*cinema.played.lock().unwrap(), played);
     let target = "films 812 -> b".to_string();
@@ -267,13 +287,12 @@ async fn the_named_player_plays_at_once() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_player_that_appears_is_told_once() {
     let (service, cinema, store) = service(Cinema {
         later: Mutex::new(Some((3, vec![tv("old"), tv("new")]))),
         ..with(&[tv("old")])
     });
-    let service = service.with_watch_wait(PATIENT);
     let ana = who("ana", Role::Viewer);
     let context =
         crate::audit::AuditContext::new(paapeos_core::model::AuditVia::Web, Some("film night"));
@@ -288,13 +307,13 @@ async fn a_player_that_appears_is_told_once() {
     let end = ended(&service, &ana, &answer.watch).await;
     assert_eq!(
         serde_json::to_value(&end).unwrap(),
-        json!({ "state": "playing", "player": { "id": "new", "name": "The new" },
+        json!({ "state": "playing", "player": { "id": "new", "name": "The new", "product": "Test player" },
             "reason": null, "players": [] })
     );
     let outcomes = outcomes(&store, 2).await;
     assert_eq!(outcomes[1].0, "films 812 -> own");
     assert_eq!(outcomes[1].1, AuditOutcome::Succeeded);
-    tokio::time::sleep(QUICK.interval * 4).await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
     assert_eq!(cinema.played.lock().unwrap().len(), 1);
     // Read only by who asked, on the device that asked.
     let bo = who("bo", Role::Operator);
@@ -309,23 +328,147 @@ async fn a_player_that_appears_is_told_once() {
         .is_none());
 }
 
-#[tokio::test]
-async fn a_player_already_there_is_taken_only_after_a_while() {
-    let (service, cinema, _store) = service(with(&[tv("only")]));
-    let ana = who("ana", Role::Viewer);
-    let started = Instant::now();
+/// How the watch of `request` ended, how many commands it sent and how long
+/// it took, in seconds.
+async fn seen_through(cinema: Cinema, request: WatchRequest) -> (WatchStatus, usize, u64) {
+    let (service, cinema, _) = service(cinema);
+    let operator = who("op", Role::Operator);
+    let started = tokio::time::Instant::now();
     let answer = service
-        .media_watch(&ana, Some("d1"), "films", here(None))
+        .media_watch(&operator, Some("d1"), "films", request)
+        .await
+        .unwrap();
+    let status = if answer.state == WatchState::Waiting {
+        ended(&service, &operator, &answer.watch).await
+    } else {
+        answer.status()
+    };
+    // Nothing is sent after the end.
+    let commands = cinema.played.lock().unwrap().len();
+    let took = started.elapsed().as_secs();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(cinema.played.lock().unwrap().len(), commands);
+    (status, commands, took)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_command_that_was_accepted_is_not_a_title_that_plays() {
+    for shows in [Shows::After(9), Shows::Fails] {
+        let (end, commands, took) = seen_through(
+            Cinema {
+                shows,
+                ..with(&[tv("a")])
+            },
+            there("a"),
+        )
+        .await;
+        assert_eq!(end.state, WatchState::Open);
+        assert_eq!(end.reason, Some(WatchReason::Unconfirmed));
+        assert_eq!(end.player.unwrap().id, "a");
+        // Another device gets one command.
+        assert_eq!(commands, 1);
+        assert!((10..13).contains(&took), "{took}");
+    }
+    let (service, _, store) = service(Cinema {
+        shows: Shows::After(9),
+        ..with(&[tv("a")])
+    });
+    let operator = who("op", Role::Operator);
+    service
+        .media_watch(&operator, None, "films", there("a"))
+        .await
+        .unwrap();
+    let nothing = "the player took the command and nothing played";
+    assert_eq!(
+        outcomes(&store, 2).await[1].1,
+        AuditOutcome::Failed(nothing.into())
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn ones_own_device_is_told_again_while_the_time_lasts() {
+    // The first command was accepted and lost, and so was one nobody answered.
+    let second = Cinema {
+        shows: Shows::After(2),
+        ..with(&[tv("a")])
+    };
+    let (end, commands, _) = seen_through(second, here(Some("a"))).await;
+    assert_eq!((end.state, commands), (WatchState::Playing, 2));
+    let silent = Cinema {
+        lost: 1,
+        shows: Shows::After(1),
+        ..with(&[tv("a")])
+    };
+    let (end, commands, _) = seen_through(silent, here(Some("a"))).await;
+    assert_eq!((end.state, commands), (WatchState::Playing, 2));
+
+    // Three commands at most, and none after the deadline.
+    let never = Cinema {
+        shows: Shows::After(9),
+        ..with(&[tv("a")])
+    };
+    let (end, commands, took) = seen_through(never, here(Some("a"))).await;
+    assert_eq!(end.reason, Some(WatchReason::Unconfirmed));
+    assert_eq!(commands, 3);
+    assert!(took <= 25 + 10 + 2, "{took}");
+
+    // One that nobody ever answered: the application is what there is.
+    let deaf = Cinema {
+        lost: 9,
+        slow: Duration::from_secs(60),
+        ..with(&[tv("a")])
+    };
+    let (end, commands, _) = seen_through(deaf, here(Some("a"))).await;
+    assert_eq!(
+        (end.state, end.reason),
+        (WatchState::Open, Some(WatchReason::Unconfirmed))
+    );
+    assert!(commands <= 3);
+
+    // It left after the first command, and another came: that one is not told.
+    let left = Cinema {
+        later: Mutex::new(Some((1, vec![tv("b")]))),
+        shows: Shows::After(9),
+        ..with(&[tv("a")])
+    };
+    let (end, commands, _) = seen_through(left, here(Some("a"))).await;
+    assert_eq!(end.player.unwrap().id, "a");
+    assert_eq!(commands, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_player_already_there_and_not_named_is_never_told() {
+    let (end, commands, took) = seen_through(with(&[tv("only")]), here(None)).await;
+    assert_eq!(
+        serde_json::to_value(&end).unwrap(),
+        json!({ "state": "open", "player": null, "reason": "several", "players": [tv("only")] })
+    );
+    assert_eq!(commands, 0);
+    assert!((25..28).contains(&took), "{took}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_opens_its_application_while_a_closed_player_is_silent() {
+    let (service, _, _) = service(Cinema {
+        lost: 1,
+        slow: Duration::from_secs(60),
+        ..with(&[tv("a")])
+    });
+    let started = tokio::time::Instant::now();
+    let answer = service
+        .media_watch(
+            &who("ana", Role::Viewer),
+            Some("d1"),
+            "films",
+            here(Some("a")),
+        )
         .await
         .unwrap();
     assert_eq!(answer.state, WatchState::Waiting);
-    let end = ended(&service, &ana, &answer.watch).await;
-    assert_eq!(end.state, WatchState::Playing);
-    assert!(started.elapsed() >= QUICK.settle);
-    assert_eq!(cinema.played.lock().unwrap().len(), 1);
+    assert!(started.elapsed() <= SAID_WITHIN + Duration::from_secs(1));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn without_one_player_the_person_chooses_in_the_application() {
     let ana = who("ana", Role::Viewer);
     for (players, expected) in [
@@ -355,7 +498,7 @@ async fn without_one_player_the_person_chooses_in_the_application() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_player_that_refuses_and_a_server_that_is_gone_are_told_apart() {
     let ana = who("ana", Role::Viewer);
     let (service, _, store) = service(Cinema {
@@ -368,6 +511,7 @@ async fn a_player_that_refuses_and_a_server_that_is_gone_are_told_apart() {
         .unwrap();
     assert_eq!(answer.state, WatchState::Failed);
     assert_eq!(answer.reason, Some(WatchReason::Refused));
+    assert_eq!(answer.wait_secs, 0);
     let failed = AuditOutcome::Failed("the player left".into());
     assert_eq!(outcomes(&store, 2).await[1].1, failed);
 
@@ -378,14 +522,9 @@ async fn a_player_that_refuses_and_a_server_that_is_gone_are_told_apart() {
         .unwrap();
     *cinema.down.lock().unwrap() = true;
     let end = ended(&service, &ana, &answer.watch).await;
-    // A look may have found nobody before the server went.
-    assert!(
-        matches!(
-            (end.state, end.reason),
-            (WatchState::Failed, Some(WatchReason::Unreachable))
-                | (WatchState::Open, Some(WatchReason::NoPlayer))
-        ),
-        "{end:?}"
+    assert_eq!(
+        (end.state, end.reason),
+        (WatchState::Failed, Some(WatchReason::Unreachable))
     );
     let gone = service
         .media_watch(&ana, Some("d1"), "films", here(None))
@@ -397,13 +536,12 @@ async fn a_player_that_refuses_and_a_server_that_is_gone_are_told_apart() {
     assert!(matches!(none, Err(WatchError::Unsupported)));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_newer_title_takes_the_place_of_the_one_still_waiting() {
     let (service, cinema, store) = service(Cinema {
         later: Mutex::new(Some((6, vec![tv("a")]))),
         ..Cinema::default()
     });
-    let service = service.with_watch_wait(PATIENT);
     let ana = who("ana", Role::Viewer);
     let ask = |item: &str| {
         let request = WatchRequest {
@@ -427,7 +565,7 @@ async fn a_newer_title_takes_the_place_of_the_one_still_waiting() {
         .contains(&("films 1 -> own".to_string(), replaced)));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_player_may_take_longer_to_start_than_a_service_to_answer() {
     let (mut service, cinema, _) = service(Cinema {
         slow: Duration::from_millis(600),
@@ -438,11 +576,12 @@ async fn a_player_may_take_longer_to_start_than_a_service_to_answer() {
         .media_watch(&who("op", Role::Operator), None, "films", there("a"))
         .await
         .unwrap();
-    assert_eq!(answer.state, WatchState::Playing, "{answer:?}");
+    let end = ended(&service, &who("op", Role::Operator), &answer.watch).await;
+    assert_eq!(end.state, WatchState::Playing, "{end:?}");
     assert_eq!(cinema.played.lock().unwrap().len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn another_device_takes_the_right_to_act_and_ones_own_a_live_session() {
     let (service, cinema, store) = service(with(&[tv("a")]));
     let ana = who("ana", Role::Viewer);
@@ -463,8 +602,9 @@ async fn another_device_takes_the_right_to_act_and_ones_own_a_live_session() {
         .media_watch(&operator, None, "films", there("a"))
         .await
         .unwrap();
-    assert_eq!(answer.state, WatchState::Playing);
     assert_eq!(answer.app, None);
+    let end = ended(&service, &operator, &answer.watch).await;
+    assert_eq!(end.state, WatchState::Playing);
     // Nobody stands in for a player that is not there.
     let answer = service
         .media_watch(&operator, None, "films", there("b"))
@@ -507,7 +647,7 @@ async fn another_device_takes_the_right_to_act_and_ones_own_a_live_session() {
     assert!(matches!(missing, Err(WatchError::Missing)));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_member_reaches_only_a_source_in_their_view() {
     let (service, _, _) = service(with(&[tv("a")]));
     let rules = "[services.films]\npeople = { ana = \"read\", bo = \"operate\" }\n";
@@ -538,7 +678,7 @@ async fn a_member_reaches_only_a_source_in_their_view() {
     assert!(service.media_players(&nobody).await.is_err());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_players_of_each_source_are_listed() {
     let (service, cinema, _) = service(with(&[tv("a")]));
     let ana = who("ana", Role::Viewer);
@@ -558,7 +698,7 @@ async fn the_players_of_each_source_are_listed() {
     assert_eq!(listed.sources[0].error.as_deref(), Some("gone"));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn attempts_are_limited() {
     let (service, cinema, store) = service(with(&[tv("a")]));
     let service = service.with_action_limit(ActionLimit {
@@ -585,7 +725,7 @@ fn only_the_newest_watches_are_kept() {
     let ids: Vec<String> = (0..=KEPT_MAX)
         .map(|n| {
             watches
-                .add("ana", None, format!("player films {n}"))
+                .add("ana", None, format!("player films {n}"), ("films", "812"))
                 .unwrap()
         })
         .collect();
@@ -593,14 +733,14 @@ fn only_the_newest_watches_are_kept() {
     assert!(ids[1..].iter().all(|id| watches.get(id).is_some()));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_catalogue_action_follows_the_watch_to_its_end() {
     let (service, cinema, store) = service(Cinema {
         later: Mutex::new(Some((3, vec![tv("a")]))),
         ..Cinema::default()
     });
     let operator = who("op", Role::Operator);
-    let call = |asker: Asker, player: &str| {
+    let call = |asker: Asker, player: &str, lang: &'static str| {
         let arguments =
             json!({ "source": "films", "item": "812", "player": player, "resume": false });
         let request = CallRequest {
@@ -615,7 +755,7 @@ async fn the_catalogue_action_follows_the_watch_to_its_end() {
                     crate::actions::catalog::MEDIA_WATCH,
                     request,
                     None,
-                    "en",
+                    lang,
                 )
                 .await
         }
@@ -625,32 +765,46 @@ async fn the_catalogue_action_follows_the_watch_to_its_end() {
         .await
         .iter()
         .any(|spec| spec.id == "media_watch"));
-    let refused = call(who("ana", Role::Viewer), "a").await.unwrap_err();
+    let refused = call(who("ana", Role::Viewer), "a", "en").await.unwrap_err();
     assert_eq!(
         refused.body.kind,
         paapeos_core::api::actions::ErrorKind::Forbidden
     );
-    for (player, end) in [
-        ("a", OperationState::Succeeded),
-        ("b", OperationState::Failed),
+    let looking = "Procurando esse aparelho…";
+    for (player, lang, first, end, last) in [
+        (
+            "a",
+            "pt-BR",
+            looking,
+            OperationState::Succeeded,
+            "Reproduzindo em The a.",
+        ),
+        (
+            "b",
+            "en",
+            "Looking for that device…",
+            OperationState::Failed,
+            "That device is no longer there.",
+        ),
     ] {
-        let Called::Ran(answer) = call(operator.clone(), player).await.unwrap() else {
+        let Called::Ran(answer) = call(operator.clone(), player, lang).await.unwrap() else {
             panic!("it ran");
         };
         assert_eq!(answer.operation.state, OperationState::Running);
-        let id = answer.operation.id.0;
-        let mut state = OperationState::Running;
+        assert_eq!(answer.operation.detail.as_deref(), Some(first));
+        let id = answer.operation.id.0.clone();
+        let mut now = answer.operation;
         for _ in 0..600 {
-            state = service
+            now = service
                 .operation(operator.principal().unwrap(), &id)
-                .unwrap()
-                .state;
-            if state != OperationState::Running {
+                .unwrap();
+            if now.state != OperationState::Running {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(5)).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        assert_eq!(state, end, "{player}");
+        assert_eq!(now.state, end, "{player}");
+        assert_eq!(now.detail.as_deref(), Some(last));
         let events = store.recent(2).await.unwrap();
         assert!(events
             .iter()
@@ -658,4 +812,105 @@ async fn the_catalogue_action_follows_the_watch_to_its_end() {
     }
     let played = vec![("a".to_string(), "812".to_string(), false)];
     assert_eq!(*cinema.played.lock().unwrap(), played);
+}
+
+#[test]
+fn a_person_reads_where_a_title_stands() {
+    let living = Player {
+        name: "Living room".into(),
+        product: "Films for TV".into(),
+        ..tv("a")
+    };
+    let status = |state, reason, player: Option<&Player>| WatchStatus {
+        state,
+        reason,
+        ..WatchStatus::waiting(player.cloned())
+    };
+    let nameless = Player {
+        product: String::new(),
+        ..living.clone()
+    };
+    use OperationState::{Failed as Ko, Running, Succeeded as Done};
+    let one = Some(&living);
+    for (status, state, sentence) in [
+        (
+            status(WatchState::Waiting, None, one),
+            Running,
+            "Looking for Living room…",
+        ),
+        (
+            status(WatchState::Playing, None, one),
+            Done,
+            "Playing on Living room.",
+        ),
+        (
+            status(WatchState::Open, Some(WatchReason::Unconfirmed), one),
+            Done,
+            "Films for TV is open on Living room: choose the title there.",
+        ),
+        (
+            status(
+                WatchState::Open,
+                Some(WatchReason::Unconfirmed),
+                Some(&nameless),
+            ),
+            Done,
+            "The application is open on Living room: choose the title there.",
+        ),
+        (
+            status(WatchState::Open, Some(WatchReason::NoPlayer), None),
+            Ko,
+            "That device is no longer there.",
+        ),
+        (
+            status(WatchState::Failed, Some(WatchReason::Refused), one),
+            Ko,
+            "Living room refused the title.",
+        ),
+        (
+            status(WatchState::Failed, Some(WatchReason::Unreachable), one),
+            Ko,
+            "Living room did not answer.",
+        ),
+        (
+            status(WatchState::Failed, Some(WatchReason::Unreachable), None),
+            Ko,
+            "The media server did not answer.",
+        ),
+    ] {
+        assert_eq!(status.sentence(Lang::En), sentence);
+        assert_eq!(operation_state(&status), state, "{sentence}");
+        for lang in [Lang::Es, Lang::Pt] {
+            let other = status.sentence(lang);
+            assert!(other != sentence && !other.contains(['{', '}']), "{other}");
+            assert!(!other.starts_with("media."), "{other}");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_latest_watch_of_a_title_is_read_by_who_asked_for_another_device() {
+    let (service, _, _) = service(Cinema {
+        shows: Shows::After(9),
+        ..with(&[tv("a"), tv("b")])
+    });
+    let (op, eve) = (who("op", Role::Operator), who("eve", Role::Operator));
+    let latest = |asker: &Asker, item: &str| service.media_watch_latest(asker, "films", item);
+    assert_eq!(latest(&op, "812"), None);
+    for player in ["a", "b"] {
+        let asked = service.media_watch(&op, None, "films", there(player));
+        let watch = asked.await.unwrap().watch;
+        let now = latest(&op, "812").unwrap();
+        assert_eq!(now.state, WatchState::Waiting);
+        assert_eq!(now.player.unwrap().id, player);
+        let end = ended(&service, &op, &watch).await;
+        assert_eq!(latest(&op, "812"), Some(end));
+    }
+    assert_eq!(latest(&op, "813"), None);
+    assert_eq!(latest(&eve, "812"), None);
+    assert_eq!(service.media_watch_latest(&op, "shelf", "812"), None);
+    // A device's own watch is read on that device only.
+    let own = service.media_watch(&eve, Some("d1"), "films", here(Some("a")));
+    own.await.unwrap();
+    assert_eq!(latest(&eve, "812"), None);
 }

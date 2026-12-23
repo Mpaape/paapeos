@@ -847,7 +847,7 @@ pub fn native() -> Vec<ActionSpec> {
             ..Native::operator(
                 MEDIA_WATCH,
                 "Watch on a player",
-                "Tell the media server's own application on a television or another device to play a title. If the player is not there yet, the server looks for it for a short while, and the operation ends when it plays or the time is over. It interrupts what that device shows: use it only when the person asked. Audited without the title's name, and limited.",
+                "Tell the media server's own application on a television or another device to play a title. If the player is not there yet, the server looks for it for a short while, and the operation ends when the title was seen playing there or the time is over; its detail says which, and a player that took the command without playing leaves its application open for the person to choose the title in. It interrupts what that device shows: use it only when the person asked. Audited without the title's name, and limited.",
             )
         }
         .spec(),

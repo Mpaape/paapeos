@@ -234,6 +234,9 @@ impl paapeos_core::ports::MediaProvider for MediaFixture {
             )),
         }
     }
+    async fn plays(&self, player: &str, item: &str) -> ProviderResult<bool> {
+        Ok((player, item) == ("p1", "2"))
+    }
     fn player_apps(&self) -> Vec<paapeos_core::media_players::PlayerApp> {
         vec![paapeos_core::media_players::PlayerApp {
             platform: "tizen".into(),
