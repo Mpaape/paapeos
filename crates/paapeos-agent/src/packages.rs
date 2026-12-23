@@ -183,6 +183,10 @@ pub(crate) async fn current(root: &Path) -> Option<PackageReport> {
         // Without lists it answers, and finds nothing.
         report.pending_unknown = pending.is_none() || report.lists_refreshed_at == 0;
         report.pending = pending.unwrap_or_default();
+    } else {
+        // A system that does not run here has nobody to ask, and what its
+        // database says is all there is.
+        report.pending_unknown = false;
     }
     Some(report)
 }
