@@ -7,10 +7,8 @@
 
 use super::{back, js, net, show, with, App, Band, Part, Place, Position};
 use crate::failure::{self as rules, Action, Outcome, Words};
-use crate::nav::Entry;
-use crate::page::{module_place, Item, Row, Shape};
+use crate::page::{Item, Row, Shape};
 use paapeos_core::failure::Report;
-use paapeos_core::model::Module;
 use paapeos_core::presentation::i18n::Lang;
 use wasm_bindgen_futures::spawn_local;
 
@@ -100,11 +98,7 @@ fn system() -> String {
 /// again in a while when it may pass by itself.
 pub(super) fn screen(app: &mut App, failure: &net::Failure) {
     let outcome = outcome(failure);
-    let (sentence, detail) = failure.words();
-    let said = match detail {
-        Some(detail) => format!("{sentence} {detail}"),
-        None => sentence,
-    };
+    let said = failure.said();
     let code = outcome.code();
     app.mark("busy", false);
     app.waiting = false;
@@ -152,10 +146,7 @@ fn draw(app: &mut App) {
     let (title, text) = match (shown.view, shown.outcome) {
         (View::Screen, Some(outcome)) => {
             let can_back = app.history.trail().nth(1).is_some();
-            let overview = Place::Screen(module_place(Module::Overview));
-            let can_status =
-                app.account.may_open(Entry::System) && *app.history.current() != overview;
-            shown.actions = rules::actions(outcome.kind(), can_back, can_status);
+            shown.actions = rules::actions(outcome.kind(), can_back);
             rules::says(lang(), outcome.kind(), &shown.report.place)
         }
         (View::Details, _) => {
@@ -273,7 +264,6 @@ pub(super) fn choose(action: Action, at: Position) {
         Action::Retry => show(),
         Action::Back => back(),
         Action::SignIn => open(Place::SignIn, at),
-        Action::Status => open(Place::Screen(module_place(Module::Overview)), at),
         Action::Details => {
             with(|app| turn(app, View::Details));
         }

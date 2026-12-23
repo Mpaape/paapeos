@@ -21,7 +21,7 @@ pub struct Settings {
     /// computer's stream with.
     pub stream_app: Option<String>,
     /// Whether the application opens on the diagnosis page (`start` is
-    /// `diagnosis`), with the home screen behind it.
+    /// `diagnosis`), with the home screen behind it. Nothing else opens it.
     pub start_at_diagnosis: bool,
     /// The device credential collected at sign-in, kept by the page in
     /// its own storage (never in a package or an address); sent as a
