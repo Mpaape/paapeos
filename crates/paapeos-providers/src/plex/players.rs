@@ -11,7 +11,7 @@ use paapeos_core::media_players::{Player, PlayerApp, PLATFORMS};
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use reqwest::{Method, Url};
 use serde_json::Value;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How long the server is given to bring the player's answer. It waits for
@@ -38,26 +38,21 @@ const APPS: [(&str, &str); 4] = [
     ("webos", "cdp-30"),
 ];
 
-/// The number of the last command, one for the whole process: a service that
-/// is set up again keeps its name, and its player remembers.
-static LAST_COMMAND: AtomicU64 = AtomicU64::new(0);
-
 /// The number of the next command. A player ignores one that is not above
 /// the last it took from the same controller, before a restart of this
 /// server too, so the numbers follow the clock, in milliseconds, and only
-/// grow.
+/// grow. One count serves the whole process: a service that is set up again
+/// keeps its name, and its player remembers.
 fn next_command() -> u64 {
+    static LAST: Mutex<u64> = Mutex::new(0);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| {
             u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
         });
-    let after = |last: u64| now.max(last.saturating_add(1));
-    LAST_COMMAND
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
-            Some(after(last))
-        })
-        .map_or(now, after)
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    *last = now.max(last.saturating_add(1));
+    *last
 }
 
 /// Where a player reaches the media server.
