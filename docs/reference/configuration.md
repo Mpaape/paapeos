@@ -911,7 +911,7 @@ Only in this file: nothing changed from paapeOS can change it.
 |---|---|---|---|
 | `enabled` | boolean | `true` | Whether the settings changed from paapeOS are read and new changes taken. Off, the server runs on the file with roster changes applied and the settings screens only read. |
 | `files_dir` | path | none | An absolute directory: a `token_file` or a `*_file` option set from paapeOS may name a file inside it. Unset, only the reference this file already gives the same service may be given again. |
-| `agents` | list of strings | `[]` | Names of agents' and apps' credentials that may change settings. Without it they read them only. |
+| `agents` | list of strings | `[]` | Names of agents' and apps' credentials that may change settings. Without it they read them only. What a rule of [`[access]`](#access) hides from one is not there for it to change. |
 
 ## `[people]`
 

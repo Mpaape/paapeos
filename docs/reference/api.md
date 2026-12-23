@@ -54,7 +54,9 @@ byte range, including suffix and open-ended ranges, and returns `206` or
 that a native player does not need the device bearer credential; only the
 separate playback cookie grants access to that one stream. The cookie
 expires after at most four hours, and stops authorizing bytes when the
-device session ends or another playback is started by the same device.
+device session ends or another playback is started by the same device. A
+change of settings ends it only when it concerns the entry of the source, the
+person, or a rule of access that names either.
 The source's credentials stay on the server. The initial implementation
 supports direct play of supported movie and episode files from Plex.
 

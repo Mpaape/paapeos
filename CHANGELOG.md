@@ -54,11 +54,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A form sent from a page that had expired says so and leads back to try again.
 - A page that holds a form no longer reloads by itself and loses what was being typed.
 - A task's last output is no longer lost when the server comes back at the very moment the agent gives up sending it: the report of how the task ended waits for the output, and goes without it only when the server answers everything else.
+- **Saving a setting no longer stops every film that is playing** ([#111](https://github.com/Mpaape/paapeos/issues/111)): a film ends only when the change concerns its media server, the person who watches, or a rule of access that names either.
 
 ### Security
 
 - **Look over your rules of access before upgrading** ([#111](https://github.com/Mpaape/paapeos/issues/111)): one that already says `operate` for a member or a viewer, or for the household, gave them no more than their role until now, and lets them act on that service from this version on. Write `read` where that is all you mean. A service added in Settings says `operate` for whoever added it.
 - An operator whose grant is limited to some capabilities of a service (`only`) no longer declares or applies that service's reach. One granted only `read` on a service is no longer offered buttons to postpone, skip, pin or restore the updates of what it runs, which were refused when pressed ([#111](https://github.com/Mpaape/paapeos/issues/111)).
+- **What a rule hides from an agent, the agent can no longer change** ([#111](https://github.com/Mpaape/paapeos/issues/111), [ADR 49](docs/adr/0049-access-to-services.md#what-a-rule-keeps-from-settings-the-audit-log-and-a-film)): one that `[settings] agents` names could change, disable or remove a service or an app hidden from it, and give itself access to it. It is now answered as if that did not exist. Operators who sign in themselves still administer everything.
+- The audit log and the answer of a change of settings no longer show the text of a rule of access, or of a change to a person, to viewers, clients and agents: they read that it changed, when and by whom ([#111](https://github.com/Mpaape/paapeos/issues/111)).
 - **A screen of an installed app is no longer shown to another person.** The answer an app gave one person was kept for its `refresh_seconds` and could be shown, in that time, to the next person who opened the same screen. It is now kept for whoever asked. Since 0.10.0; only apps that answer each person differently were affected.
 
 ## [0.14.0] - 2026-12-22

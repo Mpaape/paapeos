@@ -169,6 +169,35 @@ they may do, and who may already call `POST /api/v1/actions/{id}`. MCP's
 `tools/list` was never cut to what each role may run, and is not cut by rule
 either; a member's program is offered, there, only the tools opened to members.
 
+### What a rule keeps from settings, the audit log and a film
+
+**Hidden is not there for a change of settings either.** An operator
+administers the server in person, or with a client they use, also what they do
+not see. A program that `[settings] agents` lets change settings does not: a
+service, installed app or link hidden from it cannot be changed, disabled,
+removed, linked to a person or given a rule by it, and the answer is the one
+for an id nothing has, in the same words and after the same reading. Two things
+follow from that. An id is one name for the whole server, so adding a whole new
+service or app under a taken one is refused, and tells that it is taken. And
+going back to an older version leaves what is hidden from the program as it is
+now, and does not bring back a service that is gone and had a rule.
+
+**The text of a rule is for operators who are people.** A rule names people and
+what is private to them. As with the roster (ADR 44), only an operator signed in
+as a person reads a change of `access.*` or `people.*`, in the audit log and in
+the answer of the action, tried or made. Anybody else, their own client and
+agents included, reads that a setting changed, the family of its key (`access`,
+`people`), who changed it and when: neither its text nor the reason given. The
+filters of the log find nothing more than its reader is told.
+
+**A saved setting ends only the films it concerns.** A film that is playing is
+handed to the service with the new settings when all of this is as it was: the
+`[[services]]` entry of its source, whole; the person, still in the roster with
+the same generation and role; what they see of that source, with every rule that
+names the source or the person. Anything else ends it at once, and so does what
+cannot be told, such as a person who is in no roster. A film that ended does not
+start again when the setting is put back.
+
 ## Consequences
 
 - One function to read and to test for "who may". Changing what an operator
