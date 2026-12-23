@@ -3770,8 +3770,10 @@ dependencies = [
  "clap",
  "paapeos-core",
  "paapeos-provenance",
+ "resvg",
  "serde_json",
  "sha2",
+ "zip",
 ]
 
 [[package]]
