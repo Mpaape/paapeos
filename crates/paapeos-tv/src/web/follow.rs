@@ -86,9 +86,15 @@ fn not_there(failure: &net::Failure) -> bool {
     matches!(failure, net::Failure::Status(403 | 404, _))
 }
 
-/// The row of the home screen; `None` when there is nothing to show.
-pub(super) async fn home_row(server: &str, credential: Option<&str>) -> Option<Band> {
-    match ask(server, credential).await {
+/// The row of the home screen; `None` when there is nothing to show. An
+/// answer that comes once the home was left is dropped: the bar on the screen
+/// is another place's, and may not get an entry that was not drawn in it.
+pub(super) async fn home_row(shown: u32, server: &str, credential: Option<&str>) -> Option<Band> {
+    let answer = ask(server, credential).await;
+    if with(|app| app.shown != shown) != Some(false) {
+        return None;
+    }
+    match answer {
         Ok(following) => {
             take(server, &following);
             FRESH.with_borrow(|fresh| rules::home_row(&following, fresh, tr))
@@ -152,13 +158,16 @@ async fn watch(shown: u32, server: String, credential: Option<String>) {
                     Next::Back
                 }
                 Err(failure) => {
-                    // What is on the screen stays; with nothing on it, why.
-                    if app.drawn != app.shown {
+                    // What is on the screen stays, and the last line says how
+                    // old it is; with nothing on it, why.
+                    let wrong = |band: &Band| matches!(band, Band::Message { wrong: true, .. });
+                    if app.drawn != app.shown || app.bands.iter().any(wrong) {
                         let (text, detail) = failure.words();
                         let title = app.title.clone();
                         app.arrived(vec![message(&title, &text, detail, true)]);
                         app.say("");
                     } else {
+                        app.recalled = true;
                         app.stays();
                     }
                     Next::Wait
@@ -305,7 +314,7 @@ pub(super) fn ask_subtitle(source: String, language: String) {
     let Some(shown) = with(|app| app.shown) else {
         return;
     };
-    let Some(Some((url, body, credential))) = subtitling(shown, |state| {
+    let Some(Some((url, body, credential, before))) = subtitling(shown, |state| {
         let asked = state.listing.known().is_some_and(|known| {
             known
                 .asks
@@ -313,13 +322,15 @@ pub(super) fn ask_subtitle(source: String, language: String) {
                 .any(|ask| ask.code == language && ask.state == "searching")
         });
         (!asked).then(|| {
+            let before = state.listing.clone();
             state.listing.began(&source, &language);
             let url = format!(
                 "{}/api/v1/media/subtitles/{}",
                 state.server,
                 segment(&source)
             );
-            (url, state.work.ask(&language), state.credential.clone())
+            let body = state.work.ask(&language);
+            (url, body, state.credential.clone(), before)
         })
     }) else {
         return;
@@ -332,13 +343,16 @@ pub(super) fn ask_subtitle(source: String, language: String) {
             Ok((status, body)) => net::Failure::Status(status, body).words().0,
             Err(failure) => failure.words().0,
         };
-        // Not taken: the page goes back to what the server says.
+        // Not taken: the page goes back to what it said, then to what the
+        // server says now, when it does.
         let Some((server, credential, work)) = subtitling(shown, |state| {
+            state.listing = before;
             let (server, work) = (state.server.clone(), state.work.clone());
             (server, state.credential.clone(), work)
         }) else {
             return;
         };
+        redraw(shown);
         if let Ok(answer) = listing(&server, credential.as_deref(), &work).await {
             subtitling(shown, |state| state.listing = answer);
             redraw(shown);

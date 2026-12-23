@@ -34,7 +34,7 @@ pub(super) async fn load(shown: u32, server: &str, credential: Option<&str>) -> 
     };
     if bands.is_empty() {
         // The bar still says whether requests can be followed.
-        follow::home_row(server, credential).await;
+        follow::home_row(shown, server, credential).await;
         return false;
     }
     // The first time, what is known is drawn at once. Later the screen
@@ -43,7 +43,7 @@ pub(super) async fn load(shown: u32, server: &str, credential: Option<&str>) -> 
         draw(shown, bands.clone(), None);
     }
     let offered = follow::offered();
-    let asked = follow::home_row(server, credential).await;
+    let asked = follow::home_row(shown, server, credential).await;
     let playing = games::home_row(server, credential).await;
     if returning || asked.is_some() || playing.is_some() || offered != follow::offered() {
         let mut bands = bands;

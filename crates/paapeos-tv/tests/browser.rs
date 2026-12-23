@@ -45,6 +45,10 @@ enum Media {
     FilmHouse,
     /// A house whose server also follows requests and asks for subtitles.
     Following,
+    /// The same, whose requests wait for `/release`, and which takes no
+    /// request for a subtitle and says nothing of them after one. `/break`
+    /// makes what it says of requests unreadable.
+    Late,
 }
 
 /// What a server that follows requests has answered already.
@@ -52,6 +56,38 @@ enum Media {
 struct Told {
     requests: AtomicUsize,
     asked_subtitle: AtomicBool,
+    released: AtomicBool,
+    broken: AtomicBool,
+}
+
+/// The same routes of a server that is late, and refuses.
+fn late(path: &str, post: bool, told: &Told) -> Option<String> {
+    let started = Instant::now();
+    match path.split('?').next().unwrap_or(path) {
+        "/release" => {
+            told.released.store(true, Ordering::SeqCst);
+            return Some("{}".to_owned());
+        }
+        "/break" => {
+            told.broken.store(true, Ordering::SeqCst);
+            return Some("{}".to_owned());
+        }
+        "/api/v1/media/requests" => {
+            if told.broken.load(Ordering::SeqCst) {
+                return Some("no answer".to_owned());
+            }
+            while !told.released.load(Ordering::SeqCst) && started.elapsed() < PATIENCE {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        "/api/v1/media/subtitles/subs" if post => {
+            told.asked_subtitle.store(true, Ordering::SeqCst);
+            return None;
+        }
+        "/api/v1/media/subtitles" if told.asked_subtitle.load(Ordering::SeqCst) => return None,
+        _ => {}
+    }
+    following(path, post, told)
 }
 
 /// The routes of requests and subtitles, whose answers change with time.
@@ -153,6 +189,9 @@ fn answer(mut stream: TcpStream, dist: &Path, media: Media, posted: &Posted, tol
     let media = match path {
         _ if media == Media::Following => {
             following(path, line.starts_with("POST "), told).or_else(|| house::answer(path))
+        }
+        _ if media == Media::Late => {
+            late(path, line.starts_with("POST "), told).or_else(|| house::answer(path))
         }
         "/api/v1/media/home" if media == Media::FilmHouse => Some(house::home_with_a_film()),
         _ if media == Media::FilmHouse => {
@@ -1139,6 +1178,81 @@ fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
         document.contains("The TV tells you when it arrives.")
     });
     browser.on("item-10-0");
+}
+
+#[test]
+fn what_the_server_did_not_do_is_not_shown_as_done() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, posted) = serve(PathBuf::from(dist), Media::Late);
+    let mut browser = Browser::start(&chromium, "late");
+    let page = format!("http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}");
+    browser.open(&page);
+
+    // The home is left before the server says that it follows requests: the
+    // bar on the screen keeps meaning what it says.
+    browser.wait_for("the home", |document| {
+        document.contains("Continue watching")
+    });
+    browser.on("item-1-0");
+    browser.go(UP, "item-0-0");
+    for column in 1..4 {
+        browser.go(RIGHT, &format!("item-0-{column}"));
+    }
+    browser.press(ENTER);
+    browser.on("item-3-0");
+    get(port, "/release").expect("the requests are answered");
+    std::thread::sleep(Duration::from_secs(1));
+    browser.go(UP, "item-2-0");
+    browser.go(UP, "item-0-3");
+    browser.go(RIGHT, "item-0-4");
+    browser.press(ENTER);
+    browser.wait_for("the second menu", |document| {
+        document.contains(r#"data-place="more""#)
+    });
+
+    // Asking for a subtitle is refused, and nothing says it is searched for.
+    browser.open(&page);
+    browser.wait_for("the requests on the home", |document| {
+        document.contains("Requests on their way")
+    });
+    browser.on("item-1-0");
+    browser.go(RIGHT, "item-1-1");
+    browser.go(RIGHT, "item-1-2");
+    browser.press(ENTER);
+    browser.wait_for("the subtitles of the episode", |document| {
+        document.contains("Ask for Portuguese")
+    });
+    browser.on("item-1-0");
+    browser.go(DOWN, "item-4-0");
+    browser.press(ENTER);
+    eventually("the request for a subtitle", || {
+        (!posted.lock().expect("what was posted").is_empty()).then_some(())
+    });
+    browser.wait_for("the language to ask for again", |document| {
+        document.contains("Ask for Portuguese") && !document.contains("Searching for Portuguese")
+    });
+
+    // The requests cannot be read any more: what is shown says it is old.
+    browser.open(&page);
+    browser.wait_for("the requests on the home again", |document| {
+        document.contains("Requests on their way")
+    });
+    browser.on("item-1-0");
+    browser.go(UP, "item-0-0");
+    for column in 1..4 {
+        browser.go(RIGHT, &format!("item-0-{column}"));
+    }
+    browser.press(ENTER);
+    browser.wait_for("the requests", |document| {
+        document.contains("1 on the way, 1 with a problem")
+    });
+    get(port, "/break").expect("the requests break");
+    let old = browser.wait_for("that it is old", |document| {
+        document.contains("This is what it said before.")
+    });
+    assert!(old.contains("1 on the way, 1 with a problem"), "{old}");
 }
 
 /// A stand-in for what a television adds to a browser: enough to say whether
