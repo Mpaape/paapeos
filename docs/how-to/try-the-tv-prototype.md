@@ -1,11 +1,12 @@
 # Try the television prototype
 
 `crates/paapeos-tv` is a prototype of paapeOS on a Samsung television
-(Tizen): one WebAssembly module in Rust, a home screen of rows drawn from
-the server's blocks, and a diagnosis page. It exists to answer, on a real
-television, what [ADR 38](../adr/0038-television-client-on-tizen.md) could
-not confirm from documentation; [what one television showed](#what-one-television-showed)
-is below. This page builds it, opens it in a browser, packs it, and says how
+(Tizen): one WebAssembly module in Rust with what is done on a television,
+which is watching, asking for a title and playing, and a diagnosis page for
+who develops it. It began to answer, on a real television, what
+[ADR 38](../adr/0038-television-client-on-tizen.md) could not confirm from
+documentation; [what one television showed](#what-one-television-showed) is
+below. This page builds it, opens it in a browser, packs it, and says how
 the package is signed and installed with Samsung's tools.
 
 ## Build the module
@@ -130,9 +131,14 @@ the server with the device's credential, in groups; the package holds none.
 A title without a picture shows its name in its place.
 
 The bar on top names the places: Home, the first four libraries by their own
-names, Search and More. Up from the first row reaches it, down goes back to
-where focus was. The place you are in is underlined. More holds Apps,
-Activity, System and Diagnosis, and Library when there are more than four.
+names and Search. With more than four libraries, **Library** comes after them
+and shows them all. Up from the first row reaches the bar, down goes back to
+where focus was. The place you are in is underlined. A place your account may
+not open is not there.
+
+The gear at the right end is [this television](#this-television). Services,
+apps of the platform, activity and the system are not on the television: they
+are in the shell, the portal, the Android client and the terminal.
 
 A series is one page: what to watch next first, its seasons, and under them
 the episodes of the one chosen, each with its length, the point reached and a
@@ -141,7 +147,19 @@ centre key on another season shows it. A film or an episode is watched at
 once; **Details** on the home shows its page.
 
 A server without these answers (`GET /api/v1/media/home` is not there) has
-the home of before: its libraries and the first films, as text.
+the same home made of its catalogue: a shelf for each library, without
+pictures, and the first title presented large. A house without a media
+server, or with none this person may open, says so in a sentence, with who
+can change it.
+
+## This television
+
+The gear shows who is signed in, the address of the house (no other place of
+the application shows it) and the version. **Sign out of this television**
+asks first, and starts at **Stay**. Signing out forgets the credential on the
+television at once and ends its session on the server. When the server does
+not end it, the television says so: remove it under Devices, in the shell or
+the portal. Then the television shows a new code, for whoever signs in next.
 
 ## Watch a title
 
@@ -179,7 +197,7 @@ Over a film played here, the centre key pauses and shows
 the controls: the time, back and forward, and the sound and subtitles by
 name; left and right jump, and the remote's play, pause, back and forward
 keys work as well. Return hides the controls, then stops playback, and
-restores the selected title. Open **More → Activity** for queues and request status.
+restores the selected title. Queues are in the shell and the portal.
 The server reads the original file in ranges. Decoding happens on the
 device, with no server transcoding. On Tizen the native player handles
 tracks. In a browser, use the TV page on the same HTTPS origin as the
@@ -202,8 +220,8 @@ the visual shell, which keeps groups, search and pinned apps separate.
 
 A person whom a [rule of access](../reference/configuration.md#access) grants
 `operate` on the request service asks from their own television, a member
-too, with nothing else to set. A member's television offers the library, the
-title search and the diagnosis, and shows only what a rule grants them.
+too, with nothing else to set. A member's television shows only what a rule
+grants them.
 
 The older way still works: an operator may grant only this write to a viewer
 device. Set
@@ -287,8 +305,11 @@ the last check opens the other application by intent.
 
 ## What to photograph
 
-Open **More → Diagnosis** from the home screen and move up and down a few times
-first, so the frame counter has something to count. Each line is a check:
+No key opens the diagnosis page: a package made for it starts there. Copy
+`crates/paapeos-tv/app`, write `diagnosis` as the content of the element
+`paapeos-start` in the copy's `index.html`, and pack with `--app` naming the
+copy; in a browser, `?start=diagnosis` does the same. Move up and down a few
+times first, so the frame counter has something to count. Each line is a check:
 
 | Check | What it answers |
 |---|---|
