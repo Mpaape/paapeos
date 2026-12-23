@@ -136,11 +136,11 @@ pub fn may_open(id: &str, refused: Option<&str>) -> bool {
 
 /// Why the application did not open, from the television's error.
 #[must_use]
-pub fn unopened(why: String) -> Why {
-    if not_found(&why) {
+pub fn unopened(why: &str) -> Why {
+    if not_found(why) {
         Why::NotInstalled
     } else {
-        Why::Refused(why)
+        Why::Refused
     }
 }
 
@@ -187,8 +187,33 @@ pub enum Why {
     NoApplication,
     /// The application is not installed here.
     NotInstalled,
-    /// The television would not open it, in its own words.
-    Refused(String),
+    /// The television would not open it.
+    Refused,
+}
+
+/// Whether a film can play inside paapeOS on this device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Inside {
+    /// It can be tried.
+    Ready,
+    /// The television gives the page no player.
+    NoPlayer,
+    /// The house is not at a secure address, and hands no film out.
+    Insecure,
+}
+
+/// Says it for the house at `server`: `player` is the television's own, and
+/// `android` the host of an Android television, whose page has none. Any
+/// other page is a browser's, which plays by itself.
+#[must_use]
+pub fn inside(server: &str, player: bool, android: bool) -> Inside {
+    if android && !player {
+        Inside::NoPlayer
+    } else if server.starts_with("https://") {
+        Inside::Ready
+    } else {
+        Inside::Insecure
+    }
 }
 
 /// What to do with a chosen film.
@@ -302,22 +327,38 @@ pub fn refused_words(reason: Option<&str>, application: &str, tr: Tr) -> String 
     of(sentence, application)
 }
 
-/// What the screen says when the server no longer keeps the request: it does
-/// for some minutes only, and a film is longer.
+/// What somebody whose house is not at a secure address reads, where that is
+/// needed.
 #[must_use]
-pub fn forgotten_words(application: &str, tr: Tr) -> String {
-    of(tr.watch_forgotten, application)
+pub fn insecure(tr: Tr) -> &'static str {
+    tr.insecure_house
 }
 
-/// Why the film plays here, as the screen says it. What the television said
-/// of an application it did not open is not for the household.
+/// Why a film does not play on this television at all, and what to do: not
+/// in the application because of `why`, and not inside paapeOS either. `None`
+/// when `inside` could have been, and only failed: its own reason is said.
+#[must_use]
+pub fn nowhere(why: Option<&Why>, inside: Inside, application: &str, tr: Tr) -> Option<String> {
+    let words = match (why, inside) {
+        (Some(Why::NotInstalled), _) => tr.install_to_watch,
+        (Some(Why::Refused), _) => tr.open_it_yourself,
+        (_, Inside::Ready) => return None,
+        (_, Inside::Insecure) => insecure(tr),
+        (Some(Why::NotOffered), Inside::NoPlayer) => tr.house_cannot_open_films,
+        (_, Inside::NoPlayer) => tr.does_not_play_here_yet,
+    };
+    Some(words.replace("{application}", application))
+}
+
+/// Why the film plays here, as the screen says it over the film: only once
+/// it does.
 #[must_use]
 pub fn why_words(why: &Why, application: &str, tr: Tr) -> String {
     let sentence = match why {
         Why::NotOffered => tr.here_not_offered,
         Why::NoApplication => tr.here_no_application,
         Why::NotInstalled => tr.here_not_installed,
-        Why::Refused(_) => tr.here_not_opened,
+        Why::Refused => tr.here_not_opened,
     };
     of(sentence, application)
 }
@@ -511,12 +552,6 @@ mod tests {
             assert!(!pt.is_empty() && pt != en && !pt.contains('{'), "{pt}");
             assert_eq!(status.several(), sentence.starts_with("Which"));
         }
-        let [en, pt] = [EN, PT].map(|tr| forgotten_words("Films", tr));
-        assert!(
-            en.starts_with("Films was opened.") && !en.contains("playing"),
-            "{en}"
-        );
-        assert!(pt.starts_with("O Films foi aberto."), "{pt}");
         // A state this build does not know is not read as another.
         assert!(serde_json::from_str::<Status>(r#"{"state":"paused"}"#).is_err());
         // Nothing to choose from is no question.
@@ -570,9 +605,8 @@ mod tests {
         assert!(!may_open("3201500000000", Some("SecurityError: no")));
         assert!(!may_open("3201500000000", Some("NotFoundErrors")));
         assert!(!may_open("", unknown));
-        assert_eq!(unopened(no_match.into()), Why::NotInstalled);
-        let other = "UnknownError: busy".to_owned();
-        assert_eq!(unopened(other.clone()), Why::Refused(other));
+        assert_eq!(unopened(no_match), Why::NotInstalled);
+        assert_eq!(unopened("UnknownError: busy"), Why::Refused);
     }
 
     #[test]
@@ -591,13 +625,60 @@ mod tests {
                 "Films is not installed on this television: playing here.",
             ),
             (
-                Why::Refused("UnknownError".into()),
+                Why::Refused,
                 "Films did not open on this television: playing here.",
             ),
         ] {
             let [en, pt] = [EN, PT].map(|tr| why_words(&why, "Films", tr));
             assert_eq!(en, sentence);
             assert!(pt.contains("reproduzindo aqui"), "{pt}");
+        }
+    }
+
+    #[test]
+    fn a_film_plays_inside_paapeos_only_where_it_can() {
+        let house = "https://paapeos.example.org";
+        assert_eq!(inside(house, true, false), Inside::Ready);
+        assert_eq!(inside(house, false, false), Inside::Ready, "a browser");
+        assert_eq!(inside(house, false, true), Inside::NoPlayer);
+        let plain = "http://192.0.2.7";
+        assert_eq!(inside(plain, true, false), Inside::Insecure);
+        assert_eq!(inside(plain, false, true), Inside::NoPlayer);
+    }
+
+    #[test]
+    fn a_film_that_plays_nowhere_has_one_sentence_with_what_to_do() {
+        let every = [
+            Why::NotOffered,
+            Why::NoApplication,
+            Why::NotInstalled,
+            Why::Refused,
+        ];
+        for why in &every {
+            for inside in [Inside::NoPlayer, Inside::Insecure] {
+                let words = nowhere(Some(why), inside, "Films", EN).expect("a sentence");
+                assert!(!words.contains("playing here"), "{words}");
+                assert!(!words.contains('{'), "{words}");
+            }
+        }
+        assert_eq!(
+            nowhere(Some(&Why::NotInstalled), Inside::NoPlayer, "Films", EN).as_deref(),
+            Some(
+                "Films is not installed on this television. Install it from the television's \
+                 store to watch."
+            )
+        );
+        // It could play here, and only failed: the failure has its own words,
+        // unless something can be done about the application.
+        for (why, said) in [
+            (None, false),
+            (Some(&Why::NoApplication), false),
+            (Some(&Why::NotOffered), false),
+            (Some(&Why::NotInstalled), true),
+            (Some(&Why::Refused), true),
+        ] {
+            let words = nowhere(why, Inside::Ready, "Films", EN);
+            assert_eq!(words.is_some(), said, "{why:?}");
         }
     }
 

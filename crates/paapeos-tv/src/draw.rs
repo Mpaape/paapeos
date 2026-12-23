@@ -59,6 +59,9 @@ pub struct Tab {
     pub here: bool,
     /// How it looks.
     pub look: Look,
+    /// The source and the library it leads to: two media servers may each
+    /// have one of the same name.
+    pub library: Option<(String, String)>,
 }
 
 /// How a place looks in the bar.
@@ -81,7 +84,7 @@ pub enum Look {
 pub struct Facts {
     /// Who it is about; empty for nobody.
     pub name: String,
-    /// A line under the name.
+    /// A line under the name, or in its place when it is about nobody.
     pub note: String,
     /// What each fact is, and the fact.
     pub facts: Vec<(String, String)>,
@@ -166,8 +169,10 @@ pub fn same_place(before: &[Band], after: &[Band], column: usize) -> Option<usiz
     let (Some(Band::Bar(before)), Some(Band::Bar(after))) = (before.first(), after.first()) else {
         return None;
     };
-    let name = &before.get(column)?.name;
-    after.iter().position(|tab| tab.name == *name)
+    let was = before.get(column)?;
+    after
+        .iter()
+        .position(|tab| tab.name == was.name && tab.library == was.library)
 }
 
 /// The pictures a screen needs, each with the id of its element. The one
@@ -370,6 +375,10 @@ fn facts_html(out: &mut String, id: &str, facts: &Facts) {
         tag(out, "h2", "", &facts.name);
         tag(out, "p", "", &facts.note);
         out.push_str("</div></div>");
+    } else if !facts.note.is_empty() {
+        out.push_str(r#"<div class="who">"#);
+        tag(out, "h2", "", &facts.note);
+        out.push_str("</div>");
     }
     out.push_str("<dl>");
     for (name, value) in &facts.facts {
@@ -859,6 +868,16 @@ mod tests {
         assert_eq!(same_place(&[bands[0].clone()], &bands[1..], 0), None);
         let without = [Band::Bar(vec![tab("Home"), tab("Search")])];
         assert_eq!(same_place(&bands, &without, 2), Some(1));
+        // Two media servers, each with its films.
+        let of = |source: &str| Tab {
+            library: Some((source.into(), "1".into())),
+            ..tab("Films")
+        };
+        let two = [Band::Bar(vec![tab("Home"), of("a"), of("b")])];
+        assert_eq!(same_place(&two, &two, 2), Some(2));
+        let one = [Band::Bar(vec![tab("Home"), of("b")])];
+        assert_eq!(same_place(&two, &one, 2), Some(1));
+        assert_eq!(same_place(&two, &one, 1), None);
     }
 
     #[test]

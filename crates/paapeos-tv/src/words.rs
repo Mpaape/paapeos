@@ -292,6 +292,25 @@ table! {
     lang_de: "German", "Alemán", "Alemão";
     lang_it: "Italian", "Italiano", "Italiano";
     lang_ja: "Japanese", "Japonés", "Japonês";
+    nothing_is_open_to_you: "Nothing here is open to you yet.", "Aquí todavía no hay nada abierto para ti.", "Nada aqui está aberto para você ainda.";
+    can_be_changed_in_settings: "Whoever looks after the house can change that in the settings of paapeOS, on a phone or a computer.", "Quien cuida la casa puede cambiarlo en los ajustes de paapeOS, en un teléfono o un ordenador.", "Quem cuida da casa pode mudar isso nos ajustes do paapeOS, em um celular ou computador.";
+    can_add_a_media_server: "Whoever looks after the house can add a media server in the settings of paapeOS, on a phone or a computer.", "Quien cuida la casa puede añadir un servidor multimedia en los ajustes de paapeOS, en un teléfono o un ordenador.", "Quem cuida da casa pode adicionar um servidor de mídia nos ajustes do paapeOS, em um celular ou computador.";
+    download_went_wrong: "something went wrong with the download.", "algo salió mal con la descarga.", "algo deu errado com o download.";
+    not_found_yet: "it was not found yet.", "todavía no se encontró.", "ainda não foi encontrado.";
+    ask_why: "Ask whoever looks after the house why.", "Pregunta el motivo a quien cuida la casa.", "Pergunte o motivo a quem cuida da casa.";
+    wait_or_ask: "You can wait, or ask whoever looks after the house.", "Puedes esperar o avisar a quien cuida la casa.", "Dá para esperar ou chamar quem cuida da casa.";
+    check_the_name: "See whether the title is written as it is called.", "Mira si el nombre está escrito como se llama el título.", "Veja se o nome está escrito como o título se chama.";
+    nobody_signed_in: "Nobody is signed in on this television", "Nadie entró en esta TV", "Ninguém entrou nesta TV";
+    insecure_house: "This television was set up without the house's secure address. Whoever looks after the house has to install paapeOS here again.", "Esta TV se preparó sin la dirección segura de la casa. Quien cuida la casa tiene que instalar paapeOS aquí otra vez.", "Esta TV foi preparada sem o endereço seguro da casa. Quem cuida da casa precisa instalar o paapeOS aqui de novo.";
+    install_to_watch: "{application} is not installed on this television. Install it from the television's store to watch.", "{application} no está instalado en esta TV. Instálalo desde la tienda de la TV para ver.", "O {application} não está instalado nesta TV. Instale pela loja da TV para assistir.";
+    open_it_yourself: "{application} did not open. Open it from the television's own menu and choose the title there.", "{application} no se abrió. Ábrelo desde el menú de la TV y elige el título allí.", "O {application} não abriu. Abra pelo menu da própria TV e escolha o título nele.";
+    house_cannot_open_films: "This house cannot open films on this television yet. Whoever looks after the house can update paapeOS.", "Esta casa todavía no puede abrir películas en esta TV. Quien cuida la casa puede actualizar paapeOS.", "Esta casa ainda não consegue abrir filmes nesta TV. Quem cuida da casa pode atualizar o paapeOS.";
+    does_not_play_here_yet: "This does not play on this television yet. Watch it on a phone or a computer.", "Esto todavía no se reproduce en esta TV. Míralo en un teléfono o un ordenador.", "Isto ainda não passa nesta TV. Assista em um celular ou computador.";
+    could_not_do_that: "The television could not do that now.", "La TV no pudo hacer eso ahora.", "A TV não conseguiu fazer isso agora.";
+    get_a_new_code: "Get a new code", "Pedir otro código", "Pedir outro código";
+    open_address_and_type: "On a phone where you use paapeOS, open {address} and type this code.", "En un teléfono donde uses paapeOS, abre {address} y escribe este código.", "Em um celular em que você usa o paapeOS, abra {address} e digite este código.";
+    code_lasts_minutes: "The code lasts {n} min.", "El código vale {n} min.", "O código vale por {n} min.";
+    sign_in_to_ask: "Titles are asked for by somebody signed in: see This television.", "Solo quien entró puede pedir títulos: mira en Esta TV.", "Só quem entrou pode pedir títulos: veja em Esta TV.";
 }
 
 /// The sentences of a language.

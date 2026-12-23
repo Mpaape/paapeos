@@ -85,12 +85,26 @@ pub struct Followed {
     pub eta_secs: Option<u64>,
     /// Why it is not moving.
     pub reason: Option<String>,
-    /// The manager's own sentence.
-    pub detail: Option<String>,
     /// Who asked.
     pub asked_by: Option<String>,
     /// What opens it.
     pub open: Option<Open>,
+}
+
+impl Open {
+    fn page(&self, title: &str) -> Leads {
+        Leads::Title {
+            source: self.source.clone(),
+            item: self.item.clone(),
+            title: title.to_owned(),
+        }
+    }
+}
+
+/// What is said of a title that arrived, when the server does not know what
+/// opens it.
+fn in_its_library(tr: Tr) -> String {
+    tr.it_is_in_the_house_find.to_owned()
 }
 
 impl Followed {
@@ -183,8 +197,8 @@ fn why(reason: Option<&str>, tr: Tr) -> Option<&'static str> {
     Some(match reason? {
         "stalled" => tr.the_download_stopped,
         "import_blocked" => tr.it_arrived_and_could_not_be,
-        "client_error" => tr.the_download_program_reported_an_error,
-        "no_release" => tr.no_release_was_found_yet,
+        "client_error" => tr.download_went_wrong,
+        "no_release" => tr.not_found_yet,
         _ => return None,
     })
 }
@@ -244,25 +258,20 @@ fn tile(item: &Followed, tr: Tr) -> Item {
     }
     let meta = meta.join(" · ");
     let mut lines = Vec::new();
-    lines.extend(item.detail.clone());
     if item.wrong() {
         lines.push(
             if item.state == Progress::Declined {
-                tr.ask_the_houses_operator_why
+                tr.ask_why
             } else {
-                tr.you_can_wait_or_ask_the
+                tr.wait_or_ask
             }
             .to_owned(),
         );
     } else if item.arrived() && item.open.is_none() {
-        lines.push(tr.it_is_in_the_house_find.to_owned());
+        lines.push(in_its_library(tr));
     }
     let leads = match &item.open {
-        Some(open) if item.arrived() => Leads::Title {
-            source: open.source.clone(),
-            item: open.item.clone(),
-            title: item.title.clone(),
-        },
+        Some(open) if item.arrived() => open.page(&item.title),
         _ => Leads::Nowhere,
     };
     let percent = (item.state == Progress::Downloading)
@@ -696,6 +705,31 @@ pub struct Found {
     pub summary: String,
     /// `available`, `requested`, `partial`, `missing` or `unknown`.
     pub state: String,
+    /// What opens it, when it is in the house and the server knows.
+    #[serde(default)]
+    pub open: Option<Open>,
+}
+
+/// Whether what a person asks for may be sent to the house at `server`: over
+/// a secure connection, or to this very device.
+#[must_use]
+pub fn may_ask(server: &str) -> bool {
+    let host = |rest: &str| rest.split(['/', ':']).next().unwrap_or_default().to_owned();
+    server.starts_with("https://")
+        || server
+            .strip_prefix("http://")
+            .is_some_and(|rest| matches!(host(rest).as_str(), "127.0.0.1" | "localhost"))
+}
+
+/// What a house without a request manager answers to a search.
+#[must_use]
+pub fn no_asking(tr: Tr) -> Band {
+    Band::Message {
+        title: String::new(),
+        text: tr.titles_cannot_be_asked_for_in.to_owned(),
+        detail: None,
+        wrong: false,
+    }
 }
 
 /// How many answers stand under the best one: what the row has room for.
@@ -716,6 +750,15 @@ fn found(source: &str, entry: &Found, can_request: bool, tr: Tr) -> Item {
     } else {
         tr.film
     };
+    let here = matches!(entry.state.as_str(), "available" | "partial");
+    let open = entry.open.as_ref().filter(|_| here);
+    let mut lines: Vec<String> = Some(entry.summary.clone())
+        .filter(|summary| !summary.is_empty())
+        .into_iter()
+        .collect();
+    if here && open.is_none() {
+        lines.push(in_its_library(tr));
+    }
     let meta: Vec<&str> = [kind, &entry.year, status]
         .into_iter()
         .filter(|word| !word.is_empty())
@@ -724,11 +767,10 @@ fn found(source: &str, entry: &Found, can_request: bool, tr: Tr) -> Item {
         title: entry.title.clone(),
         eyebrow: Some(entry.year.clone()).filter(|year| !year.is_empty()),
         subtitle: Some(format!("{kind} · {status}")),
-        lines: Some(entry.summary.clone())
-            .filter(|summary| !summary.is_empty())
-            .into_iter()
-            .collect(),
-        leads: if can {
+        lines,
+        leads: if let Some(open) = open {
+            open.page(&entry.title)
+        } else if can {
             Leads::Request {
                 source: source.to_owned(),
                 id: entry.id,
@@ -739,7 +781,10 @@ fn found(source: &str, entry: &Found, can_request: bool, tr: Tr) -> Item {
         },
         standing: Some(Box::new(Standing {
             meta: meta.join(" · "),
-            button: can.then(|| tr.request.to_owned()),
+            button: match open {
+                Some(_) => Some(tr.open.to_owned()),
+                None => can.then(|| tr.request.to_owned()),
+            },
             time: can.then(|| tr.the_tv_tells_you_when_it.to_owned()),
             ..Standing::default()
         })),
@@ -751,13 +796,16 @@ fn found(source: &str, entry: &Found, can_request: bool, tr: Tr) -> Item {
 /// the managers that did not answer.
 #[must_use]
 pub fn answers(search: &Search, tr: Tr) -> Vec<Band> {
+    if search.sources.is_empty() {
+        return vec![no_asking(tr)];
+    }
     let mut items = Vec::new();
     let mut failures = Vec::new();
     for source in &search.sources {
         match &source.error {
-            Some(error) => failures.push(Band::Message {
+            Some(_) => failures.push(Band::Message {
                 title: source.name.clone(),
-                text: error.clone(),
+                text: tr.it_is_not_answering_now.to_owned(),
                 detail: None,
                 wrong: true,
             }),
@@ -781,7 +829,7 @@ pub fn answers(search: &Search, tr: Tr) -> Vec<Band> {
     } else if failures.is_empty() {
         bands.push(Band::Message {
             title: tr.no_results.to_owned(),
-            text: tr.check_the_title_or_the_request.to_owned(),
+            text: tr.check_the_name.to_owned(),
             detail: None,
             wrong: false,
         });
@@ -964,11 +1012,11 @@ mod tests {
         );
         assert_eq!(
             say("failed", json!({"reason":"client_error"}), en),
-            "Failed: the download program reported an error."
+            "Failed: something went wrong with the download."
         );
         assert_eq!(
             say("stuck", json!({"reason":"no_release"}), en),
-            "Stuck: no release was found yet."
+            "Stuck: it was not found yet."
         );
         assert_eq!(
             say("declined", json!({"reason":"declined"}), en),
@@ -1022,7 +1070,8 @@ mod tests {
         assert_eq!(row.items()[3].leads, Leads::Nowhere);
         assert_eq!(
             row.items()[3].lines,
-            ["No peers.", "You can wait, or ask the house's operator."]
+            ["You can wait, or ask whoever looks after the house."],
+            "and not the manager's own sentence"
         );
         let many: Vec<_> = (0..12)
             .map(|n| request(&n.to_string(), "asked", json!({})))
@@ -1156,13 +1205,78 @@ mod tests {
                 "Film · Can be asked for",
             ]
         );
-        assert!(matches!(&bands[2], Band::Message { wrong: true, .. }));
-        let nothing: Search = serde_json::from_value(json!({"can_request": false, "sources": []}))
+        let Band::Message { text, wrong, .. } = &bands[2] else {
+            panic!("{:?}", bands[2]);
+        };
+        assert_eq!((text.as_str(), *wrong), ("It is not answering now.", true));
+    }
+
+    #[test]
+    fn a_search_that_nobody_could_answer_does_not_blame_the_spelling() {
+        let search = |sources: Value| -> Search {
+            serde_json::from_value(json!({"can_request": false, "sources": sources}))
+                .expect("the server's answer")
+        };
+        assert_eq!(answers(&search(json!([])), en), [no_asking(en)]);
+        let looked = json!([{"id": "asks", "name": "Requests", "error": null, "items": []}]);
+        let [Band::Message { title, .. }] = &answers(&search(looked), en)[..] else {
+            panic!("one sentence");
+        };
+        assert_eq!(title, "No results");
+    }
+
+    #[test]
+    fn a_title_found_in_the_house_opens_there() {
+        let found = |state: &str, open: Value| {
+            let entry = json!({"id": 1, "kind": "movie", "title": "A Film", "year": "2024",
+                               "summary": "About it.", "state": state, "open": open});
+            let search = serde_json::from_value(json!({"can_request": true, "sources": [
+                {"id": "asks", "name": "Requests", "error": null, "items": [entry]}]}))
             .expect("the server's answer");
+            answers(&search, en)[0].items()[0].clone()
+        };
+        let there = json!({"source": "films", "item": "123"});
+        for state in ["available", "partial"] {
+            let item = found(state, there.clone());
+            assert_eq!(
+                item.leads,
+                Leads::Title {
+                    source: "films".into(),
+                    item: "123".into(),
+                    title: "A Film".into()
+                }
+            );
+            let button = item.standing.expect("a card").button;
+            assert_eq!(button.as_deref(), Some("Open"));
+            // Without what opens it, where to look.
+            let item = found(state, Value::Null);
+            assert_eq!(item.leads, Leads::Nowhere);
+            assert_eq!(item.lines[1], "It is in the house: find it in its library.");
+        }
         assert!(matches!(
-            &answers(&nothing, en)[..],
-            [Band::Message { wrong: false, .. }]
+            found("missing", there).leads,
+            Leads::Request { .. }
         ));
+    }
+
+    #[test]
+    fn a_request_goes_over_a_secure_connection_or_stays_on_this_device() {
+        for server in [
+            "https://paapeos.example.org",
+            "http://127.0.0.1:8080",
+            "http://localhost",
+        ] {
+            assert!(may_ask(server), "{server}");
+        }
+        for server in [
+            "http://paapeos.example.org",
+            "http://192.0.2.7:8080",
+            "http://localhost.example.org",
+            "http://127.0.0.1.example.org",
+            "",
+        ] {
+            assert!(!may_ask(server), "{server}");
+        }
     }
 
     #[test]

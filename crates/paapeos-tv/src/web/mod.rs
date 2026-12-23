@@ -25,7 +25,7 @@ use crate::draw::{self, Band, Look, Tab};
 use crate::failure::{Action, Steps};
 use crate::focus::{self, Focus, Key, Outcome, Position};
 use crate::media::{Control, Target as MediaTarget};
-use crate::nav::{Account, Back, Entry, History};
+use crate::nav::{self, Account, Back, Entry, History, Whoami};
 use crate::page::{Leads, Part, Shape};
 use crate::player::{Controls, Press};
 use crate::settings::Settings;
@@ -121,9 +121,6 @@ fn speak(document: &Document, package: Option<&str>) {
     }
 }
 
-/// How many libraries the bar of places has room for.
-const LIBRARIES: usize = 4;
-
 /// What an entry of the bar says, and where it leads.
 fn offer(entry: Entry) -> (&'static str, Place) {
     match entry {
@@ -141,6 +138,8 @@ struct App {
     settings: Settings,
     /// What the signed-in account may open, as far as the server said.
     account: Account,
+    /// Where each entry of the bar on the screen leads.
+    offered: Vec<Place>,
     /// The libraries the server named, for the bar of places.
     libraries: Vec<Library>,
     /// The server said that it has nothing for this account to watch.
@@ -369,20 +368,28 @@ impl App {
     /// The entries of the bar of places, with where each leads.
     fn places(&self) -> Vec<(Tab, Place)> {
         let mut places = Vec::new();
+        let games = games::OFFERED && self.account.may_open(Entry::Games);
+        let requests = follow::offered() && self.account.may_open(Entry::Requests);
+        let others = usize::from(games) + usize::from(requests);
+        let named = nav::named(self.libraries.len(), others);
+        let nobody = self.account.who().is_some_and(Whoami::nobody);
         for entry in self.account.bar() {
             match entry {
-                Entry::Library if self.nothing_to_watch => {}
+                // Nor is there any library to open before somebody signs in.
+                Entry::Library
+                    if self.nothing_to_watch || (nobody && self.libraries.is_empty()) => {}
                 Entry::Library if !self.libraries.is_empty() => {
-                    for library in self.libraries.iter().take(LIBRARIES) {
+                    for library in self.libraries.iter().take(named) {
                         let tab = Tab {
                             name: library.title.clone(),
                             look: Look::Library,
+                            library: Some((library.source.clone(), library.library.clone())),
                             ..Tab::default()
                         };
                         places.push((tab, Place::Media(library.target())));
                     }
                     // Those there is no room for are with all of them.
-                    if self.libraries.len() > LIBRARIES {
+                    if self.libraries.len() > named {
                         let (name, place) = offer(entry);
                         let name = name.to_owned();
                         places.push((
@@ -394,8 +401,8 @@ impl App {
                         ));
                     }
                 }
-                Entry::Games if !games::OFFERED => {}
-                Entry::Requests if !follow::offered() => {}
+                Entry::Games if !games => {}
+                Entry::Requests if !requests => {}
                 entry => {
                     let (name, place) = offer(entry);
                     let tab = Tab {
@@ -516,6 +523,7 @@ impl App {
         let lengths = draw::lengths(&bands);
         let in_bar = self.focus.position().filter(|_| self.focus.in_bar());
         let same = in_bar.and_then(|at| draw::same_place(&self.bands, &bands, at.column));
+        self.offered = self.places().into_iter().map(|(_, place)| place).collect();
         self.bands = bands;
         self.drawn = self.shown;
         self.waiting = false;
@@ -709,21 +717,12 @@ impl App {
             return self.lead(item, band.at_once());
         }
         match band {
-            // By its name: what the account may open may have changed since
-            // the bar was drawn, and the bar means what it says.
-            Band::Bar(tabs) => tabs
+            // As it was drawn: what the server said since may change it.
+            Band::Bar(_) => self
+                .offered
                 .get(at.column)
-                .and_then(|chosen| {
-                    self.places()
-                        .into_iter()
-                        .find(|(tab, _)| tab.name == chosen.name)
-                })
-                .map_or(Act::Nothing, |(_, place)| Act::Turn(place)),
+                .map_or(Act::Nothing, |place| Act::Turn(place.clone())),
             Band::Check(check) => Act::Run(check.probe),
-            // A live or queued request already has a polling task.
-            Band::Message { wrong: true, .. } if *self.history.current() == Place::SignIn => {
-                Act::Retry
-            }
             _ => Act::Nothing,
         }
     }
@@ -746,6 +745,8 @@ impl App {
             write @ (Leads::Type(_) | Leads::Erase | Leads::Clear) => Act::Write(write.clone()),
             Leads::Subtitle { source, language } => Act::Subtitle(source.clone(), language.clone()),
             Leads::Back => Act::Back,
+            Leads::SignIn if *self.history.current() == Place::SignIn => Act::Retry,
+            Leads::SignIn => Act::Go(Place::SignIn),
             Leads::SignOut if *self.history.current() == Place::SigningOut => Act::SignOut,
             Leads::SignOut => Act::Go(Place::SigningOut),
             Leads::Request { .. } | Leads::Media(MediaTarget::Film { .. })
@@ -992,7 +993,7 @@ fn open_film(shown: u32, server: &str, title: &str, answer: Result<Vec<Band>, ne
                 sign_out(app, server);
                 Next::SignIn
             }
-            // Why the film cannot play here, in its own words.
+            // Why the film did not play here, in the player's own words.
             Err(net::Failure::Unreadable(why)) => Next::Refused(why),
             Err(failure) => Next::Refused(failure::line(app.place_name(), &failure)),
         }
@@ -1004,7 +1005,7 @@ fn open_film(shown: u32, server: &str, title: &str, answer: Result<Vec<Band>, ne
         }
         Some(Next::SignIn) => show(),
         Some(Next::Refused(why)) => {
-            let why = watch::with_reason(why);
+            let why = watch::failed_here(why);
             back();
             with(|app| app.say(&why));
         }
@@ -1013,11 +1014,15 @@ fn open_film(shown: u32, server: &str, title: &str, answer: Result<Vec<Band>, ne
 }
 
 /// Forgets a credential the server no longer accepts, with what was known of
-/// its account, and goes to the code screen.
+/// its account and what it searched for, and goes to the code screen.
 fn sign_out(app: &mut App, server: &str) {
     app.settings.credential = None;
     app.account = Account::default();
+    app.account.signed_in_as(Whoami::default());
     follow::forget();
+    requests::forget();
+    app.query.clear();
+    app.within = None;
     app.libraries.clear();
     app.kept.clear();
     app.nothing_to_watch = false;
@@ -1089,8 +1094,15 @@ fn signin_failed(shown: u32, title: &str, text: &str, detail: Option<String>) {
     with(|app| {
         if app.shown == shown && *app.history.current() == Place::SignIn {
             app.title = tr().sign_in.to_owned();
-            app.put(vec![message(title, text, detail, true)], true, true);
-            app.say(tr().ok_asks_for_a_new_code);
+            let again = requests::action(tr().get_a_new_code, Leads::SignIn);
+            app.put(
+                vec![
+                    message(title, text, detail, true),
+                    requests::buttons(vec![again]),
+                ],
+                true,
+                true,
+            );
         }
     });
 }
@@ -1211,12 +1223,10 @@ async fn signin(shown: u32, server: String) {
         app.put(
             vec![message(
                 &authorization.user_code,
-                tr().approve_this_television_on_a_device,
-                Some(
-                    tr().address_and_minutes
-                        .replace("{address}", &authorization.verification_uri)
-                        .replace("{n}", &minutes.to_string()),
-                ),
+                &tr()
+                    .open_address_and_type
+                    .replace("{address}", &authorization.verification_uri),
+                Some(tr().code_lasts_minutes.replace("{n}", &minutes.to_string())),
                 false,
             )],
             true,
@@ -1617,12 +1627,20 @@ fn back() {
     {
         media::stop();
     }
-    let leave = with(|app| match app.history.back() {
-        Back::Returned(position) => {
-            app.restore = Some(position);
-            None
+    let leave = with(|app| {
+        // Behind the code there may only be a place that asks for it again.
+        let back = if *app.history.current() == Place::SignIn {
+            app.history.back_if(|place| *place == Place::ThisTv)
+        } else {
+            app.history.back()
+        };
+        match back {
+            Back::Returned(position) => {
+                app.restore = Some(position);
+                None
+            }
+            Back::Leave => Some(std::mem::replace(&mut app.leaving, true)),
         }
-        Back::Leave => Some(std::mem::replace(&mut app.leaving, true)),
     })
     .flatten();
     match leave {
@@ -1750,6 +1768,7 @@ fn start() {
             document,
             settings,
             account: Account::default(),
+            offered: Vec::new(),
             libraries: Vec::new(),
             nothing_to_watch: false,
             within: None,

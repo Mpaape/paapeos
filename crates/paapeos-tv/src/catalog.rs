@@ -583,13 +583,21 @@ pub fn plain_home(house: &Home, tr: Tr) -> Vec<Band> {
     bands
 }
 
-/// The one sentence of a house with nothing to watch, or with nothing this
-/// person may.
+/// The one sentence of a house with nothing to watch or, when the server
+/// `refused`, with nothing this person may.
 #[must_use]
-pub fn nothing_to_watch(tr: Tr) -> Band {
+pub fn nothing_to_watch(refused: bool, tr: Tr) -> Band {
+    if refused {
+        return Band::Message {
+            title: tr.nothing_is_open_to_you.to_owned(),
+            text: tr.can_be_changed_in_settings.to_owned(),
+            detail: None,
+            wrong: false,
+        };
+    }
     Band::Message {
         title: tr.nothing_to_watch_here_yet.to_owned(),
-        text: tr.whoever_looks_after_the_house_can.to_owned(),
+        text: tr.can_add_a_media_server.to_owned(),
         detail: None,
         wrong: false,
     }
@@ -1332,18 +1340,21 @@ mod tests {
 
     #[test]
     fn a_house_with_nothing_to_watch_says_what_to_do() {
-        for tr in [en, pt] {
+        for (refused, tr) in [(false, en as Tr), (true, en), (false, pt), (true, pt)] {
             let Band::Message {
                 title,
                 text,
                 detail,
                 wrong,
-            } = nothing_to_watch(tr)
+            } = nothing_to_watch(refused, tr)
             else {
                 panic!("a sentence");
             };
             assert!(title.ends_with('.') && text.ends_with('.'));
             assert_eq!((detail, wrong), (None, false), "it is no failure");
+            // The gear of the television is not where that is done.
+            assert!(text.contains("phone") || text.contains("celular"), "{text}");
         }
+        assert_ne!(nothing_to_watch(true, en), nothing_to_watch(false, en));
     }
 }
