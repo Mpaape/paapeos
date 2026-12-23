@@ -637,6 +637,8 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 | `caddy` | `sees_clients` | boolean | not known | Whether it sees each client's own address. Only `true` lets a reach be applied. |
 | `caddy` | `username` | string | none | Sign in to what is in front of the admin API with this user (HTTP Basic); `token_file` holds the password. |
 | `hf-hub` | `author` | string | none | Only this user's or organization's models. Required without `url`. |
+| `plex` | `player_url` | URL | the service's `url` | Where televisions and other players reach the media server: scheme, host and port, no path. |
+| `plex` | `player_apps` | string | [the known ones](adapters.md#plex) | The application to open on a kind of device, as `"tizen=<id>,android-tv=<id>"`; replaces the default of each platform it names. |
 | `qbittorrent` | `username` | string | none | Log in with this user; `token_file` holds the password. |
 | `sunshine` | `mac` | string | none | The computer's hardware address, `aa:bb:cc:dd:ee:ff`; without it the computer cannot be woken. |
 | `sunshine` | `broadcast` | string | `255.255.255.255:9` | Where the magic packet goes: an IPv4 address, with or without a port. It does not leave a container or pod network ([adapter](adapters.md#sunshine)). |

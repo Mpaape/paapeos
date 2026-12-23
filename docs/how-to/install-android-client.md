@@ -78,6 +78,46 @@ only when the server does not answer or no longer accepts the device. To
 use another server, press **Change the server** while it connects, or share
 the new server's address or an invitation to paapeOS from another app.
 
+## A server with an authority of your own
+
+If your server's certificate comes from an authority of your own ([trust the
+house](trust-the-house.md)), install that authority on the phone. Until you
+do, the app says that the phone does not know who signed the certificate, and
+leads through these steps:
+
+1. Press **Open the page in the browser**, or open
+   `https://<your server>/trust` in the phone's browser. The browser warns
+   about the same certificate: go on, to this page only.
+2. Download the certificate.
+3. Open Settings, Security, Encryption and credentials, Install a
+   certificate, CA certificate, and choose the downloaded file. The names
+   vary from phone to phone: search the settings for "certificate".
+4. Before anything else, check what was installed. In the same settings open
+   Trusted credentials, User, touch the new authority, and compare its
+   SHA-256 fingerprint with the one on a device that is already signed in
+   (Settings, Certificates, or `paapeos trust status`). If they differ,
+   remove the authority and do not press **Try again**: someone between the
+   phone and the server may have changed the certificate.
+5. Go back to the app and press **Try again**. It needs no restart.
+
+The fingerprint the page in the browser shows is not enough: the page and the
+file come over a connection the phone cannot check yet, and someone in the
+middle could pass on the true page with another file. To avoid that
+connection, or if the browser does not let you go on, bring the certificate
+from a device that is already signed in, and start at step 3.
+
+The services the app opens in their own screens are trusted in the same way.
+Android then says that the network may be monitored, as it does for any
+authority a person installs.
+
+If the app says instead that the certificate expired or is for another name,
+installing the authority does not help: repair the certificate on the server.
+If it says `BadSignature`, the server's certificate does not match the
+authority on the phone, or the server does not hold its key. Only if you made
+your authority again, remove the old one from the phone and install the new
+one with the steps above; otherwise install nothing, and find out what
+answers at that address.
+
 ## Links
 
 Links follow the [desktop client's rules](run-the-desktop-client.md):
