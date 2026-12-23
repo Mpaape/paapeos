@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **A version with a `-`, such as `1.0.0-rc.1`, is a pre-release** ([how to](docs/how-to/publish-a-release.md#each-release)): it is published as one, and is the latest of nothing. Servers go on reading the index of the latest release, the image tag `latest` stays where it was, and the package repositories keep the newest full release. The Android client released alone has no pre-releases.
-- **Breaking (Rust API):** `CredentialError` has the variant `TooMany`, and `Service::cut_version` takes who asks.
+- **Breaking (Rust API):** `CredentialError` has the variant `TooMany`, `Service::cut_version` and `Service::program_offers` take who asks, and `Programs::offers` and `Programs::offer` whether they may act.
 - **Red means that something ends**: asking for a film or a subtitle, or any other action that only asks first, is confirmed with a button that says the action's own name; red and the line about the audit log are kept for what is not easily put back, and for an app's action with `danger = true` ([reference](docs/reference/blocks.md#command)).
 - **Breaking (Rust API):** `Command::Call` has the field `danger`. In `paapeos_desktop`, `Screen::SignIn` has `now`, `Answer` has `refused` in the place of `revoked`, and `signin::confirm_revoked` takes the credential asked about and gives a `Standing`.
 
