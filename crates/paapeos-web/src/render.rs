@@ -657,7 +657,19 @@ fn form(
                 (back(command))
                 (field_groups(fields))
                 div class="form-actions" {
-                    button type="submit" class="button primary" { (submit) }
+                    @if let Some(confirm) = confirmation(cx, None, command) {
+                        // Asked first: the button that sends is behind it.
+                        details class="confirm" {
+                            summary class="button primary" { (submit) }
+                            div class="confirm-pop" role="group" aria-label=(confirm.question) {
+                                p class="confirm-title" { (confirm.question) }
+                                p class="hint" { (confirm.hint) }
+                                button type="submit" class="button danger" { (confirm.yes) }
+                            }
+                        }
+                    } @else {
+                        button type="submit" class="button primary" { (submit) }
+                    }
                 }
             }
         }
@@ -801,6 +813,34 @@ mod tests {
     use paapeos_core::model::Module;
     use paapeos_core::presentation::i18n::{I18n, Lang};
     use paapeos_core::presentation::ui::{Column, Status};
+
+    #[test]
+    fn a_form_whose_command_has_a_question_asks_it_before_it_sends() {
+        let form = |command: Command| Block::Form {
+            title: "Resolution".into(),
+            note: None,
+            command,
+            fields: Vec::new(),
+            submit: "Change".into(),
+            error: None,
+        };
+        let call = Command::call("consoles_restore", serde_json::json!({}));
+        let html = |command| {
+            with_cx(Some("token"), |cx| {
+                super::block(cx, &form(command)).into_string()
+            })
+        };
+        let plain = html(call.clone());
+        assert!(
+            plain.contains(r#"class="button primary">Change</button>"#),
+            "{plain}"
+        );
+        let asked = html(call.confirmed("Put it back?"));
+        let question = asked.find("Put it back?").expect("the question");
+        let sends = asked.find(r#"type="submit""#).expect("what sends it");
+        assert!(question < sends, "{asked}");
+        assert!(asked.contains(r#"<summary class="button primary">Change</summary>"#));
+    }
 
     #[test]
     fn a_secret_is_shown_as_text_and_as_a_qr_code() {

@@ -287,6 +287,7 @@ td.act { width: 1%; white-space: nowrap; }
 .confirm-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: min(320px, 80vw); display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-4); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-2); white-space: normal; text-align: left; }
 /* Near the end of a table, open upwards so the panel is not cut off. */
 tbody tr:nth-last-child(-n+2):not(:first-child) .confirm-pop { top: auto; bottom: calc(100% + 6px); }
+.form-actions .confirm-pop { right: auto; left: 0; }
 .confirm-title { font-weight: 800; overflow-wrap: anywhere; }
 .hint { color: var(--soft); font-size: var(--fs-sm); }
 

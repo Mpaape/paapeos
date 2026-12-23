@@ -790,7 +790,9 @@
         openPlace(Object.assign({}, b.command.target, Object.fromEntries(filled)), ctx);
         return;
       }
-      run(b.command, fields, ctx, submit);
+      const send = () => run(b.command, fields, ctx, submit);
+      if (b.command.action === 'call' && b.command.confirm) question(ask(b.command, b.submit), f, submit, send);
+      else send();
     });
     return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, f);
   }
@@ -911,17 +913,22 @@
     b.addEventListener('click', () => {
       // A call of the catalog without a question is sent at once (ADR 32).
       if (cmd.action === 'call' && !cmd.confirm) { run(cmd, {}, ctx, b); return; }
-      const a = ask(cmd, label, subject);
-      const yes = h('button', { class: 'btn ' + (a.danger ? 'danger' : 'acc'), type: 'button' }, a.yes);
-      const no = h('button', { class: 'btn', type: 'button' }, T.cancel);
-      const box = h('div', { class: 'confirm', role: 'alertdialog', 'aria-label': a.q }, h('p', { class: 'cq' }, a.q), a.hint ? h('p', { class: 'note' }, a.hint) : null, h('div', { class: 'acts' }, yes, no));
-      const host = b.closest('td,th,.blk') || b.parentElement;
-      host.append(box);
-      no.addEventListener('click', () => { box.remove(); b.focus(); });
-      yes.addEventListener('click', () => { box.remove(); b.focus({ preventScroll: true }); run(cmd, {}, ctx, b); });
-      yes.focus();
+      question(ask(cmd, label, subject), b.closest('td,th,.blk') || b.parentElement, b, () => run(cmd, {}, ctx, b));
     });
     return b;
+  }
+  /* the question `a` at the end of `host`; its answer yes does `go`, and
+     either gives the focus back to `from` */
+  function question(a, host, from, go) {
+    const old = host.querySelector(':scope > .confirm');
+    if (old) old.remove();
+    const yes = h('button', { class: 'btn ' + (a.danger ? 'danger' : 'acc'), type: 'button' }, a.yes);
+    const no = h('button', { class: 'btn', type: 'button' }, T.cancel);
+    const box = h('div', { class: 'confirm', role: 'alertdialog', 'aria-label': a.q }, h('p', { class: 'cq' }, a.q), a.hint ? h('p', { class: 'note' }, a.hint) : null, h('div', { class: 'acts' }, yes, no));
+    host.append(box);
+    no.addEventListener('click', () => { box.remove(); from.focus(); });
+    yes.addEventListener('click', () => { box.remove(); from.focus({ preventScroll: true }); go(); });
+    yes.focus();
   }
   /* a call that names no place ran where the person is: its sentence, without
      the operation's id, and the view is read again */
