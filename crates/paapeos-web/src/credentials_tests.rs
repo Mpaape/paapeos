@@ -645,3 +645,39 @@ async fn a_members_programs_page_offers_only_what_they_may_issue() {
     assert_eq!(revoked.status, StatusCode::SEE_OTHER, "{}", revoked.body);
     assert_eq!(listed(&server, OPERATOR).await, ["lab", "reader"]);
 }
+
+#[tokio::test]
+async fn a_copied_cookie_does_not_become_an_operators_credential() {
+    let store = Arc::new(MemoryStore::default());
+    let server = with_credentials(&store, &three_tokens());
+    let (cookie, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let headers = [("cookie", cookie.as_str()), FORM];
+    let page = call(&server, "GET", "/credentials", &headers, "").await;
+    assert!(page.body.contains("name=\"token\" type=\"password\""));
+    let csrf = csrf_in(&page.body);
+    let form = format!("name=helper&kind=agent&role=operator&expires_in_days=7&csrf={csrf}");
+    let refused = call(&server, "POST", "/credentials", &headers, &form).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert!(refused.body.contains("needs your own proof"));
+    // What was sent is there to send again.
+    assert!(refused.body.contains("value=\"helper\""));
+    assert!(refused.body.contains("value=\"operator\" selected"));
+    // The API asks for the same.
+    let json = [
+        ("cookie", cookie.as_str()),
+        ("content-type", "application/json"),
+        ("x-csrf-token", csrf.as_str()),
+    ];
+    let body = r#"{"name":"helper","kind":"agent","role":"operator"}"#;
+    let refused = call(&server, "POST", "/api/v1/credentials", &json, body).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    assert!(listed(&server, OPERATOR).await.is_empty());
+    // One that only reads is issued as before, and one that acts with the
+    // proof.
+    let form = format!("name=reader&kind=agent&role=viewer&csrf={csrf}");
+    let issued = call(&server, "POST", "/credentials", &headers, &form).await;
+    assert_eq!(issued.status, StatusCode::CREATED, "{}", issued.body);
+    let form = format!("name=helper&kind=agent&role=operator&csrf={csrf}&token={OPERATOR}");
+    let issued = call(&server, "POST", "/credentials", &headers, &form).await;
+    assert_eq!(issued.status, StatusCode::CREATED, "{}", issued.body);
+}

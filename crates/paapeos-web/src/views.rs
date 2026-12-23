@@ -847,6 +847,7 @@ pub(crate) fn credentials(
     >,
     outcome: &crate::controllers::credentials::Outcome<'_>,
     single_sign_on: bool,
+    provider: Option<&(String, ProviderSession)>,
 ) -> Html {
     use crate::controllers::credentials::Outcome;
     use paapeos_core::credentials::ActorKind;
@@ -862,6 +863,11 @@ pub(crate) fn credentials(
         &paapeos_app::credentials::OWN_KINDS
     };
     let in_person = cx.caller.kind == Some(ActorKind::Person);
+    let sent = match outcome {
+        Outcome::NeedsProof(form) => Some(*form),
+        _ => None,
+    };
+    let sent_role = sent.map_or(Role::Viewer.slug(), |form| form.role.as_str());
     let body = html! {
         (page_head(title, None))
         p class="lead" { (cx.t("credentials.lead")) }
@@ -879,6 +885,9 @@ pub(crate) fn credentials(
             Outcome::Problem(problem) => {
                 (state_note("state failed", "alert", cx.t("credentials.failed"), Some(problem)))
             },
+            Outcome::NeedsProof(_) => {
+                (state_note("state failed", "alert", cx.t("credentials.needs_proof"), None))
+            },
             Outcome::None => {},
         }
         @match list {
@@ -891,26 +900,34 @@ pub(crate) fn credentials(
                         h2 { (cx.t("credentials.new")) }
                         form method="post" action="/credentials" class="stack" {
                             input type="hidden" name="csrf" value=(csrf);
-                            label { (cx.t("credentials.name")) input type="text" name="name" required maxlength="64" pattern="[A-Za-z0-9._-]{1,64}" autocomplete="off"; }
+                            label { (cx.t("credentials.name")) input type="text" name="name" required maxlength="64" pattern="[A-Za-z0-9._-]{1,64}" autocomplete="off" value=[sent.map(|form| form.name.as_str())]; }
                             label { (cx.t("credentials.kind"))
                                 select name="kind" {
                                     @for kind in kinds {
-                                        option value=(kind.slug()) { (cx.t(&format!("kind.{}", kind.slug()))) }
+                                        option value=(kind.slug()) selected[sent.is_some_and(|form| form.kind == kind.slug())] { (cx.t(&format!("kind.{}", kind.slug()))) }
                                     }
                                 }
                             }
                             label { (cx.t("credentials.role"))
                                 select name="role" {
                                     @for offered in [Role::Member, Role::Viewer, Role::Operator].into_iter().filter(|offered| *offered <= role) {
-                                        option value=(offered.slug()) selected[offered == Role::Viewer] { (cx.t(&format!("role.{}", offered.slug()))) }
+                                        option value=(offered.slug()) selected[offered.slug() == sent_role] { (cx.t(&format!("role.{}", offered.slug()))) }
                                     }
                                 }
                             }
-                            label { (cx.t("credentials.days")) input type="number" name="expires_in_days" min="1" max="3650"; }
+                            label { (cx.t("credentials.days")) input type="number" name="expires_in_days" min="1" max="3650" value=[sent.map(|form| form.expires_in_days.as_str())]; }
                             @if in_person {
-                                (reads_boxes(cx, "credentials.reads_hint", &[]))
+                                (reads_boxes(cx, "credentials.reads_hint", &sent.map_or_else(Vec::new, |form| form.reads.reads())))
+                            }
+                            @if role.may_act() {
+                                div class="proof-operator" {
+                                    (proof_field(cx, provider, "device.confirm_token", "device.confirm_token_hint"))
+                                }
                             }
                             button type="submit" class="button" { (icon("plus")) span { (cx.t("credentials.issue")) } }
+                        }
+                        @if role.may_act() {
+                            (sso_again(cx, provider, "/credentials"))
                         }
                     }
                 }

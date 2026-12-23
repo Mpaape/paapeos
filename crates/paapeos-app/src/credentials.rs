@@ -67,6 +67,10 @@ pub enum CredentialError {
     /// credential, a person those of their own programs, both only up to
     /// their own role.
     NotAllowed(String),
+    /// A browser session alone asked for a program that acts: whoever holds
+    /// it has to prove who they are first, or a copied cookie would become a
+    /// credential that outlives it (ADR 12).
+    NeedsProof,
     /// What was asked is not valid: the name, the kind, the duration.
     Invalid(String),
     /// The name is already taken: by a credential, an API token or a
@@ -91,6 +95,9 @@ impl std::fmt::Display for CredentialError {
             | CredentialError::Taken(why)
             | CredentialError::Store(why)
             | CredentialError::NotAudited(why) => f.write_str(why),
+            CredentialError::NeedsProof => f.write_str(
+                "to give a program the role operator from a browser, type the token you signed in with, on the Programs page (/credentials)",
+            ),
             CredentialError::Full => write!(
                 f,
                 "{MAX_CREDENTIALS} credentials are issued, the most this server keeps: revoke some first"

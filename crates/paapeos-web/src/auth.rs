@@ -930,9 +930,13 @@ impl Auth {
         by: &Principal,
         by_person: bool,
         session: Option<&str>,
+        proof: &str,
         request: NewCredential,
     ) -> Result<IssuedCredential, CredentialError> {
         let credentials = self.credentials_use_case()?;
+        if request.role.may_act() && !self.proved(by, session, proof).await? {
+            return Err(CredentialError::NeedsProof);
+        }
         let sso = self.known_only_through_sso(by, session).await?;
         let randomness = || CredentialError::Store("no randomness to make a token".into());
         let id = random_hex::<16>().map_err(|_| randomness())?;
@@ -954,6 +958,40 @@ impl Auth {
             token: format!("{CREDENTIAL_PREFIX}{}_{secret}", record.id),
             credential: record.info(),
         })
+    }
+
+    /// Whether what `by` asks with the session `session` is not only a
+    /// cookie's word. Anything but a browser's session proves itself: its
+    /// token came with the request. A failed proof is counted with the
+    /// codes looked up, so a token cannot be guessed here.
+    async fn proved(
+        &self,
+        by: &Principal,
+        session: Option<&str>,
+        proof: &str,
+    ) -> Result<bool, CredentialError> {
+        let (Some(sessions), Some(id)) = (&self.sessions, session) else {
+            return Ok(true);
+        };
+        let store = |error: String| CredentialError::Store(error);
+        let record = sessions
+            .session(id)
+            .await
+            .map_err(|error| store(error.to_string()))?;
+        let Some(record) = record.filter(|record| record.kind == SessionKind::Browser) else {
+            return Ok(true);
+        };
+        let now = time::now_unix();
+        if self.confirmed(&record, proof, now) {
+            return Ok(true);
+        }
+        if let Some(devices) = &self.devices {
+            devices
+                .count_failed_proof(by, now)
+                .await
+                .map_err(|error| store(error.to_string()))?;
+        }
+        Ok(false)
     }
 
     /// Who `by`, asking with the session `session`, is at the identity
@@ -2173,6 +2211,16 @@ impl Auth {
             Poll::Invalid => return Ok(Collected::Invalid),
             Poll::Approved(grant) => grant,
         };
+        // What a session approved ends with it when it is revoked, found
+        // copied or ended by the provider, collected or not. A signed-out
+        // approver is not named any more, and a token's origin is checked
+        // when the session is used.
+        if let Some(session) = grant.approved_by.as_deref().filter(|by| !by.contains(':')) {
+            if !self.session_live(session, now).await {
+                devices.approver_gone(&collecting, now).await;
+                return Ok(Collected::Denied);
+            }
+        }
         // Not `open_grant`: a device let in for a person (ADR 44) keeps the
         // person's own name, and what a code approves is already named.
         let opened = self
