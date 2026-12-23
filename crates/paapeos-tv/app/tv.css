@@ -173,7 +173,9 @@ h1 { font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; }
 .notice.failed .text { color: var(--needs); }
 
 /* A title with only words, and what can be done with it. */
-#bands .synopsis { margin-top: 5rem; }
+#bands .synopsis { margin-top: 5rem; max-width: 62rem; }
+.portrait { position: absolute; right: 0; top: 7rem; width: 20rem; }
+.portrait .art { height: 30rem; margin: 0; }
 #bands .synopsis h2 { font-size: 4.3rem; line-height: 4.5rem; }
 #bands .synopsis .text { font-size: 1.35rem; color: var(--dim); }
 #bands .synopsis .detail { font-size: 1.45rem; line-height: 2.05rem; color: var(--ink); max-width: 50rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 7; overflow: hidden; }
@@ -259,6 +261,8 @@ html.beside #bands > .subtitles, html.beside #bands > .tongue { grid-column: 2; 
 [data-place="search"] .found ~ .notice { top: 42rem; }
 .found .track { width: auto; }
 .best { display: flex; flex-direction: column; justify-content: center; width: 100%; min-height: 18.5rem; padding: 1.5rem 2rem; border-radius: 0.8rem; background: var(--card); }
+.best .art { position: absolute; left: 0; top: 0; bottom: 0; width: 12.4rem; margin: 0; border-radius: 0.8rem 0 0 0.8rem; }
+.best .art + .words { margin-left: 12rem; }
 .best .words { display: flex; flex-direction: column; align-items: flex-start; gap: 0.7rem; }
 .best h3 { font-size: 2.8rem; line-height: 3.1rem; font-weight: 800; font-stretch: 112%; }
 .best h3, .best .summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
