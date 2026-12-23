@@ -580,6 +580,23 @@ async fn household_place(
                 ),
             }
         }
+        Target::Converter { converter } => {
+            let shown = state.service.converters_for(tx.asker).await;
+            let entry = shown
+                .into_iter()
+                .flat_map(|view| view.converters)
+                .find(|entry| entry.id == *converter);
+            match entry {
+                Some(entry) => (
+                    StatusCode::OK,
+                    paapeos_app::screens::games::converter(tx, &entry),
+                ),
+                None => (
+                    StatusCode::NOT_FOUND,
+                    refused_screen(tx.t("games.consoles"), tx.t("games.converter.not_shown")),
+                ),
+            }
+        }
         Target::Outbox { state: filter } => {
             match state.service.outbox_screen(tx, filter.as_deref()).await {
                 Ok(screen) => (StatusCode::OK, screen),
@@ -751,6 +768,25 @@ pub(crate) async fn games_library(
         offset: (query.offset > 0).then_some(query.offset),
     };
     place_page(&state, &caller, &cx, &target, false).await
+}
+
+/// `GET /games/converters/{id}`: one video converter and its settings
+/// (ADR 61).
+pub(crate) async fn games_converter(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(converter): Path<String>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Apps));
+    place_page(
+        &state,
+        &caller,
+        &cx,
+        &Target::Converter { converter },
+        false,
+    )
+    .await
 }
 
 /// `GET /pool/tasks/{id}`: one task of the pool.

@@ -55,6 +55,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/network/firewalls/{id}` | `paapeos net firewall` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
 | `GET` | `/games/library` | `paapeos games` | TUI | Enter on a platform of tab **games** |
 | `GET` | `/games/computers/{id}/play` | `paapeos games computers` | Gap | the page says what to open on the device that shows it |
+| `GET` | `/games/converters/{id}` | `paapeos games` | TUI | Enter on a console of tab **games** |
 | `GET` | `/projects` | `paapeos projects` | TUI | tab **projects** |
 | `GET` | `/projects/{service}/{owner}/{name}` | `paapeos projects show` | Gap | the tab lists the projects; paapeos projects show opens one |
 | `GET` | `/media/titles` | `paapeos open` | TUI | module **media**: its libraries |

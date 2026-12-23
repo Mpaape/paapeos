@@ -340,6 +340,9 @@ pub fn target_path(target: &Target) -> Option<String> {
             }
             Some(with_query("/games/library", &pairs))
         }
+        Target::Converter { converter } => {
+            service_id(converter).then(|| format!("/games/converters/{converter}"))
+        }
         Target::FileSearch { q, source } => {
             let mut pairs = Vec::new();
             if !q.is_empty() {
@@ -1985,6 +1988,14 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "What to open on this device to play ?app=N of a gaming computer: it names the program, and no address or command (ADR 50)",
             || get(gaming::play),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/games/converters/{id}",
+            Page,
+            "One video converter: what it says of itself, its consoles and, for whoever may change it, its settings (ADR 61)",
+            || get(pages::games_converter),
         )
         .for_members(),
         route(

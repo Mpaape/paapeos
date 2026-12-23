@@ -963,6 +963,7 @@ pub fn native() -> Vec<ActionSpec> {
                 text("setting", 32, "resolution, scanlines, or the id of one of its filters"),
                 text("value", 32, "For resolution, one of the converter's resolutions; on or off for the others"),
             ],
+            confirm: Some("Change {setting} of {converter} to {value}? The picture changes for whoever is watching."),
             ..Native::operator(
                 CONSOLES_SET,
                 "Change a video converter",
@@ -972,6 +973,7 @@ pub fn native() -> Vec<ActionSpec> {
         .spec(),
         Native {
             params: vec![text("converter", 64, "The converter's [[services]] id, as GET /api/v1/games/consoles lists it")],
+            confirm: Some("Put {converter} back to what the slot chosen was saved with? The picture changes for whoever is watching."),
             ..Native::operator(
                 CONSOLES_RESTORE,
                 "Restore a video converter",
