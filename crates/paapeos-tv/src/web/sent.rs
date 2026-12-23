@@ -7,7 +7,7 @@ use crate::games::{self as playing, Play};
 use crate::nav::Back;
 use crate::sent as rules;
 use paapeos_core::games::{SentAnswer, SentGame, SentView};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
@@ -17,12 +17,30 @@ thread_local! {
     static UNDERWAY: RefCell<Option<(String, u32)>> = const { RefCell::new(None) };
     /// What the server was not told yet.
     static OWED: RefCell<Option<(String, SentAnswer)>> = const { RefCell::new(None) };
+    /// The server knows this session for a television's.
+    static KNOWN: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Another account answers for itself.
 pub(super) fn forget() {
     UNDERWAY.set(None);
     OWED.set(None);
+    KNOWN.set(false);
+}
+
+/// Asks once before the games are read: the server learns by it that this is
+/// a television, and then gives each game its page in the library instead of
+/// the page that sends it to a television.
+pub(super) async fn known(server: &str, credential: Option<&str>) {
+    if credential.is_none() || KNOWN.get() {
+        return;
+    }
+    let url = format!("{server}/api/v1/games/sent");
+    // What waits is asked about by `listen`. When the server fails, again
+    // before the next games.
+    if let Ok((..=499, _)) = net::text("GET", &url, None, credential, None).await {
+        KNOWN.set(true);
+    }
 }
 
 /// Whether somebody may be asked something on the place on the screen:

@@ -85,6 +85,10 @@ struct Told {
     converter: Mutex<house::Converter>,
     /// The game that waits for an answer here.
     sent: Mutex<Option<&'static str>>,
+    /// This television asked for what was sent to it.
+    known: AtomicBool,
+    /// It asked for the games before that.
+    early: AtomicBool,
 }
 
 /// The routes of a house where somebody sends games to this television.
@@ -94,9 +98,20 @@ fn sending(path: &str, body: &str, post: bool, signed_in: bool, told: &Told) -> 
         "/send/steam" => *sent = Some("steam"),
         "/send/castle" => *sent = Some("castle"),
         "/late" => *sent = None,
-        "/api/v1/games/ui" => return house::played_yesterday(),
+        // A server that does not know this for a television yet gives the
+        // games no address, as to who may send them to one.
+        "/api/v1/games/ui" => {
+            if signed_in && !told.known.load(Ordering::SeqCst) {
+                told.early.store(true, Ordering::SeqCst);
+            }
+            return house::played_yesterday();
+        }
+        "/early" => return Some(told.early.load(Ordering::SeqCst).to_string()),
         // Only a television that signed in is sent anything.
-        "/api/v1/games/sent" if signed_in => return Some(house::sent(*sent)),
+        "/api/v1/games/sent" if signed_in => {
+            told.known.store(true, Ordering::SeqCst);
+            return Some(house::sent(*sent));
+        }
         _ if post && path.starts_with("/api/v1/games/sent/") => {
             // It no longer waits once it was answered, and after yes the
             // television says what became of it.
@@ -2305,6 +2320,7 @@ fn a_game_sent_from_a_telephone_is_asked_about_and_opens_only_on_a_yes() {
     browser.wait_for("the games on the home", |document| {
         document.contains(">Continue playing</h2>") && document.contains(">Games</h2>")
     });
+    assert_eq!(get(port, "/early").as_deref(), Some("false"));
     to_the_games(&mut browser);
     let games = browser.document();
     assert!(games.contains("<h1>Echo Dungeon</h1>"), "{games}");
