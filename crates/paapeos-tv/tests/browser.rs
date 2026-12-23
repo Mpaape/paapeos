@@ -67,6 +67,12 @@ fn watching(path: &str, body: &str) -> Option<&'static str> {
         "/api/v1/media/players" => {
             r#"{"sources":[{"id":"source-a","name":"Media source","players":[],"apps":[{"platform":"tizen","id":"org.example.films"}],"error":null},{"id":"films","name":"Living room","players":[],"apps":[{"platform":"tizen","id":"org.example.films"}],"error":null}]}"#
         }
+        "/api/v1/media/catalog/source-a/watch" if body.contains(r#""player":"p9""#) => {
+            r#"{"watch":"w_no","state":"failed","app":{"platform":"tizen","id":"org.example.films"},"player":{"id":"p9","name":"Attic"},"wait_secs":0,"reason":"refused"}"#
+        }
+        "/api/v1/media/catalog/source-a/watch" if body.contains(r#""player":"p2""#) => {
+            r#"{"watch":"w_three","state":"waiting","app":{"platform":"tizen","id":"org.example.films"},"player":{"id":"p2","name":"Bedroom"},"wait_secs":25}"#
+        }
         "/api/v1/media/catalog/source-a/watch" if body.contains("film-b") => {
             r#"{"watch":"w_two","state":"waiting","app":{"platform":"tizen","id":"org.example.films"},"player":null,"wait_secs":25}"#
         }
@@ -75,6 +81,9 @@ fn watching(path: &str, body: &str) -> Option<&'static str> {
         }
         "/api/v1/media/watch/w_one" => {
             r#"{"state":"playing","player":{"id":"p1","name":"Living room"}}"#
+        }
+        "/api/v1/media/watch/w_three" => {
+            r#"{"state":"open","player":{"id":"p2","name":"Bedroom"},"reason":"unconfirmed","players":[]}"#
         }
         "/api/v1/media/watch/w_two" => {
             r#"{"state":"open","player":null,"reason":"several","players":[{"id":"p1","name":"Living room","product":"Films"},{"id":"p2","name":"Bedroom","product":"Films"}]}"#
@@ -1045,7 +1054,8 @@ fn handing_over(browser: &mut Browser, page: &str, server: &str, posted: &Posted
     browser.wait_for("the film handed to the chosen player", |document| {
         document.contains("Films app opened")
     });
-    assert_eq!(browser.evaluate(&key), "p2");
+    // Chosen, and not remembered: nothing played there yet.
+    assert_eq!(browser.evaluate(&key), "p1");
     let last = posted
         .lock()
         .expect("what was posted")
@@ -1053,6 +1063,27 @@ fn handing_over(browser: &mut Browser, page: &str, server: &str, posted: &Posted
         .cloned()
         .unwrap_or_default();
     assert!(last.contains(r#""player":"p2""#), "{last}");
+    // The application only opened: whoever was remembered is asked for again.
+    browser.evaluate(back_in_front);
+    browser.wait_for("the title to be chosen there", |document| {
+        document.contains("<h1>Films app is open: choose the title there.</h1>")
+    });
+    let left = browser.evaluate(&format!("String({key})"));
+    assert_eq!(left, "null");
+
+    // A player that refuses at once is said, and nothing is opened.
+    let remembers = format!("localStorage.setItem('paapeos-tv-player:{server}|source-a', 'p9')");
+    browser.evaluate(&remembers);
+    to_the_first_film(browser, &format!("{page}?server={server}"));
+    browser.press(ENTER);
+    let refused = browser.wait_for("the refusal", |document| {
+        document.contains("<h1>Films app refused the title.</h1>")
+            && document.contains("Play here")
+            && document.contains("Return")
+    });
+    assert!(!refused.contains("data-launched"), "{refused}");
+    let left = browser.evaluate(&format!("String({key})"));
+    assert_eq!(left, "null");
 
     // Not installed here: it plays here, without asking the server to watch.
     let asked = posted.lock().expect("what was posted").len();
