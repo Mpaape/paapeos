@@ -27,9 +27,10 @@ volume but `configMap`, `secret`, `projected`, `downwardAPI` and
 `emptyDir`; a Compose service with a volume or a directory of the machine
 it may write to), `database` (the image's repository is a well-known
 database's), `exposed` (not told by any adapter yet: unknown counts as
-exposed) and `caution`: `runs_paapeos` (the workload paapeOS runs in, by
-its own pod or container, or `[updates] self_image`: only a person updates
-it) or
+exposed), `in_a_file` (a Compose service: its image is written in a file that
+has to change with it) and `caution`: `runs_paapeos` (the workload paapeOS
+runs in, by its own pod or container, or `[updates] self_image`: only a
+person updates it, and never the container this server runs in) or
 `ordered_start` (a StatefulSet whose `podManagementPolicy` is not
 `Parallel`: never updated by paapeOS).
 
