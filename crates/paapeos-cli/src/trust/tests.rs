@@ -181,7 +181,10 @@ fn the_file_a_system_program_reads_is_new_in_a_private_directory() {
         let mode = std::fs::metadata(&scratch).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
     }
-    assert_ne!(scratch, private_scratch().unwrap());
+    // These two are not of a `TempDir`: the code under test makes them.
+    let another = private_scratch().unwrap();
+    assert_ne!(scratch, another);
+    std::fs::remove_dir_all(another).unwrap();
     let mac = Mac {
         scratch: scratch.clone(),
     };
@@ -194,6 +197,7 @@ fn the_file_a_system_program_reads_is_new_in_a_private_directory() {
     std::fs::write(path, "planted").unwrap();
     assert!(execute(&plan, &Fake::new(None)).is_err());
     assert_eq!(std::fs::read_to_string(path).unwrap(), "planted");
+    std::fs::remove_dir_all(scratch).unwrap();
 }
 
 #[tokio::test]
