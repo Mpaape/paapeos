@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **The television speaks the household's language** ([#121](https://github.com/Mpaape/paapeos/issues/121), [how to](docs/how-to/try-the-tv-prototype.md#pack)): every sentence of the television application is in English, Spanish and Portuguese. It follows the television's own language, or the one given with `paapeos tv pack --lang` (`pack-android` too), and asks the server to answer in it.
+- **The television speaks the household's language** ([#121](https://github.com/Mpaape/paapeos/issues/121), [how to](docs/how-to/try-the-tv-prototype.md#pack)): every sentence of the television application is in English, Spanish and Portuguese, but for the page of checks made for who develops it. It follows the television's own language, or the one given with `paapeos tv pack --lang` (`pack-android` too), and asks the server to answer in it.
 - **Sign a television in by pointing a phone at it** ([how to](docs/how-to/try-the-tv-prototype.md#signing-in)): a large QR code, with the address and the short code beside it. Each television asks to be approved under its own name: the one given with `--name`, such as the room, else its model. **This television** says which language is in use. Not yet confirmed on a real television.
 - **The television's search opens what the house has** ([#121](https://github.com/Mpaape/paapeos/issues/121)): what the house has comes first and opens its page, and what can be asked for follows. A house without a request manager searches its own libraries.
 
