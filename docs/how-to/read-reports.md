@@ -4,7 +4,8 @@ When a window of the shell cannot open, it shows a code and, under it,
 **Report**. The person sees everything that would be sent (the application,
 its version, the system, the place, the code, the time and the names of the
 last ten windows opened), may add a line of their own, and sends it to **your
-server**. Nothing is sent to the project.
+server**. Nothing is sent to the project. The television has the same
+**Report**, without a line of one's own.
 
 ## Read and solve them
 

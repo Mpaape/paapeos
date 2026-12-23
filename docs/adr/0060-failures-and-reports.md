@@ -71,10 +71,9 @@ note.
   is why the report is shown before it is sent.
 - A browser that never reached the server has no sentences yet, and shows the
   shell's one line until it does.
-- This decision comes with the model, the routes, the shell's report and the
-  operators' page. What follows: the television's screen; the desktop, the
-  phone and the terminal keep their own messages for now, and a panic is not
-  yet kept for the next start to offer as a report.
+- The shell and the television send reports. The desktop, the phone and the
+  terminal keep their own messages for now, and a panic is not yet kept for
+  the next start to offer as a report.
 - Two applications that see the same failure have codes with different first
   letters, so they are two lines, one for each application.
 
