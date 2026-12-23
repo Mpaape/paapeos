@@ -1,0 +1,58 @@
+# @name@
+
+An app for [paapeOS](@repository@): a program of its own that speaks the app
+protocol over HTTP, built with `paapeos-app-sdk`. paapeOS shows its screen and
+grants it nothing that was not asked for and allowed.
+
+## Run it
+
+```sh
+PAAPEOS_APP_SECRET=dev cargo run
+```
+
+It listens at `PAAPEOS_APP_ADDRESS`, `127.0.0.1:8080` by default.
+
+## Check it
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+paapeos app validate .
+PAAPEOS_APP_SECRET=dev paapeos app check http://127.0.0.1:8080
+```
+
+The last two use the `paapeos` command of paapeOS @paapeos@; `check` asks the
+running app. `.github/workflows/ci.yml` runs all of them on every push to
+`main` and every pull request.
+
+## Release it
+
+1. Set the new version in `paapeos-app.toml` and in `Cargo.toml`.
+2. In `CHANGELOG.md`, move what is under `[Unreleased]` into a section
+   `## [0.1.0] - YYYY-MM-DD`, with that version.
+3. Run `cargo test`, then commit, `Cargo.lock` included.
+4. Tag it and push the tag: `git tag v0.1.0 && git push origin v0.1.0`.
+
+`.github/workflows/release.yml` builds the program for x86_64 and aarch64
+Linux, pushes the container image to `ghcr.io`, writes the app's index with
+`paapeos app index`, and publishes the release with the programs, the index,
+the manifest and `SHA256SUMS`.
+
+An operator then adds the index to a paapeOS server:
+
+```sh
+paapeos updates index add https://github.com/OWNER/REPOSITORY/releases/latest/download/index.json
+```
+
+## Where it runs
+
+`deploy/compose.yaml` runs the released image, with example values. The
+address it listens on and the secret paapeOS printed at install are given
+there, never committed: nothing of a house belongs in this repository.
+
+## Open programs looked at
+
+<!-- Before writing a feature: which open programs already do this, what was
+taken from them, and why this app is written all the same. -->
+@license-section@
