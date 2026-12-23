@@ -363,21 +363,41 @@ mod tests {
         use axum::http::HeaderMap;
         use axum::routing::{delete, get};
         use axum::{Json, Router};
+        use paapeos_core::model::{AuditEvent, AuditOutcome, Role};
+        use paapeos_core::session::{SessionInfo, SessionKind, SessionList};
         use std::sync::{Arc, Mutex};
 
         let ended = Arc::new(Mutex::new(Vec::new()));
         let seen = ended.clone();
-        let session = |id: &str, current: bool| {
-            serde_json::json!({
-                "id": id, "token": "owner", "role": "operator", "current": current,
-                "created": "2026-12-01T00:00:00Z", "last_used": "2026-12-01T00:00:00Z",
-                "expires": "2027-12-01T00:00:00Z", "remembered": true, "agent": "", "kind": "device"
-            })
+        let session = |id: &str, current: bool| SessionInfo {
+            id: id.into(),
+            name: "owner/phone".into(),
+            role: Role::Operator,
+            kind: SessionKind::Device,
+            device: String::new(),
+            approved_from: None,
+            reads: Vec::new(),
+            remember: true,
+            created_at: "2026-12-01T00:00:00Z".into(),
+            last_used_at: "2026-12-01T00:00:00Z".into(),
+            expires_at: "2027-12-01T00:00:00Z".into(),
+            current,
         };
-        let list = serde_json::json!({
-            "persistent": true,
-            "sessions": {"status": "ready", "data": [session("other", false), session("own", true)]}
-        });
+        let list = SessionList {
+            persistent: true,
+            sessions: Section::Ready(vec![session("other", false), session("own", true)]),
+        };
+        let event = AuditEvent {
+            id: String::new(),
+            at: "2026-12-01T00:00:00Z".into(),
+            actor: "owner/phone".into(),
+            action: "session.revoke".into(),
+            target: "owner/phone".into(),
+            outcome: AuditOutcome::Succeeded,
+            operation: None,
+            via: None,
+            reason: None,
+        };
         let app = Router::new()
             .route("/api/v1/sessions", get(move || async move { Json(list) }))
             .route(
@@ -386,7 +406,7 @@ mod tests {
                     move |Path(id): Path<String>, headers: HeaderMap| async move {
                         let said = headers["authorization"].to_str().unwrap().to_owned();
                         seen.lock().unwrap().push((id, said));
-                        Json(serde_json::json!({}))
+                        Json(event)
                     },
                 ),
             );
@@ -395,7 +415,8 @@ mod tests {
         let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let vault = MemoryVault::default();
         vault.store(&server, "good").unwrap();
-        let _ = sign_out(&server, Some("good"), &vault).await.unwrap();
+        let told = sign_out(&server, Some("good"), &vault).await.unwrap();
+        assert_eq!(told, SignedOut::Ended);
         assert_eq!(
             *ended.lock().unwrap(),
             [("own".to_owned(), "Bearer good".to_owned())]
