@@ -481,9 +481,12 @@ fn card(card: &Card, style: CardStyle, out: &mut Vec<Line>) {
     }
 }
 
-/// The most characters of a chart's line: with its label it fits the panel
-/// of the full-screen interface.
+/// The most characters of a chart's line.
 const CHART_MAX: usize = 60;
+/// The widest terminal a chart uses all of. In a wider one the full-screen
+/// interface has its sidebar beside the panel, which would cut the newest
+/// values.
+const CHART_COLUMNS: usize = 72;
 
 /// `points`, padded to `times`, as at most `room` values from 0 to 1 on the
 /// chart's scale: each the mean of the values it stands for, unknown when
@@ -529,6 +532,7 @@ fn chart(
         return;
     };
     let times = series.iter().map(|s| s.points.len()).max().unwrap_or(0);
+    let columns = columns.min(CHART_COLUMNS);
     let labels: Vec<String> = series
         .iter()
         .map(|s| truncate(&clean(&s.label), columns / 3))
@@ -825,6 +829,28 @@ mod tests {
              \x20 Down  ▅▅▅▃▅▆▅▅▅▅▃▅▆▅▅▅▅▃▅▆▅▅▅▅▃▅▆▅\n\
              \x20 Up    ▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅\n"
         );
+        // A long label leaves less room, so that the line still fits the
+        // panel beside the sidebar at its narrowest, borders and marker out.
+        let long = Block::Chart {
+            title: String::new(),
+            note: None,
+            unit: String::new(),
+            style: ChartStyle::Line,
+            start: 0,
+            step: 60,
+            series: vec![Series {
+                label: "A series with a long label".into(),
+                points: vec![Some(5.0); 96],
+            }],
+            summary: "Now 5.".into(),
+        };
+        let panel = crate::tui::view::WIDE_WIDTH - crate::tui::view::SIDEBAR_WIDTH - 4;
+        for columns in [96, 100, 200] {
+            let text =
+                Paint { color: false }.lines(&blocks_in(std::slice::from_ref(&long), columns));
+            let drawn = text.lines().last().unwrap();
+            assert!(width(drawn) <= usize::from(panel), "{columns}: {drawn}");
+        }
         // Fewer points than columns: one character each, a space in a hole.
         let few = Block::Chart {
             title: String::new(),
