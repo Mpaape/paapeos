@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The television package no longer holds covers or a private catalogue: the `tv-artwork` and `tv-libraries` blocks in the page are not read any more. Pictures come from the server.
 - A certificate whose renewal is planned and not late no longer reads "ends soon", however short its life.
 - **Breaking (Rust API):** `Providers` has the list `renewers`, `Certificates` has `renewals`, and `SecurityPart` has `renewals`.
+- A credential of somebody known only through single sign-on, not a person of the house, now lasts at most 30 days, whatever was asked, and their next sign-in extends it: the server cannot see when the identity provider lets them go ([#51](https://github.com/Mpaape/paapeos/issues/51), [ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)). Credentials issued before are unchanged.
+- **Breaking (Rust API):** `CredentialRecord` has the field `sso`, and `paapeos_app::credentials::Issue` has `sso`.
 
 ### Fixed
 

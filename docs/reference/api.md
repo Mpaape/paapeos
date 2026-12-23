@@ -995,7 +995,10 @@ signed in as themselves, issues (403 otherwise). Answers `201`:
 ```
 
 Audited as `credential.create`, `requested` then the result. A browser
-session sends its CSRF token in `X-CSRF-Token`.
+session sends its CSRF token in `X-CSRF-Token`. A credential of somebody
+known only through single sign-on ends 30 days later at most, and their next
+sign-in extends it, audited as `credential.renew`
+([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md#somebody-known-only-through-single-sign-on)).
 
 ### `GET /api/v1/credentials`
 

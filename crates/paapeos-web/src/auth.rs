@@ -912,9 +912,11 @@ impl Auth {
         &self,
         by: &Principal,
         by_person: bool,
+        session: Option<&str>,
         request: NewCredential,
     ) -> Result<IssuedCredential, CredentialError> {
         let credentials = self.credentials_use_case()?;
+        let sso = self.known_only_through_sso(by, session).await?;
         let randomness = || CredentialError::Store("no randomness to make a token".into());
         let id = random_hex::<16>().map_err(|_| randomness())?;
         let secret = random_hex::<32>().map_err(|_| randomness())?;
@@ -926,6 +928,7 @@ impl Auth {
             owner_generation: self
                 .roster()
                 .access_generation(paapeos_core::credentials::holder(&by.name)),
+            sso,
         };
         let record = credentials
             .issue(by, issue, |name| self.is_token_name(name), time::now_unix())
@@ -934,6 +937,29 @@ impl Auth {
             token: format!("{CREDENTIAL_PREFIX}{}_{secret}", record.id),
             credential: record.info(),
         })
+    }
+
+    /// Who `by`, asking with the session `session`, is at the identity
+    /// provider, when that sign-in is all the server knows of them: the
+    /// session was opened through single sign-on and no person of the roster
+    /// has their name (ADR 52).
+    async fn known_only_through_sso(
+        &self,
+        by: &Principal,
+        session: Option<&str>,
+    ) -> Result<Option<String>, CredentialError> {
+        let (Some(sessions), Some(id)) = (&self.sessions, session) else {
+            return Ok(None);
+        };
+        let holder = paapeos_core::credentials::holder(&by.name);
+        if self.roster().get(holder).is_some() {
+            return Ok(None);
+        }
+        let record = sessions
+            .session(id)
+            .await
+            .map_err(|error| CredentialError::Store(error.to_string()))?;
+        Ok(record.and_then(|record| paapeos_app::sso::identity(&record.origin)))
     }
 
     /// Revokes the credential `id` for `by`; `None` when `by` reaches none
@@ -1697,6 +1723,20 @@ impl Auth {
                 now,
             )
             .await?;
+        // Signing in shows they are still there: what rests on that is
+        // extended. A failure leaves the ends as they were, and the next
+        // sign-in tries again.
+        if let (Some(credentials), Some(person)) = (
+            &self.credentials,
+            paapeos_app::sso::identity(&signed_in.origin),
+        ) {
+            if let Err(error) = credentials
+                .renew_sso(&person, &signed_in.principal, now)
+                .await
+            {
+                eprintln!("paapeos-web: extending credentials: {error}");
+            }
+        }
         Ok(SessionCookie {
             value: format!("{}.{secret}", record.id),
             max_age: record.expires_at.saturating_sub(now),
@@ -2796,6 +2836,7 @@ mod tests {
             reads: Vec::new(),
             last_used_at: None,
             owner_generation: None,
+            sso: None,
         };
         assert!(auth.still_owned(&record));
         auth.set_roster(roster(&format!(
