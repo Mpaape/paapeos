@@ -338,7 +338,10 @@ fn card(card: &Card) -> Item {
 /// state, and other words are read as "heading: value".
 fn line(labels: &[&str], cells: &[Cell]) -> Item {
     let words = |cell: &Cell| match cell {
-        Cell::Text { text } | Cell::Code { text } | Cell::Warning { text } => Some(text.clone()),
+        Cell::Text { text }
+        | Cell::Code { text }
+        | Cell::Warning { text }
+        | Cell::Open { text, .. } => Some(text.clone()),
         _ => None,
     };
     let mut item = Item {
