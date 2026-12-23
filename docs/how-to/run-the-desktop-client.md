@@ -205,7 +205,7 @@ configuration file, and come back unless the screen they were on is gone.
 
 ## Use another server
 
-**Use another server**, in the menu with your name and in Settings, About,
+**Use another server**, in the menu under the paapeOS mark and in Settings, About,
 asks for its address. The credential of the present server stays in the
 vault: type its address again to go back to it.
 

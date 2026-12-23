@@ -82,7 +82,7 @@ server does not serve the pages the app shows. Set `shell = true` in
 
 ## Use another server, or sign out
 
-Both are in the shell, in the menu with your name and in Settings, About:
+Both are in the shell, in the menu under the paapeOS mark and in Settings, About:
 
 - **Use another server** asks for its address. The phone stays signed in to
   the present one: type its address again to go back to it. While the app
