@@ -156,7 +156,7 @@ async fn call(
     asker: &Asker,
     action: &str,
     arguments: Value,
-) -> Result<Operation, CallError> {
+) -> Result<Operation, Box<CallError>> {
     let request = CallRequest {
         arguments: arguments.as_object().cloned().unwrap(),
         ..CallRequest::default()
@@ -164,7 +164,7 @@ async fn call(
     match service.call(asker, action, request, None, "en").await {
         Ok(Called::Ran(answer)) => Ok(answer.operation),
         Ok(other) => panic!("{other:?}"),
-        Err(error) => Err(error),
+        Err(error) => Err(Box::new(error)),
     }
 }
 
