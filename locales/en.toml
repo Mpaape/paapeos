@@ -743,7 +743,7 @@
 "requests.subtitle.found" = "The subtitle in {language} is there."
 "requests.subtitle.not_found" = "No subtitle in {language} was found for all of it."
 "requests.subtitle.failed" = "The subtitle in {language} could not be searched for."
-"requests.cancel" = "Cancel"
+"requests.cancel" = "Cancel request"
 "requests.cancel_question" = "Cancel the request for {title}? What was already downloaded is not deleted."
 "titles.stopped" = "Stopped at {point}"
 "titles.watched" = "Watched"

@@ -743,7 +743,7 @@
 "requests.subtitle.found" = "A legenda em {language} já está lá."
 "requests.subtitle.not_found" = "Não achamos legenda em {language} para tudo."
 "requests.subtitle.failed" = "Não deu para procurar a legenda em {language}."
-"requests.cancel" = "Cancelar"
+"requests.cancel" = "Cancelar pedido"
 "requests.cancel_question" = "Cancelar o pedido de {title}? O que já foi baixado não é apagado."
 "titles.stopped" = "Parou em {point}"
 "titles.watched" = "Visto"

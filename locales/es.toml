@@ -743,7 +743,7 @@
 "requests.subtitle.found" = "El subtítulo en {language} ya está."
 "requests.subtitle.not_found" = "No se encontró subtítulo en {language} para todo."
 "requests.subtitle.failed" = "No se pudo buscar el subtítulo en {language}."
-"requests.cancel" = "Cancelar"
+"requests.cancel" = "Cancelar pedido"
 "requests.cancel_question" = "¿Cancelar el pedido de {title}? Lo que ya se descargó no se borra."
 "titles.stopped" = "Detenido en {point}"
 "titles.watched" = "Visto"
