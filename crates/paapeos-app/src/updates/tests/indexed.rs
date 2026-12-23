@@ -108,6 +108,8 @@ struct Shelf {
     hang_after_apply: AtomicBool,
     reached: AtomicBool,
     health_reads: AtomicUsize,
+    /// Why every change is refused, when it is.
+    refuses: Mutex<Option<String>>,
 }
 
 fn exact(key: &str, version: &str) -> String {
@@ -182,6 +184,9 @@ impl Updater for Shelf {
     }
 
     async fn apply(&self, item: &ItemRef, target: &str) -> ProviderResult<()> {
+        if let Some(why) = self.refuses.lock().unwrap().clone() {
+            return Err(ProviderError::Unreachable(why));
+        }
         let (_, to, _) = read_exact(target).expect("a target is an exact entry");
         for known in self.items.lock().unwrap().iter_mut() {
             if known.item != *item {
@@ -654,6 +659,52 @@ async fn where_an_index_is_read_from_is_for_operators_and_its_query_for_nobody()
     assert!(updates.index_add(&operator(), other).await.is_err());
     let audit = format!("{:?}", house.store.recent(1000).await.unwrap());
     assert!(audit.contains("other.example.org") && !audit.contains("k3y"));
+}
+
+#[tokio::test]
+async fn why_a_file_of_an_index_could_not_be_read_names_its_address_to_operators_only() {
+    let house = House::new().serves(&["player program 2.1.0 0.13.0 -"]);
+    // As the reader of indexes says it.
+    let why = "https://index.lan.example.org/player.apk: timed out";
+    *house.shelf.refuses.lock().unwrap() = Some(why.into());
+    let updates = house.at("0.13.0");
+    let service = crate::Service::new(
+        crate::Providers::default(),
+        Vec::new(),
+        Duration::from_secs(1),
+    )
+    .with_updates(updates.clone());
+    updates.scan().await.unwrap();
+    let id: ItemRef = PROGRAM.parse().unwrap();
+    updates.apply_now(&operator(), &id).await.unwrap();
+    let mut run = until_ended(&updates).await;
+    assert_eq!(run.state, RunState::Failed);
+    // One that is being put back, and one whose putting back failed too.
+    run.state = RunState::Restoring;
+    *updates.running.lock().unwrap() = Some(run);
+    let stopped = format!("run-0000000001 broken on {PROGRAM}: putting it back failed: {why}");
+    updates
+        .change_meta(|meta| meta.stopped = Some(stopped))
+        .await
+        .unwrap();
+    let viewer = Principal {
+        name: "bia".into(),
+        role: Role::Viewer,
+    };
+    for (caller, told) in [
+        (None, false),
+        (Some(viewer), false),
+        (Some(operator()), true),
+    ] {
+        let overview = service.updates_overview(caller.as_ref()).await.unwrap();
+        let runs = service.updates_runs(caller.as_ref(), None, 10).await;
+        let running = overview.running.unwrap().detail.unwrap();
+        let last = runs.unwrap()[0].detail.clone().unwrap();
+        for text in [overview.stopped.unwrap(), running, last] {
+            assert_eq!(text.contains("index.lan"), told, "{caller:?}: {text}");
+            assert!(text.ends_with(": timed out"), "{caller:?}: {text}");
+        }
+    }
 }
 
 #[tokio::test]

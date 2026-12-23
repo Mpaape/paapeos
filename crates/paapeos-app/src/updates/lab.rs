@@ -167,6 +167,17 @@ fn cut_addresses(overview: &mut Overview, acts: bool) {
     }
 }
 
+/// Cuts the addresses out of `why` something of an index failed, for who
+/// may not act: a file that could not be read is named by its own.
+fn cut_why(why: &mut String) {
+    let words = why.split(' ').map(|word| match word.strip_suffix(':') {
+        Some(address) if address.contains("://") => "an address told to operators:",
+        None if word.contains("://") => "an address told to operators",
+        _ => word,
+    });
+    *why = words.collect::<Vec<_>>().join(" ");
+}
+
 /// Takes the items `shown` refuses off the entries they came from.
 fn cut_entries(overview: &mut Overview, shown: impl Fn(&ItemRef) -> bool) {
     for entry in overview.indexes.iter_mut().flat_map(|i| &mut i.entries) {
@@ -277,6 +288,12 @@ impl crate::Service {
         let mut overview = self.cut_audiences(overview, &self.audiences(caller).await);
         if !caller.is_some_and(|caller| caller.role.may_act()) {
             cut_addresses(&mut overview, false);
+            let run = overview.running.as_mut();
+            let detail = run.and_then(|run| run.detail.as_mut());
+            detail
+                .into_iter()
+                .chain(&mut overview.stopped)
+                .for_each(cut_why);
             let sources = overview.scan.iter_mut().flat_map(|scan| &mut scan.sources);
             let reasons = sources
                 .filter(|source| source.name.starts_with("index:"))
@@ -290,7 +307,8 @@ impl crate::Service {
     }
 
     /// The runs `caller` may see, newest first, at most `limit`; only
-    /// `item`'s when given. None while updates are off.
+    /// `item`'s when given. None while updates are off. Why one failed names
+    /// addresses only to who may act.
     ///
     /// # Errors
     ///
@@ -315,6 +333,10 @@ impl crate::Service {
         let mut runs = updates.runs(item, read).await?;
         runs.retain(|run| self.grants_item(&run.item, Level::Read) && audiences.admit(&run.item));
         runs.truncate(limit);
+        if !caller.is_some_and(|caller| caller.role.may_act()) {
+            let details = runs.iter_mut().filter_map(|run| run.detail.as_mut());
+            details.for_each(cut_why);
+        }
         Ok(runs)
     }
 
