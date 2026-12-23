@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Plex adapter lists the applications that can play (televisions, telephones, desktops) and can start a film or an episode on one of them, from where it was left ([#121](https://github.com/Mpaape/paapeos/issues/121)): it is the first adapter **Watch** works with. Not yet confirmed with a real server and player. The options `player_url` and `player_apps` say where players reach the server and which application to open ([the adapters reference](docs/reference/adapters.md#plex)).
+
+### Changed
+
+- **The television application has a new home** ([#121](https://github.com/Mpaape/paapeos/issues/121)): the title to go on with presented large, and shelves of what was begun, what is new and each library, with the pictures of your media server. A bar on top leads to Home, each library by its own name, Search and More (Apps, Activity, System, Diagnosis). A series is one page with its seasons and episodes, what was watched of them and the episode that comes next. A server without the new answers keeps the home of before.
+- The television package no longer holds covers or a private catalogue: the `tv-artwork` and `tv-libraries` blocks in the page are not read any more. Pictures come from the server.
+
 ## [0.14.0] - 2026-12-22
 
 ### Added
