@@ -52,6 +52,8 @@ export WHAT='a b'
 exec 'sh' '-c' 'cat input; echo "$WHAT"; echo to stderr >&2; id; uname -a; df -h /work; free -m; nproc; head -c 3000000 /dev/zero | tr "\0" x | wc -c; mkdir -p out; echo result > out/file; ls -la; ip route; cat /proc/uptime; yes | head -n 200000 | md5sum; exit 3'
 TASK
 printf 'instance-id: 1-1-1\n' > meta-data
+printf 'version: 2\nethernets: {}\n' > network-config
+extra=
 
 n=0
 try() { # <image> <memory> <args...>
@@ -62,7 +64,7 @@ try() { # <image> <memory> <args...>
   tar -cf in.tar -C in .
   truncate -s 1G out.img && truncate -s 1G work.img
   truncate -s 1M seed.img && mkfs.vfat -n CIDATA seed.img > /dev/null
-  mcopy -i seed.img user-data meta-data task.sh ::
+  mcopy -i seed.img user-data meta-data task.sh $extra ::
   (timeout 150 qemu-system-x86_64 -no-user-config -no-reboot -display none -machine q35 -m "$memory" \
     -accel kvm -accel tcg -cpu max -smp 2 \
     -chardev file,id=console,path=/dev/stderr -device isa-serial,chardev=console \
@@ -81,11 +83,11 @@ try() { # <image> <memory> <args...>
   echo "-- console: $(wc -c < "$n.console") bytes"
   tail -n 12 "$n.console" | cut -c1-200
 }
-try "$alpine" 512 -nodefaults -nic none
-try "$alpine" 256 -nodefaults -nic user,model=virtio-net-pci
-try "$debian" 512 -nodefaults -nic none
-try "$debian" 1024 -nodefaults -nic none
-try "$debian" 1024 -vga std -nic none
-try "$debian" 512 -nodefaults -nic user,model=virtio-net-pci
+extra=network-config
+try "$debian" 512 -nodefaults -vga std -nic none
+try "$alpine" 512 -nodefaults -vga std -nic none
+extra=
+try "$debian" 512 -nodefaults -vga std -nic user,model=virtio-net-pci,restrict=on
+try "$debian" 512 -nodefaults -vga std -nic user,model=virtio-net-pci
 mkdir -p "$GITHUB_WORKSPACE/live-artifacts"
 cp ./*.console "$GITHUB_WORKSPACE/live-artifacts/"
