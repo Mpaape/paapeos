@@ -36,7 +36,7 @@ fn read(root: &Path, path: &str) -> Option<String> {
 
 /// What the system under `root` (`/` for this machine) has installed, or
 /// `None` when no database this build reads is there. What is pending is
-/// unknown in it: [`current`] asks the package manager.
+/// unknown in it: nobody asked the package manager.
 #[must_use]
 pub fn report(root: &Path, now: u64) -> Option<PackageReport> {
     let os = read(root, "etc/os-release")
