@@ -93,7 +93,8 @@ pub(super) async fn text(
     if uses_tls_worker() {
         return private_request(
             serde_json::json!({
-                "method":method, "url":url, "token":token, "body":body, "content_type":content_type
+                "method":method, "url":url, "token":token, "body":body,
+                "content_type":content_type, "language":tr().code
             })
             .to_string(),
         )
@@ -108,6 +109,11 @@ pub(super) async fn text(
     request
         .headers()
         .set("Accept", "application/json")
+        .map_err(unsent)?;
+    // What the server draws comes in the language the application speaks.
+    request
+        .headers()
+        .set("Accept-Language", tr().code)
         .map_err(unsent)?;
     if let Some(token) = token {
         request
