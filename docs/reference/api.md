@@ -296,7 +296,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/pool/phone` | page | public | The page a phone's enrolment code opens (its token in the fragment): the same for everyone, with the line for the terminal app; spends and reveals nothing |
 | `GET` | `/pool/tasks/new` | page | read | Form that submits a task to the pool (operators) |
 | `GET` | `/studio/{part}` | page | read | One part of the Studio (photos, images, videos, games), with its details (ADR 29) |
-| `GET` | `/settings` | page | act | Settings: services, network, certificates, people, communications, interface and history, changed here over the configuration file (ADR 30) |
+| `GET` | `/settings` | page | act | Settings: services, network, certificates, people, communications, interface and history, changed here over the configuration file (ADR 30), and the failures reported (ADR 60) |
 | `GET` | `/settings/{part}` | page | act | One part of the settings, with where each value comes from and, for operators, its forms |
 | `GET` | `/settings/{part}/{item}` | page | act | One item of the settings: a service, or the form that adds one of an adapter |
 | `GET` | `/pool/tasks/{id}` | page | read | One task of the pool: its attempts, how the scheduler saw each machine, its output |
@@ -342,7 +342,10 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/schema` | api | public | JSON Schema (draft 2020-12) of the public JSON types: screens, events, sections, the error envelope |
 | `GET` | `/api/v1/docs` | api | public | Every reference page compiled into this server: `{"pages": [{"slug", "title"}]}` |
 | `GET` | `/api/v1/docs/{slug}` | api | public | One reference page, as Markdown; 404 with the error envelope for a page it does not have |
-| `GET` | `/api/v1/failures` | api | public | What can go wrong and what to do about it, in the caller's language ([ADR 60](../adr/0060-failures-and-reports.md)): `kinds` (`kind`, `letters`, `remedies` with the one in front first, `recovers`, `title`, `text`, where `{service}` is the service's name), `statuses` (the kind of an HTTP status, by itself or by class such as `4xx`), `clients` (the letter each code begins with), the labels in `do`, `empty`, `slow`, `code`, and `reports`: whether this server takes reports |
+| `GET` | `/api/v1/failures` | api | public | What can go wrong and what to do about it, in the caller's language ([ADR 60](../adr/0060-failures-and-reports.md)): `kinds` (`kind`, `letters`, `remedies` with the one in front first, `recovers`, `title`, `text`, where `{service}` is the service's name), `statuses` (the kind of an HTTP status, by itself or by class such as `4xx`), `clients` (the letter each code begins with), the labels in `do`, `empty`, `slow`, `code`, `reports`: whether this server takes reports, `sent`: what to say once one is sent, and `version`: the server's |
+| `POST` | `/api/v1/reports` | api | act | Send a report of a failure to this server ([ADR 60](../adr/0060-failures-and-reports.md)): `client`, `version`, `system`, `place`, `code`, `at`, `steps` (at most ten), `note` (at most 500 characters); every person who signed in. Cleaned again here; answers `201` with `id` and `key` (`code@place`). A field over 200 bytes, or a report with no code or place, is `422`; too many at once is `429` |
+| `GET` | `/api/v1/reports` | api | act | The reports of the last 30 days (at most 500), grouped by `key`, newest first: `groups` (`key`, `code`, `client`, `place`, `count`, `first`, `last`, `versions`, `systems`, `notes` at most five, `solved`, `issue`: the address of a new issue of the project with the facts written, which the server never opens). Operators |
+| `POST` | `/api/v1/reports/{key}/solved` | api | act | Mark the reports of one failure solved; a later report of it opens it again. Operators; audited as `reports.solve` |
 | `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the caller's name, role and kind |
 | `POST` | `/api/v1/device/invite` | api | act | Create a single-use device invitation with a personal operator token: of one's own ({name, role}), or of a person of the roster ({person}, ADR 44) |
 | `POST` | `/api/v1/device/enrol` | api | public | Redeem a single-use invitation for a native device credential |
@@ -881,7 +884,7 @@ The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `gaming_wake`, `gaming_wake_cancel`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
-`studio_build`, `notifications_read` and the fourteen `updates_*` actions
+`studio_build`, `reports_solve`, `notifications_read` and the fourteen `updates_*` actions
 (ADR 34, ADR 59), each listed while its module is on.
 An app's texts (title, confirmation, parameter labels) are untrusted.
 

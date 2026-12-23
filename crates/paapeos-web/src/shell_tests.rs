@@ -939,10 +939,11 @@ async fn what_can_go_wrong_is_told_to_anyone_in_their_language_as_the_core_has_i
                 i18n.t(lang, &format!("failure.do.{name}"))
             );
         }
-        for name in ["empty", "slow", "code"] {
+        for name in ["empty", "slow", "code", "sent"] {
             assert_eq!(table[name], i18n.t(lang, &format!("failure.{name}")));
         }
         assert_eq!(table["clients"]["web"], "W");
-        assert_eq!(table["reports"], false);
+        assert_eq!(table["reports"], true);
+        assert_eq!(table["version"], "test");
     }
 }
