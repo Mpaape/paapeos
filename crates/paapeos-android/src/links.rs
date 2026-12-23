@@ -190,6 +190,11 @@ fn step(destination: Destination, local: &Url) -> Step {
             path.trim_start_matches('/')
         ))
         .map_or(Step::Refuse, Step::Load),
+        // This client starts no program: the page says what to open.
+        Destination::Play { computer, app } => step(
+            Destination::Shell(format!("/games/computers/{computer}/play?app={app}")),
+            local,
+        ),
         Destination::App { app, address } => Step::Service { app, address },
         Destination::Browser(url) => Step::System(url),
         Destination::Refused => Step::Refuse,

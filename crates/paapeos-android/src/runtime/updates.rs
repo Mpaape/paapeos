@@ -2,11 +2,12 @@
 //! pages ask, and the download.
 
 use super::{current, ShellEvent, State};
+use crate::authorities;
 use crate::installer;
 use crate::page::{Screen, UpdatePage};
 use crate::update::{self, Answer, Cancel, Failure, Found, Kept, Message};
 use crate::vault::AndroidVault;
-use paapeos_client::{Client, ClientConfig, ClientError, Url};
+use paapeos_client::{Client, ClientError, Url};
 use paapeos_desktop::vault::Vault;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -27,7 +28,7 @@ impl Source {
     }
 
     fn client(&self) -> Result<Client, ClientError> {
-        let mut config = ClientConfig::new(&self.server)?;
+        let mut config = authorities::config(&self.server)?;
         if let Some(credential) = &self.credential {
             config = config.with_token(credential.clone());
         }

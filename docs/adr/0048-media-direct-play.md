@@ -1,6 +1,8 @@
 # 48. Direct playback of media through a stream-specific credential
 
-Date: 2026-12-20. Status: proposed.
+Date: 2026-12-20. Status: proposed, superseded by
+[ADR 62](0062-the-house-around-the-players.md) in what it says of the
+player's place: this one is now the fallback.
 
 ## Context
 
