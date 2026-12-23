@@ -1872,6 +1872,7 @@
 "home.target" = "Target"
 "home.devices_title" = "Devices"
 "home.devices_note" = "Each action is audited."
+"home.needs_code" = "{device} asks for a code, which paapeOS never sends: its buttons work only once {server} has a default code for it."
 "home.read_only_sensitive" = "Read-only: it opens the house"
 "home.col.name" = "Name"
 "home.col.area" = "Area"

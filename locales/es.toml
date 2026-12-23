@@ -1872,6 +1872,7 @@
 "home.target" = "Objetivo"
 "home.devices_title" = "Dispositivos"
 "home.devices_note" = "Cada acción queda auditada."
+"home.needs_code" = "{device} pide un código, que paapeOS nunca envía: sus botones solo funcionan cuando {server} tiene un código predeterminado para él."
 "home.read_only_sensitive" = "Solo lectura: abre la casa"
 "home.col.name" = "Nombre"
 "home.col.area" = "Área"

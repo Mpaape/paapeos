@@ -645,6 +645,7 @@ A smart home through the [Home Assistant REST API](https://developers.home-assis
 | Shows | Lights (with brightness), switches and `input_boolean`, fans, thermostats (measured and target temperature), covers, locks, alarm panels and scenes, by area; a battery from the entity's `battery_level` or from a battery sensor of the same device, listed by itself when the device shows nothing else (a thermometer, a motion sensor); at most 500 devices. |
 | Opens the house | A lock, an alarm panel, and a cover whose `device_class` is not `awning`, `blind`, `curtain`, `damper`, `shade` or `shutter` (a door, gate, garage, window, or none) |
 | Acts | `POST /api/services/<domain>/<service>` with `entity_id`: `turn_on`, `turn_off`, `turn_on` with `brightness_pct`, `climate.set_temperature`, `cover.open_cover` and `close_cover`, `lock.lock` and `unlock`, `alarm_control_panel.alarm_arm_away` and `alarm_disarm`, `scene.turn_on`. Only what `[home] allow` names, for an operator, audited. |
+| Codes | paapeOS sends none. An alarm panel whose `code_format` is not null or whose `code_arm_required` is true asks for one: "Arm" and "Disarm" then work only once Home Assistant has a default code for that panel, which its state does not tell. The section says so under the devices, and a `400` to such a panel says the same. |
 
 ## matrix
 
@@ -654,6 +655,7 @@ One person's inbox on a Matrix homeserver, through the [Client-Server API](https
 |---|---|
 | Reads | `GET /_matrix/client/v3/sync` with `use_state_after=true`, a `timeout` under a second that differs in each request (Synapse answers the same request with the same answer for two minutes) and an inline filter (one timeline event per room; the state `m.room.name`, `m.room.canonical_alias` and `m.room.encryption`; no presence or account data), `GET /_matrix/client/v3/account/whoami`; one conversation with `GET /_matrix/client/v3/rooms/{roomId}/messages?dir=b&limit=50` and `GET .../state/m.room.encryption` and `.../state/m.room.name` (404 means none), and for a room without a name `.../state/m.room.canonical_alias` and `GET .../joined_members` |
 | Unread | `unread_notifications`: `notification_count`, and `highlight_count` for mentions |
+| Invitations | A room you were invited to and did not accept yet is not shown: accept it in a Matrix client first. |
 | Writes | `POST /_matrix/client/v3/rooms/{roomId}/read_markers` (`m.fully_read` and `m.read`), `PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/{txnId}` (`msgtype` `m.text`) |
 | Encryption | Not implemented. A room with `m.room.encryption` is listed as encrypted; none of its messages is shown and a reply to it is refused. `m.room.encrypted` events show as "Encrypted message". |
 | Privacy | No error of the adapter quotes a message; nothing is cached, logged, published or audited with what a message says. |
