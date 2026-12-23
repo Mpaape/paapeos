@@ -1,12 +1,14 @@
 //! TV title search, film details and explicit acquisition confirmation.
 use super::{
-    js, message, net, tr, trouble, with, App, Ask, Band, Leads, MediaTarget, Part, Place, Position,
+    js, message, net, no_house, show as show_again, sign_out, tr, trouble, with, App, Ask, Band,
+    Leads, MediaTarget, Part, Place, Position,
 };
 use crate::draw;
 use crate::focus::Key;
 use crate::follow::{self as rules, Search};
-use crate::nav::Entry;
+use crate::nav::{Entry, Whoami};
 use crate::page::{Item, Row, Shape};
+use crate::watch::insecure;
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
@@ -24,14 +26,14 @@ thread_local! {
     static LEFT_AT: Cell<Option<Position>> = const { Cell::new(None) };
 }
 
-fn action(title: &str, leads: Leads) -> Item {
+pub(super) fn action(title: &str, leads: Leads) -> Item {
     Item {
         title: title.into(),
         leads,
         ..Item::default()
     }
 }
-fn buttons(items: Vec<Item>) -> Band {
+pub(super) fn buttons(items: Vec<Item>) -> Band {
     Band::Part(Part::Row(Row {
         title: String::new(),
         note: None,
@@ -52,6 +54,10 @@ pub(super) fn details(app: &mut App, item: Item) {
     match &item.leads {
         Leads::Media(MediaTarget::Film { .. }) => {
             actions.push(action(tr("▶  Play", "▶  Assistir"), item.leads))
+        }
+        // Asking always fails there: who can change that is said instead.
+        Leads::Request { .. } if !app.settings.server.as_deref().is_some_and(rules::may_ask) => {
+            description = insecure(tr).to_owned();
         }
         Leads::Request { kind, .. } => {
             let label = if kind == "tv" {
@@ -90,8 +96,23 @@ pub(super) fn details(app: &mut App, item: Item) {
     }
 }
 
+/// What one person searched for is not the next one's to see.
+pub(super) fn forget() {
+    next_turn();
+    FOUND.with_borrow_mut(Vec::clear);
+    LEFT_AT.set(None);
+}
+
 /// Draws the search: the field and the letters, with the answers beside.
 pub(super) fn show(app: &mut App) -> Option<Ask> {
+    // Only somebody signed in may search: that comes before any letter.
+    let nobody = app.account.who().is_some_and(Whoami::nobody);
+    if let Some(server) = app.settings.server.clone().filter(|_| nobody) {
+        if app.settings.credential.is_none() {
+            sign_out(app, &server);
+            return Some(Ask::Work(Box::pin(async { show_again() })));
+        }
+    }
     app.title = tr("Search", "Buscar").into();
     app.say("");
     if app.query.chars().count() < 2 {
@@ -203,7 +224,7 @@ pub(super) fn write(key: &Leads) {
 
 fn send(app: &mut App, query: String, pause: i32) {
     let Some(server) = app.settings.server.clone() else {
-        app.say(tr("No server is set.", "Servidor não configurado."));
+        app.put(vec![no_house()], true, true);
         return;
     };
     let (shown, turn) = (app.shown, next_turn());
@@ -222,24 +243,20 @@ async fn search(shown: u32, server: String, query: String, token: Option<String>
         .unwrap_or_default();
     let url = format!("{server}/api/v1/media/requests/search?q={encoded}");
     let reply = net::json::<Search>("GET", &url, None, token.as_deref()).await;
-    with(|app| {
+    let sign_in = with(|app| {
         if app.shown != shown || TURN.get() != turn {
-            return;
+            return false;
         }
         if matches!(reply, Err(net::Failure::Status(403, _))) {
             app.account.refuse(Entry::Request);
         }
         let bands = match reply {
             Ok(data) => rules::answers(&data, tr),
-            Err(net::Failure::Status(404, _)) => vec![message(
-                tr("Search", "Buscar"),
-                tr(
-                    "Titles cannot be asked for in this house yet.",
-                    "Ainda não dá para pedir títulos nesta casa.",
-                ),
-                None,
-                true,
-            )],
+            Err(net::Failure::Status(401, _)) => {
+                sign_out(app, &server);
+                return true;
+            }
+            Err(net::Failure::Status(404, _)) => vec![rules::no_asking(tr)],
             Err(error) => vec![trouble(&error)],
         };
         FOUND.set(bands);
@@ -251,7 +268,11 @@ async fn search(shown: u32, server: String, query: String, token: Option<String>
         if !writing {
             draw_search(app, false);
         }
+        false
     });
+    if sign_in == Some(true) {
+        show_again();
+    }
 }
 
 /// The arrows between the letters, at the left, and the answers beside them:
@@ -301,11 +322,12 @@ pub(super) fn submit(request: Leads) {
         return;
     };
     let Some(Some((shown, server, token))) = with(|app| {
-        let server = app.settings.server.clone()?;
+        let server = app
+            .settings
+            .server
+            .clone()
+            .filter(|at| rules::may_ask(at))?;
         let token = app.settings.credential.clone()?;
-        if !server.starts_with("https://") {
-            return None;
-        }
         app.shown += 1;
         app.put(
             vec![message(
@@ -321,8 +343,8 @@ pub(super) fn submit(request: Leads) {
     }) else {
         with(|app| {
             app.say(tr(
-                "Titles are asked for by somebody signed in, over a secure connection to the house.",
-                "Só quem entrou, com uma conexão segura com a casa, pode pedir títulos.",
+                "Titles are asked for by somebody signed in: see This television.",
+                "Só quem entrou pode pedir títulos: veja em Esta TV.",
             ))
         });
         return;
@@ -335,9 +357,13 @@ pub(super) fn submit(request: Leads) {
         let body = serde_json::json!({"id":id,"kind":kind,"confirm":true,"all_seasons":kind=="tv"})
             .to_string();
         let answer = net::text("POST", &url, Some(&body), Some(&token), None).await;
-        with(|app| {
+        let sign_in = with(|app| {
             if app.shown != shown {
-                return;
+                return false;
+            }
+            if matches!(answer, Ok((401, _))) {
+                sign_out(app, &server);
+                return true;
             }
             let state = match answer {
                 Ok((200..=299, text)) => serde_json::from_str::<serde_json::Value>(&text)
@@ -362,6 +388,10 @@ pub(super) fn submit(request: Leads) {
                 true,
                 true,
             );
+            false
         });
+        if sign_in == Some(true) {
+            show_again();
+        }
     });
 }

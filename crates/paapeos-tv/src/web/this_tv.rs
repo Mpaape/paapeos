@@ -68,7 +68,8 @@ pub(super) fn sign_out() {
     spawn_local(async move {
         let ended = end_session(&server, &credential).await.is_some();
         with(|app| {
-            if Some(app.shown) == shown {
+            // What is left to do is said wherever the person went meanwhile.
+            if !ended || Some(app.shown) == shown {
                 app.say(rules::signed_out(ended, tr));
             }
         });

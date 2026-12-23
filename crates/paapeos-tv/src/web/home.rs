@@ -34,6 +34,9 @@ async fn load(shown: u32, server: &str, credential: Option<&str>) -> bool {
         Err(_) => return false,
     };
     let bands = catalog::home(&home, tr);
+    if bands.is_empty() {
+        return false;
+    }
     let returning = with(|app| {
         (app.shown == shown).then(|| {
             app.libraries = catalog::libraries(&home);
@@ -44,11 +47,6 @@ async fn load(shown: u32, server: &str, credential: Option<&str>) -> bool {
     let Some(returning) = returning.flatten() else {
         return true;
     };
-    if bands.is_empty() {
-        // The bar still says whether requests can be followed.
-        follow::home_row(shown, server, credential).await;
-        return false;
-    }
     // The first time, what is known is drawn at once. Later the screen
     // already shows all of it, and changes only once.
     if !returning {
@@ -81,10 +79,14 @@ async fn load(shown: u32, server: &str, credential: Option<&str>) -> bool {
 /// do here.
 async fn from_catalogue(shown: u32, server: &str, credential: Option<&str>) {
     let current = || with(|app| app.shown == shown) == Some(true);
+    let mut refused = false;
     let catalogue = match media::catalogue(server, credential).await {
         Ok(catalogue) => catalogue,
         // None there, or not for this account.
-        Err(net::Failure::Status(403 | 404 | 422, _)) => media::nothing(),
+        Err(net::Failure::Status(status @ (403 | 404 | 422), _)) => {
+            refused = status == 403;
+            media::nothing()
+        }
         Err(failure) => {
             let sign_in = with(|app| {
                 if app.shown != shown {
@@ -117,7 +119,7 @@ async fn from_catalogue(shown: u32, server: &str, credential: Option<&str>) {
         bands = media::listed(catalogue);
     }
     if bands.is_empty() {
-        bands.push(catalog::nothing_to_watch(tr));
+        bands.push(catalog::nothing_to_watch(refused, tr));
     }
     bands.extend(follow::home_row(shown, server, credential).await);
     bands.extend(games::home_row(server, credential).await);
@@ -128,6 +130,7 @@ async fn from_catalogue(shown: u32, server: &str, credential: Option<&str>) {
                 libraries.is_empty() && house.sources.iter().all(|asked| asked.error.is_none());
             app.libraries = libraries;
             app.landed(bands);
+            follow::announce(app);
         }
     });
 }

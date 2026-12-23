@@ -4,8 +4,10 @@ use crate::catalog::{self, Asked, Home, Kind, Shelf, Title, TitlePage};
 use crate::draw::Band;
 use crate::focus::Position;
 use crate::media::{Catalog, Control, Items, Target, Ticket};
+use crate::nav::LIBRARIES;
 use crate::page::{Item, Leads, Part, Row, Shape};
 use crate::player;
+use crate::watch::insecure;
 use js_sys::{Array, Function, Object, Reflect};
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::closure::Closure;
@@ -105,7 +107,7 @@ pub(super) async fn shelves(
                 library: Some(library.id.clone()),
                 ..Shelf::default()
             };
-            if home.shelves.len() < super::LIBRARIES {
+            if home.shelves.len() < LIBRARIES {
                 if let Ok(page) = titles(server, &source.id, &library.id, 0, token).await {
                     shelf.more = page.next_offset.is_some() || page.items.len() > count;
                     let titles = page.items.into_iter().take(count).map(|film| Title {
@@ -233,13 +235,7 @@ pub(super) async fn ticket(
         return Err(unstarted());
     };
     if !server.starts_with("https://") {
-        return Err(net::Failure::Unreadable(
-            tr(
-                "Films play here only over a secure connection to the house.",
-                "Os filmes só passam aqui com uma conexão segura com a casa.",
-            )
-            .into(),
-        ));
+        return Err(net::Failure::Unreadable(insecure(tr).to_owned()));
     }
     let url = format!("{server}/api/v1/media/catalog/{}/play", segment(source));
     let browser = avplay().is_err()
@@ -248,7 +244,11 @@ pub(super) async fn ticket(
             .as_deref()
             == Some(server);
     let body = serde_json::json!({"library": library, "item": item,"browser":browser}).to_string();
-    let ticket: Ticket = net::json("POST", &url, Some(&body), token).await?;
+    let ticket: Ticket = match net::json("POST", &url, Some(&body), token).await {
+        // What is wrong with the answer is nothing a household can use.
+        Err(net::Failure::Unreadable(_)) => return Err(unstarted()),
+        answer => answer?,
+    };
     if !ticket.valid(browser) {
         return Err(unstarted());
     }
@@ -267,16 +267,9 @@ fn not_started() -> String {
     .to_owned()
 }
 
-fn avplay() -> Result<JsValue, String> {
-    js::global(&["webapis", "avplay"]).ok_or_else(|| {
-        tr(
-            "This television has no player of its own: open the title in the media server's \
-             application.",
-            "Esta TV não tem um player próprio: abra o título no aplicativo do servidor de \
-             mídia.",
-        )
-        .to_owned()
-    })
+/// The player of the television, where there is one.
+pub(super) fn avplay() -> Result<JsValue, String> {
+    js::global(&["webapis", "avplay"]).ok_or_else(not_started)
 }
 
 struct Listener {
@@ -674,7 +667,9 @@ pub(super) async fn start(server: &str, ticket: Ticket, shown: u32) -> Result<Ve
     }
     let here = || super::with(|app| app.shown == shown).unwrap_or(false);
     let player = avplay()?;
-    let stream = net::playback_stream(server, &ticket.path, &ticket.cookie).await?;
+    let stream = net::playback_stream(server, &ticket.path, &ticket.cookie)
+        .await
+        .map_err(|_| not_started())?;
     if !here() {
         return Err(cancelled());
     }
@@ -702,12 +697,14 @@ pub(super) async fn start(server: &str, ticket: Ticket, shown: u32) -> Result<Ve
             &player,
             "setDisplayRect",
             &player::WHOLE_SCREEN.map(JsValue::from),
-        )?;
+        )
+        .map_err(|_| not_started())?;
         js::call(
             &player,
             "setDisplayMethod",
             &["PLAYER_DISPLAY_MODE_LETTER_BOX".into()],
-        )?;
+        )
+        .map_err(|_| not_started())?;
         js::within(
             20_000,
             js::answered(|ok, fail| {
@@ -783,7 +780,19 @@ fn jump(player: JsValue, by: i32) {
     });
 }
 
+/// Does what a control says; when the player refuses, a sentence that says
+/// so, whatever its own error was.
 pub(super) fn control(control: Control) -> Result<(), String> {
+    told_to(control).map_err(|_| {
+        tr(
+            "The television could not do that now.",
+            "A TV não conseguiu fazer isso agora.",
+        )
+        .to_owned()
+    })
+}
+
+fn told_to(control: Control) -> Result<(), String> {
     if let Some(video) = video_element().filter(|v| !v.hidden()) {
         let play = match control {
             Control::Toggle => video.paused(),

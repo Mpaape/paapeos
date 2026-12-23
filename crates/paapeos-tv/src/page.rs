@@ -209,6 +209,8 @@ pub enum Leads {
     Search,
     /// Return to the previous view.
     Back,
+    /// Sign this television in, or ask for another code there.
+    SignIn,
     /// Sign this television out: asked first, then done.
     SignOut,
     /// A control on the player.

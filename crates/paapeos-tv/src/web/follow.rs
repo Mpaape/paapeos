@@ -2,7 +2,7 @@
 //! the notice when something arrives. And the subtitles on a title's page.
 //! What is shown of the server's answers is decided in [`crate::follow`].
 use super::media::segment;
-use super::{back, js, message, net, show as show_again, sign_out, tr, with, App, Ask};
+use super::{back, js, message, net, no_house, show as show_again, sign_out, tr, with, App, Ask};
 use crate::draw::Band;
 use crate::follow::{self as rules, Following, Listing, Work};
 use crate::nav::Entry;
@@ -112,8 +112,7 @@ pub(super) async fn home_row(shown: u32, server: &str, credential: Option<&str>)
 pub(super) fn show(app: &mut App) -> Option<Ask> {
     app.title = tr("Requests", "Pedidos").to_owned();
     let Some(server) = app.settings.server.clone() else {
-        let words = tr("No server is set.", "Servidor não configurado.");
-        app.put(vec![message(&app.title, words, None, true)], true, true);
+        app.put(vec![no_house()], true, true);
         return None;
     };
     if app.recall() {

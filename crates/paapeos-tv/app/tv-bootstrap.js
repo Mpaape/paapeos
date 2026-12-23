@@ -7,8 +7,20 @@
       (location.protocol === 'http:' || location.protocol === 'https:')) {
     server.content = location.origin;
   }
+  // The application holds every other sentence. This one is for when it is
+  // not there: what went wrong is for who develops it.
   function failed(why) {
-    document.getElementById('boot').textContent = 'The module did not start: ' + why;
+    var language = (navigator.language || '').slice(0, 2);
+    var words = {
+      pt: 'O paapeOS não abriu nesta TV. Feche e abra de novo; se continuar assim, avise quem cuida da casa.',
+      es: 'paapeOS no se abrió en esta TV. Ciérralo y ábrelo de nuevo; si sigue así, avisa a quien cuida la casa.'
+    }[language] || 'paapeOS did not open on this television. Close it and open it again; if it stays like this, tell whoever looks after the house.';
+    var start = document.querySelector('meta[name="paapeos-start"]');
+    if ((start && start.content === 'diagnosis') || /[?&]start=diagnosis/.test(location.search)) {
+      words += ' (' + why + ')';
+    }
+    console.error(why);
+    document.getElementById('boot').textContent = words;
   }
   function start(module) {
     wasm_bindgen({ module_or_path: module }).catch(failed);

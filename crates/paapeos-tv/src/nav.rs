@@ -41,6 +41,18 @@ pub struct Whoami {
     pub name: Option<String>,
     /// Their role.
     pub role: Option<Role>,
+    /// How the server lets people in: `open` is a house where nobody signs
+    /// in.
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+impl Whoami {
+    /// Whether nobody is signed in where somebody has to be.
+    #[must_use]
+    pub fn nobody(&self) -> bool {
+        !self.signed_in && self.mode.as_deref() != Some("open")
+    }
 }
 
 /// What the signed-in account may open, as far as the server has said.
@@ -101,6 +113,32 @@ impl Account {
         .into_iter()
         .filter(|entry| self.may_open(*entry))
         .collect()
+    }
+}
+
+/// The most libraries that stand in the bar by their own names.
+pub const LIBRARIES: usize = 4;
+
+/// How many of `count` libraries the bar names, with `others` more places in
+/// it (Games, Requests). When not all of them, one more entry leads to every
+/// library, and takes the room of a name.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_tv::nav::named;
+///
+/// assert_eq!(named(4, 0), 4);
+/// assert_eq!(named(6, 0), 4);
+/// assert_eq!(named(6, 2), 2);
+/// ```
+#[must_use]
+pub fn named(count: usize, others: usize) -> usize {
+    let room = (LIBRARIES + 1).saturating_sub(others).max(2);
+    if count <= room.min(LIBRARIES) {
+        count
+    } else {
+        room - 1
     }
 }
 
@@ -205,6 +243,29 @@ impl<P> History<P> {
         at
     }
 
+    /// Goes back one place when `open` says that somebody may be there, else
+    /// stays and asks to leave: from the sign-in place, back never leads to
+    /// a place that would only ask for the sign-in again.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_tv::focus::Position;
+    /// use paapeos_tv::nav::{Back, History};
+    ///
+    /// let mut history = History::new("home");
+    /// history.open("sign in", Position::default());
+    /// assert_eq!(history.back_if(|place| *place != "home"), Back::Leave);
+    /// assert_eq!(*history.current(), "sign in");
+    /// ```
+    pub fn back_if(&mut self, open: impl FnOnce(&P) -> bool) -> Back {
+        if self.behind.last().is_some_and(|(place, _)| open(place)) {
+            self.back()
+        } else {
+            Back::Leave
+        }
+    }
+
     /// Goes back one place.
     pub fn back(&mut self) -> Back {
         match self.behind.pop() {
@@ -256,8 +317,46 @@ mod tests {
     }
 
     #[test]
+    fn nobody_is_missing_where_nobody_signs_in() {
+        let who = |json: &str| serde_json::from_str::<Whoami>(json).unwrap();
+        assert!(who(r#"{"mode":"token","signed_in":false}"#).nobody());
+        assert!(who(r#"{"signed_in":false}"#).nobody());
+        assert!(!who(r#"{"mode":"open","signed_in":false}"#).nobody());
+        assert!(!who(r#"{"mode":"token","signed_in":true}"#).nobody());
+    }
+
+    #[test]
     fn the_body_of_a_refusal_is_no_answer_about_who_is_signed_in() {
         assert!(serde_json::from_str::<Whoami>(r#"{"error":"sign in"}"#).is_err());
+    }
+
+    #[test]
+    fn libraries_give_way_to_the_other_places_of_the_bar() {
+        // Every library has a name in the bar, or one entry leads to all.
+        for (others, most) in [(0, 4), (1, 4), (2, 3)] {
+            for count in 0..=most {
+                assert_eq!(named(count, others), count, "{count} with {others}");
+            }
+            assert_eq!(
+                named(most + 1, others),
+                if others == 0 { 4 } else { most - 1 }
+            );
+            assert_eq!(named(40, others), named(most + 1, others));
+        }
+    }
+
+    #[test]
+    fn from_signing_in_back_leads_only_where_nobody_has_to_be_signed_in() {
+        let left_at = Position { row: 3, column: 0 };
+        let mut history = History::new("home");
+        history.open("this television", left_at);
+        history.open("sign in", left_at);
+        let open = |place: &&str| *place == "this television";
+        assert_eq!(history.back_if(open), Back::Returned(left_at));
+        history.open("a library", left_at);
+        history.open("sign in", left_at);
+        assert_eq!(history.back_if(open), Back::Leave);
+        assert_eq!((*history.current(), history.depth()), ("sign in", 3));
     }
 
     #[test]

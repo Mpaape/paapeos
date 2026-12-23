@@ -92,8 +92,10 @@ impl Failure {
                     "Isto não está aberto para você.",
                 ),
                 Some(tr(
-                    "Whoever looks after the house can change that in Settings.",
-                    "Quem cuida da casa pode mudar isso nos Ajustes.",
+                    "Whoever looks after the house can change that in the settings of \
+                     paapeOS, on a phone or a computer.",
+                    "Quem cuida da casa pode mudar isso nos ajustes do paapeOS, em um celular \
+                     ou computador.",
                 )),
             ),
             Failure::Status(..) => (

@@ -39,6 +39,8 @@ fn button(title: &str, leads: Leads) -> Item {
 pub fn place(tv: &About<'_>, asking: bool, tr: Tr) -> Vec<Band> {
     let mut card = Facts::default();
     let person = tv.who.filter(|who| who.signed_in);
+    // Said only once the server did: until then nothing is known.
+    let nobody = !tv.signed_in && tv.who.is_some_and(Whoami::nobody);
     if let Some((who, name)) = person.and_then(|who| Some((who, who.name.as_deref()?))) {
         // An approved device signs in as `person/device`.
         card.name = holder(name).to_owned();
@@ -61,17 +63,28 @@ pub fn place(tv: &About<'_>, asking: bool, tr: Tr) -> Vec<Band> {
         .push((tr("Version", "Versão").to_owned(), version));
 
     let out = tr("Sign out of this television", "Sair desta TV");
-    if !tv.signed_in {
-        return vec![Band::Facts(card)];
-    }
-    if !asking {
+    let with = |card: Facts, action: Item| {
         let row = Row {
             title: String::new(),
             note: None,
             shape: Shape::Panel,
-            items: vec![button(out, Leads::SignOut)],
+            items: vec![action],
         };
-        return vec![Band::Facts(card), Band::Part(Part::Row(row))];
+        vec![Band::Facts(card), Band::Part(Part::Row(row))]
+    };
+    if nobody && tv.house.is_some() {
+        card.note = tr(
+            "Nobody is signed in on this television",
+            "Ninguém entrou nesta TV",
+        )
+        .to_owned();
+        return with(card, button(tr("Sign in", "Entrar"), Leads::SignIn));
+    }
+    if !tv.signed_in {
+        return vec![Band::Facts(card)];
+    }
+    if !asking {
+        return with(card, button(out, Leads::SignOut));
     }
     card.chosen = Some(out.to_owned());
     let question = Band::Question {
@@ -133,6 +146,7 @@ mod tests {
             signed_in: true,
             name: Some("ana/paapeOS television".into()),
             role: Some(role),
+            mode: None,
         }
     }
 
@@ -201,6 +215,24 @@ mod tests {
             assert_eq!(card(&bands).name, "");
             assert_eq!(card(&bands).facts.len(), 1, "no house is no address");
         }
+    }
+
+    #[test]
+    fn nobody_signed_in_is_said_with_the_way_in_once_the_server_says_so() {
+        let open = Whoami::default();
+        let tv = |who| About {
+            signed_in: false,
+            ..about(who)
+        };
+        let bands = place(&tv(Some(&open)), false, en);
+        assert_eq!(card(&bands).note, "Nobody is signed in on this television");
+        assert_eq!(bands[1].items()[0].leads, Leads::SignIn);
+        // Not known yet, or the house does not answer.
+        assert_eq!(place(&tv(None), false, en).len(), 1);
+        // A house that asks nobody to sign in.
+        let ana = who(Role::Operator);
+        let bands = place(&tv(Some(&ana)), false, en);
+        assert_eq!((card(&bands).name.as_str(), bands.len()), ("ana", 1));
     }
 
     #[test]

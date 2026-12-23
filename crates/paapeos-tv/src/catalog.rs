@@ -591,10 +591,28 @@ pub fn plain_home(house: &Home, tr: Tr) -> Vec<Band> {
     bands
 }
 
-/// The one sentence of a house with nothing to watch, or with nothing this
-/// person may.
+/// The one sentence of a house with nothing to watch or, when the server
+/// `refused`, with nothing this person may.
 #[must_use]
-pub fn nothing_to_watch(tr: Tr) -> Band {
+pub fn nothing_to_watch(refused: bool, tr: Tr) -> Band {
+    if refused {
+        return Band::Message {
+            title: tr(
+                "Nothing here is open to you yet.",
+                "Nada aqui está aberto para você ainda.",
+            )
+            .to_owned(),
+            text: tr(
+                "Whoever looks after the house can change that in the settings of paapeOS, on \
+                 a phone or a computer.",
+                "Quem cuida da casa pode mudar isso nos ajustes do paapeOS, em um celular ou \
+                 computador.",
+            )
+            .to_owned(),
+            detail: None,
+            wrong: false,
+        };
+    }
     Band::Message {
         title: tr(
             "Nothing to watch here yet.",
@@ -602,8 +620,10 @@ pub fn nothing_to_watch(tr: Tr) -> Band {
         )
         .to_owned(),
         text: tr(
-            "Whoever looks after the house can add a media server in Settings.",
-            "Quem cuida da casa pode adicionar um servidor de mídia nos Ajustes.",
+            "Whoever looks after the house can add a media server in the settings of paapeOS, \
+             on a phone or a computer.",
+            "Quem cuida da casa pode adicionar um servidor de mídia nos ajustes do paapeOS, em \
+             um celular ou computador.",
         )
         .to_owned(),
         detail: None,
@@ -1352,18 +1372,21 @@ mod tests {
 
     #[test]
     fn a_house_with_nothing_to_watch_says_what_to_do() {
-        for tr in [en, pt] {
+        for (refused, tr) in [(false, en as Tr), (true, en), (false, pt), (true, pt)] {
             let Band::Message {
                 title,
                 text,
                 detail,
                 wrong,
-            } = nothing_to_watch(tr)
+            } = nothing_to_watch(refused, tr)
             else {
                 panic!("a sentence");
             };
             assert!(title.ends_with('.') && text.ends_with('.'));
             assert_eq!((detail, wrong), (None, false), "it is no failure");
+            // The gear of the television is not where that is done.
+            assert!(text.contains("phone") || text.contains("celular"), "{text}");
         }
+        assert_ne!(nothing_to_watch(true, en), nothing_to_watch(false, en));
     }
 }
