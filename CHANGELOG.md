@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The Plex adapter lists the applications that can play (televisions, telephones, desktops) and can start a film or an episode on one of them, from where it was left ([#121](https://github.com/Mpaape/paapeos/issues/121)): it is the first adapter **Watch** works with. Not yet confirmed with a real server and player. The options `player_url` and `player_apps` say where players reach the server and which application to open ([the adapters reference](docs/reference/adapters.md#plex)).
+- **The television follows what was asked for** ([#121](https://github.com/Mpaape/paapeos/issues/121)): a place and a row of the home show each request from asked to downloading, with its percentage and time left, what is stuck and why, and a notice when a title arrives. A film's or an episode's page says which subtitles it has and asks for one that is missing. Search has its own letters at the left, the best answer large and the others under it. A server without the new answers shows none of this and no error.
 
 ### Changed
 
