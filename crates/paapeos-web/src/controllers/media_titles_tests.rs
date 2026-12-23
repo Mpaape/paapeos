@@ -1,5 +1,5 @@
 //! The five routes of the richer catalogue: their answers, statuses and
-//! headers.
+//! headers; and the pages and places of films and series over it (ADR 64).
 
 use crate::auth::{self, Auth};
 use crate::{router, AppState, Config, I18n, ServerSettings, Service};
@@ -264,4 +264,96 @@ async fn refusals_have_their_statuses() {
     }
     let (status, _) = answer(&server, "/api/v1/media/catalog/other/title/5").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn the_pages_of_films_answer_with_the_status_of_what_was_asked() {
+    let server = server();
+    for (path, expected, reads) in [
+        ("/media/titles", StatusCode::OK, "in Films"),
+        (
+            "/media/titles/films/1",
+            StatusCode::OK,
+            "/media/titles/films/1?offset=30",
+        ),
+        (
+            "/media/titles/films/1?offset=30",
+            StatusCode::OK,
+            "Kilometre Ninety-Four",
+        ),
+        (
+            "/media/title/films/5",
+            StatusCode::OK,
+            "Stopped at 42:00, 48 min left",
+        ),
+        (
+            "/media/title/films/404",
+            StatusCode::NOT_FOUND,
+            "This is not here.",
+        ),
+        (
+            "/media/title/other/5",
+            StatusCode::NOT_FOUND,
+            "This is not here.",
+        ),
+        (
+            "/media/title/films/a.b",
+            StatusCode::NOT_FOUND,
+            "This is not here.",
+        ),
+        (
+            "/media/titles/films/9",
+            StatusCode::NOT_FOUND,
+            "This is not here.",
+        ),
+        (
+            "/media/title/films/7",
+            StatusCode::BAD_GATEWAY,
+            "Films did not answer.",
+        ),
+    ] {
+        let (status, _, body) = get(&server, path, true).await;
+        let body = String::from_utf8(body).unwrap();
+        assert_eq!(status, expected, "{path}: {body}");
+        assert!(body.contains(reads), "{path}, {reads}: {body}");
+        assert!(!body.contains("the server is off"), "{path}: {body}");
+        assert!(!body.contains("style="), "{path}: {body}");
+    }
+    let (status, _, _) = get(&server, "/media/titles", false).await;
+    assert_ne!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_place_of_films_opens_from_what_a_screen_carries() {
+    let server = server();
+    for (place, expected) in [
+        (json!({"kind": "media_home"}), StatusCode::OK),
+        (
+            json!({"kind": "media_library", "source": "films", "library": "1"}),
+            StatusCode::OK,
+        ),
+        (
+            json!({"kind": "media_title", "source": "films", "item": "5"}),
+            StatusCode::OK,
+        ),
+        (
+            json!({"kind": "media_title", "source": "films", "item": "../5"}),
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/v1/ui/open")
+            .header(header::AUTHORIZATION, format!("Bearer {VIEWER}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(place.to_string()))
+            .unwrap();
+        let response = server.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), expected, "{place}");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let screen: Value = serde_json::from_slice(&body).unwrap();
+        assert!(screen["blocks"].is_array(), "{place}: {screen}");
+    }
 }
