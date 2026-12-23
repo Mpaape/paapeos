@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `paapeos tasks run --timeout` limits the task only. It was also taken for the time limit of each request, and `--timeout` given before `tasks` was taken for the task's.
+- `paapeos login --ca-cert` remembers the authority: the commands that follow no longer fail against a server with a certificate authority of its own.
 
 ## [0.14.0] - 2026-12-22
 
