@@ -24,8 +24,10 @@ pub fn build(app: &Path, into: &Path, name: &str) -> PathBuf {
         .canonicalize()
         .unwrap();
     std::fs::create_dir_all(into).unwrap();
-    for entry in ["Cargo.toml", "paapeos-app.toml", "src"] {
-        copy(&app.join(entry), &into.join(entry));
+    for entry in ["Cargo.toml", "paapeos-app.toml", "src", "tests"] {
+        if app.join(entry).exists() {
+            copy(&app.join(entry), &into.join(entry));
+        }
     }
     let manifest = into.join("Cargo.toml");
     let text = std::fs::read_to_string(&manifest).unwrap();
@@ -45,18 +47,26 @@ pub fn build(app: &Path, into: &Path, name: &str) -> PathBuf {
         .join("\n");
     std::fs::write(&manifest, pointed).unwrap();
     std::fs::copy(root().join("Cargo.lock"), into.join("Cargo.lock")).unwrap();
-    let target = root().join("target/example-apps");
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-    let status = Command::new(cargo)
-        .args(["build", "--offline", "--quiet"])
-        .current_dir(into)
-        .env("CARGO_TARGET_DIR", &target)
-        .status()
-        .expect("cargo runs");
-    assert!(status.success(), "{name} does not build");
-    target
+    cargo(into, &["build", "--offline", "--quiet"]);
+    target()
         .join("debug")
         .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}
+
+fn target() -> PathBuf {
+    root().join("target/example-apps")
+}
+
+/// Runs cargo in an app's workspace, which must succeed.
+pub fn cargo(app: &Path, args: &[&str]) {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let status = Command::new(cargo)
+        .args(args)
+        .current_dir(app)
+        .env("CARGO_TARGET_DIR", target())
+        .status()
+        .expect("cargo runs");
+    assert!(status.success(), "cargo {args:?} in {}", app.display());
 }
 
 fn copy(from: &Path, to: &Path) {

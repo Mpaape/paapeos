@@ -1,0 +1,11 @@
+# Rules for whoever changes @name@
+
+- Rust only; `unsafe` is forbidden.
+- Nothing private in this repository: no address, host name, domain or secret.
+- Nothing mocked or invented: a screen shows what a service reported, or says
+  it is not configured.
+- The app kit (`paapeos-app-sdk` and the `paapeos app` commands) is the only
+  tie to paapeOS.
+- Before every commit these three pass: `cargo fmt --all -- --check`,
+  `cargo clippy --all-targets -- -D warnings` and `cargo test`.
+- What a person will notice goes in `CHANGELOG.md`, under `[Unreleased]`.

@@ -52,8 +52,10 @@ person ([one person's data](../reference/app-manifest.md#one-persons-data)).
 For each action, accept `POST /paapeos/v1/actions/{id}` with
 `{"request_id", "params"}` and answer
 `{"outcome": "succeeded" | "failed", "message": "..."}`. paapeOS has already
-checked that the caller is an operator, that the operator granted your app
-this action, and every parameter against its declaration. Carry out one
+checked that the caller may run it (an operator, or somebody of the house when
+you declare it [for members](../reference/app-manifest.md#actions-of-the-household)),
+that the operator granted your app this action, and every parameter against its
+declaration. Carry out one
 `request_id` at most once: a retry sends the same id. `X-Paapeos-Actor`
 names the person, for your records.
 

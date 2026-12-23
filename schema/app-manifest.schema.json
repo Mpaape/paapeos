@@ -350,8 +350,22 @@
           "id",
           "label",
           "role",
-          "confirm",
           "audit"
+        ],
+        "anyOf": [
+          { "required": ["confirm"] },
+          {
+            "required": ["undo"],
+            "properties": { "danger": { "const": false } },
+            "not": { "required": ["confirms"] }
+          }
+        ],
+        "allOf": [
+          {
+            "if": { "properties": { "role": { "const": "member" } } },
+            "then": { "properties": { "audience": { "const": "member" } } },
+            "else": { "properties": { "personal": { "const": false } } }
+          }
         ],
         "properties": {
           "id": {
@@ -380,7 +394,7 @@
             }
           },
           "role": {
-            "const": "operator"
+            "enum": ["member", "operator"]
           },
           "confirm": {
             "type": "string",
@@ -425,6 +439,13 @@
           "danger": {
             "type": "boolean"
           },
+          "undo": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          },
+          "personal": {
+            "type": "boolean"
+          },
           "audience": {
             "enum": ["member", "viewer", "operator"]
           },
@@ -441,7 +462,8 @@
               "properties": {
                 "name": {
                   "type": "string",
-                  "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                  "pattern": "^[a-z][a-z0-9_]{0,31}$",
+                  "not": { "enum": ["command", "csrf", "dry_run"] }
                 },
                 "type": {
                   "enum": [

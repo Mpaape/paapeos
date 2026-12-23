@@ -7,6 +7,9 @@
 //!   their actions. Every one of these is audited as the rest of paapeOS
 //!   is (ADR 4): a refusal once, an action as `requested` before anything
 //!   changes and then its outcome.
+//! - **Members and viewers** run the actions an app declares for members and
+//!   an operator granted it ([`Apps::may_run`]). What a personal one was is
+//!   written nowhere.
 //! - **Viewers** list apps, read their screens and search them.
 //! - **Apps** never act as a person. An app is told which person asks by a
 //!   key that is its own for them ([`person_key`], ADR 14), and may read back
@@ -17,10 +20,12 @@
 //!
 //! Everything an app sends is untrusted data: see [`screen_blocks`].
 
+mod acts;
 mod sanitize;
 #[cfg(test)]
 mod tests;
 
+pub use acts::{asks, is_personal, Question};
 pub use sanitize::{
     clean, clean_to, screen_blocks, Unreadable, BLOCKS_MAX, CARDS_MAX, COLUMNS_MAX, POINTS_MAX,
     ROWS_MAX, SCREEN_MAX_BYTES, SMALL_LIST_MAX, TEXT_MAX_BYTES,
@@ -169,6 +174,8 @@ pub struct Apps {
     clock: Arc<dyn Clock>,
     settings: AppsSettings,
     throttle: Arc<Throttle>,
+    /// The personal actions of each person in each app.
+    personal: Arc<Throttle>,
     /// Widget answers by app, widget and language, with when they expire.
     screens: Arc<Mutex<Answers>>,
     /// When each app is next checked, and its events next read.
@@ -282,6 +289,7 @@ impl Apps {
             clock,
             settings,
             throttle: Arc::default(),
+            personal: Arc::default(),
             screens: Arc::default(),
             due: Arc::default(),
             visible: Visible::default(),
@@ -361,11 +369,18 @@ impl Apps {
 
     /// Records a refusal and returns it as the error.
     async fn refuse(&self, actor: &Principal, refusal: Refusal) -> AppError {
+        let kept = refusal.refusal.message.clone();
+        self.refuse_saying(actor, refusal, kept).await
+    }
+
+    /// Records a refusal in the words `kept` and returns it, in its own, as
+    /// the error.
+    async fn refuse_saying(&self, actor: &Principal, refusal: Refusal, kept: String) -> AppError {
         let event = self.event(
             &actor.name,
             &refusal.action,
             &refusal.target,
-            AuditOutcome::Refused(refusal.refusal.message.clone()),
+            AuditOutcome::Refused(kept),
         );
         match self.audit.record(event).await {
             Ok(()) => AppError::Refused(refusal.refusal),
@@ -388,10 +403,21 @@ impl Apps {
         action: &str,
         target: &str,
     ) -> Result<(), AppError> {
-        match self
-            .throttle
-            .admit(&actor.name, self.settings.action_limit, Instant::now())
-        {
+        let admission =
+            self.throttle
+                .admit(&actor.name, self.settings.action_limit, Instant::now());
+        self.admitted(admission, actor, action, target).await
+    }
+
+    /// What a throttle said, as a refusal when it is one.
+    async fn admitted(
+        &self,
+        admission: Admission,
+        actor: &Principal,
+        action: &str,
+        target: &str,
+    ) -> Result<(), AppError> {
+        match admission {
             Admission::Allowed => {}
             Admission::FirstOver(_) => {
                 let refusal = AppRefusal::new(
@@ -484,8 +510,8 @@ impl Apps {
             })
     }
 
-    /// Writes the outcome and publishes that the action ran.
-    async fn done(
+    /// Writes the outcome, and nothing else.
+    async fn ended(
         &self,
         actor: &Principal,
         action: &str,
@@ -499,6 +525,18 @@ impl Apps {
                 event.outcome.slug()
             ))
         })?;
+        Ok(event)
+    }
+
+    /// Writes the outcome and publishes that the action ran.
+    async fn done(
+        &self,
+        actor: &Principal,
+        action: &str,
+        target: &str,
+        outcome: AuditOutcome,
+    ) -> Result<AuditEvent, AppError> {
+        let event = self.ended(actor, action, target, outcome).await?;
         self.publish(EventKind::ActionRan {
             action: event.action.clone(),
             target: event.target.clone(),
@@ -575,18 +613,15 @@ impl Apps {
     }
 
     /// Every installed app whose actions no rule keeps from this caller.
-    /// Who may ask for each is said besides, by its role and audience.
-    pub(crate) async fn operable(&self) -> Result<Vec<InstalledApp>, AppError> {
-        Ok(self
-            .every()
-            .await?
-            .into_iter()
-            .filter(|app| {
-                self.visible
-                    .app(app.id().as_str())
-                    .is_none_or(|level| level >= Reach::Operate)
-            })
-            .collect())
+    /// Who may ask for each is said besides ([`may_run`](Self::may_run)).
+    pub(crate) async fn operable(&self) -> Result<Vec<AppRecord>, AppError> {
+        let mut records = self.store.apps().await.map_err(unavailable)?;
+        records.retain(|record| {
+            self.visible
+                .app(record.app.id().as_str())
+                .is_none_or(|level| level >= Reach::Operate)
+        });
+        Ok(records)
     }
 
     /// The records of the apps `caller` sees, cut to what they may have.
@@ -1224,7 +1259,17 @@ impl Apps {
         } else {
             Ok(())
         };
+        // An update that says nothing of the grants says which actions it
+        // left ungranted: nobody may be looking (ADR 59).
+        let by_itself = asked.is_none();
         let grants = asked.unwrap_or_else(|| old.grants.kept_for(&old.manifest, &manifest));
+        let fallen: Vec<&str> = old
+            .grants
+            .actions
+            .iter()
+            .map(LocalId::as_str)
+            .filter(|action| by_itself && !grants.may_run(action))
+            .collect();
         if let Err(refusal) =
             check.and_then(|()| self.admissible(&manifest, &grants, old.service.as_deref()))
         {
@@ -1235,7 +1280,10 @@ impl Apps {
             };
             return Err(self.refuse(actor, refusal).await);
         }
-        let target = format!("{id} {from} -> {to}");
+        let mut target = format!("{id} {from} -> {to}");
+        if !fallen.is_empty() {
+            target = format!("{target}, to be granted again: {}", fallen.join(", "));
+        }
         self.requested(actor, actions::UPDATE, &target).await?;
         let mut record = current.clone();
         record.app.manifest = manifest;
@@ -1506,22 +1554,22 @@ impl Apps {
     // ------------------------------------------------------------- screens
 
     /// An enabled `http` app and the call to make to it.
-    fn usable(&self, record: &AppRecord) -> Result<(), AppError> {
+    fn usable(&self, record: &AppRecord) -> Result<(), AppRefusal> {
         if !record.app.enabled() {
-            return Err(AppError::refused(
+            return Err(AppRefusal::new(
                 AppRefusalKind::Disabled,
                 format!("{} is disabled", record.app.id()),
             ));
         }
         if !self.settings.platform.enabled {
-            return Err(AppError::refused(
+            return Err(AppRefusal::new(
                 AppRefusalKind::Off,
                 "apps are off: set [app_platform] enabled = true",
             ));
         }
         if record.app.endpoint.is_none() || !matches!(record.app.manifest.entry, Entry::Http { .. })
         {
-            return Err(AppError::refused(
+            return Err(AppRefusal::new(
                 AppRefusalKind::NotOffered,
                 format!("{} is not served over HTTP", record.app.id()),
             ));
@@ -1670,7 +1718,7 @@ impl Apps {
         // Not said to exist to who is not in its audience (ADR 22), nor
         // granted to read it by its rule (ADR 49).
         let record = self.seen(id, tx.caller, Reach::Read).await?;
-        self.usable(&record)?;
+        self.usable(&record).map_err(AppError::Refused)?;
         let Some(widget) = record.app.manifest.widget(widget) else {
             return Err(AppError::refused(
                 AppRefusalKind::NotFound,
@@ -1890,14 +1938,13 @@ impl Apps {
     // ------------------------------------------------------------- actions
 
     /// Runs the action `action` of the app `id` for `actor`, who is `asker`
-    /// (the app is told the person's key only when they may open their apps):
-    /// an operator, or
-    /// whom a rule grants the app's actions (ADR 49), which then replaces
-    /// the app's audience and the action's; an enabled app, a declared
-    /// action an operator granted it, and parameters that match their
-    /// declaration. Audited as
-    /// `app.<id>.<verb>`: `requested` before the app is called, then the
-    /// outcome the app answered, or the reason it could not.
+    /// and whom [`may_run`](Self::may_run) admits, with parameters that match
+    /// their declaration. The app is told the person's key only when `asker`
+    /// may open their apps. Audited as `app.<id>.<verb>`: `requested` before
+    /// the app is called, then the outcome the app answered, or the reason it
+    /// could not. A personal action is audited as `app.<id>.personal`, a
+    /// refusal of it too, in words that do not say what it was, and is no
+    /// event: what the app and the refusal say goes to the caller alone.
     ///
     /// # Errors
     ///
@@ -1915,85 +1962,126 @@ impl Apps {
         params: Map<String, Value>,
         lang: &str,
     ) -> Result<ActionDone, AppError> {
-        let fallback = format!("app.{}.{}", clean_to(id, 32), clean_to(action, 32));
-        self.throttled(actor, &fallback, &fallback).await?;
+        let record = match self.record(id).await {
+            Ok(record) => Ok(record),
+            Err(AppError::Refused(refusal)) => Err(refusal),
+            Err(error) => return Err(error),
+        };
+        // Of the app as it is, seen by the caller or not: an attempt at a
+        // personal action is never named, and neither is why.
+        let personal = record
+            .as_ref()
+            .ok()
+            .and_then(|record| record.app.manifest.action(action))
+            .is_some_and(|declared| declared.personal);
+        let run = self.run_known(asker, actor, record, (id, action), params, lang);
+        match crate::audit::current().filter(|_| personal) {
+            Some(context) => {
+                let context = crate::audit::AuditContext {
+                    reason: None,
+                    ..context
+                };
+                crate::audit::within(context, run).await
+            }
+            None => run.await,
+        }
+    }
+
+    async fn run_known(
+        &self,
+        asker: &Asker,
+        actor: &Principal,
+        record: Result<AppRecord, AppRefusal>,
+        (id, action): (&str, &str),
+        params: Map<String, Value>,
+        lang: &str,
+    ) -> Result<ActionDone, AppError> {
+        let declared = record
+            .as_ref()
+            .ok()
+            .and_then(|record| record.app.manifest.action(action))
+            .cloned();
+        let personal = declared.as_ref().is_some_and(|declared| declared.personal);
+        let (fallback, about) = if personal {
+            (acts::personal_verb(id), id.to_string())
+        } else {
+            let name = format!("app.{}.{}", clean_to(id, 32), clean_to(action, 32));
+            (name.clone(), name)
+        };
+        // An app the caller does not see answers as one that is not there.
+        let record = record.and_then(|record| {
+            if self.shown(&record, Some(actor), Reach::Discover) {
+                Ok(record)
+            } else {
+                Err(AppRefusal::new(
+                    AppRefusalKind::NotFound,
+                    not_installed(id).to_string(),
+                ))
+            }
+        });
+        if personal && record.is_ok() {
+            let admission = self.admit_personal(asker, actor, id);
+            self.admitted(admission, actor, &fallback, &about).await?;
+        } else {
+            self.throttled(actor, &fallback, &about).await?;
+        }
         let granted = self
             .visible
             .app(id)
             .is_some_and(|level| level >= Reach::Operate);
-        if !granted {
-            self.may_act(actor, &fallback, &fallback).await?;
+        let for_members =
+            record.is_ok() && declared.as_ref().is_some_and(|action| action.for_members());
+        if !granted && !for_members {
+            self.may_act(actor, &fallback, &about).await?;
         }
-        let record = match self.seen(id, Some(actor), Reach::Discover).await {
+        let record = match record {
             Ok(record) => record,
-            Err(AppError::Refused(refusal)) => {
+            Err(refusal) => {
                 return Err(self
                     .refuse(
                         actor,
                         Refusal {
-                            action: fallback.clone(),
-                            target: fallback,
+                            action: fallback,
+                            target: about,
                             refusal,
                         },
                     )
                     .await)
             }
-            Err(error) => return Err(error),
         };
-        let declared = record.app.manifest.action(action).cloned();
-        let audit_name = declared
-            .as_ref()
-            .map_or(fallback.clone(), |d| format!("app.{id}.{}", d.audit.verb));
-        let refused = |refusal: AppRefusal| Refusal {
-            action: audit_name.clone(),
-            target: id.to_string(),
-            refusal,
+        let audit_name = match &declared {
+            Some(declared) if !personal => format!("app.{id}.{}", declared.audit.verb),
+            _ => fallback,
         };
-        if let Err(AppError::Refused(refusal)) = self.usable(&record) {
-            return Err(self.refuse(actor, refused(refusal)).await);
+        let refuse = |refusal: AppRefusal| {
+            let kept = if personal {
+                acts::unnamed(&refusal).to_string()
+            } else {
+                refusal.message.clone()
+            };
+            let refusal = Refusal {
+                action: audit_name.clone(),
+                target: id.to_string(),
+                refusal,
+            };
+            self.refuse_saying(actor, refusal, kept)
+        };
+        if let Err(refusal) = self.usable(&record) {
+            return Err(refuse(refusal).await);
         }
         let Some(declared) = declared else {
             let refusal = AppRefusal::new(
                 AppRefusalKind::NotFound,
                 format!("{id} declares no action \"{}\"", clean_to(action, 64)),
             );
-            return Err(self.refuse(actor, refused(refusal)).await);
+            return Err(refuse(refusal).await);
         };
-        let audience = [record.app.manifest.app.audience, declared.audience];
-        if !granted
-            && !audience
-                .iter()
-                .all(|audience| actor.role.reaches(*audience))
-        {
-            // An audience only narrows: an operator-only action of an app
-            // shown to members is still for operators (ADR 22), but for
-            // whom a rule names to operate the app.
-            let refusal = AppRefusal::new(
-                AppRefusalKind::Forbidden,
-                format!(
-                    "the action \"{action}\" of {id} is not shown to a {}",
-                    actor.role.slug()
-                ),
-            );
-            return Err(self.refuse(actor, refused(refusal)).await);
-        }
-        if !self.shown(&record, Some(actor), Reach::Operate) {
-            let refusal = AppRefusal::new(
-                AppRefusalKind::Forbidden,
-                format!("the actions of {id} are not granted to you"),
-            );
-            return Err(self.refuse(actor, refused(refusal)).await);
-        }
-        if !record.app.grants.may_run(action) {
-            let refusal = AppRefusal::new(
-                AppRefusalKind::NotGranted,
-                format!("{id} was not granted the action \"{action}\": update it with that grant"),
-            );
-            return Err(self.refuse(actor, refused(refusal)).await);
+        if let Err(refusal) = self.admits(asker, actor, &record, &declared) {
+            return Err(refuse(refusal).await);
         }
         let params = match check_params(&declared, params) {
             Ok(params) => params,
-            Err(refusal) => return Err(self.refuse(actor, refused(refusal)).await),
+            Err(refusal) => return Err(refuse(refusal).await),
         };
         let target = audit_target(&declared, &params, id);
         self.requested(actor, &audit_name, &target).await?;
@@ -2002,7 +2090,7 @@ impl Apps {
             serde_json::to_vec(&serde_json::json!({ "request_id": request, "params": params }))
                 .map_err(unavailable)?;
 
-        let (outcome, message) = match self
+        let answer = self
             .call(
                 &record,
                 lang,
@@ -2013,14 +2101,22 @@ impl Apps {
                     body: &body,
                 },
             )
-            .await
-        {
+            .await;
+        let answered = answer.is_ok();
+        let (outcome, message) = match answer {
             Ok(bytes) => read_outcome(&bytes),
             Err(error) => (AuditOutcome::Failed(clean_to(error.message(), 300)), None),
         };
-        let event = self.done(actor, &audit_name, &target, outcome).await?;
+        let done = if personal {
+            let (outcome, message) = acts::unsaid(outcome, message, answered);
+            let event = self.ended(actor, &audit_name, &target, outcome).await?;
+            ActionDone { event, message }
+        } else {
+            let event = self.done(actor, &audit_name, &target, outcome).await?;
+            ActionDone { event, message }
+        };
         lock(&self.screens).retain(|(app, ..), _| app != record.app.id());
-        Ok(ActionDone { event, message })
+        Ok(done)
     }
 
     // -------------------------------------------------------------- search
@@ -2107,7 +2203,7 @@ impl Apps {
             .into_iter()
             .find(|record| hash_secret(&record.secret) == given)
             .ok_or_else(|| AppError::refused(AppRefusalKind::Forbidden, "not an app's secret"))?;
-        self.usable(&record)?;
+        self.usable(&record).map_err(AppError::Refused)?;
         if !record.app.grants.may_read(capability) {
             return Err(AppError::refused(
                 AppRefusalKind::NotGranted,
@@ -2392,8 +2488,24 @@ fn check_params(
 
 /// The audit target: `audit.target` with every `{param}` filled, the
 /// values that must not be stored left out.
+///
+/// Of a personal action nothing says what it was:
+///
+/// - its entry keeps who ran it, the verb `app.<id>.personal`, the app's id
+///   as the target and how it ended; not its own verb nor a parameter,
+///   whatever `audited` says, nor the reason the caller gave;
+/// - nothing is published to the event log;
+/// - when it failed the entry says so in a fixed sentence: the app's own
+///   words go only to the caller, in the answer;
+/// - its entries are read only by an operator and by who ran it
+///   ([`Service::audit_for`](crate::Service::audit_for)).
 fn audit_target(declared: &ActionDeclaration, params: &Map<String, Value>, id: &str) -> String {
-    let Some(template) = &declared.audit.target else {
+    let Some(template) = declared
+        .audit
+        .target
+        .as_ref()
+        .filter(|_| !declared.personal)
+    else {
         return id.to_string();
     };
     let mut target = template.clone();

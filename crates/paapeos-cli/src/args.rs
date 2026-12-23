@@ -1013,8 +1013,9 @@ pub enum BundleCommand {
 /// What `paapeos app` does.
 #[derive(Debug, Clone, Subcommand)]
 pub enum AppCommand {
-    /// Start a new app in a directory: its manifest, a Cargo project on
-    /// the app SDK, a screen. No server needed.
+    /// Start a new app in a directory, as a repository of its own: the
+    /// program on the app SDK and its manifest, checks, a release with the
+    /// app's index and a container file. No server needed.
     New {
         /// The directory to create; it must not exist or be empty.
         dir: PathBuf,
@@ -1025,6 +1026,21 @@ pub enum AppCommand {
         /// from git.
         #[arg(long, value_name = "PATH")]
         sdk_path: Option<PathBuf>,
+        /// Write the program alone: `Cargo.toml`, the manifest,
+        /// `src/main.rs` and `.gitignore`.
+        #[arg(long)]
+        bare: bool,
+        /// The repository's licence; `none` writes no licence and names
+        /// none.
+        #[arg(
+            long,
+            value_name = "ID",
+            default_value = "Apache-2.0",
+            value_parser = ["Apache-2.0", "none"],
+            ignore_case = true,
+            conflicts_with = "bare"
+        )]
+        license: String,
     },
     /// Check an app's manifest without a server: a directory with
     /// `paapeos-app.toml`, or the file.

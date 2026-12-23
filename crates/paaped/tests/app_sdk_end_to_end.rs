@@ -3,13 +3,14 @@
 //! Cargo workspace, run as its own process, checked with `paapeos app
 //! validate` and `paapeos app check`, installed into the real `paaped`, and
 //! used through it: its screen, a granted action, its search. `paapeos app
-//! new` writes an app that builds and validates too.
+//! new` writes a repository whose program passes the checks its own workflow
+//! runs: format, lints and tests.
 
 #[path = "support/example_app.rs"]
 mod example_app;
 mod support;
 
-use example_app::{build, free_port, root, run_bookmarks};
+use example_app::{build, cargo, free_port, root, run_bookmarks};
 use paapeos_cli::app_dev;
 use paapeos_core::api::apps::{ActionRequest, InstallRequest};
 use paapeos_core::apps::{Grants, LocalId};
@@ -23,18 +24,38 @@ use support::{eventually, Lab, LabOptions, TempDir};
 async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
     let work = TempDir::new("sdk");
 
-    // `paapeos app new` writes an app that validates and builds.
+    // `paapeos app new` writes an app that validates, builds and passes the
+    // checks of its own workflow.
     let fresh = work.path().join("hello-lab");
     let sdk = root()
         .join("crates/paapeos-app-sdk")
         .canonicalize()
         .unwrap();
-    app_dev::new(&fresh, None, Some(&sdk)).unwrap();
+    let repository = app_dev::Files::Repository { license: true };
+    let (_, files) = app_dev::new(&fresh, None, Some(&sdk), repository).unwrap();
+    for file in &files {
+        assert!(fresh.join(file).is_file(), "{file}");
+    }
     assert_eq!(
         app_dev::validate(&fresh).unwrap().app.id.as_str(),
         "hello-lab"
     );
-    build(&fresh, &work.path().join("hello-build"), "hello-lab");
+    let built = work.path().join("hello-build");
+    build(&fresh, &built, "hello-lab");
+    cargo(&built, &["fmt", "--all", "--", "--check"]);
+    cargo(
+        &built,
+        &[
+            "clippy",
+            "--offline",
+            "--quiet",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ],
+    );
+    cargo(&built, &["test", "--offline", "--quiet"]);
 
     // The example, from its own workspace.
     let example = root().join("examples/apps/bookmarks");

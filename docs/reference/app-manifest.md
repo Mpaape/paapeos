@@ -172,19 +172,21 @@ At most 32.
 |---|---|---|
 | `id` | yes | Local id; the app serves it at `POST /paapeos/v1/actions/{id}`. |
 | `label`, `labels` | yes, no | 1 to 60 characters. |
-| `role` | yes | `operator`. |
-| `confirm`, `confirms` | yes, no | 1 to 200 characters; `{param}` placeholders name declared parameters. |
+| `role` | yes | `operator`, or `member` for [an action of the household](#actions-of-the-household). |
+| `confirm`, `confirms` | see the rule, no | The question a person answers first: 1 to 200 characters; `{param}` placeholders name declared parameters. An action that names its `undo` may leave it out; one with `danger = true` may not. |
+| `undo` | no | The id of another action of this manifest, the one that takes this one back. For an action with `role = "member"`, that one is for members too. |
+| `personal` | no | `true` when it is about the caller's own data; only with `role = "member"`. `false` by default. |
 | `audit.verb` | yes | Dotted lowercase words (`bill.mark_paid`), at most 64 bytes. Recorded as `app.<app id>.<verb>`. |
 | `audit.target` | no | What it acts on, with `{param}` placeholders; 1 to 200 characters. |
-| `danger` | no | Drawn as a destructive button. |
-| `audience` | no | `member`, `viewer` or `operator` (when absent). It only narrows: an action is carried out for an operator, who must also be in the app's audience, or for whom a rule of [`[access]`](configuration.md#access) grants `operate` on the app, which replaces both audiences. |
+| `danger` | no | Drawn as a destructive button, and always asked first. |
+| `audience` | no | `member`, `viewer` or `operator`. When absent it follows the role: `operator` for one, `member` for the other, which may say nothing narrower. It only narrows who the role is for; a rule of [`[access]`](configuration.md#access) that names the app for somebody replaces both audiences. |
 | `params` | no | At most 8. |
 
 `[[actions.params]]`:
 
 | Key | Required | Rule |
 |---|---|---|
-| `name` | yes | Local id. |
+| `name` | yes | Local id; not `command`, `csrf` or `dry_run`, which the forms of paapeOS use for themselves. |
 | `type` | yes | `string`, `integer`, `boolean` or `choice`. |
 | `label`, `labels` | no | 1 to 60 characters. |
 | `required` | no | `true` by default. |
@@ -192,6 +194,44 @@ At most 32.
 | `minimum`, `maximum` | `integer` only | `minimum` ≤ `maximum`. |
 | `choices` | `choice` only, required | 1 to 32 local ids, no repeats. |
 | `audited` | no | `true` by default; `false` keeps the value out of the audit log. |
+
+### Actions of the household
+
+An action with `role = "member"` is for the people of the house, not only for
+its operators. The role is a request: like any action, it runs only once an
+operator granted it at install.
+
+```toml
+[[actions]]
+id = "tick"
+label = "Done"
+role = "member"
+undo = "untick"
+personal = true
+audit = { verb = "quest.tick" }
+```
+
+**Who runs it.** First, the app is enabled and was granted the action. Then a
+rule of [`[access]`](configuration.md#access) that names the app for the
+caller decides alone: `operate` allows it, anything less refuses it.
+Otherwise an operator runs any action, and somebody else runs one for members
+when the app's `audience`, its section's and the action's admit them. `app.audience`
+is `viewer` when absent, so an app for the household says `member` there too.
+A program runs one only for a person who let it open their apps: its own role,
+`member` or `viewer`, is not enough.
+
+**What is asked first.** paapeOS decides, not the app. An action runs at one tap
+only when it is for members, `personal`, not `danger`, and its `undo` was
+granted as well. Any other is asked: with its `confirm`, or, when it has none,
+with a question made from its `label`.
+
+**What is kept of a personal one.** The audit log says who used the app, when
+and how it ended, as `app.<app id>.personal`; not the action, its parameters
+(whatever `audited` says), the reason given nor the app's own words when it
+fails, which go only to the caller. A refused attempt is recorded the same way.
+Only an operator and whoever ran it read that entry, and no event is published.
+Each person may run 60 a minute in each app, apart from the 10 a minute of
+every other action.
 
 ## `[[events]]`
 
@@ -221,6 +261,10 @@ At most 32.
 - `app.version` is the app's. An update replaces the installed manifest only
   with a **newer** version; the same version may only change the grants; a
   manifest that changed without a new version is refused.
+- An update keeps the grant of an action only while everything about it is the
+  same: its role, label, question, parameters, audit name, `danger`, `undo`,
+  `personal`, its audience and the app's. Otherwise an operator grants it
+  again; the audit entry of the update names the actions left ungranted.
 - Every manifest an app was installed or updated with is kept, with its
   revision and time (`GET /api/v1/apps/installed/{id}`).
 
@@ -294,11 +338,12 @@ Everything is untrusted data:
   address or a card's action is kept only when `http` or `https`. Commands,
   forms, logs, internal targets (`open` cells, `target`) and module links
   are dropped. An overview widget keeps one block.
-- **Actions.** The core checks the role, the grant and every parameter
+- **Actions.** The core checks the grant, who asks and every parameter
   against its declaration (no unknown name, every required one, its type and
   bounds), writes `requested` to the audit log, calls the app, and writes the
   outcome: `succeeded`, or `failed` with the app's message (cut to 500
-  characters), or with why the app could not be asked or understood.
+  characters), or with why the app could not be asked or understood. Of a
+  [personal action](#actions-of-the-household) it writes less.
 - **Events.** Read at most once a minute, at most 100 a call; an undeclared
   id is dropped; the severity is the declaration's; texts cut to 500
   characters, keys to 128; an address only when `http` or `https`. The
