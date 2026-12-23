@@ -142,6 +142,34 @@ h1 { font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; }
 .cover { height: 20rem; }
 .episode + .episode { margin-left: 0.2rem; }
 
+/* The games: a game presented large over the city, the places to play and
+   the covers of the library. */
+[data-place="games"]:not(.deep) #ground::after { opacity: 0; }
+[data-place="games"] .hero { min-height: 25.5rem; }
+[data-place="games"] .hero h1 { font-size: 5.6rem; line-height: 5.6rem; }
+.game { width: 13.1rem; }
+.game .art { height: 19.65rem; margin: 0; }
+.game.focus { outline-color: transparent; }
+.game.focus .art { outline-color: #fff; }
+.computer { display: flex; flex-direction: column; justify-content: center; gap: 0.3rem; width: 27.85rem; height: 7rem; padding: 0 1.5rem 0 5.7rem; border-radius: 0.7rem; background: var(--card); }
+.computer::before, .cover.machine .art::after { content: ""; position: absolute; width: 2.9rem; height: 2.9rem; background: var(--ink);
+  -webkit-mask: var(--screen) center / contain no-repeat; mask: var(--screen) center / contain no-repeat; }
+.computer, .cover.machine { --screen: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='12' rx='1.5'/%3E%3Cpath d='M8 20h8M12 16v4'/%3E%3C/svg%3E"); }
+.computer::before { left: 1.75rem; top: 2.05rem; }
+.computer h3, .computer p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.computer h3 { font-size: 1.5rem; line-height: 1.8rem; font-weight: 700; }
+.item.computer p.status { font-size: 1.25rem; font-weight: 400; color: var(--dim); }
+.computer p.status::before { content: ""; display: inline-block; width: 0.7rem; height: 0.7rem; margin-right: 0.6rem; border-radius: 50%; background: #ffd27a; }
+.computer p.status.up::before { background: var(--accent); }
+.computer p.status.degraded::before { background: var(--degraded); }
+.computer p.status.down::before { background: var(--down); }
+.item.computer.focus { background: #fff; color: #0a1220; }
+.item.computer.focus p.status { color: #33415a; }
+.item.computer.focus::before { background: #0a1220; }
+.cover.machine .art::after { left: 3.3rem; top: 5.7rem; }
+.cover.machine .art .name { display: none; }
+.cover.machine p.status { white-space: normal; }
+
 /* The seasons of a series. */
 .seasons { padding-bottom: 1.9rem; }
 .seasons .track { gap: 2.8rem; }

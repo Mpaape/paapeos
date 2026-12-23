@@ -766,6 +766,12 @@ pub const ROUTES: &[Entry] = &[
         "--",
         Tui::Gap("a terminal draws no images; the games screens of a browser do"),
     ),
+    entry(
+        "GET",
+        "/api/v1/games/{service}/covers",
+        "--",
+        Tui::Gap("a terminal draws no images; a television asks for them in groups"),
+    ),
     entry("GET", "/api/v1/projects", "projects", Tui::Module("projects")),
     entry("GET", "/api/v1/projects/ui", "projects", Tui::Module("projects")),
     entry(

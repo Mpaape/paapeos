@@ -3,6 +3,7 @@
 use super::{follow, games, media, net, sign_out, this_tv, tr, trouble, with};
 use crate::catalog::{self, Home};
 use crate::draw::Band;
+use crate::nav::Entry;
 
 /// How many titles stand on a shelf made here.
 const SHELF: usize = 12;
@@ -57,7 +58,9 @@ async fn load(shown: u32, server: &str, credential: Option<&str>) -> bool {
     let offered = follow::offered();
     let asked = follow::home_row(shown, server, credential).await;
     let playing = games::home_row(server, credential).await;
-    if returning || asked.is_some() || playing.is_some() || offered != follow::offered() {
+    // A server with no games for this account takes them out of the bar.
+    let hidden = with(|app| !app.account.may_open(Entry::Games)) == Some(true);
+    if returning || asked.is_some() || playing.is_some() || hidden || offered != follow::offered() {
         let mut bands = bands;
         bands.extend(playing);
         let at = asked.map(|row| {

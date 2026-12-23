@@ -1,7 +1,9 @@
 //! The page of a series, with its seasons and their episodes, and of a film
 //! or an episode.
 use super::media::segment;
-use super::{follow, message, net, no_house, show as show_again, sign_out, tr, with, App, Ask, Place};
+use super::{
+    follow, message, net, no_house, show as show_again, sign_out, tr, with, App, Ask, Place,
+};
 use crate::catalog::{self, Detail, Kind};
 use crate::draw::Band;
 use crate::follow::Work;

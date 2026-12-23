@@ -670,12 +670,12 @@ Your own bash or zsh, set up by settings. Needs no server. See [make the termina
 - `paapeos shell alias <name> [command]`: a short name; without a command, forgets it.
 - `paapeos shell init <bash|zsh>`: prints what the shell evaluates.
 
-### `paapeos tv pack --module <dir> [--server URL] [--ca-certificate PEM] [--probe-media URL] [--probe-app ID]`
+### `paapeos tv pack --module <dir> [--server URL] [--ca-certificate PEM] [--probe-media URL] [--probe-app ID] [--stream-app ID]`
 
 Makes the web package (`.wgt`) of the television prototype
 ([ADR 38](../adr/0038-television-client-on-tizen.md)), without a server.
 `paapeos tv pack-android --module <dir> [--server URL] [--probe-media URL]
-[--probe-app ID] [--package ID] [--sdk DIR] [--keystore FILE --key-alias ALIAS]`
+[--probe-app ID] [--stream-app ID] [--package ID] [--sdk DIR] [--keystore FILE --key-alias ALIAS]`
 makes the Android TV application (`.apk`) instead
 ([ADR 46](../adr/0046-television-client-on-android-tv.md)): the same page
 and module in a WebView host with a leanback entry, compiled, dexed and
@@ -693,7 +693,9 @@ paapeos tv pack --module dist --out paapeos-tv.wgt \
 (by default `crates/paapeos-tv/app`) holds the page, the manifest and the
 style sheet. The server's address and what the diagnosis page tries are
 written into the package's copy of the page, and the manifest lets the
-application reach those origins and no other. `--package-id` sets the
+application reach those origins and no other. `--stream-app` is the id of the
+application this television plays a gaming computer's stream with
+([the games](../how-to/try-the-tv-prototype.md#games)). `--package-id` sets the
 television's name for it (ten letters or digits). The same files give the
 same bytes. Sign the package in place with `paapeos tv sign --profile NAME FILE`,
 then install it on the selected connected television with

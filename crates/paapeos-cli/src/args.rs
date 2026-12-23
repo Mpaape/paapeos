@@ -592,6 +592,10 @@ pub enum TvCommand {
         /// The id of another application the diagnosis page tries to open.
         #[arg(long, value_name = "ID")]
         probe_app: Option<String>,
+        /// The id of the application this television plays a gaming
+        /// computer's stream with.
+        #[arg(long, value_name = "ID")]
+        stream_app: Option<String>,
         /// The package id, ten letters or digits; the manifest's own when
         /// not given.
         #[arg(long, value_name = "ID")]
@@ -669,6 +673,10 @@ pub enum TvCommand {
         /// The id of another application the diagnosis page tries to open.
         #[arg(long, value_name = "ID")]
         probe_app: Option<String>,
+        /// The id of the application this television plays a gaming
+        /// computer's stream with.
+        #[arg(long, value_name = "ID")]
+        stream_app: Option<String>,
         /// The application id, such as `org.paapeos.tv`.
         #[arg(long, value_name = "ID")]
         package_id: Option<String>,
