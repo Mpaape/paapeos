@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The profile that makes an iPhone, iPad or Mac trust the house can be signed** ([#49](https://github.com/Mpaape/paapeos/issues/49), [ADR 55](docs/adr/0055-certificates-and-proxies-outside-a-cluster.md)): name a certificate and its key in `[exposure] profile_certificate` and `profile_key`. With one from a public authority the device can show the profile as verified; one from the house's own authority cannot do that. If it cannot be signed it is served unsigned, and Settings, Certificates says why. The fingerprint is still what to compare ([how to](docs/how-to/trust-the-house.md#sign-the-profile-for-iphone-ipad-and-mac)).
+
 ## [0.14.0] - 2026-12-22
 
 ### Added

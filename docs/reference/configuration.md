@@ -864,6 +864,8 @@ Certificates the house trusts, and who may reach each service ([ADR 33](../adr/0
 | `allow_namespaces` | list of strings | `[]` | Namespaces let in to a service's pods, besides the ingress controller's and the service's own, when a reach is applied (a metrics scraper, a tunnel's connector). |
 | `apply` | boolean | `false` | Whether operators may apply a reach: write a cluster's network policy and an ingress's allow-list, or a file or a handler for a proxy outside a cluster (`traefik`, `caddy`). Off by default; every apply is shown first, checked afterwards and undone by itself when something stops answering. Needs `[server] public_url`. |
 | `probe` | boolean | `true` | Whether each service's page is asked once, without credentials, to see whether it asks for sign-in, is an administration page, or asks for a password over plain `http`. |
+| `profile_certificate` | path | none | A PEM file with the certificate that signs the profile for iPhone, iPad and Mac (`/trust/house.mobileconfig`) and its chain after it ([how to](../how-to/trust-the-house.md#sign-the-profile-for-iphone-ipad-and-mac)). Without it the profile is served unsigned. Refused: an authority's own certificate, one out of date, a file that holds a private key. |
+| `profile_key` | path | none | The PEM file of its private key: RSA, or ECDSA P-256 or P-384. Goes with `profile_certificate`: one without the other does not start. Read for each signature, so a renewed certificate needs no restart; its content never appears in logs, errors or answers. |
 
 ## `[context]`
 
