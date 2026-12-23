@@ -29,9 +29,6 @@ pub(super) struct Sent<'a> {
 /// that must be given can be asked by no field.
 pub(super) fn form(sent: &Sent<'_>, reader: &Reader<'_>) -> Option<Block> {
     let (declared, command) = own_call(sent.command, Given::Fixed, reader)?;
-    if declared.danger {
-        return None;
-    }
     let mut fields = asked(declared, &command, reader.tx)?;
     for (param, field) in &mut fields {
         let Some(own) = sent
@@ -62,7 +59,8 @@ pub(super) fn form(sent: &Sent<'_>, reader: &Reader<'_>) -> Option<Block> {
 }
 
 /// The parameters of `declared` that `command` does not fix, each with its
-/// field, in the declared order.
+/// field, in the declared order. `None` for an action that has no form: a
+/// dangerous one, or one that must be given what no field asks for.
 fn asked<'a>(
     declared: &'a ActionDeclaration,
     command: &Command,
@@ -71,6 +69,9 @@ fn asked<'a>(
     let Command::Call { arguments, .. } = command else {
         return None;
     };
+    if declared.danger {
+        return None;
+    }
     let (yes, no) = (tx.t("common.yes"), tx.t("common.no"));
     let mut fields = Vec::new();
     for param in &declared.params {
