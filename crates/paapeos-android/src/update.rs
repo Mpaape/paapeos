@@ -12,13 +12,13 @@ use paapeos_client::{Client, ClientError};
 use paapeos_core::apps::Version;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::updates::index::{Offer, OfferFile};
+pub use paapeos_desktop::download::Cancel;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// The key of this client among the programs a server keeps.
@@ -274,30 +274,6 @@ impl Failure {
             Failure::Refused(Refusal::Unsigned) => ("android.update.why.unsigned", ""),
         };
         i18n.t(lang, key).replace("{reason}", reason)
-    }
-}
-
-/// A person's way to stop a download, shared with whoever does it.
-#[derive(Debug, Clone, Default)]
-pub struct Cancel(Arc<AtomicBool>);
-
-impl Cancel {
-    /// Stops it.
-    pub fn cancel(&self) {
-        self.0.store(true, Ordering::SeqCst);
-    }
-
-    /// Whether it was stopped.
-    #[must_use]
-    pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
-    }
-
-    /// Returns once it is stopped, also while the server sends nothing.
-    async fn wait(&self) {
-        while !self.is_cancelled() {
-            tokio::time::sleep(PROGRESS_EVERY).await;
-        }
     }
 }
 

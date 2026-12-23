@@ -80,6 +80,7 @@ fn every_screen_is_translated() {
             message: "down".into(),
         },
     ];
+    let screens: Vec<Screen> = screens.into_iter().chain(own_pages("a.mkv")).collect();
     for lang in Lang::ALL {
         for screen in &screens {
             let html = render(screen, &i18n(), lang);
@@ -90,6 +91,12 @@ fn every_screen_is_translated() {
                 "desktop.problem",
                 "desktop.connecting",
                 "desktop.continue",
+                "desktop.signout",
+                "desktop.download",
+                "android.",
+                "shell.",
+                "{name}",
+                "{folder}",
             ] {
                 assert!(!html.contains(key), "{lang:?}: {key} in {html}");
             }
@@ -102,6 +109,63 @@ fn every_screen_is_translated() {
     let pt = render(&screens[0], &i18n(), Lang::Pt);
     assert!(pt.contains("Endereço do servidor"), "{pt}");
     assert!(pt.contains("value=\"paapeos.homelab.example\""), "{pt}");
+}
+
+/// The pages about signing out and about the download of `name`.
+fn own_pages(name: &str) -> Vec<Screen> {
+    let mut screens: Vec<Screen> = [
+        Download::Running,
+        Download::Saved {
+            folder: format!("Downloads {name}"),
+        },
+        Download::Here { unopened: false },
+        Download::Here { unopened: true },
+        Download::Failed {
+            message: name.into(),
+        },
+    ]
+    .into_iter()
+    .map(|state| Screen::Download {
+        name: name.into(),
+        state,
+    })
+    .collect();
+    screens.extend([false, true].map(|doing| Screen::SignOut { doing }));
+    screens
+}
+
+#[test]
+fn every_button_of_a_download_and_of_signing_out_sends_a_message() {
+    let mut sent = std::collections::BTreeSet::new();
+    for screen in own_pages("a.mkv") {
+        let page = render(&screen, &i18n(), Lang::En);
+        for kind in page.split("data-send=\"").skip(1) {
+            let kind = kind.split('"').next().unwrap();
+            let message = read_message(&format!("{{\"kind\":\"{kind}\"}}"));
+            assert!(message.is_some(), "{kind}");
+            sent.insert(kind.to_string());
+        }
+    }
+    let sent: Vec<&str> = sent.iter().map(String::as_str).collect();
+    assert_eq!(
+        sent,
+        [
+            "back",
+            "download_cancel",
+            "download_open",
+            "download_retry",
+            "download_send",
+            "sign_out"
+        ]
+    );
+}
+
+#[test]
+fn a_files_name_is_text_never_markup() {
+    for screen in own_pages("<img src=x onerror=alert(1)>") {
+        let page = render(&screen, &i18n(), Lang::En);
+        assert!(!page.contains("<img"), "{page}");
+    }
 }
 
 #[test]
