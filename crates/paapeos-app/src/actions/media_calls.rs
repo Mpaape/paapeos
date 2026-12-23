@@ -31,10 +31,12 @@ struct TitleArguments {
     confirm: Option<bool>,
 }
 
+/// The texts the answers of actions are written from.
+pub(super) static TEXTS: LazyLock<Option<I18n>> = LazyLock::new(|| I18n::load().ok());
+
 /// The sentence `key` of `locales/`, in the language of the tag `lang`, with
 /// each `{name}` filled.
-fn say(lang: &str, key: &str, values: &[(&str, &str)]) -> String {
-    static TEXTS: LazyLock<Option<I18n>> = LazyLock::new(|| I18n::load().ok());
+pub(super) fn say(lang: &str, key: &str, values: &[(&str, &str)]) -> String {
     let lang = Lang::parse(lang).unwrap_or(Lang::En);
     let mut text = match TEXTS.as_ref() {
         Some(texts) => texts.t(lang, key).to_string(),

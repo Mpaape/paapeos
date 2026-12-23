@@ -426,3 +426,248 @@ async fn a_member_reads_the_code_of_a_text_and_no_cache_keeps_it() {
     let nobody = call(&router, "POST", "/api/v1/qr", &[], r#"{"text":"abc"}"#).await;
     assert_eq!(nobody.status, StatusCode::UNAUTHORIZED);
 }
+
+/// A proxy with one route, whose allow-list can be written, or cannot.
+#[derive(Default)]
+struct Proxy {
+    writes: std::sync::Mutex<usize>,
+}
+
+#[paapeos_core::async_trait]
+impl paapeos_core::exposure::reach::PublishedRoutes for Proxy {
+    async fn published(
+        &self,
+    ) -> paapeos_core::ports::ProviderResult<paapeos_core::exposure::reach::Published> {
+        use paapeos_core::exposure::reach::{Published, Route, RouteKind};
+        Ok(Published {
+            routes: vec![Route {
+                source: String::new(),
+                kind: RouteKind::Proxy,
+                name: "player".into(),
+                hosts: vec!["player.home.example.org".into()],
+                service: None,
+                addresses: vec!["192.0.2.30".into()],
+                backends: vec![],
+                public: None,
+                sign_in: None,
+                allow_list: vec![],
+                client_address: Some(true),
+            }],
+            listeners: vec![],
+        })
+    }
+}
+
+#[paapeos_core::async_trait]
+impl paapeos_core::exposure::enforce::ReachEnforcer for Proxy {
+    async fn plan(
+        &self,
+        target: &paapeos_core::exposure::enforce::Target,
+    ) -> paapeos_core::ports::ProviderResult<paapeos_core::exposure::enforce::Plan> {
+        use paapeos_core::exposure::enforce::{Change, Plan};
+        Ok(Plan {
+            service: target.service.clone(),
+            reach: target.reach,
+            changes: vec![Change {
+                object: "Route player".into(),
+                before: Some("allow = [\"0.0.0.0/0\"]".into()),
+                after: Some("# paapeOS\nallow = [\"192.0.2.0/24\"]\u{202e}<b>".into()),
+            }],
+            refusal: None,
+            cut_off: vec!["198.51.100.0/24".into()],
+            until_reload: true,
+        })
+    }
+    async fn apply(
+        &self,
+        _: &paapeos_core::exposure::enforce::Plan,
+    ) -> paapeos_core::ports::ProviderResult<()> {
+        *self.writes.lock().unwrap() += 1;
+        Err(paapeos_core::ports::ProviderError::Invalid(
+            "the proxy said the list is full".into(),
+        ))
+    }
+    async fn undo(
+        &self,
+        _: &paapeos_core::exposure::enforce::Plan,
+    ) -> paapeos_core::ports::ProviderResult<()> {
+        Ok(())
+    }
+}
+
+#[paapeos_core::async_trait]
+impl paapeos_core::exposure::reach::PageProber for Proxy {
+    async fn probe(&self, url: &str) -> paapeos_core::exposure::reach::PageProbe {
+        paapeos_core::exposure::reach::PageProbe {
+            url: url.into(),
+            answers: true,
+            status: Some(200),
+            ..Default::default()
+        }
+    }
+}
+
+fn reach_lab() -> (Router, Arc<Proxy>) {
+    use paapeos_core::exposure::enforce::ReachEnforcer;
+    use paapeos_core::exposure::reach::PublishedRoutes;
+    use paapeos_core::network::Source;
+    let proxy = Arc::new(Proxy::default());
+    let store = Arc::new(MemoryStore::default());
+    let mut part = paapeos_app::security::SecurityPart::new(paapeos_core::exposure::Settings {
+        house_networks: vec![paapeos_core::exposure::Network::parse("192.0.2.0/24").unwrap()],
+        apply: true,
+        ..Default::default()
+    });
+    part.prober = Some(proxy.clone());
+    part.store = Some(store.clone());
+    part.own_url = Some("https://paapeos.home.example.org".into());
+    let providers = Providers {
+        routes: vec![Source::new(
+            "proxy",
+            "Proxy",
+            proxy.clone() as Arc<dyn PublishedRoutes>,
+        )],
+        enforcers: vec![Source::new(
+            "proxy",
+            "Proxy",
+            proxy.clone() as Arc<dyn ReachEnforcer>,
+        )],
+        ..Providers::default()
+    };
+    let service = Service::new(providers, Vec::new(), Duration::from_millis(500))
+        .with_services(vec![paapeos_core::service::ServiceInfo {
+            id: "player".into(),
+            name: "Player".into(),
+            adapter: "web".into(),
+            capabilities: vec![],
+            modules: vec![],
+            url: Some("https://player.home.example.org".into()),
+            runs_on: None,
+            health_url: None,
+        }])
+        .with_audit(store.clone())
+        .with_security(part);
+    let settings: auth::AuthSettings = toml::from_str(&format!(
+        "mode = \"token\"\n[[tokens]]\nname = \"ana\"\nrole = \"operator\"\nsha256 = \"{}\"\n",
+        auth::hash_token(ANA),
+    ))
+    .unwrap();
+    let router = router(AppState {
+        service: Arc::new(service),
+        adapters: Vec::new(),
+        config: Config::default(),
+        server: ServerSettings::default(),
+        auth: Auth::from_settings(&settings).unwrap().with_sessions(
+            store.clone(),
+            store.clone(),
+            false,
+        ),
+        i18n: I18n::load().unwrap(),
+        sections: paapeos_core::sections::SectionCatalog::default(),
+        version: "test",
+    });
+    (router, proxy)
+}
+
+/// "Show the change" shows it, on the classic page and through the API of
+/// commands, in the reader's language, and writes nothing.
+#[tokio::test]
+async fn the_change_of_a_reach_is_shown_and_never_told_as_carried_out() {
+    let (router, proxy) = reach_lab();
+    let (cookie, csrf) = session(&router, ANA).await;
+    let pt = ("accept-language", "pt-BR");
+    let page = call(
+        &router,
+        "GET",
+        "/security/services/player",
+        &[("cookie", cookie.as_str()), pt],
+        "",
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("Mostrar a mudança"), "{}", page.body);
+    assert!(
+        page.body.contains("name=\"dry_run\" value=\"true\""),
+        "{}",
+        page.body
+    );
+    let show = Command::call("exposure_apply", json!({ "service": "player" }));
+    let texts = |body: &str| {
+        for text in [
+            "Mudaria um objeto. Nada foi gravado.",
+            "Dura até o proxy carregar de novo",
+            "Route player",
+            "0.0.0.0/0",
+            "# paapeOS",
+            "192.0.2.0/24",
+            "Perde o acesso:",
+            "198.51.100.0/24",
+        ] {
+            assert!(body.contains(text), "{text}: {body}");
+        }
+        assert!(!body.contains("A ação foi realizada."), "{body}");
+        assert!(!body.contains('\u{202e}'), "{body}");
+    };
+    // As the page sends it, and as one drawn before the form was there did.
+    for fields in [&[("dry_run", "true")][..], &[]] {
+        let mut body = form(&show, &csrf, fields);
+        body.push_str("&_back=%2Fsecurity%2Fservices%2Fplayer");
+        let shown = call(
+            &router,
+            "POST",
+            "/actions/command",
+            &[FORM, ("cookie", cookie.as_str()), pt],
+            &body,
+        )
+        .await;
+        assert_eq!(shown.status, StatusCode::OK, "{}", shown.body);
+        texts(&shown.body);
+        assert!(!shown.body.contains("<b>"), "{}", shown.body);
+        let fields: std::collections::BTreeMap<_, _> = fields.iter().copied().collect();
+        let answer = call(
+            &router,
+            "POST",
+            "/api/v1/commands",
+            &[
+                ("authorization", &format!("Bearer {ANA}")),
+                ("content-type", "application/json"),
+                pt,
+            ],
+            &json!({ "command": show, "fields": fields }).to_string(),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        texts(&answer.body);
+    }
+    assert_eq!(*proxy.writes.lock().unwrap(), 0);
+}
+
+/// A button that failed answers the screen that says why, instead of going
+/// back to the page with "that did not work".
+#[tokio::test]
+async fn a_button_that_failed_says_why_on_the_page() {
+    let (router, proxy) = reach_lab();
+    let (cookie, csrf) = session(&router, ANA).await;
+    let write = Command::call(
+        "exposure_apply",
+        json!({ "service": "player", "confirm": true }),
+    );
+    let mut body = form(&write, &csrf, &[]);
+    body.push_str("&_back=%2Fsecurity%2Fservices%2Fplayer");
+    let failed = call(
+        &router,
+        "POST",
+        "/actions/command",
+        &[FORM, ("cookie", cookie.as_str())],
+        &body,
+    )
+    .await;
+    assert_eq!(failed.status, StatusCode::BAD_GATEWAY, "{}", failed.body);
+    assert_eq!(failed.location, "");
+    assert!(
+        failed.body.contains("the proxy said the list is full"),
+        "{}",
+        failed.body
+    );
+    assert_eq!(*proxy.writes.lock().unwrap(), 1);
+}

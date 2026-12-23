@@ -2,13 +2,16 @@
 //! cases.
 
 use super::catalog::{CERTIFICATES_RENEW, EXPOSURE_APPLY, EXPOSURE_DECLARE};
+use super::media_calls::{say, TEXTS};
 use super::{done, json_of, read, Ran, Refused};
+use crate::apps::clean;
 use crate::security::ExposureError;
 use crate::Service;
 use paapeos_core::api::actions::{DryRun, ErrorBody, ErrorKind, OperationState};
-use paapeos_core::exposure::enforce::{ApplyOutcome, ApplyRequest};
+use paapeos_core::exposure::enforce::{ApplyOutcome, ApplyRequest, Plan, Refusal};
 use paapeos_core::exposure::reach::{DeclareRequest, Reach};
 use paapeos_core::model::{time, Principal};
+use paapeos_core::presentation::i18n::Lang;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -45,6 +48,13 @@ fn yes(value: Option<&Value>) -> bool {
     }
 }
 
+/// Whether the arguments of `exposure_apply` say that the person saw the
+/// change and agreed; without that it is only shown.
+#[must_use]
+pub fn confirmed(arguments: &Map<String, Value>) -> bool {
+    yes(arguments.get("confirm"))
+}
+
 fn days(value: Option<&Value>) -> Result<Option<u64>, ErrorBody> {
     let bad = || ErrorBody::new(ErrorKind::Invalid, "days is a number from 1 to 365").needs("days");
     let n = match value {
@@ -59,6 +69,32 @@ fn days(value: Option<&Value>) -> Result<Option<u64>, ErrorBody> {
     } else {
         Err(bad())
     }
+}
+
+/// Why a reach is refused, in the language of the tag `lang`. A name in it
+/// may be one a proxy gave.
+fn why(refusal: &Refusal, lang: &str) -> String {
+    let lang = Lang::parse(lang).unwrap_or(Lang::En);
+    TEXTS.as_ref().map_or_else(
+        || refusal.slug().to_string(),
+        |texts| clean(&refusal.sentence(texts, lang)),
+    )
+}
+
+/// What `plan` would write, and whether it lasts.
+fn would_write(plan: &Plan, lang: &str) -> String {
+    let count = plan.changes.len();
+    let form = if count == 1 { "one" } else { "other" };
+    let mut text = say(
+        lang,
+        &format!("security.would_write.{form}"),
+        &[("count", &count.to_string())],
+    );
+    if plan.until_reload {
+        text.push(' ');
+        text.push_str(&say(lang, "security.until_reload", &[]));
+    }
+    text
 }
 
 /// The envelope of a refusal of the Security use cases.
@@ -88,6 +124,7 @@ impl Service {
         actor: &Principal,
         id: &str,
         arguments: &Map<String, Value>,
+        lang: &str,
     ) -> Result<Ran, Refused> {
         match id {
             EXPOSURE_DECLARE => {
@@ -114,27 +151,41 @@ impl Service {
                 let answer = self
                     .apply_reach(actor, &request)
                     .await
-                    .map_err(|error| exposure_error(error, self))?;
+                    .map_err(|error| apply_error(error, self, lang))?;
                 let result = Some(json_of(&answer));
+                let succeeded = |detail, result| {
+                    Ok(Ran {
+                        state: OperationState::Succeeded,
+                        detail,
+                        result,
+                    })
+                };
                 match &answer.outcome {
-                    ApplyOutcome::Applied | ApplyOutcome::Nothing | ApplyOutcome::Planned => {
+                    ApplyOutcome::Applied => succeeded(None, result),
+                    ApplyOutcome::Nothing => {
+                        succeeded(Some(say(lang, "security.nothing_changed", &[])), result)
+                    }
+                    // Not confirmed: never told as carried out.
+                    ApplyOutcome::Planned => {
+                        succeeded(Some(would_write(&answer.plan, lang)), result)
+                    }
+                    ApplyOutcome::Refused { refusal } => Err(Refused {
+                        body: ErrorBody::new(ErrorKind::Invalid, why(refusal, lang))
+                            .needs("service"),
+                        result,
+                    }),
+                    ApplyOutcome::Undone { check, restored } => {
+                        let key = if *restored {
+                            "security.undone"
+                        } else {
+                            "security.not_undone"
+                        };
                         Ok(Ran {
-                            state: OperationState::Succeeded,
-                            detail: None,
+                            state: OperationState::Failed,
+                            detail: Some(say(lang, key, &[("check", check)])),
                             result,
                         })
                     }
-                    ApplyOutcome::Refused { refusal } => Err(Refused {
-                        body: ErrorBody::new(ErrorKind::Invalid, refusal.slug()).needs("service"),
-                        result,
-                    }),
-                    ApplyOutcome::Undone { check, .. } => Ok(Ran {
-                        state: OperationState::Failed,
-                        detail: Some(format!(
-                            "{check} stopped answering, so the change was undone"
-                        )),
-                        result,
-                    }),
                     ApplyOutcome::Failed { detail } => Ok(Ran {
                         state: OperationState::Failed,
                         detail: Some(detail.clone()),
@@ -162,33 +213,24 @@ impl Service {
         }
     }
 
-    /// The change `exposure_apply` would write, writing nothing.
+    /// The change `exposure_apply` would write, writing nothing; its reason
+    /// is a sentence in `lang`.
     pub(super) async fn exposure_dry_run(
         &self,
         actor: &Principal,
         arguments: &Map<String, Value>,
+        lang: &str,
     ) -> Result<DryRun, ErrorBody> {
         let mut request = apply_request(arguments)?;
         request.confirm = false;
         let answer = self
             .apply_reach(actor, &request)
             .await
-            .map_err(|error| exposure_error(error, self))?;
+            .map_err(|error| apply_error(error, self, lang))?;
         let (would_run, reason) = match &answer.outcome {
-            ApplyOutcome::Planned => (
-                true,
-                format!(
-                    "it would write {} object(s){}",
-                    answer.plan.changes.len(),
-                    if answer.plan.until_reload {
-                        "; the change is lost when the proxy loads its own configuration file again"
-                    } else {
-                        ""
-                    }
-                ),
-            ),
-            ApplyOutcome::Nothing => (false, "nothing would change".to_string()),
-            ApplyOutcome::Refused { refusal } => (false, refusal.slug().to_string()),
+            ApplyOutcome::Planned => (true, would_write(&answer.plan, lang)),
+            ApplyOutcome::Nothing => (false, say(lang, "security.would_change_nothing", &[])),
+            ApplyOutcome::Refused { refusal } => (false, why(refusal, lang)),
             _ => (false, String::new()),
         };
         Ok(DryRun {
@@ -199,6 +241,16 @@ impl Service {
             plan: Some(json_of(&answer)),
         })
     }
+}
+
+/// [`exposure_error`] of an apply: that applying is off is one of the
+/// refusals too, said as they are.
+fn apply_error(error: ExposureError, service: &Service, lang: &str) -> ErrorBody {
+    let mut body = exposure_error(error, service);
+    if body.kind == ErrorKind::Disabled {
+        body.message = why(&Refusal::Off, lang);
+    }
+    body
 }
 
 fn apply_request(arguments: &Map<String, Value>) -> Result<ApplyRequest, ErrorBody> {
