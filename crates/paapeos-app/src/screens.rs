@@ -2651,6 +2651,10 @@ mod tests {
             tvdb: None,
             open: None,
             picture: None,
+            seasons: Vec::new(),
+            date: None,
+            subtitle: None,
+            can_cancel: false,
         };
         // Older than a full list of others, it is still there, and first.
         let mut followed: Vec<Followed> = (0..REQUESTS_SHOWN)
