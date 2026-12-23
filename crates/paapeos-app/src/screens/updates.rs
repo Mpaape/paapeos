@@ -647,6 +647,17 @@ fn programs_notice(tx: &Texts<'_>, tone: Tone, text: String, code: Option<String
     }
 }
 
+/// The server has nowhere to keep programs, and what to write.
+pub(crate) fn no_directory(tx: &Texts<'_>, title: String) -> Block {
+    Block::Notice {
+        title,
+        tone: Tone::NotConfigured,
+        text: tx.t("updates.programs.no_directory"),
+        detail: None,
+        code: Some("[state]\npath = \"/var/lib/paapeos/state.redb\"".to_string()),
+    }
+}
+
 /// Why the programs kept cannot be shown.
 pub(crate) fn failed_programs(tx: &Texts<'_>, refusal: &Refusal) -> Block {
     programs_notice(
@@ -676,12 +687,7 @@ pub(crate) fn programs(
         blocks.push(kept_table(tx, kept, acting));
     }
     if !can_keep {
-        blocks.push(programs_notice(
-            tx,
-            Tone::NotConfigured,
-            tx.t("updates.programs.no_directory"),
-            Some("[state]\npath = \"/var/lib/paapeos/state.redb\"".to_string()),
-        ));
+        blocks.push(no_directory(tx, tx.t("updates.programs.title")));
         return blocks;
     }
     let free: Vec<_> = overview

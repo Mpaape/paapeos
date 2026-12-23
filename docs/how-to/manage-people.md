@@ -43,7 +43,7 @@ The person holds no token. They get in by a device you let in for them.
 2. Type your own token again (or sign in freshly with the provider) and
    choose **Show the QR code**.
 3. They scan it with their phone's camera, or open the link on the new
-   device, and press **Sign this device in**. The browser stays signed in
+   device, and press **Sign in with the browser**. The browser stays signed in
    across restarts.
 
 The link and its code are shown once. They work once, for ten minutes, and

@@ -139,7 +139,26 @@ or a person can return to it, without asking the index.
 What is kept is for every signed-in device, members included, and has no
 audience: it is what the index's publisher offers to anybody. A key and a
 platform in a request are looked up in the record and never become part of
-a path.
+a path. Everybody finds it at `/get` (the place `programs`): the file for the
+device that asks, by its browser, then every one. An iPhone and an iPad have
+no package, so there the page gives the steps that install paapeOS from the
+browser.
+
+**An invitation is leave to take the application.** Whoever holds a live
+invitation ([ADR 40](0040-device-enrolment.md)) is not signed in yet, and may
+still download the kept Android package with it (`POST /device/enrol/app`).
+Only the files of the program `android` for a platform `android-*` are given.
+That neither spends the invitation nor is recorded: it says nothing of the
+house but the package, which its publisher offers to anybody. Without a live
+ticket nothing tells whether, or which version, anything is kept: any other
+ticket, a request from another site and a house that keeps none get one same
+page, and an address may try ten times a minute. An invitation lasts ten
+minutes, and installing takes some of them, so the page keeps its ticket in
+the tab's session storage until it is redeemed or they are over. A script of
+this site could read it there, as it could read the form it fills; it is sent
+nowhere but in the body of the page's forms, and never kept past the tab.
+Offering the package to anybody who asks was refused: a server open to the
+internet would tell every visitor what the house runs.
 
 ### 7. The signing key and the version code
 

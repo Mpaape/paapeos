@@ -248,6 +248,7 @@ pub const ROUTES: &[Entry] = &[
         "devices list",
         Tui::Gap("a list to act on once; paapeos devices"),
     ),
+    entry("GET", "/get", "updates programs", Tui::Gap(PROGRAMS)),
     entry(
         "POST",
         "/sessions/revoke",
@@ -311,6 +312,12 @@ pub const ROUTES: &[Entry] = &[
     entry(
         "POST",
         "/device/enrol",
+        "--",
+        Tui::Gap("open the invitation on the new device"),
+    ),
+    entry(
+        "POST",
+        "/device/enrol/app",
         "--",
         Tui::Gap("open the invitation on the new device"),
     ),

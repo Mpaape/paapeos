@@ -273,7 +273,7 @@ A **member** (the role below `viewer`, ADR 22) reaches only the routes the
 catalog opens to members (`"members": true` in `GET /api/v1/routes`); every
 other route answers a member `403`, whatever its access, so a new route is
 closed to members until it says otherwise. Those routes are: `POST /logout`,
-`GET /sessions`, `POST /sessions/revoke`, `GET /device`, `POST /device`,
+`GET /sessions`, `POST /sessions/revoke`, `GET /get`, `GET /device`, `POST /device`,
 `GET /credentials`, `POST /credentials`, `POST /credentials/revoke`,
 `/api/v1/credentials` (`GET`, `POST`) and `DELETE /api/v1/credentials/{id}`
 (a person's own programs, [ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)),
@@ -373,6 +373,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/login` | page | public | Sign in form (token, next, remember): sets an HttpOnly session cookie |
 | `POST` | `/logout` | page | act | Sign out form (csrf): closes the session |
 | `GET` | `/sessions` | page | act | Devices: the signed-in sessions the caller may see, to sign out or revoke |
+| `GET` | `/get` | page | read | Get the applications: the program for the reader's own device first, then every one this server keeps (ADR 59). Members too |
 | `POST` | `/sessions/revoke` | page | act | Revoke button of the Devices page (id, csrf); audited |
 | `GET` | `/credentials` | page | act | Programs: the credentials of agents, clients and other programs, to issue and revoke (operators every one, anyone else in person their own) |
 | `POST` | `/credentials` | page | act | Issue form of the Programs page (name, kind, role, expires_in_days, reads_messages, reads_photos, reads_study, reads_files, csrf): shows the token once; audited |
@@ -384,6 +385,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/login/device` | page | public | Ask for a code to be approved from a signed-in device; same site only |
 | `GET` | `/device/enrol` | page | public | The page an invitation's link opens (its ticket in the fragment): the same for every invitation, with a button; spends and reveals nothing |
 | `POST` | `/device/enrol` | page | public | Redeem a single-use invitation (form: ticket) for a remembered browser session; same site only, the same answer for an unknown, spent or expired ticket |
+| `POST` | `/device/enrol/app` | page | public | Download the kept Android application with a live invitation (form: ticket, platform), which stays good; same site only, one same page for any other ticket or when nothing is kept |
 | `GET` | `/device/invite` | page | act | Invite a person's device by QR code (`for`, operators): what it does and the form that asks for the operator's proof; makes nothing |
 | `POST` | `/device/invite` | page | act | Make a single-use invitation for a person of the roster (person, csrf, the operator's token or a fresh provider sign-in) and show its link and QR code once; audited |
 | `GET` | `/device` | page | act | Approve a device (code; `for`, an operator letting it in for a person of the roster, ADR 44): shows what asks to sign in; changes nothing |
@@ -1226,6 +1228,15 @@ spends it, sets a remembered browser cookie and redirects to `/`. That
 for nothing. A native client can instead exchange the ticket via
 the second route for a bearer. See the [exchange format](../how-to/build-a-client-app.md#use-an-invitation-on-the-first-device).
 Spent, unknown, expired and malformed tickets get the same answer, 410.
+The page's script keeps the ticket in the tab's session storage for the ten
+minutes it can last, so a reload does not lose it, and drops it when it is
+redeemed. On Android the page also offers the application: `POST
+/device/enrol/app`, with the form fields `ticket` and `platform`
+(`android-arm64` or `android-x86_64`), answers the file kept for that
+platform and leaves the invitation good. A ticket that is not live, another
+platform, a request from another site and a server that keeps no such file
+all get the same page, 410; more than ten tries a minute from one address
+get 429, whatever they show. Nothing of it is written to the audit log.
 The audit log records `device.invite` and `device.enrol` (with what
 redeemed it, a browser or a program, its rough name and address) by the
 invitation's id, never the ticket. The session is tied to the inviting

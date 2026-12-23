@@ -8,11 +8,12 @@
 //! record names; [`Programs::sweep`] removes what no record does.
 
 use super::{actions, refused, unavailable, Looks, Offered, Updates};
+use crate::screens::programs::{Place, Reader};
 use crate::screens::{updates as screen, Texts};
 use paapeos_core::apps::Version;
 use paapeos_core::model::{Principal, WorkloadRef};
 use paapeos_core::ports::{ProviderError, ProviderResult, StateStore};
-use paapeos_core::presentation::ui::Block;
+use paapeos_core::presentation::ui::{Block, Screen};
 use paapeos_core::sections::is_slug;
 use paapeos_core::updates::index::{Entry, EntryKind, Fit, Offer, OfferFile, Offers};
 use paapeos_core::updates::view::{Refusal, RefusalKind};
@@ -732,6 +733,27 @@ impl crate::Service {
             blocks.splice(at..at, programs);
         }
         blocks
+    }
+
+    /// Get the applications (the place `Target::Programs`), for whoever
+    /// reads it on `reader`; `shell` says whether the server serves the
+    /// visual shell, which is what the applications open.
+    pub async fn programs_screen(
+        &self,
+        tx: &Texts<'_>,
+        reader: Option<Reader>,
+        shell: bool,
+    ) -> Screen {
+        let programs = self.updates().and_then(|updates| updates.programs());
+        let offers = self.program_offers().await;
+        let place = Place {
+            offers: offers.as_ref(),
+            reader,
+            no_directory: programs.is_some_and(|programs| !programs.can_keep()),
+            shell,
+            authority: self.house_authority().await.is_some(),
+        };
+        crate::screens::programs::screen(tx, &place)
     }
 
     /// The programs kept, to read one of them.

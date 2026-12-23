@@ -262,6 +262,7 @@ pub fn target_path(target: &Target) -> Option<String> {
             service_id(service).then(|| format!("/security/services/{service}"))
         }
         Target::Trust => Some("/trust".to_string()),
+        Target::Programs => Some("/get".to_string()),
         Target::Topology => Some("/infra/topology".to_string()),
         Target::Project { project } => project
             .parse::<paapeos_core::projects::ProjectRef>()
@@ -871,6 +872,14 @@ fn core_catalog() -> Vec<Route> {
         .with(Access::Act)
         .for_members(),
         route(
+            "GET",
+            "/get",
+            Page,
+            "Get the applications: the program for the reader's own device first, then every one this server keeps (ADR 59). Members too",
+            || get(pages::programs),
+        )
+        .for_members(),
+        route(
             "POST",
             "/sessions/revoke",
             Page,
@@ -960,6 +969,14 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "Redeem a single-use invitation (form: ticket) for a remembered browser session; same site only, the same answer for an unknown, spent or expired ticket",
             || post(device::enrol_redeem),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            "/device/enrol/app",
+            Page,
+            "Download the kept Android application with a live invitation (form: ticket, platform), which stays good; same site only, one same page for any other ticket or when nothing is kept",
+            || post(device::enrol_app),
         )
         .with(Access::Public),
         route(

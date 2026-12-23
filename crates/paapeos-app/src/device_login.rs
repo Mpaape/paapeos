@@ -547,7 +547,14 @@ pub struct DeviceLogins {
     ask_limit: ActionLimit,
     lookups: Throttle,
     lookup_limit: ActionLimit,
+    downloads: Throttle,
 }
+
+/// How often one place may ask for the application with an invitation.
+const DOWNLOAD_LIMIT: ActionLimit = ActionLimit {
+    burst: 10,
+    window: Duration::from_secs(60),
+};
 
 struct Invitation {
     id: String,
@@ -786,6 +793,36 @@ impl DeviceLogins {
         Ok(grant)
     }
 
+    /// Whether `secret` is of an invitation [`DeviceLogins::redeem`] would
+    /// take at `now`: known, unspent, not expired, and for a person whose
+    /// `standing` (role and generation) is still the one invited. Nothing is
+    /// written, spent or recorded.
+    pub async fn invited(
+        &self,
+        secret: &SecretDigest,
+        standing: &(dyn Fn(&str) -> Option<(Role, u64)> + Send + Sync),
+        now: u64,
+    ) -> bool {
+        let invitations = self.invitations.lock().await;
+        invitations
+            .iter()
+            .find(|invitation| invitation.secret.matches(secret))
+            .is_some_and(|invitation| {
+                let grant = &invitation.grant;
+                now < invitation.expires_at
+                    && invitation.person.as_ref().is_none_or(|invited| {
+                        standing(&grant.principal.name)
+                            == Some((grant.origin_role, invited.person.generation))
+                    })
+            })
+    }
+
+    /// Whether `place` may ask once more for the application with an
+    /// invitation: ten times a minute, whatever it shows.
+    pub fn may_ask_for_application(&self, place: &str) -> bool {
+        self.downloads.admit(place, DOWNLOAD_LIMIT, Instant::now()) == Admission::Allowed
+    }
+
     /// Saves the private notice of a person's invitation being redeemed.
     async fn tell(
         &self,
@@ -880,6 +917,7 @@ impl DeviceLogins {
                 burst: 10,
                 window: Duration::from_secs(60),
             },
+            downloads: Throttle::default(),
         }
     }
 
@@ -1604,6 +1642,54 @@ mod tests {
             .redeem(&digest(10), &browser(), &alone(), 4 + REQUEST_TTL)
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn asking_whether_an_invitation_is_live_spends_and_records_nothing() {
+        let Lab { logins, audit } = lab();
+        let person = NewInvitation {
+            role: Role::Member,
+            person: Some(InvitedPerson {
+                name: "ana".into(),
+                generation: 3,
+                identity_generation: 3,
+            }),
+            ..invitation("p1", 2)
+        };
+        logins
+            .invite(&issuer(), invitation("i1", 1), 1)
+            .await
+            .unwrap();
+        logins
+            .invite(&approver(Role::Operator), person, 1)
+            .await
+            .unwrap();
+        let before = actions(&audit).await;
+        let ana = |name: &str| (name == "ana").then_some((Role::Member, 3));
+        for _ in 0..2 {
+            assert!(logins.invited(&digest(1), &|_| None, 2).await);
+            assert!(logins.invited(&digest(2), &ana, REQUEST_TTL).await);
+        }
+        assert!(!logins.invited(&digest(9), &ana, 2).await, "unknown");
+        assert!(
+            !logins.invited(&digest(1), &ana, 1 + REQUEST_TTL).await,
+            "expired"
+        );
+        for changed in [None, Some((Role::Viewer, 3)), Some((Role::Member, 4))] {
+            assert!(!logins.invited(&digest(2), &move |_| changed, 2).await);
+        }
+        assert_eq!(actions(&audit).await, before);
+        logins
+            .redeem(&digest(1), &browser(), &alone(), 3)
+            .await
+            .unwrap();
+        assert!(!logins.invited(&digest(1), &ana, 3).await, "spent");
+
+        for _ in 0..10 {
+            assert!(logins.may_ask_for_application("192.0.2.20"));
+        }
+        assert!(!logins.may_ask_for_application("192.0.2.20"));
+        assert!(logins.may_ask_for_application("192.0.2.21"));
     }
 
     #[tokio::test]
