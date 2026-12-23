@@ -27,7 +27,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// What the page posted, in order.
+/// What the page posted, in order; and what else it asked that a test wants
+/// to know of: a `DELETE`, and any screen of the server's other clients.
 type Posted = Arc<Mutex<Vec<String>>>;
 
 /// What the server answers about media, beside the files of the application.
@@ -35,22 +36,31 @@ type Posted = Arc<Mutex<Vec<String>>>;
 enum Media {
     /// The flat catalogue an older server has.
     Flat,
-    /// The same, to somebody who reads no screen of the house.
-    FlatForMember,
+    /// An older server with more libraries than the bar has room for, which
+    /// has games and follows requests too.
+    Libraries,
+    /// A server of today in a house without a media server: its home has no
+    /// shelves, and its catalogue takes its time.
+    Bare,
+    /// An older server too, of a house without media or with none for this
+    /// person. Nobody is signed in there without a credential, though anybody
+    /// may read its other pages (`open`, how a server starts), and `/approve`
+    /// approves a television.
+    Nothing,
     /// All of a [`house`], with its shelves and its pictures.
     House,
     /// The same, whose pictures take their time.
     SlowHouse,
     /// The same, with a film presented large and an application to watch it.
     FilmHouse,
-    /// All of the house, with its games and its gaming computers.
-    Games,
     /// A house whose server also follows requests and asks for subtitles.
     Following,
     /// The same, whose requests wait for `/release`, and which takes no
     /// request for a subtitle and says nothing of them after one. `/break`
     /// makes what it says of requests unreadable.
     Late,
+    /// All of the house, with its games and its gaming computers.
+    Games,
 }
 
 /// What a server that follows requests has answered already.
@@ -60,6 +70,7 @@ struct Told {
     asked_subtitle: AtomicBool,
     released: AtomicBool,
     broken: AtomicBool,
+    approved: AtomicBool,
 }
 
 /// The same routes of a server that is late, and refuses.
@@ -129,8 +140,9 @@ fn serve_while(dist: PathBuf, media: Media, down: Arc<AtomicBool>) -> (u16, Post
         for stream in listener.incoming().flatten() {
             let dist = dist.clone();
             let kept = Arc::clone(&kept);
-            let (told, down) = (Arc::clone(&told), Arc::clone(&down));
-            std::thread::spawn(move || answer(stream, &dist, media, &kept, (&told, &down)));
+            let told = Arc::clone(&told);
+            let down = Arc::clone(&down);
+            std::thread::spawn(move || answer(stream, &dist, media, &kept, &told, &down));
         }
     });
     (port, posted)
@@ -172,7 +184,8 @@ fn answer(
     dist: &Path,
     media: Media,
     posted: &Posted,
-    (told, down): (&Told, &AtomicBool),
+    told: &Told,
+    down: &AtomicBool,
 ) {
     // The whole request is read before answering: closing a connection
     // with unread bytes resets it.
@@ -183,8 +196,10 @@ fn answer(
     }
     let mut header = String::new();
     let mut length = 0;
+    let mut signed_in = false;
     while matches!(reader.read_line(&mut header), Ok(n) if n > 2) {
         if let Some((name, value)) = header.split_once(':') {
+            signed_in |= name.eq_ignore_ascii_case("authorization");
             if name.eq_ignore_ascii_case("content-length") {
                 length = value.trim().parse().unwrap_or(0);
             }
@@ -203,6 +218,10 @@ fn answer(
         posted.lock().expect("what was posted").push(sent.clone());
     }
     let path = line.split_whitespace().nth(1).unwrap_or("/");
+    if line.starts_with("DELETE ") || path.starts_with("/api/v1/ui/") {
+        let asked = line.split(" HTTP").next().unwrap_or_default().to_owned();
+        posted.lock().expect("what was asked").push(asked);
+    }
     let name = path
         .split('?')
         .next()
@@ -212,6 +231,7 @@ fn answer(
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+    let account = account(path, media, signed_in, told).map(str::to_owned);
     let media = match path {
         _ if media == Media::Following => {
             following(path, line.starts_with("POST "), told).or_else(|| house::answer(path))
@@ -230,8 +250,35 @@ fn answer(
             }
             house::answer(path)
         }
-        "/api/v1/whoami" if media == Media::FlatForMember => {
-            Some(r#"{"signed_in":true,"name":"kid","role":"member"}"#.to_owned())
+        "/api/v1/media/home" if media == Media::Bare => {
+            Some(r#"{"hero":null,"shelves":[],"sources":[]}"#.to_owned())
+        }
+        "/api/v1/media/catalog" if matches!(media, Media::Nothing | Media::Bare) => {
+            if media == Media::Bare {
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            Some(r#"{"sources":[]}"#.to_owned())
+        }
+        _ if matches!(media, Media::Nothing | Media::Bare) => None,
+        "/api/v1/games/ui" if media == Media::Libraries => house::games(path),
+        "/api/v1/media/requests" if media == Media::Libraries => {
+            Some(r#"{"can_request":true,"items":[],"errors":[]}"#.to_owned())
+        }
+        "/api/v1/media/catalog" if media == Media::Libraries => {
+            let library = |n: u32, title: &str| {
+                serde_json::json!({"id": format!("library-{n}"), "title": title, "kind": "movie"})
+            };
+            let libraries = [
+                library(1, "Films of the whole family"),
+                library(2, "Documentaries and nature"),
+                library(3, "Series we follow together"),
+                library(4, "Animation for the little ones"),
+                library(5, "Concerts"),
+                library(6, "Home videos"),
+            ];
+            let source = serde_json::json!({
+                "id": "source-a", "name": "Media source", "libraries": libraries});
+            Some(serde_json::json!({ "sources": [source] }).to_string())
         }
         "/api/v1/media/catalog" => Some(
             r#"{"sources":[{"id":"source-a","name":"Media source","libraries":[{"id":"library-a","title":"Films","kind":"movie"}]}]}"#
@@ -251,8 +298,11 @@ fn answer(
     let (status, kind, body) = if line.starts_with("POST /api/v1/reports ") {
         let taken = br#"{"id":"r_1","key":"T-NET-000@home"}"#.to_vec();
         ("201 Created", "application/json", taken)
-    } else if let Some(body) = media {
+    } else if let Some(body) = media.or(account) {
         ("200 OK", "application/json", body.into_bytes())
+    } else if path == "/api/v1/device/token" {
+        let pending = br#"{"error":"authorization_pending"}"#.to_vec();
+        ("400 Bad Request", "application/json", pending)
     } else {
         match std::fs::read(dist.join(name)) {
             Ok(body) if plain => {
@@ -274,6 +324,40 @@ fn answer(
         body.len()
     );
     let _ = stream.write_all(&body);
+}
+
+/// Who is signed in and with what, whatever the server's age. The server of
+/// the house without media does not answer about its sessions.
+fn account(path: &str, media: Media, signed_in: bool, told: &Told) -> Option<&'static str> {
+    Some(match path {
+        path if path.starts_with("/api/v1/sessions") && media == Media::Nothing => return None,
+        "/api/v1/whoami" if media == Media::Nothing && !signed_in => {
+            r#"{"mode":"open","signed_in":false,"name":null,"role":null,"kind":null,"via":null}"#
+        }
+        "/approve" => {
+            told.approved.store(true, Ordering::SeqCst);
+            "{}"
+        }
+        "/api/v1/device/code" if media == Media::Nothing => {
+            r#"{"device_code":"secret","user_code":"WDJB-MJHT","verification_uri":"https://paapeos.example.org/device","verification_uri_complete":"https://paapeos.example.org/device?code=WDJB-MJHT","expires_in":600,"interval":1}"#
+        }
+        "/api/v1/device/token" if told.approved.load(Ordering::SeqCst) => {
+            r#"{"access_token":"another","token_type":"Bearer","expires_in":2592000,"session":"s2","name":"Bruno/Television","role":"member"}"#
+        }
+        "/api/v1/whoami" => {
+            r#"{"mode":"token","signed_in":true,"name":"Ana/Television","role":"operator","kind":"client","via":"session"}"#
+        }
+        "/api/v1/sessions" => {
+            r#"{"persistent":true,"sessions":{"state":"ready","data":[
+                {"id":"phone","name":"Ana","role":"operator","kind":"browser","device":"Phone","approved_from":null,"reads":[],"remember":true,"created_at":"2026-12-14T18:00:00Z","last_used_at":"2026-12-15T08:10:00Z","expires_at":"2027-01-14T08:10:00Z","current":false},
+                {"id":"this-one","name":"Ana","role":"operator","kind":"device","device":"Television","approved_from":"Phone","reads":[],"remember":true,"created_at":"2026-12-14T18:00:00Z","last_used_at":"2026-12-15T08:10:00Z","expires_at":"2027-01-14T08:10:00Z","current":true}]}}"#
+        }
+        "/api/v1/sessions/this-one" => r#"{"id":1}"#,
+        "/api/v1/device/code" => {
+            r#"{"device_code":"secret","user_code":"WDJB-MJHT","verification_uri":"https://paapeos.example.org/device","verification_uri_complete":"https://paapeos.example.org/device?code=WDJB-MJHT","expires_in":600,"interval":60}"#
+        }
+        _ => return None,
+    })
 }
 
 /// How long a step may take before the test gives up.
@@ -464,6 +548,18 @@ impl Browser {
         self.evaluate("document.documentElement.outerHTML.replace(/base64,[A-Za-z0-9+/=]*/g, '')")
     }
 
+    /// Asserts that the page shows nothing of what the application left to
+    /// paapeOS's other clients, nor how it is made.
+    fn homely(&mut self) {
+        let words = self.evaluate("document.body.innerText + ' ' + document.title");
+        for gone in GONE {
+            assert!(!words.contains(gone), "{gone}: {words}");
+        }
+        let address = words.contains("127.0.0.1");
+        let its_place = self.evaluate("document.documentElement.dataset.place") == "this-tv";
+        assert_eq!(address, its_place, "the house's address: {words}");
+    }
+
     /// Presses a key and waits until this thing, alone, has focus and is
     /// whole on the screen.
     fn go(&mut self, code: u32, id: &str) {
@@ -597,6 +693,36 @@ fn tools() -> Option<(String, String)> {
     Some((dist, chromium))
 }
 
+/// Words no place of the application says.
+const GONE: [&str; 22] = [
+    "Apps",
+    "Activity",
+    "System",
+    "Diagnosis",
+    "More",
+    "Overview",
+    "Module",
+    "The server",
+    "the server",
+    "No server",
+    "answered",
+    "404",
+    "HTTP",
+    "TLS",
+    "ADR",
+    "AVPlay",
+    "Seerr",
+    "operator",
+    "release",
+    "unavailable",
+    "request service",
+    "Settings",
+];
+
+/// Why nothing plays inside paapeOS in a house at a plain address.
+const INSECURE: &str = "This television was set up without the house's secure address. \
+                        Whoever looks after the house has to install paapeOS here again.";
+
 const LEFT: u32 = 37;
 const UP: u32 = 38;
 const RIGHT: u32 = 39;
@@ -631,49 +757,21 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
         home.contains(r#"<div class="item place here focus" id="item-0-0">Home</div>"#),
         "{home}"
     );
-    assert!(home.contains("No paapeOS server"), "{home}");
     assert!(
-        home.contains(r#"<span id="where">no server</span>"#),
+        home.contains("This television is not connected to a house yet."),
         "{home}"
     );
+    assert!(home.contains(r#"<span id="where"></span>"#), "{home}");
+    browser.homely();
+    browser.shot("tv-no-house.png");
 
-    // The bar keeps the library and the search within reach. Tools live one
-    // level deeper, and Return restores focus.
-    for place in ["Library</div>", "Search</div>", "More</div>"] {
-        assert!(home.contains(place), "{place}: {home}");
-    }
-    assert!(!home.contains(">Activity</div>"));
-    assert!(!home.contains(">System</div>"));
-    assert!(!home.contains(">Diagnosis</div>"));
-    // What later versions add is not offered before it is there.
-    assert!(!home.contains("Games</div>") && !home.contains("Requests</div>"));
-    browser.go(RIGHT, "item-0-1");
-    browser.go(RIGHT, "item-0-2");
-    browser.go(RIGHT, "item-0-3");
-    browser.press(ENTER);
-    let more = browser.wait_for("the tools", |doc| doc.contains(">Diagnosis</div>"));
-    assert!(more.contains(">Activity</div>") && more.contains(">System</div>"));
-    assert!(more.contains(">Apps</div>") && more.contains("<h1>More</h1>"));
-    assert!(more.contains(r#"here" id="item-0-3">More</div>"#), "{more}");
-    browser.on("item-2-0");
-    browser.go(RIGHT, "item-2-1");
-    browser.go(RIGHT, "item-2-2");
-    browser.go(RIGHT, "item-2-3");
-    browser.shot("tv-more.png");
-    browser.press(ENTER);
-    browser.wait_for("the diagnosis page", |document| {
-        document.contains(r#"<span id="title">Diagnosis</span>"#)
-    });
-    browser.on("item-2-0");
-    browser.go(DOWN, "item-3-0");
-    browser.press(RETURN);
-    browser.wait_for("the tools again", |doc| doc.contains("<h1>More</h1>"));
-    browser.on("item-2-3");
-    browser.press(RETURN);
-    browser.wait_for("the home screen again", |document| {
-        document.contains(r#"<span id="title">Home</span>"#)
-    });
-    browser.on("item-0-3");
+    // The bar holds what is done on a television, and at its far end this
+    // television itself.
+    let places = bar(&mut browser);
+    assert!(
+        places.starts_with("Home|Library|") && places.ends_with("Search|This television"),
+        "{places}"
+    );
 
     // The diagnosis page: what a browser has is measured, and what only a
     // television has is said to be absent, not failed. What answers at the
@@ -697,44 +795,33 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     assert_eq!(state(&diagnosis, "Server"), "FAILED");
     assert!(diagnosis.contains("answered 404 over http"), "{diagnosis}");
     browser.on("item-2-0");
+    browser.go(DOWN, "item-3-0");
     browser.shot("tv-diagnosis.png");
 
-    // A server that answers, but not with a screen: the home screen says
-    // what happened instead of showing rows, and keeps what the machine
-    // said behind Details.
+    // A server without the shelves of a television has its libraries on the
+    // same ones, and by their names in the bar.
     browser.open(&format!("{page}?server={server}"));
-    let refused = browser.wait_for("the server's answer", |document| {
-        document.contains("This is not here any more.")
+    let home = browser.wait_for("the home from the catalogue", |document| {
+        document.contains("See all")
     });
-    assert!(refused.contains("Code T-MIS-404, at "), "{refused}");
-    assert!(!refused.contains("The server answered 404."), "{refused}");
-    browser.on("item-2-0");
-    browser.shot("tv-refused.png");
-    browser.go(RIGHT, "item-2-1");
-    browser.go(RIGHT, "item-2-2");
-    browser.press(ENTER);
-    browser.wait_for("what the machine said", |document| {
-        document.contains("The server answered 404.")
-    });
-    browser.shot("tv-failure-details.png");
-    browser.press(RETURN);
-    browser.wait_for("the failure again", |document| {
-        document.contains("This is not here any more.")
-    });
-    browser.on("item-2-0");
+    assert_eq!(bar(&mut browser), "Home|Films|Search|This television");
+    for words in ["<h1>First film</h1>", "<h2>Films</h2>", "<h3>Watch</h3>"] {
+        assert!(home.contains(words), "{words}: {home}");
+    }
+    // Nothing is said of it that such a server does not tell.
+    assert!(!home.contains("Recently added") && !home.contains("Details"));
+    browser.on("item-1-0");
+    browser.go(DOWN, "item-2-0");
+    browser.homely();
+    browser.go(UP, "item-1-0");
+    browser.shot("tv-flat.png");
     browser.go(UP, "item-0-0");
-
-    // A server without the shelves of a television has its flat catalogue
-    // shown as before: source library, page of films, and the page after.
     browser.go(RIGHT, "item-0-1");
-    browser.press(ENTER);
-    browser.wait_for("the catalogue", |document| {
-        document.contains("Media source") && document.contains("Films")
-    });
     browser.press(ENTER);
     browser.wait_for("the first library page", |document| {
         document.contains("First film") && document.contains("Next page")
     });
+    browser.homely();
     browser.go(RIGHT, "item-1-1");
     browser.press(ENTER);
     browser.wait_for("the second library page", |document| {
@@ -744,18 +831,17 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     browser.wait_for("details before playback", |document| {
         document.contains("Play") && document.contains("Second film")
     });
+    browser.homely();
     browser.shot("tv-words.png");
     // A film that cannot play here leaves the person on its details, with
     // the reason: there is no page of failure to come back from.
-    // A browser has no application to hand the film to: it is played here,
-    // and the screen says why before saying why it could not be.
+    // A browser has no application to hand the film to, and this house is not
+    // at a secure address: one sentence, with who can change it.
     browser.press(ENTER);
-    let refused = browser.wait_for("TLS is required for playback", |document| {
-        document.contains(
-            "There is no application for this television: playing here. \
-             An HTTPS server is required for playback.",
-        )
+    let refused = browser.wait_for("why it does not play here", |document| {
+        document.contains(INSECURE)
     });
+    assert!(!refused.contains("playing here"), "{refused}");
     assert!(
         refused.contains("Play</h3>") && refused.contains("Second film"),
         "{refused}"
@@ -768,19 +854,181 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
 
     handing_over(&mut browser, &page, &server, &posted);
 
-    // Who reads no screen of the house has a home from the same catalogue:
-    // that of before the shelves, under the bar of places.
-    let (port, _) = serve(PathBuf::from(dist), Media::FlatForMember);
+    // A house without media, or with none for this person: one sentence, and
+    // what to do.
+    let (port, _) = serve(PathBuf::from(dist), Media::Nothing);
+    let server = format!("http://127.0.0.1:{port}");
+    let page = format!("{server}/index.html?server={server}");
+    browser.open(&page);
+    let home = browser.wait_for("that there is nothing to watch", |document| {
+        document.contains("Nothing to watch here yet.")
+    });
+    assert!(
+        home.contains(
+            "Whoever looks after the house can add a media server in the settings of paapeOS, \
+             on a phone or a computer."
+        ),
+        "{home}"
+    );
+    assert_eq!(bar(&mut browser), "Home|Search|This television");
+    browser.on("item-0-0");
+    browser.homely();
+    browser.shot("tv-nothing.png");
+
+    signing_out_of_a_house_that_does_not_answer(&mut browser, port, &server, &page);
+}
+
+/// Somebody searches and signs out, and somebody else signs in.
+fn signing_out_of_a_house_that_does_not_answer(
+    browser: &mut Browser,
+    port: u16,
+    server: &str,
+    page: &str,
+) {
+    let key = format!("paapeos-tv-credential:{server}");
+    let kept = format!("String(localStorage.getItem('{key}'))");
+    // Nobody is signed in, which this television says, with the way in; and
+    // from there Return leads back.
+    browser.go(RIGHT, "item-0-1");
+    browser.go(RIGHT, "item-0-2");
+    browser.press(ENTER);
+    browser.wait_for("that nobody is signed in", |document| {
+        document.contains("<h2>Nobody is signed in on this television</h2>")
+    });
+    browser.on("item-3-0");
+    browser.homely();
+    browser.shot("tv-nobody.png");
+    let code = |document: &str| {
+        document.contains("WDJB-MJHT")
+            && document.contains(
+                "On a phone where you use paapeOS, open https://paapeos.example.org/device \
+                 and type this code.",
+            )
+    };
+    browser.press(ENTER);
+    browser.wait_for("the code", code);
+    browser.homely();
+    browser.press(RETURN);
+    browser.wait_for("this television again", |document| {
+        document.contains(r#"data-place="this-tv""#)
+    });
+    browser.on("item-3-0");
+    // The search asks for the sign-in before any letter, and behind it there
+    // is only the way out.
+    browser.go(UP, "item-0-2");
+    browser.go(LEFT, "item-0-1");
+    browser.press(ENTER);
+    browser.wait_for("the code before the search", code);
+    browser.press(RETURN);
+    browser.wait_for("the way out", |document| {
+        code(document) && document.contains("Press return again to leave paapeOS.")
+    });
+
+    // Signed in, and with something searched for.
+    browser.evaluate(&format!("localStorage.setItem('{key}', 'a-credential')"));
+    browser.open(page);
+    browser.wait_for("that there is nothing to watch", |document| {
+        document.contains("Nothing to watch here yet.")
+    });
+    browser.on("item-0-0");
+    browser.go(RIGHT, "item-0-1");
+    browser.press(ENTER);
+    browser.on("item-3-0");
+    browser.press(ENTER);
+    browser.press(ENTER);
+    browser.wait_for("that nobody can be asked", |document| {
+        document.contains("Titles cannot be asked for in this house yet.")
+    });
+    browser.homely();
+    let written = "document.getElementById('request-query').value";
+    assert_eq!(browser.evaluate(written), "aa");
+    browser.go(UP, "item-2-0");
+    browser.go(UP, "item-0-1");
+
+    // Signing out where the server does not end the session: the television
+    // forgets the credential all the same, and says so.
+    browser.go(RIGHT, "item-0-2");
+    browser.press(ENTER);
+    browser.on("item-3-0");
+    browser.press(ENTER);
+    browser.wait_for("the question", |document| {
+        document.contains("<h2>Sign out of this television?</h2>")
+    });
+    browser.on("item-3-0");
+    browser.go(RIGHT, "item-3-1");
+    browser.press(ENTER);
+    browser.wait_for("that the house was not told", |document| {
+        code(document) && document.contains("the house could not be told")
+    });
+    assert_eq!(browser.evaluate(&kept), "null");
+
+    // Who signs in next, on the way to the search, finds nothing written.
+    browser.go(RIGHT, "item-0-1");
+    browser.press(ENTER);
+    eventually("the code before the search", || {
+        let here = browser.evaluate("document.querySelector('.place.here').textContent");
+        (here == "Search" && code(&browser.document())).then_some(())
+    });
+    get(port, "/approve").expect("the television is approved");
+    browser.wait_for("the search of somebody else", |document| {
+        document.contains(r#"data-place="search""#)
+    });
+    assert_eq!(browser.evaluate(&kept), "another");
+    assert_eq!(browser.evaluate(written), "");
+    let search = browser.document();
+    assert!(!search.contains("Titles cannot be asked for"), "{search}");
+}
+
+/// The bar on the screen means what it says, also while the home is asked
+/// again and the answer would change it.
+#[test]
+fn a_house_without_a_media_server_keeps_its_bar() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, _) = serve(PathBuf::from(dist), Media::Bare);
+    let mut browser = Browser::start(&chromium, "bare");
     browser.open(&format!(
         "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
     ));
-    let home = browser.wait_for("the home from the flat catalogue", |document| {
-        document.contains("Media source") && document.contains("First film")
+    browser.wait_for("that there is nothing to watch", |document| {
+        document.contains("Nothing to watch here yet.")
     });
-    assert!(home.contains("Library</div>"), "{home}");
-    browser.on("item-1-0");
-    browser.go(DOWN, "item-2-0");
-    browser.shot("tv-flat.png");
+    assert_eq!(bar(&mut browser), "Home|Search|This television");
+    browser.on("item-0-0");
+    browser.go(RIGHT, "item-0-1");
+    browser.press(ENTER);
+    browser.on("item-3-0");
+    browser.press(RETURN);
+    browser.wait_for("the home again", |document| {
+        document.contains(r#"data-place="home""#)
+    });
+    browser.on("item-0-1");
+    // The home has answered by now, and its catalogue not yet.
+    std::thread::sleep(Duration::from_millis(700));
+    browser.press(ENTER);
+    let search = browser.wait_for("another place", |document| {
+        !document.contains(r#"data-place="home""#)
+    });
+    assert!(search.contains(r#"data-place="search""#), "{search}");
+}
+
+/// The names in the bar of places, in order.
+fn bar(browser: &mut Browser) -> String {
+    browser.evaluate("[...document.querySelectorAll('.place')].map(e => e.textContent).join('|')")
+}
+
+/// From the first row to the last place of the bar, which is this television.
+fn to_the_gear(browser: &mut Browser) {
+    browser.go(UP, "item-0-0");
+    for _ in 0..10 {
+        let there = "String(!!document.querySelector('.gear.focus'))";
+        if browser.evaluate(there) == "true" {
+            return;
+        }
+        browser.press(RIGHT);
+    }
+    panic!("no gear in the bar: {}", bar(browser));
 }
 
 /// How many pictures of the server are on the page, and that none of them
@@ -798,7 +1046,7 @@ fn pictures(browser: &mut Browser) -> usize {
 /// Waits for the reason a film did not play, which stays when the place it
 /// was chosen from has been asked again.
 fn refused_and_said(browser: &mut Browser) {
-    let said = |document: &str| document.contains("An HTTPS server is required for playback.");
+    let said = |document: &str| document.contains(INSECURE);
     browser.wait_for("why the film did not play", said);
     std::thread::sleep(Duration::from_millis(500));
     let still = browser.document();
@@ -870,7 +1118,7 @@ fn a_server_that_is_gone_is_said_so_and_the_home_comes_back() {
         assert!(gone.contains(words), "{words}: {gone}");
     }
     // What the machine said is not in front.
-    assert!(!gone.contains("The server gave no answer"), "{gone}");
+    assert!(!gone.contains("O servidor não deu uma resposta"), "{gone}");
     browser.on("item-2-0");
     // The code is low in the corner, on the screen.
     let code = browser.evaluate(
@@ -884,7 +1132,7 @@ fn a_server_that_is_gone_is_said_so_and_the_home_comes_back() {
     browser.go(RIGHT, "item-2-2");
     browser.press(ENTER);
     browser.wait_for("what the machine said", |document| {
-        document.contains("The server gave no answer")
+        document.contains("O servidor não deu uma resposta")
     });
     browser.press(RETURN);
     browser.wait_for("the failure again", |document| {
@@ -1083,7 +1331,7 @@ fn a_house_is_walked_with_the_remote_alone() {
     let Some((dist, chromium)) = tools() else {
         return;
     };
-    let (port, _) = serve(PathBuf::from(dist), Media::House);
+    let (port, asked) = serve(PathBuf::from(dist), Media::House);
     let mut browser = Browser::start(&chromium, "house");
     browser.open(&format!(
         "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
@@ -1123,6 +1371,7 @@ fn a_house_is_walked_with_the_remote_alone() {
     eventually("the pictures of the home", || {
         (pictures(&mut browser) == 12).then_some(())
     });
+    browser.homely();
     browser.shot("tv-home.png");
 
     // The bar of places is reached from the first row and left to it.
@@ -1155,6 +1404,7 @@ fn a_house_is_walked_with_the_remote_alone() {
     ] {
         assert!(series.contains(words), "{words}: {series}");
     }
+    browser.homely();
     browser.shot("tv-series.png");
     browser.go(DOWN, "item-2-1");
     // Another season, and back to the second.
@@ -1213,6 +1463,7 @@ fn a_house_is_walked_with_the_remote_alone() {
         "{films}"
     );
     browser.on("item-2-0");
+    browser.homely();
     browser.shot("tv-library.png");
     browser.press(ENTER);
     refused_and_said(&mut browser);
@@ -1246,6 +1497,7 @@ fn a_house_is_walked_with_the_remote_alone() {
     eventually("the field of the search", || {
         (browser.evaluate("document.activeElement.id") == "request-query").then_some(())
     });
+    browser.homely();
     browser.shot("tv-search.png");
     browser.press(RETURN);
     browser.wait_for("the home from the search", |document| {
@@ -1256,6 +1508,408 @@ fn a_house_is_walked_with_the_remote_alone() {
     browser.wait_for("the way out", |document| {
         document.contains("Press return again to leave paapeOS.")
     });
+    browser.homely();
+    // No screen the server has for its other clients was asked for.
+    let asked = asked.lock().expect("what was asked");
+    assert!(asked.is_empty(), "{asked:?}");
+}
+
+/// A library there is no room for in the bar is one step further, and the
+/// bar stays whole on the screen however long the names are.
+#[test]
+fn more_libraries_than_the_bar_holds_are_behind_one_entry() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, _) = serve(PathBuf::from(dist), Media::Libraries);
+    let mut browser = Browser::start(&chromium, "libraries");
+    browser.open(&format!(
+        "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
+    ));
+    // This server lists no titles: the home has the libraries themselves.
+    browser.wait_for("the libraries", |document| {
+        document.contains("Home videos</h3>")
+    });
+    assert_eq!(
+        bar(&mut browser),
+        "Home|Films of the whole family|Documentaries and nature|Library|Games|Requests|\
+         Search|This television"
+    );
+    browser.on("item-1-0");
+    browser.go(UP, "item-0-0");
+    // Whatever has the focus, the places end before the clock begins.
+    for column in 0..8 {
+        if column > 0 {
+            browser.go(RIGHT, &format!("item-0-{column}"));
+        }
+        let over = browser.evaluate(
+            "[...document.querySelectorAll('.place')].map(e => e.getBoundingClientRect().right)\
+             .filter(right => right > document.getElementById('clock')\
+             .getBoundingClientRect().left).join()",
+        );
+        assert_eq!(over, "", "over the clock with the focus at {column}");
+    }
+    browser.shot("tv-full-bar.png");
+    for column in (3..7).rev() {
+        browser.go(LEFT, &format!("item-0-{column}"));
+    }
+    browser.press(ENTER);
+    let all = browser.wait_for("every library", |document| {
+        document.contains("<h1>Library</h1>") && document.contains("Concerts")
+    });
+    assert!(
+        all.contains(r#"here" id="item-0-3">Library</div>"#),
+        "{all}"
+    );
+    browser.on("item-2-0");
+    browser.homely();
+    browser.press(RETURN);
+    browser.wait_for("the home again", |document| {
+        document.contains(r#"data-place="home""#)
+    });
+    browser.on("item-1-0");
+}
+
+/// This television: who, where, which version, and signing out only after
+/// the question.
+#[test]
+fn this_television_says_whose_it_is_and_signs_out_after_a_question() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, asked) = serve(PathBuf::from(dist), Media::House);
+    let mut browser = Browser::start(&chromium, "this-tv");
+    let server = format!("http://127.0.0.1:{port}");
+    let page = format!("{server}/index.html?server={server}");
+    let key = format!("paapeos-tv-credential:{server}");
+    let kept = format!("String(localStorage.getItem('{key}'))");
+    let asked = move || asked.lock().expect("what was asked").clone();
+    let shelves = |document: &str| document.contains("See all");
+    browser.open(&page);
+    browser.wait_for("the shelves", shelves);
+
+    // Without a credential there is nothing to sign out of.
+    to_the_gear(&mut browser);
+    browser.shot("tv-gear.png");
+    let named = browser.evaluate("document.querySelector('.gear').innerText");
+    assert_eq!(named, "This television", "its name comes with the focus");
+    browser.press(ENTER);
+    let place = browser.wait_for("this television", |document| {
+        document.contains("<h1>This television</h1>") && document.contains("<h2>Ana</h2>")
+    });
+    assert!(!place.contains("Sign out"), "{place}");
+
+    // Signed in: the same place, and Return leads back to where focus was.
+    browser.evaluate(&format!("localStorage.setItem('{key}', 'a-credential')"));
+    browser.open(&page);
+    browser.wait_for("the shelves", shelves);
+    browser.on("item-1-0");
+    browser.go(RIGHT, "item-1-1");
+    let to_this_tv = |browser: &mut Browser| {
+        to_the_gear(browser);
+        browser.press(ENTER);
+        browser.wait_for("this television", |document| {
+            document.contains(r#"data-place="this-tv""#) && document.contains("<h2>Ana</h2>")
+        })
+    };
+    let place = to_this_tv(&mut browser);
+    let version = format!("<dd>paapeOS {}</dd>", env!("CARGO_PKG_VERSION"));
+    for words in [
+        "Signed in on this television, and looks after the house",
+        &format!("<dd>{server}</dd>"),
+        &version,
+        r#"<div class="item place gear here""#,
+    ] {
+        assert!(place.contains(words), "{words}: {place}");
+    }
+    browser.on("item-3-0");
+    browser.homely();
+    browser.shot("tv-this-tv.png");
+    browser.press(RETURN);
+    browser.wait_for("the home again", shelves);
+    browser.on("item-1-1");
+
+    // The question starts at staying, by either way out of it.
+    to_this_tv(&mut browser);
+    browser.on("item-3-0");
+    for stay in [ENTER, RETURN] {
+        browser.press(ENTER);
+        browser.wait_for("the question", |document| {
+            document.contains("<h2>Sign out of this television?</h2>")
+        });
+        browser.on("item-3-0");
+        browser.homely();
+        browser.shot("tv-sign-out.png");
+        browser.press(stay);
+        browser.wait_for("no question", |document| {
+            !document.contains("Sign out of this television?")
+        });
+        browser.on("item-3-0");
+    }
+    assert_eq!(browser.evaluate(&kept), "a-credential");
+    assert!(asked().is_empty(), "{:?}", asked());
+
+    // Signing out: forgotten here, and the session ended there.
+    browser.press(ENTER);
+    browser.wait_for("the question", |document| {
+        document.contains("<h2>Sign out of this television?</h2>")
+    });
+    browser.on("item-3-0");
+    browser.go(RIGHT, "item-3-1");
+    browser.press(ENTER);
+    browser.wait_for("the sign-in place, and that it is out", |document| {
+        document.contains("WDJB-MJHT") && document.contains("This television is signed out.")
+    });
+    assert_eq!(browser.evaluate(&kept), "null");
+    let ended = "DELETE /api/v1/sessions/this-one".to_owned();
+    assert!(asked().contains(&ended), "{:?}", asked());
+    browser.homely();
+    browser.shot("tv-signed-out.png");
+}
+
+#[test]
+fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, posted) = serve(PathBuf::from(dist), Media::Following);
+    let mut browser = Browser::start(&chromium, "following");
+    browser.open(&format!(
+        "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
+    ));
+
+    // The home has a row of what is on its way, and the bar a place for it.
+    let home = browser.wait_for("the requests on the home", |document| {
+        document.contains("Requests on their way")
+            && document.contains("Downloading · 37% · 21 min left")
+            && document.contains(r#"id="item-0-3">Requests</div>"#)
+    });
+    assert!(home.contains("Stuck: the download stopped."), "{home}");
+    browser.on("item-1-0");
+    browser.go(UP, "item-0-0");
+    for column in 1..4 {
+        browser.go(RIGHT, &format!("item-0-{column}"));
+    }
+    browser.press(ENTER);
+    let requests = browser.wait_for("the requests", |document| {
+        document.contains("1 downloading, 1 on the way, 1 with a problem")
+    });
+    for words in [
+        "<b>37%</b>",
+        "21 min left",
+        "asked by ana",
+        ">Downloading</li>",
+    ] {
+        assert!(requests.contains(words), "{words}: {requests}");
+    }
+    browser.on("item-2-0");
+    browser.homely();
+    browser.shot("tv-requests.png");
+
+    // The place asks again: the film is there, it says so, and it opens.
+    browser.wait_for("the arrival", |document| {
+        document.contains("Quilômetro 94 is available.") && document.contains(">Open</span>")
+    });
+    browser.on("item-2-0");
+    browser.shot("tv-requests-arrived.png");
+    browser.press(ENTER);
+    browser.wait_for("the film's page", |document| {
+        document.contains("<h1>Quilômetro 94</h1>") && document.contains("From the beginning")
+    });
+    browser.press(RETURN);
+    browser.wait_for("the requests again", |document| {
+        document.contains(r#"data-place="requests""#)
+    });
+    browser.on("item-2-0");
+
+    // What is stuck says why, and what can be done.
+    browser.go(DOWN, "item-3-0");
+    browser.press(ENTER);
+    let why = browser.wait_for("why it is stuck", |document| {
+        document.contains("You can wait, or ask whoever looks after the house.")
+    });
+    assert!(
+        why.contains("Stuck: the download stopped.") && !why.contains("The download has no peers."),
+        "{why}"
+    );
+    browser.homely();
+    browser.press(RETURN);
+    browser.wait_for("the requests once more", |document| {
+        document.contains(r#"data-place="requests""#)
+    });
+    browser.on("item-3-0");
+
+    // The episode of the home has a page, with its subtitles beside it.
+    browser.go(UP, "item-2-0");
+    browser.go(UP, "item-0-3");
+    for column in (0..3).rev() {
+        browser.go(LEFT, &format!("item-0-{column}"));
+    }
+    browser.press(ENTER);
+    browser.wait_for("the home from the bar", |document| {
+        document.contains("Continue watching")
+    });
+    browser.on("item-1-0");
+    browser.go(RIGHT, "item-1-1");
+    browser.go(RIGHT, "item-1-2");
+    browser.press(ENTER);
+    let episode = browser.wait_for("the subtitles of the episode", |document| {
+        document.contains("Subtitles: English")
+    });
+    assert!(episode.contains("Ask for Portuguese"), "{episode}");
+    browser.on("item-1-0");
+    browser.go(DOWN, "item-4-0");
+    browser.shot("tv-subtitles.png");
+    browser.press(ENTER);
+    browser.wait_for("the search for a subtitle", |document| {
+        document.contains("Searching for Portuguese…")
+    });
+    browser.wait_for("the subtitle found", |document| {
+        document.contains("Found: it is there when you watch.")
+    });
+    browser.shot("tv-subtitles-found.png");
+    let sent = posted.lock().expect("what was posted").clone();
+    let sent: Vec<serde_json::Value> = sent
+        .iter()
+        .filter_map(|body| serde_json::from_str(body).ok())
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            serde_json::json!({"kind": "episode", "tvdb": 12345, "season": 2, "episode": 5,
+            "language": "pt", "confirm": true})
+        ]
+    );
+
+    // The search, written with its own letters; asking is confirmed.
+    // Its button is gone, and focus is back on the page's actions.
+    browser.on("item-1-0");
+    browser.go(UP, "item-0-1");
+    for column in 2..5 {
+        browser.go(RIGHT, &format!("item-0-{column}"));
+    }
+    browser.press(ENTER);
+    browser.on("item-3-0");
+    browser.go(RIGHT, "item-3-1");
+    browser.go(RIGHT, "item-3-2");
+    browser.press(ENTER);
+    browser.go(DOWN, "item-4-0");
+    browser.go(DOWN, "item-5-0");
+    browser.go(RIGHT, "item-5-1");
+    browser.go(RIGHT, "item-5-2");
+    browser.press(ENTER);
+    browser.wait_for("the answers", |document| {
+        document.contains("The TV tells you when it arrives.")
+    });
+    assert_eq!(
+        browser.evaluate("document.getElementById('request-query').value"),
+        "co"
+    );
+    for column in 3..6 {
+        browser.go(RIGHT, &format!("item-5-{column}"));
+    }
+    browser.go(RIGHT, "item-10-0");
+    browser.homely();
+    browser.shot("tv-search-answers.png");
+    browser.go(DOWN, "item-11-0");
+    // What the house has opens on its own page.
+    browser.press(ENTER);
+    browser.wait_for("the page of a title found in the house", |document| {
+        document.contains(r#"data-place="title""#) && document.contains("Continue S2 E5")
+    });
+    browser.press(RETURN);
+    browser.wait_for("the search again", |document| {
+        document.contains(r#"data-place="search""#)
+    });
+    browser.on("item-11-0");
+    browser.go(UP, "item-10-0");
+    browser.go(LEFT, "item-5-5");
+    browser.go(RIGHT, "item-10-0");
+    browser.press(ENTER);
+    let confirm = browser.wait_for("the confirmation", |document| {
+        document.contains("Request all seasons")
+    });
+    assert!(confirm.contains("Cancel</h3>"), "{confirm}");
+    browser.press(RETURN);
+    browser.wait_for("the answers again", |document| {
+        document.contains("The TV tells you when it arrives.")
+    });
+    browser.on("item-10-0");
+}
+
+#[test]
+fn what_the_server_did_not_do_is_not_shown_as_done() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, posted) = serve(PathBuf::from(dist), Media::Late);
+    let mut browser = Browser::start(&chromium, "late");
+    let page = format!("http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}");
+    browser.open(&page);
+
+    // The home is left before the server says that it follows requests: the
+    // bar on the screen keeps meaning what it says.
+    browser.wait_for("the home", |document| {
+        document.contains("Continue watching")
+    });
+    browser.on("item-1-0");
+    browser.go(UP, "item-0-0");
+    for column in 1..4 {
+        browser.go(RIGHT, &format!("item-0-{column}"));
+    }
+    browser.press(ENTER);
+    browser.on("item-3-0");
+    get(port, "/release").expect("the requests are answered");
+    std::thread::sleep(Duration::from_secs(1));
+    browser.go(UP, "item-2-0");
+    browser.go(UP, "item-0-3");
+    browser.go(RIGHT, "item-0-4");
+    browser.press(ENTER);
+    browser.wait_for("this television", |document| {
+        document.contains(r#"data-place="this-tv""#)
+    });
+
+    // Asking for a subtitle is refused, and nothing says it is searched for.
+    browser.open(&page);
+    browser.wait_for("the requests on the home", |document| {
+        document.contains("Requests on their way")
+    });
+    browser.on("item-1-0");
+    browser.go(RIGHT, "item-1-1");
+    browser.go(RIGHT, "item-1-2");
+    browser.press(ENTER);
+    browser.wait_for("the subtitles of the episode", |document| {
+        document.contains("Ask for Portuguese")
+    });
+    browser.on("item-1-0");
+    browser.go(DOWN, "item-4-0");
+    browser.press(ENTER);
+    eventually("the request for a subtitle", || {
+        (!posted.lock().expect("what was posted").is_empty()).then_some(())
+    });
+    browser.wait_for("the language to ask for again", |document| {
+        document.contains("Ask for Portuguese") && !document.contains("Searching for Portuguese")
+    });
+
+    // The requests cannot be read any more: what is shown says it is old.
+    browser.open(&page);
+    browser.wait_for("the requests on the home again", |document| {
+        document.contains("Requests on their way")
+    });
+    browser.on("item-1-0");
+    browser.go(UP, "item-0-0");
+    for column in 1..4 {
+        browser.go(RIGHT, &format!("item-0-{column}"));
+    }
+    browser.press(ENTER);
+    browser.wait_for("the requests", |document| {
+        document.contains("1 on the way, 1 with a problem")
+    });
+    get(port, "/break").expect("the requests break");
+    let old = browser.wait_for("that it is old", |document| {
+        document.contains("This is from before.")
+    });
+    assert!(old.contains("1 on the way, 1 with a problem"), "{old}");
 }
 
 /// A Samsung television that can open an application on something.
@@ -1376,6 +2030,7 @@ fn games_and_their_computers_are_walked_with_the_remote_alone() {
     }
     // One favourite and four of the library, each with its cover.
     eventually("the covers", || (pictures(&mut browser) == 5).then_some(()));
+    browser.homely();
     browser.shot("tv-games.png");
 
     // A game of the library says that it does not open here.
@@ -1391,6 +2046,7 @@ fn games_and_their_computers_are_walked_with_the_remote_alone() {
     browser.wait_for("the wake-up", |document| {
         document.contains("<h1>Waking Living room computer…</h1>")
     });
+    browser.homely();
     browser.shot("tv-waking.png");
     let ready = browser.wait_for("the application opened", |document| {
         document.contains("Stream app was opened")
@@ -1408,6 +2064,7 @@ fn games_and_their_computers_are_walked_with_the_remote_alone() {
         posted.lock().expect("what was posted").as_slice(),
         [r#"{"arguments":{"computer":"tower"}}"#]
     );
+    browser.homely();
     browser.shot("tv-ready.png");
     browser.on("item-0-0");
     browser.press(ENTER);
@@ -1460,29 +2117,10 @@ fn games_and_their_computers_are_walked_with_the_remote_alone() {
     browser.wait_for("the games again", |document| {
         document.contains("Where to play")
     });
-
-    // A link to a video, among the applications.
-    browser.on("item-2-2");
-    browser.go(UP, "item-1-0");
-    browser.go(UP, "item-0-3");
-    browser.go(RIGHT, "item-0-4");
-    browser.go(RIGHT, "item-0-5");
-    browser.press(ENTER);
-    browser.wait_for("the tools", |document| {
-        document.contains(">Diagnosis</div>")
-    });
-    browser.press(ENTER);
-    browser.wait_for("the applications", |document| document.contains("A talk"));
-    browser.on("item-2-0");
-    browser.press(ENTER);
-    hint(
-        &mut browser,
-        "Links and videos are not available on this television",
-    );
 }
 
 #[test]
-fn an_android_television_opens_a_game_and_a_video_in_another_application() {
+fn an_android_television_opens_a_game_in_another_application() {
     let Some((dist, chromium)) = tools() else {
         return;
     };
@@ -1492,7 +2130,8 @@ fn an_android_television_opens_a_game_and_a_video_in_another_application() {
     games_house(&mut browser, ANDROID, &page);
     to_the_games(&mut browser);
     browser.press(ENTER);
-    hint(&mut browser, "Opening https://games.example.org/rom/1");
+    hint(&mut browser, "Opening another application.");
+    browser.homely();
     // No streaming application was set in this package.
     browser.go(DOWN, "item-2-0");
     browser.go(RIGHT, "item-2-1");
@@ -1505,256 +2144,6 @@ fn an_android_television_opens_a_game_and_a_video_in_another_application() {
     browser.wait_for("the games again", |document| {
         document.contains("Where to play")
     });
-    browser.on("item-2-2");
-    browser.go(UP, "item-1-0");
-    browser.go(UP, "item-0-3");
-    browser.go(RIGHT, "item-0-4");
-    browser.go(RIGHT, "item-0-5");
-    browser.press(ENTER);
-    browser.wait_for("the tools", |document| {
-        document.contains(">Diagnosis</div>")
-    });
-    browser.press(ENTER);
-    browser.wait_for("the applications", |document| document.contains("A talk"));
-    browser.press(ENTER);
-    hint(&mut browser, "Opening the video in Videos.");
-    assert_eq!(
-        browser.evaluate("document.documentElement.getAttribute('data-video')"),
-        "https://videos.example.org/watch/1"
-    );
-}
-
-#[test]
-fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
-    let Some((dist, chromium)) = tools() else {
-        return;
-    };
-    let (port, posted) = serve(PathBuf::from(dist), Media::Following);
-    let mut browser = Browser::start(&chromium, "following");
-    browser.open(&format!(
-        "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
-    ));
-
-    // The home has a row of what is on its way, and the bar a place for it.
-    let home = browser.wait_for("the requests on the home", |document| {
-        document.contains("Requests on their way")
-            && document.contains("Downloading · 37% · 21 min left")
-            && document.contains(r#"id="item-0-3">Requests</div>"#)
-    });
-    assert!(home.contains("Stuck: the download stopped."), "{home}");
-    browser.on("item-1-0");
-    browser.go(UP, "item-0-0");
-    for column in 1..4 {
-        browser.go(RIGHT, &format!("item-0-{column}"));
-    }
-    browser.press(ENTER);
-    let requests = browser.wait_for("the requests", |document| {
-        document.contains("1 downloading, 1 on the way, 1 with a problem")
-    });
-    for words in [
-        "<b>37%</b>",
-        "21 min left",
-        "asked by ana",
-        ">Downloading</li>",
-    ] {
-        assert!(requests.contains(words), "{words}: {requests}");
-    }
-    browser.on("item-2-0");
-    browser.shot("tv-requests.png");
-
-    // The place asks again: the film is there, it says so, and it opens.
-    browser.wait_for("the arrival", |document| {
-        document.contains("Quilômetro 94 is available.") && document.contains(">Open</span>")
-    });
-    browser.on("item-2-0");
-    browser.shot("tv-requests-arrived.png");
-    browser.press(ENTER);
-    browser.wait_for("the film's page", |document| {
-        document.contains("<h1>Quilômetro 94</h1>") && document.contains("From the beginning")
-    });
-    browser.press(RETURN);
-    browser.wait_for("the requests again", |document| {
-        document.contains(r#"data-place="requests""#)
-    });
-    browser.on("item-2-0");
-
-    // What is stuck says why, and what can be done.
-    browser.go(DOWN, "item-3-0");
-    browser.press(ENTER);
-    let why = browser.wait_for("why it is stuck", |document| {
-        document.contains("The download has no peers.")
-    });
-    assert!(
-        why.contains("Stuck: the download stopped.")
-            && why.contains("You can wait, or ask the house's operator."),
-        "{why}"
-    );
-    browser.press(RETURN);
-    browser.wait_for("the requests once more", |document| {
-        document.contains(r#"data-place="requests""#)
-    });
-    browser.on("item-3-0");
-
-    // The episode of the home has a page, with its subtitles beside it.
-    browser.go(UP, "item-2-0");
-    browser.go(UP, "item-0-3");
-    for column in (0..3).rev() {
-        browser.go(LEFT, &format!("item-0-{column}"));
-    }
-    browser.press(ENTER);
-    browser.wait_for("the home from the bar", |document| {
-        document.contains("Continue watching")
-    });
-    browser.on("item-1-0");
-    browser.go(RIGHT, "item-1-1");
-    browser.go(RIGHT, "item-1-2");
-    browser.press(ENTER);
-    let episode = browser.wait_for("the subtitles of the episode", |document| {
-        document.contains("Subtitles: English")
-    });
-    assert!(episode.contains("Ask for Portuguese"), "{episode}");
-    browser.on("item-1-0");
-    browser.go(DOWN, "item-4-0");
-    browser.shot("tv-subtitles.png");
-    browser.press(ENTER);
-    browser.wait_for("the search for a subtitle", |document| {
-        document.contains("Searching for Portuguese…")
-    });
-    browser.wait_for("the subtitle found", |document| {
-        document.contains("Found: it is there when you watch.")
-    });
-    browser.shot("tv-subtitles-found.png");
-    let sent = posted.lock().expect("what was posted").clone();
-    let sent: Vec<serde_json::Value> = sent
-        .iter()
-        .filter_map(|body| serde_json::from_str(body).ok())
-        .collect();
-    assert_eq!(
-        sent,
-        [
-            serde_json::json!({"kind": "episode", "tvdb": 12345, "season": 2, "episode": 5,
-            "language": "pt", "confirm": true})
-        ]
-    );
-
-    // The search, written with its own letters; asking is confirmed.
-    // Its button is gone, and focus is back on the page's actions.
-    browser.on("item-1-0");
-    browser.go(UP, "item-0-1");
-    for column in 2..5 {
-        browser.go(RIGHT, &format!("item-0-{column}"));
-    }
-    browser.press(ENTER);
-    browser.on("item-3-0");
-    browser.go(RIGHT, "item-3-1");
-    browser.go(RIGHT, "item-3-2");
-    browser.press(ENTER);
-    browser.go(DOWN, "item-4-0");
-    browser.go(DOWN, "item-5-0");
-    browser.go(RIGHT, "item-5-1");
-    browser.go(RIGHT, "item-5-2");
-    browser.press(ENTER);
-    browser.wait_for("the answers", |document| {
-        document.contains("The TV tells you when it arrives.")
-    });
-    assert_eq!(
-        browser.evaluate("document.getElementById('request-query').value"),
-        "co"
-    );
-    for column in 3..6 {
-        browser.go(RIGHT, &format!("item-5-{column}"));
-    }
-    browser.go(RIGHT, "item-10-0");
-    browser.shot("tv-search-answers.png");
-    browser.go(DOWN, "item-11-0");
-    browser.go(UP, "item-10-0");
-    browser.go(LEFT, "item-5-5");
-    browser.go(RIGHT, "item-10-0");
-    browser.press(ENTER);
-    let confirm = browser.wait_for("the confirmation", |document| {
-        document.contains("Request all seasons")
-    });
-    assert!(confirm.contains("Cancel</h3>"), "{confirm}");
-    browser.press(RETURN);
-    browser.wait_for("the answers again", |document| {
-        document.contains("The TV tells you when it arrives.")
-    });
-    browser.on("item-10-0");
-}
-
-#[test]
-fn what_the_server_did_not_do_is_not_shown_as_done() {
-    let Some((dist, chromium)) = tools() else {
-        return;
-    };
-    let (port, posted) = serve(PathBuf::from(dist), Media::Late);
-    let mut browser = Browser::start(&chromium, "late");
-    let page = format!("http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}");
-    browser.open(&page);
-
-    // The home is left before the server says that it follows requests: the
-    // bar on the screen keeps meaning what it says.
-    browser.wait_for("the home", |document| {
-        document.contains("Continue watching")
-    });
-    browser.on("item-1-0");
-    browser.go(UP, "item-0-0");
-    for column in 1..4 {
-        browser.go(RIGHT, &format!("item-0-{column}"));
-    }
-    browser.press(ENTER);
-    browser.on("item-3-0");
-    get(port, "/release").expect("the requests are answered");
-    std::thread::sleep(Duration::from_secs(1));
-    browser.go(UP, "item-2-0");
-    browser.go(UP, "item-0-3");
-    browser.go(RIGHT, "item-0-4");
-    browser.press(ENTER);
-    browser.wait_for("the second menu", |document| {
-        document.contains(r#"data-place="more""#)
-    });
-
-    // Asking for a subtitle is refused, and nothing says it is searched for.
-    browser.open(&page);
-    browser.wait_for("the requests on the home", |document| {
-        document.contains("Requests on their way")
-    });
-    browser.on("item-1-0");
-    browser.go(RIGHT, "item-1-1");
-    browser.go(RIGHT, "item-1-2");
-    browser.press(ENTER);
-    browser.wait_for("the subtitles of the episode", |document| {
-        document.contains("Ask for Portuguese")
-    });
-    browser.on("item-1-0");
-    browser.go(DOWN, "item-4-0");
-    browser.press(ENTER);
-    eventually("the request for a subtitle", || {
-        (!posted.lock().expect("what was posted").is_empty()).then_some(())
-    });
-    browser.wait_for("the language to ask for again", |document| {
-        document.contains("Ask for Portuguese") && !document.contains("Searching for Portuguese")
-    });
-
-    // The requests cannot be read any more: what is shown says it is old.
-    browser.open(&page);
-    browser.wait_for("the requests on the home again", |document| {
-        document.contains("Requests on their way")
-    });
-    browser.on("item-1-0");
-    browser.go(UP, "item-0-0");
-    for column in 1..4 {
-        browser.go(RIGHT, &format!("item-0-{column}"));
-    }
-    browser.press(ENTER);
-    browser.wait_for("the requests", |document| {
-        document.contains("1 on the way, 1 with a problem")
-    });
-    get(port, "/break").expect("the requests break");
-    let old = browser.wait_for("that it is old", |document| {
-        document.contains("This is what it said before.")
-    });
-    assert!(old.contains("1 on the way, 1 with a problem"), "{old}");
 }
 
 /// A stand-in for what a television adds to a browser: enough to say whether
@@ -1775,16 +2164,12 @@ window.tizen = { application: {
 /// From the home screen to the details of the first film of the library.
 fn to_the_first_film(browser: &mut Browser, url: &str) {
     browser.open(url);
-    browser.wait_for("the server's answer", |document| {
-        document.contains("Code T-MIS-404")
+    browser.wait_for("the home from the catalogue", |document| {
+        document.contains("See all")
     });
-    browser.on("item-2-0");
+    browser.on("item-1-0");
     browser.go(UP, "item-0-0");
     browser.go(RIGHT, "item-0-1");
-    browser.press(ENTER);
-    browser.wait_for("the catalogue", |document| {
-        document.contains("Media source")
-    });
     browser.press(ENTER);
     browser.wait_for("the first library page", |document| {
         document.contains("First film") && document.contains("Next page")
@@ -1821,22 +2206,19 @@ fn handing_over(browser: &mut Browser, page: &str, server: &str, posted: &Posted
     );
     browser.evaluate(back_in_front);
     browser.wait_for("what happened", |document| {
-        document.contains("<h1>It is playing in Films app.</h1>") && document.contains("Play here")
+        document.contains("<h1>It is playing in Films app.</h1>")
     });
+    // Nothing plays inside paapeOS in this house: only Return is offered.
+    browser.on("item-0-0");
+    let ways = "[...document.querySelectorAll('.item')].map(e => e.textContent).join('|')";
+    assert_eq!(browser.evaluate(ways), "Return");
     let key = format!("localStorage.getItem('paapeos-tv-player:{server}|source-a')");
     assert_eq!(browser.evaluate(&key), "p1");
 
-    // Back again after the film: the server no longer keeps the request.
+    // Back again after the film: the server no longer keeps the request, and
+    // the page the film was chosen from comes back without a word of it.
     browser.evaluate("sessionStorage.setItem('paapeos-tv-watch', 'w_gone')");
     browser.evaluate(back_in_front);
-    browser.wait_for("the application was opened, and no failure", |document| {
-        document.contains(
-            "<h1>Films app was opened. What came of the title there is no longer known.</h1>",
-        )
-    });
-
-    // Return is in focus where it plays already: it leads to the details.
-    browser.press(ENTER);
     browser.wait_for("the details again", |document| {
         document.contains("Play</h3>") && !document.contains(r#"class="handover""#)
     });
@@ -1886,23 +2268,27 @@ fn handing_over(browser: &mut Browser, page: &str, server: &str, posted: &Posted
     to_the_first_film(browser, &format!("{page}?server={server}"));
     browser.press(ENTER);
     let refused = browser.wait_for("the refusal", |document| {
-        document.contains("<h1>Films app refused the title.</h1>")
-            && document.contains("Play here")
-            && document.contains("Return")
+        document.contains("<h1>Films app refused the title.</h1>") && document.contains("Return")
     });
     assert!(!refused.contains("data-launched"), "{refused}");
     let left = browser.evaluate(&format!("String({key})"));
     assert_eq!(left, "null");
 
-    // Not installed here: it plays here, without asking the server to watch.
+    browser.press(ENTER);
+    browser.wait_for("the details after the refusal", |document| {
+        document.contains("Play</h3>")
+    });
+
+    // Not installed here: what to do, without asking the server to watch.
     let asked = posted.lock().expect("what was posted").len();
     to_the_first_film(browser, &format!("{page}?server={server}&absent=1"));
     browser.press(ENTER);
-    browser.wait_for("playing here, and why", |document| {
+    let absent = browser.wait_for("what to install", |document| {
         document.contains(
-            "Media source is not installed on this television: playing here. \
-             An HTTPS server is required for playback.",
+            "Media source is not installed on this television. Install it from the \
+             television's store to watch.",
         )
     });
+    assert!(!absent.contains("playing here"), "{absent}");
     assert_eq!(posted.lock().expect("what was posted").len(), asked);
 }
