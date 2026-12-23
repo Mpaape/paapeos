@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A certificate whose renewal is planned and not late no longer reads "ends soon", however short its life.
 - **Breaking (Rust API):** `Providers` has the list `renewers`, `Certificates` has `renewals`, and `SecurityPart` has `renewals`.
 
+### Fixed
+
+- `paapeos tasks run --timeout` limits the task only. It was also taken for the time limit of each request, and `--timeout` given before `tasks` was taken for the task's.
+
 ## [0.14.0] - 2026-12-22
 
 ### Added
