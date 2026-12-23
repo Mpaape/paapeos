@@ -137,10 +137,11 @@ impl App for Bookmarks {
 
 The blocks are the core's own (`paapeos_app_sdk::ui`), so what you send is
 exactly what every front end draws. Send data, not markup: paapeOS drops
-forms, links that are not `http` or `https`, and every command but a button of
-one of your actions. `button(&self.manifest, "remove", [("title", title)])?`
+links that are not `http` or `https`, and every command but a button or a form
+of one of your actions. `button(&self.manifest, "remove", [("title", title)])?`
 makes that cell; its label and its question come from the manifest
-([the rules](../reference/app-manifest.md#buttons)).
+([the rules](../reference/app-manifest.md#buttons)). `form(..)` asks for the
+parameters of an action ([its rules](../reference/app-manifest.md#forms)).
 
 ## 4. Run it
 

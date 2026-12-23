@@ -1709,6 +1709,7 @@
 "form.range" = "Escribe un número de {min} a {max}."
 "form.choice" = "Elige una de las opciones."
 "form.line" = "La línea {line} no tiene la forma {format}."
+"form.text" = "Como mucho {max} caracteres, en una sola línea."
 "form.invalid" = "Este valor no es válido."
 "copy.label" = "Copiar"
 "copy.done" = "Copiado"
