@@ -144,7 +144,10 @@ settings and rules, credentials, the pool, communications, the speed test,
 updates as a whole, and a person's own things. Renewing a certificate
 (`certificates_renew`) names a service and keeps the role all the same, since
 public authorities limit how many they issue; a rule may still take it from an
-operator. Installing, updating, removing and switching off an app keep the role
+operator. So do the actions on a video converter (`consoles_select`,
+`consoles_set`, `consoles_restore`), which
+[ADR 61](0061-consoles-through-a-converter.md) leaves to operators.
+Installing, updating, removing and switching off an app keep the role
 too, also through updates: that is administering the server, not using the app. `actions/resource.rs` holds this table, and a
 test fails for an action it does not decide.
 
