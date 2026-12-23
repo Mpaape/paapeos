@@ -366,15 +366,21 @@ async fn a_film_is_searched_asked_for_after_a_question_and_followed_until_it_ope
     let form = &found[found.find("Ask for A Film").unwrap()..];
     assert_eq!(
         press(lab, &ana, form).await,
-        (303, Some("/media/requests".to_owned())),
+        (303, Some("/media/requests?said=done".to_owned())),
         "{}",
         lab.server_log()
     );
     assert_eq!(house.upstream.lock().unwrap().asked, [603]);
-    let (_, list) = page(lab, "media/requests", &ana).await;
+    let (_, list) = page(lab, "media/requests?said=done", &ana).await;
     reads(
         &list,
-        &["On their way", "A Film", "Searching", "Asked by Ana"],
+        &[
+            "Done.",
+            "On their way",
+            "A Film",
+            "Searching",
+            "Asked by Ana",
+        ],
     );
 
     // The shell does the same through the API, with the other two.
@@ -399,6 +405,13 @@ async fn a_film_is_searched_asked_for_after_a_question_and_followed_until_it_ope
         assert_eq!(status, 200, "{done}");
         let done: Value = serde_json::from_str(&done).unwrap();
         assert_eq!(done["outcome"], "done", "{done}");
+        // The sentence of the operation, which the window says.
+        assert!(
+            done["message"]
+                .as_str()
+                .is_some_and(|said| !said.is_empty()),
+            "{done}"
+        );
         assert_eq!(done["target"], json!({ "kind": "media_requests" }));
     }
 
