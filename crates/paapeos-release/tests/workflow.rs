@@ -262,3 +262,182 @@ fn the_previous_index_is_verified_before_the_tool_reads_it() {
     assert!(job.contains("[ \"$status\" = 404 ]"));
     assert!(job.contains("[ \"$status\" = 200 ] ||"));
 }
+
+/// The condition of a job that a release of one program skips.
+const WHOLE_ONLY: &str = "    if: needs.meta.outputs.program == 'all'";
+
+/// The job `name`, without its comments.
+fn job(name: &str) -> String {
+    let (_, body) = jobs(WORKFLOW)
+        .into_iter()
+        .find(|(id, _)| id == name)
+        .unwrap_or_else(|| panic!("no job {name}"));
+    code(&body)
+}
+
+/// The steps of a job, one text each.
+fn steps(body: &str) -> Vec<String> {
+    let (_, steps) = body.split_once("    steps:\n").expect("the job has steps");
+    let mut found: Vec<String> = Vec::new();
+    for line in steps.lines() {
+        if line.starts_with("      - ") {
+            found.push(String::new());
+        }
+        let step = found.last_mut().expect("a step begins with a dash");
+        step.push_str(line);
+        step.push('\n');
+    }
+    found
+}
+
+#[test]
+fn a_tag_of_the_android_client_builds_the_client_and_nothing_else() {
+    assert!(WORKFLOW.contains("tags: [\"v*.*.*\", \"android-v*.*.*\"]"));
+    let running: Vec<(String, String)> = jobs(WORKFLOW)
+        .into_iter()
+        .map(|(id, body)| (id, code(&body)))
+        .filter(|(_, body)| !body.lines().any(|line| line == WHOLE_ONLY))
+        .collect();
+    let ids: Vec<&str> = running.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "meta",
+            "checks",
+            "android",
+            "android-sign",
+            "manifests",
+            "publish"
+        ]
+    );
+    for (id, body) in &running {
+        for forbidden in [
+            "cargo build",
+            "cross@",
+            "-p paaped",
+            "docker/",
+            "packaging/debian",
+            "packaging/rpm",
+            "packaging/repo",
+            "packaging/windows",
+        ] {
+            assert!(!body.contains(forbidden), "{id} has {forbidden:?}");
+        }
+    }
+    // A job whose needs were skipped is skipped too, unless it says so.
+    for id in ["manifests", "publish"] {
+        let line = "    if: ${{ !cancelled() && !failure() }}";
+        assert!(job(id).lines().any(|found| found == line), "{id}");
+    }
+}
+
+#[test]
+fn a_tag_of_the_android_client_is_refused_before_anything_is_built() {
+    let meta = job("meta");
+    let (_, rest) = meta
+        .split_once("if [[ \"$GITHUB_REF_NAME\" == android-v* ]]; then")
+        .expect("the tag is told apart");
+    let (alone, whole) = rest.split_once("exit 0").expect("it ends there");
+    let at = |what: &str| alone.find(what).unwrap_or_else(|| panic!("no {what:?}"));
+    let allowed = at("program=android");
+    // Its version has its code, or nothing would sign it.
+    assert!(at("packaging/android/version-codes.txt") < allowed);
+    // The newest full release reads its index, or every server loses it all.
+    assert!(at("newest-full-release.sh") < at("grep -qF 'Tag::Program'"));
+    assert!(at("publish a full release first") < allowed);
+    assert_eq!(alone.matches("exit 1").count(), 4);
+    // What that check looks for is in this tree, so in the next release.
+    let reader = "crates/paapeos-provenance/src/lib.rs";
+    assert!(alone.contains(reader));
+    assert!(include_str!("../../paapeos-provenance/src/lib.rs").contains("Tag::Program"));
+    // Neither the crate's version nor a section of the changelog is asked.
+    assert!(!code(alone).contains("CHANGELOG.md") && !alone.contains("sed "));
+    assert!(whole.contains("CHANGELOG.md") && whole.contains("program=all"));
+}
+
+#[test]
+fn the_android_client_alone_is_published_signed_or_not_at_all() {
+    let sign = job("android-sign");
+    let (_, missing) = sign
+        .split_once("if [ -z \"$ANDROID_KEYSTORE_BASE64\" ]; then")
+        .expect("a missing key is told");
+    let refused = missing.find("if [ \"$PROGRAM\" = android ]; then").unwrap();
+    assert!(refused < missing.find("exit 1").unwrap());
+    assert!(missing.find("exit 1").unwrap() < missing.find("signed=false").unwrap());
+
+    let publish = job("publish");
+    let needs = publish
+        .lines()
+        .find(|line| line.trim_start().starts_with("needs: ["))
+        .unwrap();
+    assert!(needs.contains(" android-sign,"), "{needs}");
+
+    let alone = "if: needs.meta.outputs.program == 'android'";
+    let release = steps(&publish)
+        .into_iter()
+        .find(|step| step.contains("softprops/action-gh-release") && step.contains(alone))
+        .expect("the client alone is published");
+    let (_, files) = release.split_once("files: |\n").unwrap();
+    let files: Vec<&str> = files.lines().map(str::trim).collect();
+    assert_eq!(
+        files,
+        [
+            "dist/paapeos-android-${{ needs.meta.outputs.version }}-arm64-v8a.apk",
+            "dist/paapeos-android-${{ needs.meta.outputs.version }}-x86_64.apk",
+            "dist/index.json",
+            "dist/SHA256SUMS",
+            "dist/SHA256SUMS.sigstore.json",
+        ]
+    );
+    // Servers read the index of the latest release.
+    assert!(release.contains("make_latest: \"true\""));
+}
+
+#[test]
+fn every_step_of_publishing_knows_what_it_publishes() {
+    // What names the files of one kind of release runs for that kind alone.
+    for step in steps(&job("publish")) {
+        if ["sha256sum", "notes.md", "CHANGELOG.md"]
+            .iter()
+            .any(|what| step.contains(what))
+        {
+            assert!(
+                step.contains("if: needs.meta.outputs.program == '"),
+                "{step}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_index_before_may_be_of_either_release_and_of_no_other() {
+    let job = index_job();
+    assert!(job.contains("[[ \"$tag\" =~ ^(android-)?v[0-9][0-9A-Za-z.-]*$ ]] ||"));
+    assert_eq!(job.matches("=~").count(), 1);
+    // The client alone needs one, and hands over no app's manifest.
+    let missing = job.split_once("[ \"$status\" = 404 ]").unwrap().1;
+    let refused = missing.find("[ \"$PROGRAM\" = all ] || {").unwrap();
+    assert!(refused < missing.find("exit 0").unwrap());
+    assert!(job.contains("if [ \"$PROGRAM\" = all ]; then apps=("));
+}
+
+#[test]
+fn nothing_takes_the_latest_release_for_one_of_everything() {
+    const CI: &str = include_str!("../../../.github/workflows/ci.yml");
+    const PAGES: &str = include_str!("../../../.github/workflows/pages.yml");
+    const NEWEST: &str = include_str!("../../../.github/scripts/newest-full-release.sh");
+    for workflow in [CI, PAGES] {
+        for forbidden in ["releases/latest", "isLatest"] {
+            assert!(!workflow.contains(forbidden), "{forbidden}");
+        }
+        assert!(code(workflow).contains("$(bash .github/scripts/newest-full-release.sh)"));
+    }
+    assert!(NEWEST.contains("test(\"^v[0-9]\")"));
+    // Here only the index is read from it: every release carries the whole.
+    let latest: Vec<&str> = WORKFLOW
+        .lines()
+        .filter(|line| line.contains("/latest"))
+        .collect();
+    assert_eq!(latest.len(), 1);
+    assert!(latest[0].contains("/latest/download/index.json"));
+}

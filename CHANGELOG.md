@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The Android client can be released alone** ([#115](https://github.com/Mpaape/paapeos/issues/115)): a tag `android-vX.Y.Z` publishes only its signed packages, with an update index that still lists everything, so a server that keeps the client offers the new one. A server from before this version cannot read such an index: it keeps the last one it read and is told of nothing newer until the next full release, so the first of these comes only after a full release that has this ([how to](docs/how-to/publish-a-release.md#the-android-client-alone)).
 - **Updates install the security packages of your machines** ([#53](https://github.com/Mpaape/paapeos/issues/53)): run `sudo paapeos-agent install --security-updates` on a machine (Linux with systemd; off by default), and an update run drains it, has a small helper of root install the security updates that wait, and lets it work again once nothing is pending. It never restarts the machine, and says when one is needed. Packages cannot be put back, so a bad run ends failed, stops the updates and alerts ([ADR 56](docs/adr/0056-machine-packages.md)).
 - A [guide to playing games](docs/how-to/play-games.md): hosting RomM and keeping each person's saves, registering a gaming computer, pairing and the wake-up network rule, what was tried and what a person still has to see (#108).
 - **The Android client opens videos in NewPipe and streams in Moonlight** ([#109](https://github.com/Mpaape/paapeos/issues/109), [#108](https://github.com/Mpaape/paapeos/issues/108)): where the server has the `newpipe` entry, a video link goes to NewPipe, or to the browser with a message when it is not installed ([how to](docs/how-to/open-videos-in-an-application.md)). Playing a gaming computer opens Moonlight on it, already paired there, with the app you chose, or says that Moonlight is not installed or the computer does not answer.
@@ -29,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The television application has a new home** ([#121](https://github.com/Mpaape/paapeos/issues/121)): the title to go on with presented large, and shelves of what was begun, what is new and each library, with the pictures of your media server. A bar on top leads to Home, each library by its own name, Search and More (Apps, Activity, System, Diagnosis). A series is one page with its seasons and episodes, what was watched of them and the episode that comes next. A server without the new answers keeps the home of before.
 - The television package no longer holds covers or a private catalogue: the `tv-artwork` and `tv-libraries` blocks in the page are not read any more. Pictures come from the server.
 - A certificate whose renewal is planned and not late no longer reads "ends soon", however short its life.
+- **Breaking (Rust API):** `paapeos_provenance::check`, `check_with` and `workflow_identity` take a `Tag` instead of a version.
 - **Breaking (Rust API):** `Providers` has the list `renewers`, `Certificates` has `renewals`, and `SecurityPart` has `renewals`.
 
 ## [0.14.0] - 2026-12-22

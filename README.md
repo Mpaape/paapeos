@@ -46,7 +46,7 @@ Step by step with [Docker Compose](docs/tutorials/first-deploy-compose.md) or [K
 
 ## Install
 
-Each [release](https://github.com/Mpaape/paapeos/releases/latest) carries static programs, Debian and RPM packages and a container image, all listed in a signed `SHA256SUMS`. A machine joins the pool with one line from the enrolment page. On macOS and Linux, Homebrew installs from this repository:
+Each [release](https://github.com/Mpaape/paapeos/releases) carries static programs, Debian and RPM packages and a container image, all listed in a signed `SHA256SUMS`. A machine joins the pool with one line from the enrolment page. On macOS and Linux, Homebrew installs from this repository:
 
 ```sh
 brew tap mpaape/paapeos https://github.com/Mpaape/paapeos

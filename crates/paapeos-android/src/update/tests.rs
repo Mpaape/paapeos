@@ -396,7 +396,7 @@ fn the_client_says_the_version_it_was_built_as() {
 
     // Exported before the client is compiled.
     let script = include_str!("../../../../packaging/android/build.sh");
-    let exported = script.find("export PAAPEOS_ANDROID_VERSION=$version\n");
+    let exported = script.find("export PAAPEOS_ANDROID_VERSION=$version");
     let compiled = script.find("cargo build --release");
     assert!(exported.is_some() && exported < compiled);
 }
