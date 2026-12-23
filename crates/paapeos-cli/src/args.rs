@@ -600,6 +600,10 @@ pub enum TvCommand {
         /// television's own when not given.
         #[arg(long = "lang", value_name = "LANGUAGE")]
         lang: Option<String>,
+        /// What the television is called, such as the room it is in: it asks
+        /// for approval under this name, else under its model.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
         /// The package id, ten letters or digits; the manifest's own when
         /// not given.
         #[arg(long, value_name = "ID")]
@@ -685,6 +689,10 @@ pub enum TvCommand {
         /// television's own when not given.
         #[arg(long = "lang", value_name = "LANGUAGE")]
         lang: Option<String>,
+        /// What the television is called, such as the room it is in: it asks
+        /// for approval under this name, else under its model.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
         /// The application id, such as `org.paapeos.tv`.
         #[arg(long, value_name = "ID")]
         package_id: Option<String>,

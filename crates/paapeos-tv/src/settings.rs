@@ -23,6 +23,8 @@ pub struct Settings {
     /// The language the package was made to speak, as a tag; the
     /// television's own when none was given ([`crate::words::choose`]).
     pub lang: Option<String>,
+    /// What this television is called, such as the room it is in.
+    pub name: Option<String>,
     /// Whether the application opens on the diagnosis page (`start` is
     /// `diagnosis`), with the home screen behind it. Nothing else opens it.
     pub start_at_diagnosis: bool,
@@ -60,6 +62,7 @@ impl Settings {
             probe_app: value("probe-app"),
             stream_app: value("stream-app"),
             lang: value("lang"),
+            name: value("name"),
             start_at_diagnosis: value("start").as_deref() == Some("diagnosis"),
             ..Settings::default()
         };

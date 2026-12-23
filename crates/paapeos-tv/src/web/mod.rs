@@ -1174,14 +1174,22 @@ fn save_pending(server: &str, grant: Option<&DeviceAuthorization>) {
     }
 }
 
+/// The television's model, as its platform says it: the product information
+/// of Tizen, or what the host of the page hands over on Android TV.
+fn model() -> Option<String> {
+    let ask = |object, method| js::call(&object, method, &[]).ok()?.as_string();
+    js::global(&["webapis", "productinfo"])
+        .and_then(|product| ask(product, "getModel"))
+        .or_else(|| ask(js::android_bridge()?, "model"))
+}
+
 /// Asks for a sign-in code, shows it, and polls until a person approves it
 /// (ADR 12): then the credential is kept and the place that asked for
 /// sign-in is shown again with it.
 async fn signin(shown: u32, server: String) {
-    let asked = format!(
-        "client_id=paapeos-tv&device_name={}",
-        form_escape("paapeOS television Tizen")
-    );
+    let room = with(|app| app.settings.name.clone()).flatten();
+    let name = signin::device_name(model().as_deref(), room.as_deref(), tr());
+    let asked = format!("client_id=paapeos-tv&device_name={}", form_escape(&name));
     let authorization: DeviceAuthorization = loop {
         if !still_signing_in(shown) {
             return;

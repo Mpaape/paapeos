@@ -305,6 +305,8 @@ table! {
     to_leave_press_twice: "To leave, press Return twice.", "Para salir, pulsa Volver dos veces.", "Para sair, aperte Voltar duas vezes.";
     the_code_expired_press_ok: "The code expired. Press OK to see another.", "El código venció. Pulsa OK para ver otro.", "O código venceu. Aperte OK para ver outro.";
     refused_on_the_phone_press_ok: "The request was refused on the phone. Press OK to try again.", "El pedido fue rechazado en el teléfono. Pulsa OK para intentarlo de nuevo.", "O pedido foi recusado no celular. Aperte OK para tentar de novo.";
+    television_model: "Television {model}", "Televisor {model}", "Televisão {model}";
+    television: "Television", "Televisor", "Televisão";
 }
 
 /// The sentences of a language.

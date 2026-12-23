@@ -74,6 +74,22 @@ pub fn lasts(seconds: u64, tr: Tr) -> String {
     }
 }
 
+/// What this television asks to be approved as, and is listed as among the
+/// devices: the room its package was made for, else its model. Never the name
+/// of a platform it may not be.
+#[must_use]
+pub fn device_name(model: Option<&str>, room: Option<&str>, tr: Tr) -> String {
+    let given = |text: Option<&str>| {
+        text.map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    given(room).unwrap_or_else(|| match given(model) {
+        Some(model) => tr.television_model.replace("{model}", &model),
+        None => tr.television.to_owned(),
+    })
+}
+
 /// What the place shows for a code, which has `grant.expires_in` seconds
 /// left.
 #[must_use]
@@ -122,6 +138,16 @@ mod tests {
             interval: 5,
             qr_svg,
         }
+    }
+
+    #[test]
+    fn a_television_is_called_by_its_room_else_its_model() {
+        let room = device_name(Some("QN55"), Some(" Living room "), en);
+        assert_eq!(room, "Living room");
+        assert_eq!(device_name(Some("QN55"), None, en), "Television QN55");
+        assert_eq!(device_name(Some("QN55"), Some(""), pt), "Televisão QN55");
+        assert_eq!(device_name(None, None, en), "Television");
+        assert_eq!(device_name(Some(" "), None, pt), "Televisão");
     }
 
     #[test]
