@@ -36,15 +36,11 @@
 //! may be installed from that address (the browser test installs the bookmarks
 //! example to draw its chart).
 
-<<<<<<< HEAD
 #[path = "../../paapeos-providers/src/gbs_control/stand_in.rs"]
 #[allow(dead_code)]
 mod stand_in;
 
-use axum::body::Body;
-=======
 use axum::body::{Body, Bytes};
->>>>>>> origin/feat/next
 use axum::http::{header, Method, StatusCode, Uri};
 use axum::response::Response;
 use paapeos_agent::setup::{self, JoinOptions, RunOptions};
