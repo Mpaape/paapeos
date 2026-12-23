@@ -245,7 +245,7 @@ media catalogue (`GET /api/v1/media/catalog`,
 [five routes of the richer catalogue](#the-catalogue-a-television-draws)), its
 players (`GET /api/v1/media/players`,
 `POST /api/v1/media/catalog/{source}/watch` and
-`GET /api/v1/media/watch/{id}`) the media requests
+`GET /api/v1/media/watch/{id}`), the media requests
 (`GET /api/v1/media/requests/search` and
 `POST /api/v1/media/requests/{source}`) and the subtitles
 (`GET /api/v1/media/subtitles` and
