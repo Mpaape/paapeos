@@ -1,6 +1,8 @@
 # 19. Front ends open places and run commands as the screen carried them
 
-Date: 2026-12-17. Status: proposed.
+Date: 2026-12-17. Status: proposed; amended by
+[ADR 65](0065-what-an-apps-screen-may-hold.md) (an installed app's screen
+carries commands too, only for its own actions and in the core's words).
 
 ## Context
 

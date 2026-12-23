@@ -11,9 +11,13 @@
 //!
 //! The use cases (`paapeos-app`) enforce every grant; the clients never do.
 
+mod call;
 mod manifest;
 mod version;
 
+pub use call::{
+    app_action_id, Given, NotOwnCall, ParamProblem, BLOCKS_MAX, BUTTONS_MAX, COLUMNS_MAX, ROWS_MAX,
+};
 pub use manifest::{
     is_web_url, ActionDeclaration, AppInfo, AuditName, BlockKind, Entry, EventDeclaration,
     HealthCheck, Installation, Level, Manifest, ManifestError, ManifestRule, NotifyMode, Param,

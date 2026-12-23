@@ -27,8 +27,8 @@ mod tests;
 
 pub use acts::{asks, is_personal, Question};
 pub use sanitize::{
-    clean, clean_to, screen_blocks, Unreadable, BLOCKS_MAX, CARDS_MAX, COLUMNS_MAX, POINTS_MAX,
-    ROWS_MAX, SCREEN_MAX_BYTES, SMALL_LIST_MAX, TEXT_MAX_BYTES,
+    clean, clean_to, screen_blocks, Reader, Unreadable, BLOCKS_MAX, BUTTONS_MAX, CARDS_MAX,
+    COLUMNS_MAX, POINTS_MAX, ROWS_MAX, SCREEN_MAX_BYTES, SMALL_LIST_MAX, TEXT_MAX_BYTES,
 };
 
 use crate::access::Visible;
@@ -41,8 +41,9 @@ use paapeos_core::api::apps::{
     SearchHit, SearchResults, UpdateRequest,
 };
 use paapeos_core::apps::{
-    is_web_url, ActionDeclaration, AppId, AppRecord, AppState, Entry, Grants, Installation,
-    InstalledApp, Level, LocalId, Manifest, ManifestError, Origin, ParamKind, Placement, Version,
+    is_web_url, ActionDeclaration, AppId, AppRecord, AppState, Entry, Given, Grants, Installation,
+    InstalledApp, Level, LocalId, Manifest, ManifestError, Origin, ParamProblem, Placement,
+    Version,
 };
 use paapeos_core::config::AppPlatform;
 use paapeos_core::credentials::{holder, ActorKind};
@@ -52,7 +53,6 @@ use paapeos_core::people::{person_key, Asker, Own};
 use paapeos_core::ports::{
     AppCall, AppClient, AppRequest, AppStore, AuditLog, Clock, EventSink, ProviderError,
 };
-use paapeos_core::presentation::chart::Words;
 use paapeos_core::presentation::i18n::TextKey;
 use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Column, Screen, Status, Tone};
 use paapeos_core::sections::{SectionCatalog, SectionDeclaration};
@@ -234,7 +234,10 @@ fn approved_without_apps(asker: &Asker) -> bool {
 /// A widget's answer in one language to one caller: app, widget, language
 /// code, and who asked. The app is told who asks (ADR 14) and may answer with
 /// that person's own things, so what it answered one is not shown to another.
-type WidgetKey = (AppId, LocalId, String, AskedFor);
+/// Its buttons are kept for who may press them, so what a rule of `[access]`
+/// says of the app for this caller is part of the key: a device may be ruled
+/// apart from its person.
+type WidgetKey = (AppId, LocalId, String, AskedFor, Option<Reach>);
 /// Widgets' answers, each with when it expires.
 type Answers = HashMap<WidgetKey, (Instant, Vec<Block>)>;
 
@@ -1646,6 +1649,7 @@ impl Apps {
             widget.id.clone(),
             tx.lang.code().to_string(),
             asked_for.clone(),
+            self.visible.app(record.app.id().as_str()),
         );
         if let Some((until, blocks)) = lock(&self.screens).get(&key) {
             if *until > Instant::now() {
@@ -1670,19 +1674,20 @@ impl Apps {
                     format!("{}: {}", record.app.id(), clean_to(error.message(), 300)),
                 )
             })?;
-        let words = Words {
-            i18n: tx.i18n,
-            lang: tx.lang,
+        let may_run =
+            |declared: &ActionDeclaration| self.may_run(tx.asker, record, declared).is_ok();
+        let reader = Reader {
+            app: &record.app,
+            tx,
+            may_run: &may_run,
         };
-        let broken = tx.t("apps.block_broken");
-        let blocks = screen_blocks(&bytes, &widget.blocks, &broken, words).map_err(
-            |Unreadable(message)| {
+        let blocks =
+            screen_blocks(&bytes, &widget.blocks, &reader).map_err(|Unreadable(message)| {
                 AppError::refused(
                     AppRefusalKind::Unreachable,
                     format!("{}: {message}", record.app.id()),
                 )
-            },
-        )?;
+            })?;
         let blocks: Vec<Block> = if widget.placement == Placement::Overview {
             blocks.into_iter().take(1).collect()
         } else {
@@ -2432,58 +2437,19 @@ fn new_secret() -> Result<String, String> {
 /// every required one, each of its type and within its bounds.
 fn check_params(
     declared: &ActionDeclaration,
-    mut given: Map<String, Value>,
+    given: Map<String, Value>,
 ) -> Result<Map<String, Value>, AppRefusal> {
-    let bad = |name: &str, message: String| AppRefusal {
-        kind: AppRefusalKind::Invalid,
-        message,
-        field: Some(format!("params.{}", clean_to(name, 64))),
-    };
-    if let Some(unknown) = given.keys().find(|name| {
-        !declared
-            .params
-            .iter()
-            .any(|p| p.name.as_str() == name.as_str())
-    }) {
-        return Err(bad(
-            unknown,
-            format!("the action has no parameter \"{}\"", clean_to(unknown, 64)),
-        ));
-    }
-    let mut checked = Map::new();
-    for param in &declared.params {
-        let name = param.name.as_str();
-        let Some(value) = given.remove(name).filter(|v| !v.is_null()) else {
-            if param.required {
-                return Err(bad(name, format!("{name} is required")));
-            }
-            continue;
-        };
-        let valid = match param.kind {
-            ParamKind::String => value.as_str().is_some_and(|text| {
-                text.chars().count() <= param.max_length() as usize
-                    && !text.chars().any(char::is_control)
-            }),
-            ParamKind::Integer => value.as_i64().is_some_and(|number| {
-                param.minimum.is_none_or(|min| number >= min)
-                    && param.maximum.is_none_or(|max| number <= max)
-            }),
-            ParamKind::Boolean => value.is_boolean(),
-            ParamKind::Choice => value
-                .as_str()
-                .is_some_and(|text| param.choices.iter().any(|choice| choice.as_str() == text)),
-            // An installed manifest never has one: validation refuses it.
-            ParamKind::Object | ParamKind::Unknown => false,
-        };
-        if !valid {
-            return Err(bad(
-                name,
-                format!("{name} is not a valid value for its type"),
-            ));
+    declared.check_params(given, Given::All).map_err(|problem| {
+        let name = clean_to(problem.param(), 64);
+        AppRefusal {
+            kind: AppRefusalKind::Invalid,
+            message: match problem {
+                ParamProblem::Undeclared(_) => ParamProblem::Undeclared(name.clone()).to_string(),
+                known => known.to_string(),
+            },
+            field: Some(format!("params.{name}")),
         }
-        checked.insert(name.to_string(), value);
-    }
-    Ok(checked)
+    })
 }
 
 /// The audit target: `audit.target` with every `{param}` filled, the
