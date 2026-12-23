@@ -672,7 +672,16 @@ fn body(cx: &Ctx, screen: &Screen) -> Html {
 }
 
 /// Draws any screen. A screen that opens with a hero needs no page heading.
+/// One that holds a form never reloads by itself: it would lose what is
+/// being typed.
 pub fn screen(cx: &Ctx, screen: &Screen) -> Html {
+    let has_form = screen
+        .blocks
+        .iter()
+        .any(|block| matches!(block, Block::Form { .. }));
+    if has_form {
+        return still_screen(cx, screen);
+    }
     layout(cx, &screen.title, body(cx, screen))
 }
 
@@ -724,6 +733,7 @@ mod tests {
             title: "paapeOS",
             version: "test",
             refresh_seconds: 30,
+            shell: false,
             prefs: Prefs {
                 theme: Theme::Auto,
                 refresh_off: false,
