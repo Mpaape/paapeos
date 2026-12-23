@@ -1,0 +1,18 @@
+# The static program alone, as the release builds it: nothing is compiled
+# here. To build by hand, put it at dist/@id@-amd64 (or -arm64) first.
+
+# The image has no shell to make the data directory, and a named volume takes
+# its owner from the directory the image holds.
+FROM scratch AS data
+WORKDIR /data
+
+# The program and CA certificates, pinned by digest.
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+ARG TARGETARCH
+COPY dist/@id@-${TARGETARCH} /usr/local/bin/@id@
+COPY --from=data --chown=nonroot:nonroot /data /data
+ENV PAAPEOS_APP_ADDRESS=0.0.0.0:8080
+VOLUME ["/data"]
+EXPOSE 8080
+USER nonroot:nonroot
+ENTRYPOINT ["/usr/local/bin/@id@"]

@@ -1,0 +1,16 @@
+[workspace]
+# Dependencies are chosen among those that build with `rust-version`.
+resolver = "3"
+
+[package]
+name = "@id@"
+version = "0.1.0"
+edition = "2021"
+rust-version = "@rust@"
+@license@publish = false
+
+[dependencies]
+paapeos-app-sdk = @sdk@
+
+[lints.rust]
+unsafe_code = "forbid"

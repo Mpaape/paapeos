@@ -3,7 +3,8 @@
 //! Cargo workspace, run as its own process, checked with `paapeos app
 //! validate` and `paapeos app check`, installed into the real `paaped`, and
 //! used through it: its screen, a granted action, its search. `paapeos app
-//! new` writes an app that builds and validates too.
+//! new` writes a repository whose program passes the checks its own workflow
+//! runs: format, lints and tests.
 //!
 //! The apps are built with the versions of this repository's `Cargo.lock`
 //! and `--offline`, into `target/example-apps`, so the test needs no
@@ -35,8 +36,10 @@ fn build(app: &Path, into: &Path, name: &str) -> PathBuf {
         .canonicalize()
         .unwrap();
     std::fs::create_dir_all(into).unwrap();
-    for entry in ["Cargo.toml", "paapeos-app.toml", "src"] {
-        copy(&app.join(entry), &into.join(entry));
+    for entry in ["Cargo.toml", "paapeos-app.toml", "src", "tests"] {
+        if app.join(entry).exists() {
+            copy(&app.join(entry), &into.join(entry));
+        }
     }
     let manifest = into.join("Cargo.toml");
     let text = std::fs::read_to_string(&manifest).unwrap();
@@ -56,18 +59,26 @@ fn build(app: &Path, into: &Path, name: &str) -> PathBuf {
         .join("\n");
     std::fs::write(&manifest, pointed).unwrap();
     std::fs::copy(root().join("Cargo.lock"), into.join("Cargo.lock")).unwrap();
-    let target = root().join("target/example-apps");
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-    let status = Command::new(cargo)
-        .args(["build", "--offline", "--quiet"])
-        .current_dir(into)
-        .env("CARGO_TARGET_DIR", &target)
-        .status()
-        .expect("cargo runs");
-    assert!(status.success(), "{name} does not build");
-    target
+    cargo(into, &["build", "--offline", "--quiet"]);
+    target()
         .join("debug")
         .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}
+
+fn target() -> PathBuf {
+    root().join("target/example-apps")
+}
+
+/// Runs cargo in an app's workspace, which must succeed.
+fn cargo(app: &Path, args: &[&str]) {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let status = Command::new(cargo)
+        .args(args)
+        .current_dir(app)
+        .env("CARGO_TARGET_DIR", target())
+        .status()
+        .expect("cargo runs");
+    assert!(status.success(), "cargo {args:?} in {}", app.display());
 }
 
 fn copy(from: &Path, to: &Path) {
@@ -104,18 +115,38 @@ impl Drop for Running {
 async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
     let work = TempDir::new("sdk");
 
-    // `paapeos app new` writes an app that validates and builds.
+    // `paapeos app new` writes an app that validates, builds and passes the
+    // checks of its own workflow.
     let fresh = work.path().join("hello-lab");
     let sdk = root()
         .join("crates/paapeos-app-sdk")
         .canonicalize()
         .unwrap();
-    app_dev::new(&fresh, None, Some(&sdk)).unwrap();
+    let repository = app_dev::Files::Repository { license: true };
+    let (_, files) = app_dev::new(&fresh, None, Some(&sdk), repository).unwrap();
+    for file in &files {
+        assert!(fresh.join(file).is_file(), "{file}");
+    }
     assert_eq!(
         app_dev::validate(&fresh).unwrap().app.id.as_str(),
         "hello-lab"
     );
-    build(&fresh, &work.path().join("hello-build"), "hello-lab");
+    let built = work.path().join("hello-build");
+    build(&fresh, &built, "hello-lab");
+    cargo(&built, &["fmt", "--all", "--", "--check"]);
+    cargo(
+        &built,
+        &[
+            "clippy",
+            "--offline",
+            "--quiet",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ],
+    );
+    cargo(&built, &["test", "--offline", "--quiet"]);
 
     // The example, from its own workspace.
     let example = root().join("examples/apps/bookmarks");
