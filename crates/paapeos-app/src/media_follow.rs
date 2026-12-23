@@ -160,12 +160,17 @@ fn join(tracked: Vec<(String, Tracked)>, fetching: &[Fetching]) -> Vec<Followed>
                 tvdb: one.tvdb,
                 open: None,
             };
-            if one.state != Progress::Approved {
+            // Without the id a queue goes by, nothing says how far it is.
+            let known = match one.kind {
+                Kind::Movie => one.tmdb.is_some(),
+                Kind::Tv => one.tvdb.is_some(),
+            };
+            if one.state != Progress::Approved || !known {
                 return followed;
             }
             let same = |entry: &&Fetching| match one.kind {
-                Kind::Movie => one.tmdb.is_some() && entry.tmdb == one.tmdb && entry.tvdb.is_none(),
-                Kind::Tv => one.tvdb.is_some() && entry.tvdb == one.tvdb,
+                Kind::Movie => entry.tmdb == one.tmdb && entry.tvdb.is_none(),
+                Kind::Tv => entry.tvdb == one.tvdb,
             };
             // With two managers of one kind, the one that moves speaks.
             let entry = fetching
@@ -418,8 +423,19 @@ mod tests {
             (found.state, found.percent),
             (Progress::Downloading, Some(5))
         );
-        let found = one(Progress::Approved, Kind::Movie, &[series]);
+        let found = one(
+            Progress::Approved,
+            Kind::Movie,
+            std::slice::from_ref(&series),
+        );
         assert_eq!(found.state, Progress::Searching);
+        // A series without its TVDB id could be in the queue unseen.
+        let unnumbered = Tracked {
+            tvdb: None,
+            ..asked("42", Kind::Tv, Progress::Approved, 1)
+        };
+        let found = join(vec![("asks".to_owned(), unnumbered)], &[series]).remove(0);
+        assert_eq!((found.state, found.percent), (Progress::Approved, None));
     }
 
     #[test]
