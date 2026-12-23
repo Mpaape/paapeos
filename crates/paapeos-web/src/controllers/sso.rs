@@ -19,9 +19,9 @@ use serde_json::json;
 use std::net::SocketAddr;
 
 /// The address a request came from, as the limits count it.
-type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
+pub(super) type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
 
-fn place(state: &Shared, headers: &HeaderMap, peer: Peer) -> String {
+pub(super) fn place(state: &Shared, headers: &HeaderMap, peer: Peer) -> String {
     place_of(
         state,
         headers,
@@ -75,7 +75,8 @@ async fn problem(
     problem: LoginProblem,
 ) -> Response {
     let cx = state.ctx(headers, caller, None);
-    let markup = views::login(&cx, &state.auth, next, problem);
+    let own = super::device::own_authority(state).await;
+    let markup = views::login(&cx, &state.auth, next, problem, own);
     let mut response = (status, page(markup)).into_response();
     if let Ok(clear) = clear_state_cookie().parse() {
         response.headers_mut().append(header::SET_COOKIE, clear);

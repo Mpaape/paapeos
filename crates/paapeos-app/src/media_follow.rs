@@ -257,6 +257,22 @@ impl Service {
         if !self.browses_media(who.role) {
             return Err(ProviderError::Unauthorized("sign in first".into()));
         }
+        let (mut items, errors) = self.follow().await;
+        // Newest first: the managers write their times alike, in UTC.
+        items.sort_by(|a, b| b.asked_at.cmp(&a.asked_at));
+        items.truncate(NEWEST);
+        self.find_opens(&mut items).await;
+
+        Ok(Following {
+            can_request: self.can_request(who, device),
+            items,
+            errors,
+        })
+    }
+
+    /// Every request the managers list, each with where it is now and nothing
+    /// that opens it yet, and the sources that did not answer.
+    pub(crate) async fn follow(&self) -> (Vec<Followed>, Vec<Unanswered>) {
         let asked = join_all(self.providers.requests.iter().filter_map(|source| {
             let id = source.request_id()?.to_owned();
             Some(async move {
@@ -304,20 +320,11 @@ impl Service {
 
         let mut items = join(tracked, &fetching);
         only_what_was_read(&mut items, &read);
-        // Newest first: the managers write their times alike, in UTC.
-        items.sort_by(|a, b| b.asked_at.cmp(&a.asked_at));
-        items.truncate(NEWEST);
-        self.find_opens(&mut items).await;
-
-        Ok(Following {
-            can_request: self.can_request(who, device),
-            items,
-            errors,
-        })
+        (items, errors)
     }
 
     /// Gives each title that is in the library, or part of it, what opens it.
-    async fn find_opens(&self, items: &mut [Followed]) {
+    pub(crate) async fn find_opens(&self, items: &mut [Followed]) {
         let (at, looked): (Vec<usize>, Vec<Looked<'_>>) = items
             .iter()
             .enumerate()

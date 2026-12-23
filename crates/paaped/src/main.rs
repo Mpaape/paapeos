@@ -279,7 +279,7 @@ async fn serve(
         &http,
     )
     .map_err(|error| anyhow::anyhow!("[updates]: {error}"))?;
-    let warnings = config_warnings(&config, &services);
+    let warnings = config_warnings(&config, &services, state_settings.path.is_some());
     for warning in &warnings {
         tracing::warn!("{}: {warning}", cli.config.display());
     }
@@ -466,6 +466,7 @@ async fn serve(
             .map_err(anyhow::Error::msg)?,
         );
         comms.set_language(effective.server.default_lang);
+        comms.set_addresses(compose::addresses(effective.server.public_url.as_deref()));
         let found = comms
             .recover()
             .await
@@ -731,6 +732,10 @@ async fn serve(
             state_settings.sample_every(),
         ));
     }
+    tokio::spawn(tell_who_asked(
+        runtime.clone(),
+        (state_settings.sample_every() * 2).min(REQUESTS_PERIOD),
+    ));
     if config.networking.speedtest.enabled {
         tracing::info!(
             interval_minutes = config.networking.speedtest.interval_minutes,
@@ -824,6 +829,26 @@ async fn sample_health(runtime: Arc<Runtime>, every: Duration) {
         };
         if let Err(error) = service.sample_health(time::now_unix()).await {
             tracing::warn!(%error, "could not store the health history");
+        }
+    }
+}
+
+/// The longest the requests for films and series go without being looked at,
+/// while somebody waits to be told of one.
+const REQUESTS_PERIOD: Duration = Duration::from_secs(120);
+
+/// Tells whoever asked for a title how it ends (ADR 63), by the services
+/// served now. A look asks nobody while no request is remembered.
+async fn tell_who_asked(runtime: Arc<Runtime>, every: Duration) {
+    let mut ticker = tokio::time::interval(every);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticker.tick().await;
+        let Some(service) = runtime.service() else {
+            continue;
+        };
+        if let Err(error) = service.media_requests_told().await {
+            tracing::warn!(%error, "who asked for a title could not be told of it");
         }
     }
 }
@@ -1048,6 +1073,7 @@ async fn shutdown() {
 fn config_warnings(
     config: &paapeos_core::config::Config,
     services: &[paapeos_core::service::ServiceInfo],
+    keeps_state: bool,
 ) -> Vec<String> {
     let mut warnings = config.actions.deprecations();
     for source in config.actions.allowed_scopes.keys() {
@@ -1069,7 +1095,22 @@ fn config_warnings(
         ));
     }
     warnings.extend(silent_rules(config, services));
+    if !keeps_state && takes_requests(services) {
+        warnings.push(
+            "[state] has no path: who asked for a film or a series is forgotten when the server stops, and is then not told that it arrived"
+                .to_owned(),
+        );
+    }
     warnings
+}
+
+/// Whether a service takes requests for films and series.
+fn takes_requests(services: &[paapeos_core::service::ServiceInfo]) -> bool {
+    services.iter().any(|service| {
+        service
+            .capabilities
+            .contains(&paapeos_core::service::Capability::Requests)
+    })
 }
 
 /// The rules of `[[comms.events]]` with a topic nothing here can publish, so
@@ -1096,6 +1137,9 @@ fn silent_rules(
         }
         Topic::Attention if !watched => Some("nothing is configured to watch"),
         Topic::Tasks if !config.pool.enabled => Some("[pool] is off"),
+        Topic::Media if !takes_requests(services) => {
+            Some("no service of [[services]] takes requests for films and series")
+        }
         Topic::Apps | Topic::App(_) if !apps_on => Some("[app_platform] is off"),
         _ => None,
     };
@@ -1210,7 +1254,7 @@ mod tests {
             &paapeos_providers::http::HttpSettings::default(),
         )
         .unwrap();
-        let warnings = config_warnings(&config, &services);
+        let warnings = config_warnings(&config, &services, true);
         assert_eq!(warnings.len(), 2, "{warnings:?}");
         assert!(warnings[0].contains("restart_namespaces is deprecated"));
         assert!(warnings[1].contains("\"alerts\""));
@@ -1223,7 +1267,7 @@ mod tests {
             &paapeos_providers::http::HttpSettings::default(),
         )
         .unwrap();
-        assert!(config_warnings(&clean, &services).is_empty());
+        assert!(config_warnings(&clean, &services, true).is_empty());
     }
 
     #[test]
@@ -1233,13 +1277,13 @@ mod tests {
              [access.links.wiki]\n[access.services.diray]\n",
         )
         .unwrap();
-        let warnings = config_warnings(&config, &[]);
+        let warnings = config_warnings(&config, &[], true);
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].contains("[access.services.diray]"));
         // Installed apps are not in the configuration, so nothing tells a
         // rule of one that is not there.
         let config = Config::from_toml("[access.apps.garden]\n").unwrap();
-        assert!(config_warnings(&config, &[]).is_empty());
+        assert!(config_warnings(&config, &[], true).is_empty());
     }
 
     #[test]
@@ -1247,7 +1291,7 @@ mod tests {
         let rule = "[comms]\nenabled = true\n[comms.channels.inbox]\nadapter = \"centre\"\n\
                     [[comms.routes]]\nchannels = [\"inbox\"]\n\
                     [[comms.events]]\ntopics = [\"health\", \"attention\", \"tasks\", \"apps\", \"actions\"]\nto = [\"ana\"]\n";
-        let warnings = config_warnings(&Config::from_toml(rule).unwrap(), &[]);
+        let warnings = config_warnings(&Config::from_toml(rule).unwrap(), &[], true);
         assert_eq!(warnings.len(), 4, "{warnings:?}");
         assert!(warnings[0].contains("number 1 names \"health\""));
         assert!(warnings[2].contains("[pool] is off"));
@@ -1255,10 +1299,10 @@ mod tests {
             "{rule}[pool]\nenabled = true\n[app_platform]\nenabled = true\n\
              [[apps]]\nname = \"Wiki\"\nurl = \"https://wiki.example.org\"\n"
         );
-        let warnings = config_warnings(&Config::from_toml(&watched).unwrap(), &[]);
+        let warnings = config_warnings(&Config::from_toml(&watched).unwrap(), &[], true);
         assert!(warnings.is_empty(), "{warnings:?}");
         let off = rule.replace("enabled = true", "enabled = false");
-        assert!(config_warnings(&Config::from_toml(&off).unwrap(), &[]).is_empty());
+        assert!(config_warnings(&Config::from_toml(&off).unwrap(), &[], true).is_empty());
     }
 
     #[test]

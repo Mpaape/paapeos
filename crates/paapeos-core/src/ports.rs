@@ -679,6 +679,23 @@ pub trait RequestProvider: Send + Sync {
         Err(ProviderError::Unsupported("requests unavailable".into()))
     }
 
+    /// As [`RequestProvider::request_title`], and which request it made, so
+    /// that whoever asked can be told how it ends.
+    ///
+    /// # Errors
+    ///
+    /// As [`RequestProvider::request_title`].
+    async fn request_title_as(
+        &self,
+        kind: crate::media_requests::Kind,
+        id: u64,
+    ) -> ProviderResult<crate::media_requests::Asked> {
+        Ok(crate::media_requests::Asked {
+            state: self.request_title(kind, id).await?,
+            request: None,
+        })
+    }
+
     /// The name of the work `id`, for a sentence about it.
     ///
     /// # Errors

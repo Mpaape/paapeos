@@ -14,7 +14,7 @@
 
 use crate::settings::Settings;
 use paapeos_app::apps::Apps;
-use paapeos_app::comms::Comms;
+use paapeos_app::comms::{Addresses, Comms};
 use paapeos_app::events::Notifier;
 use paapeos_app::pool::Pool;
 use paapeos_app::settings::{Apply, Prepared, Probe};
@@ -23,6 +23,7 @@ use paapeos_core::async_trait;
 use paapeos_core::model::Health;
 use paapeos_core::ports::{AuditLog, HealthHistory, StateStore};
 use paapeos_core::presentation::i18n::I18n;
+use paapeos_core::presentation::ui::Target;
 use paapeos_core::sections::SectionCatalog;
 use paapeos_providers::http::HttpSettings;
 use paapeos_providers::registry;
@@ -124,6 +125,7 @@ impl Runtime {
             .with_shell(Arc::new(paapeos_app::shell::Shell::new(self.state.clone())))
             .with_studio(studio)
             .with_notifier(self.notifier.clone())
+            .with_language(settings.server.default_lang)
             .with_apps(self.apps.clone())
             .with_people(Arc::new(self.auth.clone()))
             .with_interface(config.interface.clone())
@@ -191,6 +193,17 @@ impl Runtime {
     }
 }
 
+/// How a message says where its place is: its page at the server's public
+/// address, when one is known.
+pub(crate) fn addresses(public_url: Option<&str>) -> Option<Addresses> {
+    let base = public_url?.trim_end_matches('/').to_owned();
+    (!base.is_empty()).then(|| -> Addresses {
+        Arc::new(move |place: &Target| {
+            paapeos_web::routes::target_path(place).map(|path| format!("{base}{path}"))
+        })
+    })
+}
+
 /// The settings' way to the composition root.
 pub(crate) struct Applier(pub Arc<Runtime>);
 
@@ -221,9 +234,14 @@ impl Prepared for Ready {
         if let Some(comms) = &self.runtime.comms {
             comms.set_routes(self.routes);
             comms.set_language(self.state.server.default_lang);
+            comms.set_addresses(addresses(self.state.server.public_url.as_deref()));
         }
+        let service = self.state.service.clone();
         self.runtime.serve(self.state);
         self.runtime.auth.reconcile_roster_access("settings").await;
+        if let Err(error) = service.forget_who_left().await {
+            tracing::warn!(%error, "what a person who left had asked for was not forgotten yet");
+        }
     }
 }
 

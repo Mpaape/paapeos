@@ -33,6 +33,8 @@ pub(crate) struct PageInput<'a> {
     pub theme: &'a Theme,
     /// The session's CSRF token, for writes; `None` without a session.
     pub csrf: Option<&'a str>,
+    /// Who is signed in, by name.
+    pub person: Option<&'a str>,
     /// Whether a person came with a bearer credential (a program such as
     /// the desktop client), whose writes need no CSRF token. A mark only:
     /// the page never holds the credential.
@@ -43,6 +45,9 @@ pub(crate) struct PageInput<'a> {
     /// signed in, and events on. Without one the bell is not drawn
     /// and nothing asks for notifications.
     pub centre: bool,
+    /// Whether that centre is a device's own: one approved with a code, which
+    /// is not told of what its person asked for (ADR 42, 63).
+    pub its_own: bool,
     /// Whether the person reads the lab's health and events (ADR 22): a
     /// member does not, and their shell asks for neither.
     pub lab: bool,
@@ -85,6 +90,7 @@ fn href(open: &Open) -> (String, bool) {
         Open::Url(url) => (url.clone(), true),
         Open::Service(_) | Open::Services => ("/services".to_string(), false),
         Open::Settings => ("/shell#settings".to_string(), false),
+        Open::Page(path) => ((*path).to_string(), false),
         Open::Topology => ("/infra/topology".to_string(), false),
         Open::Titles => ("/media/titles".to_string(), false),
         Open::Requests => ("/media/requests".to_string(), false),
@@ -100,6 +106,7 @@ fn opens(open: &Open) -> String {
         Open::Service(id) => format!("service:{id}"),
         Open::Services => "services".to_string(),
         Open::Settings => "settings".to_string(),
+        Open::Page(_) => "page".to_string(),
         Open::Topology => "place:topology".to_string(),
         Open::Titles => "place:media_home".to_string(),
         Open::Requests => "place:media_requests".to_string(),
@@ -233,6 +240,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("recent", "shell.recent"),
         ("suggested", "shell.suggested"),
         ("no_data_since", "shell.no_data_since"),
+        ("signed_out", "failure.sign_in.title"),
+        ("sign_in", "auth.sign_in"),
         ("nothing_new", "shell.nothing_new"),
         ("over", "shell.over"),
         ("show_more", "shell.show_more"),
@@ -298,7 +307,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("read_at", "shell.read_at"),
         ("read_failed", "shell.read_failed"),
         ("notice", "shell.notice"),
-        ("notify_how", "shell.notify_how"),
+        ("choose_notices", "notices.open"),
         ("today", "shell.today"),
         ("yesterday", "shell.yesterday"),
         ("task_finished", "shell.task_finished"),
@@ -363,6 +372,22 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
     })
     .collect();
     texts.insert("task_states".into(), serde_json::Value::Object(states));
+    let requests = [
+        "asked",
+        "partial",
+        "stuck",
+        "available",
+        "declined",
+        "failed",
+    ]
+    .map(|state| {
+        let words = tx.t(&format!("event.request.{state}.subject"));
+        (state.to_string(), serde_json::Value::String(words))
+    });
+    texts.insert("requests".into(), requests.into_iter().collect());
+    if input.its_own {
+        texts.insert("its_own".into(), tx.t("notices.its_own").into());
+    }
     let mut pairs = serde_json::Map::new();
     for pair in [
         "text",
@@ -386,9 +411,15 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         json!({ "id": "services", "icon": "grid", "name": tx.t("shell.services"), "words": "services" }),
         json!({ "id": "classic", "icon": "arrow", "name": tx.t("shell.classic"), "words": "classic" }),
     ];
+    if input.csrf.is_some() {
+        actions.push(json!({ "id": "sign-out", "icon": "arrow", "name": tx.t("shell.sign_out"), "words": "sign out log out leave" }));
+    }
     if input.pool {
         actions.push(json!({ "id": "place:enrolment_form", "icon": "plus", "name": tx.t("shell.enrol"), "words": "enrol enroll machine pool" }));
         actions.push(json!({ "id": "place:task_form", "icon": "server", "name": tx.t("shell.submit_task"), "words": "task submit run pool" }));
+    }
+    if input.centre {
+        actions.push(json!({ "id": "place:notifications", "icon": "bell", "name": tx.t("shell.notifications"), "words": "notifications notices told choose subscribe" }));
     }
     if input.outbox {
         actions.push(json!({ "id": "place:outbox", "icon": "bell", "name": tx.t("outbox.title"), "words": "outbox messages sent mail push delivery" }));
@@ -427,6 +458,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         .iter()
         .filter(|item| item.key.starts_with("sys:"))
         .collect();
+    // No group to show on any page of the home.
+    let bare = home.pages.iter().all(Vec::is_empty);
     let hint = tx.t("shell.first_hint");
     html! {
         (DOCTYPE)
@@ -474,8 +507,17 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             kbd { "Ctrl K" }
                         }
                         div class="page-heading" {
-                            h2 { (tx.t("shell.kind.group")) }
+                            h2 { (tx.t(if bare { "shell.your_apps" } else { "shell.kind.group" })) }
                             nav id="dots" aria-label=(tx.t("shell.pages")) {}
+                        }
+                        // Somebody shown no group, as whoever just came in
+                        // may be, sees what is theirs, or who can give it.
+                        @if bare {
+                            @if others.is_empty() {
+                                p class="own-none" { (tx.t("shell.nothing_yet")) }
+                            } @else {
+                                div class="grid own-apps" { @for item in &others { (app(&tx, item, "gi")) } }
+                            }
                         }
                         div id="pages" {
                             @for (p, page) in home.pages.iter().enumerate() {
@@ -827,6 +869,7 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
         template id="settings" {
             div class="set cfg" {
                 nav class="side" aria-label=(tx.t("shell.settings")) {
+                    button class="sb" data-cat="account" aria-current="false" { (tile(&icons::Icon::Glyph("people".into()))) span { (input.person.unwrap_or(&tx.t("shell.account"))) } }
                     button class="sb" data-cat="appearance" aria-current="true" { (tile(&icons::Icon::Glyph("settings".into()))) span { (tx.t("shell.appearance")) } }
                     button class="sb" data-cat="home" aria-current="false" { (tile(&icons::Icon::Glyph("group".into()))) span { (tx.t("shell.home_dock")) } }
                     button class="sb" data-cat="about" aria-current="false" { (tile(&icons::Icon::Glyph("overview".into()))) span { (tx.t("shell.about")) } }
@@ -837,6 +880,24 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                     }
                 }
                 div class="pane" {
+                    // Who is signed in, their devices and the way out: the
+                    // system menu that holds them is not on a phone's bar.
+                    section data-pane="account" hidden {
+                        h2 class="h1" { (input.person.unwrap_or(&tx.t("shell.account"))) }
+                        div class="acts" {
+                            a class="btn" href="/sessions" { (tx.t("sessions.title")) }
+                            a class="btn" href="/device" { (tx.t("device.approve_title")) }
+                            @if let Some(csrf) = input.csrf {
+                                form method="post" action="/logout" {
+                                    input type="hidden" name="csrf" value=(csrf);
+                                    button class="btn" type="submit" { (tx.t("shell.sign_out")) }
+                                }
+                            }
+                            @for (path, key, _) in client_links(input) {
+                                a class="btn" href=(path) { (tx.t(key)) }
+                            }
+                        }
+                    }
                     section data-pane="appearance" {
                         h2 class="h1" { (tx.t("shell.appearance")) }
                         p class="ctw" role="status" hidden { span {} button class="lnk" data-act="fix" { (tx.t("shell.fix")) } }
@@ -907,17 +968,6 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                         p class="note" { (tx.t("shell.logos")) }
                         div class="acts" {
                             a class="lnk" href="/" { (tx.t("shell.classic")) }
-                            // The system menu is not on a phone's bar: signing
-                            // out is here too, at every size.
-                            @if let Some(csrf) = input.csrf {
-                                form method="post" action="/logout" {
-                                    input type="hidden" name="csrf" value=(csrf);
-                                    button class="btn" type="submit" { (tx.t("shell.sign_out")) }
-                                }
-                            }
-                            @for (path, key, _) in client_links(input) {
-                                a class="btn" href=(path) { (tx.t(key)) }
-                            }
                         }
                     }
                     section data-pane="themes" hidden {

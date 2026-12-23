@@ -15,6 +15,7 @@ use paapeos_core::model::{
 use paapeos_core::ports::{
     AuditLog, EventSink, HealthHistory, ProviderError, ProviderResult, Sourced, StateStore,
 };
+use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::section::{join, Failure, FailureKind, Joinable, SourceOutcome};
 use paapeos_core::service::{Capability, ServiceInfo, ServiceStatus};
@@ -50,10 +51,12 @@ pub mod media_requests;
 pub mod media_search;
 pub mod media_subtitles;
 pub mod media_titles;
+mod media_told;
 mod media_wanted;
 pub mod media_watch;
 pub mod messages;
 pub mod network;
+pub mod notices;
 pub mod people;
 pub mod personal;
 pub mod pool;
@@ -466,6 +469,9 @@ pub struct Service {
     security: security::SecurityPart,
     /// The permits to read files' content (ADR 36).
     file_reads: files::Reads,
+    /// The language of what is written with no reader to ask (`[server]
+    /// default_lang`).
+    language: Lang,
     /// `[access]`: who reaches each service and link (ADR 49).
     access: Arc<paapeos_core::access::AccessPolicy>,
     /// What it was cut from, when this is the view of some callers.
@@ -604,6 +610,7 @@ impl Service {
             certificates: None,
             security: security::SecurityPart::default(),
             file_reads: files::Reads::default(),
+            language: Lang::En,
             access: Arc::default(),
             view: None,
         }
@@ -723,6 +730,14 @@ impl Service {
         self.confirm = Arc::new(Mutex::new(events::confirm::Confirm::new(
             samples, remembers,
         )));
+        self
+    }
+
+    /// The language of the notices written with no reader to ask: the
+    /// server's (`[server] default_lang`). English until it is called.
+    #[must_use]
+    pub fn with_language(mut self, language: Lang) -> Service {
+        self.language = language;
         self
     }
 

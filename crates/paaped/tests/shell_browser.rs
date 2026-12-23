@@ -1019,7 +1019,7 @@ fn sign_in(browser: &mut Browser, base: &str, token: &str) {
     browser.wait_for("the sign-in form", "document.querySelector('#token')");
     let token = serde_json::to_string(token).expect("a string");
     browser.eval(&format!(
-        "document.querySelector('#token').value = {token}; document.querySelector('form button.primary').click()"
+        "document.querySelector('#token').value = {token}; document.querySelector('form[action=\"/login\"] button').click()"
     ));
     browser.wait_for("signing in", "location.pathname === '/shell'");
 }
@@ -1467,8 +1467,73 @@ fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
     );
     browser.nothing_went_wrong("a notice that leads somewhere");
 
+    walk_choices(browser, base);
     walk_app_buttons(browser, base);
     walk_as_a_program(browser, base, token);
+}
+
+/// From the bell's foot to the place of one's notifications, on a phone too:
+/// each subject with both its answers in sight, and what is pressed is kept.
+fn walk_choices(browser: &mut Browser, base: &str) {
+    for (phone, topic) in [(false, "attention"), (true, "media")] {
+        let (width, height) = if phone { (390, 844) } else { (1440, 900) };
+        browser.emulate(width, height, phone, true);
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        browser.click("the bell", "#b-bell");
+        browser.wait_for(
+            "a notice, and the way to the choices",
+            "document.querySelector('#layers .nl .n') && document.querySelector('#layers .panel>div>.lnk')",
+        );
+        browser.click("choosing what to be told", "#layers .panel>div>.lnk");
+        browser.wait_for(
+            "the news and the choices",
+            "document.querySelector('#wins .c-news .card .ct') && document.querySelector('#wins .frm .seg input:checked')",
+        );
+        browser.shot(if phone {
+            "blocks-choices-phone"
+        } else {
+            "blocks-choices"
+        });
+        assert_eq!(
+            browser.eval("[...document.querySelectorAll('#wins .frm .seg')].every(s => s.querySelectorAll('input[type=radio]').length === 2 && s.querySelectorAll(':checked').length === 1)"),
+            true,
+            "a subject without its two answers"
+        );
+        // What is shown is read already, so nothing asks to mark it.
+        assert_eq!(
+            browser.eval(
+                "[...document.querySelectorAll('#wins .btn')].filter(b => b.offsetParent).length"
+            ),
+            1,
+            "a button beside the one that saves"
+        );
+        browser.click(
+            "the answer yes",
+            &format!("#wins .frm .seg input[name='{topic}'][value='yes']"),
+        );
+        browser.shot(if phone {
+            "blocks-chosen-phone"
+        } else {
+            "blocks-chosen"
+        });
+        browser.click(
+            "saving the choices",
+            "#wins .frm:has(.seg) button[type='submit']",
+        );
+        eventually("the choice kept", || {
+            let kept = ask(
+                browser,
+                "GET",
+                "/api/v1/notifications/subscriptions",
+                "undefined",
+            );
+            let kept = kept["topics"].as_array()?.clone();
+            (kept.contains(&topic.into()) && kept.contains(&"tasks".into())).then_some(())
+        });
+        browser.nothing_went_wrong("choosing what to be told");
+    }
+    browser.emulate(1440, 900, false, false);
 }
 
 /// An app's own button, in the window of its section: whose it is, its
@@ -1822,10 +1887,47 @@ fn no_page_is_wider_than_a_phone() {
                 path,
                 &format!("document.querySelector('{shown}') && {ready}"),
             );
+            // What is folded counts too.
+            browser.eval("document.querySelectorAll('details').forEach(d => { d.open = true; })");
             look(&mut browser, format!("{path} at {width}"));
             browser.shot(&format!("{width}{}", path.replace('/', "-")));
         }
+        // A browser that waits, in a house with a longer address than a
+        // phone is wide.
+        browser.open(&format!("{base}/login"));
+        browser.wait_for("the sign-in page", "document.querySelector('#token')");
+        browser.eval("document.querySelector('form[action=\"/login/device\"] button').click()");
+        browser.wait_for("a code", "document.querySelector('.user-code')");
+        let code = browser.eval("document.querySelector('.user-code').textContent");
+        let code = code.as_str().expect("a code").to_owned();
+        browser.eval(
+            "document.querySelector('.lead').append(' https://paapeos.a-name-longer-than-a-phone.homelab.example/device')",
+        );
+        look(&mut browser, format!("a waiting browser at {width}"));
         sign_in(&mut browser, base, &lab.token);
+        // An operator decides, with the house's own certificate to compare.
+        for path in [
+            format!("/device?code={code}"),
+            format!("/device?code={code}&for=ana"),
+            "/device/invite?for=ana".to_owned(),
+        ] {
+            browser.open(&format!("{base}{path}"));
+            browser.wait_for(
+                &path,
+                &format!("document.querySelector('form.approve') && {ready}"),
+            );
+            browser.eval(
+                "document.querySelectorAll('.fold').forEach(d => { d.open = true; }); \
+                 const role = document.querySelector('#role'); if (role) role.value = 'operator';",
+            );
+            look(&mut browser, format!("{path} at {width}"));
+            // The code and who asks are read, not cut off or broken in two.
+            let read = browser.eval(
+                "[...document.querySelectorAll('.approve-facts dd')].every(d => { \
+                 const r = d.getBoundingClientRect(); return r.width > 100 && r.right <= innerWidth; })",
+            );
+            assert_eq!(read, true, "{path} at {width}: the facts are not all seen");
+        }
         browser.open(&format!("{base}/sessions"));
         browser.wait_for("the navigation", "document.querySelector('a.nav-link')");
         let pages = browser.eval(
@@ -1863,6 +1965,33 @@ fn no_page_is_wider_than_a_phone() {
         wide.is_empty(),
         "wider than the screen:\n  {}",
         wide.join("\n  ")
+    );
+}
+
+/// A home that stays open after its session ended, as a screen on a wall
+/// does, says so and leads back in.
+#[test]
+fn a_home_whose_session_ended_says_so() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    browser.emulate(390, 844, true, false);
+    sign_in(&mut browser, &lab.url, &lab.token);
+    browser.wait_for("the home", "window.paapeosShell && paapeosShell.poll");
+    browser.eval("paapeosShell.poll()");
+    assert_eq!(
+        browser.eval("document.querySelector('#offline').hidden"),
+        true
+    );
+    browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+    browser.eval("paapeosShell.poll()");
+    browser.wait_for(
+        "the way back in",
+        "document.querySelector('#offline:not([hidden]) a[href^=\"/login\"]') \
+         && document.querySelector('#os').dataset.health === 'unknown'",
     );
 }
 

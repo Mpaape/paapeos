@@ -9,7 +9,7 @@
 
 use crate::page::{button, escape};
 use paapeos_client::reports::{about, lines, watch, App, Shelf, Trail, Why};
-use paapeos_client::ClientError;
+use paapeos_client::{ClientError, Trouble};
 use paapeos_core::failure::{code, Client, FailureKind, Remedy, Report, NOTE_MAX};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use std::path::PathBuf;
@@ -24,6 +24,11 @@ pub struct Failure {
     url: String,
     said: String,
     untrusted: bool,
+    /// What is wrong with the way there, when it is known better than that
+    /// nobody answers.
+    trouble: Option<Trouble>,
+    /// The version of a server this program does not fit.
+    misfit: Option<String>,
 }
 
 impl Failure {
@@ -65,6 +70,14 @@ impl Failure {
             url: url.to_string(),
             said: error.to_string(),
             untrusted: error.untrusted_authority(),
+            trouble: error.trouble().filter(|trouble| {
+                !trouble.passes()
+                    && !matches!(trouble, Trouble::UnknownAuthority | Trouble::Elsewhere)
+            }),
+            misfit: match error {
+                ClientError::Incompatible { server, .. } => Some(server.clone()),
+                _ => None,
+            },
         })
     }
 
@@ -79,6 +92,8 @@ impl Failure {
             url: url.to_string(),
             said: ClientError::Unauthorized(url.to_string()).to_string(),
             untrusted: false,
+            trouble: None,
+            misfit: None,
         }
     }
 
@@ -130,6 +145,12 @@ pub fn page(failure: &Failure, i18n: &I18n, lang: Lang) -> String {
     };
     let text = if failure.untrusted {
         t("desktop.untrusted").replace("{url}", &failure.url)
+    } else if let Some(server) = &failure.misfit {
+        t("connect.too_old")
+            .replace("{own}", env!("CARGO_PKG_VERSION"))
+            .replace("{server}", server)
+    } else if let Some(trouble) = failure.trouble {
+        t(trouble.key()).replace("{url}", &failure.url)
     } else {
         say("text")
     };

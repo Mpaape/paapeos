@@ -175,6 +175,7 @@ to members.
 | `app_disable` | Disable an app | `POST /api/v1/apps/installed/{id}/disable`: `id`. |
 | `reports_solve` | Mark a report solved | `POST /api/v1/reports/{key}/solved`: `key`, such as `W-SVC-502@media`. Operators; audited. |
 | `notifications_read` | Mark notifications read | `POST /api/v1/notifications/read`: `id`, or every one. Any person; only the caller's own. |
+| `notifications_choose` | Choose what to be told of | `PUT /api/v1/notifications/subscriptions`, topic by topic: `media`, `attention`, `health`, `tasks`, `apps`, `actions`, each `yes` or `no`; one left out stays as it is, and so do the topics of apps. Any person, only their own, and only topics whose events they may read. |
 | `comms_send` | Send a message | `POST /api/v1/comms/send`: `kind`, `priority`, `recipient` (`{"user": ...}` or `{"address": ...}`), `subject`, `text`, `html`, `dedup_key`. |
 | `comms_test` | Send a test message | `POST /api/v1/comms/test`: `channel`, `recipient`. |
 | `comms_retry` | Send a delivery again | `POST /api/v1/comms/outbox/{id}/retry`: `id`. |

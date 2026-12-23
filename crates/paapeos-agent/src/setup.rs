@@ -329,6 +329,12 @@ pub async fn join(paths: &AgentPaths, options: JoinOptions) -> anyhow::Result<St
                     refusal.message
                 )
             }
+            other if other.untrusted_authority() => anyhow::anyhow!(
+                "this machine does not know who signs the certificate of {base}. Download the \
+                 house's authority from {base}trust/house.crt, compare its SHA-256 fingerprint \
+                 with the one a device already in the house shows (Settings, Certificates), and \
+                 join again with --ca <file> ({other})"
+            ),
             other => anyhow::anyhow!(other),
         })?;
     let state = State {

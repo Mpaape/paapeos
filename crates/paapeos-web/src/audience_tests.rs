@@ -23,7 +23,7 @@ const LINK: &str = include_str!("../../paapeos-core/src/apps/manifest/fixtures/l
 
 /// Every route a member may call. Opening a route to members means adding
 /// it here, on purpose, with its use case cut to their audience.
-const FOR_MEMBERS: [(&str, &str); 124] = [
+const FOR_MEMBERS: [(&str, &str); 127] = [
     // The projects' pages (ADR 37): the use case shows them to a member
     // only through their declared section.
     ("GET", "/projects"),
@@ -42,6 +42,7 @@ const FOR_MEMBERS: [(&str, &str); 124] = [
     ("GET", "/messages/{inbox}/thread"),
     ("GET", "/study/decks/{deck}"),
     ("GET", "/study/decks/{deck}/review"),
+    ("GET", "/notifications"),
     ("GET", "/sections/{id}"),
     ("POST", "/logout"),
     ("GET", "/sessions"),
@@ -104,6 +105,10 @@ const FOR_MEMBERS: [(&str, &str); 124] = [
     // device let in as them.
     ("GET", "/api/v1/notifications"),
     ("POST", "/api/v1/notifications/read"),
+    // And what they choose to be told of: the use case refuses a topic whose
+    // events they could not read (ADR 63).
+    ("GET", "/api/v1/notifications/subscriptions"),
+    ("PUT", "/api/v1/notifications/subscriptions"),
     // The visual shell (ADR 27): a member arranges their own screen, and
     // sees in it only what is in their audience.
     ("GET", "/api/v1/shell/prefs"),
@@ -468,7 +473,7 @@ async fn what_a_member_reaches_is_cut_to_their_audience() {
     // The applications, and trusting the device, are for everybody.
     for (kind, title) in [
         ("programs", "Get the applications"),
-        ("trust", "Trust this device"),
+        ("trust", "Trust this house"),
     ] {
         let place = Some(json!({ "kind": kind }));
         let (status, screen) = call(&lab, "POST", "/api/v1/ui/open", MEMBER, place).await;

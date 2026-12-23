@@ -322,6 +322,7 @@ closed to members until it says otherwise. Those routes are: `POST /logout`,
 `GET /api/v1/sections`, `GET /api/v1/sections/{id}/apps`, `GET /api/v1/sections/{id}/data`, `GET /api/v1/sections/{id}/screen`,
 `GET /api/v1/apps/installed/{id}/screens/{widget}`, `GET /api/v1/apps/search`,
 `GET /api/v1/notifications`, `POST /api/v1/notifications/read`,
+`/api/v1/notifications/subscriptions` (`GET`, `PUT`), `GET /notifications`,
 `POST /api/v1/ui/open`, `POST /api/v1/commands` and `POST /mcp`; their use
 cases show a member only the sections, apps, screens and tools whose
 audience is `member`. The household's routes are open to members too
@@ -381,7 +382,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/networking` | page | read | Ports, bandwidth, speed tests and network health checks |
 | `GET` | `/security` | page | read | Who may reach each service, what publishes it, and the house's certificates (ADR 33) |
 | `GET` | `/security/services/{id}` | page | read | One service's reach: declared, seen, each finding with its correction; forms for operators |
-| `GET` | `/trust` | page | public | Trust this device: the house's authority, its fingerprint, the one right step for the reader's system |
+| `GET` | `/trust` | page | public | Trust this house: the house's authority, its fingerprint, the one right step for the reader's system |
 | `GET` | `/trust/house.crt` | page | public | The house's authority certificate (PEM); 404 when none is known |
 | `GET` | `/trust/house.mobileconfig` | page | public | A configuration profile with the house's authority, for iPhone, iPad and Mac; signed (CMS) when `[exposure] profile_certificate` is set |
 | `GET` | `/network/filters/{id}` | page | read | One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators |
@@ -414,6 +415,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/messages/{inbox}/thread` | page | act | One conversation of the caller's own inbox (?conversation=): its messages, mark read, reply (ADR 32) |
 | `GET` | `/study/decks/{deck}` | page | act | One of the caller's study decks: what is due, add a card, remove it (ADR 32) |
 | `GET` | `/study/decks/{deck}/review` | page | act | Review a deck one card at a time (?card= shows its answer and the grades) |
+| `GET` | `/notifications` | page | act | The caller's own notifications, and the form that chooses what they are told of (ADR 63) |
 | `GET` | `/outbox` | page | read | The outbox of communications (?state=): each delivery's state and why it failed; subjects and sending again for operators (ADR 32) |
 | `GET` | `/sections/{id}` | page | read | A section: the apps installed in it and the widgets they place there |
 | `GET` | `/lang/{code}` | page | public | Choose the interface language (en, es, pt) and go back |
@@ -432,7 +434,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/login/sso/callback` | page | public | Where the identity provider sends the browser back (state, code, iss, error): checks the ID token and opens a session |
 | `POST` | `/login/sso/logout` | api | public | Back-channel logout from the identity provider (form: logout_token): ends the sessions it names |
 | `GET` | `/login/device` | page | public | Sign in from another device: the code and QR code to approve, looked at again until approved |
-| `POST` | `/login/device` | page | public | Ask for a code to be approved from a signed-in device; same site only |
+| `POST` | `/login/device` | page | public | Ask for a code to be approved from a signed-in device, to go to `next` once approved; `cancel` gives the one that waits up; same site only |
 | `GET` | `/device/enrol` | page | public | The page an invitation's link opens (its ticket in the fragment): the same for every invitation, with a button; spends and reveals nothing |
 | `POST` | `/device/enrol` | page | public | Redeem a single-use invitation (form: ticket) for a remembered browser session; same site only, the same answer for an unknown, spent or expired ticket |
 | `POST` | `/device/enrol/app` | page | public | Download the kept Android application with a live invitation (form: ticket, platform), which stays good; same site only, one same page for any other ticket or when nothing is kept |
@@ -576,7 +578,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/notifications` | api | act | The caller's notifications, newest first, and how many are unread (unread, limit) |
 | `POST` | `/api/v1/notifications/read` | api | act | Mark one of the caller's notifications read (id), or all of them |
 | `GET` | `/api/v1/notifications/subscriptions` | api | act | The topics the caller subscribed to |
-| `PUT` | `/api/v1/notifications/subscriptions` | api | act | Replace the topics the caller subscribed to (topics); nothing by default |
+| `PUT` | `/api/v1/notifications/subscriptions` | api | act | Replace the topics the caller subscribed to (topics), each one whose events they may read; nothing by default |
 
 ### Places and commands of screens
 
@@ -854,7 +856,7 @@ Each route has an access rule, listed as **Access** in the [route table](#routes
 | 401 | no token or session where one is needed, or a bearer token that is not valid (`WWW-Authenticate: Bearer`) |
 | 403 | the action was refused (body: the audit event), or a browser form without its CSRF token |
 
-People sign in on `/login`, which exchanges a token for a session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), on `/login/device` by approving the browser from a device that is already signed in, or, in `oidc` mode, with the identity provider (`/login/sso`, [ADR 17](../adr/0017-single-sign-on.md)). A page asked for without a session in token mode redirects to `/login`.
+People sign in on `/login`, which exchanges a token for a session cookie (`__Host-paapeos_session`: `HttpOnly`, `Secure`, `SameSite=Strict`), on `/login/device` by approving the browser from a device that is already signed in, or, in `oidc` mode, with the identity provider (`/login/sso`, [ADR 17](../adr/0017-single-sign-on.md)). A page asked for without a session in token mode redirects to `/login?next=…`, with `why=ended` when the browser brought a session that is over and `why=unsaved` for a form, which was not carried out.
 
 A session ends after `[auth] session_hours`, and its cookie has no `Max-Age`, so it also goes when the browser closes. With "Remember this device" ticked it renews itself as it is used, ends after `remember_idle_days` without use and after `remember_max_days` in any case, survives a restart when `[state] path` is set, and its cookie lasts as long. Signing in again in a browser that has a session ends that session. One token keeps at most 32 sessions: beyond it, its own least recently used one ends (audited as `session.evict`). With 1024 sessions open, a new sign-in is refused (`429`). Its secret is replaced as it is used: the answer that carries a new one also carries `Cache-Control: no-store`. See [stay signed in on your devices](../how-to/stay-signed-in.md) and [ADR 12](../adr/0012-remembered-devices.md).
 
@@ -1038,7 +1040,7 @@ The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `media_request`, `media_subtitle`, `gaming_wake`, `gaming_wake_cancel`, `games_send`, `consoles_select`, `consoles_set`, `consoles_restore`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
-`studio_build`, `reports_solve`, `notifications_read` and the fourteen `updates_*` actions
+`studio_build`, `reports_solve`, `notifications_read`, `notifications_choose` and the fourteen `updates_*` actions
 (ADR 34, ADR 59), each listed while its module is on.
 An app's texts (title, confirmation, parameter labels) are untrusted. An app's
 action [for members](app-manifest.md#actions-of-the-household) is listed only to
@@ -1225,7 +1227,10 @@ kept, and it is checked at every request.
 and not the name of a token of the configuration nor of another
 credential (409). `kind`: `agent`, `client`, `machine` or `app`. `role`:
 `member`, `viewer` (when absent) or `operator`, at most the caller's own: a
-role is never raised by issuing a credential (403). Who is no operator
+role is never raised by issuing a credential (403). From a browser's
+session `operator` also needs the holder's own proof, which only the page
+`/credentials` asks for, unless they signed in at the identity provider in the
+last five minutes (403). Who is no operator
 issues only an `agent` or a `client` (403), and keeps at most 8 (409; revoke
 one first). `expires_in_days`: 1 to
 3650; never when absent. `reads`: what the program may read of the
@@ -1395,7 +1400,7 @@ curl -s -X POST -d device_name=laptop https://paapeos.homelab.example/api/v1/dev
   "expires_in": 600, "interval": 5, "qr_svg": "<svg …>" }
 ```
 
-`device_code` is a secret for the asking device only; a person approves `user_code` (eight consonants, no vowel or digit to mistake) on `/device`, typed or through `verification_uri_complete` and its QR code. The links start with `[server] public_url` when it is set, else with the request's `Host`. A code lasts 10 minutes and works once; at most 16 wait at once, at most 3 from one address, and each address may ask 5 times a minute (`429 too_many_requests`, with `Retry-After` for the rate). The address is the peer's: `X-Forwarded-For` counts only from a peer listed in `[server] trusted_proxies`.
+`device_code` is a secret for the asking device only; a person approves `user_code` (eight consonants, no vowel or digit to mistake) on `/device`, typed or through `verification_uri_complete` and its QR code. The links start with `[server] public_url` when it is set, else with the request's `Host`. A code lasts 10 minutes and works once; at most 16 wait at once, at most 3 from one address (one more takes the place of the oldest of the address that holds most), and each address, or /64 network of an IPv6 one, may ask 5 times a minute (`429 too_many_requests`, with `Retry-After`). The address is the peer's: `X-Forwarded-For` counts only from a peer listed in `[server] trusted_proxies`.
 
 ### `POST /api/v1/device/token`
 
@@ -1414,10 +1419,10 @@ Until then the answer is `400` with `{"error": …, "error_description": …}` a
 | `slow_down` | polled too soon: wait 5 seconds more from now on |
 | `access_denied` | a person denied it |
 | `expired_token` | it expired before it was approved |
-| `invalid_grant` | not a device code this server handed out, or already collected |
+| `invalid_grant` | not a device code this server handed out (a restart forgets them), already collected, or replaced by a newer request: ask for another |
 | `unsupported_grant_type`, `invalid_request` | the form is wrong |
 
-On `/device`, granting `operator` needs the approver's token typed again in the `token` field (a copy of the browser's cookie alone grants `viewer` at most), and a browser is remembered only when the approver ticks `remember`.
+On `/device`, granting `operator` needs the approver's token typed again in the `token` field (a copy of the browser's cookie alone grants `viewer` at most), and a browser is remembered only when the approver ticks `remember`. An approval ends with the session that gave it when that is revoked, collected or not; until it is collected, the approver may take it back.
 
 `temporarily_unavailable` (503) means the server has no session store or cannot write its audit log. Requests, approvals, denials and expiries are audited (`device.request`, `device.approve`, `device.deny`, `device.expire`).
 
@@ -1506,8 +1511,8 @@ and at most 8 for one caller (callers without a name, in open mode, share
 one share), so no caller can take them all.
 
 The kinds are `health_changed`, `action_ran`, `app_installed`, `app_updated`,
-`app_removed`, `app_state_changed`, `task_finished`, `attention_changed` and
-`app_event`. An `attention_changed` says that an item of the overview's
+`app_removed`, `app_state_changed`, `task_finished`, `attention_changed`,
+`app_event` and `request_changed`. An `attention_changed` says that an item of the overview's
 `attention` began, got worse, or is `over`:
 
 ```json
@@ -1521,9 +1526,27 @@ The kinds are `health_changed`, `action_ran`, `app_installed`, `app_updated`,
 reported it, absent when no one service did; an item of `/api/v1/overview`
 carries it too.
 
+A `request_changed` says that a film or a series was asked for through paapeOS,
+or how far such a request got. It names no person, and only who may read that
+request manager is given it:
+
+```json
+{ "seq": 52, "at": "2026-12-23T20:32:00Z", "kind": "request_changed",
+  "source": "asks", "request": "42", "title": "A Film", "what": "movie",
+  "state": "available" }
+```
+
+`what` is `movie` or `tv`; `state` is `asked`, `partial`, `stuck`,
+`available`, `declined` or `failed`.
+
 **Notifications** belong to the caller (a token or a session): nobody is
 subscribed to anything until they `PUT` their topics: `health`, `actions`,
-`apps`, `tasks`, `attention` or `app:<id>`. An app's events notify only while it is
+`apps`, `tasks`, `attention`, `media` or `app:<id>`. A topic whose events the
+caller could not read is refused by name (`403`), and nothing changes. Whoever
+asked for a title is told how it ends without subscribing, by a notification of
+kind `message`
+([ADR 63](../adr/0063-what-is-told-without-being-looked-at.md#what-a-person-is-told-of-their-own-doing)).
+Its `place`, when it has one, is the [place](blocks.md#target) it leads to. An app's events notify only while it is
 enabled, granted `notify`, and the event is declared `notify = "opt_in"`.
 
 ## Errors

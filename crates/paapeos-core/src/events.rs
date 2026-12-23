@@ -15,6 +15,7 @@
 use crate::api::AttentionKind;
 use crate::apps::{AppId, LocalId, Severity, Version};
 use crate::model::{AuditOutcome, Health, Module};
+use crate::presentation::ui::Target;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -130,6 +131,22 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         url: Option<String>,
     },
+    /// Somebody asked for a title through paapeOS, or such a request got
+    /// somewhere (ADR 63). It names no person.
+    RequestChanged {
+        /// The request manager's service id. Only who may read that service
+        /// is told.
+        source: String,
+        /// The request manager's identifier of the request.
+        request: String,
+        /// The title, as the request manager names it.
+        title: String,
+        /// `movie` or `tv`.
+        what: String,
+        /// How far it is, as the API names it: `asked`, `partial`, `stuck`,
+        /// `available`, `declined` or `failed`.
+        state: String,
+    },
     /// A message of the communications layer, in one person's notification
     /// centre (ADR 18). It is never appended to the event log nor given to
     /// subscribers: the in-product channel writes it for its one recipient.
@@ -146,6 +163,9 @@ pub enum EventKind {
         source: String,
         /// The outbox delivery that listed it.
         delivery: u64,
+        /// The place inside paapeOS it leads to, when it is about one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<Target>,
     },
     /// A device was let in for a person. This private notification is
     /// written only to that person's centre, never to the event log.
@@ -182,6 +202,7 @@ impl EventKind {
             EventKind::TaskFinished { .. } => Topic::Tasks,
             EventKind::AttentionChanged { .. } => Topic::Attention,
             EventKind::AppEvent { app, .. } => Topic::App(app.clone()),
+            EventKind::RequestChanged { .. } => Topic::Media,
             EventKind::Message { .. } | EventKind::DeviceAdmitted { .. } | EventKind::Unknown => {
                 return None
             }
@@ -202,6 +223,7 @@ impl EventKind {
             EventKind::TaskFinished { .. } => "task_finished",
             EventKind::AttentionChanged { .. } => "attention_changed",
             EventKind::AppEvent { .. } => "app_event",
+            EventKind::RequestChanged { .. } => "request_changed",
             EventKind::Message { .. } => "message",
             EventKind::DeviceAdmitted { .. } => "device_admitted",
             EventKind::Unknown => "unknown",
@@ -224,7 +246,8 @@ pub struct Event {
 /// What a person may subscribe to. Nobody is subscribed to anything by
 /// default: nobody receives a notification they did not ask for.
 ///
-/// Written `health`, `actions`, `apps`, `tasks`, `attention` or `app:<id>`.
+/// Written `health`, `actions`, `apps`, `tasks`, `attention`, `media` or
+/// `app:<id>`.
 ///
 /// # Examples
 ///
@@ -248,6 +271,8 @@ pub enum Topic {
     Tasks,
     /// Something began to need attention, or is over.
     Attention,
+    /// A title was asked for, arrived or got stuck.
+    Media,
     /// The events of one app, when it was granted `notify`.
     App(AppId),
     /// A topic this build does not know, read from a newer server (at most
@@ -256,17 +281,18 @@ pub enum Topic {
 }
 
 /// The topics that are not about one app.
-pub const TOPICS: [Topic; 5] = [
+pub const TOPICS: [Topic; 6] = [
     Topic::Health,
     Topic::Actions,
     Topic::Apps,
     Topic::Tasks,
     Topic::Attention,
+    Topic::Media,
 ];
 
 /// A text that is not a topic.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("\"{0}\" is not a topic: health, actions, apps, tasks, attention or app:<app id>")]
+#[error("\"{0}\" is not a topic: health, actions, apps, tasks, attention, media or app:<app id>")]
 pub struct TopicError(pub String);
 
 impl std::str::FromStr for Topic {
@@ -279,6 +305,7 @@ impl std::str::FromStr for Topic {
             "apps" => Ok(Topic::Apps),
             "tasks" => Ok(Topic::Tasks),
             "attention" => Ok(Topic::Attention),
+            "media" => Ok(Topic::Media),
             _ => text
                 .strip_prefix("app:")
                 .and_then(|id| AppId::new(id).ok())
@@ -296,6 +323,7 @@ impl fmt::Display for Topic {
             Topic::Apps => f.write_str("apps"),
             Topic::Tasks => f.write_str("tasks"),
             Topic::Attention => f.write_str("attention"),
+            Topic::Media => f.write_str("media"),
             Topic::App(id) => write!(f, "app:{id}"),
             Topic::Unknown(text) => f.write_str(text),
         }
@@ -397,6 +425,7 @@ mod tests {
             "apps",
             "tasks",
             "attention",
+            "media",
             "app:wiki",
         ] {
             let topic: Topic = text.parse().unwrap();
@@ -438,6 +467,35 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn a_request_is_an_event_of_films_and_series_and_a_message_has_a_place() {
+        let kind = EventKind::RequestChanged {
+            source: "asks".into(),
+            request: "42".into(),
+            title: "A Film".into(),
+            what: "movie".into(),
+            state: "available".into(),
+        };
+        assert_eq!(kind.topic(), Some(Topic::Media));
+        assert_eq!(kind.slug(), "request_changed");
+        let json = serde_json::to_value(&kind).unwrap();
+        assert_eq!(json["kind"], "request_changed");
+        assert_eq!(serde_json::from_value::<EventKind>(json).unwrap(), kind);
+
+        // One written before messages had a place still reads.
+        let mut json = serde_json::json!({ "kind": "message", "message_kind": "notice",
+            "priority": "normal", "subject": "s", "text": "t", "source": "x", "delivery": 1 });
+        let place = |json: &serde_json::Value| match serde_json::from_value(json.clone()).unwrap() {
+            EventKind::Message { place, .. } => place,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(place(&json), None);
+        json["place"] = serde_json::json!({ "kind": "media_requests" });
+        assert_eq!(place(&json), Some(Target::MediaRequests));
+        json["place"] = serde_json::json!({ "kind": "of_a_newer_server", "id": 3 });
+        assert_eq!(place(&json), Some(Target::Unknown));
     }
 
     #[test]
