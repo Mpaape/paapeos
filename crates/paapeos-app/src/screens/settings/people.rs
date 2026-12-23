@@ -348,7 +348,11 @@ pub fn person(
         };
         blocks.push(Block::Table {
             title: tx.t("settings.invite"),
-            note: Some(tx.t("settings.invite_note")),
+            note: Some(format!(
+                "{} {}",
+                tx.t("settings.invite_note"),
+                tx.t("settings.invite_app")
+            )),
             columns: vec![Column::text(String::new())],
             rows: vec![
                 way("settings.invite_qr", "/device/invite"),

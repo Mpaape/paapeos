@@ -26,6 +26,9 @@ cat > config.toml <<'TOML'
 [server]
 title = "My homelab"
 
+[state]
+path = "/var/lib/paapeos/paapeos.redb"
+
 [[services]]
 id = "prometheus"
 adapter = "prometheus"
@@ -35,7 +38,8 @@ TOML
 
 Replace `http://10.0.0.5:9090` with your Prometheus address. Every section is
 optional; a module whose service is missing says "not configured" instead of
-showing made-up data.
+showing made-up data. `[state] path` is where the server keeps what you change
+in the interface; `compose.yaml` mounts a named volume there.
 
 ## 2. Check it
 
@@ -63,7 +67,10 @@ is fine on your own machine for now; the
 [how-to on token sign-in](../how-to/enable-token-login.md) closes it.
 
 The container runs read-only, with every Linux capability dropped and the
-configuration mounted read-only (see `compose.yaml`).
+configuration mounted read-only (see `compose.yaml`). What it may write is the
+named volume of its state, so people, devices and settings are still there
+after `docker compose up -d` makes the container again. `docker compose down
+-v` deletes the volume with them.
 
 ## 4. Look at it
 
@@ -99,8 +106,8 @@ Restart with `docker compose restart paapeos` and open **Apps** and
 
 ## What you learned
 
-- paapeOS is one binary and one file; nothing is written outside the file
-  unless you set `[state] path`.
+- paapeOS is one binary and one configuration file; what it keeps is under
+  `[state] path`, here on a named volume.
 - Every service is one `[[services]]` block with an `adapter`.
 - `--check` catches mistakes before the server starts.
 
