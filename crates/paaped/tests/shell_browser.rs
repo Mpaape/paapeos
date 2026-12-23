@@ -1102,6 +1102,8 @@ fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
     );
     let buttons = "[...document.querySelectorAll('#wins .win.on .wb td button')].map(b => b.textContent).join()";
     let before = browser.eval(buttons);
+    // Wider than its window, and scrolled: it stays where it was.
+    browser.eval("document.styleSheets[0].insertRule('#wins .tw table { width: 3000px }'); document.querySelector('#wins .win.on .tw').scrollLeft = 120");
     let machine = ask(browser, "GET", "/api/v1/pool/machines", "undefined");
     let first = &machine["machines"][0];
     let id = first["id"]
@@ -1123,6 +1125,11 @@ fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
     browser.wait_for(
         "the change made behind the window",
         &format!("{buttons} !== {before}"),
+    );
+    assert_eq!(
+        browser.eval("document.querySelector('#wins .win.on .tw').scrollLeft"),
+        120,
+        "a table read again lost its place"
     );
     ask(browser, "POST", &drain, "{drain: false}");
     browser.shot("blocks-reread");
@@ -1233,8 +1240,36 @@ fn walk_as_a_program(browser: &mut Browser, base: &str, token: &str) {
     );
     browser.nothing_went_wrong("a command of a page without a cookie");
 
-    // With neither a session nor a credential, nothing is sent.
+    // A command sent while the window is being read again: what is read may
+    // be from before it, so it is read once more.
+    browser.eval(
+        "(() => { const real = window.fetch; window.readings = 0; window.held = []; window.fetch = (path, options) => { if (!String(path).endsWith('/sections/home/screen')) return real(path, options); window.readings += 1; return window.readings === 1 ? new Promise(go => window.held.push(go)).then(() => real(path, options)) : real(path, options); }; })()",
+    );
     let sent = "performance.getEntriesByType('resource').filter(e => e.name.endsWith('/api/v1/commands')).length";
+    let before = browser.eval(sent);
+    browser.eval(&format!("{switch}.click()"));
+    browser.wait_for("the window being read", "window.readings === 1");
+    // One that asks first gives the focus back to its button.
+    let asks = "[...document.querySelectorAll('#wins .wb td button')].find(b => (b.getAttribute('aria-label') || '').endsWith('Front door'))";
+    browser.eval(&format!("{asks}.click()"));
+    browser.click("the answer yes", "#wins .wb .confirm .btn.danger");
+    assert_eq!(
+        browser.eval(&format!("document.activeElement === {asks}")),
+        true,
+        "the focus was lost with the question"
+    );
+    browser.wait_for("both commands", &format!("{sent} === {before} + 2"));
+    std::thread::sleep(Duration::from_millis(300));
+    browser.eval("window.held.forEach(go => go())");
+    browser.wait_for("a second reading", "window.readings === 2");
+    assert_eq!(
+        browser.eval("performance.now() - performance.getEntriesByType('resource').filter(e => e.name.endsWith('/api/v1/commands')).pop().responseEnd < 10000"),
+        true,
+        "the second reading was only the one of every 30 seconds"
+    );
+    browser.nothing_went_wrong("two commands at once");
+
+    // With neither a session nor a credential, nothing is sent.
     let before = browser.eval(sent);
     browser.eval("window.paapeosShell.bearer = false; window.paapeosShell.csrf = ''; document.querySelector('#toast').textContent = ''");
     browser.eval(&format!("{switch}.click()"));
