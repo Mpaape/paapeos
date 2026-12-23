@@ -2,7 +2,7 @@
 //! nothing is changed. The plan itself ([`crate::plan`]) does no I/O, so
 //! tests give it facts of any system.
 
-use crate::layout::{Description, Layout, Manager, Os, System};
+use crate::layout::{Description, HelperLayout, Layout, Manager, Os, System};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -55,6 +55,8 @@ pub struct Facts {
     pub unit_exists: bool,
     /// One of the upgrade units is there ([`Layout::upgrade`]).
     pub upgrade_exists: bool,
+    /// One of the units for security updates is there ([`Layout::updates`]).
+    pub updates_exists: bool,
     /// The service runs now (Windows; elsewhere the service manager is told
     /// to restart, which starts it too).
     pub running: bool,
@@ -149,10 +151,8 @@ pub fn gather(description: &Description, system: &System, layout: &Layout) -> Fa
         taken_ids: Vec::new(),
         binary_exists: layout.binary.exists(),
         unit_exists: layout.unit.as_ref().is_some_and(|unit| unit.exists()),
-        upgrade_exists: layout
-            .upgrade
-            .as_ref()
-            .is_some_and(|units| units.path.exists() || units.service.exists()),
+        upgrade_exists: layout.upgrade.as_ref().is_some_and(HelperLayout::exists),
+        updates_exists: layout.updates.as_ref().is_some_and(HelperLayout::exists),
         running: false,
         vendor_unit: None,
         data_exists: layout.data.exists(),

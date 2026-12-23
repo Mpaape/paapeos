@@ -21,6 +21,8 @@ paapeos-app.workspace = true
 paapeos-core.workspace = true
 # The reference pages, served at /api/v1/docs and as MCP resources.
 paapeos-docs.workspace = true
+# The group of pictures a television asks for, as text in JSON.
+base64 = "0.23"
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -32,7 +34,6 @@ qrcodegen = "1.8"
 
 [dev-dependencies]
 # A fake identity provider signs real tokens in the single sign-on tests.
-base64 = "0.23"
 ed25519-dalek = { version = "3", default-features = false }
 paapeos-providers.workspace = true
 paapeos-store.workspace = true

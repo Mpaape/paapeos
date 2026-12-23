@@ -4,6 +4,8 @@
 //! An issuer reports only public data: the authority's certificate, never
 //! its private key. Adapters that read files or a cluster must not read,
 //! keep or return a key; the types here have no field that could carry one.
+//! An adapter that obtains certificates itself ([`CertificateRenewer`], ADR
+//! 55) holds their keys in files, and answers the same public data.
 
 use super::{normal, House, Network};
 use crate::ports::ProviderResult;
@@ -282,7 +284,7 @@ pub struct Issued {
 pub enum IssuedState {
     /// Valid, not ending soon, renewed on time.
     Fine,
-    /// Ends within [`ENDS_SOON`].
+    /// Ends within [`ENDS_SOON`], and nothing says when it is renewed.
     EndsSoon,
     /// Already ended.
     Expired,
@@ -304,7 +306,11 @@ impl Issued {
             (Some(_), _) if self.renew_at.is_some_and(|at| at + 3_600 < now) => {
                 IssuedState::RenewalLate
             }
-            (Some(end), _) if end <= now.saturating_add(ENDS_SOON) => IssuedState::EndsSoon,
+            // One whose renewal is planned and not late is in order however
+            // close its end is: a certificate may last only days.
+            (Some(end), _) if self.renew_at.is_none() && end <= now.saturating_add(ENDS_SOON) => {
+                IssuedState::EndsSoon
+            }
             (Some(_), _) => IssuedState::Fine,
             (None, _) => IssuedState::NotKnown,
         }
@@ -328,6 +334,66 @@ pub struct IssuerView {
 pub trait CertificateIssuer: Send + Sync {
     /// Its issuers and what they issued.
     async fn view(&self) -> ProviderResult<IssuerView>;
+}
+
+/// What a call to renew a certificate did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Renewal {
+    /// It is not due yet; nothing was asked of the authority.
+    NotDue,
+    /// It was renewed: the new key and chain are where the old ones were.
+    Renewed {
+        /// The certificate now in place.
+        issued: Issued,
+        /// What was left behind and is worth knowing, one sentence each,
+        /// such as a record that could not be removed from a zone.
+        left: Vec<String>,
+    },
+}
+
+/// Obtains a certificate and renews it (ADR 55): the write side of an
+/// adapter that is an issuer too. Its private keys stay in its own files:
+/// no answer and no error of this port carries one.
+#[async_trait]
+pub trait CertificateRenewer: Send + Sync {
+    /// Whether it is time to renew at `now` (Unix seconds): there is no
+    /// certificate, it is not for the names and the authority configured, or
+    /// its renewal time has come. Asks nobody.
+    ///
+    /// # Errors
+    ///
+    /// When what is kept cannot be read.
+    async fn due(&self, now: u64) -> ProviderResult<bool>;
+
+    /// Renews when it is due at `now`, or in any case with `force`. It may
+    /// take minutes. After an error the certificate in place is the one
+    /// there was.
+    ///
+    /// # Errors
+    ///
+    /// Why there is no new certificate.
+    async fn renew(&self, now: u64, force: bool) -> ProviderResult<Renewal>;
+}
+
+/// How the renewals of one source stand, as the use case keeps it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenewalStatus {
+    /// The service's id.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// Whether one is asked for or going on now.
+    #[serde(default)]
+    pub running: bool,
+    /// How many tries failed in a row.
+    #[serde(default)]
+    pub failures: u32,
+    /// Why the last one failed, or what a good one left behind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// No try by itself before this moment, in Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_try: Option<u64>,
 }
 
 /// What an address really serves.

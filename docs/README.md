@@ -42,11 +42,13 @@ crate documentation.
 - [Write an app from zero](how-to/write-an-app-from-zero.md): in Rust, on the app SDK, outside this repository
 - [Follow events and notifications](how-to/follow-events-and-notifications.md)
 - [Install or build the native Android client](how-to/install-android-client.md)
+- [Open videos in an application](how-to/open-videos-in-an-application.md) on the person's own device
 - [Build a client app](how-to/build-a-client-app.md) for Android, desktop, Windows or Linux ([português](how-to/build-a-client-app.pt-BR.md))
 - [Run paapeOS as a desktop application](how-to/run-the-desktop-client.md) on Linux, Windows and macOS: the shell in its own window, signed in by approval, services in windows of their own
 - [Try the television prototype](how-to/try-the-tv-prototype.md): build, open in a browser, pack, sign and install on a Samsung television
 - [Set up personal sections](how-to/set-up-personal-sections.md): finance, health, library and news, with who may see them
 - [Open the household to its people](how-to/open-the-household-to-its-people.md): each member's own messages, photos and decks, the house and the games, with buttons
+- [Play games](how-to/play-games.md): a RomM library with each person's saves, gaming computers woken and streamed with Sunshine and Moonlight, and what is still to be proved
 - [Set up e-mail, push and webhooks](how-to/set-up-communications.md): routes, quiet hours, digests, dead and uncertain deliveries
 - [Set up files](how-to/set-up-files.md): each person's folders and the shared ones, from a folder of the machine or an SMB 3 share, read only
 - [Follow your projects](how-to/follow-your-projects.md): roadmaps, tasks, pull requests and releases read from GitHub, Forgejo or Gitea, with what waits for you on top

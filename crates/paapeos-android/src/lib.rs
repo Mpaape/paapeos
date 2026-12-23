@@ -4,11 +4,14 @@ pub mod auth;
 pub mod authorities;
 pub mod bridge;
 pub mod entry;
+pub mod intent;
 pub mod links;
 pub mod page;
 pub mod place;
+pub mod streaming;
 pub mod update;
 pub mod vault;
+pub mod video;
 
 #[cfg(target_os = "android")]
 mod installer;

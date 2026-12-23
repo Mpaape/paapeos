@@ -2,10 +2,11 @@
 //! challenge (RFC 8555, section 8.4): a `TXT` record at
 //! `_acme-challenge.<name>`.
 //!
-//! This is the half of the ACME adapter that writes the record and sees it
-//! published; ordering the certificate is the other half.
+//! [`client`] orders the certificate and keeps it in files; the other
+//! modules write the record and see it published.
 
 pub mod acme_dns;
+pub mod client;
 pub mod cloudflare;
 pub mod dns01;
 pub mod rfc2136;

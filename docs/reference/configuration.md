@@ -574,7 +574,7 @@ A preset:
 | `container` | | `mp4` (with `+faststart`), `mkv` or `webm` (VP9 or AV1, Opus or no audio). Not for a thumbnail. |
 | `cpu_millis`, `memory_mb`, `disk_mb`, `gpus`, `timeout_minutes` | `2000`, `2048`, `10240`, `0`, `120` | What the task asks the scheduler for. |
 
-A job's source is a bundle of the pool (a tar archive by its SHA-256, which the agent finds in its bundle directory or a shared mount) and a file in it; the file is unpacked under `/work/in` and the result written to `/work/out`, kept as the task's artifact.
+A job's source is a bundle of the pool (a tar archive by its SHA-256, which the agent finds in its bundle directory or a shared mount, or downloads from the server) and a file in it; the file is unpacked under `/work/in` and the result written to `/work/out`, kept as the task's artifact.
 
 ### `[studio.games]`, `[[studio.games.engines]]` and `[[studio.games.projects]]`
 
@@ -611,10 +611,10 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | Key | Type | Required | Meaning |
 |---|---|---|---|
 | `id` | string | yes | Short and unique: lowercase letters, digits and hyphens. Names the service in the API and in the health history. |
-| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `kubernetes`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `jellyfin`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `traefik`, `caddy`, `sunshine`, `newpipe`, `web`. |
+| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `uptime-kuma`, `node-list`, `kubernetes`, `proxmox`, `libvirt`, `truenas`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `jellyfin`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `cert-manager`, `certificate-files`, `acme`, `traefik`, `caddy`, `cloudflared`, `frp`, `sunshine`, `newpipe`, `web`. |
 | `name` | string | no | What people see; the id when not given. |
-| `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default. |
-| `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`vaultwarden`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
+| `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default, and `libvirt` reads this machine without one. |
+| `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`node-list`, `cloudflared`, `libvirt`, `vaultwarden`, `sunshine`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
 | `runs_on` | string | no | Where it runs, in your own words; shown on the service map. |
 | `category` | string | no | When set, the service is also a tile on the Apps screen, in this group, if its `url` is a page to open (`http://` or `https://`); a source of files never is. |
 | `health_path` | string | no | Path (starting with `/`) asked to learn whether it answers; `url` itself when not given. |
@@ -624,11 +624,19 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 
 | Adapter | Option | Type | Default | Meaning |
 |---|---|---|---|---|
+| `truenas` | `username` | string | required | The user the API key in `token_file` belongs to. |
+| `truenas` | `ca_file` | path | none | CA of the certificate of the NAS. |
 | `alertmanager` | `filter` | list of strings | `[]` | Matchers passed to the API, e.g. `['severity=~"warning\|critical"']`. |
 | `alertmanager` | `ignore` | list of strings | `["Watchdog", "InfoInhibitor"]` | Alert names never shown. `[]` shows everything. |
 | `kubernetes` | `ca_file` | path | in-cluster CA | Certificate authority of the API server. |
 | `kubernetes` | `discover_ingresses` | boolean | `true` | List Ingress hosts as apps. |
 | `kubernetes` | `longhorn` | boolean | `false` | Read Longhorn volumes for the Storage screen. |
+| `proxmox` | `ca_file` | path | none | The certificate authority of the cluster (PEM), trusted besides the public ones. |
+| `proxmox` | `machines` | boolean | `true` | List the nodes as machines too; `false` when another source already does. |
+| `libvirt` | `uri` | string | `qemu:///system` | The connection to open on that machine, as `driver:///path`. |
+| `libvirt` | `socket` | path | `/run/libvirt/libvirt-sock-ro` | The read-only socket of this machine; not with `url`. |
+| `libvirt` | `cert_file`, `key_file` | path | none (required with `url`) | The client certificate and its key. |
+| `libvirt` | `ca_file` | path | none | Certificate authority of the server at `url`. |
 | `traefik` | `addresses` | list of strings | the IP in `url` | The addresses the proxy answers on, each an IP with or without a port. |
 | `traefik` | `sees_clients` | boolean | not known | Whether it sees each client's own address. Only `true` lets a reach be applied. |
 | `traefik` | `dynamic_dir` | absolute path | none | A directory its file provider watches, where a reach is applied. Without it paapeOS only reads. |
@@ -636,10 +644,22 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 | `caddy` | `addresses` | list of strings | the IP in `url` | The addresses the proxy answers on, each an IP with or without a port. |
 | `caddy` | `sees_clients` | boolean | not known | Whether it sees each client's own address. Only `true` lets a reach be applied. |
 | `caddy` | `username` | string | none | Sign in to what is in front of the admin API with this user (HTTP Basic); `token_file` holds the password. |
+| `cloudflared` | `machine` | IP address | the IP in `url` | The machine the daemon runs on: what its `localhost` means. |
+| `frp` | `username` | string | none | The user of the client's web server (HTTP Basic); `token_file` holds the password. |
+| `frp` | `machine` | IP address | the IP in `url` | The machine the client runs on: what its `127.0.0.1` means. |
 | `hf-hub` | `author` | string | none | Only this user's or organization's models. Required without `url`. |
 | `plex` | `player_url` | URL | the service's `url` | Where televisions and other players reach the media server: scheme, host and port, no path. |
 | `plex` | `player_apps` | string | [the known ones](adapters.md#plex) | The application to open on a kind of device, as `"tizen=<id>,android-tv=<id>"`; replaces the default of each platform it names. |
 | `qbittorrent` | `username` | string | none | Log in with this user; `token_file` holds the password. |
+| `acme` | `names` | list of strings | none (required) | The names of the certificate; `*.home.example.org` is a wildcard. |
+| `acme` | `agree_terms` | boolean | none (required) | `true` once you read the authority's terms of service. |
+| `acme` | `state_dir` | absolute path | none (required) | An existing directory for the key, the chain and the account, writable by the server. |
+| `acme` | `resolver` | `address[:port]` | none (required) | Asked whether the record can be seen before the authority looks. |
+| `acme` | `dns` | `rfc2136`, `cloudflare` or `acme-dns` | none (required) | Who writes the DNS record; `token_file` holds its secret. |
+| `acme` | `directory` | `https` address | Let's Encrypt's staging directory | The authority's ACME directory. |
+| `acme` | `contact` | string | none | An e-mail address for the authority. |
+| `acme` | `server`, `zone`, `key_name`, `algorithm` | string | none (required); `hmac-sha256` for `algorithm` | With `dns = "rfc2136"`: the DNS server, the zone and the TSIG key. |
+| `acme` | `username`, `subdomain` | string | none (required) | With `dns = "acme-dns"`: the account there; `url` is its server. |
 | `sunshine` | `mac` | string | none | The computer's hardware address, `aa:bb:cc:dd:ee:ff`; without it the computer cannot be woken. |
 | `sunshine` | `broadcast` | string | `255.255.255.255:9` | Where the magic packet goes: an IPv4 address, with or without a port. It does not leave a container or pod network ([adapter](adapters.md#sunshine)). |
 | `sunshine` | `apps` | list of strings | `[]` | The apps to offer, named as in Sunshine; they are declared, not read. |
@@ -657,8 +677,9 @@ The capabilities `machines`, `alerts`, `checks`, `cluster`, `volumes` and
 
 A source of files (`folder`, `smb`) is one person's (`options.person`) or
 shared with the people `options.readers` names ([ADR 36](../adr/0036-files.md)):
-nobody else reads it, operators included, and a service `url` of `smb`
-starts with `smb://` (every other adapter's with `http://` or `https://`).
+nobody else reads it, operators included. A service `url` of `smb` starts
+with `smb://` and one of `libvirt` with `tls://` (every other adapter's with
+`http://` or `https://`).
 
 An account that belongs to one person (an inbox: `matrix`; a photo
 library: `immich`) names that person in `options.person`: the name they

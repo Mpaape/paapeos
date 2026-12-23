@@ -1,0 +1,67 @@
+{
+  "MediaContainer": {
+    "size": 1,
+    "allowSync": false,
+    "identifier": "com.plexapp.plugins.library",
+    "mediaTagPrefix": "/system/bundle/media/flags/",
+    "mediaTagVersion": 1700000000,
+    "librarySectionID": 2,
+    "Metadata": [
+      {
+        "ratingKey": "800",
+        "key": "/library/metadata/800/children",
+        "guid": "plex://show/800",
+        "type": "show",
+        "title": "A Series",
+        "summary": "A house by the water.",
+        "index": 1,
+        "year": 2024,
+        "thumb": "/library/metadata/800/thumb/1766000000",
+        "art": "/library/metadata/800/art/1766000000",
+        "duration": 1440000,
+        "leafCount": 10,
+        "viewedLeafCount": 7,
+        "childCount": 2,
+        "addedAt": 1760000000,
+        "Guid": [
+          {
+            "id": "tmdb://55"
+          },
+          {
+            "id": "tvdb://12345"
+          }
+        ],
+        "librarySectionID": 2,
+        "OnDeck": {
+          "Metadata": {
+            "ratingKey": "812",
+            "key": "/library/metadata/812",
+            "parentRatingKey": "802",
+            "grandparentRatingKey": "800",
+            "guid": "plex://episode/812",
+            "type": "episode",
+            "title": "The Second One",
+            "grandparentTitle": "A Series",
+            "parentTitle": "Season 2",
+            "contentRating": "TV-PG",
+            "summary": "Somebody opens the door.",
+            "index": 3,
+            "parentIndex": 2,
+            "year": 2024,
+            "thumb": "/library/metadata/812/thumb/1766000000",
+            "art": "/library/metadata/800/art/1766000000",
+            "parentThumb": "/library/metadata/802/thumb/1766000000",
+            "grandparentThumb": "/library/metadata/800/thumb/1766000000",
+            "grandparentArt": "/library/metadata/800/art/1766000000",
+            "duration": 1440000,
+            "originallyAvailableAt": "2024-03-01",
+            "addedAt": 1766000000,
+            "updatedAt": 1766000100,
+            "viewOffset": 312000,
+            "librarySectionID": 2
+          }
+        }
+      }
+    ]
+  }
+}
