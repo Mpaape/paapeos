@@ -32,6 +32,7 @@ and their bodies are `paapeos_core::api::pool`:
 | `POST /api/v1/pool/attempts/start` | machine | may it run now? |
 | `POST /api/v1/pool/attempts/logs` | machine | output, in numbered chunks |
 | `POST /api/v1/pool/attempts/report` | machine | how it ended |
+| `GET /api/v1/pool/attempts/bundles/{digest}` | machine | an input bundle its current attempt names |
 | `POST /api/v1/pool/enrolments` | operator | a new enrolment token |
 | `GET /api/v1/pool/machines` | viewer | machines, connectivity, free capacity |
 | `POST .../machines/{id}/drain`, `PUT .../labels`, `DELETE .../{id}` | operator | drain, label, remove |

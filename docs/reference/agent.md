@@ -83,7 +83,7 @@ profile whose `phones` allows it run there.
 |---|---|---|
 | `--grace-seconds` | `10` | How long an attempt asked to stop (cancelled, or the agent stopping) has before it is killed. |
 | `--container-engine` | `auto` | `auto` (Podman if it answers, else Docker), `podman`, `docker` or `none`. |
-| `--bundles` | `bundles` in its directory | Where input bundles are looked up, as `sha256-<digest>.tar`. |
+| `--bundles` | `bundles` in its directory | Where input bundles are looked up, as `sha256-<digest>.tar`, before the server is asked for them. |
 | `--log-buffer-bytes` | `4194304` | The most output of one attempt kept while the server cannot be reached; the oldest is dropped first, and the output says how much. |
 
 ### `status`
@@ -308,7 +308,7 @@ The directory is `--dir`, else:
 | `updates.asked` | The run of security updates it last asked for. |
 | `work/` | One scratch directory per attempt, removed when it ends, and all of them when `run` starts. |
 | `secrets/` | One file per secret a task may name: `secrets/<name>`, its value with a trailing line break dropped. On Unix a file others can read is refused. |
-| `bundles/` | Input bundles, `sha256-<64 hex>.tar`. |
+| `bundles/` | Input bundles put there by hand, `sha256-<64 hex>.tar`; what the agent downloads is not kept. |
 
 ## What a task gets
 
@@ -333,11 +333,16 @@ agent's, which a task cannot override:
 | `PAAPEOS_GPUS` | the GPU devices it holds, by id |
 | `CUDA_VISIBLE_DEVICES`, `NVIDIA_VISIBLE_DEVICES` | the same devices, so it sees only those |
 
-**Inputs.** A bundle is looked up in the bundle directory by its SHA-256,
-hashed again, and unpacked only if it matches; otherwise the attempt is
-refused (`input_mismatch`) before anything runs, and the task fails. The
-server keeps and serves bundles, but this agent does not fetch them yet:
-they reach a machine through its bundle directory (a shared mount, say). A git input is fetched with the
+**Inputs.** A bundle is looked up in the bundle directory by its SHA-256
+(a shared mount, say); one that is not there is downloaded from the server
+with the machine's credential, within ten minutes and only while the
+attempt's lease holds. Either way it is hashed, and unpacked only if it
+matches; otherwise the attempt is refused (`input_mismatch`) before
+anything runs, and the task fails. A bundle the server does not have or
+does not send (a server older than the route answers 404, or it went away
+during the download) refuses the attempt as `input_unavailable`, and the
+task goes back to the queue, where that machine is left out for ten
+minutes unless its agent starts again. A git input is fetched with the
 machine's `git` (`https`, `http`, `ssh` or `git`), checked out at its full
 commit id, and the checkout is verified. An input's path, like a process's
 working directory, must stay inside the scratch directory: one that goes

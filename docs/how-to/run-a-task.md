@@ -96,11 +96,24 @@ fetched anywhere.
   ```
 
   The machine needs `git`, and access to the repository.
+- A directory of your computer:
+
+  ```sh
+  paapeos tasks run --profile tests --input-dir ./app#src --workdir src \
+    -- cargo test --locked
+  ```
+
+  What it holds is packed into a tar archive (links stay links; nothing is
+  left out, so leave build outputs and secrets elsewhere), sent to the
+  server if it does not have it, and unpacked on the machine, here under
+  `src`. The same content has the same digest and is sent once. Without
+  `#path` it is unpacked at the top of the scratch directory.
 - A bundle, a tar archive named by its SHA-256:
-  `--bundle sha256:<64 hex>` (or `#path` to unpack it under a path). The
-  agent looks it up as `sha256-<hex>.tar` in its bundle directory; the
-  agent does not fetch bundles from the server yet, so put them on a storage
-  the machines mount and start their agents with `--bundles` pointing there.
+  `--bundle sha256:<64 hex>` (or `#path`). Send one to the server with
+  `paapeos pool bundles add <file>`; the machine downloads it. An agent
+  looks first for `sha256-<hex>.tar` in its bundle directory, so bundles on
+  a storage the machines mount (start their agents with `--bundles`
+  pointing there) are not downloaded.
 
 ### Pass values and secrets
 

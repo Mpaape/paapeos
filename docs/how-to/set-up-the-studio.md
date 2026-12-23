@@ -131,9 +131,11 @@ kind = "thumbnail"
 max_height = 360
 ```
 
-A job's source is a bundle of the pool: a tar archive named by its SHA-256,
-found by the agent as `sha256-<digest>.tar` in its bundle directory (or a
-shared mount given to `paapeos-agent run --bundles`):
+A job's source is a bundle of the pool: a tar archive named by its SHA-256.
+The agent reads it as `sha256-<digest>.tar` in its bundle directory (or a
+shared mount given to `paapeos-agent run --bundles`), and downloads it from
+the server when it is not there (send it with
+`paapeos pool bundles add trip.tar`):
 
 ```sh
 tar -cf trip.tar trip/day1.mov
