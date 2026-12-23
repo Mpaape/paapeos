@@ -247,6 +247,8 @@ fn instead(shown: u32, title: &str, why: &Why, application: &str) {
         application
     };
     let heading = said(rules::elsewhere_words(why, application));
+    // Nothing was handed over: coming back to the front says nothing more.
+    HANDED.with(|handed| handed.borrow_mut().take());
     with(|app| {
         if app.shown == shown {
             told(app, heading, title, false);
