@@ -1,7 +1,9 @@
 //! The game libraries (ADR 26, ADR 50): read only, each under the time limit.
 
 use crate::{section, Service};
-use paapeos_core::games::{GameBrowse, GameQuery, GamesView, LibraryEntry, LibraryPage};
+use paapeos_core::games::{
+    Game, GameBrowse, GameQuery, GamesView, LibraryEntry, LibraryPage, PLAYED,
+};
 use paapeos_core::people::Asker;
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use paapeos_core::studio::photos::Thumbnail;
@@ -79,13 +81,40 @@ impl Service {
         }
     }
 
+    /// The game `id` of the library `service`, read now; `NotFound` when
+    /// there is no such library here.
+    pub(crate) async fn library_game(&self, service: &str, id: u64) -> ProviderResult<Game> {
+        let Some(library) = self
+            .providers
+            .games
+            .iter()
+            .find(|library| library.source == service)
+        else {
+            return Err(ProviderError::NotFound("no such game library".into()));
+        };
+        tokio::time::timeout(self.limit, library.game(id))
+            .await
+            .unwrap_or_else(|_| {
+                Err(ProviderError::Timeout(
+                    "the game library did not answer in time".into(),
+                ))
+            })
+    }
+
     /// Every configured game library, read now.
     pub async fn game_libraries(&self) -> GamesView {
         let reads = self.providers.games.iter().map(|library| async move {
+            let (held, played) = futures::future::join(
+                section(Some(library.library()), self.limit),
+                // One that keeps no such record is as one not configured.
+                section(Some(library.recently_played(PLAYED)), self.limit),
+            )
+            .await;
             LibraryEntry {
                 id: library.source.clone(),
                 name: library.name(),
-                library: section(Some(library.library()), self.limit).await,
+                library: held,
+                played,
             }
         });
         GamesView {

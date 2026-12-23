@@ -18,6 +18,7 @@ mod net;
 mod pictures;
 mod probe;
 mod requests;
+mod sent;
 mod this_tv;
 mod watch;
 
@@ -77,6 +78,8 @@ enum Place {
     Play(crate::games::Computer),
     /// A chosen console, on its way to being the one in the converter.
     Console(crate::consoles::Console),
+    /// A game sent here, asked about over what was on the screen.
+    Sent(paapeos_core::games::SentGame),
     /// The page of a series, a season, a film or an episode.
     Title {
         source: String,
@@ -248,6 +251,8 @@ enum Act {
     Playback(Control),
     /// Sign this television out: the question was answered.
     SignOut,
+    /// Play the game that was sent here.
+    Sent,
     /// What the hand-over screen offers.
     Watch(Position),
     /// A tile of the screen of a failure.
@@ -493,6 +498,7 @@ impl App {
             Place::House
                 | Place::Play(_)
                 | Place::Console(_)
+                | Place::Sent(_)
                 | Place::Media(MediaTarget::Film { .. } | MediaTarget::Here { .. })
         ) {
             return bands;
@@ -529,6 +535,7 @@ impl App {
             Place::Requests => "requests",
             Place::Games => "games",
             Place::Play(_) | Place::Console(_) => "play",
+            Place::Sent(_) => "sent",
             Place::Title { .. } => "title",
             Place::Details(_) => "details",
             Place::SignIn => "sign-in",
@@ -544,6 +551,8 @@ impl App {
         match self.place() {
             "sign-in" => "sign_in",
             "this-tv" => "this_tv",
+            // Part of playing, for who reads a report.
+            "sent" => "play",
             name => name,
         }
     }
@@ -813,6 +822,7 @@ impl App {
                 Act::Go(Place::Console(console.clone()))
             }
             Leads::Play(crate::games::Play::Title(title)) => Act::Say(games::open_title(title)),
+            Leads::Sent => Act::Sent,
             Leads::Nowhere => Act::Go(Place::Details(item.clone())),
         }
     }
@@ -889,6 +899,10 @@ fn show() {
             Place::Games => return games::show(app),
             Place::Play(computer) => return games::computer(app, computer),
             Place::Console(console) => return consoles::show(app, console),
+            Place::Sent(game) => {
+                sent::show(app, &game);
+                return None;
+            }
             Place::Title {
                 source,
                 item,
@@ -1082,6 +1096,7 @@ fn sign_out(app: &mut App, server: &str) {
     app.account.signed_in_as(Whoami::default());
     follow::forget();
     requests::forget();
+    sent::forget();
     app.query.clear();
     app.within = None;
     games::forget();
@@ -1666,6 +1681,7 @@ fn activate(at: Position) {
         Some(Act::Request(request)) => requests::submit(request),
         Some(Act::Retry) => show(),
         Some(Act::SignOut) => this_tv::sign_out(),
+        Some(Act::Sent) => sent::chosen(),
         Some(Act::Watch(at)) => watch::choose(at),
         Some(Act::Failure(action)) => failure::choose(action, at),
         Some(Act::Nothing) | None => {}
@@ -1706,6 +1722,7 @@ fn back() {
     if failure::close() {
         return;
     }
+    sent::declined();
     if with(|app| {
         matches!(
             app.history.current(),
@@ -1893,6 +1910,7 @@ fn start() {
     let settings_at_start = with(|app| app.settings.clone()).unwrap_or_default();
     ask_for_the_players_keys();
     spawn_local(tell_the_time());
+    spawn_local(sent::listen());
     show();
     // The checks are the diagnosis page's: nobody else waits for them.
     if !settings_at_start.start_at_diagnosis {
