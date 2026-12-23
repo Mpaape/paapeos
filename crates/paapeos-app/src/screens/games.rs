@@ -2,7 +2,8 @@
 //! many platforms first, then the platforms and the newest games; and what
 //! a search found. A game is a poster, with its cover when the library holds
 //! one, and leads to the game's page in its library. Below, the gaming
-//! computers (ADR 50): off, free or busy, with a button that wakes one and a
+//! computers (ADR 50): off, free or busy, with a button that wakes one, or
+//! gives it back, and a
 //! link to the page that says what to open to play; and the consoles behind
 //! a video converter (ADR 61), each with a button that chooses it and the
 //! input to choose on the television. The games are searched by name and
@@ -14,8 +15,12 @@
 use super::Texts;
 use paapeos_core::api::actions::OperationState;
 use paapeos_core::consoles::{ConverterEntry, ConvertersView, RESOLUTION, SCANLINES};
-use paapeos_core::games::{cover_path, Game, GameBrowse, GameQuery, GamesView, SentWhat};
-use paapeos_core::gaming::{ComputerEntry, ComputerStatus, ComputersView};
+use paapeos_core::games::{
+    cover_path, Game, GameBrowse, GameQuery, GamesView, SentWhat, Television,
+};
+use paapeos_core::gaming::{
+    ComputerEntry, ComputerStatus, ComputersView, GameComputer, GamesToPlay, Reason,
+};
 use paapeos_core::model::{Health, Module};
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{
@@ -269,8 +274,33 @@ fn status_cell(tx: &Texts, computer: &ComputerEntry) -> Cell {
     }
 }
 
-/// Wake a computer that does not answer, or stop waiting for one.
+/// Ends what `computer` streams, by its id and its name; `asks` first unless
+/// nobody but the reader started it.
+fn release_cell(tx: &Texts, id: &str, name: &str, asks: bool) -> Cell {
+    let give = |confirm: bool| {
+        let mut arguments = serde_json::json!({ "computer": id });
+        if confirm {
+            arguments["confirm"] = true.into();
+        }
+        Command::call("gaming_release", arguments)
+    };
+    let question = tx.t("games.release.ask").replace("{computer}", name);
+    Cell::Command {
+        label: tx.t("games.release.give_back"),
+        command: if asks {
+            give(true).confirmed(question)
+        } else {
+            give(false)
+        },
+    }
+}
+
+/// Wake a computer that does not answer, stop waiting for one, or give back
+/// one that streams.
 fn wake_cell(tx: &Texts, computer: &ComputerEntry) -> Cell {
+    if computer.may_release {
+        return release_cell(tx, &computer.id, &computer.name, !computer.yours);
+    }
     if !computer.may_wake {
         return Cell::Empty;
     }
@@ -289,6 +319,223 @@ fn wake_cell(tx: &Texts, computer: &ComputerEntry) -> Cell {
         label: tx.t(label),
         command: Command::call(action, serde_json::json!({ "computer": computer.id })),
     }
+}
+
+/// The games of the gaming computers: one poster for each, whichever
+/// computers have it, that says where it would be played now. Nothing
+/// without one.
+#[must_use]
+pub fn play_blocks(tx: &Texts, view: &GamesToPlay) -> Vec<Block> {
+    if view.games.is_empty() {
+        return Vec::new();
+    }
+    let cards = view.games.iter().map(|game| Card {
+        title: game.name.clone(),
+        subtitle: Some(game.text.clone()),
+        image: game.cover.clone(),
+        target: Some(Target::GamePlay {
+            game: game.id.clone(),
+            computer: None,
+        }),
+        ..Card::default()
+    });
+    vec![Block::Cards {
+        title: tx.t("games.choice.title"),
+        style: CardStyle::Poster,
+        cards: cards.collect(),
+    }]
+}
+
+/// Where a person reads how to pair a device.
+const PAIRING_GUIDE: &str = concat!(
+    env!("CARGO_PKG_REPOSITORY"),
+    "/blob/main/docs/how-to/play-games.md#pair-each-device-once"
+);
+
+/// One game of the gaming computers (`Target::GamePlay`): where it is played
+/// and why, playing it, giving the computer back, a button for each
+/// television, and the other computers that have it.
+#[must_use]
+pub fn game_play(tx: &Texts, page: &crate::play::PlayPage) -> Screen {
+    let tile = &page.tile;
+    let about = tile
+        .computer
+        .as_ref()
+        .and_then(|id| tile.computers.iter().find(|one| one.id == *id));
+    let name = about.map_or("", |one| one.name.as_str());
+    let fill = |key: &str| {
+        tx.t(key)
+            .replace("{computer}", name)
+            .replace("{program}", &page.program)
+            .replace("{app}", &page.app)
+    };
+    let place = |computer: Option<String>| Target::GamePlay {
+        game: tile.id.clone(),
+        computer,
+    };
+    let notice = |tone, text: String, detail| Block::Notice {
+        title: String::new(),
+        tone,
+        text,
+        detail,
+        code: None,
+    };
+    let mut blocks = Vec::new();
+    if let Some((state, detail)) = &page.latest {
+        blocks.push(sent_notice(*state, detail));
+    }
+    blocks.push(if page.asleep {
+        notice(Tone::Failed, fill("games.choice.asleep"), None)
+    } else if page.ready {
+        notice(Tone::Good, tile.text.clone(), Some(fill("games.play.app")))
+    } else if tile.reason.takes() {
+        notice(Tone::Empty, tile.text.clone(), None)
+    } else {
+        notice(Tone::Failed, tile.text.clone(), None)
+    });
+    let mut rows = Vec::new();
+    let mut row = |text: &str, cell| rows.push(vec![Cell::text(fill(text)), cell]);
+    if let Some(computer) = about {
+        if page.ready {
+            let open = Cell::Link {
+                text: fill("games.choice.open"),
+                url: play_path(&computer.id, Some(computer.app)),
+            };
+            row("games.send.here", open);
+        } else if tile.reason.takes() && tile.reason != Reason::Waking {
+            let arguments = serde_json::json!({ "game": tile.id, "computer": computer.id });
+            let play = Cell::Command {
+                label: fill(if tile.reason == Reason::Off {
+                    "games.choice.wake_and_play"
+                } else {
+                    "games.choice.play"
+                }),
+                command: Command::call("gaming_play", arguments)
+                    .then(place(Some(computer.id.clone()))),
+            };
+            row("games.send.here", play);
+        }
+        if tile.reason == Reason::Waking && page.may_stop {
+            let arguments = serde_json::json!({ "computer": computer.id });
+            let stop = Cell::Command {
+                label: tx.t("games.computer.stop"),
+                command: Command::call("gaming_wake_cancel", arguments),
+            };
+            row("games.computer.sent_note", stop);
+        }
+        if page.pairing {
+            let guide = Cell::Link {
+                text: tx.t("games.pairing.guide"),
+                url: PAIRING_GUIDE.to_string(),
+            };
+            row("games.pairing.hint", guide);
+        }
+        if computer.may_release {
+            let give = release_cell(tx, &computer.id, &computer.name, page.asks);
+            row("games.release.why", give);
+        }
+    }
+    // Whoever is signed in there may do what the reader may not.
+    let mut arguments = serde_json::json!({ "play": tile.id });
+    let mut then = place(None);
+    if let Some(computer) = about.filter(|_| page.named) {
+        arguments["source"] = computer.id.clone().into();
+        then = place(Some(computer.id.clone()));
+    }
+    rows.extend(television_rows(tx, &page.televisions, &arguments, &then));
+    if !rows.is_empty() {
+        blocks.push(Block::Table {
+            title: tx.t("games.send.where"),
+            note: (!page.televisions.is_empty()).then(|| tx.t("games.send.note")),
+            columns: vec![Column::text(String::new()), Column::text(String::new())],
+            rows,
+        });
+    }
+    if tile.computers.len() > 1 {
+        blocks.push(change_block(tx, &tile.computers, name, &place));
+    }
+    Screen {
+        module: Module::Apps,
+        title: tile.name.clone(),
+        blocks,
+    }
+}
+
+/// Every computer that has a game, and a way to change to each of the others.
+fn change_block(
+    tx: &Texts,
+    computers: &[GameComputer],
+    current: &str,
+    place: &dyn Fn(Option<String>) -> Target,
+) -> Block {
+    let rows = computers.iter().map(|one| {
+        vec![
+            Cell::text(one.name.clone()),
+            Cell::text(one.text.clone()),
+            if one.name == current {
+                Cell::text(tx.t("games.choice.this_one"))
+            } else {
+                Cell::Open {
+                    text: tx.t("games.choice.use").replace("{computer}", &one.name),
+                    target: place(Some(one.id.clone())),
+                }
+            },
+        ]
+    });
+    Block::Table {
+        title: tx.t("games.choice.change"),
+        note: None,
+        columns: vec![
+            Column::text(tx.t("games.col.computer")),
+            Column::text(tx.t("games.col.state")),
+            Column::text(String::new()),
+        ],
+        rows: rows.collect(),
+    }
+}
+
+/// What became of the last time something was sent to a television.
+fn sent_notice(state: OperationState, detail: &str) -> Block {
+    Block::Notice {
+        title: String::new(),
+        tone: match state {
+            OperationState::Succeeded => Tone::Good,
+            OperationState::Requested | OperationState::Running => Tone::Empty,
+            _ => Tone::Failed,
+        },
+        text: detail.to_string(),
+        detail: None,
+        code: None,
+    }
+}
+
+/// A button for each television: `arguments` of `games_send` say what is
+/// sent, and `then` is the page that tells what became of it.
+fn television_rows(
+    tx: &Texts,
+    televisions: &[Television],
+    arguments: &serde_json::Value,
+    then: &Target,
+) -> Vec<Vec<Cell>> {
+    let row = |television: &Television| {
+        let mut arguments = arguments.clone();
+        arguments["television"] = television.id.clone().into();
+        // Two televisions may have one name: when each was used tells them
+        // apart.
+        let used = tx
+            .t("games.send.last_used")
+            .replace("{when}", &format::timestamp(&television.last_used_at));
+        vec![
+            Cell::text(used),
+            Cell::Command {
+                label: tx
+                    .t("games.send.play_on")
+                    .replace("{television}", &television.name),
+                command: Command::call("games_send", arguments).then(then.clone()),
+            },
+        ]
+    };
+    televisions.iter().map(row).collect()
 }
 
 /// The computers' block: one row per app of each, with a way to a
@@ -597,13 +844,14 @@ fn state_block(tx: &Texts, entry: &ConverterEntry, changes: bool) -> Block {
     }
 }
 
-/// The libraries, the computers and the consoles, without the screen around
-/// them. A house with computers or consoles and no library is not told to
+/// What was played last, the games of the computers, the libraries, the
+/// computers and the consoles, without the screen around them. A house with computers or consoles and no library is not told to
 /// configure one.
 #[must_use]
 pub fn section_blocks(
     tx: &Texts,
     view: &GamesView,
+    play: &GamesToPlay,
     computers: &ComputersView,
     consoles: &ConvertersView,
     sends: bool,
@@ -617,8 +865,11 @@ pub fn section_blocks(
     // Without a library there is nothing to search.
     if !view.libraries.is_empty() {
         let mut first = played_blocks(tx, view, sends);
+        first.extend(play_blocks(tx, play));
         first.extend(search_blocks(tx, &GameQuery::default()));
         blocks.splice(0..0, first);
+    } else {
+        blocks.splice(0..0, play_blocks(tx, play));
     }
     blocks.extend(computers_blocks(tx, computers, sends));
     blocks.extend(consoles_blocks(tx, consoles));
@@ -631,6 +882,7 @@ pub fn section_blocks(
 pub fn games(
     tx: &Texts,
     view: &GamesView,
+    play: &GamesToPlay,
     computers: &ComputersView,
     consoles: &ConvertersView,
     sends: bool,
@@ -638,7 +890,7 @@ pub fn games(
     Screen {
         module: Module::Apps,
         title: tx.t("games.title"),
-        blocks: section_blocks(tx, view, computers, consoles, sends),
+        blocks: section_blocks(tx, view, play, computers, consoles, sends),
     }
 }
 
@@ -693,17 +945,7 @@ pub fn play(tx: &Texts, play: &crate::gaming::Play) -> Screen {
 pub fn game_send(tx: &Texts, page: &crate::games_send::SendPage) -> Screen {
     let mut blocks = Vec::new();
     if let Some((state, detail)) = &page.latest {
-        blocks.push(Block::Notice {
-            title: String::new(),
-            tone: match state {
-                OperationState::Succeeded => Tone::Good,
-                OperationState::Requested | OperationState::Running => Tone::Empty,
-                _ => Tone::Failed,
-            },
-            text: detail.clone(),
-            detail: None,
-            code: None,
-        });
+        blocks.push(sent_notice(*state, detail));
     }
     let (title, here) = match &page.what {
         SentWhat::Computer { id, name, app } => {
@@ -729,36 +971,19 @@ pub fn game_send(tx: &Texts, page: &crate::games_send::SendPage) -> Screen {
     // A game without a page people can open is only sent.
     let here = here.map(|here| vec![Cell::text(tx.t("games.send.here")), here]);
     let mut rows: Vec<_> = here.into_iter().collect();
-    rows.extend(page.televisions.iter().map(|television| {
-        let mut arguments = serde_json::json!({
-            "source": page.source,
-            "television": television.id,
-        });
-        if let Some(game) = page.game {
-            arguments["game"] = game.into();
-        }
-        if let Some(app) = page.app {
-            arguments["app"] = app.into();
-        }
-        // Two televisions may have one name: when each was used tells them
-        // apart.
-        let used = tx
-            .t("games.send.last_used")
-            .replace("{when}", &format::timestamp(&television.last_used_at));
-        vec![
-            Cell::text(used),
-            Cell::Command {
-                label: tx
-                    .t("games.send.play_on")
-                    .replace("{television}", &television.name),
-                command: Command::call("games_send", arguments).then(Target::GameSend {
-                    source: page.source.clone(),
-                    game: page.game,
-                    app: page.app,
-                }),
-            },
-        ]
-    }));
+    let mut arguments = serde_json::json!({ "source": page.source });
+    if let Some(game) = page.game {
+        arguments["game"] = game.into();
+    }
+    if let Some(app) = page.app {
+        arguments["app"] = app.into();
+    }
+    let then = Target::GameSend {
+        source: page.source.clone(),
+        game: page.game,
+        app: page.app,
+    };
+    rows.extend(television_rows(tx, &page.televisions, &arguments, &then));
     blocks.push(Block::Table {
         title: tx.t("games.send.where"),
         note: Some(tx.t(if page.televisions.is_empty() {
@@ -1050,7 +1275,8 @@ mod tests {
         };
         // Consoles and no library: no notice about the library.
         let none = (GamesView::default(), ComputersView::default());
-        let blocks = section_blocks(&tx, &none.0, &none.1, &view, false);
+        let play = GamesToPlay::default();
+        let blocks = section_blocks(&tx, &none.0, &play, &none.1, &view, false);
         let [Block::Table { rows, .. }] = blocks.as_slice() else {
             panic!("one table: {blocks:?}");
         };
@@ -1249,6 +1475,7 @@ mod tests {
         let blocks = section_blocks(
             &tx,
             &GamesView::default(),
+            &GamesToPlay::default(),
             &view(computer(ComputerStatus::Off)),
             &ConvertersView::default(),
             false,

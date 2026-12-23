@@ -381,6 +381,14 @@ struct ComputerArgument {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ReleaseArguments {
+    computer: String,
+    #[serde(default)]
+    confirm: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SelectArguments {
     converter: String,
     console: String,
@@ -511,6 +519,30 @@ struct DeliveryArgument {
     id: u64,
 }
 
+/// How an action on a gaming computer that nothing follows ended: `done`
+/// says it when it succeeded.
+fn gaming_ended(answer: crate::gaming::GamingAnswer, done: Option<String>) -> Result<Ran, Refused> {
+    let result = Some(json_of(&answer.event));
+    let (state, detail) = match answer.event.outcome {
+        AuditOutcome::Succeeded => (OperationState::Succeeded, done),
+        AuditOutcome::Failed(reason) => (OperationState::Failed, Some(reason)),
+        AuditOutcome::Refused(reason) => {
+            let (kind, needs) = answer.refusal.unwrap_or((ErrorKind::Forbidden, ""));
+            let mut body = ErrorBody::new(kind, reason);
+            if !needs.is_empty() {
+                body = body.needs(needs);
+            }
+            return Err(Refused { body, result });
+        }
+        _ => (OperationState::Uncertain, None),
+    };
+    Ok(Ran {
+        state,
+        detail,
+        result,
+    })
+}
+
 impl Service {
     /// With `follow` for restarts, instead of [`Follow::default`].
     #[must_use]
@@ -583,6 +615,9 @@ impl Service {
                 .subtitles
                 .iter()
                 .any(|provider| provider.subtitle_id().is_some())
+        } else if id == GAMING_RELEASE {
+            let mut computers = self.providers.gaming.iter();
+            computers.any(|one| one.provider.can_release())
         } else if id.starts_with("gaming_") {
             !self.providers.gaming.is_empty()
         } else if id == GAMES_SEND {
@@ -856,6 +891,8 @@ impl Service {
             MEDIA_SUBTITLE => self.run_media_subtitle(actor, arguments, lang).await,
             REPORTS_SOLVE => self.run_reports_solve(actor, &arguments).await,
             GAMING_WAKE | GAMING_WAKE_CANCEL => self.run_gaming(asker, &spec.id, arguments).await,
+            GAMING_PLAY => self.run_gaming_play(asker, arguments, lang).await,
+            GAMING_RELEASE => self.run_gaming_release(asker, arguments, lang).await,
             GAMES_SEND => self.run_games_send(asker, arguments, lang).await,
             CONSOLES_SELECT | CONSOLES_SET | CONSOLES_RESTORE => {
                 self.run_consoles(asker, &spec.id, arguments).await
@@ -1378,37 +1415,55 @@ impl Service {
             self.gaming_wake_cancel(asker, &which.computer).await
         }
         .map_err(|error| self.not_carried_out(error))?;
-        let result = Some(json_of(&answer.event));
-        let (state, detail) = match &answer.event.outcome {
-            AuditOutcome::Succeeded if wakes => (
-                OperationState::Running,
-                Some(
-                    "the wake-up packet was sent: waiting for the streaming service to answer"
-                        .to_string(),
-                ),
-            ),
-            AuditOutcome::Succeeded => (
-                OperationState::Succeeded,
-                Some(crate::gaming::CANCELLED.to_string()),
-            ),
-            AuditOutcome::Failed(reason) => (OperationState::Failed, Some(reason.clone())),
-            AuditOutcome::Refused(reason) => {
-                let (kind, needs) = answer.refusal.unwrap_or((ErrorKind::Forbidden, ""));
-                let body = ErrorBody::new(kind, reason.clone());
-                let body = if needs.is_empty() {
-                    body
-                } else {
-                    body.needs(needs)
-                };
-                return Err(Refused { body, result });
-            }
-            _ => (OperationState::Uncertain, None),
-        };
-        Ok(Ran {
-            state,
-            detail,
-            result,
-        })
+        if wakes && answer.event.outcome == AuditOutcome::Succeeded {
+            let sent = "the wake-up packet was sent: waiting for the streaming service to answer";
+            return Ok(Ran {
+                state: OperationState::Running,
+                detail: Some(sent.to_string()),
+                result: Some(json_of(&answer.event)),
+            });
+        }
+        gaming_ended(answer, Some(crate::gaming::CANCELLED.to_string()))
+    }
+
+    /// Chooses the computer for a game and makes it ready (ADR 50): the use
+    /// case decides who may, wakes and audits; the wait ends the operation.
+    async fn run_gaming_play(
+        &self,
+        asker: &Asker,
+        arguments: Map<String, Value>,
+        lang: &str,
+    ) -> Result<Ran, Refused> {
+        let request: crate::play::PlayRequest = read(&arguments)?;
+        let lang = Lang::parse(lang).unwrap_or(Lang::En);
+        let (answer, chosen) = self
+            .play_game(asker, &request, lang)
+            .await
+            .map_err(|error| self.not_carried_out(error))?;
+        match chosen {
+            Some((chosen, state)) => Ok(Ran {
+                state,
+                detail: Some(chosen.text.clone()),
+                result: Some(json_of(&chosen)),
+            }),
+            None => gaming_ended(answer, None),
+        }
+    }
+
+    /// Ends what a gaming computer streams (ADR 50).
+    async fn run_gaming_release(
+        &self,
+        asker: &Asker,
+        arguments: Map<String, Value>,
+        lang: &str,
+    ) -> Result<Ran, Refused> {
+        let which: ReleaseArguments = read(&arguments)?;
+        let lang = Lang::parse(lang).unwrap_or(Lang::En);
+        let (answer, said) = self
+            .release_computer(asker, &which.computer, which.confirm, lang)
+            .await
+            .map_err(|error| self.not_carried_out(error))?;
+        gaming_ended(answer, Some(said))
     }
 
     /// Sends a game to a television (ADR 50): the use case decides who may,
@@ -1425,17 +1480,8 @@ impl Service {
             .games_send(asker, &request, lang)
             .await
             .map_err(|error| self.not_carried_out(error))?;
-        if let AuditOutcome::Refused(reason) = &answer.event.outcome {
-            let (kind, needs) = answer.refusal.unwrap_or((ErrorKind::Forbidden, ""));
-            let body = ErrorBody::new(kind, reason.clone());
-            return Err(Refused {
-                body: if needs.is_empty() {
-                    body
-                } else {
-                    body.needs(needs)
-                },
-                result: Some(json_of(&answer.event)),
-            });
+        if matches!(answer.event.outcome, AuditOutcome::Refused(_)) {
+            return gaming_ended(answer, None);
         }
         Ok(Ran {
             state: OperationState::Running,

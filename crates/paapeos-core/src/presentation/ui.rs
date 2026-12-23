@@ -847,6 +847,15 @@ pub enum Target {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         app: Option<usize>,
     },
+    /// One game of the gaming computers (ADR 50): the computer it is played
+    /// on and why, the others that have it, and the way to the player.
+    GamePlay {
+        /// The game, by the id of its tile.
+        game: String,
+        /// The computer the reader chose; the best one when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer: Option<String>,
+    },
     /// The files of the reader's sources whose name holds a text
     /// (ADR 36).
     FileSearch {
@@ -967,6 +976,7 @@ impl Target {
             | Target::GameLibrary { .. }
             | Target::Converter { .. }
             | Target::GameSend { .. }
+            | Target::GamePlay { .. }
             // What is for every device of the house (ADR 59), and what
             // `/trust` tells even to who is not signed in (ADR 33).
             | Target::Programs

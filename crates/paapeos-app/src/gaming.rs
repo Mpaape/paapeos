@@ -11,9 +11,9 @@
 
 use crate::actions::Operations;
 use crate::household::GAMES;
-use crate::{section, ActionError, Admission, Service};
+use crate::{ActionError, Admission, Service};
 use paapeos_core::api::actions::{ErrorKind, OperationId, OperationState};
-use paapeos_core::gaming::{ComputerEntry, ComputerStatus, ComputersView, GamingComputer};
+use paapeos_core::gaming::{ComputerStatus, ComputersView, GamingComputer};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
 use paapeos_core::people::Asker;
 use paapeos_core::ports::{AuditLog, Sourced};
@@ -43,6 +43,16 @@ struct Wait {
     operation: Option<String>,
     actor: String,
     cancel: Notify,
+    /// Other operations that wait for the same computer.
+    joined: Mutex<Vec<String>>,
+}
+
+/// Whether an operation waits for a wake-up with whoever asked for it.
+pub(crate) enum Joining {
+    /// It ends when the wait does.
+    Waits,
+    /// Nothing is waited for any more.
+    Over,
 }
 
 impl Wakes {
@@ -52,8 +62,25 @@ impl Wakes {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn waiting(&self, computer: &str) -> bool {
+    pub(crate) fn waiting(&self, computer: &str) -> bool {
         self.lock().contains_key(computer)
+    }
+
+    /// Has the operation of the call that runs wait for `computer` too.
+    pub(crate) fn join(&self, computer: &str) -> Joining {
+        let waits = self.lock();
+        let Some(wait) = waits.get(computer) else {
+            return Joining::Over;
+        };
+        if let Some(operation) = crate::actions::operation_now() {
+            if wait.operation.as_ref() != Some(&operation) {
+                wait.joined
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(operation);
+            }
+        }
+        Joining::Waits
     }
 
     /// Takes the computer's one place, unless it is taken.
@@ -66,6 +93,7 @@ impl Wakes {
                         operation: crate::actions::operation_now(),
                         actor: actor.to_string(),
                         cancel: Notify::new(),
+                        joined: Mutex::default(),
                     }))
                     .clone(),
             ),
@@ -147,9 +175,17 @@ impl Ending {
         if let Err(error) = self.audit.record(event).await {
             detail = format!("{detail} (this end could not be audited: {error})");
         }
-        if let Some(id) = wait.operation.as_deref().and_then(OperationId::parse) {
-            self.operations
-                .set(&id, state, Some(detail), None, time::now_unix());
+        let joined = wait
+            .joined
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        for id in wait.operation.iter().chain(&joined) {
+            if let Some(id) = OperationId::parse(id) {
+                let detail = Some(detail.clone());
+                self.operations
+                    .set(&id, state, detail, None, time::now_unix());
+            }
         }
     }
 }
@@ -218,7 +254,7 @@ impl Service {
 
     /// Whether `asker` may wake the computer `id` or stop waiting for it: an
     /// operator, or a person a rule of `[access]` lets act on it.
-    fn may_wake(&self, asker: &Asker, id: &str) -> bool {
+    pub(crate) fn may_wake(&self, asker: &Asker, id: &str) -> bool {
         let Some(actor) = asker.principal() else {
             return false;
         };
@@ -227,30 +263,6 @@ impl Service {
                 && self.granted_to_act(id, Capability::GamingComputers)
                 && self.household_shows(asker, GAMES));
         allowed && self.operates(id, Capability::GamingComputers)
-    }
-
-    async fn read_computers(&self, asker: Option<&Asker>) -> ComputersView {
-        let reads = self.providers.gaming.iter().map(|source| async move {
-            let computer = &source.provider;
-            let id = source.source.clone();
-            ComputerEntry {
-                name: computer.name(),
-                address: computer.address(),
-                program: computer.program(),
-                apps: computer.apps().into_iter().map(|app| app.name).collect(),
-                state: section(Some(computer.state()), self.limit).await,
-                may_wake: computer.can_wake()
-                    && self.audit_log.is_some()
-                    && asker.is_some_and(|asker| self.may_wake(asker, &id)),
-                waking: self.wakes.waiting(&id),
-                may_release: false,
-                yours: false,
-                id,
-            }
-        });
-        ComputersView {
-            computers: futures::future::join_all(reads).await,
-        }
     }
 
     /// Every gaming computer, read now, with nothing anyone may do.
@@ -416,25 +428,35 @@ impl Service {
     /// cannot be written (if the `requested` one cannot, nothing was sent).
     pub async fn gaming_wake(&self, asker: &Asker, id: &str) -> Result<GamingAnswer, ActionError> {
         let admitted = self.admit_gaming(asker, WAKE_AUDIT, id).await?;
+        self.wake_now(&admitted, asker, id).await
+    }
+
+    /// The wake-up of an attempt that passed the caller's limit.
+    pub(crate) async fn wake_now(
+        &self,
+        admitted: &Admitted,
+        asker: &Asker,
+        id: &str,
+    ) -> Result<GamingAnswer, ActionError> {
         if let Some((kind, needs, reason)) = self.gaming_refusal(asker, id) {
-            return self.refuse_gaming(&admitted, kind, needs, reason).await;
+            return self.refuse_gaming(admitted, kind, needs, reason).await;
         }
         let Some(computer) = self.computer(id).map(|one| one.provider.clone()) else {
             let reason = "there is no such gaming computer".to_string();
             return self
-                .refuse_gaming(&admitted, ErrorKind::NotFound, "computer", reason)
+                .refuse_gaming(admitted, ErrorKind::NotFound, "computer", reason)
                 .await;
         };
         if !computer.can_wake() {
             let reason = format!("{id} has no hardware address configured: set options.mac");
             return self
-                .refuse_gaming(&admitted, ErrorKind::NotConfigured, "options.mac", reason)
+                .refuse_gaming(admitted, ErrorKind::NotConfigured, "options.mac", reason)
                 .await;
         }
         let Some(wait) = self.wakes.begin(id, &admitted.actor.name) else {
             let reason = format!("a wake-up of {id} is already being waited for");
             return self
-                .refuse_gaming(&admitted, ErrorKind::Conflict, "computer", reason)
+                .refuse_gaming(admitted, ErrorKind::Conflict, "computer", reason)
                 .await;
         };
         let mut place = Place {
@@ -443,7 +465,7 @@ impl Service {
             wait: Some(wait),
         };
         self.record_gaming(
-            &admitted,
+            admitted,
             AuditOutcome::Requested,
             "the request could not be recorded, so nothing was sent",
         )
@@ -455,7 +477,7 @@ impl Service {
         };
         let done = self
             .record_gaming(
-                &admitted,
+                admitted,
                 outcome,
                 "the packet was handled but its result could not be recorded",
             )
@@ -542,6 +564,18 @@ pub(crate) struct Admitted {
     action: &'static str,
     pub(crate) target: String,
     pub(crate) audit: Arc<dyn AuditLog>,
+}
+
+impl Admitted {
+    /// The same attempt, for the part of it that `action` names.
+    pub(crate) fn to(&self, action: &'static str) -> Admitted {
+        Admitted {
+            actor: self.actor.clone(),
+            action,
+            target: self.target.clone(),
+            audit: self.audit.clone(),
+        }
+    }
 }
 
 #[cfg(test)]
