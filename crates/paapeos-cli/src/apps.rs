@@ -206,6 +206,7 @@ fn asked_for(ctx: &Ctx<'_>, manifest: &Manifest) -> Vec<Line> {
 async fn grant_what_is_shown(
     client: &Client,
     endpoint: &str,
+    service: Option<&String>,
     disabled: bool,
     yes: bool,
     ctx: &mut Ctx<'_>,
@@ -218,6 +219,8 @@ async fn grant_what_is_shown(
     let mut installed = client
         .install_app(&InstallRequest {
             endpoint: Some(endpoint.to_string()),
+            // The server says that it is only for a native app.
+            service: service.cloned(),
             disabled: true,
             ..InstallRequest::default()
         })
@@ -354,7 +357,9 @@ pub(crate) async fn app(
             yes,
         } => {
             if let (Some(endpoint), true) = (endpoint, grant_args.all) {
-                let installed = grant_what_is_shown(client, endpoint, *disabled, *yes, ctx).await?;
+                let service = service.as_ref();
+                let installed =
+                    grant_what_is_shown(client, endpoint, service, *disabled, *yes, ctx).await?;
                 return said_installed(ctx, &installed);
             }
             let manifest = manifest.as_deref().map(read_manifest).transpose()?;

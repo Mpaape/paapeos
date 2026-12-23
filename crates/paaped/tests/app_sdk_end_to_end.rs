@@ -83,6 +83,10 @@ async fn grant_all_asks_and_the_new_app_knows_who_asks(hello: &Path, work: &Path
     let install = ["app", "install", "--endpoint", &url, "--grant-all"];
     let refused = cli(&lab, work, &install).await.unwrap_err();
     assert!(refused.to_string().contains("--yes"), "{refused}");
+    // What does not fit an app over HTTP is refused, not left out.
+    let native = [&install[..], &["--yes", "--service", "player"]].concat();
+    let refused = cli(&lab, work, &native).await.unwrap_err();
+    assert!(refused.to_string().contains("native app"), "{refused}");
     assert!(lab.operator.installed_apps().await.unwrap().apps.is_empty());
 
     let said = cli(&lab, work, &[&install[..], &["--yes"]].concat())
