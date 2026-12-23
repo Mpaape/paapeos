@@ -133,7 +133,7 @@ nodes = ["nas=http://192.0.2.11:9100", "printer=tcp://192.0.2.20:631"]
 | `nodes` | From 1 to 64 entries of the form `name=address`, each name and address once, with no user or password |
 | `http://`, `https://` | A `node_exporter`, read directly: `GET <address>/metrics` |
 | `tcp://host:port` | Only asked whether the port answers |
-| Machines | `node_uname_info`, `node_cpu_seconds_total`, `node_memory_MemTotal_bytes`, `node_memory_MemAvailable_bytes`, `node_filesystem_size_bytes`, `node_filesystem_avail_bytes` |
+| Machines | The name the list gives, and `node_cpu_seconds_total`, `node_memory_MemTotal_bytes`, `node_memory_MemAvailable_bytes`, `node_filesystem_size_bytes`, `node_filesystem_avail_bytes` |
 | Pools | `node_zfs_zpool_state`, when the exporter has the ZFS collector |
 | Versions | Tried on `node_exporter` 1.13.1 |
 

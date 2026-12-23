@@ -626,6 +626,8 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 |---|---|---|---|---|
 | `alertmanager` | `filter` | list of strings | `[]` | Matchers passed to the API, e.g. `['severity=~"warning\|critical"']`. |
 | `alertmanager` | `ignore` | list of strings | `["Watchdog", "InfoInhibitor"]` | Alert names never shown. `[]` shows everything. |
+| `uptime-kuma` | `username` | string | empty | Only while no API key was ever made there: the login's user; `token_file` holds its password. |
+| `node-list` | `nodes` | list of strings | none (required) | The machines, from 1 to 64, each `name=address`: `http://` or `https://` for a `node_exporter`, `tcp://host:port` for a port that only has to answer. |
 | `kubernetes` | `ca_file` | path | in-cluster CA | Certificate authority of the API server. |
 | `kubernetes` | `discover_ingresses` | boolean | `true` | List Ingress hosts as apps. |
 | `kubernetes` | `longhorn` | boolean | `false` | Read Longhorn volumes for the Storage screen. |
