@@ -292,11 +292,7 @@ pub fn place(
         .into_iter()
         .map(|computer| computer_item(computer, tr))
         .collect();
-    bands.extend(row(
-        tr.where_to_play,
-        Shape::Computer,
-        places,
-    ));
+    bands.extend(row(tr.where_to_play, Shape::Computer, places));
     // What else the screen holds: why a library is not there, tiles that
     // are not games, and tables such as the consoles of the house. The
     // platforms of a library, which come after its count, are left out.
@@ -364,8 +360,9 @@ pub fn home_row(games: &Screen, playable: Option<&Screen>, tr: Tr) -> Option<Ban
 pub fn open_title(title: &Title, device: Device, tr: Tr) -> Result<&str, String> {
     match (device, &title.address) {
         (Device::Android, Some(address)) => Ok(address),
-        (Device::Android, None) | (Device::Tizen | Device::Browser, _) => Err(tr.game_does_not_open_on_this
-        .replace("{game}", &title.name)),
+        (Device::Android, None) | (Device::Tizen | Device::Browser, _) => {
+            Err(tr.game_does_not_open_on_this.replace("{game}", &title.name))
+        }
     }
 }
 
@@ -380,12 +377,9 @@ pub fn link_refused(tr: Tr) -> &'static str {
 #[must_use]
 pub fn link_opened(opened: bool, video: Option<&str>, tr: Tr) -> String {
     match (opened, video) {
-        (true, Some(name)) => {
-            tr.opening_the_video_in_app.replace("{app}", name)
-        }
+        (true, Some(name)) => tr.opening_the_video_in_app.replace("{app}", name),
         (true, None) => tr.opening_another_application.to_owned(),
-        (false, _) => tr.no_application_on_this_television_opens
-        .to_owned(),
+        (false, _) => tr.no_application_on_this_television_opens.to_owned(),
     }
 }
 
@@ -486,19 +480,16 @@ pub fn told(computer: &Computer, step: &Step, woke: bool, tr: Tr) -> Told {
         }
         Step::NotAllowed => (
             named(tr.computer_is_off),
-            tr.this_television_may_not_wake_it
-            .to_owned(),
+            tr.this_television_may_not_wake_it.to_owned(),
         ),
         Step::Asleep(why) => (
             named(tr.computer_did_not_wake_up),
             if why.is_empty() {
-                tr.try_again_or_turn_it_on
-                .to_owned()
+                tr.try_again_or_turn_it_on.to_owned()
             } else {
                 why.clone()
             },
         ),
-        Step::Asleep(why) => (named(tr.computer_did_not_wake_up), why.clone()),
         Step::Opening(app) => {
             steps.push((Mark::Doing, tr.opening_app.replace("{app}", app)));
             (ready, String::new())
@@ -514,13 +505,7 @@ pub fn told(computer: &Computer, step: &Step, woke: bool, tr: Tr) -> Told {
             ready,
             sentence(&tr.app_is_not_installed_on_this.replace("{app}", app)),
         ),
-        Step::NotOpened(app) => (
-            ready,
-            sentence(
-    use paapeos_core::api::actions::ErrorBody;
-    use paapeos_core::presentation::i18n::Lang;
-            ),
-        ),
+        Step::NotOpened(app) => (ready, sentence(&tr.app_did_not_open.replace("{app}", app))),
     };
     Told {
         heading,
@@ -618,6 +603,7 @@ pub fn payload(client_id: &str) -> String {
 mod tests {
     use super::*;
     use paapeos_core::api::actions::ErrorBody;
+    use paapeos_core::presentation::i18n::Lang;
     use serde_json::json;
 
     const EN: Tr = crate::words::words(Lang::En);
