@@ -79,10 +79,11 @@ who sees only what is shown to members. An **audience** (`member`,
 - a built-in module's screen: `viewer`, always;
 - a section: `audience` in `[[sections]]`, `viewer` when absent;
 - an app: `app.audience` in its manifest, `viewer` when absent;
-- an app's action: `audience` in `[[actions]]`, `operator` when absent.
+- an app's action: `audience` in `[[actions]]`, `operator` when absent
+  (`member` for one with `role = "member"`).
 
-An audience only narrows: it never lets a member read the lab, nor anyone
-but an operator carry out an action. Who is not in a section's audience
+An audience only narrows: it never lets a member read the lab, nor carry out
+an action whose role is not theirs. Who is not in a section's audience
 sees none of its apps. The use cases enforce it: the apps use case hides a
 section, its apps, their widgets and their search results from who is not
 in the audience (an app that may not be shown is never asked to search),
@@ -90,6 +91,20 @@ and refuses its actions; `Service::shows` guards a module's screen; the
 section catalog gives each caller only their sections, for
 `/api/v1/sections`, the navigation and MCP. The front ends only draw what
 the use cases answer.
+
+**A member acts only through an action made for members** (amended
+2026-12-23). An app may declare an action with `role = "member"`
+([ADR 13](0013-app-manifest.md)). It is carried out for a member or a viewer
+when an operator granted it to the app, the audiences of the app, its section
+and the action admit them, and they are a person. A program acts there for a
+person only with that person's grant to open their apps
+([ADR 52](0052-what-a-program-of-ones-own-reads.md)); its role alone, given to
+read, starts nothing. A rule of access that names the app still decides alone
+([ADR 49](0049-access-to-services.md)). One function
+(`paapeos_app::apps::Apps::may_run`) answers this for a button that is drawn
+and for an action that runs. An action about the caller's own data leaves an
+audit entry without what it was, which only operators and the caller read, and
+no event.
 
 **Members reach few routes, on purpose.** Each route of the catalog says
 whether members may call it (`"members": true` in `/api/v1/routes`). Every
@@ -140,5 +155,5 @@ policy fingerprint is what it was, so upgrading signs nobody out.
   is what leaks. The guard and the use cases both refuse, and the test
   walks the API.
 - **Make audience widen as well as narrow** (an action a member may carry
-  out): a bigger decision about members acting, left for when an app needs
-  it.
+  out): still refused. When apps needed members to act, the action's role
+  says so and the operator grants it; the audience only narrows it.
