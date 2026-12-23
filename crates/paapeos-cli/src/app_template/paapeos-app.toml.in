@@ -8,6 +8,7 @@ version = "0.1.0"
 name = "@name@"
 section = "apps"
 icon = "apps"
+audience = "member"
 levels = ["shortcut", "health", "screen", "actions"]
 paapeos = ">=@paapeos@"
 @license@
@@ -33,7 +34,7 @@ label = "Wave"
 role = "member"
 undo = "unwave"
 personal = true
-audit = { verb = "@id@.wave", target = "a wave" }
+audit = { verb = "hello.wave", target = "a wave" }
 
 [[actions]]
 id = "unwave"
@@ -41,4 +42,4 @@ label = "Take it back"
 role = "member"
 undo = "wave"
 personal = true
-audit = { verb = "@id@.unwave", target = "a wave" }
+audit = { verb = "hello.unwave", target = "a wave" }
