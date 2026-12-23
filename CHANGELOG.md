@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A source that refuses every question is told, though its health page answers** ([ADR 63](docs/adr/0063-what-is-told-without-being-looked-at.md)): a metrics server with a wrong token was told to nobody, and what had been told of its disks and machines stayed as it was. It is now one message about the source; one that is down is still told as its health alone.
 - **A failing disk is not "over" because its machine went down**: its disks and pools left the answer with it, and two samples later people read that the problem had ended. The condition now stays as it was told until the machine is back and says how it is.
 - The live test of the desktop client's installer checks its winget manifests with `winget validate`, and the guide has the same command for whoever sends them.
+- **A person's own telephone sends a game to their own television** ([how to](docs/how-to/play-games.md#send-a-game-to-the-television)): a viewer could do it from a browser and not from a program signed in as them, such as the telephone's application or the terminal. Another person's television takes what it took before.
+- **`paapeos-agent install` no longer takes an option it does not use** ([reference](docs/reference/agent.md#install)): on a machine that had joined, `--phone`, `--label`, `--virtual-machines` and the others that are read only when joining changed nothing without a word. They are now refused, with where to change them; so is `--url` with another address than the one joined.
 
 ### Security
 
@@ -37,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An app that was removed is told only to operators**, unless a rule of `[access]` still names it ([ADR 49](docs/adr/0049-access-to-services.md)): the events of an app only operators saw, its removal included, could be read by every viewer from the moment it was gone.
 - **A private service that is gone is not named**: once it and its rule were removed, its name came back in the history of the settings, their list and the audit log for whoever could not see it. Only who administers the server reads it there now: for anybody else the history and the list leave it out, and the audit log says that a service changed.
 - **The keys that sign a release are out of a branch's reach** ([how to](docs/how-to/publish-a-release.md#once-where-the-keys-that-sign-are-kept)): the release workflow reads them from GitHub environments that only the tags of a release reach. Whoever publishes from a copy of this repository makes the two environments and moves the secrets there; until then a release signs as before.
+- **The audit log no longer tells a viewer where a private index is**: who is not an operator reads that an index was added and that a run of updates failed, without the address.
+- **Nor does the page of a kept program**: `GET /api/v1/updates/programs` and the screen of updates tell a page on the host of a private index only to who may act, as `GET /api/v1/updates` does.
 
 ## [0.15.0] - 2026-12-23
 
