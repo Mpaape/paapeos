@@ -25,6 +25,8 @@ Each setting comes from the first of: a command-line option, its environment var
 | `--no-color` | `NO_COLOR` | `color = false` | No colours. Also when `TERM=dumb` or the output is not a terminal. |
 | `--config` | `PAAPEOS_CONFIG` | | The configuration file. |
 | `--json` | | | Print JSON instead of text. |
+| `--verbose` | | | When a command fails, also say what the machine said about it. |
+| `--state-dir` | `PAAPEOS_STATE_DIR` | | Where reports of failures wait to be sent. By default `paapeos` in the user's state directory (`$XDG_STATE_HOME`, `~/.local/state`), or in the local data directory on macOS and Windows. |
 
 Of the three token sources, the first one set wins, command line before file. A token on the command line shows in the process list; prefer `paapeos login`, a token file or a token command.
 
@@ -63,7 +65,15 @@ Without `--json`, module commands draw the module's screen, the same blocks as t
 
 Text from the server is cleaned before it is printed: control characters (escape sequences, carriage returns) and bidirectional overrides are shown escaped (`\x1B`), so a provider cannot move the cursor or recolour the terminal.
 
-With `--json`, every command prints JSON on standard output: module commands print the JSON API's answer as the server sent it (`/api/v1/<module>`), so the shape is the one documented in [the API reference](api.md). An error is printed as `{"error": {"kind": "...", "message": "..."}}`.
+With `--json`, every command prints JSON on standard output: module commands print the JSON API's answer as the server sent it (`/api/v1/<module>`), so the shape is the one documented in [the API reference](api.md). An error is printed as `{"error": {"kind": "...", "message": "...", "code": "..."}}`, `code` only when the server failed or could not be reached.
+
+A command that fails says on standard error what happened, what to do and a short code ([ADR 60](../adr/0060-failures-and-reports.md)), in the language of `--lang`. A server that explains a refusal in its own words is quoted.
+
+```
+paapeos: The server is not answering.
+  It may be turned off or restarting, or this computer may be off the network. Check the address, then try again.
+  Code C-NET-000 · --verbose says the cause · paapeos report sends it to your server
+```
 
 ## Exit codes
 
@@ -645,6 +655,10 @@ Your own notifications: the events of the topics you subscribed to. Nobody is su
 ### `paapeos ui <module>`
 
 Any module's screen by its slug (`overview`, `apps`, `media`, `code`, `agents`, `network`, `security`, `infra`, `storage`, `monitoring`, `ml`, `vault`, `services`). `--json` prints the screen's blocks as the server sent them (`/api/v1/ui/{module}`), translated into `--lang`: what a new front end draws.
+
+### `paapeos report [--note TEXT] [--yes] [--discard]`
+
+Shows the reports of failures that wait on this computer, with everything each one holds, and sends them to your own server once you say yes ([how to](../how-to/read-reports.md)). At most two wait: the last failure of a command or of `paapeos tui` that was not a refusal, and where `paapeos tui` ended by itself. `--note` adds a line of yours, `--yes` sends without asking (without it, a script gets exit code 2 and nothing is sent), and `--discard` throws away what waits. `--json` lists what waits; with `--yes`, the id and key of each one sent. One the server does not take still waits.
 
 ### `paapeos tui [--interval SECONDS] [--mouse] [--module MODULE]`
 

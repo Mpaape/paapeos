@@ -22,7 +22,7 @@ It is built on [ratatui](https://ratatui.rs) 0.30 with the crossterm backend, so
 - **Header**: the product, the server, who the server says you are (`/api/v1/whoami`) and how long ago the open module was loaded (`Loading…` while it loads). The time lives in the header, not in the footer, so a narrow terminal does not cut it.
 - **Modules**: a sidebar of 24 columns from 96 columns on; below that, one line of tabs. The open module is marked by `▸` in the sidebar and by `[brackets]` in the tabs, not by colour alone.
 - **Panel**: the screen's blocks, drawn by the same layout as the command line (`paapeos_cli::render`), with the screen's title on the border. The highlighted line has a `▸` and reverse video.
-- **Status line**: the result of the last action, a copied command or a failed load.
+- **Status line**: the result of the last action, a copied command or a failed load: what happened, and its code.
 - **Keys**: the main keys, cut at the terminal's width; `?` shows all of them.
 - Below **60×15** the interface draws only a message with the size it needs and the size it has.
 
@@ -34,7 +34,7 @@ It is built on [ratatui](https://ratatui.rs) 0.30 with the crossterm backend, so
 | `↑` `↓`, `j` `k` | In the module list, open the previous or next module; in the panel, move the highlight. |
 | `←` `→`, `h` `l` | Move the focus to the module list or to the panel. |
 | `Tab`, `Shift-Tab` | Next or previous module, wherever the focus is. |
-| `Enter` | In the module list, move to the panel. In the panel: on a row with `↻`, open the restart dialog; on a card that leads to another module, open it; on a conversation or a deck, open it over the tab. |
+| `Enter` | In the module list, move to the panel. In the panel: on a row with `↻`, open the restart dialog; on a card that leads to another module, open it; on a conversation or a deck, open it over the tab. When the module could not be loaded and the line does nothing of its own: what to do about it, the code and the cause (`r` tries again). |
 | `Esc`, `Backspace` | From a task, a machine, a conversation or a deck: back to where it was opened, the highlight where it was. |
 | `PgUp` `PgDn`, `g` `G`, `Home` `End` | Move the highlight by ten lines, to the top, to the bottom. |
 | `r` | Load the open module again. |
@@ -53,7 +53,7 @@ A conversation, a deck and a review are screens the server draws for a place (`P
 ## Invariants
 
 1. **Never blocks on the network.** Keys are read on a thread of their own; every request (a screen, `whoami`, a restart) runs in a task and comes back as a message on a channel. The open module is refreshed every `--interval` seconds (15), and a module already loading is not asked again.
-2. **A failure keeps what was there.** When a load fails, the lines already shown stay and the status line says why (`✖ Could not load: …`).
+2. **A failure keeps what was there.** When a load fails, the lines already shown stay and the status line says what happened and its code (`✖ The server is not answering. · C-NET-000`), in the words every client uses ([ADR 60](../adr/0060-failures-and-reports.md)). When a refresh works again the line goes away by itself. A failure that is not a refusal is kept for `paapeos report`; so is where the interface ended, when it ends by itself.
 3. **Nothing changes without a yes.** A button that asks a question opens a dialog with it; a restart always opens one that names the kind, the namespace and the name; only `y` or `Enter` confirms, and `n`, `Esc` or `q` cancel. The server checks the role and audits the attempt either way; the outcome (`Restarted`, `Refused`, `Failed`) shows on the status line and the module is loaded again.
 4. **Actions come only from the screen.** A row can restart only when the kernel put a `↻` command on it, which it does only for an operator and an allowed namespace. The interface adds no action of its own.
 5. **Colour is never the only sign.** Every state has its symbol: `●` up, `▲` degraded, `✖` down or failed, `○` unknown, empty or not configured, `↻` an action. With `--no-color`, `NO_COLOR` or `color = false`, the interface keeps weight, underline, dim and reverse video, and the symbols.

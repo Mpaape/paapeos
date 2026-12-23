@@ -1030,7 +1030,6 @@
 "tui.confirm.keys" = "y confirmar · n cancelar"
 "tui.copied" = "Copiado: {command}"
 "tui.restarting" = "Reiniciando {target}…"
-"tui.failed" = "Não foi possível carregar: {error}"
 
 # The machine pool, from the command line and the terminal interface.
 "cli.connectivity.online" = "Online"

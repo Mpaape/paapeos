@@ -15,9 +15,10 @@ pub mod theme;
 pub mod view;
 
 use crate::themes::{self, Depth};
-use crate::{CliError, Texts};
+use crate::{failure, CliError, Texts};
 use app::{App, Effect, Msg, Tab, View};
-use paapeos_client::Client;
+use paapeos_client::reports::{watch, Shelf, Trail, Why};
+use paapeos_client::{Client, ClientError};
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 use ratatui::crossterm::execute;
 use std::io::{IsTerminal, Write};
@@ -44,6 +45,8 @@ pub struct Options {
     pub theme: String,
     /// The configuration file, where a theme chosen here is kept.
     pub config: PathBuf,
+    /// Where a report of what fails here waits (`paapeos report`).
+    pub state: Option<PathBuf>,
 }
 
 /// Whether this terminal can hold the interface: a terminal on both ends,
@@ -64,11 +67,27 @@ pub async fn run(client: Client, texts: Texts, options: Options) -> Result<(), C
     if !terminal_is_capable() {
         return Err(CliError::Usage(texts.t("tui.no_tty")));
     }
+    let trail = Trail::default();
+    let shelf = options.state.clone().map(Shelf::new);
+    let ended = shelf
+        .as_ref()
+        .is_some_and(|shelf| shelf.waiting().iter().any(|(why, _)| *why == Why::Ended));
+    // Before the terminal is taken: `ratatui` gives it back, then passes a
+    // panic on to this.
+    if let Some(shelf) = &shelf {
+        watch(shelf, &failure::this_app(), &trail);
+    }
     let mut terminal = ratatui::try_init()?;
     if options.mouse {
         execute!(std::io::stdout(), event::EnableMouseCapture)?;
     }
-    let result = event_loop(&mut terminal, client, texts, &options).await;
+    let keeping = Keeping {
+        shelf,
+        trail,
+        ended,
+        last: None,
+    };
+    let result = event_loop(&mut terminal, client, texts, &options, keeping).await;
     if options.mouse {
         let _ = execute!(std::io::stdout(), event::DisableMouseCapture);
     }
@@ -79,6 +98,38 @@ pub async fn run(client: Client, texts: Texts, options: Options) -> Result<(), C
         let _ = out.flush();
     }
     result
+}
+
+/// The reports of what fails while the interface is open.
+struct Keeping {
+    shelf: Option<Shelf>,
+    trail: Trail,
+    /// The last time, the interface ended by itself.
+    ended: bool,
+    /// The place and the code of the last report kept: the same one, met
+    /// again at every refresh, is kept once.
+    last: Option<(&'static str, String)>,
+}
+
+impl Keeping {
+    /// Notes where the person is, and keeps a report of what failed there.
+    fn note(&mut self, app: &App) {
+        let place = app.view().place();
+        self.trail.visit(place);
+        let error = app.page().and_then(|page| page.error.as_ref());
+        let (Some(shelf), Some(told)) = (&self.shelf, error) else {
+            return;
+        };
+        let Some(code) = told.code.clone().filter(|_| told.reportable) else {
+            return;
+        };
+        let this = Some((place, code.clone()));
+        if self.last != this {
+            // Not keeping it only means there is nothing to send later.
+            let _ = shelf.keep(&failure::this_app().report(place, code, &self.trail));
+            self.last = this;
+        }
+    }
 }
 
 /// Reads keys, the mouse and resizes on a thread, until `stop` is set.
@@ -150,56 +201,38 @@ async fn load(
     match view {
         View::Opened(index) => {
             let target = place.unwrap_or(paapeos_core::presentation::ui::Target::Unknown);
-            let result = client
-                .open(&target)
-                .await
-                .map(|opened| opened.screen)
-                .map_err(|e| e.to_string());
+            let result = client.open(&target).await.map(|opened| opened.screen);
             Msg::Opened(index, target, result)
         }
         View::Section(index) => Msg::SectionScreen(
             index,
             match section {
-                Some(id) => client
-                    .section_screen(&id)
-                    .await
-                    .map(|opened| opened.screen)
-                    .map_err(|e| e.to_string()),
-                None => Err("no such section".into()),
+                Some(id) => client.section_screen(&id).await.map(|opened| opened.screen),
+                None => Err(ClientError::NotFound("no such section".into())),
             },
         ),
-        View::Module(module) => Msg::Screen(
-            module,
-            client.screen(module).await.map_err(|e| e.to_string()),
-        ),
+        View::Module(module) => Msg::Screen(module, client.screen(module).await),
         View::Place(place) => Msg::Place(
             place,
             client
                 .get::<paapeos_core::presentation::ui::Screen>(place.ui_path())
-                .await
-                .map_err(|e| e.to_string()),
+                .await,
         ),
-        View::Studio => Msg::Studio(studio(client).await.map_err(|e| e.to_string())),
-        View::Settings => Msg::Settings(settings(client).await.map_err(|e| e.to_string())),
-        View::Pool => Msg::Pool(
-            crate::pool::load_pool(client, app::POOL_TASKS)
-                .await
-                .map_err(|e| e.to_string()),
-        ),
+        View::Studio => Msg::Studio(studio(client).await),
+        View::Settings => Msg::Settings(settings(client).await),
+        View::Pool => Msg::Pool(crate::pool::load_pool(client, app::POOL_TASKS).await),
         View::Task(id) => Msg::Task(
             id,
             crate::pool::load_task(client, id, app::OUTPUT_CHUNKS)
                 .await
-                .map(Box::new)
-                .map_err(|e| e.to_string()),
+                .map(Box::new),
         ),
         View::Machine(id) => Msg::Machine(
             id,
             client
                 .pool_machine(id)
                 .await
-                .map(|machine| (Box::new(machine), paapeos_core::model::time::now_unix()))
-                .map_err(|e| e.to_string()),
+                .map(|machine| (Box::new(machine), paapeos_core::model::time::now_unix())),
         ),
     }
 }
@@ -209,6 +242,7 @@ async fn event_loop(
     client: Client,
     texts: Texts,
     options: &Options,
+    mut keeping: Keeping,
 ) -> Result<(), CliError> {
     let (sender, mut receiver) = unbounded_channel::<Msg>();
     let stop = Arc::new(AtomicBool::new(false));
@@ -220,6 +254,9 @@ async fn event_loop(
         .iter()
         .position(|entry| entry.name == options.theme)
         .unwrap_or(0);
+    if keeping.ended {
+        app.status = Some((app.texts.t("tui.ended"), crate::render::Role::Warn));
+    }
     let depth = Depth::detect();
     let mut drawn = None;
     let mut theme = theme::Theme::new(options.color);
@@ -267,13 +304,15 @@ async fn event_loop(
                 }
                 Effect::Who => {
                     let (client, sender) = (client.clone(), sender.clone());
+                    let texts = app.texts.clone();
                     tokio::spawn(async move {
-                        let result = client.whoami().await.map_err(|e| e.to_string());
+                        let result = client.whoami().await.map_err(|e| short(&e, &texts));
                         let _ = sender.send(Msg::Who(result));
                     });
                 }
                 Effect::Call(call) => {
                     let (client, sender) = (client.clone(), sender.clone());
+                    let texts = app.texts.clone();
                     tokio::spawn(async move {
                         let result = match serde_json::from_value::<
                             paapeos_core::presentation::ui::Command,
@@ -283,7 +322,7 @@ async fn event_loop(
                             Ok(command) => client
                                 .run_command(&command, &std::collections::BTreeMap::new())
                                 .await
-                                .map_err(|e| e.to_string())
+                                .map_err(|e| short(&e, &texts))
                                 .and_then(|ran| said(&ran)),
                         };
                         let _ = sender.send(Msg::Called(call, result));
@@ -291,11 +330,12 @@ async fn event_loop(
                 }
                 Effect::Restart(dialog) => {
                     let (client, sender) = (client.clone(), sender.clone());
+                    let texts = app.texts.clone();
                     tokio::spawn(async move {
                         let result = client
                             .restart(dialog.kind, &dialog.workload)
                             .await
-                            .map_err(|e| e.to_string());
+                            .map_err(|e| short(&e, &texts));
                         let _ = sender.send(Msg::Restarted(dialog, result));
                     });
                 }
@@ -346,9 +386,15 @@ async fn event_loop(
             _ = clock.tick() => Msg::Tick,
         };
         pending = app.update(message);
+        keeping.note(&app);
     };
     stop.store(true, Ordering::Relaxed);
     outcome
+}
+
+/// A failure in one line: what happened and its code.
+fn short(error: &ClientError, texts: &Texts) -> String {
+    failure::told(error, texts).short()
 }
 
 /// What a call's answer says: nothing when it was done, the sentence of

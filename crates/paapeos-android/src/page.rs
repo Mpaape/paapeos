@@ -707,8 +707,9 @@ mod tests {
             for lang in Lang::ALL {
                 let page = render(&screen, &i18n, lang);
                 for part in ["title", "text"] {
-                    let text = i18n.t(lang, &format!("failure.{slug}.{part}"));
-                    assert!(page.contains(&escape(text)), "{lang:?} {slug}: {page}");
+                    let key = format!("failure.{slug}.{part}");
+                    let text = escape(i18n.t(lang, &key));
+                    assert!(page.contains(&text), "{lang:?} {slug}: {page}");
                 }
                 assert!(page.contains(code), "{page}");
                 assert!(page.contains("data-send=\"retry\""));

@@ -94,6 +94,12 @@ impl Failure {
         code(self.client, self.kind, self.status)
     }
 
+    /// What the machine said, for whoever opens the details.
+    #[must_use]
+    pub fn said(&self) -> &str {
+        &self.said
+    }
+
     /// Whether a report of it can reach the server now: something answers,
     /// and accepts this device.
     #[must_use]

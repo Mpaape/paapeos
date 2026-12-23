@@ -233,7 +233,9 @@ approved again the next time it talks to the server.
 | The window says | Why, and what to do |
 |---|---|
 | This server does not serve the visual shell yet | Set `shell = true` in `[server]` and restart the server. |
-| The server at … did not answer | The address is wrong, the server is down, or its certificate is not trusted: pass `--ca-cert` with the authority that signed it. **Change the server** asks for the address again. |
+| The server is not answering (`D-NET-…`) | The address is wrong or the server is down. The window asks again by itself, after 5 seconds, 10, then every 30, and opens the shell when the server comes back. **Change the server** asks for the address again; **Details** says what the connection said. |
+| Nobody this application trusts signed the certificate | Pass `--ca-cert` with the authority that signed it, or set `ca_cert` in the configuration file. |
+| paapeOS ended by itself last time | The program crashed. The page shows a [report](read-reports.md#from-the-other-applications) you can send to your server or throw away. |
 | The sign-in was denied, or the code expired | **Try again** asks for a new code. |
 | Moonlight was not found on this computer | Install it, or put it on `PATH` ([where it is looked for](#play-on-a-gaming-computer)). |
 | The computer is off | Wake it from the Games section, then **Try again**. |
