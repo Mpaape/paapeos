@@ -30,6 +30,9 @@ pub enum Action<'a> {
         secrets: &'a [Secret<'a>],
         /// Whether the service may upgrade itself.
         upgrades: &'a Upgrades,
+        /// Whether it may ask for the system's security updates; `None`
+        /// leaves that as it was.
+        updates: Option<bool>,
     },
     /// Remove; with `purge`, also the configuration, the data and the
     /// account.
@@ -68,7 +71,10 @@ pub fn run(request: &Request<'_>, action: &Action<'_>) -> i32 {
     let facts = facts::gather(description, &system, &layout);
     let planned = match action {
         Action::Install {
-            setup, upgrades, ..
+            setup,
+            upgrades,
+            updates,
+            ..
         } => setup(&layout, &facts).and_then(|setup| {
             plan::install(
                 description,
@@ -77,6 +83,7 @@ pub fn run(request: &Request<'_>, action: &Action<'_>) -> i32 {
                 &facts,
                 setup.as_ref(),
                 upgrades,
+                *updates,
             )
         }),
         Action::Uninstall { purge } => {

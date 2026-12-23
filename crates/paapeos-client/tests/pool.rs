@@ -160,6 +160,7 @@ async fn heartbeat(
         timing: timing(),
         upgrade: None,
         wants_packages: false,
+        maintenance: None,
     })
     .into_response()
 }
@@ -515,6 +516,7 @@ async fn an_agent_joins_and_speaks_for_its_machine() {
             },
             held: vec![reference(1)],
             packages: None,
+            maintenance: None,
         })
         .await
         .unwrap();
@@ -526,6 +528,7 @@ async fn an_agent_joins_and_speaks_for_its_machine() {
             sample: Sample::default(),
             held: Vec::new(),
             packages: None,
+            maintenance: None,
         })
         .await
         .unwrap_err();

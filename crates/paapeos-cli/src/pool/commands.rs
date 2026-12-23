@@ -2,6 +2,7 @@
 //! these commands send what was typed, after checking it the way the server
 //! will, and print the answer.
 
+use super::pack::Packed;
 use super::parse::{shell_word, task_name, LabelChange};
 use super::{load_task, read_output, view};
 use crate::args::{
@@ -16,13 +17,14 @@ use paapeos_client::{Client, TaskQuery};
 use paapeos_core::api::pool::{BundlePiece, CreateEnrolment, MachineView, TaskLogChunk, TaskLogs};
 use paapeos_core::model::time::now_unix;
 use paapeos_core::pool::{
-    ContainerSpec, Digest, EnvVar, GpuRequest, Isolation, MachineId, NetworkAccess, Priority,
-    ProcessSpec, RetryPolicy, RunnerKind, Task, TaskId, TaskRequest, TaskSpec, TaskState,
-    BUNDLE_PIECE_MAX_BYTES,
+    BundleInfo, ContainerSpec, Digest, EnvVar, GpuRequest, Input, Isolation, MachineId,
+    NetworkAccess, Priority, ProcessSpec, RetryPolicy, RunnerKind, Task, TaskId, TaskRequest,
+    TaskSpec, TaskState, BUNDLE_PIECE_MAX_BYTES,
 };
 use paapeos_core::presentation::format;
 use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
+use std::fs::File;
 use std::io::{IsTerminal, Read, Seek};
 use std::path::Path;
 use std::time::Duration;
@@ -102,18 +104,37 @@ async fn bundles(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
     ctx.lines(&lines)
 }
 
-/// `paapeos pool bundles add`: hashes the file, then sends it in pieces.
-/// Pieces the server already has are harmless, and a bundle it already
-/// keeps is answered at the first.
+/// `paapeos pool bundles add`: hashes the file, then sends it.
 async fn add_bundle(client: &Client, file: &Path, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
     let unreadable =
         |error: std::io::Error| CliError::Usage(format!("cannot read {}: {error}", file.display()));
-    let mut source = std::fs::File::open(file).map_err(unreadable)?;
-    let size = source.metadata().map_err(unreadable)?.len();
+    let mut source = File::open(file).map_err(unreadable)?;
+    let digest = digest_of(&mut source).map_err(unreadable)?;
+    let bundle = send_bundle(client, &mut source, &digest, &unreadable).await?;
+    if ctx.json {
+        return ctx.json_value(&to_json(&bundle));
+    }
+    bundle_kept(&bundle, ctx)
+}
+
+fn bundle_kept(bundle: &BundleInfo, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    let text = ctx.texts.fill(
+        "cli.pool.bundle_kept",
+        &[
+            ("size", &format::bytes(ctx.texts.lang, bundle.bytes)),
+            ("digest", &bundle.digest.to_string()),
+        ],
+    );
+    ctx.lines(&[marked(paapeos_core::model::Health::Up, &text)])
+}
+
+/// The SHA-256 of what `source` holds, which is then at its start again.
+fn digest_of(source: &mut File) -> std::io::Result<Digest> {
+    source.rewind()?;
     let mut hasher = Sha256::new();
     let mut piece = vec![0u8; BUNDLE_PIECE_MAX_BYTES];
     loop {
-        let read = source.read(&mut piece).map_err(unreadable)?;
+        let read = source.read(&mut piece)?;
         if read == 0 {
             break;
         }
@@ -124,14 +145,27 @@ async fn add_bundle(client: &Client, file: &Path, ctx: &mut Ctx<'_>) -> Result<(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    let digest: Digest = format!("sha256:{hex}")
+    source.rewind()?;
+    format!("sha256:{hex}")
         .parse()
-        .map_err(|error| CliError::Usage(format!("{error}")))?;
-    source.rewind().map_err(unreadable)?;
+        .map_err(std::io::Error::other)
+}
+
+/// Sends the bundle `digest` in pieces. Pieces the server already has are
+/// harmless, and a bundle it already keeps is answered at the first.
+async fn send_bundle(
+    client: &Client,
+    source: &mut File,
+    digest: &Digest,
+    unreadable: &impl Fn(std::io::Error) -> CliError,
+) -> Result<BundleInfo, CliError> {
+    let size = source.metadata().map_err(unreadable)?.len();
+    let mut piece = Vec::new();
     let mut offset = 0;
     loop {
         piece.clear();
-        (&mut source)
+        source
+            .by_ref()
             .take(BUNDLE_PIECE_MAX_BYTES as u64)
             .read_to_end(&mut piece)
             .map_err(unreadable)?;
@@ -141,20 +175,10 @@ async fn add_bundle(client: &Client, file: &Path, ctx: &mut Ctx<'_>) -> Result<(
         let last = end >= size || piece.len() < BUNDLE_PIECE_MAX_BYTES;
         let query = BundlePiece { offset, last };
         let answer = client
-            .pool_put_bundle(&digest, &query, piece.clone())
+            .pool_put_bundle(digest, &query, piece.clone())
             .await?;
         if let Some(bundle) = answer.bundle {
-            if ctx.json {
-                return ctx.json_value(&to_json(&bundle));
-            }
-            let text = ctx.texts.fill(
-                "cli.pool.bundle_kept",
-                &[
-                    ("size", &format::bytes(ctx.texts.lang, bundle.bytes)),
-                    ("digest", &bundle.digest.to_string()),
-                ],
-            );
-            return ctx.lines(&[marked(paapeos_core::model::Health::Up, &text)]);
+            return Ok(bundle);
         }
         if last {
             return Err(CliError::Usage(
@@ -210,8 +234,9 @@ pub(crate) async fn tasks(
             list(client, query, ctx).await
         }
         TasksCommand::Run(args) => {
-            let request =
+            let mut request =
                 request(args, |name| std::env::var(name).ok()).map_err(CliError::Usage)?;
+            send_directories(client, &args.input_dirs, &mut request, ctx).await?;
             run(client, &request, args.follow, ctx).await
         }
         TasksCommand::Show { id } => show_task(client, *id, ctx).await,
@@ -222,6 +247,52 @@ pub(crate) async fn tasks(
         TasksCommand::Cancel { id, yes } => cancel(client, *id, *yes, false, ctx).await,
         TasksCommand::Retry { id, yes } => cancel(client, *id, *yes, true, ctx).await,
     }
+}
+
+/// `--input-dir`: packs each directory, names it as a bundle in `request`
+/// and sends what the server does not have. Nothing is sent before every
+/// directory is packed and the whole request is valid.
+async fn send_directories(
+    client: &Client,
+    directories: &[(String, Option<String>)],
+    request: &mut TaskRequest,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    if directories.is_empty() {
+        return Ok(());
+    }
+    let mut packed = Vec::new();
+    for (directory, path) in directories {
+        let failed =
+            |error: std::io::Error| CliError::Usage(format!("cannot pack {directory}: {error}"));
+        let mut bundle = Packed::new(Path::new(directory)).map_err(failed)?;
+        let digest = digest_of(&mut bundle.file).map_err(failed)?;
+        request.inputs.push(Input::Bundle {
+            digest: digest.clone(),
+            path: path.clone(),
+        });
+        packed.push((bundle, digest));
+    }
+    request
+        .validate()
+        .map_err(|error| CliError::Usage(error.to_string()))?;
+    let kept = client.pool_bundles().await?.bundles;
+    for (mut bundle, digest) in packed {
+        if kept
+            .iter()
+            .any(|info| info.complete && info.digest == digest)
+        {
+            continue;
+        }
+        let unreadable = |error: std::io::Error| {
+            CliError::Usage(format!("cannot read the packed directory: {error}"))
+        };
+        let sent = send_bundle(client, &mut bundle.file, &digest, &unreadable).await?;
+        if !ctx.json {
+            bundle_kept(&sent, ctx)?;
+        }
+    }
+    Ok(())
 }
 
 /// `paapeos tasks artifacts`: the list, or one file saved.

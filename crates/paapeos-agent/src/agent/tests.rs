@@ -38,6 +38,9 @@ enum Event {
     },
     /// A heartbeat carried the packages (how many there are).
     Packages(usize),
+    /// A heartbeat said how the security updates stand, with the packages or
+    /// without.
+    Maintenance(MaintenanceReport, bool),
     Start(AttemptRef),
     Logs(AttemptRef, Vec<LogPiece>),
     Report(AttemptRef, Outcome),
@@ -83,6 +86,8 @@ struct Script {
     events: Mutex<Vec<Event>>,
     /// The agent version heartbeats name.
     upgrade: Mutex<Option<String>>,
+    /// The run of security updates heartbeats name.
+    maintenance: Mutex<Option<String>>,
     /// How often work was asked for.
     polls: AtomicU64,
     /// Lease two seconds ([`SHORT_LEASE`]) instead of [`LONG_LEASE`].
@@ -219,6 +224,9 @@ async fn heartbeat(Axum(fake): Axum<Fake>, Json(body): Json<HeartbeatRequest>) -
             return refuse(PoolRefusalKind::Conflict);
         }
     }
+    if let Some(report) = body.maintenance {
+        fake.record(Event::Maintenance(report, body.packages.is_some()));
+    }
     fake.record(Event::Heartbeat {
         incarnation: body.incarnation,
         held: body.held.clone(),
@@ -247,6 +255,7 @@ async fn heartbeat(Axum(fake): Axum<Fake>, Json(body): Json<HeartbeatRequest>) -
         timing: fake.timing(),
         upgrade: fake.upgrade.lock().unwrap().clone(),
         wants_packages: true,
+        maintenance: fake.maintenance.lock().unwrap().clone(),
     })
     .into_response()
 }
@@ -405,6 +414,7 @@ impl Running {
             load: crate::facts::Load::Measured,
             packages_root: Some(dir.0.join("system")),
             upgrades,
+            security_updates: Some(dir.0.join("result.json")),
         });
         let (stop, shutdown) = watch::channel(false);
         let agent = tokio::spawn(agent.run(shutdown));
@@ -1215,5 +1225,93 @@ async fn a_machine_that_did_not_opt_in_ignores_the_version_named() {
         .until(15, "more polls", |fake| polls(fake) > asked + 5)
         .await;
     assert!(!running.dir.0.join("agent").join("upgrade.request").exists());
+    running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn security_updates_are_asked_of_root_once_and_their_end_comes_with_the_packages() {
+    let running = Running::start(Fake::default()).await;
+    let system = running.dir.0.join("system");
+    std::fs::create_dir_all(system.join("etc")).unwrap();
+    std::fs::create_dir_all(system.join("var/lib/dpkg")).unwrap();
+    std::fs::write(system.join("etc/os-release"), "ID=debian\n").unwrap();
+    std::fs::write(
+        system.join("var/lib/dpkg/status"),
+        "Package: a\nVersion: 1\n",
+    )
+    .unwrap();
+    let said = |fake: &Script| {
+        fake.events()
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Maintenance(report, packages) => Some((report, packages)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let beats = |fake: &Script| {
+        fake.events()
+            .iter()
+            .filter(|event| matches!(event, Event::Heartbeat { .. }))
+            .count()
+    };
+    let request = running.dir.0.join("agent").join("updates.request");
+    // Nothing is said to a server that asks for nothing: an older one would
+    // refuse the field.
+    running.until(20, "beats", |fake| beats(fake) >= 2).await;
+    assert!(said(&running.fake).is_empty() && !request.exists());
+    *running.fake.maintenance.lock().unwrap() = Some("one".into());
+    running
+        .until(20, "the request", |fake| {
+            request.exists() && !said(fake).is_empty()
+        })
+        .await;
+    assert_eq!(std::fs::read(&request).unwrap(), b"", "it says nothing");
+    // Root's helper takes it; until it wrote how it ended, the run waits.
+    std::fs::remove_file(&request).unwrap();
+    let seen = said(&running.fake).len();
+    running
+        .until(20, "more beats", |fake| said(fake).len() >= seen + 2)
+        .await;
+    assert!(!request.exists(), "asked once");
+    assert!(said(&running.fake)
+        .iter()
+        .all(|(report, _)| report.run == "one" && report.state == MaintenanceState::Waiting));
+    std::fs::write(
+        running.dir.0.join("result.json"),
+        r#"{"finished_unix": 7, "error": "apt-get: exit status: 100"}"#,
+    )
+    .unwrap();
+    let ended = |fake: &Script| {
+        said(fake)
+            .into_iter()
+            .filter(|(report, _)| report.state != MaintenanceState::Waiting)
+            .collect::<Vec<_>>()
+    };
+    running
+        .until(20, "the end", |fake| ended(fake).len() >= 2)
+        .await;
+    let ends = ended(&running.fake);
+    assert_eq!(ends[0].0.state, MaintenanceState::Failed);
+    assert_eq!(
+        ends[0].0.detail.as_deref(),
+        Some("apt-get: exit status: 100")
+    );
+    assert!(ends[0].1, "with what the system has after it");
+    assert!(!ends[1].1, "once");
+    // A server that forgot asks about the same run: it is told again, with
+    // the packages, and nothing runs again.
+    *running.fake.maintenance.lock().unwrap() = None;
+    let seen = beats(&running.fake);
+    running
+        .until(20, "beats without a run", |fake| beats(fake) >= seen + 3)
+        .await;
+    let before = ended(&running.fake).len();
+    *running.fake.maintenance.lock().unwrap() = Some("one".into());
+    running
+        .until(20, "the end again", |fake| ended(fake).len() > before)
+        .await;
+    assert!(ended(&running.fake)[before].1);
+    assert!(!request.exists());
     running.stop().await.unwrap();
 }

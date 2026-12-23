@@ -157,7 +157,8 @@ where a person *creates*. Four parts, each bound by earlier decisions:
   They take disk beside the state file; the operator bounds them.
 - A video's source must reach the machine as a bundle of the pool (its
   bundle directory or a shared mount). The server has since learnt to take
-  and serve bundles; neither the Studio nor the agent uses that yet.
+  and serve bundles, and the agent to download the one its task names; the
+  Studio still only names a digest.
 - ComfyUI has no authentication; paapeOS cannot add one. The docs say to
   keep it on a network only paapeOS reaches.
 - The jobs of the pool are proven end to end without FFmpeg, Godot or a

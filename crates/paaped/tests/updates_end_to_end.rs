@@ -6,9 +6,11 @@
 //! reading the images' layers; applies it pinned to a digest; puts back
 //! what got worse and stops; refuses to start in an unhealthy lab and on a
 //! stateful item without a snapshot; and finishes a run a killed server
-//! left in the middle. An app of an index somebody else publishes, served
-//! by the test, is installed, told of, refused when its bytes are not the
-//! ones listed, and updated (ADR 59).
+//! left in the middle. A real agent has its machine's security packages
+//! installed by root's helper, over a package manager the test plays.
+//! An app of an index somebody else publishes, served by the test, is
+//! installed, told of, refused when its bytes are not the ones listed, and
+//! updated (ADR 59).
 
 mod support;
 
@@ -27,7 +29,9 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use support::{eventually, registration, toml_string, Lab, LabOptions, Scripted, TempDir};
+use support::{
+    eventually, registration, toml_string, Lab, LabOptions, RealAgent, Scripted, TempDir,
+};
 
 const TOKEN: &str = "pull-token-of-the-fake-registry";
 const SITE: &str = "image:cluster/web/site/app";
@@ -636,6 +640,7 @@ async fn read_only_finds_the_update_and_the_exploited_vulnerability_it_fixes() {
         ),
         pending: Vec::new(),
         lists_refreshed_at: 0,
+        can_apply: false,
         pending_unknown: false,
         reboot_required: true,
         at: 0,
@@ -650,7 +655,7 @@ async fn read_only_finds_the_update_and_the_exploited_vulnerability_it_fixes() {
     assert_eq!(
         nas.decision.when,
         When::Manual,
-        "a machine's packages are not applied by paapeOS yet"
+        "its administrator did not let paapeOS install them"
     );
     // While it runs, a heartbeat brings what its package manager would
     // update: the package, where the advisory names its source.
@@ -836,6 +841,139 @@ async fn a_server_killed_while_checking_health_finishes_the_run_after_a_restart(
         .collect();
     assert_eq!(patches.len(), 1, "the change was made once");
     assert!(lab.server_log().contains("finished or undone"));
+}
+
+/// The system of a machine, in a directory, and its root helper: the real
+/// one, over an `apt-get` the test plays.
+struct System {
+    dir: TempDir,
+}
+
+impl System {
+    fn new() -> System {
+        let dir = TempDir::new("updates-system");
+        std::fs::create_dir_all(dir.path().join("etc")).unwrap();
+        std::fs::create_dir_all(dir.path().join("var/lib/dpkg")).unwrap();
+        let release = "ID=debian\nVERSION_ID=12\n";
+        std::fs::write(dir.path().join("etc/os-release"), release).unwrap();
+        let system = System { dir };
+        system.install("3.0.11-1");
+        system
+    }
+
+    fn result(&self) -> std::path::PathBuf {
+        self.dir.path().join("result.json")
+    }
+
+    fn install(&self, version: &str) {
+        let text = format!("Package: libssl3\nSource: openssl\nVersion: {version}\n");
+        std::fs::write(self.dir.path().join("var/lib/dpkg/status"), text).unwrap();
+    }
+
+    /// The package lists, just refreshed.
+    fn refresh(&self) {
+        std::fs::create_dir_all(self.dir.path().join("var/lib/apt/lists")).unwrap();
+    }
+
+    /// Does once what systemd does when the agent asks: runs the helper,
+    /// whose installation ends as `installs` says.
+    async fn help(&self, agent: &RealAgent, installs: Result<(), &str>) {
+        let request = agent.paths.updates_request();
+        eventually("the agent's request", Duration::from_secs(30), || async {
+            request.exists().then_some(())
+        })
+        .await;
+        let helper = paapeos_agent::maintenance::Helper {
+            request,
+            result: self.result(),
+            manager: paapeos_agent::maintenance::PackageManager::Apt,
+            run: &|_, args| {
+                if args.contains(&"update") {
+                    self.refresh();
+                } else if args.contains(&"-s") {
+                    return Ok("Inst libssl3 [3.0.11-1] (3.0.13-1 Debian-Security:12/stable-security [amd64])\n".into());
+                } else if args.contains(&"install") {
+                    assert!(args.contains(&"libssl3=3.0.13-1"), "{args:?}");
+                    installs?;
+                    self.install("3.0.13-1");
+                }
+                Ok(String::new())
+            },
+        };
+        assert_eq!(helper.apply().is_ok(), installs.is_ok());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_machine_s_security_packages_are_installed_through_its_agent() {
+    const NAS: &str = "packages:pool/machines/nas";
+    let world = World::new();
+    let secrets = TempDir::new("updates-machine-secrets");
+    let lab = lab("updates-machine", &world, &secrets, true).await;
+    let system = System::new();
+    let agent = RealAgent::join_as(&lab, "nas", |agent| {
+        agent.registration.packages = None;
+        agent.packages_root = Some(system.dir.path().to_path_buf());
+        agent.security_updates = Some(system.result());
+    })
+    .await;
+    // A person may ask for only so many scans in a minute: the agent gets the
+    // time to report first.
+    let offered = || async {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let overview = scan(&lab).await;
+        let items = overview.scan.unwrap().items;
+        let nas = items
+            .into_iter()
+            .find(|status| status.installed.item.to_string() == NAS)?;
+        (nas.appliable && nas.fixes == ["CVE-2026-99999"]).then_some(nas)
+    };
+    let nas = eventually("the machine's update", Duration::from_secs(30), offered).await;
+    assert_eq!(nas.decision.when, When::Tonight, "it is exploited");
+    act(&lab, "updates_apply", json!({"item": NAS}))
+        .await
+        .unwrap();
+    system.help(&agent, Ok(())).await;
+    let view = lab.machine(agent.machine()).await;
+    assert!(view.machine.drain, "it takes no work meanwhile");
+    let run = last_run(&lab, NAS).await;
+    assert_eq!(
+        run.state,
+        RunState::Succeeded,
+        "{run:?}\n{}",
+        lab.server_log()
+    );
+    assert!(!lab.machine(agent.machine()).await.machine.drain);
+    let overview = scan(&lab).await;
+    let nas = item(&overview, NAS);
+    assert!(nas.candidate.is_none() && nas.advisories.is_empty());
+    // It cannot be put back, and says so.
+    let refused = act(&lab, "updates_restore", json!({"item": NAS})).await;
+    assert!(refused.is_err(), "{refused:?}");
+
+    // The next one fails: the run ends failed, and updates stop.
+    system.install("3.0.11-1");
+    std::fs::remove_dir_all(system.dir.path().join("var/lib/apt/lists")).unwrap();
+    eventually("the next update", Duration::from_secs(30), offered).await;
+    act(&lab, "updates_apply", json!({"item": NAS}))
+        .await
+        .unwrap();
+    system.help(&agent, Err("no space left on device")).await;
+    let why = eventually("updates to stop", Duration::from_secs(60), || async {
+        lab.viewer.updates().await.unwrap().stopped
+    })
+    .await;
+    assert!(why.contains("no space left on device"), "{why}");
+    let run = last_run(&lab, NAS).await;
+    assert_eq!(run.state, RunState::Failed, "{run:?}");
+    assert!(!lab.machine(agent.machine()).await.machine.drain);
+    let audit = lab.audit().await;
+    assert!(!audit.iter().any(|e| e.action == "updates.run.restoring"));
+    let drains = audit
+        .iter()
+        .filter(|e| e.action == "pool.machine.drain" && e.actor == "updates");
+    assert_eq!(drains.count(), 8, "two runs, drained and let go of");
+    agent.stop().await.unwrap();
 }
 
 /// Somebody's index of apps on a static host: its `index.json` and the

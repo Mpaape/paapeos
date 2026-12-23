@@ -50,6 +50,8 @@ pub(crate) struct Runtime {
     pub study: Arc<dyn paapeos_core::study::StudyStore>,
     /// Coordination between the speed test action and its worker.
     pub speedtest: Arc<paapeos_app::speedtest::SpeedTestHandle>,
+    /// What the renewals of certificates share (ADR 55).
+    pub renewals: Arc<paapeos_app::security::certificates::RenewalHandle>,
     /// Tokens, sessions and credentials.
     pub auth: Auth,
     /// The notification centre and its bus.
@@ -129,6 +131,7 @@ impl Runtime {
             paapeos_providers::exposure::probe::HttpProbe::new(&self.http),
         ));
         security.store = Some(self.state.clone());
+        security.renewals = self.renewals.clone();
         security.own_url = settings.server.public_url.clone();
         service = service.with_security(security);
         if let Some(comms) = &self.comms {

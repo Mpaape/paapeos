@@ -679,6 +679,39 @@ pub trait SubtitleProvider: Send + Sync {
     ///
     /// A [`ProviderError`] when the source cannot be asked.
     async fn subtitles(&self) -> ProviderResult<Subtitles>;
+
+    /// Service id for providers that say what one title has and take asks.
+    fn subtitle_id(&self) -> Option<&str> {
+        None
+    }
+
+    /// The subtitles `work` has and misses. A work the manager does not have
+    /// is an answer, not an error.
+    ///
+    /// # Errors
+    ///
+    /// The manager is unavailable, or cannot look a work up by these ids.
+    async fn subtitles_of(
+        &self,
+        _work: &crate::media_subtitles::Work,
+    ) -> ProviderResult<crate::media_subtitles::Subtitled> {
+        Err(ProviderError::Unsupported("subtitles unavailable".into()))
+    }
+
+    /// Search for the best subtitle of `work` in `language` and wait for the
+    /// end: `Found` or `NotFound`. It may take minutes; the caller bounds it.
+    ///
+    /// # Errors
+    ///
+    /// The manager is unavailable, does not have the work, or its search
+    /// failed.
+    async fn ask_subtitle(
+        &self,
+        _work: &crate::media_subtitles::Work,
+        _language: &str,
+    ) -> ProviderResult<crate::media_subtitles::Asked> {
+        Err(ProviderError::Unsupported("searches unavailable".into()))
+    }
 }
 
 /// Current network throughput per interface, from a monitoring system.
@@ -1946,6 +1979,10 @@ pub struct Providers {
     /// Every issuer of the house's certificates, in configuration order
     /// (ADR 33). Read only.
     pub issuers: Vec<crate::network::Source<dyn crate::exposure::certs::CertificateIssuer>>,
+    /// The issuers whose certificates paapeOS renews itself (ADR 55), by the
+    /// same service ids. A write port: the use case calls it when one is due
+    /// or an operator asks, never more than one try in each wait, audited.
+    pub renewers: Vec<crate::network::Source<dyn crate::exposure::certs::CertificateRenewer>>,
     /// Every source of proxy and tunnel routes (ADR 33). Read only.
     pub routes: Vec<crate::network::Source<dyn crate::exposure::reach::PublishedRoutes>>,
     /// What applies a reach, per source (ADR 33). A write port: the use

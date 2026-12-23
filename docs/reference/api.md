@@ -224,6 +224,40 @@ and also carries `reason` `manager_unreachable` when one did not answer.
 you may read has an item with its id; today only Plex answers that. A source
 that did not answer is listed in `errors` and the others still answer.
 
+### Subtitles
+
+Whoever browses media reads which subtitles a title has with
+`GET /api/v1/media/subtitles`. A film is `?kind=film` with one id or more of
+`tmdb`, `tvdb` and `imdb` (`tt…`); an episode is `?kind=episode` with the ids
+**of its series**, `season` and `episode`. Send every id you know: a manager
+looks titles up by the ones it lists, and says so in `error` when none of
+them was sent.
+
+```json
+{"sources":[{"id":"subs","name":"Subtitles","known":true,
+  "has":[{"code":"en","name":"English","forced":false,"hi":false}],
+  "missing":[{"code":"pt","name":"Portuguese","forced":false,"hi":false}],
+  "asks":[{"code":"pt","state":"searching"}],
+  "can_ask":true,"error":null}]}
+```
+
+`known` is `false` when the manager does not have the title. `missing` holds
+only the languages the manager's own profile wants for it; another language is
+added there. `forced` subtitles translate only what is spoken in another
+language, and `hi` ones are written for people who do not hear well.
+
+`POST /api/v1/media/subtitles/{source}` takes the same fields as JSON, with
+`language` (a `code` of the lists: two letters, or three) and `confirm: true`,
+and answers `202` with `{"state":"searching"}`. The manager takes the best
+subtitle it finds; choosing among its results is not offered. How it ended is
+read in `asks`: `found`, `not_found` or `failed`, kept in memory for an hour,
+the newest 64, and gone when the server restarts. A search is waited for at
+most two minutes. Asking again while it goes on starts no other search and
+records nothing. Who may ask is who may
+[request media](#media-requests), with `operate` on the subtitle manager; each
+ask and its end are audited as `media.subtitle`, by ids and never by title, and
+rate limited with the caller's other actions.
+
 ### Member access
 
 A **member** (the role below `viewer`, ADR 22) reaches only the routes the
@@ -261,10 +295,12 @@ media catalogue (`GET /api/v1/media/catalog`,
 [five routes of the richer catalogue](#the-catalogue-a-television-draws)), its
 players (`GET /api/v1/media/players`,
 `POST /api/v1/media/catalog/{source}/watch` and
-`GET /api/v1/media/watch/{id}`) and the media requests
+`GET /api/v1/media/watch/{id}`), the media requests
 (`GET /api/v1/media/requests`, `GET /api/v1/media/requests/search` and
-`POST /api/v1/media/requests/{source}`) and the one
-[search](#media-requests) (`GET /api/v1/media/search`): a member is answered from a
+`POST /api/v1/media/requests/{source}`), the one
+[search](#media-requests) (`GET /api/v1/media/search`) and the subtitles
+(`GET /api/v1/media/subtitles` and
+`POST /api/v1/media/subtitles/{source}`): a member is answered from a
 [view](../adr/0049-access-to-services.md) that holds nothing else, so without
 a rule each answers as if nothing were configured. A test walks the whole catalog as a member
 (`crates/paapeos-web/src/audience_tests.rs`). A machine's credential
@@ -398,6 +434,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/api/v1/media/catalog/{source}/watch` | api | act | Play a title in the media server's own application, on this device or another |
 | `GET` | `/api/v1/media/watch/{id}` | api | act | Where a title asked for with watch stands, for whoever asked |
 | `GET` | `/api/v1/media/stream/{id}` | api | public | Media bytes; requires the stream-specific authorization cookie |
+| `GET` | `/api/v1/media/subtitles` | api | act | The subtitles a film or an episode has, misses and was asked for |
+| `POST` | `/api/v1/media/subtitles/{source}` | api | act | Ask a subtitle manager for one subtitle |
 | `GET` | `/api/v1/code` | api | read | Code hosts and their repositories |
 | `GET` | `/api/v1/agents` | api | read | Agents with workload and health |
 | `GET` | `/api/v1/infra/topology` | api | read | Resources, layers, observed health, connections and sources |
@@ -891,6 +929,7 @@ a new build.
 The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `pool_cancel`, `pool_retry`, `pool_drain`, `app_install`, `app_update`,
 `app_remove`, `app_enable`, `app_disable`, `comms_send`, `comms_test`,
+`certificates_renew`,
 `comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `gaming_wake`, `gaming_wake_cancel`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,

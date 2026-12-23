@@ -372,12 +372,8 @@ impl Inventory for PoolPackages {
             items.push(InstalledItem {
                 item: ItemRef::new(ItemKind::Packages, "pool", "machines", &machine.name, None),
                 installed: Installed::Packages(report),
-                traits: paapeos_core::updates::Traits {
-                    stateful: true,
-                    database: false,
-                    exposed: None,
-                    caution: None,
-                },
+                // Nothing is snapshotted before: packages are never put back.
+                traits: paapeos_core::updates::Traits::default(),
                 health: None,
             });
         }

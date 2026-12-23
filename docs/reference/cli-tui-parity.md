@@ -285,6 +285,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/media/catalog/{source}/watch` | `paapeos call` | Gap | a device of the house that is about to play |
 | `GET` | `/api/v1/media/watch/{id}` | — | Gap | a device of the house that is about to play |
 | `GET` | `/api/v1/media/stream/{id}` | — | Gap | the television catalogue and native media decoder |
+| `GET` | `/api/v1/media/subtitles` | — | Gap | the television page of a title |
+| `POST` | `/api/v1/media/subtitles/{source}` | — | Gap | the television page of a title |
 | `GET` | `/tv/` | — | Gap | optional television application, when configured |
 | `GET` | `/tv/{file}` | — | Gap | optional television assets, when configured |
 | `GET` | `/shell` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |

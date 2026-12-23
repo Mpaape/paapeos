@@ -201,10 +201,11 @@ impl Updates {
     }
 
     /// An alert when a run had to put the previous version back, or could
-    /// not, and applying stopped.
+    /// not, or changed what cannot be put back, and applying stopped.
     pub(super) async fn alert_failed(&self, run: &Run) {
         let subject = match run.state {
             RunState::Broken => format!("Update of {} needs you", run.item.name),
+            RunState::Failed => format!("Update of {} failed", run.item.name),
             _ => format!("Update of {} was undone", run.item.name),
         };
         self.send(
@@ -288,11 +289,12 @@ impl Updates {
             })
             .unwrap_or_default();
         let mut text = format!(
-            "Updates since {}:\n- {} updated\n- {} proposed as change requests\n- {} undone after a failed check\n- {} not started\n",
+            "Updates since {}:\n- {} updated\n- {} proposed as change requests\n- {} undone after a failed check\n- {} failed\n- {} not started\n",
             &time::rfc3339(since)[..10],
             count(RunState::Succeeded),
             count(RunState::Proposed),
             count(RunState::Restored) + count(RunState::Broken),
+            count(RunState::Failed),
             count(RunState::Skipped),
         );
         if waiting.is_empty() {
