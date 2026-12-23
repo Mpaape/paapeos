@@ -611,7 +611,7 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | Key | Type | Required | Meaning |
 |---|---|---|---|
 | `id` | string | yes | Short and unique: lowercase letters, digits and hyphens. Names the service in the API and in the health history. |
-| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `uptime-kuma`, `node-list`, `kubernetes`, `proxmox`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `jellyfin`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `traefik`, `caddy`, `sunshine`, `newpipe`, `web`. |
+| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `uptime-kuma`, `node-list`, `kubernetes`, `proxmox`, `truenas`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `jellyfin`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `traefik`, `caddy`, `sunshine`, `newpipe`, `web`. |
 | `name` | string | no | What people see; the id when not given. |
 | `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default. |
 | `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`node-list`, `vaultwarden`, `sunshine`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
@@ -624,6 +624,8 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 
 | Adapter | Option | Type | Default | Meaning |
 |---|---|---|---|---|
+| `truenas` | `username` | string | required | The user the API key in `token_file` belongs to. |
+| `truenas` | `ca_file` | path | none | CA of the certificate of the NAS. |
 | `alertmanager` | `filter` | list of strings | `[]` | Matchers passed to the API, e.g. `['severity=~"warning\|critical"']`. |
 | `alertmanager` | `ignore` | list of strings | `["Watchdog", "InfoInhibitor"]` | Alert names never shown. `[]` shows everything. |
 | `kubernetes` | `ca_file` | path | in-cluster CA | Certificate authority of the API server. |

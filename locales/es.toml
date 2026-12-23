@@ -375,6 +375,7 @@
 "adapter.gatus" = "Comprobaciones de salud de Gatus"
 "adapter.uptime-kuma" = "Comprobaciones de salud de Uptime Kuma"
 "adapter.node-list" = "Máquinas de una lista simple, sin Kubernetes ni Prometheus"
+"adapter.truenas" = "Máquina, pools, discos y alertas de un TrueNAS"
 "adapter.traefik" = "Lo que publica un Traefik fuera de un clúster, y la aplicación de un alcance con su proveedor de archivos"
 "adapter.kubernetes" = "Nodos, cargas de trabajo y aplicaciones expuestas de un clúster Kubernetes; volúmenes de Longhorn"
 "adapter.proxmox" = "Nodos, máquinas virtuales y contenedores de un clúster Proxmox VE, solo lectura, con el motivo de que uno no esté en marcha"

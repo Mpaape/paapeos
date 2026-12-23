@@ -375,6 +375,7 @@
 "adapter.gatus" = "Health checks from Gatus"
 "adapter.uptime-kuma" = "Health checks from Uptime Kuma"
 "adapter.node-list" = "Machines from a plain list, without Kubernetes or Prometheus"
+"adapter.truenas" = "Machine, pools, disks and alerts of a TrueNAS"
 "adapter.traefik" = "What a Traefik outside a cluster publishes, and applying a reach through its file provider"
 "adapter.kubernetes" = "Nodes, workloads and exposed apps of a Kubernetes cluster; Longhorn volumes"
 "adapter.proxmox" = "Nodes, virtual machines and containers of a Proxmox VE cluster, read only, with why a guest is not running"

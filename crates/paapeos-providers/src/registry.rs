@@ -35,6 +35,7 @@ use crate::romm::Romm;
 use crate::seerr::Seerr;
 use crate::speedtest_tracker::SpeedTestTracker;
 use crate::sunshine::{Sunshine, SunshineOptions};
+use crate::truenas::Truenas;
 use crate::uptime_kuma::UptimeKuma;
 use crate::vaultwarden::Vaultwarden;
 use crate::wger::Wger;
@@ -225,6 +226,16 @@ pub const ADAPTERS: &[Adapter] = &[
         token: TokenUse::Optional,
         accounts: Accounts::None,
         build: prometheus,
+    },
+    Adapter {
+        name: "truenas",
+        summary: "A TrueNAS (25.04 or newer): the machine, its pools, disks and temperatures, and its alerts",
+        capabilities: &[Capability::Machines, Capability::Alerts],
+        needs_url: true,
+        options: &["username", "ca_file"],
+        token: TokenUse::Required,
+        accounts: Accounts::Own,
+        build: truenas,
     },
     Adapter {
         name: "alertmanager",
@@ -703,6 +714,28 @@ fn prometheus(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
         machines: Some(prometheus.clone()),
         bandwidth: Some(prometheus),
+        ..Plug::default()
+    })
+}
+
+fn truenas(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let Some(username) = entry.string("username").map_err(|e| e.to_string())? else {
+        return Err("options.username (the user the API key belongs to) is required".into());
+    };
+    let ca_file = entry
+        .string("ca_file")
+        .map_err(|e| e.to_string())?
+        .map(PathBuf::from);
+    let nas = Arc::new(Truenas::new(
+        url(entry),
+        username,
+        required_token(entry)?,
+        ca_file.as_deref(),
+        cx.http,
+    )?);
+    Ok(Plug {
+        machines: Some(nas.clone()),
+        alerts: Some(nas),
         ..Plug::default()
     })
 }
@@ -2279,6 +2312,10 @@ mod tests {
             }
             if adapter.name == "wg-easy" {
                 raw.push_str("[services.options]\nusername = \"admin\"\n");
+            }
+            if adapter.name == "truenas" {
+                raw = raw.replace("http://x", "https://x");
+                raw.push_str("[services.options]\nusername = \"paapeos\"\n");
             }
             if adapter.name == "kubernetes" {
                 raw.push_str("[services.options]\nlonghorn = true\n");

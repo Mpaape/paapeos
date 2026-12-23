@@ -9,6 +9,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | Adapter | Capabilities | `url` | `token_file` | Options | Accounts |
 |---|---|---|---|---|---|
 | `prometheus` | machines (also pools and disks), bandwidth | required | optional, sent as `Authorization: Bearer` | – | none |
+| `truenas` | machines (also pools and disks), alerts | required, `https://` only | **required**, a user's API key (sent in the sign-in message) | `username` (required), `ca_file` | own |
 | `alertmanager` | alerts | required | optional, bearer | `filter`, `ignore` | none |
 | `gatus` | checks | required | optional, bearer | – | none |
 | `uptime-kuma` | checks | required | **required**, the password of HTTP Basic (an API key) | `username` | shared |
@@ -87,6 +88,27 @@ Machines and filesystems from `node_exporter`, current interface throughput, and
 | Without them | No pool or disk metric: the Storage screen leaves those blocks out |
 
 A pool that is not `online` and a disk whose SMART check failed (down), or that has reallocated or pending sectors (degraded), appear under "needs attention" on the overview.
+
+## truenas
+
+The machine, pools, disks, temperatures and alerts of a TrueNAS 25.04 or newer, read only. TrueNAS removed its REST API in 26, so this speaks JSON-RPC 2.0 over a WebSocket. **It has not been tried against a real TrueNAS**: it is tested against a local server that answers as the API's documentation and source say.
+
+| | |
+|---|---|
+| `url` | The NAS, `https://` only: it revokes an API key sent without TLS, so `http://` does not start |
+| `username` | Required: the user the API key belongs to |
+| `token_file` | That user's API key |
+| `ca_file` | CA of the certificate of the NAS, besides the web roots and `[http] extra_ca_files`. The certificate must name the host of `url` |
+| Reads | `auth.login_ex` (`API_KEY_PLAIN`), then `system.info`, `pool.query`, `disk.query`, `disk.temperatures` and `alert.list`, on `wss://host/api/current`; one connection per reading, at most 4 MiB per message |
+| Machine | Host name and size of the memory. No processor or memory use: `system.info` does not say |
+| Pools | Name, state (`online`, `degraded`, `faulted`...), size and free space. A pool the NAS calls unhealthy while `ONLINE` raises an alert of its own |
+| Disks | Device, model, capacity and temperature. No SMART result: `disk.query` does not say |
+| Alerts | Those not dismissed, `WARNING` and above (`ALERT` and `EMERGENCY` show as `critical`); the text of the alert's class with its arguments, never the HTML form |
+| Filesystems | None: datasets are not read |
+
+Create a user for paapeOS with the role **Read-Only Administrator** (`READONLY_ADMIN`), which covers every reading, and an API key for it. With narrower roles a reading the user may not do fails alone: `POOL_READ` (pools), `DISK_READ` (disks), `REPORTING_READ` (temperatures; without it the disks show without them), `ALERT_LIST_READ` (alerts). The machine itself needs `READONLY_ADMIN`; without it pools and disks are named by the host of `url`.
+
+The question of whether the service answers (`health_path`) trusts `[http] extra_ca_files`, not `ca_file`: with a private CA, list it there too.
 
 ## alertmanager
 
