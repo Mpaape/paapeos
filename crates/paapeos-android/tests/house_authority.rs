@@ -6,6 +6,8 @@ use paapeos_android::authorities::{bundle, trusting};
 use paapeos_android::bridge::Bridge;
 use paapeos_android::page::Problem;
 use paapeos_client::{Client, ClientError, Url};
+use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_desktop::proxy::Texts;
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, DnType, IsCa, KeyPair};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::sign::{CertifiedKey, SingleCertAndKey};
@@ -152,7 +154,8 @@ async fn the_shells_bridge_trusts_the_same_authorities() {
     let house = authority();
     let server = Url::parse(&serve(&house, "127.0.0.1", 2100).await).unwrap();
     for (authorities, expected) in [(installed(&house), 200), (None, 502)] {
-        let bridge = Bridge::start(server.clone(), None, authorities, || {})
+        let texts = Texts::new(&I18n::load().unwrap(), Lang::En);
+        let bridge = Bridge::start(server.clone(), None, authorities, texts, || {})
             .await
             .unwrap();
         let local = bridge.local();

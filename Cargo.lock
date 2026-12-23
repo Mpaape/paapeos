@@ -3595,6 +3595,7 @@ dependencies = [
  "axum",
  "clap",
  "dirs",
+ "futures",
  "http",
  "keyring",
  "keyring-core",

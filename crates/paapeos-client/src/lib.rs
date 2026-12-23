@@ -185,6 +185,54 @@ impl ClientConfig {
     }
 }
 
+/// A file on its way from the server ([`Client::start_download`]).
+#[derive(Debug)]
+pub struct Download {
+    response: reqwest::Response,
+    path: String,
+    size: Option<u64>,
+    read: u64,
+}
+
+impl Download {
+    /// How many bytes the server said it sends.
+    #[must_use]
+    pub fn size(&self) -> Option<u64> {
+        self.size
+    }
+
+    /// What the server says of the file in the header `name`.
+    #[must_use]
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.response.headers().get(name)?.to_str().ok()
+    }
+
+    /// The next piece, or `None` at the end of the file.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; a file the server cut is one too, never a
+    /// shorter file read as complete.
+    pub async fn piece(&mut self) -> Result<Option<Vec<u8>>, ClientError> {
+        let piece = self
+            .response
+            .chunk()
+            .await
+            .map_err(|error| describe(&error, &self.path))?;
+        if let Some(piece) = piece {
+            self.read += piece.len() as u64;
+            return Ok(Some(piece.to_vec()));
+        }
+        if self.size.is_some_and(|size| size != self.read) {
+            return Err(ClientError::Status {
+                status: self.response.status().as_u16(),
+                message: "the download was cut before its end".into(),
+            });
+        }
+        Ok(None)
+    }
+}
+
 /// A client for one server. Cheap to clone; clones share connections.
 #[derive(Debug, Clone)]
 pub struct Client {
@@ -420,7 +468,23 @@ impl Client {
         path: &str,
         out: &mut (dyn std::io::Write + Send),
     ) -> Result<u64, ClientError> {
-        let mut response = self
+        let mut download = self.start_download(path).await?;
+        while let Some(piece) = download.piece().await? {
+            out.write_all(&piece)
+                .map_err(|error| ClientError::Config(format!("cannot write the file: {error}")))?;
+        }
+        Ok(download.read)
+    }
+
+    /// `GET` a path as a file, whose pieces are then read one by one
+    /// ([`Download::piece`]), for as long as a day. A redirect is not
+    /// followed: it would take the credential elsewhere.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn start_download(&self, path: &str) -> Result<Download, ClientError> {
+        let response = self
             .http
             .get(self.url(path)?)
             .timeout(DOWNLOAD_LIMIT)
@@ -432,24 +496,12 @@ impl Client {
             let text = response.text().await.unwrap_or_default();
             return Err(ClientError::from_status(status.as_u16(), path, &text));
         }
-        let expected = response.content_length();
-        let mut written = 0u64;
-        while let Some(piece) = response
-            .chunk()
-            .await
-            .map_err(|error| describe(&error, path))?
-        {
-            out.write_all(&piece)
-                .map_err(|error| ClientError::Config(format!("cannot write the file: {error}")))?;
-            written += piece.len() as u64;
-        }
-        if expected.is_some_and(|expected| expected != written) {
-            return Err(ClientError::Status {
-                status: status.as_u16(),
-                message: "the download was cut before its end".into(),
-            });
-        }
-        Ok(written)
+        Ok(Download {
+            size: response.content_length(),
+            path: path.to_string(),
+            response,
+            read: 0,
+        })
     }
 
     /// `GET` a path and read its JSON into `T`.
