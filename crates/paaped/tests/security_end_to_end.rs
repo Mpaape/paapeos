@@ -232,6 +232,17 @@ async fn house_with(
     class: &'static str,
     foreign_list: Option<&str>,
 ) -> House {
+    house_beside(tag, breaks, class, foreign_list, "").await
+}
+
+/// The same with more services: `beside`, in TOML.
+async fn house_beside(
+    tag: &str,
+    breaks: bool,
+    class: &'static str,
+    foreign_list: Option<&str>,
+    beside: &str,
+) -> House {
     let (pem, der) = authority();
     let broken = Arc::new(Mutex::new(false));
     let cluster = Arc::new(Cluster {
@@ -270,7 +281,7 @@ authority_config_map = "trust/house/ca.crt"
 id = "player"
 adapter = "web"
 url = "http://127.0.0.1:{player_port}/"
-
+{beside}
 [exposure]
 house_domains = ["home.example.org"]
 house_networks = ["127.0.0.0/8"]
@@ -623,6 +634,8 @@ async fn an_apply_that_breaks_the_service_is_undone_by_itself() {
         .any(|e| e.action == "exposure.apply" && matches!(e.outcome, AuditOutcome::Failed(_))));
 }
 
+/// The name of the refusal, for programs; the reason beside it is a
+/// sentence for people.
 async fn refused_with(house: &House) -> String {
     let Called::DryRun(dry) = call(
         &house.lab.operator,
@@ -635,7 +648,50 @@ async fn refused_with(house: &House) -> String {
         panic!("a dry run");
     };
     assert!(!dry.would_run, "{dry:?}");
-    dry.reason
+    let plan = dry.plan.unwrap();
+    let slug = plan["refusal"]["refusal"].as_str().unwrap().to_string();
+    assert!(!dry.reason.contains(&slug), "{}", dry.reason);
+    assert!(dry.reason.ends_with('.'), "{}", dry.reason);
+    slug
+}
+
+/// The proxy that answers is not closed while the service may stay open
+/// through a tunnel that does not, and the person reads that in their
+/// language.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tunnel_that_does_not_answer_refuses_an_apply() {
+    // A port nobody listens on: bound, then let go.
+    let port = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let beside = format!(
+        "\n[[services]]\nid = \"tunnel\"\nadapter = \"cloudflared\"\n\
+         url = \"http://127.0.0.1:{port}\"\n"
+    );
+    let house = house_beside("security-silent", false, "nginx", None, &beside).await;
+    assert_eq!(refused_with(&house).await, "routes_not_known");
+    let spanish = Client::new(
+        ClientConfig::new(&house.lab.url())
+            .unwrap()
+            .with_token(support::OPERATOR_TOKEN)
+            .with_lang(paapeos_core::presentation::i18n::Lang::Es),
+    )
+    .unwrap();
+    let refused = call(
+        &spanish,
+        "exposure_apply",
+        json!({"service": "player", "confirm": true}),
+        false,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(
+        refused.contains("No se conocen todas las entradas a este servicio"),
+        "{refused}"
+    );
+    assert!(house.cluster.writes.lock().unwrap().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
