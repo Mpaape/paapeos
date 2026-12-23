@@ -103,6 +103,20 @@ the phone scrolls sideways, with a shade on the edge that hides columns.
 On a phone, the parts of Settings and the filters of Services are a row of
 chips above what they show.
 
+A window stays true. What it read from the server is read again when the
+window comes to the front and is older than 15 seconds, every 30 seconds
+while it is in front and the page is visible, and at once after a button
+that names no other place, so a light turned on shows as on where it was
+turned on. The foot of the window says when it was read; when reading again
+fails, what is shown stays and the foot says so. It is never read again
+while a form in it has been touched, while a question is open, or when it
+holds a secret. The scroll and the focus stay where they were.
+
+A notification is a button when it leads somewhere: a finished task to the
+task, a change of health to the service in Services, what needs attention to
+the module that shows it, an app's event to the app's section, and a notice
+that names a place to that place.
+
 An app with an interface of its own (a service of the registry with an
 address, a web app) opens that interface in a new tab. The lab topology
 opens in a window, as its tables of links and devices; its diagram is on
@@ -164,7 +178,10 @@ and a phone's size, in light and dark (`crates/paaped/tests/shell_browser.rs`):
 the home screen and the dock's tooltip, a group, search, edit mode, every
 part of Settings, the window of every module and section All apps lists,
 the lab topology, All apps, health, notifications, the system menu, the
-Services explorer and a service's sheet. It fails on a console
+Services explorer and a service's sheet; the code that enrols a phone, a
+form's headings, a window read again and a form left alone, a network
+action's question, a finished task's notice, and the page as the desktop
+application opens it, with a bearer credential and no cookie. It fails on a console
 error, a script error, a request that fails or answers `4xx` or `5xx`, and a
 window that never draws its screen, and keeps the screenshots with the run. The audit of December 2026 is in
 [docs/design/audit](../design/audit/shell-2026-12.md).

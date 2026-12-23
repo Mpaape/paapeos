@@ -64,7 +64,8 @@ each action takes.
 ### `not_found`
 
 HTTP 404. What the call names does not exist: a task, a machine, an app, a
-delivery, an operation. An operation is kept for a day after it ends, and
+delivery, an operation. What a rule of access hides from the caller answers
+the same, also to a program that may change settings. An operation is kept for a day after it ends, and
 not across a restart of the server.
 
 ### `unknown_action`

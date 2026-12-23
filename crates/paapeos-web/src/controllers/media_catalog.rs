@@ -2,7 +2,7 @@
 
 use super::files::{wanted, Wanted};
 use crate::auth::{Caller, Via};
-use crate::media_playback::{Ticket, COOKIE, LIFETIME};
+use crate::media_playback::{Given, Playing, Ticket, COOKIE, LIFETIME};
 use crate::{cookie_value, Shared};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
@@ -108,11 +108,19 @@ pub(crate) async fn play(
     if !state.auth.session_live(&session, now).await {
         return failure(StatusCode::UNAUTHORIZED, "device session ended");
     }
+    let playing =
+        Given::of(&state.service, &state.config, &state.auth, &caller, &source).map(|given| {
+            Playing {
+                caller,
+                source,
+                given,
+            }
+        });
     let (id, cookie) = match state
         .auth
         .media_playback
         // The bytes are read without a caller, from the whole service.
-        .issue(session, content, &state.service.root(), now)
+        .issue(session, content, &state.service.root(), playing, now)
     {
         Ok(ticket) => ticket,
         Err(error) => return failure(StatusCode::SERVICE_UNAVAILABLE, error),
@@ -139,14 +147,12 @@ pub(crate) async fn play(
     response
 }
 
+/// Whether the stream of `ticket` goes on: nothing ended it (a change of
+/// settings that concerns it does) and its session is live.
 async fn live(state: &Shared, ticket: &Ticket) -> bool {
     let now = time::now_unix();
     ticket.active.load(std::sync::atomic::Ordering::Relaxed)
         && ticket.expires > now
-        && ticket
-            .service
-            .upgrade()
-            .is_some_and(|service| std::sync::Arc::ptr_eq(&service, &state.service.root()))
         && state.auth.session_live(&ticket.session, now).await
 }
 

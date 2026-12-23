@@ -179,6 +179,9 @@ pub struct Apps {
     /// What the rules of `[access]` say of installed apps for the caller
     /// these are for (ADR 49); nothing for the whole.
     visible: Visible,
+    /// Whether who changes these apps changes only the ones they see: a
+    /// program that does not administer the server.
+    seen_only: bool,
 }
 
 /// A widget's answer in one language to one caller: app, widget, language
@@ -243,6 +246,7 @@ impl Apps {
             screens: Arc::default(),
             due: Arc::default(),
             visible: Visible::default(),
+            seen_only: false,
         }
     }
 
@@ -258,6 +262,14 @@ impl Apps {
     pub(crate) fn viewed(&self, visible: &Visible) -> Apps {
         Apps {
             visible: visible.clone(),
+            ..self.clone()
+        }
+    }
+
+    /// These apps for somebody who changes only the ones they see.
+    pub(crate) fn changing_what_is_seen(&self) -> Apps {
+        Apps {
+            seen_only: true,
             ..self.clone()
         }
     }
@@ -594,6 +606,24 @@ impl Apps {
     ) -> Result<AppRecord, AppError> {
         let record = self.record(id).await?;
         if self.shown(&record, caller, level) {
+            Ok(record)
+        } else {
+            Err(not_installed(id))
+        }
+    }
+
+    /// The app `id`, for `actor` to change it: one hidden from them answers
+    /// as one that is not installed, after the same reading.
+    async fn changeable(&self, id: &str, actor: &Principal) -> Result<AppRecord, AppError> {
+        let record = self.record(id).await?;
+        let there = if self.seen_only {
+            self.shown(&record, Some(actor), Reach::Discover)
+        } else {
+            self.visible
+                .app(id)
+                .is_none_or(|level| level >= Reach::Discover)
+        };
+        if there {
             Ok(record)
         } else {
             Err(not_installed(id))
@@ -1057,7 +1087,7 @@ impl Apps {
             target: target.clone(),
             refusal,
         };
-        let current = match self.record(id).await {
+        let current = match self.changeable(id, actor).await {
             Ok(record) => record,
             Err(AppError::Refused(refusal)) => {
                 return Err(self.refuse(actor, refused(refusal)).await)
@@ -1335,7 +1365,7 @@ impl Apps {
     pub async fn remove(&self, actor: &Principal, id: &str) -> Result<(), AppError> {
         let target = clean_to(id, 64);
         self.admit(actor, actions::REMOVE, &target).await?;
-        let current = match self.record(id).await {
+        let current = match self.changeable(id, actor).await {
             Ok(record) => record,
             Err(AppError::Refused(refusal)) => {
                 return Err(self
@@ -1411,7 +1441,7 @@ impl Apps {
             target: target.clone(),
             refusal,
         };
-        let current = match self.record(id).await {
+        let current = match self.changeable(id, actor).await {
             Ok(record) => record,
             Err(AppError::Refused(refusal)) => {
                 return Err(self.refuse(actor, refused(refusal)).await)

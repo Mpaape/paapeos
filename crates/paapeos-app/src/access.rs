@@ -19,6 +19,8 @@
 //! says about it: an alert, a workload or a machine may carry the name of a
 //! service the reader does not see (`docs/explanation/security.md`).
 
+use crate::apps::Apps;
+use crate::settings::CHANGE_ACTION;
 use crate::{Cached, Caches, Providers, Service, DNS_TTL, PROBE_TTL};
 use futures::future::BoxFuture;
 use paapeos_core::access::{link_slug, AccessPolicy, Grant, Level, Resource, Rule, Subject};
@@ -29,7 +31,7 @@ use paapeos_core::network::Source;
 use paapeos_core::people::Asker;
 use paapeos_core::ports::Sourced;
 use paapeos_core::service::{modules_of, Capability, ServiceInfo, ServiceStatus};
-use paapeos_core::settings::{service_key, Version};
+use paapeos_core::settings::{access_key, names_people, service_key, Change, Version};
 use paapeos_core::Section;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -388,12 +390,44 @@ impl View {
     }
 }
 
+/// The first word of a setting's key: `access` of `access.services.films`.
+fn family(key: &str) -> &str {
+    key.split('.').next().unwrap_or(key)
+}
+
+/// Whether `asker` administers the server, and with it what they may not see
+/// (ADR 49): an operator, in person or with a client they use. An agent or an
+/// app that changes settings does not.
+fn administers(asker: &Asker) -> bool {
+    asker.principal().is_some_and(|who| who.role.may_act())
+        && matches!(asker.kind, Some(ActorKind::Person | ActorKind::Client))
+}
+
 impl Service {
     /// The rules of `[access]`. Without them the role decides.
     #[must_use]
     pub fn with_access(mut self, access: AccessPolicy) -> Service {
         self.access = Arc::new(access);
         self
+    }
+
+    /// The rules that name the service `id` or the person `name`, by their
+    /// keys: the ones that say what that person has of that service.
+    #[must_use]
+    pub fn rules_naming(&self, id: &str, name: &str) -> BTreeMap<String, Rule> {
+        let access = &self.access;
+        [
+            ("services", &access.services),
+            ("apps", &access.apps),
+            ("links", &access.links),
+        ]
+        .into_iter()
+        .flat_map(|(kind, rules)| rules.iter().map(move |(about, rule)| (kind, about, rule)))
+        .filter(|(kind, about, rule)| {
+            (*kind == "services" && *about == id) || rule.people.contains_key(name)
+        })
+        .map(|(kind, about, rule)| (access_key(kind, about), rule.clone()))
+        .collect()
     }
 
     /// What `subject` may see of this service.
@@ -483,6 +517,7 @@ impl Service {
         Service {
             providers: visible.providers(&root.providers),
             pictures: root.pictures.clone(),
+            wanted: root.wanted.clone(),
             services: visible.registry(&root.services),
             declared_apps: open,
             declared_agents,
@@ -549,6 +584,11 @@ impl Service {
             Some(view) => view.root.clone(),
             None => self.clone(),
         }
+    }
+
+    /// Whether this service was cut for its caller.
+    pub(crate) fn is_a_view(&self) -> bool {
+        self.view.is_some()
     }
 
     pub(crate) fn whole(&self) -> &Service {
@@ -690,12 +730,50 @@ impl Service {
         }
     }
 
+    /// The installed apps as `asker` changes them: every one for who
+    /// administers the server, and for anybody else those they see, so that
+    /// one hidden from them answers as one that is not installed.
+    #[must_use]
+    pub fn apps_changed_by(&self, asker: &Asker) -> Option<Arc<Apps>> {
+        let apps = self.administered_by(asker).installed_apps()?;
+        Some(if administers(asker) {
+            apps.clone()
+        } else {
+            Arc::new(apps.changing_what_is_seen())
+        })
+    }
+
+    /// Whether what the setting `key` is about is there for this caller: a
+    /// service, or the service, app or link of an access rule. Asked of who
+    /// does not administer the server before a change: what is not there for
+    /// them answers as an id nothing has.
+    pub(crate) fn finds_setting(&self, key: &str) -> bool {
+        let Some(view) = &self.view else {
+            return true;
+        };
+        match key.strip_prefix("access.").unwrap_or(key).split_once('.') {
+            Some(("services", id)) => self.grants(id, None, Level::Read),
+            Some(("apps", id)) => self.grants_app(id, Level::Discover),
+            Some(("links", slug)) => {
+                let among =
+                    |links: &[AppEntry]| links.iter().any(|one| link_slug(&one.name) == slug);
+                view.visible.link(slug) > Level::None
+                    && (!among(&view.root.declared_apps)
+                        || among(&self.declared_apps)
+                        || among(&view.named))
+            }
+            _ => true,
+        }
+    }
+
     /// The newest `limit` audited actions `filter` lets through, newest
     /// first, as `asker` may read them. The target of an action is free
     /// text that names services and apps, so who has any of them hidden
     /// reads only what they did themselves; an operator who administers
-    /// the server reads the whole log. That somebody ran a personal action of
-    /// an app is read by such an operator and by them, and by nobody else.
+    /// the server reads the whole log. The text of a change of settings is
+    /// told as [`tells_setting`](Self::tells_setting) says. That somebody ran
+    /// a personal action of an app is read by such an operator and by them,
+    /// and by nobody else.
     pub async fn audit_for(
         &self,
         asker: &Asker,
@@ -703,6 +781,7 @@ impl Service {
         limit: usize,
     ) -> Section<Vec<AuditEvent>> {
         let service = self.administered_by(asker);
+        let told = |event| service.told_event(asker, event);
         let personal = |event: &AuditEvent| {
             crate::apps::is_personal(event)
                 && asker.principal().is_none_or(|who| who.name != event.actor)
@@ -712,11 +791,13 @@ impl Service {
             .as_ref()
             .is_some_and(|view| view.visible.hides());
         if !hides && administers(asker) {
-            return service.audit_query(filter, limit).await;
+            return service.audit_query(filter, limit, told).await;
         }
         if !hides {
             // Cut before it is counted, or fewer than `limit` would tell.
-            let mut read = service.audit_query(filter, crate::audit::SCAN_MAX).await;
+            let mut read = service
+                .audit_query(filter, crate::audit::SCAN_MAX, told)
+                .await;
             if let Section::Ready(events) = &mut read {
                 events.retain(|event| !personal(event));
                 events.truncate(limit);
@@ -731,7 +812,7 @@ impl Service {
                     actor: Some(own.to_string()),
                     ..filter.clone()
                 };
-                service.audit_query(&filter, limit).await
+                service.audit_query(&filter, limit, told).await
             }
             _ if self.audit_log.is_none() => Section::NotConfigured,
             _ => Section::Ready(Vec::new()),
@@ -749,6 +830,68 @@ impl Service {
                 Some(("people" | "access", _)) => false,
                 _ => true,
             }
+    }
+
+    /// Whether `asker`, whose service this is
+    /// ([`administered_by`](Self::administered_by)), reads the setting `key`
+    /// and its text. Who the people are and the rules of access are for
+    /// operators who are people (ADR 44, 49), and a service hidden from
+    /// somebody is not named to them.
+    #[must_use]
+    pub fn tells_setting(&self, asker: &Asker, key: &str) -> bool {
+        (asker.reads_roster() || !names_people(key)) && self.names_setting(key)
+    }
+
+    /// `changes` as `asker` reads them: of one they are not told, only the
+    /// family of its key.
+    pub(crate) fn told_changes(&self, asker: &Asker, changes: Vec<Change>) -> Vec<Change> {
+        let mut out: Vec<Change> = Vec::new();
+        for change in changes {
+            let change = if self.tells_setting(asker, &change.key) {
+                change
+            } else {
+                Change {
+                    key: family(&change.key).to_string(),
+                    old: None,
+                    new: None,
+                }
+            };
+            if !out.contains(&change) {
+                out.push(change);
+            }
+        }
+        out
+    }
+
+    /// `event` as `asker` reads it. A change of settings they are not told
+    /// says who made it, when, and the family of its key: not its text, nor
+    /// the reason given for it.
+    fn told_event(&self, asker: &Asker, mut event: AuditEvent) -> AuditEvent {
+        if event.action != CHANGE_ACTION {
+            return event;
+        }
+        // One key with its values, or the keys of one save.
+        let keys = match event.target.split_once(": ") {
+            Some((key, _)) => vec![key],
+            None => event.target.split(", ").collect(),
+        };
+        if keys.iter().all(|key| self.tells_setting(asker, key)) {
+            return event;
+        }
+        let mut told: Vec<&str> = Vec::new();
+        for key in keys {
+            let key = if self.tells_setting(asker, key) {
+                key
+            } else {
+                family(key)
+            };
+            if !told.contains(&key) {
+                told.push(key);
+            }
+        }
+        event.target = told.join(", ");
+        event.reason = None;
+        event
     }
 
     /// The settings `table`, without the services
@@ -802,13 +945,6 @@ impl Service {
             }
         })
     }
-}
-
-/// Whether `asker` administers the server: an operator, in person or with a
-/// client they use.
-fn administers(asker: &Asker) -> bool {
-    asker.principal().is_some_and(|who| who.role.may_act())
-        && matches!(asker.kind, Some(ActorKind::Person | ActorKind::Client))
 }
 
 #[cfg(test)]

@@ -49,6 +49,7 @@ pub mod media_requests;
 pub mod media_search;
 pub mod media_subtitles;
 pub mod media_titles;
+mod media_wanted;
 pub mod media_watch;
 pub mod messages;
 pub mod network;
@@ -392,6 +393,9 @@ pub struct Service {
     providers: Providers,
     /// Pictures of titles read last, shared with the views.
     pictures: Arc<media_titles::PictureCache>,
+    /// Which titles the house does not have were shown, and to whom; shared
+    /// with the views.
+    wanted: Arc<media_wanted::Wanteds>,
     actions: Actions,
     audit_log: Option<Arc<dyn AuditLog>>,
     media_request_sessions: Vec<String>,
@@ -548,6 +552,7 @@ impl Service {
         Service {
             providers,
             pictures: Arc::default(),
+            wanted: Arc::default(),
             actions: Actions::default(),
             audit_log: None,
             media_request_sessions: Vec::new(),
@@ -1201,21 +1206,23 @@ impl Service {
 
     /// The last `limit` audited actions, newest first.
     pub async fn audit(&self, limit: usize) -> Section<Vec<AuditEvent>> {
-        self.audit_query(&paapeos_core::model::AuditFilter::default(), limit)
-            .await
+        let all = paapeos_core::model::AuditFilter::default();
+        self.audit_query(&all, limit, |event| event).await
     }
 
-    /// The newest `limit` events `filter` lets through, newest first
-    /// (see [`audit::query`]).
-    pub async fn audit_query(
+    /// The newest `limit` events `filter` lets through, newest first, each
+    /// as `told` tells it (see [`audit::query`]). A front end asks
+    /// [`audit_for`](Self::audit_for), which knows who reads.
+    pub(crate) async fn audit_query(
         &self,
         filter: &paapeos_core::model::AuditFilter,
         limit: usize,
+        told: impl Fn(AuditEvent) -> AuditEvent,
     ) -> Section<Vec<AuditEvent>> {
         section(
             self.audit_log
                 .as_ref()
-                .map(|log| audit::query(log.as_ref(), filter, limit)),
+                .map(|log| audit::query(log.as_ref(), filter, limit, told)),
             self.limit,
         )
         .await

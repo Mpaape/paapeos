@@ -1,7 +1,9 @@
 use super::*;
 use crate::events::Bus;
+use paapeos_core::access::Subject;
 use paapeos_core::api::apps::ActionRequest;
 use paapeos_core::async_trait;
+use paapeos_core::credentials::ActorKind;
 use paapeos_core::events::EventPage;
 use paapeos_core::model::Role;
 use paapeos_core::ports::{EventLog, ManualClock, ProviderResult};
@@ -1483,7 +1485,7 @@ async fn an_app_for_operators_vanishes_from_sections_search_and_screens_for_a_me
 /// The apps of `w` as `who` has them under `rules`.
 fn ruled(w: &World, rules: &str, who: &Principal) -> Apps {
     let policy: paapeos_core::access::AccessPolicy = toml::from_str(rules).unwrap();
-    let subject = paapeos_core::access::Subject::person(who);
+    let subject = Subject::person(who);
     w.apps.viewed(&Visible::new(&policy, &subject))
 }
 
@@ -1716,4 +1718,53 @@ async fn an_app_hidden_from_who_sets_the_rules_is_still_one_to_rule() {
     let none = toml::Table::new();
     let things = service.things(&none, &none, &current).await.unwrap();
     assert!(things.iter().any(|thing| thing.key() == "access.apps.wiki"));
+}
+
+/// A program that may act does not change an app hidden from it, and cannot
+/// tell it from one that is not installed; an operator in person changes it.
+#[tokio::test]
+async fn an_app_hidden_from_a_program_answers_as_one_that_is_not_installed() {
+    use paapeos_core::people::Asker;
+    let w = world().await;
+    w.apps.install(&operator(), link_request()).await.unwrap();
+    let rules = "[apps.wiki]\npeople = { ana = \"operate\" }\n";
+    let service = crate::Service::new(Default::default(), Vec::new(), Duration::from_secs(1))
+        .with_access(toml::from_str(rules).unwrap())
+        .with_apps(Arc::new(w.apps.clone()));
+    let service = Arc::new(service);
+    let who = operator();
+    let subject = Subject::program(&who, ActorKind::Agent, Some("owner"));
+    let view = service.viewed(&service.visible_to(&subject));
+    let changed_by = |kind| {
+        let asker = Asker::program(who.clone(), kind, None);
+        view.apps_changed_by(&asker).unwrap()
+    };
+    let seen = changed_by(ActorKind::Agent);
+    let update = || UpdateRequest {
+        grants: Some(Grants::default()),
+        ..UpdateRequest::default()
+    };
+    let mut answers = Vec::new();
+    for id in ["wiki", "absent"] {
+        let refused = [
+            seen.update(&who, id, update()).await.unwrap_err(),
+            seen.update(&who, id, UpdateRequest::default())
+                .await
+                .unwrap_err(),
+            seen.remove(&who, id).await.unwrap_err(),
+            seen.set_enabled(&who, id, false).await.unwrap_err(),
+            seen.set_enabled(&who, id, true).await.unwrap_err(),
+        ]
+        .map(refusal);
+        assert!(refused
+            .iter()
+            .all(|one| one.kind == AppRefusalKind::NotFound));
+        answers.push(format!("{refused:?}").replace(id, "ID"));
+    }
+    assert_eq!(answers[0], answers[1]);
+    for kind in [ActorKind::Client, ActorKind::Person] {
+        let enabled = kind == ActorKind::Person;
+        let app = changed_by(kind).set_enabled(&who, "wiki", enabled).await;
+        assert_eq!(app.unwrap().enabled(), enabled);
+    }
 }

@@ -97,6 +97,18 @@ impl Service {
         device: Option<&str>,
         query: &str,
     ) -> ProviderResult<Search> {
+        let mut found = self.find_wanted(who, device, query).await?;
+        self.show_wanted(who, &mut found);
+        Ok(found)
+    }
+
+    /// What the request managers find, before it is shown to anybody.
+    pub(crate) async fn find_wanted(
+        &self,
+        who: &Principal,
+        device: Option<&str>,
+        query: &str,
+    ) -> ProviderResult<Search> {
         let query = self.search_text(who, query)?;
         let sources = self.providers.requests.iter().filter_map(|source| {
             let id = source.request_id()?.to_owned();
