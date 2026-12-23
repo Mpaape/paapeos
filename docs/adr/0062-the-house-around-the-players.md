@@ -37,21 +37,52 @@ repository.
 
 **The server waits.** The device asks the server first and opens the
 application next. The server compares the players there before the request
-with those there now, once a second for 25 seconds, and starts the title once.
-It chooses, in this order:
+with those there now, once a second for 25 seconds, and tells one to start
+the title. It chooses, in this order:
 
 1. the player that was named, when it takes commands;
 2. for the caller's own device, the one of its platform that appeared since
-   the request;
-3. the only one of its platform. As another television of the house may be
-   the only one listed while this one is still opening, a player that was
-   already there is taken only after ten seconds.
+   the request.
 
-When several fit, none is commanded: the device shows them, the person
-chooses once, and the device remembers its player's id. When none appears the
-application is open anyway, and the person chooses the title there. A request
+A player that was already there and was not named is never commanded, even
+when it is the only one: it may be the television of another room, and no time
+that passes says otherwise. When only such players are there, or several
+appeared, the device shows them, the person says once which one it is, and the
+device remembers its player's id when the title plays there. When none appears
+the application is open anyway, and the person chooses the title there. A request
 for another device is only ever for the player it names. A newer request for
 a device replaces the one still waiting, so two titles do not race.
+
+**Playing is confirmed.** A command that was accepted is not a title that
+plays. On the television measured on 2026-12-22 the media server answered
+"OK", its application only loaded its home again, and no session ever
+appeared. So a media source may also say whether a player has a session on an
+item (the item itself, or an episode of the season or series it names). After
+the command the server asks that once a second, for ten seconds, and only a
+session makes the watch `playing`. Without one it ends `open`, with the reason
+`unconfirmed`: the application is open there, and the person chooses the title
+on it. A source that does not say what its players play leaves the command's
+own answer; the reference of the adapters says which confirm.
+
+| State | Reasons | Means |
+|---|---|---|
+| `waiting` | | the server looks for the player, or for the title on it |
+| `playing` | | a session of that player on that title was seen |
+| `open` | `no_player`, `several`, `unconfirmed` | the person chooses in the application, or says which player is this device |
+| `failed` | `refused`, `unreachable` | the player refused, or could not be asked |
+
+A media server keeps a closed application in its list for a while, and a
+command sent to it, or to an application still loading, is lost. So a watch on
+the caller's own device sends the command again to the same player while the
+25 seconds last and it is listed: three commands at most, each with its own
+confirmation. A title for another device is told once. The request itself is
+answered within about three seconds: with a refusal, when it came at once, and
+then the device opens nothing; else that the watch waits, so that the device
+opens the application the server is waiting for.
+
+A device remembers a player only when a watch ended `playing` on it, and
+forgets it when one ended `unconfirmed` or `failed`: the next time it asks
+again.
 
 **Who may watch where.** On their own device, whoever browses that source
 ([ADR 49](0049-access-to-services.md)), through the live session of an
@@ -84,8 +115,8 @@ connection the application keeps open, and the application plays with its own
 sign-in. The point reached is that of the person named in the adapter's
 configuration, as in the catalogue, whoever is signed in on the player. The
 server answers with success even when the application has just closed, so the
-session is looked at right before; between the two, a command can still be
-lost and read as playing.
+session is looked at right before, and asked after whether the title plays
+on it.
 
 The same use case is the catalogue action `media_watch`
 ([ADR 23](0023-action-catalog.md)), for a named player only.
@@ -98,8 +129,10 @@ The same use case is the catalogue action `media_watch`
   installed, signed in, and on some devices allowed to be commanded.
 - A person sees another application's screen, and comes back with its own
   way out.
-- The first time on a device may take ten seconds when its application was
-  already open, or one choice when several are.
+- The first time on a device whose application was already open takes the
+  25 seconds and one choice, even when it is the only one listed.
+- Where the application accepts commands and plays nothing, the person reads
+  that it is open, ten seconds later, and never that the title plays.
 - An approved device could name another device as its own, and so play there
   without the right to act: the platform it states is its own word too. It
   must be able to browse the source, and the audit log shows the player.

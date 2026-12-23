@@ -692,7 +692,16 @@ fn body(cx: &Ctx, screen: &Screen) -> Html {
 }
 
 /// Draws any screen. A screen that opens with a hero needs no page heading.
+/// One that holds a form never reloads by itself: it would lose what is
+/// being typed.
 pub fn screen(cx: &Ctx, screen: &Screen) -> Html {
+    let has_form = screen
+        .blocks
+        .iter()
+        .any(|block| matches!(block, Block::Form { .. }));
+    if has_form {
+        return still_screen(cx, screen);
+    }
     layout(cx, &screen.title, body(cx, screen))
 }
 
@@ -714,6 +723,7 @@ mod tests {
     use super::*;
     use crate::auth::{AuthMode, Caller};
     use crate::prefs::{Prefs, Theme};
+    use paapeos_core::model::Module;
     use paapeos_core::presentation::i18n::{I18n, Lang};
     use paapeos_core::presentation::ui::{Column, Status};
 
@@ -744,6 +754,7 @@ mod tests {
             title: "paapeOS",
             version: "test",
             refresh_seconds: 30,
+            shell: false,
             prefs: Prefs {
                 theme: Theme::Auto,
                 refresh_off: false,
@@ -778,6 +789,23 @@ mod tests {
         assert!(html.contains("How to read it"));
         assert!(html.contains("<a href=\"http://one.test\""));
         assert!(html.contains("<td class=\"num\" data-label=\"Count\">7</td>"));
+    }
+
+    #[test]
+    fn a_screen_with_a_form_never_reloads_by_itself() {
+        let form = sample_form(None);
+        for module in [Module::Apps, Module::Overview, Module::Media, Module::Infra] {
+            let mut drawn = paapeos_core::presentation::ui::Screen {
+                module,
+                title: "Page".to_string(),
+                blocks: Vec::new(),
+            };
+            let without = with_cx(None, |cx| screen(cx, &drawn).into_string());
+            assert!(without.contains("http-equiv=\"refresh\""), "{without}");
+            drawn.blocks.push(form.clone());
+            let with = with_cx(Some("token"), |cx| screen(cx, &drawn).into_string());
+            assert!(!with.contains("http-equiv=\"refresh\""), "{with}");
+        }
     }
 
     #[test]

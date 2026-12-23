@@ -57,6 +57,13 @@ ADR 2) must stay as it is until the shell is ready.
    An app without a logo gets the glyph of its group; a section icon the
    shell does not know is a neutral shape.
 
+When the shell is on it is the installed application: the manifest starts
+at `/shell` (its `id` stays `/`, so an installation already made is the same
+application), a person who signs in with no page asked for lands there, and
+the shell's script registers the worker of [ADR 5](0005-installable-app-and-service-worker.md).
+It does not register one when the page came with a program's own credential
+(the desktop and Android applications load it through their proxy).
+
 ## Consequences
 
 - A section, a service, a web app or an installed app appears in the shell

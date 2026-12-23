@@ -130,7 +130,9 @@ absent when the source does not say.
   whom a rule grants `operate` on the source.
 - `resume` goes on from where the title was left; `true` when absent.
 
-It answers `200` when the named player took the title at once, else `202`:
+It answers `202` while the watch goes on, also when the named player is there
+and took the command. `200` is a watch that ended at once: `state` is
+`failed`, with its `reason`, and the application is not worth opening.
 
 ```json
 { "watch": "w_3f9a1c0d2e4b5a67", "state": "waiting",
@@ -140,9 +142,11 @@ It answers `200` when the named player took the title at once, else `202`:
 
 The server then looks once a second, for `wait_secs`. It takes the player
 that was named or, for the caller's own device, the one of its platform that
-appears; one that was already there only after ten seconds, when it is the
-only one. The title is started once. A newer request for the same device
-replaces one that still waits.
+appears; never one that was already there and was not named. It tells the
+player to start the title and then asks the media server, for up to ten
+seconds more, whether it plays there. On the caller's own device a command
+that came to nothing is sent again while the time lasts, three times in all.
+A newer request for the same device replaces one that still waits.
 
 `GET /api/v1/media/watch/{id}` says where it stands, to the caller that
 asked, on the device that asked; anybody else gets `404`:
@@ -153,10 +157,14 @@ asked, on the device that asked; anybody else gets `404`:
 
 | `state` | Means |
 |---|---|
-| `waiting` | The server looks for the player |
-| `playing` | The player took the title: `player` is its `id`, to remember, and `name` |
-| `open` | No player was found: the person chooses in the application. `reason` is `no_player`, or `several` with the `players` to choose from |
-| `failed` | `reason` is `refused` (the player did not take it) or `unreachable` (the media server could not be asked). Also in the answer to the request, when it failed at once |
+| `waiting` | The server looks for the player, or for the title on it |
+| `playing` | The media server shows the title on the player: its `id` is the one to remember. An adapter that [does not confirm](adapters.md) leaves the player's own answer |
+| `open` | The person chooses in the application. `reason` is `no_player`; `several`, with the `players` to choose from, one included; or `unconfirmed`: the player took the command and nothing played |
+| `failed` | `reason` is `refused` (the player did not take it) or `unreachable` (the player or the media server did not answer). Also in the answer to the request, when it failed at once |
+
+`player` is the one the title was sent to (`id`, `name` and the application's
+`product`), in every state once there is one: only `playing` says that it
+plays.
 
 Every attempt is limited and audited as `media.watch`, with ids and no title.
 Watches are kept in memory for ten minutes, 64 at most. `422` is a request
@@ -173,6 +181,33 @@ too), or, the older way, by a viewer's explicitly
 selected `id` and `kind` with `confirm: true`. For a series, explicitly
 confirm all seasons with `all_seasons: true`. Submission is audited and
 rate limited. A new device session needs its own authorization.
+
+`GET /api/v1/media/requests` follows the newest 50 requests of every request
+manager, newest first, for whoever may search them:
+
+```json
+{"can_request":true,
+ "items":[{"id":"asks/42","source":"asks","kind":"movie","title":"A Film","year":"2024",
+   "state":"downloading","percent":37,"eta_secs":1260,"reason":null,"detail":null,
+   "asked_by":"ana","asked_at":"2026-12-20T18:00:00Z","tmdb":603,"tvdb":null,
+   "open":null}],
+ "errors":[{"source":"series-manager","error":"queue unavailable"}]}
+```
+
+`state` is `asked` (waiting for approval), `approved`, `searching`,
+`downloading`, `stuck`, `partial`, `available`, `declined` or `failed`. An
+approved request is joined with the media managers' queues, a film by its
+TMDB id and a series by its TVDB id: `downloading` with `percent` and
+`eta_secs` (each `null` when not known), or `stuck` with `reason`, and the
+manager's sentence in `detail`, cut before any address or path. Without an
+entry it is `searching`; it stays `approved` when there is no queue to read or
+the request manager does not give that id, and also carries `reason`
+`manager_unreachable` when a queue did not answer.
+`reason` is `stalled`, `import_blocked`, `client_error`, `no_release`,
+`declined` or `manager_unreachable`. `open` is
+`{"source":"films","item":"123"}` when the title is available and a catalogue
+you may read has an item with its id; today only Plex answers that. A source
+that did not answer is listed in `errors` and the others still answer.
 
 ### Subtitles
 
@@ -248,7 +283,7 @@ media catalogue (`GET /api/v1/media/catalog`,
 players (`GET /api/v1/media/players`,
 `POST /api/v1/media/catalog/{source}/watch` and
 `GET /api/v1/media/watch/{id}`), the media requests
-(`GET /api/v1/media/requests/search` and
+(`GET /api/v1/media/requests`, `GET /api/v1/media/requests/search` and
 `POST /api/v1/media/requests/{source}`) and the subtitles
 (`GET /api/v1/media/subtitles` and
 `POST /api/v1/media/subtitles/{source}`): a member is answered from a
@@ -373,6 +408,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/apps` | api | read | Apps with URL, source and health |
 | `GET` | `/api/v1/media` | api | read | Media servers: libraries and current playback |
 | `GET` | `/api/v1/media/requests/search` | api | act | Find films and series that may be requested |
+| `GET` | `/api/v1/media/requests` | api | act | The newest media requests, each followed to where it is now |
 | `POST` | `/api/v1/media/requests/{source}` | api | act | Submit one confirmed media request |
 | `GET` | `/api/v1/media/catalog` | api | act | Libraries available for direct playback |
 | `GET` | `/api/v1/media/home` | api | act | The home screen of the media sources: continue watching, recently added and a shelf for each library |
@@ -875,7 +911,7 @@ a new build.
 | `confirm` | The question a person answers first, with `{param}` placeholders |
 | `destructive` | Whether it changes or removes something not easily put back |
 | `dry_run` | Whether it can be tried without changing anything |
-| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready; `media_watch`, until the player took the title) |
+| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready; `media_watch`, until the title was seen playing or the time is over) |
 | `source` | `{"kind": "native"}` or `{"kind": "app", "app": "<id>"}` |
 
 The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
