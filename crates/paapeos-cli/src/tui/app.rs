@@ -289,6 +289,35 @@ pub struct Page {
     pub loaded_at: Option<Instant>,
     /// What the last attempt says, when it failed.
     pub error: Option<Told>,
+    /// How `lines` were wrapped, in an opened place; the tabs draw theirs
+    /// as they are.
+    pub wrapped: Option<Wrapped>,
+}
+
+/// The lines of an opened place before they were wrapped to the panel, to
+/// wrap them again when it is resized.
+#[derive(Debug, Clone, Default)]
+pub struct Wrapped {
+    /// The lines as they arrived.
+    whole: Vec<Line>,
+    /// Which of them each row is of.
+    of: Vec<usize>,
+    /// The columns they were wrapped to; 0 before anything was drawn.
+    columns: usize,
+}
+
+impl Wrapped {
+    /// The rows `whole` takes, and how they were made.
+    fn new(whole: Vec<Line>, columns: usize) -> (Vec<Line>, Wrapped) {
+        let (mut rows, mut of) = (Vec::new(), Vec::new());
+        for (index, line) in whole.iter().enumerate() {
+            let made = render::wrap(line, columns);
+            of.extend(std::iter::repeat_n(index, made.len()));
+            rows.extend(made);
+        }
+        let wrapped = Wrapped { whole, of, columns };
+        (rows, wrapped)
+    }
 }
 
 /// One place of the stack opened over a tab.
@@ -526,6 +555,8 @@ pub struct App {
     pub who: Option<String>,
     /// Views being loaded.
     pub loading: Vec<View>,
+    /// The columns the panel has for text, as last drawn; 0 before that.
+    columns: usize,
     /// Where things were drawn, for the mouse.
     pub hits: HitAreas,
     /// The declared sections, as id and name, in the order the server
@@ -563,6 +594,7 @@ impl App {
             status: None,
             who: None,
             loading: Vec::new(),
+            columns: 0,
             hits: HitAreas::default(),
             sections: Vec::new(),
         }
@@ -623,18 +655,55 @@ impl App {
     /// row keeps its table's title.
     #[must_use]
     pub fn visible(&self) -> Vec<&Line> {
-        let Some(page) = self.page() else {
-            return Vec::new();
-        };
+        self.shown().map(|(_, line)| line).collect()
+    }
+
+    /// The same with the place of each among the page's lines.
+    fn shown(&self) -> impl Iterator<Item = (usize, &Line)> {
         let needle = self.filter.to_lowercase();
-        page.lines
-            .iter()
-            .filter(|line| {
-                needle.is_empty()
-                    || line.plain().to_lowercase().contains(&needle)
-                    || line.spans.first().is_some_and(|s| s.role == Role::Heading)
-            })
-            .collect()
+        let lines = self.page().map_or(&[][..], |page| &page.lines);
+        lines.iter().enumerate().filter(move |(_, line)| {
+            needle.is_empty()
+                || line.plain().to_lowercase().contains(&needle)
+                || line.spans.first().is_some_and(|s| s.role == Role::Heading)
+        })
+    }
+
+    /// Wraps the lines of an opened place to a panel `columns` wide, when
+    /// they were wrapped to another. The highlight stays on the line it was
+    /// on, and as far down the panel.
+    pub fn fit(&mut self, columns: usize) {
+        self.columns = columns;
+        let view = self.view();
+        let Some(page) = self.pages.get(&view) else {
+            return;
+        };
+        let Some(wrapped) = page.wrapped.as_ref().filter(|w| w.columns != columns) else {
+            return;
+        };
+        // The line under the highlight, and which of its rows.
+        let here = self.shown().nth(self.cursor).map(|(row, _)| {
+            let line = wrapped.of[row];
+            let first = wrapped.of.partition_point(|of| *of < line);
+            (line, row - first)
+        });
+        let (lines, wrapped) = Wrapped::new(wrapped.whole.clone(), columns);
+        let to = here.map(|(line, nth)| {
+            let first = wrapped.of.partition_point(|of| *of < line);
+            let after = wrapped.of.partition_point(|of| *of <= line);
+            (first + nth).min(after.saturating_sub(1))
+        });
+        if let Some(page) = self.pages.get_mut(&view) {
+            page.lines = lines;
+            page.wrapped = Some(wrapped);
+        }
+        if let Some(to) = to {
+            let down = self.cursor.saturating_sub(self.offset);
+            // Past what the filter left out, the one before it.
+            let kept = self.shown().take_while(|(row, _)| *row <= to).count();
+            self.cursor = kept.saturating_sub(1);
+            self.offset = self.cursor.saturating_sub(down);
+        }
     }
 
     /// The command line that shows what is highlighted.
@@ -781,12 +850,24 @@ impl App {
         if self.opened_target(view).as_ref() != Some(target) {
             return;
         }
-        let first = self.pages.get(&view).is_none_or(|p| p.loaded_at.is_none());
+        let known = self.pages.get(&view);
+        let first = known.is_none_or(|p| p.loaded_at.is_none());
+        // One under another keeps its rows, which the highlight to go back
+        // to counts, until it is drawn again.
+        let columns = known
+            .and_then(|page| page.wrapped.as_ref())
+            .map_or(self.columns, |wrapped| wrapped.columns);
+        let mut wrapped = None;
         let result = result.map(|screen| {
             let blocks = render::one_button_a_line(screen.blocks);
-            (clean(&screen.title), render::blocks(&blocks))
+            let (rows, how) = Wrapped::new(render::blocks(&blocks), columns);
+            wrapped = Some(how);
+            (clean(&screen.title), rows)
         });
         self.loaded(view, result);
+        if let Some(page) = self.pages.get_mut(&view).filter(|_| wrapped.is_some()) {
+            page.wrapped = wrapped;
+        }
         // A card's front, or the end of a review: the highlight starts on
         // the way on. Never on an answer, where it would be on a grade.
         let front = matches!(target, Target::StudyReview { card: None, .. });
