@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The visual shell shows what was asked of it**: a new device's configuration and the code that enrols a phone are shown, with their QR code and a copy button; a button says the action's own sentence and, for one still under way, goes to its place all the same; an open window is read again by itself, so what a button or somebody else changed shows without opening it again; pausing a DNS filter or removing a record asks with what it does; a long form has its headings and chooses nothing by itself; a notification of a finished task opens the task. On the classic pages a button that leads nowhere else comes back to the page it was on. Screens no longer send you to a command for what they have a button for.
 - **A film never starts on the television of another room by itself** ([#121](https://github.com/Mpaape/paapeos/issues/121)): a player that was already there, and that nobody named, is no longer taken after ten seconds, even when it is the only one: the television asks which one it is. It remembers the answer only once a title played there, and forgets it when one does not.
 - A title for the television in front of you is sent again, up to three times, when its application was still opening; a Plex player no longer ignores every command after paapeOS restarts; and a refusal is said at once, without opening the application.
 - The television opens an application configured by its number in the store, which it does not recognise when only asked about it.

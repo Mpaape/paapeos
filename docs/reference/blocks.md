@@ -372,6 +372,11 @@ with its private key ([ADR 28](../adr/0028-network-services.md)). A front
 end shows it, offers to copy it, draws it as a QR code when `qr` is set,
 and stores it nowhere: no cache, no history, no log.
 
+A front end that draws screens itself asks the server for the code
+(`POST /api/v1/qr`, [the API](api.md)) and draws the squares it answers;
+it needs no library for it. It never reads such a screen again by itself,
+and drops it when the person leaves it.
+
 | Field | Type | Meaning |
 |---|---|---|
 | `title` | `String` | The heading. |
@@ -386,7 +391,16 @@ and stores it nowhere: no cache, no history, no log.
 | Front end | Drawing |
 |---|---|
 | Web | `<section class="shelf">`, `<h2>` title, the note, the QR code (an SVG drawn by the server, dark on light whatever the theme) and the text with a copy button. The page is served `Cache-Control: no-store`, as every page. |
+| Visual shell | The title, the note, the QR code on white, a warning that it shows only now, and the text with a copy button, folded when it is a whole file. A screen that is only a secret ends with one button, and leaving it before that button or a copy asks first. |
 | Text and TUI | The heading, the note as a warning, then the text indented. |
+
+## A command's sentence
+
+A command that names a place to go to (`then`) is answered `done` with that
+place and, when the action said something of what it did, `message`
+([the API](api.md)). A front end goes to the place and says the sentence
+once; without one it says that it was done. It does so for an action still
+under way too (`202`): the place shows how it goes.
 
 ## `Tone`
 
