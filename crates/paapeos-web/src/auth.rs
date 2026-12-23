@@ -2757,6 +2757,7 @@ mod tests {
             .err()
             .unwrap()
             .contains("shorter"));
+        std::fs::remove_dir_all(&dir).unwrap();
         assert!(Auth::from_settings(&settings(&raw))
             .err()
             .unwrap()

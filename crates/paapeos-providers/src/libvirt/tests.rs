@@ -565,6 +565,7 @@ async fn it_reads_the_local_socket() {
     let machines = host.machines().await.unwrap();
     assert_eq!(machines[0].instance, path.display().to_string());
     assert_eq!(host.workloads().await.unwrap()[0].name, "web");
+    std::fs::remove_file(&path).unwrap();
     assert_eq!(host.nodes().await.unwrap_err().kind(), "unreachable");
 }
 
