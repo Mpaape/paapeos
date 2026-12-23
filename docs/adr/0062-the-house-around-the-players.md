@@ -108,6 +108,16 @@ in the query of a request to the configured server, so over plain HTTP it can
 be read on that network. A server that makes none gets a command without one,
 and the player uses its own sign-in.
 
+The Jellyfin adapter hands nothing over. It asks the server which sessions are
+open and take commands, then tells it to start the title's id on one, at the
+point reached or at the beginning; the server passes that on over the
+connection the application keeps open, and the application plays with its own
+sign-in. The point reached is that of the person named in the adapter's
+configuration, as in the catalogue, whoever is signed in on the player. The
+server answers with success even when the application has just closed, so the
+session is looked at right before; between the two, a command can still be
+lost and read as playing.
+
 The same use case is the catalogue action `media_watch`
 ([ADR 23](0023-action-catalog.md)), for a named player only.
 

@@ -20,8 +20,9 @@
 
 use crate::pool::{
     limits, validate_name, Attempt, AttemptKey, AttemptRef, Availability, Connectivity, Input,
-    LogChunk, LogCursor, LogStream, Machine, MachineId, Outcome, Registration, Requirements,
-    RunnerKind, Sample, Task, TaskId, TaskSpec, TaskState, Timing, ValidationError, Verdict,
+    LogChunk, LogCursor, LogStream, Machine, MachineId, MaintenanceReport, Outcome, Registration,
+    Requirements, RunnerKind, Sample, Task, TaskId, TaskSpec, TaskState, Timing, ValidationError,
+    Verdict,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -410,6 +411,12 @@ pub struct HeartbeatRequest {
     /// changed, and once a day.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub packages: Option<crate::updates::packages::PackageReport>,
+    /// How the security updates the last answer asked for stand
+    /// (`maintenance`), sent only while an answer names a run. An end is
+    /// sent once a package report read after it was: `packages` of the same
+    /// heartbeat, or of the next one that carries it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maintenance: Option<MaintenanceReport>,
 }
 
 /// The answer to [`HeartbeatRequest`].
@@ -435,6 +442,11 @@ pub struct HeartbeatResponse {
     /// heartbeats. An older server says nothing, and refuses the field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wants_packages: bool,
+    /// The run of security updates the server asks this machine for
+    /// (ADR 56), named until it ended: only of a machine whose package
+    /// report says it can (`can_apply`). It says nothing of what to install.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maintenance: Option<String>,
 }
 
 /// `POST /api/v1/pool/work` (machine): ask for an attempt to run; the

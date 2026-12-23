@@ -115,8 +115,8 @@ pub struct RunOptions {
     /// The container engines to try, in order; empty offers no container
     /// runner.
     pub engines: Vec<EngineKind>,
-    /// Where input bundles are looked up; `bundles` in the agent's
-    /// directory when `None`.
+    /// Where input bundles are looked up before the server is asked for
+    /// them; `bundles` in the agent's directory when `None`.
     pub bundles: Option<PathBuf>,
     /// The most output of one attempt kept waiting for the server.
     pub log_buffer_bytes: usize,
@@ -126,6 +126,10 @@ pub struct RunOptions {
     /// How far the owner lets the agent ask for upgrades (ADR 53): what the
     /// installed root helper takes.
     pub upgrades: UpgradeMode,
+    /// Where the root helper that installs the system's security updates
+    /// writes how it ended (ADR 56), when the machine's administrator
+    /// installed it.
+    pub security_updates: Option<PathBuf>,
 }
 
 impl Default for RunOptions {
@@ -139,6 +143,7 @@ impl Default for RunOptions {
             log_buffer_bytes: crate::logs::PENDING_DEFAULT_BYTES,
             load: crate::facts::Load::Measured,
             upgrades: UpgradeMode::Off,
+            security_updates: None,
         }
     }
 }
@@ -326,32 +331,39 @@ pub async fn agent(
         .with_context(|| format!("cannot create {}", paths.root().display()))?;
     warn_if_plain(&state.server);
     let executors = executors(&options.engines, options.grace).await;
-    let registration =
+    let mut registration =
         facts::registration(&announce(state), executors.runners(), &paths.work_dir());
+    if let Some(report) = &mut registration.packages {
+        report.can_apply = options.security_updates.is_some();
+    }
     registration.validate().map_err(|error| {
         anyhow::anyhow!("this machine cannot be described to the pool: {error}")
     })?;
     let path = std::env::var_os("PATH");
     let git = find_program("git", path.as_deref());
+    let client = client(
+        &state.server,
+        Some(&state.credential),
+        state.ca_pem.as_deref(),
+    )?;
+    let inputs = Inputs::new(options.bundles.unwrap_or_else(|| paths.bundles_dir()), git)
+        .with_server(client.clone());
     Ok(Agent {
         packages_root: Some(PathBuf::from("/")),
-        client: client(
-            &state.server,
-            Some(&state.credential),
-            state.ca_pem.as_deref(),
-        )?,
+        client,
         server: state.server.clone(),
         machine: state.machine,
         registration,
         executors,
         paths: paths.clone(),
         secrets: Secrets::new(paths.secrets_dir()),
-        inputs: Inputs::new(options.bundles.unwrap_or_else(|| paths.bundles_dir()), git),
+        inputs,
         grace: options.grace,
         log_buffer_bytes: options.log_buffer_bytes,
         hidden: vec![state.credential.clone()],
         load: options.load,
         upgrades: options.upgrades,
+        security_updates: options.security_updates,
     })
 }
 

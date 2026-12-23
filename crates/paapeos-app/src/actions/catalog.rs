@@ -40,6 +40,8 @@ pub const NETWORK_ACT: &str = "network_act";
 pub const EXPOSURE_DECLARE: &str = "exposure_declare";
 /// Apply a reach to what runs a service (ADR 33).
 pub const EXPOSURE_APPLY: &str = "exposure_apply";
+/// Ask for a new certificate now (ADR 55).
+pub const CERTIFICATES_RENEW: &str = "certificates_renew";
 /// Queue a run of the built-in speed test.
 pub const NETWORKING_SPEEDTEST: &str = "networking_speedtest";
 /// Run a workflow of an image generator.
@@ -721,6 +723,16 @@ pub fn native() -> Vec<ActionSpec> {
                 EXPOSURE_APPLY,
                 "Apply a reach",
                 "Write a service's reach to the cluster: a network policy and the proxy's allow-list. Off unless [exposure] apply. Without confirm, answers the exact change; with it, writes, checks that the service and paapeOS still answer, and undoes by itself when one does not. Refused when the proxy does not see the client's own address.",
+            )
+        }
+        .spec(),
+        Native {
+            confirm: Some("Ask the authority for a new certificate for {service} now? Public authorities limit how many they issue."),
+            params: vec![text("service", 64, "The id of the service of adapter acme")],
+            ..Native::operator(
+                CERTIFICATES_RENEW,
+                "Renew a certificate now",
+                "Queue one renewal of a certificate paapeOS obtains itself, due or not. It runs in the background for up to some minutes; Settings, Certificates and the audit log say how it went. paapeOS renews by itself in time, so use it only when the owner asked. The key never leaves the server's files. A proxy may have to be reloaded by its owner afterwards. Audited and limited.",
             )
         }
         .spec(),

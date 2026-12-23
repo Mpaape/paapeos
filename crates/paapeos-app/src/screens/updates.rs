@@ -13,7 +13,7 @@ use paapeos_core::updates::index::{EntryKind, Fit, Offer, Offers, PROJECT};
 use paapeos_core::updates::policy::When;
 use paapeos_core::updates::run::{Run, RunState};
 use paapeos_core::updates::view::{EntryView, IndexView, ItemStatus, Overview, Refusal};
-use paapeos_core::updates::{Coverage, Installed, ItemKind, Severity, Trust};
+use paapeos_core::updates::{Coverage, Installed, ItemKind, Severity, Trust, SCOPE_LIBRARIES};
 use serde_json::{json, Value};
 
 /// What to write to turn updates on, read-only.
@@ -94,6 +94,9 @@ fn worst(status: &ItemStatus) -> Option<Severity> {
 
 fn coverage_text(tx: &Texts<'_>, coverage: &Coverage) -> String {
     match coverage {
+        Coverage::Checked { scope, .. } if scope == SCOPE_LIBRARIES => {
+            tx.t("updates.coverage.checked_libraries")
+        }
         Coverage::Checked { .. } => tx.t("updates.coverage.checked"),
         Coverage::NotChecked => tx.t("updates.coverage.not_checked"),
         Coverage::Unsupported { .. } => tx.t("updates.coverage.unsupported"),
@@ -117,6 +120,20 @@ fn open(tx: &Texts<'_>, status: &ItemStatus) -> Cell {
             item: item.to_string(),
         },
     }
+}
+
+/// What the machine's administrator runs there to let its security updates
+/// be installed.
+const ALLOW: &str = "sudo paapeos-agent install --security-updates";
+
+/// What is asked before an update starts: packages cannot be put back.
+fn confirm_text(tx: &Texts<'_>, status: &ItemStatus) -> String {
+    let key = match status.installed.installed {
+        Installed::Packages(_) => "updates.confirm.packages",
+        _ => "updates.confirm.apply",
+    };
+    tx.t(key)
+        .replace("{item}", &status.installed.item.to_string())
 }
 
 /// The sentence at the top: what can be updated, then how many newer
@@ -288,10 +305,7 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
                                 "updates_apply",
                                 json!({"item": status.installed.item.to_string()}),
                             )
-                            .confirmed(
-                                tx.t("updates.confirm.apply")
-                                    .replace("{item}", &status.installed.item.to_string()),
-                            ),
+                            .confirmed(confirm_text(tx, status)),
                         }
                     } else {
                         Cell::Empty
@@ -967,6 +981,19 @@ pub fn item(
             ]);
         }
     }
+    if let Installed::Packages(report) = &status.installed.installed {
+        if report.reboot_required {
+            changes.push(vec![
+                Cell::text(tx.t("updates.restart")),
+                Cell::Warning {
+                    text: tx.t("updates.restart_text"),
+                },
+            ]);
+        }
+        if candidate.is_some() && !report.can_apply {
+            changes.push(vec![Cell::text(tx.t("updates.allow")), Cell::code(ALLOW)]);
+        }
+    }
     if let Some(managed) = status.managed.then(|| tx.t("updates.managed")) {
         changes.push(vec![
             Cell::text(tx.t("updates.col.where")),
@@ -983,11 +1010,15 @@ pub fn item(
         rows: changes,
     });
     match (&status.coverage, status.advisories.is_empty()) {
-        (Coverage::Checked { .. }, true) => blocks.push(Block::Notice {
+        (Coverage::Checked { scope, .. }, true) => blocks.push(Block::Notice {
             title: tx.t("updates.advisories"),
             tone: Tone::Good,
             text: tx.t("updates.none_found"),
-            detail: Some(tx.t("updates.os_only")),
+            detail: Some(tx.t(if scope == SCOPE_LIBRARIES {
+                "updates.read_libraries"
+            } else {
+                "updates.os_only"
+            })),
             code: None,
         }),
         (coverage, true) => blocks.push(Block::Notice {
@@ -1063,8 +1094,7 @@ pub fn item(
         if apply && status.appliable && candidate.is_some() && status.fit == Fit::Fits {
             actions.push((
                 tx.t("updates.action.update"),
-                call("updates_apply", target.clone())
-                    .confirmed(tx.t("updates.confirm.apply").replace("{item}", &name)),
+                call("updates_apply", target.clone()).confirmed(confirm_text(tx, status)),
             ));
         }
         if candidate.is_some() {
@@ -1099,9 +1129,13 @@ pub fn item(
                 call("updates_auto", json!({"item": name, "auto": "off"})),
             )
         });
-        // An app has no way back here: its manifest is the index's newest.
+        // Nor has a machine's packages, nor an app: its manifest is the
+        // index's newest.
         if apply
-            && status.installed.item.kind != ItemKind::App
+            && !matches!(
+                status.installed.item.kind,
+                ItemKind::App | ItemKind::Packages
+            )
             && runs.iter().any(|r| r.state == RunState::Succeeded)
         {
             actions.push((

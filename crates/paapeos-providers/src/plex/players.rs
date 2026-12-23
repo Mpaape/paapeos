@@ -7,7 +7,8 @@
 
 use super::{list, numeric_id, Plex};
 use crate::http::{capped_body, describe, json, text};
-use paapeos_core::media_players::{Player, PlayerApp, PLATFORMS};
+use crate::player_apps::{self, plain};
+use paapeos_core::media_players::{Player, PlayerApp};
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use reqwest::{Method, Url};
 use serde_json::Value;
@@ -96,13 +97,7 @@ impl Companion {
     pub(super) fn new(url: &str) -> Companion {
         Companion {
             reach: Reach::of(url),
-            apps: APPS
-                .iter()
-                .map(|(platform, id)| PlayerApp {
-                    platform: (*platform).to_owned(),
-                    id: (*id).to_owned(),
-                })
-                .collect(),
+            apps: player_apps::known(&APPS),
             patience: PATIENCE,
         }
     }
@@ -118,50 +113,13 @@ impl Companion {
                 "options.player_url must be an http or https address without a path, such as \"http://media.example.org:32400\"",
             )?);
         }
-        for app in player_apps.map(parse_apps).transpose()?.unwrap_or_default() {
-            self.apps.retain(|known| known.platform != app.platform);
-            self.apps.push(app);
-        }
+        self.apps = player_apps::player_apps(&APPS, player_apps)?;
         Ok(())
     }
 
     pub(super) fn apps(&self) -> Vec<PlayerApp> {
         self.apps.clone()
     }
-}
-
-/// Reads `tizen=<id>,android-tv=<id>`.
-fn parse_apps(raw: &str) -> Result<Vec<PlayerApp>, String> {
-    let mut apps: Vec<PlayerApp> = Vec::new();
-    for pair in raw.split(',') {
-        let (platform, id) = pair
-            .split_once('=')
-            .map(|(platform, id)| (platform.trim(), id.trim()))
-            .filter(|(_, id)| plain(id))
-            .ok_or("options.player_apps must read \"tizen=<id>,android-tv=<id>\"")?;
-        if !PLATFORMS.contains(&platform) {
-            return Err(format!(
-                "options.player_apps knows the platforms {}",
-                PLATFORMS.join(", ")
-            ));
-        }
-        if apps.iter().any(|app| app.platform == platform) {
-            return Err(format!("options.player_apps names {platform} twice"));
-        }
-        apps.push(PlayerApp {
-            platform: platform.to_owned(),
-            id: id.to_owned(),
-        });
-    }
-    Ok(apps)
-}
-
-/// An identifier that can go in a header or an address as it is.
-fn plain(id: &str) -> bool {
-    (1..=128).contains(&id.len())
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
 impl Plex {

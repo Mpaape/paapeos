@@ -1,7 +1,9 @@
 //! The package databases a system or an image keeps, read without running
 //! anything: `etc/os-release`, the Debian-style `var/lib/dpkg/status` and
 //! the Alpine-style `lib/apk/db/installed`. These are file formats, read
-//! the same way by the machine agent and by the reader of image layers.
+//! the same way by the machine agent and by the reader of image layers. The
+//! latter also lists the application libraries it finds, in the same
+//! [`PackageReport`].
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -26,6 +28,21 @@ pub struct OsRelease {
     pub pretty: String,
 }
 
+/// Where an application's library is published: an advisory source has its
+/// own name for each.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Ecosystem {
+    /// A Python distribution.
+    Python,
+    /// A Node package.
+    Node,
+    /// A Rust crate.
+    Rust,
+}
+
 /// One installed package.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 pub struct Package {
@@ -37,6 +54,10 @@ pub struct Package {
     /// distribution advisories name).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// The ecosystem of an application's library; `None` for a package of
+    /// the system.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ecosystem: Option<Ecosystem>,
 }
 
 /// An update the system's package manager would install.
@@ -81,6 +102,58 @@ pub struct PackageReport {
     /// is only as new as; `0` when it is not known.
     #[serde(default)]
     pub lists_refreshed_at: u64,
+    /// What is installed and was not read, so that checking this report is
+    /// not a full check; `None` when all the reporter reads was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread: Option<String>,
+    /// Whether the machine's administrator lets paapeOS ask for its security
+    /// updates to be installed (ADR 56).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_apply: bool,
+}
+
+/// What a system runs when no security update waits: what an update of its
+/// packages leads to.
+pub const NOTHING_WAITS: &str = "no security updates waiting";
+
+/// How old the package lists may be before a refresh may find more, in
+/// seconds.
+const LISTS_FRESH: u64 = 24 * 60 * 60;
+
+impl PackageReport {
+    /// How many of the pending updates installing the security ones would
+    /// take: all of them on a system of `apk`, which marks none.
+    #[must_use]
+    pub fn waiting(&self) -> usize {
+        let all = self.format == "apk";
+        self.pending.iter().filter(|p| all || p.security).count()
+    }
+
+    /// What the system runs, as far as security updates go:
+    /// [`NOTHING_WAITS`], or what an update would change.
+    ///
+    /// ```
+    /// use paapeos_core::updates::packages::{PackageReport, NOTHING_WAITS};
+    ///
+    /// let mut report = PackageReport { at: 100_000, ..PackageReport::default() };
+    /// assert_eq!(report.runs(), "package lists more than a day old");
+    /// report.lists_refreshed_at = 90_000;
+    /// assert_eq!(report.runs(), NOTHING_WAITS);
+    /// report.pending_unknown = true;
+    /// assert_ne!(report.runs(), NOTHING_WAITS);
+    /// ```
+    #[must_use]
+    pub fn runs(&self) -> &'static str {
+        if self.waiting() > 0 {
+            "security updates waiting"
+        } else if self.pending_unknown {
+            "what waits is not known"
+        } else if self.at.saturating_sub(self.lists_refreshed_at) > LISTS_FRESH {
+            "package lists more than a day old"
+        } else {
+            NOTHING_WAITS
+        }
+    }
 }
 
 fn clean(text: &str) -> String {
@@ -105,6 +178,23 @@ fn clean(text: &str) -> String {
 /// ```
 #[must_use]
 pub fn parse_apt_simulation(text: &str) -> Vec<PendingPackage> {
+    apt_replacements(text)
+        .into_iter()
+        .map(|(_, package)| package)
+        .collect()
+}
+
+/// [`parse_apt_simulation`], each package with the name `apt-get` takes: with
+/// its architecture when that is not the system's.
+///
+/// ```
+/// use paapeos_core::updates::packages::apt_replacements;
+///
+/// let text = "Inst zlib1g:i386 [1:1.2-1] (1:1.2-2 Debian-Security:12/stable-security [i386])\n";
+/// assert_eq!(apt_replacements(text)[0].0, "zlib1g:i386");
+/// ```
+#[must_use]
+pub fn apt_replacements(text: &str) -> Vec<(String, PendingPackage)> {
     let pending = text.lines().filter_map(|line| {
         let (name, rest) = line.strip_prefix("Inst ")?.split_once(' ')?;
         // A new package has no installed version: it updates nothing.
@@ -117,12 +207,13 @@ pub fn parse_apt_simulation(text: &str) -> Vec<PendingPackage> {
         let security = origins
             .split(", ")
             .any(|origin| origin.starts_with("Debian-Security:") || origin.ends_with("-security"));
-        Some(PendingPackage {
+        let package = PendingPackage {
             name: clean(name.split(':').next().unwrap_or(name)),
             installed: clean(installed),
             candidate: clean(candidate),
             security,
-        })
+        };
+        Some((clean(name), package))
     });
     pending.take(MAX_PACKAGES).collect()
 }
@@ -219,6 +310,7 @@ pub fn parse_dpkg_status(text: &str) -> Vec<Package> {
                     source: source.filter(|s| *s != name),
                     name,
                     version,
+                    ecosystem: None,
                 });
             }
         }
@@ -257,6 +349,7 @@ pub fn parse_apk_installed(text: &str) -> Vec<Package> {
                     source: origin.filter(|o| *o != name),
                     name,
                     version,
+                    ecosystem: None,
                 });
             }
         }

@@ -92,6 +92,31 @@ name to every device that trusts it.
 the proxy, and does not serve HTTPS itself. Each proxy picks its files up
 in its own way, which the how-to says.
 
+How it is built:
+
+- One `[[services]]` entry of the adapter `acme` is one certificate, with an
+  account of its own. The library is `instant-acme`, over the HTTP client
+  every adapter shares, so `[http] extra_ca_files` also covers a house's own
+  ACME server and there is no second TLS stack.
+- It starts with the staging directory of Let's Encrypt, and says so. A
+  first configuration is usually wrong somewhere, and the limits of the real
+  one last a week.
+- The new key and chain are written whole beside the old ones and renamed,
+  key first. A chain that waits alone means the server stopped between the
+  two renames, and the next pass finishes it. The pair is checked before: the
+  certificate is of that key and has every name asked for.
+- It renews after two thirds of the certificate's life, whatever its length,
+  so certificates of a few days work. One whose renewal is planned no longer
+  counts as "ends soon".
+- Each try is written down before it is made, with the moment before which
+  there is no other: an hour, doubling to a day. A server that restarts in a
+  loop does not use up the authority's limits. An operator who asks is not
+  made to wait.
+- A record it could not remove from the zone is reported, and does not cost
+  the certificate.
+- The authority's renewal window (RFC 9773), external account binding and
+  revocation are left out until somebody needs them.
+
 ### The iPhone profile
 
 **10. Signed with a certificate the phone already trusts.** The profile

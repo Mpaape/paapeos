@@ -507,6 +507,8 @@ impl Service {
             !self.services.is_empty()
         } else if id == EXPOSURE_APPLY {
             self.exposure_settings().apply && !self.providers.enforcers.is_empty()
+        } else if id == CERTIFICATES_RENEW {
+            !self.providers.renewers.is_empty()
         } else if id == NETWORK_ACT {
             !self.providers.filters.is_empty() || !self.providers.access.is_empty()
         } else if id == NETWORKING_SPEEDTEST {
@@ -753,7 +755,7 @@ impl Service {
         match spec.id.as_str() {
             RESTART => self.run_restart(actor, arguments).await,
             NETWORK_ACT => self.run_network(actor, arguments).await,
-            EXPOSURE_DECLARE | EXPOSURE_APPLY => {
+            EXPOSURE_DECLARE | EXPOSURE_APPLY | CERTIFICATES_RENEW => {
                 self.run_exposure(actor, &spec.id, &arguments).await
             }
             NETWORKING_SPEEDTEST => self.run_networking_speedtest(actor).await,

@@ -1,0 +1,23 @@
+# Uptime Kuma 2.5.13, without the lines of other metrics. Monitor 4 is written
+# after monitor 3, with the value its source gives to maintenance.
+# HELP monitor_uptime_ratio Uptime ratio calculated over sliding window specified by the 'window' label. (0.0 - 1.0)
+# TYPE monitor_uptime_ratio gauge
+monitor_uptime_ratio{monitor_id="1",monitor_name="Web \"main\", {eu}",monitor_type="http",monitor_url="http://ana:hunter2@127.0.0.1:3001/",monitor_hostname="null",monitor_port="null",window="1d"} 1
+monitor_uptime_ratio{monitor_id="2",monitor_name="Nobody home",monitor_type="http",monitor_url="http://127.0.0.1:1/",monitor_hostname="null",monitor_port="null",window="1d"} 0
+monitor_uptime_ratio{monitor_id="3",monitor_name="Not decided",monitor_type="http",monitor_url="http://127.0.0.1:1/",monitor_hostname="null",monitor_port="null",window="1d"} 0
+# HELP monitor_response_time_seconds Average response time in seconds calculated over sliding window specified by the 'window' label
+# TYPE monitor_response_time_seconds gauge
+monitor_response_time_seconds{monitor_id="1",monitor_name="Web \"main\", {eu}",monitor_type="http",monitor_url="http://ana:hunter2@127.0.0.1:3001/",monitor_hostname="null",monitor_port="null",window="1d"} 0.015
+monitor_response_time_seconds{monitor_id="2",monitor_name="Nobody home",monitor_type="http",monitor_url="http://127.0.0.1:1/",monitor_hostname="null",monitor_port="null",window="1d"} 0
+monitor_response_time_seconds{monitor_id="3",monitor_name="Not decided",monitor_type="http",monitor_url="http://127.0.0.1:1/",monitor_hostname="null",monitor_port="null",window="1d"} 0
+# HELP monitor_response_time Monitor Response Time (ms)
+# TYPE monitor_response_time gauge
+monitor_response_time{monitor_id="1",monitor_name="Web \"main\", {eu}",monitor_type="http",monitor_url="http://ana:hunter2@127.0.0.1:3001/",monitor_hostname="null",monitor_port="null"} 15
+monitor_response_time{monitor_id="2",monitor_name="Nobody home",monitor_type="http",monitor_url="http://127.0.0.1:1/",monitor_hostname="null",monitor_port="null"} -1
+monitor_response_time{monitor_id="3",monitor_name="Not decided",monitor_type="http",monitor_url="http://127.0.0.1:1/",monitor_hostname="null",monitor_port="null"} -1
+# HELP monitor_status Monitor Status (1 = UP, 0= DOWN, 2= PENDING, 3= MAINTENANCE)
+# TYPE monitor_status gauge
+monitor_status{monitor_id="1",monitor_name="Web \"main\", {eu}",monitor_type="http",monitor_url="http://ana:hunter2@127.0.0.1:3001/",monitor_hostname="null",monitor_port="null"} 1
+monitor_status{monitor_id="2",monitor_name="Nobody home",monitor_type="http",monitor_url="http://127.0.0.1:1/",monitor_hostname="null",monitor_port="null"} 0
+monitor_status{monitor_id="3",monitor_name="Not decided",monitor_type="http",monitor_url="http://127.0.0.1:1/",monitor_hostname="null",monitor_port="null"} 2
+monitor_status{monitor_id="4",monitor_name="Being serviced",monitor_type="http",monitor_url="http://127.0.0.1:1/",monitor_hostname="null",monitor_port="null"} 3
