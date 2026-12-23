@@ -2,6 +2,8 @@
 # WKWebView, the Keychain.
 # shellcheck shell=bash
 
+# _smoke.sh reads it.
+# shellcheck disable=SC2034
 BIN=$PWD/target/debug
 
 # events <AppleScript>: said to the program's process, through System Events.

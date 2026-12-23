@@ -21,7 +21,7 @@ docker build --quiet --tag "$image" .
 
 # A copy of the example, with a configuration beside it.
 project=$LIVE_DIR/compose
-cp -r deploy/compose "$project"
+cp -R deploy/compose "$project"
 token=$(live_secret token)
 printf '%s' "$token" > "$LIVE_DIR/token.form"
 printf 'Authorization: Bearer %s\n' "$token" > "$LIVE_DIR/bearer"
