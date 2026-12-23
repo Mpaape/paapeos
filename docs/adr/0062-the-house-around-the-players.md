@@ -131,6 +131,9 @@ manager calls available, wholly or in part, says which catalogue item opens it.
 Both compare the kind of work and its TMDB or TVDB id, never the name alone.
 Who searches what is the view of
 [ADR 49](0049-access-to-services.md): a source outside it is not asked.
+The television's search shows what the house has first, each title opening its
+page, and then what can be asked for; with a server that has no such search it
+asks the request managers alone.
 
 ## Consequences
 

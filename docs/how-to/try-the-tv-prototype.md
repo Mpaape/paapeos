@@ -57,8 +57,9 @@ one CA certificate per package. Keep the signing key with the issuer.
 Repack and sign again when rotating the CA or changing the server address.
 Without the worker files the original browser transport remains available.
 
-On first launch, approve the displayed code on the server's `/device` page.
-Reopening the application resumes a pending approval until the code expires.
+On first launch, approve the television from a phone: see
+[signing in](#signing-in). Reopening the application resumes a pending
+approval until the code expires.
 If the server has reached its limit of pending requests, the television
 waits a minute before trying again. Return there leaves the application, on
 the second press; opened from [this television](#this-television), it goes
@@ -112,7 +113,7 @@ with the [visual reference](../design/reference/README.md).
 
 ## When something fails
 
-A place that cannot be had shows one screen in the language of the page,
+A place that cannot be had shows one screen in the application's language,
 with the bar of places still on top: what happened, what to do, and a code
 such as `T-NET-000` (the television, the kind, the status of the answer).
 Stop the server to see it: after 5, then 10, then every 30 seconds the place
@@ -134,6 +135,29 @@ The server's address and the probes are written into the package's copy of
 the page, and its manifest may reach those origins only. They are yours:
 the package is not for sharing. Every option but `--module` can be left
 out; the diagnosis page then reads "not asked" for that check.
+
+Two more settings are written into the page the same way, and `pack-android`
+takes them too:
+
+- `--lang pt` (`en`, `es` or `pt`): the language the application speaks.
+  Without it the application speaks the television's own language when it is
+  one of the three, else English. In a browser, `?lang=es` does the same.
+- `--name "Living room"`: what the television is called. It asks to be
+  approved under that name and is listed by it under Devices. Without it the
+  name is "Television" and the model the television says it is.
+
+Both are public, as everything in the page is.
+
+## Signing in
+
+A television that needs a person shows a QR code at the left: point a phone's
+camera at it and approve. At the right is the second way: the address of the
+server's `/device` page and the short code to type there, with the minutes the
+code still lasts. A server that draws no QR code leaves the right half alone.
+The television goes on by itself once somebody approves it. A code that
+expired, or that was refused on the phone, leaves the screen, and OK asks for
+another. To leave, press Return twice: it never goes back to a place that
+would only ask for the sign-in again.
 
 ## The home, the bar of places and a title's page
 
@@ -169,8 +193,10 @@ can change it.
 
 ## This television
 
-The gear shows who is signed in, the address of the house (elsewhere only the
-page to approve the television on is named, beside its code) and the version.
+The gear shows who is signed in and their role, under which name the
+television was approved, the address of the house (elsewhere only the page to
+approve the television on is named, beside its code), the language in use and
+the version.
 **Sign out of this television** asks first, and starts at **Stay**. Signing
 out forgets the credential on the television at once and ends its session on
 the server. When the server does not end it, the television says so: remove it

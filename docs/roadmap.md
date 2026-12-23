@@ -116,8 +116,9 @@ Not promises; the order the work makes sense in. What has shipped is in
      and the generated glue around the module stay as small as they can
      be. Packing, signing and installing are the `paapeos` command's work.
    - It signs in with the short code or QR code of
-     [ADR 12](adr/0012-remembered-devices.md), and is driven by the remote
-     control alone.
+     [ADR 12](adr/0012-remembered-devices.md), under the name of its room or
+     its model, speaks English, Spanish or Portuguese, and is driven by the
+     remote control alone.
 
    A prototype on a real TV (a QN90C with Tizen 8.0, on 2026-12-20 and
    2026-12-21) decided it: the module draws fast enough (first screen in

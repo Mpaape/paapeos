@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The television speaks the household's language** ([#121](https://github.com/Mpaape/paapeos/issues/121), [how to](docs/how-to/try-the-tv-prototype.md#pack)): every sentence of the television application is in English, Spanish and Portuguese. It follows the television's own language, or the one given with `paapeos tv pack --lang` (`pack-android` too), and asks the server to answer in it.
+- **Sign a television in by pointing a phone at it** ([how to](docs/how-to/try-the-tv-prototype.md#signing-in)): a large QR code, with the address and the short code beside it. Each television asks to be approved under its own name: the one given with `--name`, such as the room, else its model. **This television** says which language is in use. Not yet confirmed on a real television.
+- **The television's search opens what the house has** ([#121](https://github.com/Mpaape/paapeos/issues/121)): what the house has comes first and opens its page, and what can be asked for follows. A house without a request manager searches its own libraries.
+
 - **Films and series on the phone, the computer and in the portal** ([#121](https://github.com/Mpaape/paapeos/issues/121), [ADR 64](docs/adr/0064-films-and-series-in-the-browser.md)): a place of its own, for members too, on the home of the shell and in the navigation of the pages. It opens with what you were watching and a row of pictures for each library; a series shows its seasons, its episodes, how far each was watched and which comes next. The libraries of the media screen lead there. Each person sees the media servers they were given and no other. Screens have three new card styles, `feature`, `shelf` and `still`, and three new places, `media_home`, `media_library` and `media_title`; an older client draws the cards as plain ones.
 - **What needs attention reaches you without looking** ([ADR 63](docs/adr/0063-what-is-told-without-being-looked-at.md)): a failing disk, a firing alert, a machine down or anything else on the overview's list is an event (`attention_changed`) of the new topic `attention`, when it begins, gets worse and is over. Subscribe to it with `paapeos notifications subscribe attention`, or send it with a rule of `[[comms.events]]` ([how to](docs/how-to/set-up-communications.md#turn-events-into-messages)). Nobody is told until they ask. A source that stops answering is never taken for an all-clear.
 - A certificate that ended, or ends within 14 days with nothing to renew it in time, is on the overview's "needs attention" list.
@@ -69,6 +73,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The television application showed English whatever the television's language: its Portuguese sentences were never used.
+- Return on the television's sign-in screen led to a place that only asked for the sign-in again, so a signed-out person could hardly leave.
+- Every television, an Android one too, asked to be approved as a Samsung one, so that two could not be told apart.
+- A title the television's search found in the house offered only **Back**, and a request refused, sent too often or made after the session ended was reported as one that may not have arrived.
 - `paapeos tasks run --timeout` limits the task only. It was also taken for the time limit of each request, and `--timeout` given before `tasks` was taken for the task's.
 - `paapeos login --ca-cert` remembers the authority: the commands that follow no longer fail against a server with a certificate authority of its own.
 - A hot phone that misses one reading of its battery is no longer taken for a cool one: its agent reports the last temperature for three samples more ([#70](https://github.com/Mpaape/paapeos/issues/70)).
