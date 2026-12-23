@@ -548,6 +548,42 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .mapp .scr:has(>.blk>.c-feature>div.card) .c-still .card:has(.ci) .cs{grid-column:2}
 .mapp .scr:has(>.blk>.c-feature>div.card) .c-still .card:has(.ci) .cmt{top:53px;left:6px;width:100px}
 .mapp .scr:has(>.blk>.c-feature>div.card) .c-still .card:has(.cs)::after{content:"";grid-column:-2;grid-row:1/span 2;align-self:center;width:8px;height:8px;border:solid var(--link);border-width:2px 2px 0 0;transform:rotate(45deg)}
+/* what a title offers: the buttons that send it to a player, one row for the
+   media server's own page, what came of watching and the subtitles' line */
+.scr:has(>.blk>.c-feature>div.card) .blk:has(>.frm:not(:has(.fl))){margin:14px 0 0}
+.scr:has(>.blk>.c-feature>div.card) .blk>.frm:not(:has(.fl)) .acts{margin:0}
+.scr:has(>.blk>.c-feature>div.card) .blk>.frm:not(:has(.fl)) .btn{display:block;width:100%;min-height:54px;padding:8px 22px;text-align:center;white-space:pre-line;font-size:13px;line-height:1.35}
+.scr:has(>.blk>.c-feature>div.card) .blk>.frm:not(:has(.fl)) .btn::first-line{font-size:16px;font-weight:700}
+.scr:has(>.blk>.c-feature>div.card) .blk>.frm:not(:has(.fl)):has([name=resume][value=true]) .btn::before{content:"";display:inline-block;margin-right:12px;border-left:12px solid;border-block:7px solid transparent}
+/* after pressing, and for the other start, no button is pink */
+.scr:has(>.blk>.c-feature>div.card) .blk>.frm:not(:has(.fl)):has([name=resume][value=false]) .btn,.scr:has(>.blk>.c-feature>div.card) .blk.notice~.blk>.frm:not(:has(.fl)) .btn{min-height:48px;background:var(--fill);color:var(--ink)}
+.scr:has(>.blk>.c-feature>div.card) .blk.notice~.blk>.frm:not(:has(.fl)) .btn::before{content:none}
+.win .scr:has(>.blk>.c-feature>div.card) .blk:has(>.frm:not(:has(.fl))),.win .scr:has(>.blk>.c-feature>div.card) .blk:has(>.cards>.cw){display:inline-block;vertical-align:top;margin:14px 10px 0 0}
+.win .scr:has(>.blk>.c-feature>div.card) .blk>.frm:not(:has(.fl)) .btn{width:auto;min-width:141px;min-height:54px}
+.scr:has(>.blk>.c-feature>div.card) .cards:has(>.cw){display:block}
+.scr:has(>.blk>.c-feature>div.card) .cw{flex-direction:row;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--fill)}
+.scr:has(>.blk>.c-feature>div.card) .cw>.card{width:auto;padding:0;justify-content:center;background:none}
+.scr:has(>.blk>.c-feature>div.card) .cw>.card .ct{font-weight:400}
+.scr:has(>.blk>.c-feature>div.card) .cw>.lnk::after{content:"\2197";content:"\2197" / ""}
+.win .scr:has(>.blk>.c-feature>div.card) .cw{border:0}
+.win .scr:has(>.blk>.c-feature>div.card) .cw>.card{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.win .scr:has(>.blk>.c-feature>div.card) .cw>.lnk{min-height:54px;padding:0 18px;background:var(--fill);color:var(--ink)}
+.scr:has(>.blk>.c-feature>div.card) .blk.notice:has(>.note){margin:18px 0 0;padding:14px 16px;border-left:3px solid transparent;border-radius:calc(15px*var(--r,1));background:var(--fill)}
+.scr:has(>.blk>.c-feature>div.card) .blk.notice:has(>.note)>p{margin:0}
+.scr:has(>.blk>.c-feature>div.card) .blk.notice:has(>.note)>p:first-of-type{font-size:17px;font-weight:700;margin-bottom:4px;overflow-wrap:anywhere}
+.scr:has(>.blk>.c-feature>div.card) .blk.notice.t-good:has(>.note){border-left-color:var(--acc-hi)}
+.scr:has(>.blk>.c-feature>div.card) .blk.notice.t-failed:has(>.note){border-left-color:var(--warn)}
+.scr:has(>.blk>.c-feature>div.card) .blk.notice.t-good:has(>.note)>p:first-of-type::before{content:"\2713\a0";content:"\2713\a0" / "";color:var(--acc-hi)}
+.scr:has(>.blk>.c-feature>div.card) .blk.notice.t-failed:has(>.note)>p:first-of-type::before{content:"\26a0\fe0e\a0";content:"\26a0\fe0e\a0" / "";color:var(--warn)}
+/* a table without headings is the subtitles' line */
+.scr:has(>.blk>.c-feature>div.card) .tw:has(thead th:empty){overflow:visible;background:none}
+.scr:has(>.blk>.c-feature>div.card) .tw:has(thead th:empty) thead{display:none}
+.scr:has(>.blk>.c-feature>div.card) .tw:has(thead th:empty) :is(table,tbody){display:block}
+.scr:has(>.blk>.c-feature>div.card) .tw:has(thead th:empty) tr{display:flex;flex-wrap:wrap;align-items:center;column-gap:24px}
+.scr:has(>.blk>.c-feature>div.card) .tw:has(thead th:empty) :is(th,td){display:block;padding:0;border:0;font-size:15px;font-weight:400;line-height:44px}
+.scr:has(>.blk>.c-feature>div.card) .tw:has(thead th:empty) td .btn{padding:0;background:none;color:var(--link);font-size:15px}
+.scr:has(>.blk>.c-feature>div.card) .tw:has(thead th:empty) .confirm{line-height:1.4}
+.mapp .scr:has(>.blk>.c-feature>div.card) .tw:has(thead th:empty) th{flex:1 0 auto}
 .cmt{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink2s);width:100%}.cmt .bar{flex:1;width:auto;min-width:0}
 .cw{display:flex;flex-direction:column;gap:4px}
 .notice p{max-width:40em}

@@ -1045,6 +1045,12 @@ fn walk_titles(browser: &mut Browser, base: &str, size: &str) {
         "episode",
         "document.querySelector('#wins .c-feature div.card .bar') && document.querySelectorAll('#wins .c-still .card').length === 7",
     );
+    // She may only read the source: the way to the server's own page, one
+    // sentence and no button that names another device.
+    let offered = browser.eval(
+        "Boolean(document.querySelector('#wins .cw a.lnk[href^=\"https://films.example.org/web/\"]')) && !document.querySelector('#wins .frm') && !document.querySelector('#wins .wb').textContent.includes('Living room')",
+    );
+    assert_eq!(offered, true, "{size}: what an episode offers a reader");
     browser.click("its season", "#wins .c-still .card:last-child");
     step(
         browser,

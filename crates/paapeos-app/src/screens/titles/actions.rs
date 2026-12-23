@@ -63,10 +63,12 @@ pub struct OpenAt {
 
 /// The blocks right under the head of a film's and an episode's page.
 pub(super) fn actions(tx: &Texts, view: &TitleView) -> Vec<Block> {
-    let mut blocks = watch(tx, view);
+    let (mut blocks, after) = sending(tx, view);
     if let Some(open) = &view.offers.open {
         blocks.push(open_in(tx, view, open));
     }
+    // After the link, so that the buttons stand together on a computer.
+    blocks.extend(after);
     blocks.extend(subtitles(tx, view));
     blocks
 }
@@ -81,31 +83,43 @@ fn note(text: String) -> Block {
     }
 }
 
+/// Blocks, and a sentence that goes under what follows them.
+type Sending = (Vec<Block>, Option<Block>);
+
+/// The watching of a series' or a season's next episode.
+pub(super) fn watch(tx: &Texts, view: &TitleView) -> Vec<Block> {
+    let (mut blocks, after) = sending(tx, view);
+    blocks.extend(after);
+    blocks
+}
+
 /// What came of the caller's latest watch, and where the title may be sent.
 /// While the server still looks, and once the title plays, only the first.
-pub(super) fn watch(tx: &Texts, view: &TitleView) -> Vec<Block> {
+fn sending(tx: &Texts, view: &TitleView) -> Sending {
     let Some(watching) = &view.offers.watch else {
-        return Vec::new();
+        return Sending::default();
     };
     let latest = watching.latest.as_ref();
     let mut blocks: Vec<Block> = latest
         .map(|status| said(tx, watching, status))
         .into_iter()
         .collect();
-    match &watching.players {
-        Players::NotAllowed => blocks.push(note(tx.t("titles.watch.not_allowed"))),
-        Players::Silent => blocks.push(quiet(tx, "titles.source_silent", &watching.source)),
+    let (more, after) = match &watching.players {
+        Players::NotAllowed => (vec![note(tx.t("titles.watch.not_allowed"))], None),
+        Players::Silent => {
+            let line = quiet(tx, "titles.source_silent", &watching.source);
+            (vec![line], None)
+        }
         Players::Listed(players) => match latest {
-            None => blocks.extend(send(tx, view, watching, players)),
+            None => send(tx, view, watching, players),
             Some(status) => match status.state {
-                WatchState::Waiting | WatchState::Playing => {}
-                WatchState::Open | WatchState::Failed => {
-                    blocks.extend(again(tx, view, watching, players, status));
-                }
+                WatchState::Waiting | WatchState::Playing => Sending::default(),
+                WatchState::Open | WatchState::Failed => again(tx, view, watching, players, status),
             },
         },
-    }
-    blocks
+    };
+    blocks.extend(more);
+    (blocks, after)
 }
 
 /// The sentence of a watch: never more than what its state says.
@@ -172,7 +186,7 @@ fn again(
     watching: &Watching,
     players: &[Player],
     status: &WatchStatus,
-) -> Vec<Block> {
+) -> Sending {
     let same = status
         .player
         .as_ref()
@@ -194,19 +208,20 @@ fn again(
     if players.len() > 1 {
         blocks.push(choose(tx, view, watching, players));
     }
-    blocks
+    (blocks, None)
 }
 
 /// One player is one button; several are chosen from, since none is guessed;
 /// none is a sentence that says what to open.
-fn send(tx: &Texts, view: &TitleView, watching: &Watching, players: &[Player]) -> Vec<Block> {
+fn send(tx: &Texts, view: &TitleView, watching: &Watching, players: &[Player]) -> Sending {
     let other = |key: &str| note(tx.t(key).replace("{application}", &watching.source));
     let [one] = players else {
-        return vec![if players.is_empty() {
+        let block = if players.is_empty() {
             other("titles.watch.no_player")
         } else {
             choose(tx, view, watching, players)
-        }];
+        };
+        return (vec![block], None);
     };
     // Which episode: said when it is not the title of the page.
     let number =
@@ -221,8 +236,7 @@ fn send(tx: &Texts, view: &TitleView, watching: &Watching, players: &[Player]) -
         let label = tx.t("titles.watch.from_start");
         blocks.push(button(view, watching, &one.id, false, label));
     }
-    blocks.push(other("titles.watch.other_device"));
-    blocks
+    (blocks, Some(other("titles.watch.other_device")))
 }
 
 fn command(view: &TitleView, watching: &Watching) -> Command {

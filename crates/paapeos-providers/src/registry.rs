@@ -2343,7 +2343,11 @@ mod tests {
             let (providers, _) = built(&set).expect("an address");
             // No title was read yet: nothing says which server it is.
             assert_eq!(providers.media[0].provider.title_page("5"), None);
-            for value in ["\"films.example.org\"", "\"ftp://films.example.org\"", "true"] {
+            for value in [
+                "\"films.example.org\"",
+                "\"ftp://films.example.org\"",
+                "true",
+            ] {
                 let bad = format!("{raw}public_url = {value}\n");
                 let error = built(&bad).err().expect("refused");
                 assert!(error.contains("public_url"), "{error}");

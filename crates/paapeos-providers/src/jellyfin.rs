@@ -210,8 +210,7 @@ impl MediaProvider for Jellyfin {
 
     fn title_page(&self, item: &str) -> Option<String> {
         let (url, server) = (self.public_url.as_deref()?, self.server_id.get()?);
-        is_id(item)
-            .then(|| format!("{url}/web/index.html#/details?id={item}&serverId={server}"))
+        is_id(item).then(|| format!("{url}/web/index.html#/details?id={item}&serverId={server}"))
     }
 
     fn catalog_id(&self) -> Option<&str> {
