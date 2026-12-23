@@ -30,6 +30,11 @@ impl House {
     /// A server that says of itself whatever its authority says, as somebody
     /// between this machine and the house would too.
     async fn open() -> House {
+        House::saying(true).await
+    }
+
+    /// The same, which gives its authority only when it `knows` it.
+    async fn saying(knows: bool) -> House {
         let mut params = CertificateParams::default();
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let authority = CertifiedIssuer::self_signed(params, KeyPair::generate().unwrap()).unwrap();
@@ -79,9 +84,14 @@ impl House {
                         }
                         _ => "{}".to_owned(),
                     };
+                    let status = if knows || !head.contains("/api/v1/trust ") {
+                        "200 OK"
+                    } else {
+                        "404 Not Found"
+                    };
                     asked.lock().unwrap().push(head);
                     let answer = format!(
-                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+                        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n\
                          content-length: {}\r\nconnection: close\r\n\r\n{body}",
                         body.len()
                     );
@@ -175,6 +185,17 @@ async fn login_at_an_unknown_house_needs_somebody_to_compare_or_its_authority() 
     assert!(saved.contains("ana (viewer)"), "{saved}");
     let kept = UserConfig::load(&config).unwrap();
     assert_eq!(kept.ca_cert, Some(authority));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn a_house_that_does_not_say_who_signs_for_it_is_told_apart() {
+    let house = House::saying(false).await;
+    let dir = scratch("silent");
+    let login = ["--url", &house.url, "--token", "paapeos_given-1", "login"];
+    let refused = run(&login, &dir.join("config.toml")).await.unwrap_err();
+    assert!(refused.to_string().contains("does not say"), "{refused}");
+    assert!(!house.was_given_a_credential());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

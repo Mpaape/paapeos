@@ -1154,6 +1154,7 @@
 "cli.login.authority" = "La autoridad que diste, SHA-256. La página que aprueba este ordenador muestra la de la casa, en El certificado de la casa: tienen que ser la misma."
 "cli.login.ask_authority" = "¿Es la huella que muestra un dispositivo que ya está en la casa (Ajustes, Certificados)? ¿Confiar en ella desde este comando?"
 "cli.login.nobody_compares" = "No hay nadie aquí para compararla. Ejecuta paapeos login en una terminal, o da la autoridad de la casa con --ca-cert."
+"cli.login.no_authority" = "Este equipo no conoce a quien firma el certificado de {url}, y el servidor no lo dice. Pide a quien cuida la casa el archivo de la autoridad e indícalo con --ca-cert."
 "cli.logout.done" = "El token se quitó de {path}."
 "cli.logout.not_revoked" = "La credencial se quitó de este ordenador, pero no se pudo avisar al servidor, así que aún sirve a quien tenga una copia. En otro dispositivo donde hayas entrado, abre Dispositivos y revoca {device}."
 "cli.login.device_open" = "En un dispositivo donde hayas entrado, abre {uri} y escribe el código {code}"

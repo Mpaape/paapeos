@@ -502,9 +502,12 @@ async fn known_house(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<Settings,
         if error.untrusted_authority() {
             let house = unproven_house(&anonymous, ctx.texts)?;
             let authority = match crate::trust::compare(&house.plain, ctx).await {
-                // It has no authority of its own to show: what is wrong is
-                // its certificate, as before.
-                Err(CliError::Client(ClientError::NotFound(_))) => return Err(error.into()),
+                // It has no authority to show, so there is nothing to compare.
+                Err(CliError::Client(ClientError::NotFound(_))) => {
+                    let url = house.plain.base().as_str();
+                    let said = ctx.texts.fill("cli.login.no_authority", &[("url", url)]);
+                    return Err(CliError::Usage(said));
+                }
                 compared => compared?,
             };
             let kept =

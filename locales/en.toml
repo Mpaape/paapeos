@@ -1154,6 +1154,7 @@
 "cli.login.authority" = "The authority you gave, SHA-256. The page that approves this computer shows the house's, under The house's certificate: they have to be the same."
 "cli.login.ask_authority" = "Is this the fingerprint a device already in the house shows (Settings, Certificates)? Trust it from this command?"
 "cli.login.nobody_compares" = "Nobody is here to compare it. Run paapeos login in a terminal, or give the house's authority with --ca-cert."
+"cli.login.no_authority" = "This computer does not know who signs the certificate of {url}, and the server does not say. Ask whoever looks after the house for the authority's file, and give it with --ca-cert."
 "cli.logout.done" = "The token was removed from {path}."
 "cli.logout.not_revoked" = "The credential was removed from this computer, but the server could not be told, so it still works for whoever has a copy. On another device where you are signed in, open Devices and revoke {device}."
 "cli.login.device_open" = "On a device where you are signed in, open {uri} and enter the code {code}"
