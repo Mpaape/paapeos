@@ -66,7 +66,7 @@ fn yes() -> bool {
 }
 
 /// The name of `source` when its titles play only in its own application, so
-/// that "Play here" is not offered for them.
+/// that "Watch in paapeOS" is not offered for them.
 #[must_use]
 pub fn only_in_its_application(catalogue: &Catalogue, source: &str) -> Option<String> {
     catalogue

@@ -78,7 +78,7 @@ thread_local! {
     /// Why the film about to play here does.
     static REASON: RefCell<Option<(Why, String)>> = const { RefCell::new(None) };
     /// The name of the source of the film being handed over, when its titles
-    /// play only in its application: "Play here" is then not offered.
+    /// play only in its application: "Watch in paapeOS" is then not offered.
     static ONLY_THERE: RefCell<Option<String>> = const { RefCell::new(None) };
     /// What the server said of the sources, for one sign-in.
     static CATALOGUE: RefCell<Option<(String, Catalogue)>> = const { RefCell::new(None) };
@@ -143,7 +143,7 @@ fn inside(server: &str) -> Inside {
     )
 }
 
-/// Play here, where that can be, and Return; Return first where the film
+/// Watch in paapeOS, where that can be, and back; back first where the film
 /// already plays, or did, so that the centre key does not start it twice.
 fn ways(app: &App, playing: bool) -> (String, Vec<(Choice, Item)>) {
     let mut ways = vec![button(Choice::Return, tr().back_to_the_title)];
@@ -519,7 +519,7 @@ pub(super) async fn hand_over(
         js::global(&["tizen", "application"]).is_some(),
         js::android_bridge().is_some(),
     );
-    // Before anything is offered: whether "Play here" can be.
+    // Before anything is offered: whether "Watch in paapeOS" can be.
     ONLY_THERE.with(|only| only.borrow_mut().take());
     let only = only_there(&server, token, &source).await;
     if !current(shown) {
