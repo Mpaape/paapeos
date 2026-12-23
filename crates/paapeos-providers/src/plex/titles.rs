@@ -238,17 +238,16 @@ impl Plex {
                 .filter(|id| !known.contains_key(id))
                 .collect()
         };
-        let read: Vec<(String, TitleIds)> = stream::iter(unread)
-            .map(|id| async move {
-                let (_, entry) = self.metadata(&id, &[("includeGuids", "1")]).await.ok()?;
-                Some((id, ids(&entry)))
+        // Each is kept as it is read: whoever stops waiting for a slow server
+        // finds, the next time, what was read until then.
+        stream::iter(unread)
+            .for_each_concurrent(SERIES_AT_ONCE, |id| async move {
+                if let Ok((_, entry)) = self.metadata(&id, &[("includeGuids", "1")]).await {
+                    self.series.known().insert(id, ids(&entry));
+                }
             })
-            .buffer_unordered(SERIES_AT_ONCE)
-            .filter_map(std::future::ready)
-            .collect()
             .await;
-        let mut known = self.series.known();
-        known.extend(read);
+        let known = self.series.known();
         for title in titles {
             if matches!(title.kind, TitleKind::Season | TitleKind::Episode) {
                 title.ids = title
