@@ -549,6 +549,34 @@ mod tests {
         assert!(!needs("lock.door"));
     }
 
+    #[tokio::test]
+    async fn a_refusal_of_a_panel_that_asks_for_a_code_says_what_to_do() {
+        let app = axum::Router::new().route(
+            "/api/services/{domain}/{service}",
+            axum::routing::post(|| async { axum::http::StatusCode::BAD_REQUEST }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let token = std::env::temp_dir().join(format!("paapeos-ha-code-{}", std::process::id()));
+        std::fs::write(&token, "a-token").unwrap();
+        let house = HomeAssistant::new(Client::new(), &url, None, token.clone());
+        for (needed, said) in [
+            (true, "set a default code"),
+            (false, "refused alarm_control_panel.alarm_arm_away"),
+        ] {
+            let states = json!([{"entity_id": "alarm_control_panel.hall", "state": "disarmed",
+                                 "attributes": {"code_arm_required": needed}}]);
+            let home = parse_home(&states, &Places::default()).unwrap();
+            let refused = house.act(&home.devices[0], &HomeCommand::On).await;
+            let Err(ProviderError::Invalid(message)) = refused else {
+                panic!("{refused:?}");
+            };
+            assert!(message.contains(said), "{message}");
+        }
+        std::fs::remove_file(token).ok();
+    }
+
     /// What Home Assistant 2026.12.3 answered about its `demo` integration
     /// (`.github/live/house/home-assistant.sh`), a few entities of it.
     fn real_states() -> Value {
