@@ -16,8 +16,8 @@
 //!   to the media server's application), [`games`] (the games of the house
 //!   and its computers), [`sent`] (a game sent here from a telephone),
 //!   [`consoles`] (its consoles), [`player`] (the keys over a film played
-//!   here), [`house`] (the address of the house, written here), [`this_tv`]
-//!   (who is signed in, and signing out),
+//!   here), [`house`] (the address of the house, written here),
+//!   [`this_tv`] (who is signed in, and signing out),
 //!   [`failure`] (what went wrong, and the report of it) and
 //!   [`diagnosis`] (what is measured);
 //! - the half that draws and measures, compiled only for

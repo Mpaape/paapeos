@@ -571,6 +571,32 @@ fn a_server_that_stops_while_the_work_ends_asked_for_nothing() {
 }
 
 #[test]
+fn updates_installed_by_hand_while_the_server_was_down_end_the_maintenance() {
+    let lab = Lab::new();
+    let mut nas_agent = killed(async {
+        let server = lab.server(PATIENT);
+        let mut nas_agent = Nas::join(&server).await;
+        nas_agent.say(&server, Some(packages(1)), None).await;
+        nas_agent.work(&server).await;
+        apply(&server).await.unwrap();
+        while !nas_agent.drained(&server).await {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        nas_agent
+    });
+    killed(async {
+        let server = lab.server(PATIENT);
+        nas_agent.say(&server, Some(packages(0)), None).await;
+        assert_eq!(server.updates.recover().await.unwrap(), 1);
+        let run = ended(&server).await;
+        assert_eq!(run.state, RunState::Failed);
+        assert!(run.detail.unwrap().contains("before the change was made"));
+        assert!(!nas_agent.drained(&server).await, "it takes work again");
+        assert_eq!(stopped(&server).await, None);
+    });
+}
+
+#[test]
 fn a_server_that_stops_after_it_asked_goes_on_with_the_same_run() {
     // The machine answers while the server is up, or only after it is back.
     for before in [true, false] {

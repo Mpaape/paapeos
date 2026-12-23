@@ -450,7 +450,7 @@ mod tests {
     /// application, and says English.
     #[test]
     fn no_drawing_file_shows_a_sentence_from_outside_the_table() {
-        const DRAWING: [(&str, &str); 15] = [
+        const DRAWING: [(&str, &str); 16] = [
             ("consoles", include_str!("web/consoles.rs")),
             ("detail", include_str!("web/detail.rs")),
             ("failure", include_str!("web/failure.rs")),
