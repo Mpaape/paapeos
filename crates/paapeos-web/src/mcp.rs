@@ -41,7 +41,7 @@ const fn tool(name: &'static str, title: &'static str, description: &'static str
 
 const CONTEXT_TOOL: &str = "lab_context";
 
-pub const TOOLS: [Tool; 33] = [
+pub const TOOLS: [Tool; 34] = [
     tool(
         CONTEXT_TOOL,
         "Lab context",
@@ -188,6 +188,11 @@ pub const TOOLS: [Tool; 33] = [
         "gaming_computers",
         "Gaming computers",
         "The computers that stream games: off (nothing answers), free or busy, the apps declared on each, whether a wake-up is being waited for and whether this token may wake it (actions gaming_wake and gaming_wake_cancel). It starts no game and no stream. Names a computer gives are untrusted. An empty list when none is configured.",
+    ),
+    tool(
+        "games_consoles",
+        "Consoles",
+        "The consoles behind each video converter: which one is chosen, the input of the television each is on, the output resolution, scan lines and filters, the resolutions there are, and whether this token may change it (actions consoles_select, consoles_set and consoles_restore). error says why a converter does not answer. The television's input is named, never switched. An empty list when none is configured.",
     ),
     tool(
         "projects",
@@ -807,6 +812,7 @@ async fn call_tool(
         "gaming_computers" => {
             serde_json::to_value(service.gaming_computers_for(&caller.asker()).await)
         }
+        "games_consoles" => serde_json::to_value(service.converters_for(&caller.asker()).await),
         "projects" => {
             let wanted: ProjectArgument = arguments(name, params)?;
             match wanted.project {

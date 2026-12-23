@@ -597,6 +597,7 @@ The game libraries, read only ([ADR 26](../adr/0026-smart-home-actions-and-priva
 | `GET` | `/api/v1/games/library/ui` | api | read | What a search of the game libraries found as a screen of generic blocks, each title a link to the game's page |
 | `GET` | `/api/v1/games/{service}/{id}/cover` | api | read | The cover the library holds of a game, through the server |
 | `GET` | `/api/v1/games/{service}/covers` | api | read | Up to 24 covers in one answer, as base64 (`?ids=1,2`), for a client that cannot point an image at the server |
+| `GET` | `/api/v1/games/consoles` | api | read | The consoles behind each video converter: the one chosen, the television's input of each, how the converter draws and whether the caller may change it ([ADR 61](../adr/0061-consoles-through-a-converter.md)) |
 | `GET` | `/api/v1/games/computers` | api | read | The gaming computers: off, free or busy, the apps declared, whether one is being woken and whether the caller may wake it (ADR 50) |
 | `GET` | `/api/v1/games/computers/ui` | api | read | The gaming computers as a screen of generic blocks, with Wake and Play |
 | `GET` | `/games/computers/{id}/play` | page | read | What to open on this device to play `?app=N` of a gaming computer: it names the program, and no address or command (ADR 50) |
@@ -604,6 +605,19 @@ The game libraries, read only ([ADR 26](../adr/0026-smart-home-actions-and-priva
 The parameters of `/api/v1/games/library` all hold together. `search` is text the library searches its names for; `platform` is a platform's short name, such as `snes`; `favourites=true` keeps the favourites of the account that owns the library's token, and `playable=true` what the library can play in a browser. A page holds 30 games unless `limit` says otherwise, and never more than 60; `next_offset` is the `offset` of the following one. A text with control characters or longer than 100 characters answers `422`, an unknown parameter `400`. Each game carries `url`, its page in the library, where it is played; `favourite` and `playable` are `null` when the library was not asked about them. When `has_cover` is true, `/api/v1/games/{service}/{id}/cover` serves the small cover the library itself holds, with `service` the library's `id` and `id` the game's: a JPEG, WebP, PNG, AVIF, JPEG XL or GIF of at most 2 MiB, `Cache-Control: private`. No game, cover or library answers `404`, and so does a reader without the games section; a file of another type or too large, `502`. paapeOS never fetches a cover from the address of a third party.
 
 A computer ([adapter `sunshine`](adapters.md#sunshine)) answers `id`, `name`, `address` (`host:port` of its streaming service), `program` (what to open on the device), `apps` (declared, in order), `state` (a section: `status` `off`, `free` or `busy`, and `hostname` and `client_id` when it answered), `may_wake` and `waking`. Waking is the action `gaming_wake` (`computer`): its operation is `running` until the streaming service answers, and `failed` when the computer's wait ends. `gaming_wake_cancel` ends the wait, and the operation fails as `cancelled`; a magic packet already sent cannot be withdrawn. Both need the role operator, or a person a rule of `[access]` lets act on the computer, and are audited (`gaming.wake`, `gaming.wake_ready`, `gaming.wake_cancel`). The number in `?app=N` is the app's place in `apps`, from 0. A magic packet does not leave a container or pod network.
+
+The consoles ([adapter `gbs-control`](adapters.md#gbs-control)) answer as:
+
+```json
+{"converters": [{"id": "converter", "name": "Converter", "reachable": true,
+  "slot": "B", "resolution": "1080p", "scanlines": false,
+  "filters": [{"id": "line_filter", "on": true}],
+  "resolutions": ["1080p", "720p"],
+  "consoles": [{"id": "console-1", "name": "Console", "slot": "B", "input": "HDMI 2", "current": true}],
+  "may_act": true, "error": null}]}
+```
+
+A converter that does not answer has `reachable` `false`, `error` in words, and nothing chosen or on. `resolution` is `null` while it draws no picture, and `custom` for the slot's own profile. A console's `id` is its place in the configuration; `current` says its slot is the one chosen. What is read is kept for ten seconds, and read again after a change. Three actions change a converter, for the role operator, audited (`consoles.select`, `consoles.set`, `consoles.restore`): `consoles_select` (`converter`, `console`) loads the console's slot, and its result carries the `console`, whose `input` is the one to choose on the television; `consoles_set` (`converter`, `setting`, `value`) takes `resolution` with one of `resolutions`, or `scanlines` or a filter's `id` with `on` or `off`; `consoles_restore` (`converter`) goes back to what the slot was saved with. When a change fails the converter is put back as it was, and the operation's `detail` says both. While one change of a converter runs, another answers `conflict`.
 
 ### Files
 
@@ -941,7 +955,7 @@ The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `pool_cancel`, `pool_retry`, `pool_drain`, `app_install`, `app_update`,
 `app_remove`, `app_enable`, `app_disable`, `comms_send`, `comms_test`,
 `certificates_renew`,
-`comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `gaming_wake`, `gaming_wake_cancel`, `messages_read`, `messages_reply`,
+`comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `gaming_wake`, `gaming_wake_cancel`, `consoles_select`, `consoles_set`, `consoles_restore`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
 `studio_build`, `notifications_read` and the fourteen `updates_*` actions

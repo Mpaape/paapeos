@@ -73,6 +73,9 @@ pub enum Capability {
     /// up.
     #[serde(rename = "gaming-computers")]
     GamingComputers,
+    /// Consoles behind a video converter (ADR 61): the profile it has loaded
+    /// and how it draws.
+    Consoles,
     /// Projects on a code host (ADR 37): milestones, issues, pull requests
     /// with their checks, and releases of the repositories the owner named.
     Projects,
@@ -109,7 +112,7 @@ impl Capability {
     /// Every capability that feeds a built-in module or a section of the
     /// system, in the order the API lists them. The personal ones are in
     /// [`Capability::PERSONAL`].
-    pub const ALL: [Capability; 30] = [
+    pub const ALL: [Capability; 31] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -130,6 +133,7 @@ impl Capability {
         Capability::Messages,
         Capability::Games,
         Capability::GamingComputers,
+        Capability::Consoles,
         Capability::Projects,
         Capability::Photos,
         Capability::Images,
@@ -179,6 +183,7 @@ impl Capability {
             Capability::Messages => "messages",
             Capability::Games => "games",
             Capability::GamingComputers => "gaming-computers",
+            Capability::Consoles => "consoles",
             Capability::Projects => "projects",
             Capability::Photos => "photos",
             Capability::Images => "images",
@@ -231,7 +236,8 @@ impl Capability {
             Capability::Home
             | Capability::Messages
             | Capability::Games
-            | Capability::GamingComputers => &[Module::Apps],
+            | Capability::GamingComputers
+            | Capability::Consoles => &[Module::Apps],
             // A declared section shows it too (ADR 37).
             Capability::Projects => &[Module::Apps],
             // The Studio's section shows it (ADR 29); its screen, as every

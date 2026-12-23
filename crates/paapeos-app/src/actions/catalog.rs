@@ -58,6 +58,12 @@ pub const MEDIA_WATCH: &str = "media_watch";
 pub const GAMING_WAKE: &str = "gaming_wake";
 /// Stops waiting for a gaming computer (ADR 50).
 pub const GAMING_WAKE_CANCEL: &str = "gaming_wake_cancel";
+/// Chooses a console on its video converter (ADR 61).
+pub const CONSOLES_SELECT: &str = "consoles_select";
+/// Changes a setting of a video converter (ADR 61).
+pub const CONSOLES_SET: &str = "consoles_set";
+/// Takes a video converter back to what its slot was saved with (ADR 61).
+pub const CONSOLES_RESTORE: &str = "consoles_restore";
 /// Mark a conversation of the caller's inbox read.
 pub const MESSAGES_READ: &str = "messages_read";
 /// Reply in a conversation of the caller's inbox.
@@ -879,6 +885,40 @@ pub fn native() -> Vec<ActionSpec> {
                 GAMING_WAKE_CANCEL,
                 "Stop waiting for a computer",
                 "End the wait of a wake-up: its operation fails as cancelled. A wake-up packet already sent cannot be withdrawn, so the computer may still start. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("converter", 64, "The converter's [[services]] id, as GET /api/v1/games/consoles lists it"),
+                text("console", 32, "The console's id there, such as console-1"),
+            ],
+            ..Native::operator(
+                CONSOLES_SELECT,
+                "Choose a console",
+                "Load the profile of a console on its video converter, and answer which input to choose on the television: the television itself is not switched. It changes the picture for whoever is watching. When it fails half-way the converter is put back as it was, and the failure says so. One change per converter at a time. Audited and limited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("converter", 64, "The converter's [[services]] id, as GET /api/v1/games/consoles lists it"),
+                text("setting", 32, "resolution, scanlines, or the id of one of its filters"),
+                text("value", 32, "For resolution, one of the converter's resolutions; on or off for the others"),
+            ],
+            ..Native::operator(
+                CONSOLES_SET,
+                "Change a video converter",
+                "Change the output resolution, the scan lines or a filter of a video converter. Nothing is saved in its slot: consoles_restore brings back the slot's own filters. When it fails half-way the converter is put back as it was, and the failure says so. Audited and limited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![text("converter", 64, "The converter's [[services]] id, as GET /api/v1/games/consoles lists it")],
+            ..Native::operator(
+                CONSOLES_RESTORE,
+                "Restore a video converter",
+                "Take the video converter back to the picture, the scan lines and the filters its slot was saved with. When it fails half-way the converter is put back as it was, and the failure says so. Audited and limited.",
             )
         }
         .spec(),

@@ -44,6 +44,7 @@ fn has_readers_of_its_own(capability: Capability) -> bool {
             Capability::Home
                 | Capability::Games
                 | Capability::GamingComputers
+                | Capability::Consoles
                 | Capability::Projects
                 | Capability::Messages
                 | Capability::Photos
@@ -246,6 +247,7 @@ impl Visible {
             inboxes: sourced.read(&all.inboxes, C::Messages),
             games: sourced.read(&all.games, C::Games),
             gaming: sourced.read(&all.gaming, C::GamingComputers),
+            converters: sourced.read(&all.converters, C::Consoles),
             projects: sourced.read(&all.projects, C::Projects),
             photos: sourced.by(&all.photos, C::Photos, |one| &one.service),
             images: sourced.by(&all.images, C::Images, |one| &one.service),
@@ -484,6 +486,7 @@ impl Service {
             operations: root.operations.clone(),
             follow: root.follow,
             wakes: root.wakes.clone(),
+            converters: root.converters.clone(),
             subtitle_asks: root.subtitle_asks.clone(),
             apps: root.apps.as_ref().map(|apps| {
                 if visible.rules_apps() {

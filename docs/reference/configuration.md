@@ -342,7 +342,7 @@ Sections of the navigation besides the built-in ones ([ADR 16](../adr/0016-secti
 
 A section that shows personal data is seen only by whom both its `audience` and its `readers` admit; to anyone else it is not found. Without `readers`, a section that shows a **sensitive** capability (`finance`, `fitness`) admits nobody: name who may read it. One that shows another personal capability is read by everyone its `audience` admits, people and agents. A sensitive section is never shown to a reader who did not sign in, even on an open server. See [set up personal sections](../how-to/set-up-personal-sections.md).
 
-A declared section whose id is `home` shows the smart home before the apps placed in it, one whose id is `messages` the reader's own messages, one whose id is `games` the game libraries and the gaming computers ([ADR 50](../adr/0050-playing-games.md)), and one whose id is `study` the reader's own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). One whose id is `projects` shows the projects read from the code hosts ([ADR 37](../adr/0037-projects.md), [how to](../how-to/follow-your-projects.md)).
+A declared section whose id is `home` shows the smart home before the apps placed in it, one whose id is `messages` the reader's own messages, one whose id is `games` the game libraries, the gaming computers ([ADR 50](../adr/0050-playing-games.md)) and the consoles behind a video converter ([ADR 61](../adr/0061-consoles-through-a-converter.md)), and one whose id is `study` the reader's own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). One whose id is `projects` shows the projects read from the code hosts ([ADR 37](../adr/0037-projects.md), [how to](../how-to/follow-your-projects.md)).
 
 ## `[events]`
 
@@ -611,10 +611,10 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | Key | Type | Required | Meaning |
 |---|---|---|---|
 | `id` | string | yes | Short and unique: lowercase letters, digits and hyphens. Names the service in the API and in the health history. |
-| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `uptime-kuma`, `node-list`, `kubernetes`, `proxmox`, `libvirt`, `truenas`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `jellyfin`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `cert-manager`, `certificate-files`, `acme`, `traefik`, `caddy`, `cloudflared`, `frp`, `sunshine`, `newpipe`, `web`. |
+| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `uptime-kuma`, `node-list`, `kubernetes`, `proxmox`, `libvirt`, `truenas`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `jellyfin`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `cert-manager`, `certificate-files`, `acme`, `traefik`, `caddy`, `cloudflared`, `frp`, `sunshine`, `gbs-control`, `newpipe`, `web`. |
 | `name` | string | no | What people see; the id when not given. |
 | `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default, and `libvirt` reads this machine without one. |
-| `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`node-list`, `cloudflared`, `libvirt`, `vaultwarden`, `sunshine`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
+| `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`node-list`, `cloudflared`, `libvirt`, `vaultwarden`, `sunshine`, `gbs-control`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
 | `runs_on` | string | no | Where it runs, in your own words; shown on the service map. |
 | `category` | string | no | When set, the service is also a tile on the Apps screen, in this group, if its `url` is a page to open (`http://` or `https://`); a source of files never is. |
 | `health_path` | string | no | Path (starting with `/`) asked to learn whether it answers; `url` itself when not given. |
@@ -668,6 +668,8 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 | `sunshine` | `broadcast` | string | `255.255.255.255:9` | Where the magic packet goes: an IPv4 address, with or without a port. It does not leave a container or pod network ([adapter](adapters.md#sunshine)). |
 | `sunshine` | `apps` | list of strings | `[]` | The apps to offer, named as in Sunshine; they are declared, not read. |
 | `sunshine` | `wake_seconds` | integer | `180` | How long a wake-up is waited for, from 1 to 900. |
+| `gbs-control` | `consoles` | list of tables | none (required) | The consoles connected to the converter, each `{ name, slot, input }`: the name people read, the converter's slot saved for it (one character, as its page shows it) and the television's input the converter is on. |
+| `gbs-control` | `socket_port` | integer | `81` | The port of the converter's web socket, only when something forwards it elsewhere. |
 | `folder` | `path` | absolute path | none (required) | The folder that is the source's root; read only, never left by `..` or a link. |
 | `folder`, `smb` | `person` | string | none | Whose folder it is: only that person reads it (ADR 36). Exactly one of `person` and `readers`. |
 | `folder`, `smb` | `readers` | list of strings | none | The people a shared folder is shared with; at least one. |

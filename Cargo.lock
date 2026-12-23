@@ -3423,6 +3423,7 @@ dependencies = [
  "sha2",
  "tar",
  "tokio",
+ "tokio-tungstenite",
  "toml",
  "tracing",
  "tracing-subscriber",

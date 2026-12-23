@@ -374,6 +374,27 @@ struct ComputerArgument {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SelectArguments {
+    converter: String,
+    console: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetArguments {
+    converter: String,
+    setting: String,
+    value: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConverterArgument {
+    converter: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TaskArgument {
     task: u64,
 }
@@ -522,6 +543,8 @@ impl Service {
                 .any(|provider| provider.catalog_id().is_some())
         } else if id.starts_with("gaming_") {
             !self.providers.gaming.is_empty()
+        } else if id.starts_with("consoles_") {
+            !self.providers.converters.is_empty()
         } else if id.starts_with("messages_") {
             !self.providers.inboxes.is_empty()
         } else if id.starts_with("study_") {
@@ -762,6 +785,9 @@ impl Service {
             HOME_ACT => self.run_home(asker, actor, arguments).await,
             MEDIA_WATCH => self.run_watch(asker, arguments, lang).await,
             GAMING_WAKE | GAMING_WAKE_CANCEL => self.run_gaming(asker, &spec.id, arguments).await,
+            CONSOLES_SELECT | CONSOLES_SET | CONSOLES_RESTORE => {
+                self.run_consoles(asker, &spec.id, arguments).await
+            }
             id if id.starts_with("messages_") => self.run_messages(asker, id, arguments).await,
             id if id.starts_with("study_") => self.run_study(asker, id, arguments).await,
             id if id.starts_with("updates_") => self.run_updates(actor, id, arguments).await,
@@ -1238,6 +1264,64 @@ impl Service {
             AuditOutcome::Succeeded => (
                 OperationState::Succeeded,
                 Some(crate::gaming::CANCELLED.to_string()),
+            ),
+            AuditOutcome::Failed(reason) => (OperationState::Failed, Some(reason.clone())),
+            AuditOutcome::Refused(reason) => {
+                let (kind, needs) = answer.refusal.unwrap_or((ErrorKind::Forbidden, ""));
+                let body = ErrorBody::new(kind, reason.clone());
+                let body = if needs.is_empty() {
+                    body
+                } else {
+                    body.needs(needs)
+                };
+                return Err(Refused { body, result });
+            }
+            _ => (OperationState::Uncertain, None),
+        };
+        Ok(Ran {
+            state,
+            detail,
+            result,
+        })
+    }
+
+    /// Changes a video converter (ADR 61): the use case decides who may,
+    /// audits, and puts back what fails half-way.
+    async fn run_consoles(
+        &self,
+        asker: &Asker,
+        id: &str,
+        arguments: Map<String, Value>,
+    ) -> Result<Ran, Refused> {
+        use crate::consoles::ConsolesChange;
+        let answer = match id {
+            CONSOLES_SELECT => {
+                let asked: SelectArguments = read(&arguments)?;
+                let change = ConsolesChange::Select(&asked.console);
+                self.consoles_change(asker, &asked.converter, change).await
+            }
+            CONSOLES_SET => {
+                let asked: SetArguments = read(&arguments)?;
+                let change = ConsolesChange::Set(&asked.setting, &asked.value);
+                self.consoles_change(asker, &asked.converter, change).await
+            }
+            _ => {
+                let asked: ConverterArgument = read(&arguments)?;
+                self.consoles_change(asker, &asked.converter, ConsolesChange::Restore)
+                    .await
+            }
+        }
+        .map_err(|error| self.not_carried_out(error))?;
+        let result = Some(json_of(&answer));
+        let (state, detail) = match &answer.event.outcome {
+            AuditOutcome::Succeeded => (
+                OperationState::Succeeded,
+                answer.console.as_ref().map(|console| {
+                    format!(
+                        "{} is ready: choose {} on the television",
+                        console.name, console.input
+                    )
+                }),
             ),
             AuditOutcome::Failed(reason) => (OperationState::Failed, Some(reason.clone())),
             AuditOutcome::Refused(reason) => {
