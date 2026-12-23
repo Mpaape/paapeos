@@ -142,11 +142,10 @@ the server with the device's credential, in groups; the package holds none.
 A title without a picture shows its name in its place.
 
 The bar on top names the places: Home, the first four libraries by their own
-names, Requests (when the server follows them) and
-Search. With more than four libraries, **Library** comes after them and shows
-them all. Up from the first row reaches the bar, down goes back to where focus
-was. The place you are in is underlined. A place your account may not open is
-not there.
+names, Requests (when the server follows them) and Search. With more than four
+libraries, **Library** comes after them and shows them all. Up from the first
+row reaches the bar, down goes back to where focus was. The place you are in
+is underlined. A place your account may not open is not there.
 
 The gear at the right end is [this television](#this-television). Services,
 apps of the platform, activity and the system are not on the television: they
