@@ -78,6 +78,39 @@ without one an operator may. The name and the address of what is played are
 read by the server where the game is, never taken from the sender, and the
 television is told the sender's name and no address.
 
+**A game is chosen, not a computer** (`gaming_play`). The applications the
+owner declares are the only list there is, so a game is what has one name on
+every computer, case and accents aside, or what `game` says it is. What a
+computer is installed with, such as its whole desktop, is no game and stays
+under its computer. One function chooses, for every screen, for an assistant
+and for a game sent to a television: a computer this person left the game
+running on; else one that is free; else one being woken; else one that is off
+and this person may wake. Among equals it is the one this person played that
+game on last, then the order of the configuration. The answer is a sentence
+that names the computer and the reason. Four things follow:
+
+- **What is in use is never taken, nor queued for.** The sentence says that it
+  is in use, and never by whom: who plays when is that person's.
+- **Only a press wakes.** Reading the list or the page of a game never does,
+  since waking costs somebody's electricity.
+- **The person can change it**, and what they saw is what they get: a button
+  names its computer, and is refused if that computer was taken meanwhile.
+- **What could not be known is not said.** Whether a device is paired is
+  known to nobody here. When the computer was ready and still streams nothing
+  a minute later, the screen says what to do if it asks for a PIN.
+
+**Giving a computer back** (`gaming_release`) ends what it streams, so that it
+is free for the next and may sleep by its own settings; paapeOS puts nothing to
+sleep. Progress that was not saved is lost, so it is for who started it through
+paapeOS, and for an operator, who is asked first, as is anybody when somebody
+else started it there too. paapeOS remembers who pressed Play on a computer
+until it is seen free again, off, or twelve hours passed; what is started in
+the streaming program itself is known to nobody, and is an operator's to end.
+It needs the streaming service's own password, which is optional: without it
+nothing offers it. That service signs its own certificate, naming no host, so
+the owner gives paapeOS the certificate and no other is accepted: a password
+is never sent to whoever answers.
+
 **What was played last** is asked of the library, which keeps it for the
 account that owns the token, as the favourites. A library that keeps no such
 record has no row.
@@ -96,7 +129,16 @@ or pod network does not reach the computer with it, and nothing says so. It
 needs host networking, a directed broadcast the router lets through, or a
 server on that network. A wait that was stopped leaves the packet sent.
 
+Two people who press Play within the same moment may be told the same
+computer; the streaming service then lets one in. A game somebody opened in
+the streaming program itself looks, to paapeOS, like somebody else's.
+
 ## Alternatives
+
+- Reserving a computer for who pressed Play: a person who changes their mind
+  would keep it from the others, and a reservation is a queue by another name.
+- Reading the list of applications with the service's password: it would be
+  required to list a game, and it still would not say which are games.
 
 - Running an emulator in paapeOS: a large surface to maintain, licences to
   follow, and saves to keep and back up.

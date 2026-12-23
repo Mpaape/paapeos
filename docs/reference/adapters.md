@@ -47,7 +47,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `home-assistant` | home | required | **required**, `Authorization: Bearer` (a long-lived access token) | – | own |
 | `matrix` | messages | required (the homeserver) | **required**, `Authorization: Bearer` (the person's access token) | `person` (required) | own |
 | `romm` | games | required | **required**, `Authorization: Bearer` (a client API token) | `public_url` | own |
-| `sunshine` | gaming-computers | required | refused | `mac`, `broadcast`, `apps`, `wake_seconds` | shared |
+| `sunshine` | gaming-computers | required | optional, the password of its web page (needs `username`), HTTP Basic | `mac`, `broadcast`, `apps`, `wake_seconds`, `username`, `admin_url`, `certificate_file` | shared |
 | `gbs-control` | consoles | required, a private address over `http` | refused (it has no sign-in) | `consoles` (required), `socket_port` | none |
 | `immich` | photos | required | **required**, `x-api-key` (the person's own API key) | `person` (required) | own |
 | `comfyui` | images | required | refused (ComfyUI has none) | – | none |
@@ -690,9 +690,13 @@ A gaming computer that streams with [Sunshine](https://docs.lizardbyte.dev/proje
 | Reads | `GET /serverinfo`, XML without sign-in: `state` (`SUNSHINE_SERVER_FREE` or `SUNSHINE_SERVER_BUSY`), `hostname` and `uniqueid`. A computer that does not answer in 2 seconds, or refuses the connection, is **off**, which also means asleep or out of reach. Set `health_path = "/serverinfo"` so the services' health asks the same |
 | `options.mac` | The network card's address (`aa:bb:cc:dd:ee:ff`): over plain HTTP Sunshine answers zeros, so it is configured. Without it the computer cannot be woken |
 | `options.broadcast` | Where the magic packet goes, an IPv4 address with or without a port: `255.255.255.255:9` without it |
-| `options.apps` | The apps to offer, named as in Sunshine. Its app list needs the computer's administrator password, so it is not read |
+| `options.apps` | The apps to offer, named as in Sunshine, in the order they are shown. Its app list needs the computer's administrator password, so it is not read. An app is also a **game** by that name, joined with the one of the same name on another computer, case and accents aside; `{ name = "rally.exe", game = "Rally" }` says which game it is, and `game = false` that it is none. `Desktop`, `Low Res Desktop` and `Steam Big Picture`, which Sunshine is installed with, are none unless told otherwise |
+| `options.username`, `token_file` | The name and the file with the password of Sunshine's web page, only to give the computer back. Both or neither; without them nothing offers it |
+| `options.certificate_file` | The certificate that page presents, as PEM: Sunshine makes its own, which names no host, so exactly this one is accepted. It is the file `credentials/cacert.pem` of Sunshine's configuration folder on the computer. Without it the certificate must be one paapeOS trusts, for the name in the address |
+| `options.admin_url` | Where that page answers, when it is not `https` one port after `url`, as Sunshine has it |
 | `options.wake_seconds` | How long a wake-up is waited for, 1 to 900 (180 without it) |
-| Writes | Nothing to Sunshine. Waking sends a magic packet (action `gaming_wake`), with the role operator or for a person a rule of `[access]` lets act on the computer; audited. `gaming_wake_cancel` ends the wait; a packet already sent cannot be withdrawn |
+| Writes | With the password, `POST /api/apps/close`, which ends what the computer streams (action `gaming_release`): for who started it through paapeOS, and for an operator; audited. Nothing else is asked with it. Waking sends a magic packet (action `gaming_wake`), with the role operator or for a person a rule of `[access]` lets act on the computer; audited. `gaming_wake_cancel` ends the wait; a packet already sent cannot be withdrawn |
+| How it was tried | Reading, waking and giving back against stand-ins written from its source, of the versions 2025.924 and 2026.9 |
 | Never shows | Whether a device is paired: without a client certificate Sunshine cannot say |
 
 **A magic packet does not leave a container or pod network.** It is a broadcast of the local network: from a container with its own network, or from a pod, it never reaches the computer, and nothing answers to say so. Run paapeOS with host networking, give `options.broadcast` a directed broadcast (`192.0.2.255`) that your router lets through, or run the server on the computer's own network. The computer's firmware and network card must also have Wake-on-LAN turned on.
