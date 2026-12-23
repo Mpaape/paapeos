@@ -99,6 +99,8 @@ pub enum Why {
     AutoOff,
     /// Nothing here can apply it (a machine's packages, paapeOS itself).
     NoUpdater,
+    /// It is declared in a file, and none this server may change.
+    FileElsewhere,
     /// Changed in git, through a change request.
     Managed,
     /// It runs paapeOS itself.
@@ -133,6 +135,7 @@ impl Why {
             Why::NoSnapshot => "no_snapshot",
             Why::AutoOff => "auto_off",
             Why::NoUpdater => "no_updater",
+            Why::FileElsewhere => "file_elsewhere",
             Why::Managed => "managed",
             Why::RunsPaapeos => "runs_paapeos",
             Why::OrderedStart => "ordered_start",
@@ -270,7 +273,12 @@ pub fn decide(facts: &Facts<'_>) -> Decision {
     let rule = facts.rule;
     let explicit_auto = prefs.auto.or(rule.auto);
     if !facts.appliable {
-        return decision(When::Manual, Why::NoUpdater);
+        let why = if facts.item.traits.in_a_file {
+            Why::FileElsewhere
+        } else {
+            Why::NoUpdater
+        };
+        return decision(When::Manual, why);
     }
     match facts.item.traits.caution {
         Some(super::Caution::RunsPaapeos) => return decision(When::Manual, Why::RunsPaapeos),
@@ -573,6 +581,15 @@ mod tests {
             now: 0,
         };
         assert_eq!(decide(&base).why, Why::NoUpdater);
+        let beside = item(Traits {
+            in_a_file: true,
+            ..Traits::default()
+        });
+        let elsewhere = decide(&Facts {
+            item: &beside,
+            ..base
+        });
+        assert_eq!(elsewhere.why, Why::FileElsewhere);
         let git = decide(&Facts {
             appliable: true,
             managed: true,

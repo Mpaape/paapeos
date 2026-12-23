@@ -2278,6 +2278,7 @@
 "updates.why.no_snapshot" = "Guarda datos y nada puede hacer una instantánea"
 "updates.why.auto_off" = "El automático está desactivado"
 "updates.why.no_updater" = "Nada aquí puede aplicarla"
+"updates.why.file_elsewhere" = "Su archivo no es uno que este servidor pueda cambiar: actualízalo allí, o por git"
 "updates.why.managed" = "Propuesta en git"
 "updates.why.runs_paapeos" = "Ejecuta paapeOS mismo: decides tú"
 "updates.why.ordered_start" = "Sus instancias arrancan una tras otra: actualízalo a mano"
