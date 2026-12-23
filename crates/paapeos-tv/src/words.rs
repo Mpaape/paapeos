@@ -183,7 +183,7 @@ table! {
     the_house_did_not_accept_this: "The house did not accept this television.", "La casa no aceptó esta TV.", "A casa não aceitou esta TV.";
     press_return_again_to_leave_paapeos: "Press return again to leave paapeOS.", "Pulsa Volver otra vez para salir de paapeOS.", "Aperte Voltar de novo para sair do paapeOS.";
     use_the_televisions_home_key_to: "Use the television's home key to leave paapeOS.", "Usa la tecla de inicio de la TV para salir de paapeOS.", "Use a tecla de início da TV para sair do paapeOS.";
-    no_answer_detail: "The server gave no answer this application may read.", "El servidor no dio ninguna respuesta que esta aplicación pueda leer.", "O servidor não deu uma resposta que este aplicativo possa ler.";
+    no_answer_detail: "The server gave no answer this application may read: it is off, or this device does not take its certificate.", "El servidor no dio ninguna respuesta que esta aplicación pueda leer: está apagado, o este dispositivo no acepta su certificado.", "O servidor não deu uma resposta que este aplicativo possa ler: está desligado, ou este aparelho não aceita o certificado dele.";
     server_answered: "The server answered {status}.", "El servidor respondió {status}.", "O servidor respondeu {status}.";
     play_glyph: "▶  Play", "▶  Ver", "▶  Assistir";
     request_all_seasons: "Request all seasons", "Pedir todas las temporadas", "Pedir todas as temporadas";
@@ -229,6 +229,8 @@ table! {
     service_other: "a service", "un servicio", "um serviço";
     unreachable_title: "The server is not answering.", "El servidor no responde.", "O servidor não está respondendo.";
     unreachable_text: "It may be turned off or restarting, or this device may be off the network. Trying again by itself.", "Puede estar apagado o reiniciándose, o este dispositivo puede estar sin red. Se vuelve a intentar solo.", "Ele pode estar desligado ou reiniciando, ou este aparelho pode estar sem rede. Tentando de novo sozinho.";
+    certificate_title: "This television does not recognise the house's certificate.", "Esta TV no reconoce el certificado de la casa.", "Esta televisão não reconhece o certificado da casa.";
+    certificate_text: "It may have changed or expired, or the date of this television is wrong. If it goes on, whoever looks after the house has to install paapeOS here again. Trying again by itself.", "Puede haber cambiado o caducado, o la fecha de esta TV está mal. Si sigue así, quien cuida la casa tiene que instalar paapeOS aquí de nuevo. Se vuelve a intentar solo.", "Ele pode ter mudado ou vencido, ou a data desta televisão está errada. Se continuar, quem cuida da casa precisa instalar o paapeOS aqui de novo. Tentando de novo sozinho.";
     slow_title: "This is taking longer than it should.", "Esto tarda más de lo que debería.", "Isto está demorando mais do que deveria.";
     slow_text: "The server may be busy. Trying again by itself.", "El servidor puede estar ocupado. Se vuelve a intentar solo.", "O servidor pode estar ocupado. Tentando de novo sozinho.";
     session_title: "This device has to sign in again.", "Este dispositivo tiene que iniciar sesión de nuevo.", "Este aparelho precisa entrar de novo.";
