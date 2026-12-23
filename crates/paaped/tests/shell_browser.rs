@@ -1099,6 +1099,9 @@ fn walk_first_failures(browser: &mut Browser, base: &str, size: &str) {
 /// nobody took, a notice that leads somewhere, a view that failed, and an
 /// answer that never comes.
 fn walk_back(browser: &mut Browser, base: &str) {
+    // A tab holds 50 steps, and past them the browser drops first the pages
+    // nobody touched, as those of this walk: it starts with none.
+    browser.call("Page.resetNavigationHistory", serde_json::json!({}));
     let back = |browser: &mut Browser| {
         browser.eval("history.back()");
     };
