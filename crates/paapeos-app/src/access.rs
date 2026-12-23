@@ -254,6 +254,7 @@ impl Visible {
             access: sourced.network(&all.access, C::Access, Level::Read),
             firewalls: sourced.network(&all.firewalls, C::Firewall, Level::Read),
             issuers: sourced.network(&all.issuers, C::Certificates, Level::Read),
+            renewers: sourced.network(&all.renewers, C::Certificates, Level::Operate),
             routes: sourced.network(&all.routes, C::Routes, Level::Read),
             enforcers: sourced.network(&all.enforcers, C::Cluster, Level::Operate),
             // paapeOS's own, of no service.
