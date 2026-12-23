@@ -63,9 +63,14 @@ pub async fn version(lab: &Lab) -> u64 {
 
 /// A program asks to sign in: its device code and the short code it shows.
 pub async fn ask_to_sign_in(lab: &Lab) -> (String, String) {
+    ask_to_sign_in_as(lab, "Phone").await
+}
+
+/// The same, for a program that calls its device `device`.
+pub async fn ask_to_sign_in_as(lab: &Lab, device: &str) -> (String, String) {
     let response = reqwest::Client::new()
         .post(format!("{}/api/v1/device/code", lab.url()))
-        .form(&[("device_name", "Phone")])
+        .form(&[("device_name", device)])
         .send()
         .await
         .unwrap();
@@ -104,7 +109,12 @@ pub async fn admit(lab: &Lab, token: &str, name: &str, code: &str) -> (u16, Stri
 
 /// Lets a device in for `name` and returns the credential it collects.
 pub async fn device_of(lab: &Lab, name: &str) -> String {
-    let (device_code, user_code) = ask_to_sign_in(lab).await;
+    named_device_of(lab, name, "Phone").await
+}
+
+/// The same, for a device called `device`.
+pub async fn named_device_of(lab: &Lab, name: &str, device: &str) -> String {
+    let (device_code, user_code) = ask_to_sign_in_as(lab, device).await;
     let (status, invited) = admit(lab, OPERATOR_TOKEN, name, &user_code).await;
     assert_eq!(status, 200, "{invited}");
     let (status, credential) = collect(lab, &device_code).await;

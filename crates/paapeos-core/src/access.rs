@@ -307,6 +307,8 @@ pub enum Resource<'a> {
     App(&'a str, Audience),
     /// A web app that is only a link (`[[apps]]`), by its name.
     Link(&'a str),
+    /// A television that signed in, by the name it signed in with.
+    Television(&'a str),
 }
 
 /// Who asks.
@@ -412,13 +414,22 @@ pub struct AccessPolicy {
     /// [slug](link_slug) of their name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub links: BTreeMap<String, Rule>,
+    /// `[access.televisions.<slug>]`: televisions that signed in, by the
+    /// [slug](link_slug) of the name each signed in with. `operate` lets
+    /// somebody send a game to one (ADR 50); whoever it is signed in as
+    /// always may.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub televisions: BTreeMap<String, Rule>,
 }
 
 impl AccessPolicy {
     /// Whether no rule was written: the role decides everything.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.services.is_empty() && self.apps.is_empty() && self.links.is_empty()
+        self.services.is_empty()
+            && self.apps.is_empty()
+            && self.links.is_empty()
+            && self.televisions.is_empty()
     }
 
     /// The rule about `resource`, when there is one.
@@ -428,6 +439,7 @@ impl AccessPolicy {
             Resource::Service(id) => self.services.get(*id),
             Resource::App(id, _) => self.apps.get(*id),
             Resource::Link(name) => self.links.get(&link_slug(name)),
+            Resource::Television(name) => self.televisions.get(&link_slug(name)),
         }
     }
 
@@ -439,7 +451,9 @@ impl AccessPolicy {
         match (self.rule(resource), resource) {
             (Some(rule), _) => subject.by_rule(rule),
             (None, Resource::App(_, audience)) => subject.by_role(*audience),
-            (None, Resource::Service(_) | Resource::Link(_)) => subject.by_role(Audience::Viewer),
+            (None, Resource::Service(_) | Resource::Link(_) | Resource::Television(_)) => {
+                subject.by_role(Audience::Viewer)
+            }
         }
     }
 
@@ -509,15 +523,17 @@ impl AccessPolicy {
             }
             rule.validate(&format!("access.apps.{id}"), false)?;
         }
-        for (slug, rule) in &self.links {
-            if slug.is_empty() || link_slug(slug) != *slug {
-                return Err(format!(
-                    "access.links: \"{}\" is not the slug of a name; write \"{}\"",
-                    slug.escape_debug(),
-                    link_slug(slug)
-                ));
+        for (kind, rules) in [("links", &self.links), ("televisions", &self.televisions)] {
+            for (slug, rule) in rules {
+                if slug.is_empty() || link_slug(slug) != *slug {
+                    return Err(format!(
+                        "access.{kind}: \"{}\" is not the slug of a name; write \"{}\"",
+                        slug.escape_debug(),
+                        link_slug(slug)
+                    ));
+                }
+                rule.validate(&format!("access.{kind}.{slug}"), false)?;
             }
-            rule.validate(&format!("access.links.{slug}"), false)?;
         }
         Ok(())
     }
@@ -525,8 +541,9 @@ impl AccessPolicy {
     /// The rules that name a service or a link the configuration does not
     /// have, by key: a misspelt rule leaves open what it was written to
     /// close. Not an error, because a service may be taken out for a while
-    /// and must find its rule again when it is back. Installed apps are not
-    /// in the configuration, so their rules are not checked here.
+    /// and must find its rule again when it is back. Installed apps and
+    /// televisions are not in the configuration, so their rules are not
+    /// checked here.
     #[must_use]
     pub fn unmatched(&self, services: &[ServiceEntry], links: &[AppEntry]) -> Vec<String> {
         let services = self

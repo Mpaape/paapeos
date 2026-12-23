@@ -920,6 +920,8 @@ machine_labels = { trust = "builds" }
 # people = { ana = "operate", bo = "none" }
 # [access.links.family-wiki]                      # [[apps]] name = "Family Wiki"
 # household = "open"
+# [access.televisions.living-room]                # who may send a game to it
+# people = { ana = "operate", bo = "operate" }
 
 # Settings changed from paapeOS itself (ADR 30): kept in [state], laid over
 # this file, never written into it. On by default; what may be changed and

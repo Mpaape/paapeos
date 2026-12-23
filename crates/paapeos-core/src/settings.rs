@@ -338,8 +338,8 @@ pub fn person_key(name: &str) -> String {
     format!("people.{name}")
 }
 
-/// The tables of `[access]`: services, installed apps and links.
-pub const ACCESS_KINDS: [&str; 3] = ["services", "apps", "links"];
+/// The tables of `[access]`: services, installed apps, links and televisions.
+pub const ACCESS_KINDS: [&str; 4] = ["services", "apps", "links", "televisions"];
 
 /// The key of the access rule about `id`, in the table `kind`
 /// ([`ACCESS_KINDS`]).
@@ -354,7 +354,7 @@ fn access_place(key: &str) -> Option<(&str, &str)> {
     let valid = match kind {
         "services" => id.len() <= 64 && crate::sections::is_slug(id),
         "apps" => crate::apps::AppId::new(id).is_ok(),
-        "links" => id.len() <= 100 && crate::access::link_slug(id) == id,
+        "links" | "televisions" => id.len() <= 100 && crate::access::link_slug(id) == id,
         _ => false,
     };
     (valid && !id.is_empty()).then_some((kind, id))

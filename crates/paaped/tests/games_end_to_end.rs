@@ -12,7 +12,7 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
 use paapeos_core::games::{GameQuery, PAGE_MAX};
-use paapeos_core::presentation::ui::{Block, Command, Screen};
+use paapeos_core::presentation::ui::{Block, CardStyle, Command, Screen};
 use paapeos_core::studio::photos::THUMBNAIL_MAX;
 use paapeos_core::Section;
 use serde_json::{json, Value};
@@ -74,6 +74,18 @@ async fn roms(
                      "fs_size_bytes": 4_194_304, "path_cover_small": COVER}
                 ],
                 "total": 2, "limit": 1, "offset": 0
+            })),
+        );
+    }
+    if query.get("last_played").map(String::as_str) == Some("true") {
+        return (
+            StatusCode::OK,
+            Json(json!({
+                "items": [
+                    {"id": 4, "name": "Echo Dungeon", "platform_display_name": "Game Boy",
+                     "rom_user": {"rom_id": 4, "last_played": "2026-12-22T21:00:00Z"}}
+                ],
+                "total": 1, "limit": 10, "offset": 0
             })),
         );
     }
@@ -222,11 +234,24 @@ names = {{ en = "Games", es = "Juegos", pt = "Jogos" }}
     assert_eq!(library.games, 3);
     assert_eq!(library.platforms[0].name, "Super Nintendo");
     assert_eq!(library.recent[0].name, "Chrono Trigger");
+    let Section::Ready(played) = &view.libraries[0].played else {
+        panic!("what was played reads: {view:?}\n{}", lab.server_log());
+    };
+    assert_eq!(
+        played[0].last_played.as_deref(),
+        Some("2026-12-22T21:00:00Z")
+    );
     let screen: Screen = lab.viewer.get("api/v1/sections/games/apps").await.unwrap();
+    // What was played last comes first.
+    assert!(
+        matches!(&screen.blocks[0], Block::Cards { style: CardStyle::Shelf, cards, .. }
+            if cards[0].title == "Echo Dungeon"),
+        "{screen:?}"
+    );
     // The section's screen searches: a form that opens the library.
     assert!(
         matches!(
-            &screen.blocks[0],
+            &screen.blocks[1],
             Block::Form {
                 command: Command::Open { .. },
                 ..
@@ -235,7 +260,7 @@ names = {{ en = "Games", es = "Juegos", pt = "Jogos" }}
         "{screen:?}"
     );
     assert!(
-        matches!(&screen.blocks[2], Block::Hero { headline, .. } if headline == "3 games"),
+        matches!(&screen.blocks[3], Block::Hero { headline, .. } if headline == "3 games"),
         "{screen:?}"
     );
 

@@ -6,6 +6,8 @@ use crate::render;
 use crate::CliError;
 use paapeos_client::Client;
 use paapeos_core::games::GameQuery;
+use paapeos_core::presentation::format;
+use paapeos_core::presentation::ui::{Block, Cell, Column};
 
 /// Runs `paapeos games`: the libraries, or what `query` finds in them.
 pub(crate) async fn run(
@@ -37,4 +39,39 @@ pub(crate) async fn computers(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), 
     }
     let screen = client.gaming_computers_screen().await?;
     ctx.lines(&render::screen(&screen))
+}
+
+/// Runs `paapeos games televisions`.
+pub(crate) async fn televisions(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    let view = client.games_televisions().await?;
+    if ctx.json {
+        return ctx.json_value(&serde_json::to_value(view).unwrap_or_default());
+    }
+    if view.televisions.is_empty() {
+        let words = ctx.t("games.send.no_television");
+        return ctx.lines(&[render::Line::of(words, render::Role::Muted)]);
+    }
+    let table = Block::Table {
+        title: String::new(),
+        note: None,
+        columns: vec![
+            Column::text(ctx.t("games.col.television")),
+            Column::text("television="),
+            Column::text(String::new()),
+        ],
+        rows: view
+            .televisions
+            .iter()
+            .map(|one| {
+                let used = ctx.t("games.send.last_used");
+                let at = format::timestamp(&one.last_used_at);
+                vec![
+                    Cell::text(one.name.clone()),
+                    Cell::code(one.id.clone()),
+                    Cell::text(used.replace("{when}", &at)),
+                ]
+            })
+            .collect(),
+    };
+    ctx.blocks(&[table])
 }

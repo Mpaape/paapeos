@@ -1,7 +1,9 @@
 //! The games of the house in the television: the place, the row of the home
 //! screen and what choosing a thing there does. The rules are
 //! [`crate::games`].
-use super::{consoles, js, message, net, no_house, probe, sign_out, tr, watch, with, App, Ask};
+use super::{
+    consoles, js, message, net, no_house, probe, sent, sign_out, tr, watch, with, App, Ask,
+};
 use crate::draw::Band;
 use crate::games::{self as rules, Begin, Computer, Device, Step, Title, Wake};
 use crate::nav::Entry;
@@ -259,24 +261,38 @@ pub(super) async fn look(server: &str, credential: Option<&str>) -> Option<Scree
     }
 }
 
-/// The row of the home screen; `None` when there is nothing to show.
-pub(super) async fn home_row(server: &str, credential: Option<&str>) -> Option<Band> {
-    let games = look(server, credential).await?;
+/// The rows of the home screen: the games played last, and the others with
+/// the computers. `None` for one with nothing to show.
+pub(super) async fn home_rows(
+    server: &str,
+    credential: Option<&str>,
+) -> (Option<Band>, Option<Band>) {
+    let Some(games) = look(server, credential).await else {
+        return (None, None);
+    };
     let playable = format!("library/ui?playable=true&limit={}", rules::ON_HOME);
     let playable = screen(server, &playable, credential).await.ok();
-    rules::home_row(&games, playable.as_ref(), tr())
+    (
+        rules::played_row(&games, tr()),
+        rules::home_row(&games, playable.as_ref(), tr()),
+    )
 }
 
 /// Opens a game of a library where this television can, and says what came
 /// of it.
 pub(super) fn open_title(title: &Title) -> String {
+    opened_title(title).1
+}
+
+/// The same, and whether it opened.
+pub(super) fn opened_title(title: &Title) -> (bool, String) {
     match rules::open_title(title, device(), tr()) {
         Ok(address) => {
             let opened = js::android_bridge()
                 .is_some_and(|bridge| probe::bridge_bool(&bridge, "openUrl", address));
-            rules::link_opened(opened, None, tr())
+            (opened, rules::link_opened(opened, None, tr()))
         }
-        Err(why) => why,
+        Err(why) => (false, why),
     }
 }
 
@@ -360,6 +376,11 @@ fn tell(shown: u32, computer: &Computer, step: &Step, woke: bool) -> bool {
             draw(app, &told, step.is_last());
         }
         here
+    })
+    .inspect(|here| {
+        if *here && step.is_last() {
+            sent::ended(shown, matches!(step, Step::Opened(_)));
+        }
     })
     .unwrap_or(false)
 }
@@ -476,7 +497,10 @@ async fn play(
     tell(shown, &computer, &step, woke);
 }
 
-async fn computers(server: &str, credential: Option<&str>) -> Result<ComputersView, net::Failure> {
+pub(super) async fn computers(
+    server: &str,
+    credential: Option<&str>,
+) -> Result<ComputersView, net::Failure> {
     let url = format!("{server}/api/v1/games/computers");
     net::json("GET", &url, None, credential).await
 }

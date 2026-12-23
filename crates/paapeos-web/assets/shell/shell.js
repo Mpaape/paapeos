@@ -1000,6 +1000,8 @@
     if (!S.csrf && !S.bearer) { S.toast(T.no_session); return; }
     const r = await api('POST', '/api/v1/commands', { command: cmd, fields }).catch(() => null);
     if (!r || !r.body) { S.toast(S.wrong(r, ctx && ctx.name)); return; }
+    // What the server took and has not finished is looked at again soon.
+    if (r.status === 202 && ctx) ctx.soon = Date.now() + SOON;
     /* what was typed was sent */
     const sent = () => { const f = from && from.closest && from.closest('form'); if (f) delete f.dataset.touched; };
     if (r.body.outcome === 'done') { sent(); S.toast(r.body.message || T.done); openPlace(r.body.target, ctx, true); return; }
@@ -1069,10 +1071,11 @@
     if (head && focus) head.focus({ preventScroll: true });
   }
   /* A view read from the server is read again: when its window comes to the
-     front and it is older than STALE, every EVERY while it is in front, and
+     front and it is older than STALE, every EVERY while it is in front (OFTEN
+     for SOON after a command that goes on by itself), and
      after a command that names no place. Never over what a person is doing: a
      form they touched or are typing in, a question, a secret. */
-  const STALE = 15000, EVERY = 30000;
+  const STALE = 15000, EVERY = 30000, OFTEN = 3000, SOON = 180000;
   function still(win, v) {
     const at = document.activeElement;
     return W.get(win.key) === win && !win.el.hidden && !win.broken && document.visibilityState === 'visible'
@@ -1125,7 +1128,10 @@
   const front = () => [...W.values()].find(w => w.el.classList.contains('on') && !w.el.hidden);
   /* a moment later, so that the click that brought it forward lands first */
   const came = win => setTimeout(() => reread(win, STALE), 300);
-  setInterval(() => { const win = front(), v = win && topView(win); if (v && Date.now() - (v.tried || v.at) >= EVERY) reread(win, EVERY); }, 5000);
+  setInterval(() => {
+    const win = front(), v = win && topView(win), every = win && win.soon > Date.now() ? OFTEN : EVERY;
+    if (v && Date.now() - (v.tried || v.at) >= every) reread(win, every);
+  }, OFTEN);
   document.addEventListener('visibilitychange', () => { const win = front(); if (win && document.visibilityState === 'visible') came(win); });
   /* ---------- what a window shows is asked for here, and so is what went wrong ---------- */
   const PATIENCE = 45000, SLOW = 6000, AGAIN = [5000, 10000, 30000];

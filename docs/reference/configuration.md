@@ -994,6 +994,9 @@ people = { ana = "operate", bo = "none" }
 
 [access.links.family-wiki]       # the [[apps]] entry named "Family Wiki"
 household = "open"
+
+[access.televisions.living-room] # the television that signed in as "Living room"
+people = { ana = "operate", bo = "operate" }
 ```
 
 | Table | What it is about |
@@ -1001,6 +1004,7 @@ household = "open"
 | `access.services.<id>` | The `[[services]]` entry with that id, also where it is listed among the apps. |
 | `access.apps.<id>` | The installed app with that id. Its rule replaces the audience of its manifest and its section. |
 | `access.links.<slug>` | The `[[apps]]` entry whose name gives that slug: the name in lowercase, with a hyphen for each run of anything but letters and digits. |
+| `access.televisions.<slug>` | A television that signed in, by the name it signed in with, written as a link's. `operate` lets somebody send a game to it ([ADR 50](../adr/0050-playing-games.md)); the other words let nothing more. Whoever it is signed in as may always send to it, and without a rule so may an operator. |
 
 Each table takes:
 
@@ -1048,12 +1052,13 @@ A grant is one of these words, each including the ones before it, or
   `options.readers` and a section's `readers` still decide.
 - A rule for a service or a link that is not in the configuration is a warning
   in `--check`, not an error. Installed apps are not in the configuration, so a
-  misspelt `access.apps` id gives no warning. A capability or a word that does not exist is an
+  misspelt `access.apps` id gives no warning, nor does the name of a television. A capability or a word that does not exist is an
   error.
 - Removing a person in Settings takes their name out of every rule.
 - The rules can be changed without editing this file, in Settings, with
   `paapeos people access` or with the action `access_set`. A service added in
-  Settings is private to whoever added it.
+  Settings is private to whoever added it. A rule about a television is
+  written in this file only.
 - paapeOS decides what paapeOS shows. The product's own address is not behind
   it: whoever knows it reaches the product, which decides by itself who gets
   in.
