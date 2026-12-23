@@ -455,6 +455,71 @@ pub trait MediaProvider: Send + Sync {
             "media playback unavailable".into(),
         ))
     }
+
+    /// What the source offers to continue, or what it added last, at most
+    /// `limit` titles.
+    ///
+    /// # Errors
+    ///
+    /// A provider error if the source cannot be asked.
+    async fn catalog_shelf(
+        &self,
+        _shelf: crate::media_catalog::ShelfKind,
+        _limit: usize,
+    ) -> ProviderResult<Vec<crate::media_catalog::Title>> {
+        Err(ProviderError::Unsupported(
+            "media catalogue unavailable".into(),
+        ))
+    }
+
+    /// A page of the films of a film library, or of the series of a series
+    /// library; never loose episodes.
+    ///
+    /// # Errors
+    ///
+    /// A provider error if the library is unavailable or cannot be browsed.
+    async fn catalog_titles(
+        &self,
+        _library: &str,
+        _offset: usize,
+        _limit: usize,
+    ) -> ProviderResult<crate::media_catalog::TitlePage> {
+        Err(ProviderError::Unsupported(
+            "media catalogue unavailable".into(),
+        ))
+    }
+
+    /// One title, with its seasons or episodes and the next to watch.
+    ///
+    /// # Errors
+    ///
+    /// A provider error if there is no such title or it cannot be read.
+    async fn catalog_title(
+        &self,
+        _item: &str,
+    ) -> ProviderResult<crate::media_catalog::TitleDetail> {
+        Err(ProviderError::Unsupported(
+            "media catalogue unavailable".into(),
+        ))
+    }
+
+    /// A picture of a title at one of
+    /// [`PICTURE_WIDTHS`](crate::media_catalog::PICTURE_WIDTHS), at most
+    /// [`PICTURE_MAX`](crate::media_catalog::PICTURE_MAX) bytes.
+    ///
+    /// # Errors
+    ///
+    /// A provider error if the title has no such picture or it cannot be read.
+    async fn catalog_picture(
+        &self,
+        _item: &str,
+        _kind: crate::media_catalog::PictureKind,
+        _width: u32,
+    ) -> ProviderResult<crate::media_catalog::Picture> {
+        Err(ProviderError::Unsupported(
+            "media catalogue unavailable".into(),
+        ))
+    }
 }
 
 /// A download client or a media manager's queue.
