@@ -29,6 +29,7 @@ fills them. A module shows data only when a provider supplies it.
 
 - **Shows:** each library of the media server with how many titles it holds, and what is playing right now, for whom and on which player; download queues and speeds; what the media managers are missing; requests waiting for approval.
 - **Films and series**, for whoever may browse a media server, members included: a place of its own that opens with what that person was watching, then a row for each shelf and library with its pictures; a library a page at a time; a series with its seasons and episodes, how far each was watched and which comes next. It is on the home of the shell and in the navigation of the pages, and draws the same on a phone, a computer and in the applications ([ADR 64](../adr/0064-films-and-series-in-the-browser.md)).
+- **Asking and following**, with a request manager: one search shows what the house already has and what can be asked for; a title is asked after a question, by whoever may; and **Requests** follows each one until it opens, or says why it stopped. From the shell, the pages and the terminal.
 - **Needs** a token the server accepts, kept in a file. No page and no answer holds it, nor the address of the server: pictures are served by paapeOS.
 - **Does not** play in a browser, nor transcode anywhere. A television or a phone of the house plays in the media server's own application ([ADR 62](../adr/0062-the-house-around-the-players.md)).
 

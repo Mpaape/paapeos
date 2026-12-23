@@ -386,6 +386,164 @@ pub fn games(path: &str) -> Option<String> {
     Some(answer.to_string())
 }
 
+/// How many games the large library has.
+const MANY: usize = 200;
+
+/// A page of the large library, whose games are named by their number, or
+/// what a search of it finds, with the way on as the server's screen has it.
+fn many(query: &str) -> Value {
+    let asked = |name: &str| {
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+    };
+    let searched = asked("search").map(|text| text.replace("%20", " ").to_lowercase());
+    let names: Vec<(String, u32)> = (1..=200_u32)
+        .map(|n| (format!("Game {n}"), n))
+        .filter(|(name, _)| {
+            searched
+                .as_ref()
+                .is_none_or(|text| name.to_lowercase().contains(text))
+        })
+        .collect();
+    let number = |name: &str, or: usize| asked(name).and_then(|n| n.parse().ok()).unwrap_or(or);
+    let (offset, limit) = (number("offset", 0), number("limit", 30));
+    let page: Vec<Value> = names
+        .iter()
+        .skip(offset)
+        .take(limit)
+        .map(|(name, id)| game(name, *id))
+        .collect();
+    let mut screen = shelf(&page);
+    if offset + limit < names.len().min(MANY) {
+        let next = json!({"type": "table", "title": "", "note": null,
+            "columns": [{"label": "", "numeric": false}], "rows": [[
+                {"type": "open", "text": "More games",
+                 "target": {"kind": "game_library", "offset": offset + limit}}]]});
+        if let Some(blocks) = screen["blocks"].as_array_mut() {
+            blocks.push(next);
+        }
+    }
+    screen
+}
+
+/// A video converter with two consoles, as the server tells of it: the slot
+/// it has loaded, whether it answers and whether the television may act.
+#[derive(Debug, Clone)]
+pub struct Converter {
+    pub slot: &'static str,
+    pub answers: bool,
+    pub may_act: bool,
+    /// The library does not answer the next time more of it is asked for.
+    pub stumbles: bool,
+}
+
+impl Default for Converter {
+    fn default() -> Self {
+        Converter {
+            slot: "A",
+            answers: true,
+            may_act: true,
+            stumbles: false,
+        }
+    }
+}
+
+const CONSOLES: [(&str, &str, &str, &str); 2] = [
+    ("console-1", "Dreamcast", "A", "HDMI 1"),
+    ("console-2", "Mega Drive", "B", "HDMI 2"),
+];
+
+impl Converter {
+    /// What the server of a house with this converter and a large library
+    /// answers; `None` for what is as in any house with games.
+    pub fn answer(&mut self, path: &str, sent: &str) -> Option<String> {
+        let (route, query) = path.split_once('?').unwrap_or((path, ""));
+        let answer = match route.strip_prefix("/api/v1/")? {
+            "games/library/ui" if self.stumbles && query.contains("offset=") => {
+                self.stumbles = false;
+                json!({"module": "apps", "title": "Library", "blocks": [
+                    {"type": "notice", "title": "Library", "tone": "failed", "text": "",
+                     "detail": null, "code": "timed out"}]})
+            }
+            "games/library/ui" if !query.starts_with("favourites") => many(query),
+            "games/consoles" => self.view(),
+            "games/ui" => {
+                let mut screen: Value = serde_json::from_str(&games(path)?).ok()?;
+                screen["blocks"].as_array_mut()?.extend(self.blocks());
+                screen
+            }
+            "actions/consoles_select" => {
+                let asked: Value = serde_json::from_str(sent).ok()?;
+                let asked = &asked["arguments"];
+                let (id, name, slot, input) = CONSOLES.into_iter().find(|(id, ..)| {
+                    asked["console"] == *id && asked["converter"] == "converter"
+                })?;
+                if !self.answers {
+                    return Some(
+                        json!({"error": "nothing was sent", "kind": "failed",
+                               "message": "nothing was sent", "hint": "", "needs": "converter"})
+                        .to_string(),
+                    );
+                }
+                self.slot = slot;
+                json!({"replayed": false, "operation": {
+                    "id": "op-0000000000000002", "action": "consoles_select", "actor": "tv",
+                    "state": "succeeded", "created_unix": 1, "updated_unix": 1,
+                    "detail": format!("{name} is ready: choose {input} on the television"),
+                    "result": {"console": {"id": id, "name": name, "slot": slot, "input": input}},
+                }})
+            }
+            _ => return None,
+        };
+        Some(answer.to_string())
+    }
+
+    fn view(&self) -> Value {
+        let consoles: Vec<Value> = CONSOLES
+            .iter()
+            .map(|(id, name, slot, input)| {
+                json!({"id": id, "name": name, "slot": slot, "input": input,
+                       "current": self.answers && *slot == self.slot})
+            })
+            .collect();
+        json!({"converters": [{
+            "id": "converter", "name": "Converter", "reachable": self.answers,
+            "slot": self.answers.then_some(self.slot), "resolution": null, "scanlines": false,
+            "filters": [], "resolutions": ["1080p"], "consoles": consoles,
+            "may_act": self.may_act,
+            "error": (!self.answers).then_some("timed out"),
+        }]})
+    }
+
+    /// What the games screen has of it, for the other clients.
+    fn blocks(&self) -> Vec<Value> {
+        let rows: Vec<Value> = CONSOLES
+            .iter()
+            .map(|(_, name, _, input)| {
+                json!([
+                    {"type": "open", "text": name,
+                     "target": {"kind": "converter", "converter": "converter"}},
+                    {"type": "empty"},
+                    {"type": "empty"},
+                    {"type": "text", "text": format!("then choose {input} on the television")},
+                ])
+            })
+            .collect();
+        let mut blocks = Vec::new();
+        if !self.answers {
+            blocks.push(
+                json!({"type": "notice", "title": "Converter", "tone": "failed",
+                "text": "This video converter does not answer.", "detail": "timed out",
+                "code": null}),
+            );
+        }
+        blocks.push(json!({"type": "table", "title": "Consoles", "note": null,
+            "columns": [], "rows": rows}));
+        blocks
+    }
+}
+
 fn operation(state: &str) -> Value {
     json!({"id": "op-0000000000000001", "action": "gaming_wake", "actor": "tv",
            "state": state, "created_unix": 1, "updated_unix": 1})

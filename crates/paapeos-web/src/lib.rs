@@ -91,6 +91,7 @@ impl AppState {
             caller,
             sections: &self.sections,
             titles: self.service.has_titles(&caller.asker()),
+            requests: self.service.has_requests(&caller.asker()),
         }
     }
 

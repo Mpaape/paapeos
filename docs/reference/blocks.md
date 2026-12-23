@@ -230,7 +230,7 @@ A set of cards in one style.
 
 | Front end | Drawing |
 |---|---|
-| Web | `poster` in a `posters` grid, `panel` in a `grid`, `alert` in an `alerts` list; a `feature` large, with its picture wide; `shelf` and `still` in one row that slides sideways. An unknown style draws as `panel`. |
+| Web | `poster` in a `posters` grid, `panel` in a `grid`, `alert` in an `alerts` list; a `feature` large, with its picture wide; `shelf` and `still` in one row that slides sideways; `row` cards one under another, a small picture at the side. An unknown style draws as `panel`. |
 | Shell | The same, by the class `c-<style>`. A poster of a film or a series that has its picture is not named in words under it: the title is its accessible name, and shows when the picture does not load. The card of a row that leads to all of it stands at the end of the row's heading. |
 | Text and TUI | Heading, then each card. Cards are separated by a blank line, except the ones of `poster` and `shelf`. |
 
@@ -331,7 +331,7 @@ English (shortened):
 
 | Front end | Drawing |
 |---|---|
-| Web | `<section class="shelf">`, `<h2>` title, note, then `<form class="form" method="post" action="/actions/command">` with two hidden inputs, `csrf` (the session's token) and `command` (the command as JSON), and the fields. Consecutive fields with the same `group` are a `<fieldset>` with that `<legend>`. Each field has its `<label for>`; its hint and error are tied to the control with `aria-describedby`, and a field with an error has `aria-invalid="true"`. `error` is a `p.notice-inline.failed` with `role="alert"` above the fields. Without a session (a token-only client) the form is a link to sign in. |
+| Web | `<section class="shelf">`, `<h2>` title, note, then `<form class="form" method="post" action="/actions/command">` with two hidden inputs, `csrf` (the session's token) and `command` (the command as JSON), and the fields. Consecutive fields with the same `group` are a `<fieldset>` with that `<legend>`. Each field has its `<label for>`; its hint and error are tied to the control with `aria-describedby`, and a field with an error has `aria-invalid="true"`. `error` is a `p.notice-inline.failed` with `role="alert"` above the fields. When the command has a `confirm`, the button opens it as a question (`<details>`) with the button that sends inside. Without a session (a token-only client) the form is a link to sign in. |
 | Text and TUI | Not drawn in this build: the CLI has its own commands for what the pool's forms do (`paapeos pool enroll`, `paapeos tasks run`). |
 
 The web sends what the person typed, field by field, as
@@ -484,6 +484,7 @@ What a `notice` stands for.
 | `"feature"` | One thing presented large: its picture wide, its words where the picture ends. | `article.card` in a `feature` | Every field. |
 | `"shelf"` | Posters in one row that slides sideways: a few of many. | `poster` | As `poster`. |
 | `"still"` | Wide pictures in one row that slides sideways: a frame of a film, with how much of it was watched. | `article.card` | Every field. |
+| `"row"` | Cards one under another, each a small picture (or a drawn tile) with its words beside it: a request, a title found. | `article.card` in `rows` | Every field; the bars are not coloured as full. |
 | `"alert"` | Something that needs a person; `status` says how serious. | `card attention <health>` with an alert icon | `title`, `eyebrow`, `subtitle`, `lines`; `status` sets the colour. |
 
 The terminal draws every field of every style (see `Card` below).
@@ -672,10 +673,13 @@ never writes a route.
 | `media_home` | none | Films and series: what the reader was watching, then a row for each library of the media sources they browse ([ADR 64](../adr/0064-films-and-series-in-the-browser.md)). | `/media/titles` |
 | `media_library` | `source: String`, `library: String`, `offset: usize?` | One library, a page at a time. | `/media/titles/{source}/{library}[?offset=]` |
 | `media_title` | `source: String`, `item: String` | One film, series, season or episode. | `/media/title/{source}/{item}` |
+| `media_requests` | none | What was asked of the request managers, each followed to where it is now. Members too. | `/media/requests` |
+| `media_ask` | `q: String?` | One search over what the house has and what can be asked for, with the button that asks. Members too. | `/media/ask[?q=]` |
 | `conversation` | `inbox: String`, `conversation: String` | One conversation of the reader's own inbox: its messages, mark read, reply ([ADR 32](../adr/0032-outbox-and-section-buttons.md)). | `/messages/{inbox}/thread?conversation=` |
 | `study_deck` | `deck: u64` | One of the reader's decks: what is due, add a card, remove it. | `/study/decks/{deck}` |
 | `study_review` | `deck: u64`, `card: u64?` | Reviewing: the next due card's front; with `card`, its answer and the grades. | `/study/decks/{deck}/review[?card=]` |
 | `game_library` | `search: String?`, `platform: String?`, `favourites: bool`, `playable: bool`, `offset: u64?` | The games of the libraries that match, for whom the Games section is shown to ([ADR 50](../adr/0050-playing-games.md)). | `/games/library[?search=&platform=&favourites=true&playable=true&offset=]` |
+| `converter` | `converter: String` | One video converter, for whom the Games section is shown to: what it says of itself, its consoles and, for an operator, its settings ([ADR 61](../adr/0061-consoles-through-a-converter.md)). | `/games/converters/{converter}` |
 | `file_search` | `q: String`, `source: String?` | What the reader's sources of files hold by that name, in one source when named ([ADR 36](../adr/0036-files.md)). | `/files/search[?q=&source=]` |
 | `updates` | none | The updates of the lab: what is old or vulnerable and what is planned ([ADR 34](../adr/0034-updates.md)). | `/updates` |
 | `outbox` | `state: String?` | The outbox of communications, filtered by state. | `/outbox[?state=]` |
