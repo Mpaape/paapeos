@@ -248,6 +248,10 @@ enum Act {
     Subtitle(String, String),
     Back,
     Request(Leads),
+    /// Something of the title about to be asked for.
+    Pick(crate::asking::Pick),
+    /// A request to take back, by its identifier.
+    Withdraw(String),
     Playback(Control),
     /// Sign this television out: the question was answered.
     SignOut,
@@ -811,6 +815,12 @@ impl App {
                 Act::Go(Place::Details(item.clone()))
             }
             request @ Leads::Request { .. } => Act::Request(request.clone()),
+            Leads::Choose(pick) => Act::Pick(pick.clone()),
+            // Always asked first, wherever its card is.
+            Leads::Withdraw(_) if !matches!(self.history.current(), Place::Details(_)) => {
+                Act::Go(Place::Details(item.clone()))
+            }
+            Leads::Withdraw(request) => Act::Withdraw(request.clone()),
             Leads::Media(target) => Act::Go(Place::Media(target.clone())),
             Leads::Afresh(target) => Act::Afresh(Place::Media(target.clone())),
             Leads::Playback(control) => Act::Playback(control.clone()),
@@ -885,10 +895,7 @@ fn show() {
                 return None;
             }
             Place::Search => return requests::show(app),
-            Place::Details(item) => {
-                requests::details(app, item);
-                return None;
-            }
+            Place::Details(item) => return requests::details(app, item),
             Place::Report => {
                 app.title = String::new();
                 app.say("");
@@ -994,15 +1001,16 @@ async fn load_media(shown: u32, server: String, target: MediaTarget, credential:
         watch::hand_over(shown, server, target, credential).await;
         return;
     }
-    if let MediaTarget::Here { title, .. } = &target {
+    if let MediaTarget::Here { title, begun, .. } = &target {
         let title = title.clone();
+        let goes_on = watch::goes_on(*begun);
         let answer = match media::ticket(&server, &target, credential.as_deref()).await {
             Ok(ticket) => media::start(&server, ticket, shown)
                 .await
                 .map_err(net::Failure::Unreadable),
             Err(failure) => Err(failure),
         };
-        open_film(shown, &server, &title, answer);
+        open_film(shown, &server, &title, goes_on, answer);
         return;
     }
     let answer = media::browse(&server, &target, credential.as_deref()).await;
@@ -1038,8 +1046,15 @@ async fn load_media(shown: u32, server: String, target: MediaTarget, credential:
 }
 
 /// Shows a film that began, with its controls over it, or goes back to the
-/// page it was chosen from and says there why it did not.
-fn open_film(shown: u32, server: &str, title: &str, answer: Result<Vec<Band>, net::Failure>) {
+/// page it was chosen from and says there why it did not. One that was begun
+/// goes on by `goes_on` milliseconds, to the point reached.
+fn open_film(
+    shown: u32,
+    server: &str,
+    title: &str,
+    goes_on: Option<i32>,
+    answer: Result<Vec<Band>, net::Failure>,
+) {
     enum Next {
         Nothing,
         Play,
@@ -1075,6 +1090,11 @@ fn open_film(shown: u32, server: &str, title: &str, answer: Result<Vec<Band>, ne
     });
     match next {
         Some(Next::Play) => {
+            // A player that refuses plays it from the beginning, which can be
+            // seen: nothing is said.
+            if let Some(by) = goes_on {
+                let _ = media::control(Control::Jump(by));
+            }
             media::mark_current();
             media::follow(shown);
         }
@@ -1679,6 +1699,8 @@ fn activate(at: Position) {
         }
         Some(Act::Subtitle(source, language)) => follow::ask_subtitle(source, language),
         Some(Act::Request(request)) => requests::submit(request),
+        Some(Act::Pick(pick)) => requests::pick(&pick),
+        Some(Act::Withdraw(request)) => requests::withdraw(&request),
         Some(Act::Retry) => show(),
         Some(Act::SignOut) => this_tv::sign_out(),
         Some(Act::Sent) => sent::chosen(),

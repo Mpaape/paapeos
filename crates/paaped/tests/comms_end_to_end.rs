@@ -708,15 +708,35 @@ to = ["operator", "viewer"]
     assert_eq!(sent(&receiver), expected);
 
     // The server restarts with both still so, and the metrics answer no
-    // query: nothing is told again, and nothing is over.
+    // query while their health page does: that is told, once and as the
+    // source; nothing else is told again, and nothing is over.
     lab.kill().await;
     house.queries_fail.store(true, Ordering::SeqCst);
     lab.restart().await;
-    house.sampled(2).await;
-    assert_eq!(changes(&lab.operator).await, begun);
+    house.sampled(4).await;
+    let refusing = ["metrics begun", "nas · sdb begun", "site down"];
+    assert_eq!(changes(&lab.operator).await, refusing);
+    assert_eq!(changes(&lab.viewer).await, ["site down"]);
     house.queries_fail.store(false, Ordering::SeqCst);
     house.sampled(2).await;
-    assert_eq!(changes(&lab.operator).await, begun);
+    let answering = [
+        "metrics begun",
+        "metrics over",
+        "nas · sdb begun",
+        "site down",
+    ];
+    assert_eq!(changes(&lab.operator).await, answering);
+    expected.extend([
+        line(
+            "operator",
+            "alert",
+            "high",
+            "Fonte de dados com falha: metrics",
+        ),
+        line("operator", "notice", "low", "Terminou: metrics"),
+    ]);
+    expected.sort();
+    delivered(5).await;
     assert_eq!(sent(&receiver), expected);
 
     // Both are well again: one quiet notice each.
@@ -729,7 +749,7 @@ to = ["operator", "viewer"]
         line("viewer", "notice", "low", "site: No ar"),
     ]);
     expected.sort();
-    delivered(6).await;
+    delivered(8).await;
     assert_eq!(sent(&receiver), expected);
 
     // Both services go down while the server is off: each is told once when
@@ -745,12 +765,14 @@ to = ["operator", "viewer"]
         line("viewer", "alert", "urgent", "site: Fora do ar"),
     ]);
     expected.sort();
-    delivered(9).await;
+    delivered(11).await;
     assert_eq!(sent(&receiver), expected, "{}", lab.server_log());
     assert_eq!(
         changes(&lab.operator).await,
         [
+            "metrics begun",
             "metrics down",
+            "metrics over",
             "nas · sdb begun",
             "nas · sdb over",
             "site down",

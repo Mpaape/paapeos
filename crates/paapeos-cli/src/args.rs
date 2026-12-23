@@ -1147,8 +1147,9 @@ pub enum AppCommand {
         id: String,
     },
     /// Install an app: one served over HTTP from its address, a link or
-    /// native app from its manifest file. Nothing is granted unless named
-    /// (operator; audited). Prints the app's secret once.
+    /// native app from its manifest file. Nothing is granted unless named,
+    /// or asked about with --grant-all (operator; audited). Prints the app's
+    /// secret once.
     Install {
         /// The address of an app served over HTTP.
         #[arg(long, value_name = "URL", conflicts_with = "manifest")]
@@ -1165,6 +1166,10 @@ pub enum AppCommand {
         /// Install it disabled.
         #[arg(long)]
         disabled: bool,
+        /// With --endpoint and --grant-all: grant what the app asks for
+        /// without asking.
+        #[arg(long, short = 'y', requires = "endpoint", requires = "all")]
+        yes: bool,
     },
     /// Update an app to a newer manifest (read again from an app served
     /// over HTTP), or change its grants (operator; audited).
@@ -1241,8 +1246,9 @@ pub struct GrantArgs {
     /// Let the app's events become notifications.
     #[arg(long = "grant-notify")]
     pub notify: bool,
-    /// Everything the manifest asks for (with --manifest only: the manifest
-    /// of an app served over HTTP is read by the server).
+    /// Everything the manifest asks for. An app served over HTTP is
+    /// installed disabled first, what it asks for is shown, and it is
+    /// granted and enabled after a yes.
     #[arg(long = "grant-all")]
     pub all: bool,
 }

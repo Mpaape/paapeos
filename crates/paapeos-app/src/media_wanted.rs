@@ -6,7 +6,7 @@
 use crate::media_titles::{offered, PICTURES_AT_ONCE};
 use crate::{bounded, Service};
 use paapeos_core::media_catalog::{Picture, PictureKind};
-use paapeos_core::media_requests::{Search, Tracked, Wanted};
+use paapeos_core::media_requests::{Search, Tracked, Wanted, WantedTitle};
 use paapeos_core::model::{Principal, Role};
 use paapeos_core::people::Asker;
 use paapeos_core::ports::{ProviderError, ProviderResult, RequestProvider};
@@ -116,6 +116,16 @@ impl Service {
                 self.wanted.show(who, &source.id, titles.into_iter());
             }
         }
+    }
+
+    /// The same, of one title read to be asked for.
+    pub(crate) fn show_title(&self, who: &Principal, source: &str, title: &mut WantedTitle) {
+        let wanted = Wanted {
+            kind: title.kind,
+            id: title.id,
+        };
+        title.picture = title.poster.then(|| wanted.address(source));
+        self.wanted.show(who, source, std::iter::once(wanted));
     }
 
     /// One picture of a title that a search showed the asker, or that is in a

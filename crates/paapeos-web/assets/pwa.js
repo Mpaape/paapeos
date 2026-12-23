@@ -263,23 +263,77 @@ if ("serviceWorker" in navigator) {
 })();
 
 (function () {
+  // The token of a phone that joins the pool, kept for this tab as long as it
+  // lasts, so that a reload or another language does not lose it. It leaves
+  // the tab only in the line the person copies.
+  var KEY = "paapeos.enrolment";
+  var LASTS = 15 * 60 * 1000;
+  // It goes between quotes in a shell line: only what a token holds.
+  var shape = /^paapeos_enrol_[A-Za-z0-9_-]{16,128}$/;
+
+  function read() {
+    try {
+      return JSON.parse(window.sessionStorage.getItem(KEY));
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function write(held) {
+    try {
+      if (held) {
+        window.sessionStorage.setItem(KEY, JSON.stringify(held));
+      } else {
+        window.sessionStorage.removeItem(KEY);
+      }
+    } catch (error) {
+      // No storage: the token is good until the page is left.
+    }
+  }
+
   var box = document.querySelector("[data-phone]");
+  var held = read();
+  if (box) {
+    var token = window.location.hash.replace(/^#/, "");
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+    if (shape.test(token) && !(held && held.token === token)) {
+      held = { token: token, seen: Date.now() };
+    }
+  }
+  var left = held && shape.test(held.token) ? held.seen + LASTS - Date.now() : 0;
+  // Also when the clock went back, or what was kept says no time.
+  if (!(left > 0 && left <= LASTS)) {
+    held = null;
+  }
+  write(held);
   if (!box) {
     return;
   }
-  var token = window.location.hash.replace(/^#/, "");
-  if (window.history && window.history.replaceState) {
-    window.history.replaceState(null, "", window.location.pathname);
-  }
-  // It goes between quotes in a shell line: only what a token holds.
-  if (!/^paapeos_enrol_[A-Za-z0-9_-]{16,128}$/.test(token)) {
+
+  // Another code opened in this tab changes the fragment alone.
+  window.addEventListener("hashchange", function () {
+    window.location.reload();
+  });
+  if (!held) {
     return;
   }
   var code = box.querySelector("code");
-  code.textContent = code.textContent.replace("<token>", token);
-  box.querySelector("button").disabled = false;
+  var line = code.textContent;
   var missing = document.querySelector("[data-phone-missing]");
-  if (missing) {
-    missing.hidden = true;
+
+  function show(token) {
+    code.textContent = token ? line.replace("<token>", token) : line;
+    box.querySelector("button").disabled = !token;
+    if (missing) {
+      missing.hidden = !!token;
+    }
   }
+
+  show(held.token);
+  window.setTimeout(function () {
+    write(null);
+    show("");
+  }, left);
 })();

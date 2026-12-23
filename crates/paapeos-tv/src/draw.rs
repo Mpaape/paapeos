@@ -493,6 +493,7 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         Shape::Field => "band row keys input",
         Shape::Letters | Shape::Words => "band row keys",
         Shape::Best => "band row found",
+        Shape::Chip => "band row chips",
         Shape::Computer => "band row computers",
         _ => "band row",
     };
@@ -532,6 +533,7 @@ fn things_html(out: &mut String, row: usize, part: &Row, from: usize) {
         Shape::Letters => "letter",
         Shape::Words => "letter wide",
         Shape::Best => "best",
+        Shape::Chip => "chip",
         Shape::Game => "game",
         Shape::Computer => "computer",
     };
@@ -543,6 +545,7 @@ fn things_html(out: &mut String, row: usize, part: &Row, from: usize) {
             sign(&item.leads),
             if item.here { " here" } else { "" },
             match &item.standing {
+                Some(standing) if standing.large && standing.button.is_some() => " large opens",
                 Some(standing) if standing.large => " large",
                 Some(standing) if standing.button.is_some() => " opens",
                 _ => "",

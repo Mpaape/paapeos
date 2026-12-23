@@ -90,6 +90,11 @@ impl Texts {
         self.i18n.count(self.lang, key, count)
     }
 
+    /// Why a reach cannot be applied, and what to do next.
+    pub(crate) fn refusal(&self, refusal: &paapeos_core::exposure::enforce::Refusal) -> String {
+        refusal.sentence(&self.i18n, self.lang)
+    }
+
     /// Whether this language has its own text for `key`, without falling
     /// back to English.
     #[must_use]

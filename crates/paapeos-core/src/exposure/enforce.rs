@@ -5,6 +5,7 @@
 use super::reach::{Reach, Route};
 use super::{House, Network};
 use crate::ports::ProviderResult;
+use crate::presentation::i18n::{I18n, Lang};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
@@ -94,7 +95,7 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    /// Its name in the API and the screens.
+    /// Its name in the API, for programs.
     #[must_use]
     pub fn slug(&self) -> &'static str {
         match self {
@@ -114,6 +115,52 @@ impl Refusal {
             Refusal::NoOwnAddress => "no_own_address",
             Refusal::DeclarationsNotKnown => "declarations_not_known",
         }
+    }
+
+    /// Why, and what to do next, in a sentence of `locales/`
+    /// (`security.refusal.<slug>`) with the names it carries: the same words
+    /// in every front end. A program reads [`Refusal::slug`] instead.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::exposure::enforce::Refusal;
+    /// use paapeos_core::presentation::i18n::{I18n, Lang};
+    ///
+    /// let texts = I18n::load().unwrap();
+    /// let refusal = Refusal::NotOurs { object: "Ingress media/player".into() };
+    /// assert!(refusal
+    ///     .sentence(&texts, Lang::Es)
+    ///     .starts_with("Ingress media/player ya tiene una regla"));
+    /// ```
+    #[must_use]
+    pub fn sentence(&self, texts: &I18n, lang: Lang) -> String {
+        let key = format!("security.refusal.{}", self.slug());
+        let text = texts.t(lang, &key);
+        let (name, value) = match self {
+            Refusal::ClientAddressNotPreserved { route }
+            | Refusal::ClientAddressNotKnown { route }
+            | Refusal::ProxyNotSupported { route } => ("{route}", route.clone()),
+            Refusal::SeveralSources { sources } => ("{sources}", sources.join(", ")),
+            Refusal::WiderThanDeclared { declared } => (
+                "{declared}",
+                texts
+                    .t(lang, &format!("security.reach.{}", declared.slug()))
+                    .to_string(),
+            ),
+            Refusal::NotOurs { object } | Refusal::Shared { object } => {
+                ("{object}", object.clone())
+            }
+            Refusal::HostNetwork { pod } => ("{pod}", pod.clone()),
+            Refusal::NoHouseNetworks
+            | Refusal::NoVpnNetworks
+            | Refusal::NotFound
+            | Refusal::Off
+            | Refusal::RoutesNotKnown
+            | Refusal::NoOwnAddress
+            | Refusal::DeclarationsNotKnown => return text.to_string(),
+        };
+        text.replace(name, &value)
     }
 }
 

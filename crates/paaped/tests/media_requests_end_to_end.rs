@@ -29,6 +29,8 @@ struct Upstream {
     fetching: bool,
     /// [`FILMS`]'s first is in the library.
     arrived: bool,
+    /// The series' request, as it reached the manager, until it is taken back.
+    series: Option<Value>,
 }
 
 type Shared = Arc<Mutex<Upstream>>;
@@ -41,6 +43,37 @@ fn film(upstream: &Upstream, id: u64) -> Value {
         film["mediaInfo"] = json!({ "tmdbId": id, "status": 3 });
     }
     film
+}
+
+/// A series the house has the first season of.
+fn series(upstream: &Upstream) -> Value {
+    let season = |number: u32| {
+        json!({ "seasonNumber": number, "episodeCount": 8,
+            "airDate": format!("202{number}-01-14") })
+    };
+    let asked: Vec<Value> = upstream
+        .series
+        .iter()
+        .map(
+            |request| json!({ "id": 9, "status": 2, "is4k": false, "seasons": request["seasons"] }),
+        )
+        .collect();
+    json!({ "id": 1399, "name": "A Series", "firstAirDate": "2021-01-14", "overview": "",
+        "externalIds": { "tvdbId": 121_361 },
+        "nextEpisodeToAir": { "airDate": "2099-01-14" },
+        "seasons": [season(1), season(2), season(3), season(4)],
+        "mediaInfo": { "status": 4, "requests": asked,
+            "seasons": [{ "seasonNumber": 1, "status": 5 }] } })
+}
+
+/// The series' request as the manager follows it.
+fn followed_series(upstream: &Upstream) -> Option<Value> {
+    let request = upstream.series.as_ref()?;
+    Some(json!({ "id": 9, "type": "tv", "status": 2, "is4k": false,
+        "createdAt": "2026-12-21T10:00:00.000Z", "seasons": request["seasons"],
+        "media": { "tmdbId": 1399, "tvdbId": 121_361, "status": 4,
+            "seasons": [{ "seasonNumber": 1, "status": 5 }] },
+        "requestedBy": { "displayName": "The house" } }))
 }
 
 fn in_library() -> Value {
@@ -79,7 +112,7 @@ fn requests(
 ) -> Response {
     let answer = match (verb.as_str(), rest) {
         ("GET", "api/v1/search") => {
-            let results: Vec<Value> = FILMS
+            let mut results: Vec<Value> = FILMS
                 .iter()
                 .filter(|(_, name)| {
                     query.contains(&format!("query={}&", name.replace(' ', "+")))
@@ -87,15 +120,26 @@ fn requests(
                 })
                 .map(|(id, _)| film(upstream, *id))
                 .collect();
+            if query.contains("Series") {
+                let mut found = series(upstream);
+                found["mediaType"] = "tv".into();
+                results.push(found);
+            }
             json!({ "page": 1, "totalPages": 1, "results": results })
         }
         ("POST", "api/v1/request") => {
-            let asked: Value = serde_json::from_slice(body).unwrap();
+            let mut asked: Value = serde_json::from_slice(body).unwrap();
+            if asked["mediaType"] == "tv" {
+                let seasons = asked["seasons"].as_array().unwrap().iter();
+                asked["seasons"] = seasons.map(|n| json!({ "seasonNumber": n })).collect();
+                upstream.series = Some(asked);
+                return axum::Json(json!({ "id": 9, "status": 2 })).into_response();
+            }
             upstream.asked.push(asked["mediaId"].as_u64().unwrap());
             json!({ "id": upstream.asked.len(), "status": 2 })
         }
         ("GET", "api/v1/request") => {
-            let results: Vec<Value> = upstream
+            let mut results: Vec<Value> = upstream
                 .asked
                 .iter()
                 .enumerate()
@@ -108,7 +152,17 @@ fn requests(
                         "requestedBy": { "displayName": "Ana" } })
                 })
                 .collect();
+            results.extend(followed_series(upstream));
             json!({ "results": results })
+        }
+        ("GET", "api/v1/tv/1399") => series(upstream),
+        ("GET", "api/v1/request/9") => match followed_series(upstream) {
+            Some(request) => request,
+            None => return StatusCode::NOT_FOUND.into_response(),
+        },
+        ("DELETE", "api/v1/request/9") => {
+            upstream.series = None;
+            return StatusCode::NO_CONTENT.into_response();
         }
         ("GET", "api/v1/request/count") => json!({ "pending": 0 }),
         ("GET", path) => match path
@@ -269,6 +323,16 @@ fn buttons(screen: &Value) -> Vec<Value> {
 
 /// What the classic form of a command sends, and where it goes after.
 async fn press(lab: &Lab, cookie: &str, form: &str) -> (u16, Option<String>) {
+    send(lab, cookie, form, &[]).await
+}
+
+/// The same, with the fields filled in.
+async fn send(
+    lab: &Lab,
+    cookie: &str,
+    form: &str,
+    fields: &[(&str, &str)],
+) -> (u16, Option<String>) {
     let csrf = hidden(form, "csrf").expect("a token");
     let command = hidden(form, "command").expect("a command");
     let response = reqwest::Client::builder()
@@ -278,7 +342,13 @@ async fn press(lab: &Lab, cookie: &str, form: &str) -> (u16, Option<String>) {
         .post(format!("{}/actions/command", lab.url()))
         .header(reqwest::header::COOKIE, cookie)
         .header(reqwest::header::ORIGIN, lab.url())
-        .form(&[("csrf", csrf), ("command", command)])
+        .form(
+            &[
+                &[("csrf", csrf.as_str()), ("command", command.as_str())],
+                fields,
+            ]
+            .concat(),
+        )
         .send()
         .await
         .unwrap();
@@ -745,4 +815,116 @@ async fn whoever_asked_is_told_how_it_ends_and_others_what_they_chose() {
             .contains("This device was approved with a code"),
         "{place}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn seasons_are_chosen_and_only_who_asked_takes_the_request_back() {
+    let house = House::start().await;
+    let lab = &house.lab;
+    for name in ["ana", "bo"] {
+        set(lab, "people_add", json!({ "name": name, "role": "member" })).await;
+        for id in ["asks", "films"] {
+            let grant = json!({ "kind": "service", "id": id, "person": name, "may": "operate" });
+            set(lab, "access_set", grant).await;
+        }
+    }
+    let ana = browser_of(lab, "ana").await;
+    let ana_token = device_of(lab, "ana").await;
+    let bo_token = device_of(lab, "bo").await;
+
+    // The search leads to the series, whose first season is not offered.
+    let (_, found) = page(lab, "media/ask?q=A+Series", &ana).await;
+    reads(&found, &["To ask for", "A Series"]);
+    assert!(
+        found.contains("href=\"/media/ask/asks/tv-1399\""),
+        "{found}"
+    );
+    let (status, choice) = page(lab, "media/ask/asks/tv-1399", &ana).await;
+    assert_eq!(status, 200, "{choice}");
+    reads(
+        &choice,
+        &[
+            "Next episode: 14 January 2099",
+            "In the house: Season 1",
+            "Ask for A Series (2021)?",
+            "name=\"seasons\" value=\"2\" checked",
+            "Season 2 · 8 episodes · 14 January 2022",
+            "name=\"seasons\" value=\"4\" checked",
+        ],
+    );
+    assert!(!choice.contains("name=\"seasons\" value=\"1\""), "{choice}");
+
+    // Two of the three are ticked, and only those reach the manager.
+    let form = &choice[choice.find("Ask for A Series").unwrap()..];
+    let sent = send(lab, &ana, form, &[("seasons", "2"), ("seasons", "4")]).await;
+    assert_eq!(
+        sent,
+        (303, Some("/media/requests?said=done".to_owned())),
+        "{}",
+        lab.server_log()
+    );
+    let reached = house.upstream.lock().unwrap().series.clone().unwrap();
+    assert_eq!(
+        reached["seasons"],
+        json!([{ "seasonNumber": 2 }, { "seasonNumber": 4 }])
+    );
+    let (_, choice) = page(lab, "media/ask/asks/tv-1399", &ana).await;
+    reads(&choice, &["Already asked for: Seasons 2, 4", "value=\"3\""]);
+
+    // Bo sees it, has no button, and learns nothing by trying.
+    let (_, list) = page(lab, "media/requests", &ana).await;
+    reads(&list, &["A Series", "Seasons 2, 4", "Cancel"]);
+    let place = json!({ "kind": "media_requests" });
+    let (_, theirs) = open(lab, &bo_token, place.clone()).await;
+    assert!(theirs.to_string().contains("A Series"), "{theirs}");
+    assert!(
+        !theirs.to_string().contains("media_request_cancel"),
+        "{theirs}"
+    );
+    let path = "api/v1/media/requests/asks/";
+    let not_his = call(lab, Method::DELETE, &format!("{path}9"), &bo_token, None).await;
+    let not_there = call(lab, Method::DELETE, &format!("{path}10"), &bo_token, None).await;
+    assert_eq!(not_his, not_there);
+    assert_eq!(not_his.0, 404, "{}", not_his.1);
+    assert!(house.upstream.lock().unwrap().series.is_some());
+
+    // Ana cancels with the button of the card, as the shell does.
+    let (_, screen) = open(lab, &ana_token, place).await;
+    let command = screen["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|block| block["cards"].as_array())
+        .flatten()
+        .find_map(|card| card.get("command"))
+        .unwrap_or_else(|| panic!("a button: {screen}"));
+    assert_eq!(command["command"]["id"], "media_request_cancel");
+    let question = command["command"]["confirm"].as_str().unwrap();
+    assert!(question.ends_with("What was already downloaded is not deleted."));
+    let body = json!({ "command": command["command"], "fields": {} });
+    let (status, done) = call(lab, Method::POST, "api/v1/commands", &ana_token, Some(body)).await;
+    assert_eq!(status, 200, "{done}");
+    assert!(done.contains("Request cancelled."), "{done}");
+    assert!(house.upstream.lock().unwrap().series.is_none());
+    let (_, list) = page(lab, "media/requests", &ana).await;
+    assert!(!list.contains("A Series"), "{list}");
+
+    // The form as the shell sends it: the values chosen, in one text.
+    let place = json!({ "kind": "media_wanted", "source": "asks", "item": "tv-1399" });
+    let (_, screen) = open(lab, &ana_token, place).await;
+    let blocks = screen["blocks"].as_array().unwrap();
+    let form = blocks.iter().find(|block| block["type"] == "form").unwrap();
+    assert_eq!(form["fields"][0]["kind"]["type"], "many");
+    assert_eq!(form["fields"][0]["value"], "2,3,4");
+    let send = async |seasons: &str| {
+        let body = json!({ "command": form["command"], "fields": { "seasons": seasons } });
+        call(lab, Method::POST, "api/v1/commands", &ana_token, Some(body)).await
+    };
+    let (status, none) = send("").await;
+    assert_eq!(status, 400, "{none}");
+    assert!(none.contains("choose at least one season"), "{none}");
+    let (status, done) = send("3").await;
+    assert_eq!(status, 200, "{done}");
+    let reached = house.upstream.lock().unwrap().series.clone().unwrap();
+    assert_eq!(reached["seasons"], json!([{ "seasonNumber": 3 }]));
 }

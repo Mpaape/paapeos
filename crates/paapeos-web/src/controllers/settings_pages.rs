@@ -107,7 +107,7 @@ pub(crate) async fn api_settings(
     // Without the services hidden from this caller (ADR 49).
     let asker = caller.asker();
     let service = state.service.administered_by(&asker);
-    let current = service.cut_version(settings.current());
+    let current = service.cut_version(&asker, settings.current());
     let merged = service.cut_settings(settings.merged());
     let ignored = service.cut_reason(settings.ignored());
     let now = view(&merged);

@@ -162,7 +162,39 @@ impl Service {
             Some(Err(_)) => Found::Invalid,
         };
         let asks = |source: &str| self.may_ask(who, source);
-        (MediaPlace::Shown, requests::ask(tx, q, &found, &asks))
+        let subtitles = answer.is_some() && self.offers_subtitles(who).await;
+        (
+            MediaPlace::Shown,
+            requests::ask(tx, q, &found, &asks, subtitles),
+        )
+    }
+
+    /// One title of the request manager `source`, with what can be chosen
+    /// before asking for it.
+    pub async fn media_wanted_screen(
+        &self,
+        tx: &Texts<'_>,
+        source: &str,
+        item: &str,
+    ) -> (MediaPlace, Screen) {
+        let Some(who) = tx
+            .asker
+            .principal()
+            .filter(|_| self.allowed(tx.asker).is_ok())
+        else {
+            return (MediaPlace::Refused, requests::refused(tx));
+        };
+        match self.media_askable(who, None, source, item).await {
+            Ok(found) => (MediaPlace::Shown, requests::choose(tx, source, &found)),
+            Err(ProviderError::NotFound(_) | ProviderError::Unsupported(_)) => (
+                MediaPlace::Unknown,
+                requests::unread(tx, "requests.no_title"),
+            ),
+            Err(_) => (
+                MediaPlace::Silent,
+                requests::unread(tx, "requests.search_silent"),
+            ),
+        }
     }
 
     /// One page of a library, from `offset`.
@@ -333,6 +365,7 @@ impl Service {
         Some(Watching {
             title: title.clone(),
             source: provider.name(),
+            application: provider.application(),
             players,
             latest: self.media_watch_latest(asker, source, &title.id),
         })

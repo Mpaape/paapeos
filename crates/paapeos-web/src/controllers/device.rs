@@ -540,9 +540,11 @@ pub(crate) async fn invite_make(
                 refused: true,
             },
         ),
-        Err(DeviceLoginError::Refused(DeviceError::TooMany { .. })) => {
-            problem(StatusCode::TOO_MANY_REQUESTS, "device.lookup_too_many")
-        }
+        Err(DeviceLoginError::Refused(DeviceError::TooMany { retry_after })) => invite_view(
+            &cx,
+            StatusCode::TOO_MANY_REQUESTS,
+            &InviteView::TooMany(retry_after),
+        ),
         Err(DeviceLoginError::Refused(DeviceError::Full)) => {
             problem(StatusCode::TOO_MANY_REQUESTS, "device.invite_full")
         }
@@ -1383,7 +1385,7 @@ async fn confirm(
                 person: name.as_deref(),
             },
         ),
-        Err(error) => approval_problem(&error, code, name.as_deref()),
+        Err(error) => approval_problem(&cx, &error, code, name.as_deref()),
     };
     (status, page(views::device_approve(&cx, &view))).into_response()
 }
@@ -1391,19 +1393,24 @@ async fn confirm(
 /// What the approval page says when a code could not be looked up or
 /// decided, with the way back to the same request.
 fn approval_problem<'a>(
+    cx: &views::Ctx<'_>,
     error: &DeviceLoginError,
     code: &str,
     person: Option<&str>,
 ) -> (StatusCode, ApproveView<'a>) {
-    let (status, key) = match error {
-        DeviceLoginError::Refused(DeviceError::TooMany { .. }) => {
-            (StatusCode::TOO_MANY_REQUESTS, "device.lookup_too_many")
-        }
-        _ => (StatusCode::SERVICE_UNAVAILABLE, "device.unavailable"),
+    let (status, why) = match error {
+        DeviceLoginError::Refused(DeviceError::TooMany { retry_after }) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            views::wait_text(cx, *retry_after),
+        ),
+        _ => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            cx.t("device.unavailable").to_string(),
+        ),
     };
     (
         status,
-        ApproveView::Problem(key, approve_path(code, person)),
+        ApproveView::Problem(why, approve_path(code, person)),
     )
 }
 
@@ -1425,7 +1432,7 @@ pub(crate) async fn approve_page(
         // Never as if nobody had been named: the device would be let in as
         // the approver.
         Err((status, key)) => {
-            let view = ApproveView::Problem(key, APPROVE_PATH.to_string());
+            let view = ApproveView::Problem(cx.t(key).to_string(), APPROVE_PATH.to_string());
             return (status, page(views::device_approve(&cx, &view))).into_response();
         }
     };
@@ -1513,6 +1520,7 @@ pub(crate) async fn decide(
                 .await;
         }
     }
+    let cx = state.ctx(&headers, &caller, None);
     let (status, view) = match decided {
         Ok(_) => (StatusCode::OK, ApproveView::Done { approved }),
         // It signed in meanwhile: there it is revoked.
@@ -1532,8 +1540,8 @@ pub(crate) async fn decide(
             let person = match admitted(&state, &principal, for_person) {
                 Ok(person) => person,
                 Err((_, key)) => {
-                    let view = ApproveView::Problem(key, APPROVE_PATH.to_string());
-                    let cx = state.ctx(&headers, &caller, None);
+                    let view =
+                        ApproveView::Problem(cx.t(key).to_string(), APPROVE_PATH.to_string());
                     let markup = views::device_approve(&cx, &view);
                     return (StatusCode::FORBIDDEN, page(markup)).into_response();
                 }
@@ -1563,9 +1571,8 @@ pub(crate) async fn decide(
             )
             .await;
         }
-        Err(error) => approval_problem(&error, &form.code, for_person),
+        Err(error) => approval_problem(&cx, &error, &form.code, for_person),
     };
-    let cx = state.ctx(&headers, &caller, None);
     (status, page(views::device_approve(&cx, &view))).into_response()
 }
 

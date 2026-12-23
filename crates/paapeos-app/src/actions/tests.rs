@@ -194,12 +194,7 @@ fn every_command_of_a_screen_is_an_action_of_the_catalog() {
             source: "dns".into(),
             form: paapeos_core::network::action::NetworkForm::AddRecord,
         },
-        Command::Call {
-            action: RESTART.into(),
-            arguments: Map::new(),
-            confirm: None,
-            then: None,
-        },
+        Command::call(RESTART, json!({})),
     ];
     for command in commands {
         let id = command
@@ -211,6 +206,16 @@ fn every_command_of_a_screen_is_an_action_of_the_catalog() {
         );
     }
     assert_eq!(Command::Unknown.action_id(), None);
+}
+
+#[test]
+fn a_button_is_a_danger_exactly_when_the_catalog_says_the_action_is() {
+    for spec in native() {
+        let Command::Call { danger, .. } = Command::call(spec.id.clone(), json!({})) else {
+            panic!("a call");
+        };
+        assert_eq!(danger, spec.destructive, "{}", spec.id);
+    }
 }
 
 #[test]

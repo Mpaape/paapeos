@@ -58,6 +58,10 @@ pub struct Source {
     /// The titles.
     #[serde(default)]
     pub items: Vec<Found>,
+    /// Whether the server reads one title of it before asking
+    /// ([`crate::asking`]).
+    #[serde(default)]
+    pub tells_titles: bool,
 }
 
 /// One title that may be asked for.
@@ -150,9 +154,16 @@ const ASKED: usize = 6;
 
 /// One title to ask for, or on its way, as a card. One already in the house
 /// opens there when the server says what opens it.
-fn card(source: &str, entry: &Found, can_request: bool, tr: Tr) -> Item {
+fn card(from: &Source, entry: &Found, can_request: bool, tr: Tr) -> Item {
+    let source = from.id.as_str();
+    let tells = from.tells_titles;
     let known = matches!(&*entry.kind, "movie" | "tv");
-    let can = can_request && entry.state == "missing" && known;
+    // Other seasons of a series the house has a part of, or asked for.
+    let more = can_request
+        && tells
+        && entry.kind == "tv"
+        && matches!(entry.state.as_str(), "partial" | "requested");
+    let can = more || can_request && entry.state == "missing" && known;
     let status = match entry.state.as_str() {
         "available" => tr.in_the_house,
         "requested" => tr.on_its_way,
@@ -167,12 +178,12 @@ fn card(source: &str, entry: &Found, can_request: bool, tr: Tr) -> Item {
         tr.film
     };
     let here = matches!(entry.state.as_str(), "available" | "partial");
-    let open = entry.open.as_ref().filter(|_| here);
+    let open = entry.open.as_ref().filter(|_| here && !more);
     let mut lines: Vec<String> = Some(entry.summary.clone())
         .filter(|summary| !summary.is_empty())
         .into_iter()
         .collect();
-    if here && open.is_none() {
+    if here && entry.open.is_none() {
         lines.push(tr.it_is_in_the_house_find.to_owned());
     }
     let meta: Vec<&str> = [kind, &entry.year, status]
@@ -180,7 +191,7 @@ fn card(source: &str, entry: &Found, can_request: bool, tr: Tr) -> Item {
         .filter(|word| !word.is_empty())
         .collect();
     let then = can.then(|| {
-        if entry.kind == "tv" {
+        if entry.kind == "tv" && !tells {
             tr.every_season_is_asked
         } else {
             tr.follow_it_in_requests
@@ -198,6 +209,7 @@ fn card(source: &str, entry: &Found, can_request: bool, tr: Tr) -> Item {
                 source: source.to_owned(),
                 id: entry.id,
                 kind: entry.kind.clone(),
+                tells,
             }
         } else {
             Leads::Nowhere
@@ -207,6 +219,7 @@ fn card(source: &str, entry: &Found, can_request: bool, tr: Tr) -> Item {
             meta: meta.join(" · "),
             button: match open {
                 Some(_) => Some(tr.open.to_owned()),
+                None if more => Some(tr.other_seasons.to_owned()),
                 None => can.then(|| tr.request.to_owned()),
             },
             time: then.map(str::to_owned),
@@ -256,7 +269,7 @@ pub fn answers(found: &Everywhere, games: Option<Games>, tr: Tr) -> Vec<Band> {
             source
                 .items
                 .iter()
-                .map(|entry| card(&source.id, entry, found.ask.can_request, tr)),
+                .map(|entry| card(source, entry, found.ask.can_request, tr)),
         );
     }
     // Said once, over the first of them.
@@ -461,7 +474,8 @@ mod tests {
             Leads::Request {
                 source: "asks".into(),
                 id: 7,
-                kind: "tv".into()
+                kind: "tv".into(),
+                tells: false,
             }
         );
         let standing = card.standing.as_ref().expect("a card");

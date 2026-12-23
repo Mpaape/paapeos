@@ -7,7 +7,7 @@ use crate::Service;
 use paapeos_core::access::{AccessPolicy, Subject};
 use paapeos_core::async_trait;
 use paapeos_core::media_catalog::{Title, TitleIds};
-use paapeos_core::media_requests::{Fetching, Tracked};
+use paapeos_core::media_requests::{Fetching, Spoken, Tracked};
 use paapeos_core::model::{Downloads, Library, Playback, Principal, Requests, Role};
 use paapeos_core::people::Asker;
 use paapeos_core::ports::{
@@ -91,6 +91,8 @@ fn asked(title: &str, id: u64, kind: Kind, state: Progress) -> Tracked {
         asked_by: Some("Ana".into()),
         asked_at: None,
         poster: id == 1,
+        seasons: Vec::new(),
+        date: None,
     }
 }
 
@@ -179,6 +181,9 @@ impl DownloadProvider for Queue {
             entry(2, 37, None),
             entry(3, 20, Some("The download is stalled with no connections")),
         ])
+    }
+    fn follows(&self) -> &'static [Kind] {
+        &[Kind::Movie]
     }
 }
 
@@ -407,6 +412,7 @@ fn question(cell: &Cell) -> (&str, serde_json::Value) {
         action,
         arguments,
         confirm: Some(question),
+        danger: false,
         then,
     } = command
     else {
@@ -494,4 +500,114 @@ async fn a_search_says_when_there_is_nothing_and_waits_for_a_text() {
     let long = "x".repeat(121);
     let (_, screen) = view.media_ask_screen(&tx, Some(&long)).await;
     assert_eq!(said(&screen), ["Search by a name of up to 120 characters."]);
+}
+
+fn askable() -> Askable {
+    let season = |number, state| Season {
+        number,
+        episodes: Some(8),
+        date: Some("2027-01-14".into()),
+        state,
+    };
+    Askable {
+        title: WantedTitle {
+            id: 1399,
+            kind: Kind::Tv,
+            title: "A Series".into(),
+            year: "2021".into(),
+            summary: "A road.".into(),
+            state: Availability::Partial,
+            tvdb: None,
+            imdb: None,
+            date: Some("2099-01-14".into()),
+            seasons: vec![
+                season(1, Availability::Available),
+                season(2, Availability::Requested),
+                season(3, Availability::Missing),
+                season(4, Availability::Missing),
+            ],
+            poster: false,
+            picture: None,
+        },
+        can_request: true,
+        subtitles: vec![Spoken {
+            code: "pt".into(),
+            name: "Portuguese".into(),
+        }],
+    }
+}
+
+#[test]
+fn a_title_offers_its_missing_seasons_and_the_language_of_a_subtitle() {
+    let i18n = I18n::load().unwrap();
+    let asker = Asker::person(Principal {
+        name: "ana".into(),
+        role: Role::Member,
+    });
+    let tx = texts(&i18n, &asker);
+    let form = |screen: &Screen| {
+        screen.blocks.iter().find_map(|block| match block {
+            Block::Form {
+                command: Command::Call { arguments, .. },
+                fields,
+                ..
+            } => Some((arguments.clone(), fields.clone())),
+            _ => None,
+        })
+    };
+    let screen = choose(&tx, "asks", &askable());
+    let Block::Cards { cards, .. } = &screen.blocks[0] else {
+        panic!("{screen:?}");
+    };
+    assert_eq!(
+        cards[0].lines,
+        [
+            "A road.",
+            "Next episode: 14 January 2099",
+            "In the house: Season 1",
+            "Already asked for: Season 2",
+        ]
+    );
+    let (arguments, fields) = form(&screen).expect("a form");
+    assert_eq!(
+        serde_json::Value::Object(arguments),
+        serde_json::json!({"source": "asks", "kind": "tv", "id": 1399, "confirm": true})
+    );
+    let FieldKind::Many { options } = &fields[0].kind else {
+        panic!("{fields:?}");
+    };
+    assert_eq!(options[0].label, "Season 3 · 8 episodes · 14 January 2027");
+    assert_eq!((options.len(), fields[0].value.as_str()), (2, "3,4"));
+    let FieldKind::Choice { options } = &fields[1].kind else {
+        panic!("{fields:?}");
+    };
+    // None is asked for unless it is chosen.
+    assert_eq!(
+        (options[1].value.as_str(), fields[1].value.as_str()),
+        ("pt", "")
+    );
+
+    // Without the grant, or with nothing left, there is no form.
+    let mut closed = askable();
+    closed.can_request = false;
+    let screen = choose(&tx, "asks", &closed);
+    assert!(form(&screen).is_none());
+    assert_eq!(
+        said(&screen),
+        ["Asking for titles is not open to you here."]
+    );
+    let mut whole = askable();
+    whole.title.seasons.truncate(2);
+    let screen = choose(&tx, "asks", &whole);
+    assert!(form(&screen).is_none());
+    assert!(said(&screen)[0].starts_with("There is nothing left to ask for"));
+
+    // A series whose seasons are not known is asked for whole.
+    let mut unknown = askable();
+    unknown.title.seasons.clear();
+    unknown.title.state = Availability::Missing;
+    unknown.subtitles.clear();
+    let (arguments, fields) = form(&choose(&tx, "asks", &unknown)).expect("a form");
+    assert_eq!(arguments["all_seasons"], true);
+    assert!(fields.is_empty());
 }

@@ -5,6 +5,45 @@ publishes everything from it; nothing is published from branches. A tag
 `android-vX.Y.Z` releases [the Android client
 alone](#the-android-client-alone).
 
+## Once: where the keys that sign are kept
+
+The workflow file of any pushed branch can read the secrets of the
+repository. So the two keys below are secrets of an **environment**, which
+only the tags of a release reach. Make both environments before you set a
+secret:
+
+```sh
+for environment in android-signing repository-signing; do
+  gh api -X PUT "repos/{owner}/{repo}/environments/$environment" \
+    -F 'deployment_branch_policy[protected_branches]=false' \
+    -F 'deployment_branch_policy[custom_branch_policies]=true'
+  for tags in 'v*' 'android-v*'; do
+    gh api -X POST "repos/{owner}/{repo}/environments/$environment/deployment-branch-policies" \
+      -f name="$tags" -f type=tag
+  done
+done
+```
+
+Settings > Environments shows the two, each with "Selected branches and tags"
+and those two rules for tags. Whoever may push such a tag still reaches the
+keys: a ruleset for tags says who that is.
+
+**If the repository has the secrets already**, move them in this order. GitHub
+never shows a secret again, so what you set comes from the copy you kept:
+
+1. Make the environments, as above.
+2. Check that the kept file opens and is the right key: `keytool -list -v
+   -keystore paapeos-android.p12 -alias paapeos` asks for the password and
+   prints the SHA-256 that the notes of the releases name.
+3. Set the secrets in the environment, with the commands of [the key of the
+   Android packages](#the-key-of-the-android-packages).
+4. `gh secret list --env android-signing` names the three. Only then delete
+   the repository's: `gh secret delete ANDROID_KEYSTORE_BASE64`, and the same
+   for `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`.
+
+A job with an environment reads the repository's secrets too, so a release
+made before the last step still signs.
+
 ## Once: the key of the package repositories
 
 The APT and DNF repositories ([install from
@@ -29,10 +68,12 @@ is published as usual, with no repositories.
    until its owner fetches the new public key by hand, and whoever takes it
    can sign packages those machines accept.
 
-3. Give it to the release workflow, then delete the copy and the keyring:
+3. Give it to the release workflow, in [its
+   environment](#once-where-the-keys-that-sign-are-kept), then delete the copy
+   and the keyring:
 
    ```sh
-   gh secret set PAAPEOS_REPO_SIGNING_KEY < paapeos-repository.key
+   gh secret set PAAPEOS_REPO_SIGNING_KEY --env repository-signing < paapeos-repository.key
    rm -r paapeos-repository.key "$GNUPGHOME"; unset GNUPGHOME
    ```
 
@@ -43,7 +84,7 @@ The public key is exported from it by each release and served as
 
 1. **Make sure `main` is green**: the `ci` workflow passed on the commit you
    will tag (format, lint, tests, doc-tests, documentation, cargo-deny,
-   minimum Rust, the builds on Linux, macOS and Windows). The release
+   minimum Rust, the builds on Linux and Windows; macOS is tried once a week). The release
    workflow runs the same checks again (it calls `ci.yml`) and builds
    nothing until they pass.
 
@@ -51,6 +92,12 @@ The public key is exported from it by each release and served as
    configuration file that worked keeps working within a major version, so
    a key that is removed or changes meaning needs a new major version (or,
    before 1.0, a new minor version and a `Deprecated` entry first).
+
+   A version with a `-`, such as `1.0.0-rc.1`, is a **pre-release**: all of it
+   is built, signed and published, marked as one, and nothing takes it for the
+   newest. Servers go on reading the index of the latest release, the image
+   tag `latest` does not move, and the package repositories keep the newest
+   full release. Leave it out of the Homebrew tap and of winget too.
 
 3. **Update the files that name the version**, in one commit:
    - `version` in `Cargo.toml` (`[workspace.package]`), then `cargo check`
@@ -128,7 +175,7 @@ the CI checks, then:
   the same job as the phone's, `paapeos-android-tv-X.Y.Z.apk`. The package of a
   Samsung television is made by its owner, from the module file;
 - pushes the multi-architecture image `ghcr.io/<owner>/paapeos:X.Y.Z` (and
-  `latest`) with an SBOM and build provenance (`mode=max`), and signs it with
+  `latest`, but for a pre-release) with an SBOM and build provenance (`mode=max`), and signs it with
   cosign, keyless;
 - copies the pushed image into `paapeos-image-X.Y.Z-amd64.tar` and
   `-arm64.tar` for offline installs;
@@ -178,9 +225,12 @@ To try the desktop client's installer before a release:
    `paapeOS.Agent.locale.en-US.yaml` go to a pull request on
    `microsoft/winget-pkgs` under `manifests/p/paapeOS/Agent/X.Y.Z/`, and the
    three `paapeOS.Desktop*` files to another under
-   `manifests/p/paapeOS/Desktop/X.Y.Z/`; `paapeos.rb`, `paapeos-agent.rb` and
-   `paapeos-desktop.rb` go to the `Formula/` directory of a
-   tap. The workflow writes them and never publishes them.
+   `manifests/p/paapeOS/Desktop/X.Y.Z/`. Put the three of each in a directory
+   of their own and check it first, on Windows: `winget validate --manifest
+   <directory>` (the script `desktop/msi` above does it for the desktop's).
+   `paapeos.rb`, `paapeos-agent.rb` and `paapeos-desktop.rb` go to the
+   `Formula/` directory of a tap. The workflow writes them and never publishes
+   them.
 
 ## The Android client alone
 
@@ -202,7 +252,8 @@ tag until the newest full release has the code that reads it
    with the same version, that release would publish other files under it and
    the index is [refused](#when-the-update-index-is-refused). The new client
    works with servers from `X.Y.0` on, so a new minor version is held back
-   until the server has it too.
+   until the server has it too. It has no pre-releases: servers read it only
+   as the latest release, so a tag with a `-` in its version is refused.
 
 2. **Commit its line** in `packaging/android/version-codes.txt`, by the rule
    at the top of that file, and get it to `main`. Nothing signs a version
@@ -277,13 +328,14 @@ lives.
      -alias paapeos -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=paapeOS"
    ```
 
-2. Give it to the repository as three secrets (the last two commands ask for
-   the value):
+2. Give it to the release workflow as three secrets of [its
+   environment](#once-where-the-keys-that-sign-are-kept) (the last two
+   commands ask for the value):
 
    ```sh
-   base64 -w0 paapeos-android.p12 | gh secret set ANDROID_KEYSTORE_BASE64
-   gh secret set ANDROID_KEYSTORE_PASSWORD
-   gh secret set ANDROID_KEY_ALIAS      # paapeos
+   base64 -w0 paapeos-android.p12 | gh secret set ANDROID_KEYSTORE_BASE64 --env android-signing
+   gh secret set ANDROID_KEYSTORE_PASSWORD --env android-signing
+   gh secret set ANDROID_KEY_ALIAS --env android-signing      # paapeos
    ```
 
    On macOS, `base64 -i paapeos-android.p12` takes the place of the first

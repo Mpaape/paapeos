@@ -82,6 +82,7 @@ mod fixtures {
     fixture!(QBT_TORRENTS, "qbittorrent/torrents.json");
     fixture!(SEERR_COUNT, "seerr/count.json");
     fixture!(SEERR_REQUESTS, "seerr/requests.json");
+    fixture!(SEERR_SEARCH, "seerr/search.json");
     fixture!(SEERR_MOVIE, "seerr/movie.json");
     fixture!(SEERR_TV, "seerr/tv.json");
     fixture!(FIREFLY_ACCOUNTS_1, "firefly-iii/accounts-1.json");
@@ -634,12 +635,38 @@ fn qbittorrent(asked: &Asked) -> Option<Reply> {
     }
 }
 
+/// The series of the request manager, whose first season is in the house.
+fn seerr_series() -> Value {
+    let season = |number: u32| {
+        json!({ "seasonNumber": number, "episodeCount": 10,
+            "airDate": format!("201{number}-04-17") })
+    };
+    let mut series: Value =
+        serde_json::from_str(fixtures::SEERR_TV).expect("the fixture is written as JSON");
+    series["overview"] = "Letters that fall from the sky, and who delivers them.".into();
+    series["seasons"] = (1..=4).map(season).collect();
+    series["nextEpisodeToAir"] = json!({ "airDate": "2099-01-14" });
+    series["mediaInfo"] =
+        json!({ "status": 4, "seasons": [{ "seasonNumber": 1, "status": 5 }], "requests": [] });
+    series
+}
+
 fn seerr(asked: &Asked) -> Option<Reply> {
     match asked.path {
         "/api/v1/request/count" => Some(Reply::raw(fixtures::SEERR_COUNT)),
         "/api/v1/request" => Some(Reply::raw(fixtures::SEERR_REQUESTS)),
         "/api/v1/movie/603" => Some(Reply::raw(fixtures::SEERR_MOVIE)),
-        "/api/v1/tv/1399" => Some(Reply::raw(fixtures::SEERR_TV)),
+        "/api/v1/tv/1399" => Some(Reply::raw(seerr_series().to_string())),
+        "/api/v1/search" => {
+            let mut found: Value =
+                serde_json::from_str(fixtures::SEERR_SEARCH).expect("the fixture is JSON");
+            let results = found["results"].as_array_mut().expect("results");
+            for series in results.iter_mut().filter(|one| one["mediaType"] == "tv") {
+                *series = seerr_series();
+                series["mediaType"] = "tv".into();
+            }
+            Some(Reply::raw(found.to_string()))
+        }
         // Its image proxy, with the caching of pictures turned on.
         path if path.starts_with("/imageproxy/") => Some(Reply {
             content_type: "image/webp",

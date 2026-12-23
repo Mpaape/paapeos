@@ -512,6 +512,7 @@ present (use `[]`); the `Option` fields may be `null` or left out.
 | `module` | `Option<Module>` | The module the card leads to, inside paapeOS. `url` wins when both are set. |
 | `target` | `Option<Target>` | A more precise place inside paapeOS the card leads to, such as a form. It wins over `module`; `url` wins over both. A front end that does not know the target falls back to `module`. |
 | `action` | `Option<Action>` | A button inside the card. |
+| `command` | `Option<CardCommand>` | A button beside the card that asks for something about it: `{ "label": String, "command": Command }`, drawn and confirmed as a `command` cell. Left out when there is none; the terminal interface draws the card alone, and an app's card loses it. |
 | `image` | `Option<String>` | A picture of what the card is about: a path on this server, such as `/api/v1/games/games/7/cover`, never another site's address. A front end ignores anything else (`Card::own_image`), and draws a card without one as before. |
 
 ```json
@@ -631,7 +632,7 @@ An action a `command` cell asks for. Tagged by `action`.
 | `drain_machine` | `machine: MachineId`, `drain: bool` | Drains a machine (it finishes what it runs and takes nothing new), or lets it take work again. | An `operator`. |
 | `network` | `act: NetworkAction` (as `POST /api/v1/network/actions` takes it) | Acts on a network service: pause or resume filtering, remove a local record, take a name off the lists. The button's confirmation is the person's. | An `operator` ([ADR 28](../adr/0028-network-services.md)). |
 | `network_form` | `source: String`, `form: add_record \| list_name \| enrol_device`; its arguments are the fields of a `form` (`name` and `answer`, `name` and `list`, or `device`) | Adds a local record, allows or blocks a name, or lets a device in (answered with a `secret` block). Sending the form is the confirmation. | An `operator`; enrolling only with `[network] remote_access = true`. |
-| `call` | `id: String` (an action of the catalog), `arguments` (fixed by the screen; a `form`'s fields are added), `confirm: String?` (the question to ask first, already translated), `then: Target?` (where to go once it succeeded) | Runs the action through the catalog (ADR 23). Without `confirm` a button sends it when pressed; with it, the front end asks first. A front end that does not know `then` says it was done ([ADR 32](../adr/0032-outbox-and-section-buttons.md)). | Whoever the action's use case allows: the home's `home_act`, a person's own `messages_*` and `study_*`, an operator's `comms_retry`, an installed app's own (`app.<app>.<action>`). |
+| `call` | `id: String` (an action of the catalog), `arguments` (fixed by the screen; a `form`'s fields are added), `confirm: String?` (the question to ask first, already translated), `danger: bool` (absent when false), `then: Target?` (where to go once it succeeded) | Runs the action through the catalog (ADR 23). Without `confirm` a button sends it when pressed; with it, the front end asks first. `danger` is true for what the catalog calls `destructive` and for an app's action with `danger = true`: only then is the question drawn as a warning, in red and with a line about the audit log; otherwise its button says the command's own label. The question is asked either way, and the server does not read `danger` back. A front end that does not know `then` says it was done ([ADR 32](../adr/0032-outbox-and-section-buttons.md)). | Whoever the action's use case allows: the home's `home_act`, a person's own `messages_*` and `study_*`, an operator's `comms_retry`, an installed app's own (`app.<app>.<action>`). |
 | `open` | `target: Target` (the place, before a form's fields are added to it: a field's `name` is a field of the target's JSON, an empty field is left out) | Opens a place, such as a search's results. Nothing changes on the server and nothing is audited: it is a reading, and `action_id` is none. | Whoever may open the place, with the reader's own rights. |
 
 The kernel only puts a command on a screen built for a caller who may carry
@@ -680,6 +681,7 @@ never writes a route.
 | `media_title` | `source: String`, `item: String` | One film, series, season or episode. | `/media/title/{source}/{item}` |
 | `media_requests` | none | What was asked of the request managers, each followed to where it is now. Members too. | `/media/requests` |
 | `media_ask` | `q: String?` | One search over what the house has and what can be asked for, with the button that asks. Members too. | `/media/ask[?q=]` |
+| `media_wanted` | `source: String`, `item: String` | One title of a request manager (`movie-<id>` or `tv-<id>`), with the seasons and the subtitle to choose before asking for it. Members too. | `/media/ask/{source}/{item}` |
 | `conversation` | `inbox: String`, `conversation: String` | One conversation of the reader's own inbox: its messages, mark read, reply ([ADR 32](../adr/0032-outbox-and-section-buttons.md)). | `/messages/{inbox}/thread?conversation=` |
 | `study_deck` | `deck: u64` | One of the reader's decks: what is due, add a card, remove it. | `/study/decks/{deck}` |
 | `study_review` | `deck: u64`, `card: u64?` | Reviewing: the next due card's front; with `card`, its answer and the grades. | `/study/decks/{deck}/review[?card=]` |
@@ -736,6 +738,7 @@ Tagged by `type`.
 | `number` | `min: Option<u64>`, `max: Option<u64>` | A whole number. | `<input type="number" step="1" inputmode="numeric">` with `min` and `max` |
 | `lines` | none | Several lines, one item on each (arguments, `NAME=value` pairs). | `<textarea>`, as wide as the form |
 | `choice` | `options: Vec<Choice>` | One of a few values. | `<select>`; a value that is none of the options shows as `–` |
+| `many` | `options: Vec<Choice>` | Any of a few values, none included: one text with those chosen separated by commas, such as `2,4`. A parameter of an action that is a list gets a list. | One `<input type="checkbox">` each; the server joins them |
 | `hidden` | none | A value sent back as it is, without showing it, such as a task's idempotency key. | `<input type="hidden">` |
 
 `Choice` is `{ "value": String, "label": String }`: what is sent and what a

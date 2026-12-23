@@ -714,7 +714,7 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot, following: Option<&Following
     {
         out.line("Not configured.");
     } else {
-        out.line("Read more with the tools media_find, media_title, media_requests, media_players and media_subtitles.");
+        out.line("Read more with the tools media_find, media_title, media_wanted, media_requests, media_players and media_subtitles.");
     }
     for item in following.iter().flat_map(|following| &following.items) {
         if item.state == Progress::Stuck {

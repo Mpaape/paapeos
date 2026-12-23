@@ -26,7 +26,7 @@ Your own messages map to `paapeos messages`, with a tab that lists your conversa
 
 The smart home maps to `paapeos home`, and has a tab of its own in the terminal interface, after the modules; a device's button acts from the tab (Enter, and a yes for what opens the house), and `paapeos home act` does the rest (dimming, temperatures) ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
 
-Films and series are asked for and played with the actions `media_request`, `media_subtitle` and `media_watch` (`paapeos actions run`), and read with the tools `media_find`, `media_title`, `media_requests`, `media_players` and `media_subtitles` (`paapeos call`, whose arguments are one JSON object). The television and the shell have their own screens for them.
+Films and series are asked for and played with the actions `media_request`, `media_request_cancel`, `media_subtitle` and `media_watch` (`paapeos actions run`), and read with the tools `media_find`, `media_title`, `media_wanted`, `media_requests`, `media_players` and `media_subtitles` (`paapeos call`, whose arguments are one JSON object). The television and the shell have their own screens for them.
 
 Installed apps, sections, events and notifications map to `paapeos app`, `paapeos sections`, `paapeos events` and `paapeos notifications`. The terminal interface does not manage them: it draws the modules, as before, and adds no action of its own. Each declared section the server lets the reader see is a tab after the modules': what it shows first (a personal section's data, [ADR 25](../adr/0025-personal-modules.md)), then its apps; a private one is not listed. The route where an installed app reads back what it was granted has no command: the app calls it, with its own secret.
 
@@ -64,6 +64,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/media/title/{source}/{item}` | `paapeos open` | TUI | Enter on a title of a library |
 | `GET` | `/media/requests` | `paapeos open` | TUI | Enter on the requests at the end of module **media**'s films |
 | `GET` | `/media/ask` | `paapeos open` | TUI | Enter on the search at the end of module **media**'s films |
+| `GET` | `/media/ask/{source}/{item}` | `paapeos open` | TUI | Enter on a title to ask for, in that search |
 | `GET` | `/updates` | `paapeos updates` | TUI | tab **updates** |
 | `GET` | `/updates/items/{*item}` | `paapeos updates show` | Gap | the tab lists the items; paapeos updates show opens one |
 | `GET` | `/monitoring` | `paapeos monitoring` | TUI | module **monitoring** |
@@ -297,6 +298,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/media/requests` | `paapeos call media_requests` | Gap | the television and the shell have their own screens; a command follows the requests |
 | `GET` | `/api/v1/media/search` | `paapeos call media_find` | Gap | the television and the shell have their own screens; a command finds what the house has and what can be asked for |
 | `POST` | `/api/v1/media/requests/{source}` | `paapeos actions run media_request` | Gap | the television and the shell have their own screens; a command asks for a title |
+| `GET` | `/api/v1/media/requests/{source}/title/{item}` | `paapeos call media_wanted` | Gap | the television and the shell have their own screens; a command reads the seasons of a title |
+| `DELETE` | `/api/v1/media/requests/{source}/{request}` | `paapeos actions run media_request_cancel` | Gap | the television and the shell have their own screens; a command takes a request back |
 | `GET` | `/api/v1/media/requests/{source}/picture/{item}` | — | Gap | the television request screen |
 | `GET` | `/api/v1/media/catalog` | — | Gap | the television catalogue and native media decoder |
 | `GET` | `/api/v1/media/home` | `paapeos call media_title` | Gap | the television and the shell have their own screens; a command reads the shelves |

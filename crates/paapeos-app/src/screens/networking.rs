@@ -403,12 +403,8 @@ fn builtin_speedtest_blocks(tx: &Texts, data: &BuiltinSpeedTest) -> Vec<Block> {
     if may_run {
         row.push(Cell::Command {
             label: tx.t("networking.run_now"),
-            command: Command::Call {
-                action: "networking_speedtest".to_string(),
-                arguments: serde_json::Map::new(),
-                confirm: Some(tx.t("networking.speedtest_confirm")),
-                then: None,
-            },
+            command: Command::call("networking_speedtest", serde_json::json!({}))
+                .confirmed(tx.t("networking.speedtest_confirm")),
         });
     }
     let note = status.history_error.clone().or_else(|| {

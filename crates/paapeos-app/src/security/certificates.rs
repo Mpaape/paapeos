@@ -264,7 +264,8 @@ impl Service {
             }
         }
         let _running = Running::new(handle, id);
-        held(&handle.asked).remove(id);
+        // Whoever asked while it was being looked at asked for this one.
+        let asked = held(&handle.asked).remove(id).or(asked);
 
         let failures = before.failures.saturating_add(1);
         let mut kept = Kept {

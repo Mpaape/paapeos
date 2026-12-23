@@ -131,6 +131,14 @@ pub async fn run(command: &AppCommand, json: bool, out: &mut dyn Write) -> Resul
             previous,
         } => {
             let (file, text) = read_manifest(path)?;
+            let there = into.join("index.json");
+            // Without it, every other app it lists would be lost in silence.
+            if previous.is_none() && there.exists() {
+                let there = there.display();
+                return Err(CliError::Usage(format!(
+                    "{there} is there already: give --previous {there} to keep the apps it lists, or remove it to begin a new index"
+                )));
+            }
             let previous = previous
                 .as_deref()
                 .map(|previous| {
@@ -149,7 +157,7 @@ pub async fn run(command: &AppCommand, json: bool, out: &mut dyn Write) -> Resul
             .map_err(|refusal| CliError::NotDone(format!("{}: {refusal}", file.display())))?;
             std::fs::create_dir_all(into)?;
             // The manifest first: the index never lists a file that is not there.
-            let files = [into.join(&written.file), into.join("index.json")];
+            let files = [into.join(&written.file), there];
             std::fs::write(&files[0], &written.text)?;
             std::fs::write(&files[1], &written.json)?;
             let files = files.map(|file| file.display().to_string());
@@ -798,8 +806,10 @@ impl Buttons {
             .map(|(id, undo)| {
                 Check::note(
                     format!("undo of {id}"),
+                    // A valid manifest declares it, so its button may come
+                    // once there is something to take back.
                     format!(
-                        "warning: \"{id}\" runs without a question because \"{undo}\" takes it back, and no screen read now has a button for \"{undo}\""
+                        "offered after a change: \"{undo}\" takes \"{id}\" back, which runs without a question, and no screen read now has a button for it"
                     ),
                 )
             })
@@ -1285,6 +1295,28 @@ mod tests {
 
         // GitHub's and the shell's own braces are left as they are.
         let release = text(&written, ".github/workflows/release.yml");
+        // The image that is run is the one that is pushed.
+        let image = |file: &str, before: &str| {
+            let (_, rest) = file.split_once(before).unwrap();
+            let (owner, name) = rest.split_once('/').unwrap();
+            let name = name.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'));
+            (owner.to_string(), name.map(String::from).next().unwrap())
+        };
+        assert_eq!(
+            image(release, "IMAGE=ghcr.io/"),
+            ("${GITHUB_REPOSITORY_OWNER,,}".into(), "my-notes".into())
+        );
+        assert_eq!(
+            image(text(&written, "deploy/compose.yaml"), "image: ghcr.io/"),
+            ("example-owner".into(), "my-notes".into())
+        );
+        // The index before this one is read with the job's token: without
+        // it a private repository says there is none.
+        let (_, step) = release.split_once("- name: The app's index").unwrap();
+        let (step, _) = step.split_once("- uses:").unwrap();
+        assert!(step.contains("GH_TOKEN: ${{ github.token }}"), "{step}");
+        assert!(step.contains("gh release download \"$latest\""), "{step}");
+        assert!(!step.contains("curl"), "{step}");
         assert!(release.contains("${{ matrix.arch }}") && release.contains("\"${previous[@]}\""));
         assert!(release.contains("--id my-notes --name \"My Notes\""));
         let version = format!("PAAPEOS_VERSION: \"{}\"", env!("CARGO_PKG_VERSION"));
@@ -1323,6 +1355,42 @@ mod tests {
             assert!(!text(&free, name).contains("Apache"), "{name}");
             assert_eq!(mark(text(&free, name)), None, "{name}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_index_is_not_written_over_one_that_was_not_read() {
+        let dir = std::env::temp_dir().join(format!("paapeos-app-index-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let out = dir.join("out");
+        for app in ["one", "two"] {
+            new(&dir.join(app), None, None, Files::Program).unwrap();
+        }
+        let index = async |app: &str, previous: Option<PathBuf>| {
+            let command = AppCommand::Index {
+                path: dir.join(app),
+                id: "home".into(),
+                name: "Home".into(),
+                base: "https://apps.example.org/files".into(),
+                out: out.clone(),
+                previous,
+            };
+            run(&command, false, &mut Vec::new()).await
+        };
+        let file = out.join("index.json");
+        index("one", None).await.unwrap();
+        let before = std::fs::read(&file).unwrap();
+        let refused = index("two", None).await.unwrap_err();
+        assert!(matches!(refused, CliError::Usage(_)), "{refused}");
+        assert!(refused.to_string().contains("--previous"), "{refused}");
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 2, "nothing more");
+        index("two", Some(file.clone())).await.unwrap();
+        let both = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            both.contains("\"one\"") && both.contains("\"two\""),
+            "{both}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -1600,7 +1668,7 @@ audit = { verb = "quest.reset" }
             ),
             "{said}"
         );
-        assert!(!said.contains("warning"), "{said}");
+        assert!(!said.contains("undo of"), "{said}");
 
         // None is left: each says why, and nothing takes a tick back.
         let (passed, said) = checked(|m| {
@@ -1626,7 +1694,7 @@ audit = { verb = "quest.reset" }
             "✗ button \"Done\" of screen today — dropped: the action has no parameter \"force\"",
             "dropped (2 times): \"app.other.tick\" is not an action this manifest declares",
             "✗ buttons — no button is left on any screen",
-            "warning: \"tick\" runs without a question",
+            "· undo of tick — offered after a change: \"untick\" takes \"tick\" back",
         ] {
             assert!(said.contains(line), "{line}\n{said}");
         }

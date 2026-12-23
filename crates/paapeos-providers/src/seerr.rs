@@ -10,19 +10,31 @@
 //! Overseerr 1.31.0 and Jellyseerr 1.3.0, `/imageproxy/tmdb/t/p/{size}/{file}`
 //! since Jellyseerr 2.6.0 and in every Seerr. Since Seerr 3.5.2 the proxy
 //! answers `404` until "Enable Image Caching" is on in its settings.
+//!
+//! What may be asked for is in the same details of a title, as the source of
+//! Overseerr 1.33 and Seerr 3 writes them (`server/models/Tv.ts`,
+//! `server/entity/MediaRequest.ts`): `seasons` with `seasonNumber`,
+//! `episodeCount` and `airDate`; `nextEpisodeToAir.airDate`; `releaseDate` of a
+//! film; and `mediaInfo` with the `status` of each season there is something
+//! of (`seasons`) and the requests that hold others (`requests`). `POST
+//! /api/v1/request` takes `seasons` as numbers or `"all"`, and `DELETE
+//! /api/v1/request/{id}` forgets a request and deletes no file: a download
+//! manager that was already told of the title keeps looking for it.
 
-use crate::http::{answer, base, capped_body, expect, json, secret, status_error, text};
+use crate::http::{answer, base, capped_body, expect, json, secret, send, status_error, text};
 use async_trait::async_trait;
 use futures::future::join_all;
 use paapeos_core::media_catalog::{
     picture_type, Picture, PictureKind, PICTURE_MAX, PICTURE_WIDTHS,
 };
-use paapeos_core::media_requests::{Asked, Availability, Kind, Match, Progress, Tracked};
+use paapeos_core::media_requests::{
+    Asked, Availability, Kind, Match, Progress, Season, Tracked, WantedTitle, Withdrawn,
+};
 use paapeos_core::model::{MediaRequest, Requests};
 use paapeos_core::ports::{ProviderError, ProviderResult, RequestProvider};
 use reqwest::Client;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -34,9 +46,11 @@ const TAKE: &str = "20";
 const FOLLOWED: &str = "50";
 /// Titles kept in memory before the cache starts over.
 const TITLE_CACHE: usize = 1000;
-/// How long a title without a poster is taken as having none: one that is
-/// not out yet gets it later.
-const NO_POSTER: Duration = Duration::from_secs(3600);
+/// How long what a title says is taken as read: one that is not out yet gets
+/// its poster later, and a series its next episode.
+const TITLE_TTL: Duration = Duration::from_secs(3600);
+/// The same, for which seasons of a series arrived.
+const ARRIVED_TTL: Duration = Duration::from_secs(60);
 
 /// What is kept of a title.
 #[derive(Clone)]
@@ -47,6 +61,12 @@ struct Known {
     /// The files of its pictures, as the server names them.
     poster: Option<String>,
     backdrop: Option<String>,
+    /// The day of a film's release or of a series' next episode.
+    date: Option<String>,
+    /// The seasons there is something of, with their status.
+    seasons: Vec<(u32, u64)>,
+    /// Whether the details were read: a search result has no next episode.
+    whole: bool,
     read: Instant,
 }
 
@@ -93,22 +113,52 @@ impl Seerr {
         json(request, "seerr").await
     }
 
-    /// What the server says of a film or series, asked once.
-    async fn title(&self, key: &str, kind: Kind, id: u64) -> ProviderResult<Known> {
-        if let Some(known) = self.titles.lock().await.get(&(kind, id)) {
-            if known.poster.is_some() || known.read.elapsed() < NO_POSTER {
+    /// What the server says of a film or series, asked at most once in
+    /// `every`. One that does not answer again is what it was.
+    async fn title(
+        &self,
+        key: &str,
+        kind: Kind,
+        id: u64,
+        every: Duration,
+    ) -> ProviderResult<Known> {
+        let before = self.titles.lock().await.get(&(kind, id)).cloned();
+        if let Some(known) = &before {
+            if known.whole && known.read.elapsed() < every {
                 return Ok(known.clone());
             }
         }
+        match self.details(key, kind, id).await {
+            Ok(details) => known(kind, &details)
+                .ok_or_else(|| ProviderError::Invalid("seerr: a title without a name".into())),
+            Err(error) => before.ok_or(error),
+        }
+    }
+
+    /// The details of a film or series, read now, and what is kept of them.
+    async fn details(&self, key: &str, kind: Kind, id: u64) -> ProviderResult<Value> {
         let path = format!("/api/v1/{}/{id}", path_of(kind));
-        let known = known(kind, &self.get(key, &path, &[]).await?)
-            .ok_or_else(|| ProviderError::Invalid("seerr: a title without a name".into()))?;
-        self.keep(kind, id, known.clone()).await;
-        Ok(known)
+        let details = self.get(key, &path, &[]).await?;
+        if let Some(known) = known(kind, &details) {
+            self.keep(kind, id, known).await;
+        }
+        Ok(details)
+    }
+
+    /// The details of a title that may be asked for, read now.
+    async fn askable(&self, key: &str, kind: Kind, id: u64) -> ProviderResult<Value> {
+        let details = self.details(key, kind, id).await?;
+        if details["id"].as_u64() != Some(id) || parse_title(&details).is_none() {
+            return Err(ProviderError::Invalid("unrecognised title".into()));
+        }
+        Ok(details)
     }
 
     async fn keep(&self, kind: Kind, id: u64, known: Known) {
         let mut titles = self.titles.lock().await;
+        if !known.whole && titles.get(&(kind, id)).is_some_and(|before| before.whole) {
+            return;
+        }
         if titles.len() >= TITLE_CACHE {
             titles.clear();
         }
@@ -164,13 +214,89 @@ fn known(kind: Kind, body: &Value) -> Option<Known> {
         Kind::Tv => "firstAirDate",
     };
     let file = |pointer| text(body, pointer).filter(|file| safe_picture(file));
+    let coming = match kind {
+        Kind::Movie => &body["releaseDate"],
+        Kind::Tv => &body["nextEpisodeToAir"]["airDate"],
+    };
     Some(Known {
         title: parse_title(body)?,
         year: year(&body[date]),
         poster: file("/posterPath"),
         backdrop: file("/backdropPath"),
+        date: day(coming),
+        seasons: with_something(body),
+        whole: body.get("mediaType").is_none(),
         read: Instant::now(),
     })
+}
+
+/// A calendar day as the server writes it, `2027-01-14`, with or without a
+/// time after it.
+fn day(date: &Value) -> Option<String> {
+    let day = date.as_str()?.get(..10)?;
+    let shaped = day.bytes().enumerate().all(|(at, byte)| match at {
+        4 | 7 => byte == b'-',
+        _ => byte.is_ascii_digit(),
+    });
+    shaped.then(|| day.to_owned())
+}
+
+fn season_number(item: &Value) -> Option<u32> {
+    u32::try_from(item["seasonNumber"].as_u64()?).ok()
+}
+
+fn list<'a>(value: &'a Value, name: &str) -> impl Iterator<Item = &'a Value> {
+    value
+        .get(name)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+}
+
+/// The seasons the server holds something of, with their status.
+fn with_something(details: &Value) -> Vec<(u32, u64)> {
+    list(&details["mediaInfo"], "seasons")
+        .filter_map(|season| Some((season_number(season)?, season["status"].as_u64()?)))
+        .collect()
+}
+
+/// The seasons of a series that have episodes, but the specials, each with
+/// where it is: what the server refuses is said to be on its way or there.
+fn seasons(details: &Value) -> Vec<Season> {
+    let held = with_something(details);
+    // A request that is over holds nothing more: the season's own status does.
+    let asked: HashSet<u32> = list(&details["mediaInfo"], "requests")
+        .filter(|request| {
+            request["is4k"].as_bool() != Some(true)
+                && matches!(request["status"].as_u64(), Some(1 | 2 | 4))
+        })
+        .flat_map(|request| list(request, "seasons").filter_map(season_number))
+        .collect();
+    list(details, "seasons")
+        .filter_map(|season| {
+            let number = season_number(season).filter(|number| *number > 0)?;
+            let episodes = season["episodeCount"]
+                .as_u64()
+                .and_then(|count| u32::try_from(count).ok());
+            if episodes == Some(0) {
+                return None;
+            }
+            let status = held.iter().find(|(held, _)| *held == number);
+            let state = match status.map(|(_, status)| *status) {
+                Some(5) => Availability::Available,
+                Some(4) => Availability::Partial,
+                Some(2 | 3 | 6) => Availability::Requested,
+                _ if asked.contains(&number) => Availability::Requested,
+                _ => Availability::Missing,
+            };
+            Some(Season {
+                number,
+                episodes,
+                date: day(&season["airDate"]),
+                state,
+            })
+        })
+        .collect()
 }
 
 /// One file name under `/` and nothing else: no other place, no query, no
@@ -266,7 +392,12 @@ impl RequestProvider for Seerr {
         let missing = || ProviderError::NotFound("seerr: no such picture".into());
         let size = size_of(picture, width).ok_or_else(missing)?;
         let key = secret(&self.key_file, "API key").await?;
-        let known = self.title(&key, kind, id).await?;
+        // A search result names its pictures: the title is not asked for then.
+        let kept = self.titles.lock().await.get(&(kind, id)).cloned();
+        let known = match kept.filter(|known| known.read.elapsed() < TITLE_TTL) {
+            Some(known) => known,
+            None => self.title(&key, kind, id, TITLE_TTL).await?,
+        };
         let file = match picture {
             PictureKind::Poster => known.poster,
             PictureKind::Backdrop => known.backdrop,
@@ -276,47 +407,142 @@ impl RequestProvider for Seerr {
     }
 
     async fn request_title(&self, kind: Kind, id: u64) -> ProviderResult<Availability> {
-        Ok(self.request_title_as(kind, id).await?.state)
+        Ok(self.request_title_as(kind, id, None).await?.state)
     }
 
-    async fn request_title_as(&self, kind: Kind, id: u64) -> ProviderResult<Asked> {
+    async fn request_title_as(
+        &self,
+        kind: Kind,
+        id: u64,
+        wanted: Option<&[u32]>,
+    ) -> ProviderResult<Asked> {
         // Serialise the read-before-write check on this source. Repeated taps
         // cannot both observe the title missing before the first POST.
         let _guard = self.submission.lock().await;
         let key = secret(&self.key_file, "API key").await?;
-        let path = format!("/api/v1/{}/{id}", path_of(kind));
-        let details = self.get(&key, &path, &[]).await?;
-        if details["id"].as_u64() != Some(id) || parse_title(&details).is_none() {
-            return Err(ProviderError::Invalid("unrecognised title".into()));
-        }
+        let details = self.askable(&key, kind, id).await?;
         let state = availability(&details)
             .ok_or_else(|| ProviderError::Unsupported("title unavailable for requests".into()))?;
-        if state != Availability::Missing {
-            // Nothing is sent: the request, if there is one, is another's.
-            return Ok(Asked {
-                state,
-                request: None,
-            });
-        }
+        let missing = match wanted {
+            None if state != Availability::Missing => {
+                return Ok(Asked {
+                    state,
+                    request: None,
+                })
+            }
+            None => None,
+            Some(wanted) => {
+                let there = seasons(&details);
+                let mut missing = Vec::new();
+                let mut state = Availability::Available;
+                for number in wanted {
+                    let season = there
+                        .iter()
+                        .find(|season| season.number == *number)
+                        .ok_or_else(|| ProviderError::NotFound("seerr: no such season".into()))?;
+                    match season.state {
+                        Availability::Missing => missing.push(*number),
+                        Availability::Requested => state = Availability::Requested,
+                        Availability::Partial if state == Availability::Available => {
+                            state = Availability::Partial;
+                        }
+                        _ => {}
+                    }
+                }
+                if missing.is_empty() {
+                    return Ok(Asked {
+                        state,
+                        request: None,
+                    });
+                }
+                Some(missing)
+            }
+        };
         let request = self
             .client
             .post(format!("{}/api/v1/request", self.url))
             .header("X-Api-Key", key)
-            .json(&submission(kind, id));
+            .json(&submission(kind, id, missing.as_deref()));
         let receipt = json(request, "seerr").await?;
-        let made = receipt["id"]
+        let request = receipt["id"]
             .as_u64()
             .filter(|_| matches!(receipt["status"].as_u64(), Some(1 | 2 | 5)))
             .ok_or_else(|| ProviderError::Invalid("request not confirmed".into()))?;
         Ok(Asked {
             state: Availability::Requested,
-            request: Some(made.to_string()),
+            request: Some(request.to_string()),
         })
+    }
+
+    fn tells_titles(&self) -> bool {
+        true
+    }
+
+    async fn wanted_title(&self, kind: Kind, id: u64) -> ProviderResult<WantedTitle> {
+        let key = secret(&self.key_file, "API key").await?;
+        let details = self.askable(&key, kind, id).await?;
+        let missing = || ProviderError::NotFound("seerr: no such title".into());
+        let state = availability(&details).ok_or_else(missing)?;
+        let known = known(kind, &details).ok_or_else(missing)?;
+        let imdb = text(&details, "/externalIds/imdbId")
+            .or_else(|| text(&details, "/imdbId"))
+            .filter(|id| !id.is_empty());
+        Ok(WantedTitle {
+            id,
+            kind,
+            title: known.title,
+            year: known.year,
+            summary: summary(&details),
+            state,
+            tvdb: details["externalIds"]["tvdbId"]
+                .as_u64()
+                .filter(|tvdb| kind == Kind::Tv && *tvdb > 0),
+            imdb,
+            date: known.date,
+            seasons: if kind == Kind::Tv {
+                seasons(&details)
+            } else {
+                Vec::new()
+            },
+            poster: known.poster.is_some(),
+            picture: None,
+        })
+    }
+
+    fn withdraws(&self) -> bool {
+        true
+    }
+
+    async fn withdraw(&self, request: &str) -> ProviderResult<Withdrawn> {
+        // Only ever a number in the path, whatever was asked for.
+        let id: u64 = request
+            .parse()
+            .map_err(|_| ProviderError::NotFound("seerr: no such request".into()))?;
+        let key = secret(&self.key_file, "API key").await?;
+        let path = format!("/api/v1/request/{id}");
+        let item = self.get(&key, &path, &[]).await?;
+        let asked = tracked(&item).filter(|found| found.id == id.to_string());
+        let open = asked.is_some_and(|mut found| {
+            if found.state == Progress::Partial && item["is4k"].as_bool() != Some(true) {
+                let held = with_something(&serde_json::json!({ "mediaInfo": item["media"] }));
+                found.state = arrived(&found.seasons, &held);
+            }
+            found.state.is_open()
+        });
+        if !open {
+            return Ok(Withdrawn::Finished);
+        }
+        let request = self
+            .client
+            .delete(format!("{}{path}", self.url))
+            .header("X-Api-Key", key);
+        send(request, "seerr").await?;
+        Ok(Withdrawn::Done)
     }
 
     async fn title_name(&self, kind: Kind, id: u64) -> ProviderResult<String> {
         let key = secret(&self.key_file, "API key").await?;
-        Ok(self.title(&key, kind, id).await?.title)
+        Ok(self.title(&key, kind, id, TITLE_TTL).await?.title)
     }
 
     async fn requests(&self) -> ProviderResult<Requests> {
@@ -344,7 +570,7 @@ impl RequestProvider for Seerr {
                 _ => None,
             };
             let title = match (kind, found.tmdb_id) {
-                (Some(kind), Some(id)) => self.title(key, kind, id).await.ok(),
+                (Some(kind), Some(id)) => self.title(key, kind, id, TITLE_TTL).await.ok(),
                 _ => None,
             };
             MediaRequest {
@@ -368,18 +594,56 @@ impl RequestProvider for Seerr {
             )
             .await?;
         let key = key.as_str();
+        // The status of a 4K copy is another field: its seasons are not told.
+        let other: HashSet<String> = expect(list.get("results"), "seerr", "request")?
+            .iter()
+            .filter(|item| item["is4k"].as_bool() == Some(true))
+            .filter_map(|item| Some(item["id"].as_u64()?.to_string()))
+            .collect();
+        let other = &other;
         Ok(
             join_all(parse_tracked(&list)?.into_iter().map(|mut found| async {
-                if let Some(id) = found.tmdb {
-                    if let Ok(known) = self.title(key, found.kind, id).await {
-                        found.poster = known.poster.is_some();
-                        (found.title, found.year) = (known.title, known.year);
+                let Some(id) = found.tmdb else { return found };
+                // Part of a series arrived: which part, only its details say.
+                let part = found.state == Progress::Partial
+                    && found.kind == Kind::Tv
+                    && !found.seasons.is_empty()
+                    && !other.contains(&found.id);
+                let every = if part { ARRIVED_TTL } else { TITLE_TTL };
+                if let Ok(known) = self.title(key, found.kind, id, every).await {
+                    if part {
+                        found.state = arrived(&found.seasons, &known.seasons);
                     }
+                    found.poster = known.poster.is_some();
+                    found.date = known.date;
+                    (found.title, found.year) = (known.title, known.year);
                 }
                 found
             }))
             .await,
         )
+    }
+}
+
+/// Where an approved request for some seasons is, of a series the house has a
+/// part of: that part may be of other seasons.
+fn arrived(asked: &[u32], held: &[(u32, u64)]) -> Progress {
+    if asked.is_empty() || held.is_empty() {
+        return Progress::Partial;
+    }
+    let status = |number: &u32| held.iter().find(|(held, _)| held == number);
+    if asked
+        .iter()
+        .all(|number| matches!(status(number), Some((_, 5))))
+    {
+        Progress::Available
+    } else if asked
+        .iter()
+        .any(|number| matches!(status(number), Some((_, 4 | 5))))
+    {
+        Progress::Partial
+    } else {
+        Progress::Approved
     }
 }
 
@@ -392,12 +656,21 @@ fn year(date: &Value) -> String {
         .to_owned()
 }
 
-fn submission(kind: Kind, id: u64) -> Value {
+/// What asks for a title: of a series, `seasons` or all of them.
+fn submission(kind: Kind, id: u64, seasons: Option<&[u32]>) -> Value {
     let mut payload = serde_json::json!({"mediaType":kind, "mediaId":id});
     if kind == Kind::Tv {
-        payload["seasons"] = Value::String("all".into());
+        payload["seasons"] = match seasons {
+            Some(seasons) => serde_json::json!(seasons),
+            None => Value::String("all".into()),
+        };
     }
     payload
+}
+
+fn summary(item: &Value) -> String {
+    let overview = item["overview"].as_str().unwrap_or_default();
+    overview.chars().take(450).collect()
 }
 
 /// Unknown records are not requestable. A missing mediaInfo is expected
@@ -437,12 +710,7 @@ fn search_item(item: &Value) -> Option<Match> {
         kind,
         title: known.title,
         year: known.year,
-        summary: item["overview"]
-            .as_str()
-            .unwrap_or_default()
-            .chars()
-            .take(450)
-            .collect(),
+        summary: summary(item),
         state: availability(item)?,
         tmdb: Some(id),
         tvdb,
@@ -501,7 +769,8 @@ pub fn parse_requests(body: &Value) -> ProviderResult<Vec<FoundRequest>> {
 /// Reads `GET /api/v1/request` as requests to follow. A request's own
 /// `status` is 1 pending, 2 approved, 3 declined, 4 failed and 5 completed;
 /// its media's is 4 partly and 5 wholly available, 6 and 7 blocked or deleted.
-/// A 4K request reads the media's 4K status. Titles are `TMDB <id>` until the
+/// Of a series only some seasons are asked for, so a completed request is
+/// complete although others are missing. A 4K request reads the media's 4K status. Titles are `TMDB <id>` until the
 /// real ones are asked. A completed request whose media is gone again is left
 /// out, as is a record that says neither.
 ///
@@ -509,53 +778,59 @@ pub fn parse_requests(body: &Value) -> ProviderResult<Vec<FoundRequest>> {
 ///
 /// [`ProviderError::Invalid`] when the body has no `results` list.
 pub fn parse_tracked(body: &Value) -> ProviderResult<Vec<Tracked>> {
-    let number = |item: &Value, pointer: &str| item.pointer(pointer).and_then(Value::as_u64);
     Ok(expect(body.get("results"), "seerr", "request")?
         .iter()
-        .filter_map(|item| {
-            let kind = match text(item, "/type")
-                .or_else(|| text(item, "/media/mediaType"))?
-                .as_str()
-            {
-                "movie" => Kind::Movie,
-                "tv" => Kind::Tv,
-                _ => return None,
-            };
-            let media = if item["is4k"].as_bool() == Some(true) {
-                number(item, "/media/status4k")
-            } else {
-                number(item, "/media/status")
-            };
-            let state = match (number(item, "/status")?, media) {
-                (1, _) => Progress::Asked,
-                (3, _) => Progress::Declined,
-                (4, _) => Progress::Failed,
-                (2 | 5, Some(4)) => Progress::Partial,
-                (2, Some(5)) => Progress::Available,
-                (2, _) => Progress::Approved,
-                (5, Some(6 | 7)) => return None,
-                (5, _) => Progress::Available,
-                _ => return None,
-            };
-            let tmdb = number(item, "/media/tmdbId").filter(|id| *id > 0);
-            Some(Tracked {
-                id: number(item, "/id")?.to_string(),
-                kind,
-                title: tmdb.map_or_else(|| "?".to_string(), |id| format!("TMDB {id}")),
-                year: String::new(),
-                tmdb,
-                tvdb: number(item, "/media/tvdbId").filter(|id| *id > 0),
-                state,
-                // Who never chose a name is shown by their e-mail, which is
-                // not for the other people of the house.
-                asked_by: text(item, "/requestedBy/displayName")
-                    .or_else(|| text(item, "/requestedBy/username"))
-                    .filter(|name| !name.is_empty() && !name.contains('@')),
-                asked_at: text(item, "/createdAt"),
-                poster: false,
-            })
-        })
+        .filter_map(tracked)
         .collect())
+}
+
+fn tracked(item: &Value) -> Option<Tracked> {
+    let number = |pointer: &str| item.pointer(pointer).and_then(Value::as_u64);
+    let kind = match text(item, "/type")
+        .or_else(|| text(item, "/media/mediaType"))?
+        .as_str()
+    {
+        "movie" => Kind::Movie,
+        "tv" => Kind::Tv,
+        _ => return None,
+    };
+    let media = if item["is4k"].as_bool() == Some(true) {
+        number("/media/status4k")
+    } else {
+        number("/media/status")
+    };
+    let state = match (number("/status")?, media) {
+        (1, _) => Progress::Asked,
+        (3, _) => Progress::Declined,
+        (4, _) => Progress::Failed,
+        (2, Some(4)) => Progress::Partial,
+        (2, Some(5)) => Progress::Available,
+        (2, _) => Progress::Approved,
+        (5, Some(6 | 7)) => return None,
+        (5, _) => Progress::Available,
+        _ => return None,
+    };
+    let tmdb = number("/media/tmdbId").filter(|id| *id > 0);
+    let mut seasons: Vec<u32> = list(item, "seasons").filter_map(season_number).collect();
+    seasons.sort_unstable();
+    Some(Tracked {
+        id: number("/id")?.to_string(),
+        kind,
+        title: tmdb.map_or_else(|| "?".to_string(), |id| format!("TMDB {id}")),
+        year: String::new(),
+        tmdb,
+        tvdb: number("/media/tvdbId").filter(|id| *id > 0),
+        state,
+        // Who never chose a name is shown by their e-mail, which is
+        // not for the other people of the house.
+        asked_by: text(item, "/requestedBy/displayName")
+            .or_else(|| text(item, "/requestedBy/username"))
+            .filter(|name| !name.is_empty() && !name.contains('@')),
+        asked_at: text(item, "/createdAt"),
+        poster: false,
+        seasons,
+        date: None,
+    })
 }
 
 /// The title of `GET /api/v1/movie/{id}` (`title`) or `/api/v1/tv/{id}` (`name`).
@@ -567,6 +842,10 @@ pub fn parse_title(body: &Value) -> Option<String> {
 #[cfg(test)]
 #[path = "seerr/pictures_tests.rs"]
 mod pictures_tests;
+
+#[cfg(test)]
+#[path = "seerr/asking_tests.rs"]
+mod asking_tests;
 
 #[cfg(test)]
 mod tests {
@@ -600,11 +879,15 @@ mod tests {
     #[test]
     fn only_a_series_sends_the_seasons_field() {
         assert_eq!(
-            submission(Kind::Tv, 7),
+            submission(Kind::Tv, 7, None),
             serde_json::json!({"mediaId":7,"mediaType":"tv","seasons":"all"})
         );
         assert_eq!(
-            submission(Kind::Movie, 8),
+            submission(Kind::Tv, 7, Some(&[2, 3])),
+            serde_json::json!({"mediaId":7,"mediaType":"tv","seasons":[2, 3]})
+        );
+        assert_eq!(
+            submission(Kind::Movie, 8, None),
             serde_json::json!({"mediaId":8,"mediaType":"movie"})
         );
     }
@@ -684,7 +967,8 @@ mod tests {
             [
                 ("48", Progress::Asked),
                 ("47", Progress::Approved),
-                ("46", Progress::Partial),
+                // Every season asked for arrived; others are missing.
+                ("46", Progress::Available),
                 ("45", Progress::Available),
                 ("44", Progress::Declined),
                 ("43", Progress::Failed),
@@ -693,6 +977,11 @@ mod tests {
                 ("42", Progress::Available),
             ]
         );
+        assert_eq!(found[2].seasons, [2, 3]);
+        let mut going_on = fixture("followed");
+        going_on["results"][2]["status"] = 2.into();
+        let going_on = parse_tracked(&going_on).unwrap();
+        assert_eq!(going_on[2].state, Progress::Partial);
         assert_eq!(found[0].kind, Kind::Tv);
         assert_eq!((found[0].tmdb, found[0].tvdb), (Some(1399), Some(121_361)));
         assert_eq!((found[1].tmdb, found[1].tvdb), (Some(603), None));

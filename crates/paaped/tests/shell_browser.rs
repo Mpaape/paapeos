@@ -456,6 +456,46 @@ impl Browser {
         }
     }
 
+    /// Presses Enter in a field, which sends its form.
+    fn enter(&mut self) {
+        for (kind, text) in [("keyDown", "\r"), ("keyUp", "")] {
+            self.call(
+                "Input.dispatchKeyEvent",
+                serde_json::json!({
+                    "type": kind, "key": "Enter", "code": "Enter", "text": text,
+                    "windowsVirtualKeyCode": 13,
+                }),
+            );
+        }
+    }
+
+    /// Touches the screen once, at this point.
+    fn tap(&mut self, x: f64, y: f64) {
+        for (kind, points) in [
+            ("touchStart", serde_json::json!([{ "x": x, "y": y }])),
+            ("touchEnd", serde_json::json!([])),
+        ] {
+            self.call(
+                "Input.dispatchTouchEvent",
+                serde_json::json!({ "type": kind, "touchPoints": points }),
+            );
+        }
+    }
+
+    /// Answers what the page asks of these addresses with [`Browser::held`],
+    /// or lets everything through again.
+    fn hold(&mut self, patterns: &[&str]) {
+        self.call("Fetch.disable", serde_json::json!({}));
+        if patterns.is_empty() {
+            return;
+        }
+        let patterns: Vec<_> = patterns
+            .iter()
+            .map(|pattern| serde_json::json!({ "urlPattern": pattern }))
+            .collect();
+        self.call("Fetch.enable", serde_json::json!({ "patterns": patterns }));
+    }
+
     fn type_text(&mut self, text: &str) {
         self.call("Input.insertText", serde_json::json!({"text": text}));
     }
@@ -1011,6 +1051,338 @@ fn walk_failures(browser: &mut Browser, base: &str, size: &str) {
     );
 }
 
+/// A browser that opens paapeOS for the first time while a proxy answers
+/// 502: it has no words for failures yet.
+fn walk_first_failures(browser: &mut Browser, base: &str, size: &str) {
+    let first = |browser: &mut Browser| {
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        // Forgotten once they came, not before.
+        browser.wait_for("the words", "window.paapeosShell.failures()");
+        browser.eval("localStorage.removeItem('paapeos.shell.failures')");
+        browser.held = (502, "<h1>Bad Gateway</h1>");
+        browser.hold(&["*/api/v1/*"]);
+        browser.open(&format!("{base}/shell?first"));
+        home(browser);
+        assert_eq!(
+            browser.eval("window.paapeosShell.failures()"),
+            serde_json::Value::Null
+        );
+    };
+    // Only what the window asks fails: it waits for the words, and says it.
+    first(browser);
+    browser.hold(&["*/api/v1/ui/*"]);
+    browser.eval("window.paapeosShell.open('module:network', null, null)");
+    browser.wait_for(
+        "the failure in words, with what to do",
+        "document.querySelector('#wins .fail[data-kind=\"service\"] [data-do=\"retry\"]')",
+    );
+    browser.hold(&[]);
+    browser.only_this_went_wrong(&format!("{size}: a first visit, a service"), "502");
+
+    // Everything fails: one line, and it is over by itself.
+    first(browser);
+    browser.eval("window.paapeosShell.open('module:network', null, null)");
+    browser.wait_for(
+        "that it failed",
+        "(p => p && p.textContent === window.paapeosShell.T.failed)(document.querySelector('#wins .wb > p[role=\"alert\"]'))",
+    );
+    browser.hold(&[]);
+    browser.wait_for(
+        "the window by itself",
+        "document.querySelector('#wins .wb .scr')",
+    );
+    browser.only_this_went_wrong(&format!("{size}: a first visit"), "502");
+}
+
+/// The phone's way back, one step at a time: a view in a window, a secret
+/// nobody took, a notice that leads somewhere, a view that failed, and an
+/// answer that never comes.
+fn walk_back(browser: &mut Browser, base: &str) {
+    // A tab holds 50 steps, and past them the browser drops first the pages
+    // nobody touched, as those of this walk: it starts with none.
+    browser.call("Page.resetNavigationHistory", serde_json::json!({}));
+    let back = |browser: &mut Browser| {
+        browser.eval("history.back()");
+    };
+    let start = |browser: &mut Browser, open: &str| {
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        open_window(browser, open);
+        browser.wait_for(open, "document.querySelector('#wins .wb .scr')");
+    };
+    // Nothing of the shell's is left in the history once it is all closed.
+    let closed = |browser: &mut Browser, what: &str| {
+        browser.wait_for(
+            what,
+            "!document.querySelector('#wins > *') && !document.querySelector('#layers > *') && history.state === null && location.pathname === '/shell'",
+        );
+    };
+    let views = "window.paapeosShell.window.W.values().next().value.views.length";
+    let card = "#wins .wb .card[data-kind='topology']";
+
+    start(browser, "module:infra");
+    browser.click("a view in the window", card);
+    browser.wait_for("the view", &format!("{views} === 2"));
+    back(browser);
+    browser.wait_for(
+        "the view under it",
+        &format!("{views} === 1 && document.querySelector(\"{card}\")"),
+    );
+    back(browser);
+    closed(browser, "the window closed");
+
+    // The second view fails: back leaves the failure, not the window.
+    browser.held = (502, "no answer from the service");
+    start(browser, "module:infra");
+    browser.hold(&["*/api/v1/ui/open*"]);
+    browser.click("a view that fails", card);
+    browser.wait_for("the failure", "document.querySelector('#wins .fail')");
+    back(browser);
+    browser.wait_for(
+        "the view under the failure",
+        &format!("!document.querySelector('#wins .fail') && document.querySelector(\"{card}\")"),
+    );
+    back(browser);
+    closed(browser, "the window closed after a failure");
+    browser.hold(&[]);
+    browser.only_this_went_wrong("back from a failure", "502");
+
+    // A secret is asked about before it is left, and then it is gone.
+    start(browser, "place:enrolment_form");
+    browser.click("creating the code", "#wins .wb form button[type='submit']");
+    let secret = "document.querySelector('#wins .wb .secret pre')";
+    browser.wait_for("the secret", secret);
+    let text = browser.eval(&format!("{secret}.textContent.trim()"));
+    for answer in ["[...document.querySelectorAll('#wins .leave .btn')].find(b => !b.classList.contains('danger'))", "document.querySelector('#wins .leave .btn.danger')"] {
+        back(browser);
+        browser.wait_for("the question before leaving a secret", answer);
+        assert_eq!(browser.eval(&format!("!!{secret}")), true, "a secret was left unasked");
+        browser.eval(&format!("{answer}.click()"));
+        browser.wait_for("the answer taken", "!document.querySelector('#wins .leave')");
+    }
+    browser.wait_for("the secret gone", &format!("!{secret}"));
+    let kept = format!(
+        "[document.documentElement.outerHTML, JSON.stringify(history.state), ...Object.values(localStorage), ...Object.values(sessionStorage)].some(t => t && t.includes({text}))"
+    );
+    assert_eq!(browser.eval(&kept), false, "something keeps the secret");
+    if browser.eval("!!document.querySelector('#wins > *')") == true {
+        back(browser);
+    }
+    closed(browser, "the window of the secret closed");
+
+    // The notice's window takes the step of the list it was in.
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.click("the bell", "#b-bell");
+    browser.wait_for("the notices", "document.querySelector('#layers .nl .n')");
+    // The task's may be past the newest five.
+    browser.eval("if (!document.querySelector('#layers button.n')) document.querySelector('#layers .nl .lnk')?.click()");
+    browser.click("a notice that leads somewhere", "#layers button.n");
+    browser.wait_for("its window", "document.querySelector('#wins .wb .scr')");
+    back(browser);
+    closed(browser, "the notice's window closed");
+    browser.nothing_went_wrong("back on a phone");
+
+    // An answer that never comes: the page's own limit, reached at once.
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval(
+        "(() => { const real = window.fetch; window.limits = []; \
+         AbortSignal.timeout = ms => { window.limits.push(ms); return AbortSignal.abort(new DOMException('', 'TimeoutError')); }; \
+         window.fetch = (path, options) => options && options.signal && options.signal.aborted ? Promise.reject(options.signal.reason) : real(path, options); })()",
+    );
+    open_window(browser, "module:infra");
+    browser.wait_for(
+        "that it took too long",
+        "document.querySelector('#wins .fail[data-kind=\"slow\"]')",
+    );
+    assert_eq!(
+        browser.eval("window.limits.includes(45000)"),
+        true,
+        "a window waits 45 seconds"
+    );
+}
+
+/// The search forms of the shell: what is typed and Enter open the place with
+/// those words; and what can be asked for there is asked for without red.
+fn walk_searches(browser: &mut Browser, base: &str) {
+    let search = |browser: &mut Browser, open: &str, field: &str, words: &str| {
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        open_window(browser, open);
+        let input = format!("document.querySelector('#wins .wb input[name=\"{field}\"]')");
+        browser.wait_for("the search form", &input);
+        browser.eval(&format!("window.old = {input}; window.old.focus()"));
+        browser.type_text(words);
+        browser.enter();
+        browser.wait_for(
+            "the place with the words asked for",
+            &format!("{input} && {input} !== window.old && {input}.value === '{words}' && document.querySelector('#wins .wb .scr')"),
+        );
+        browser.nothing_went_wrong(&format!("the search of {open}"));
+    };
+    search(browser, "section:games", "search", "sonic");
+    search(browser, "place:media_requests", "q", "matrix");
+    browser.click("asking for a title", "#wins .wb td button.btn");
+    browser.wait_for(
+        "its question",
+        "document.querySelector('#wins .wb .confirm .cq')",
+    );
+    let plain = browser.eval(
+        "(q => !q.querySelector('.danger, .note') && q.querySelector('.btn.acc').textContent === q.parentElement.querySelector(':scope > .btn').textContent)(document.querySelector('#wins .wb .confirm'))",
+    );
+    assert_eq!(
+        plain, true,
+        "asking for a title warns as if it ended something"
+    );
+    browser.shot("searches-ask");
+    browser.nothing_went_wrong("asking for a title");
+}
+
+/// Two taps at one point of a phone's screen: the second lands on what the
+/// first brought under the finger, and sends nothing.
+fn walk_double_tap(browser: &mut Browser, base: &str) {
+    for gap in [150, 700] {
+        browser.open(&format!("{base}/shell?gap={gap}"));
+        home(browser);
+        // The section's screen leads to a list of things to do, both answered
+        // here: one that is done leaves it, and the next takes its place.
+        browser.eval(
+            "(() => { const real = window.fetch; window.ran = []; window.left = ['a', 'b', 'c']; \
+             const answer = body => Promise.resolve(new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })); \
+             const list = () => ({ title: 'To do', blocks: [{ type: 'table', title: '', columns: [{ label: 'What' }, { label: '' }], \
+               rows: window.left.map(id => [{ type: 'text', text: id }, { type: 'command', label: 'Done', command: { action: 'call', id: 'app.todo.done', arguments: { id } } }]) }] }); \
+             const door = { title: 'Home', blocks: [{ type: 'table', title: '', columns: [{ label: 'What' }], \
+               rows: [[{ type: 'open', text: 'To do', target: { kind: 'notifications' } }]] }] }; \
+             window.fetch = (path, options) => { \
+               if (String(path).endsWith('/sections/home/screen')) return answer(door); \
+               if (String(path).endsWith('/api/v1/ui/open')) return answer(list()); \
+               if (!String(path).endsWith('/api/v1/commands')) return real(path, options); \
+               const id = JSON.parse(options.body).command.arguments.id; \
+               window.ran.push(id); window.left = window.left.filter(x => x !== id); \
+               return answer({ outcome: 'screen', screen: { title: 'Done', blocks: [{ type: 'notice', tone: 'good', title: '', text: 'Done' }] } }); }; })()",
+        );
+        open_window(browser, "section:home");
+        let door = "document.querySelector('#wins .wb th button')";
+        let button = "document.querySelector('#wins .wb td button')";
+        let point = |browser: &mut Browser, of: &str| {
+            let at = browser.eval(&format!(
+                "(r => [r.left + r.width / 2, r.top + r.height / 2])({of}.getBoundingClientRect())"
+            ));
+            (at[0].as_f64().expect("x"), at[1].as_f64().expect("y"))
+        };
+        let ran = |browser: &mut Browser| browser.eval("window.ran.join()");
+        browser.wait_for("what leads to the list", door);
+        // What opens finishes moving first: the taps go to a point.
+        browser.wait_for(
+            "the window at rest",
+            "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)",
+        );
+        // The first tap leads to a view, and brings its button there.
+        let (x, y) = point(browser, door);
+        browser.tap(x, y);
+        browser.wait_for("the first thing to do", button);
+        let (x, y) = point(browser, button);
+        browser.tap(x, y);
+        assert_eq!(ran(browser), "", "a tap on what just came");
+        std::thread::sleep(Duration::from_secs(1));
+        let first = Instant::now();
+        browser.tap(x, y);
+        browser.wait_for(
+            "the next one in its place",
+            "document.querySelectorAll('#wins .wb td button').length === 2",
+        );
+        let wait = Duration::from_millis(gap).saturating_sub(first.elapsed());
+        std::thread::sleep(wait);
+        browser.tap(x, y);
+        assert_eq!(ran(browser), "a", "{gap} ms apart");
+        // The keyboard is not held back, and a later tap is meant.
+        std::thread::sleep(Duration::from_secs(1));
+        browser.tap(x, y);
+        browser.wait_for("the tap that was meant", "window.ran.join() === 'a,b'");
+        browser.wait_for(
+            "the last one in its place",
+            "document.querySelectorAll('#wins .wb td button').length === 1",
+        );
+        browser.eval(&format!("{button}.focus()"));
+        browser.enter();
+        browser.wait_for("the key pressed at once", "window.ran.join() === 'a,b,c'");
+        browser.nothing_went_wrong(&format!("two taps {gap} ms apart"));
+    }
+}
+
+/// The page a phone opens to join the pool: its token goes from the address
+/// to the line, and stays with the tab.
+fn walk_phone_enrolment(browser: &mut Browser, base: &str) {
+    let token = format!(
+        "paapeos_enrol_{}",
+        "0123456789abcdefghijklmnopqrstuvwxyzABCDEFG"
+    );
+    let ready = "document.readyState === 'complete' && document.querySelector('[data-phone]')";
+    let shown = "[document.querySelector('[data-phone] code').textContent.includes('{token}'), !document.querySelector('[data-phone] button').disabled, document.querySelector('[data-phone-missing]').hidden, location.href]"
+        .replace("{token}", &token);
+    let page = format!("{base}/pool/phone");
+    browser.open("about:blank");
+    browser.wait_for("a blank page", "location.href === 'about:blank'");
+    browser.requests.clear();
+
+    browser.open(&format!("{page}#paapeos_enrol_short"));
+    browser.wait_for("the page", ready);
+    assert_eq!(
+        browser.eval(&shown),
+        serde_json::json!([false, false, false, page])
+    );
+    // Another code in the same tab changes the fragment alone.
+    browser.eval(&format!("location.hash = '{token}'"));
+    let filled = serde_json::json!([true, true, true, page]);
+    browser.wait_for("the token in the line", &format!("{ready} && ({shown})[0]"));
+    assert_eq!(browser.eval(&shown), filled);
+    browser.shot("phone-enrolment");
+
+    browser.eval("window.old = true");
+    browser.call("Page.reload", serde_json::json!({}));
+    browser.wait_for("the page again", &format!("!window.old && {ready}"));
+    assert_eq!(browser.eval(&shown), filled, "after a reload");
+    for lang in ["es", "en"] {
+        browser.click("another language", &format!("a[href='/lang/{lang}']"));
+        browser.wait_for(
+            "the page in it",
+            &format!("document.documentElement.lang === '{lang}' && {ready}"),
+        );
+        assert_eq!(browser.eval(&shown), filled, "in {lang}");
+    }
+    // One of another shape does not take its place, and it ends in time.
+    browser.eval("window.old = true; location.hash = 'paapeos_enrol_\"; rm'");
+    browser.wait_for("the page once more", &format!("!window.old && {ready}"));
+    assert_eq!(
+        browser.eval(&shown),
+        filled,
+        "after a token of another shape"
+    );
+    browser.eval(&format!(
+        "window.old = true; sessionStorage.setItem('paapeos.enrolment', JSON.stringify({{ token: '{token}', seen: Date.now() - 901000 }}))"
+    ));
+    browser.call("Page.reload", serde_json::json!({}));
+    browser.wait_for(
+        "the page after 15 minutes",
+        &format!("!window.old && {ready}"),
+    );
+    assert_eq!(
+        browser.eval(&shown),
+        serde_json::json!([false, false, false, page])
+    );
+    assert_eq!(
+        browser.eval("sessionStorage.getItem('paapeos.enrolment')"),
+        serde_json::Value::Null
+    );
+    assert!(!browser.requests.is_empty(), "the page was asked for");
+    for request in &browser.requests {
+        assert!(!request.contains(&token), "{request}");
+    }
+    browser.nothing_went_wrong("the page of a phone that joins the pool");
+}
+
 /// Signs in with `token` as a person does, whoever was signed in before, and
 /// goes to the shell: the overview at `/` is not for members.
 fn sign_in(browser: &mut Browser, base: &str, token: &str) {
@@ -1159,6 +1531,46 @@ fn walk_member(browser: &mut Browser, base: &str, size: &str, phone: bool, own: 
     browser.nothing_went_wrong(&format!("{size}: search"));
 }
 
+/// A series asked for season by season, and a request that can be taken back.
+fn walk_requests(browser: &mut Browser, base: &str, size: &str) {
+    let step = |browser: &mut Browser, name: &str, condition: &str| {
+        browser.wait_for(name, condition);
+        let wide = browser.eval(
+            "[document.documentElement, document.querySelector('#wins .wb')].some(e => e.scrollWidth > e.clientWidth + 1)",
+        );
+        assert_eq!(wide, false, "{size}: {name} is wider than its window");
+        browser.shot(&format!("{size}-requests-{name}"));
+    };
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    open_window(browser, "place:media_requests");
+    step(
+        browser,
+        "list",
+        "document.querySelector('#wins .c-row .cw > .btn')",
+    );
+    browser.click("cancelling", "#wins .c-row .cw > .btn");
+    step(
+        browser,
+        "question",
+        "document.querySelector('#wins .cw .confirm').textContent.includes('is not deleted')",
+    );
+    browser.click("not now", "#wins .cw .confirm .btn:not(.danger)");
+    browser.eval(
+        "document.querySelector('#wins input[name=q]').value = 'series'; document.querySelector('#wins .frm button').click()",
+    );
+    browser.click("the series", "#wins .lnk[data-kind='media_wanted']");
+    step(
+        browser,
+        "seasons",
+        "document.querySelectorAll('#wins .many input[type=checkbox]:checked').length === 3",
+    );
+    browser.click("one season less", "#wins .many label:nth-of-type(2)");
+    let sent = browser.eval("document.querySelector('#wins input[name=seasons]').value");
+    assert_eq!(sent, "2,4", "{size}: the seasons chosen");
+    browser.nothing_went_wrong(&format!("{size}: asking for a series"));
+}
+
 /// The window of `open`, asked of the shell as its icon would.
 fn open_window(browser: &mut Browser, open: &str) {
     let open = serde_json::to_string(open).expect("a string");
@@ -1186,7 +1598,7 @@ fn walk_converter(browser: &mut Browser, base: &str, size: &str) {
         "document.querySelector('#wins .wb td .confirm .cq').textContent.startsWith('Turn off: Line filter?')",
     );
     assert_eq!(browser.eval(&is("On")), true, "changed before the answer");
-    browser.click("the answer yes", "#wins .wb td .confirm .btn.danger");
+    browser.click("the answer yes", "#wins .wb td .confirm .btn.acc");
     browser.wait_for("the filter, off", &is("Off"));
     browser.nothing_went_wrong(&format!("{size}: a filter changed"));
 
@@ -1204,7 +1616,7 @@ fn walk_converter(browser: &mut Browser, base: &str, size: &str) {
     browser.eval(&choose("960p"));
     browser.click(
         "the answer yes to the resolution",
-        "#wins .wb form > .confirm .btn.danger",
+        "#wins .wb form > .confirm .btn.acc",
     );
     browser.wait_for(
         "the resolution chosen last",
@@ -1215,7 +1627,7 @@ fn walk_converter(browser: &mut Browser, base: &str, size: &str) {
     browser.eval(&format!("({back}).click()"));
     browser.click(
         "the answer yes to a form",
-        "#wins .wb form > .confirm .btn.danger",
+        "#wins .wb form > .confirm .btn.acc",
     );
     browser.wait_for("the filter as it was", &is("On"));
     browser.shot(&format!("{size}-converter-back"));
@@ -1588,7 +2000,7 @@ fn walk_app_form(browser: &mut Browser) {
     );
     browser.eval(&write("p.title", "Maps"));
     let asked = "document.querySelector('#wins .wb .confirm .cq')";
-    let yes = "#wins .wb .confirm .btn.danger";
+    let yes = "#wins .wb .confirm .btn.acc";
     browser.click("the form's button", press);
     browser.wait_for(
         "the form's question",
@@ -1824,6 +2236,8 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     for (size, width, height, phone) in sizes {
         browser.emulate(width, height, phone, false);
         walk_failures(&mut browser, &lab.url, size);
+        walk_first_failures(&mut browser, &lab.url, size);
+        walk_requests(&mut browser, &lab.url, size);
         walk_converter(&mut browser, &lab.url, size);
         walk_sending(&mut browser, &lab.url, size, &lab.token);
         for dark in [false, true] {
@@ -1835,6 +2249,15 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     browser.emulate(1440, 900, false, false);
     walk_blocks(&mut browser, &lab.url, &lab.token);
     walk_chart(&mut browser, &lab.url, &lab.token, &app);
+
+    // What a finger does, after the walk that leaves a notice behind.
+    browser.emulate(390, 844, true, false);
+    sign_in(&mut browser, &lab.url, &lab.token);
+    walk_back(&mut browser, &lab.url);
+    walk_searches(&mut browser, &lab.url);
+    walk_phone_enrolment(&mut browser, &lab.url);
+    browser.emulate(360, 740, true, false);
+    walk_double_tap(&mut browser, &lab.url);
 }
 
 /// What sticks out of the screen on the page that is open, if anything: the

@@ -37,8 +37,8 @@ checks the manifest before it writes:
 | File | What |
 |---|---|
 | `Cargo.toml` | a workspace of its own, depending on `paapeos-app-sdk` from this release's git tag; the oldest Rust, the licence, no `unsafe` |
-| `paapeos-app.toml` | the manifest: identity, section, levels, one widget |
-| `src/main.rs` | the app: one screen, served by the SDK's router |
+| `paapeos-app.toml` | the manifest: identity, section, levels, one widget, two actions |
+| `src/main.rs` | the app: one screen that knows which person asks, and a button with the one that takes it back |
 | `.gitignore` | `/target` and the secret of `deploy/compose.yaml` |
 | `README.md` | what the app is, how to run, check and release it, and a heading for the open programs you looked at |
 | `AGENTS.md` | the rules for whoever changes it |
@@ -187,6 +187,9 @@ operator:
 ```sh
 paapeos app install --endpoint http://192.0.2.40:8080 --grant-action add --grant-notify
 ```
+
+`--grant-all` instead lists everything the app asks for and grants it after a
+yes.
 
 Write the secret it prints where `PAAPEOS_APP_SECRET_FILE` points. Then:
 

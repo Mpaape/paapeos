@@ -1,6 +1,6 @@
 use super::*;
 use paapeos_core::apps::{AppRecord, AppState, Grants, InstalledApp, LocalId, Manifest, Severity};
-use paapeos_core::model::{Health, Principal, Role};
+use paapeos_core::model::{Audience, Health, Principal, Role};
 use paapeos_core::ports::ManualClock;
 use paapeos_store::MemoryStore;
 use std::time::Duration;
@@ -531,6 +531,78 @@ async fn what_was_delivered_or_logged_is_read_by_the_rules_of_now() {
     assert_eq!(read("[apps.finance]\n").await, [1, 4]);
     let (one, unread) = notifier.list_for(&bo, "bo", true, 1).await.unwrap();
     assert_eq!((one.len(), unread), (1, 2));
+}
+
+/// `finance`, seen by who is in `audience`.
+fn installed_for(audience: Audience) -> AppRecord {
+    let mut record = installed(true, AppState::Enabled);
+    record.app.manifest.app.audience = audience;
+    record
+}
+
+/// What `name` reads in the log, and in their notification centre.
+async fn told(notifier: &Notifier, name: &str, role: Role) -> (Vec<u64>, Vec<u64>) {
+    let who = who(name, role);
+    let subject = Subject::person(&who);
+    let page = notifier.read(&subject, 0, 100).await.unwrap();
+    let (list, _) = notifier.list_for(&subject, name, false, 100).await.unwrap();
+    let mut notices: Vec<u64> = list.iter().map(|one| one.id).collect();
+    notices.reverse();
+    (page.events.iter().map(|e| e.seq).collect(), notices)
+}
+
+#[tokio::test]
+async fn an_app_that_is_gone_is_told_only_to_operators() {
+    let store = Arc::new(MemoryStore::default());
+    let bus = bus(&store, 1000, 4).await;
+    let notifier = house(&store, &bus, "").await;
+    // The roster does not know `guest`.
+    for name in ["bo", "ops", "guest"] {
+        let topics = vec![Topic::Health, Topic::Apps];
+        notifier.subscribe(name, topics).await.unwrap();
+    }
+    let app = installed_for(Audience::Operator);
+    let (id, revision) = (app.app.manifest.app.id.clone(), app.app.revision);
+    store.put_app(app, None).await.unwrap();
+    bus.publish(down("app:finance")).await.unwrap();
+    notifier.catch_up().await.unwrap();
+    assert!(store.remove_app(&id, revision).await.unwrap());
+    let actor = "ops".to_string();
+    bus.publish(EventKind::AppRemoved { app: id, actor })
+        .await
+        .unwrap();
+    notifier.catch_up().await.unwrap();
+
+    let all = (vec![1, 2], vec![1, 2]);
+    assert_eq!(told(&notifier, "ops", Role::Operator).await, all);
+    let nothing = (Vec::new(), Vec::new());
+    assert_eq!(told(&notifier, "bo", Role::Viewer).await, nothing);
+    // Sent while it was installed; its removal is not.
+    assert_eq!(unread_ids(&notifier, "guest").await, [1]);
+
+    // A rule that still names it decides, as before.
+    notifier.set_access(toml::from_str("[apps.finance.people]\nbo = \"discover\"\n").unwrap());
+    assert_eq!(told(&notifier, "bo", Role::Viewer).await.0, [1, 2]);
+    assert!(told(&notifier, "ops", Role::Operator).await.0.is_empty());
+}
+
+#[tokio::test]
+async fn an_app_that_is_installed_is_told_to_its_audience() {
+    let store = Arc::new(MemoryStore::default());
+    let bus = bus(&store, 1000, 4).await;
+    let notifier = house(&store, &bus, "").await;
+    for name in ["bo", "kid", "guest"] {
+        let topics = vec![Topic::Health];
+        notifier.subscribe(name, topics).await.unwrap();
+    }
+    let app = installed_for(Audience::Viewer);
+    store.put_app(app, None).await.unwrap();
+    bus.publish(down("app:finance")).await.unwrap();
+    notifier.catch_up().await.unwrap();
+    let both = (vec![1], vec![1]);
+    assert_eq!(told(&notifier, "bo", Role::Viewer).await, both);
+    assert_eq!(unread_ids(&notifier, "guest").await, [1]);
+    assert!(unread_ids(&notifier, "kid").await.is_empty());
 }
 
 #[tokio::test]

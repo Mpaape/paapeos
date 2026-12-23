@@ -122,7 +122,8 @@ fn kind_of(block: &Block) -> Option<BlockKind> {
 /// `command` as the core sends it, when the app may name it on this screen:
 /// a call of one of its own declared actions, that this reader may run, with
 /// arguments that match their declaration. With it, that declaration, for the
-/// words around it. The question is the core's; where the app wanted to go
+/// words around it. The question is the core's, and whether it is a
+/// danger the declaration's; where the app wanted to go
 /// afterwards is dropped. A question that names what a form still asks for is
 /// the one made of the label: the values are in the form, above it.
 pub(super) fn own_call<'a>(
@@ -149,6 +150,7 @@ pub(super) fn own_call<'a>(
         action: action.clone(),
         arguments,
         confirm,
+        danger: declared.danger,
         then: None,
     };
     Some((declared, call))
@@ -298,6 +300,8 @@ fn card(card: Card) -> Card {
         url: card.url.as_deref().and_then(web),
         module: None,
         target: None,
+        // An app's buttons are cells of a table.
+        command: None,
         action: card.action.and_then(|action| {
             web(&action.url).map(|url| Action {
                 label: clean_to(&action.label, 120),

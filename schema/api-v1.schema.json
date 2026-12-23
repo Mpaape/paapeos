@@ -774,6 +774,17 @@
           ],
           "description": "A button inside the card."
         },
+        "command": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CardCommand"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A button beside the card that asks for something about it. A front end\nthat does not know it draws the card alone."
+        },
         "eyebrow": {
           "description": "A short label above the title: a category, a kind, a severity.",
           "type": [
@@ -867,6 +878,24 @@
         "title",
         "lines",
         "meters"
+      ],
+      "type": "object"
+    },
+    "CardCommand": {
+      "description": "A button of a card that asks the server to carry out an action, as a\n[`Cell::Command`] does.",
+      "properties": {
+        "command": {
+          "$ref": "#/$defs/Command",
+          "description": "What pressing it asks for."
+        },
+        "label": {
+          "description": "What the button says.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "command"
       ],
       "type": "object"
     },
@@ -1413,6 +1442,10 @@
                 "string",
                 "null"
               ]
+            },
+            "danger": {
+              "description": "Whether it ends something that is not easily put back: a front\nend then draws its question as a warning. The question is asked\neither way. Nothing else depends on it, and the server does not\nread it back.",
+              "type": "boolean"
             },
             "id": {
               "description": "The action's id; `id` in JSON, since `action` names the command.",
@@ -2147,6 +2180,27 @@
             },
             "type": {
               "const": "choice",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "options"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any of a few values: none, one or several. What it holds, and what is\nsent, is one text with the values chosen separated by commas.",
+          "properties": {
+            "options": {
+              "description": "The values, in order; none of them has a comma.",
+              "items": {
+                "$ref": "#/$defs/Choice"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "many",
               "type": "string"
             }
           },
@@ -3558,7 +3612,7 @@
           "type": "object"
         },
         {
-          "description": "Trust this device: the house's authority and the one right step for\nthe reader's system (ADR 33).",
+          "description": "Trust this house: the house's authority and the one right step for\nthe reader's system (ADR 33).",
           "properties": {
             "kind": {
               "const": "trust",
@@ -3613,6 +3667,29 @@
           },
           "required": [
             "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One title of a request manager, with what can be chosen before asking\nfor it: its seasons, and the language of a subtitle (ADR 64).",
+          "properties": {
+            "item": {
+              "description": "The title in it: `movie-<id>` or `tv-<id>`.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "media_wanted",
+              "type": "string"
+            },
+            "source": {
+              "description": "The request manager.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "item"
           ],
           "type": "object"
         },

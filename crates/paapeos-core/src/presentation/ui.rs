@@ -411,6 +411,12 @@ pub enum Command {
         /// (ADR 32). An action that opens the house always has one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         confirm: Option<String>,
+        /// Whether it ends something that is not easily put back: a front
+        /// end then draws its question as a warning. The question is asked
+        /// either way. Nothing else depends on it, and the server does not
+        /// read it back.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        danger: bool,
         /// Where to go once it succeeded, such as the next card to review;
         /// a front end otherwise says that it was done.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -467,11 +473,16 @@ impl Command {
     }
 
     /// A call of the catalog's action `action` with `arguments`, sent at
-    /// once when pressed, and nowhere to go after.
+    /// once when pressed, and nowhere to go after. It is a danger when the
+    /// catalog's native action is ([`is_destructive`]).
+    ///
+    /// [`is_destructive`]: crate::api::actions::is_destructive
     #[must_use]
     pub fn call(action: impl Into<String>, arguments: serde_json::Value) -> Command {
+        let action = action.into();
         Command::Call {
-            action: action.into(),
+            danger: crate::api::actions::is_destructive(&action),
+            action,
             arguments: match arguments {
                 serde_json::Value::Object(map) => map,
                 _ => serde_json::Map::new(),
@@ -483,40 +494,20 @@ impl Command {
 
     /// The same call, asking `question` first.
     #[must_use]
-    pub fn confirmed(self, question: impl Into<String>) -> Command {
-        match self {
-            Command::Call {
-                action,
-                arguments,
-                then,
-                ..
-            } => Command::Call {
-                action,
-                arguments,
-                confirm: Some(question.into()),
-                then,
-            },
-            other => other,
+    pub fn confirmed(mut self, question: impl Into<String>) -> Command {
+        if let Command::Call { confirm, .. } = &mut self {
+            *confirm = Some(question.into());
         }
+        self
     }
 
     /// The same call, going to `target` once it succeeded.
     #[must_use]
-    pub fn then(self, target: Target) -> Command {
-        match self {
-            Command::Call {
-                action,
-                arguments,
-                confirm,
-                ..
-            } => Command::Call {
-                action,
-                arguments,
-                confirm,
-                then: Some(Box::new(target)),
-            },
-            other => other,
+    pub fn then(mut self, target: Target) -> Command {
+        if let Command::Call { then, .. } = &mut self {
+            *then = Some(Box::new(target));
         }
+        self
     }
 
     /// The id of the action of the catalog this command runs (ADR 23):
@@ -643,6 +634,10 @@ pub struct Card {
     pub target: Option<Target>,
     /// A button inside the card.
     pub action: Option<Action>,
+    /// A button beside the card that asks for something about it. A front end
+    /// that does not know it draws the card alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<CardCommand>,
     /// A picture of what the card is about: a path on this server, such as a
     /// cover paapeOS serves, never another site's address. A front end draws
     /// [`Card::own_image`], and a card without one as it always did.
@@ -702,6 +697,16 @@ pub struct Action {
     pub label: String,
     /// Where it leads.
     pub url: String,
+}
+
+/// A button of a card that asks the server to carry out an action, as a
+/// [`Cell::Command`] does.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct CardCommand {
+    /// What the button says.
+    pub label: String,
+    /// What pressing it asks for.
+    pub command: Command,
 }
 
 /// A place inside paapeOS that a [`Cell::Open`] or a [`Card`] leads to.
@@ -917,6 +922,14 @@ pub enum Target {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         q: Option<String>,
     },
+    /// One title of a request manager, with what can be chosen before asking
+    /// for it: its seasons, and the language of a subtitle (ADR 64).
+    MediaWanted {
+        /// The request manager.
+        source: String,
+        /// The title in it: `movie-<id>` or `tv-<id>`.
+        item: String,
+    },
     /// A place this build does not know, sent by a newer server; drawn as
     /// plain text. The kernel never builds one.
     #[serde(other)]
@@ -960,7 +973,8 @@ impl Target {
             | Target::MediaLibrary { .. }
             | Target::MediaTitle { .. }
             | Target::MediaRequests
-            | Target::MediaAsk { .. } => crate::model::Audience::Member,
+            | Target::MediaAsk { .. }
+            | Target::MediaWanted { .. } => crate::model::Audience::Member,
             _ => crate::model::Audience::Viewer,
         }
     }
@@ -1024,6 +1038,12 @@ pub enum FieldKind {
     /// One of a few values.
     Choice {
         /// The values, in order.
+        options: Vec<Choice>,
+    },
+    /// Any of a few values: none, one or several. What it holds, and what is
+    /// sent, is one text with the values chosen separated by commas.
+    Many {
+        /// The values, in order; none of them has a comma.
         options: Vec<Choice>,
     },
     /// A value the front end sends back as it is, without showing it.
@@ -1235,6 +1255,10 @@ mod tests {
                         action: Some(Action {
                             label: "Open".to_string(),
                             url: "https://homelab.example/x".to_string(),
+                        }),
+                        command: Some(CardCommand {
+                            label: "Cancel".to_string(),
+                            command: Command::call("media_request_cancel", serde_json::json!({})),
                         }),
                         image: Some("/api/v1/games/games/7/cover".to_string()),
                     }],

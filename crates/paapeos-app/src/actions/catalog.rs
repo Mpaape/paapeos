@@ -56,6 +56,8 @@ pub const HOME_ACT: &str = "home_act";
 pub const MEDIA_WATCH: &str = "media_watch";
 /// Ask the request manager for a film or a series (ADR 62).
 pub const MEDIA_REQUEST: &str = "media_request";
+/// Take a request for a film or a series back (ADR 62).
+pub const MEDIA_REQUEST_CANCEL: &str = "media_request_cancel";
 /// Ask the subtitle manager for a subtitle (ADR 62).
 pub const MEDIA_SUBTITLE: &str = "media_subtitle";
 /// Wakes a gaming computer and waits for its streaming service (ADR 50).
@@ -898,13 +900,39 @@ pub fn native() -> Vec<ActionSpec> {
                 text("source", 64, "The request manager's id, as media_find lists it under ask.sources"),
                 choice("kind", &["movie", "tv"], "The kind media_find gives with the id"),
                 number("id", "The id media_find gives for this title"),
-                ActionParam::new("all_seasons", ParamKind::Boolean, "true for a series, whose every season is asked for; left out for a film").optional(),
+                ActionParam::new("all_seasons", ParamKind::Boolean, "true to ask for every season of a series; left out for a film, and with seasons").optional(),
+                object(
+                    "seasons",
+                    json!({
+                        "type": "array",
+                        "items": { "type": "integer", "minimum": 1 },
+                        "minItems": 1,
+                        "maxItems": 100,
+                        "uniqueItems": true,
+                    }),
+                    "Only these seasons of a series, in place of all_seasons: those media_wanted gives as missing",
+                )
+                .optional(),
+                text("subtitle", 3, "The code of a language media_wanted offers: a subtitle in it is searched for once the title arrives, if it comes without one").optional(),
                 ActionParam::new("confirm", ParamKind::Boolean, "true once the person agreed to this exact title: nothing is asked without it").optional(),
             ],
             ..Native::own(
                 MEDIA_REQUEST,
                 "Ask for a film or a series",
                 "Ask the request manager to get a film or a series the house lacks. Search first with `media_find`; ask only for what the person named; one title per call. Read how far it got with `media_requests`. Audited and limited.",
+            )
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            params: vec![
+                text("request", 96, "The request's id, as media_requests gives it: <source>/<number>"),
+                ActionParam::new("confirm", ParamKind::Boolean, "true once the person agreed to take back this exact request: nothing is done without it").optional(),
+            ],
+            ..Native::own(
+                MEDIA_REQUEST_CANCEL,
+                "Take a request back",
+                "Take back a request for a film or a series, only one that media_requests gives with can_cancel. Only who asked for it, or an operator, and only while nothing of it arrived. Nothing already downloaded is deleted, and the title may still arrive if a media manager was already told of it. Audited and limited.",
             )
         }
         .spec(),

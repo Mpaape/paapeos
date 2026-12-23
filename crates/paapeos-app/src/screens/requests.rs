@@ -7,12 +7,14 @@
 use super::{duration, Texts};
 use paapeos_core::media_catalog::{picture_path, PictureKind, TitleKind};
 use paapeos_core::media_requests::{
-    Availability, Everywhere, Followed, Following, Kind, Match, Progress, Reason,
+    Askable, Availability, Everywhere, Followed, Following, Kind, Match, Progress, Reason, Season,
+    SubtitleState, Wanted, WantedTitle, WithSubtitle, SEASONS_MAX,
 };
-use paapeos_core::model::{Health, Module};
+use paapeos_core::model::{time, Health, Module};
+use paapeos_core::presentation::format::day;
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, Column, Command, Field, FieldKind, Meter, Screen, Status, Target,
-    Tone,
+    Block, Card, CardCommand, CardStyle, Cell, Choice, Column, Command, Field, FieldKind, Meter,
+    Screen, Status, Target, Tone,
 };
 use paapeos_core::service::Capability;
 use serde_json::json;
@@ -156,11 +158,74 @@ fn left(tx: &Texts, item: &Followed) -> Option<String> {
     })
 }
 
+/// The day a title comes out, or the next episode of a series does, while it
+/// is still to come: what the manager says, never a promise.
+fn coming(tx: &Texts, kind: Kind, date: Option<&str>, today: &str) -> Option<String> {
+    let date = day(tx.lang, date.filter(|date| *date >= today)?)?;
+    let key = match kind {
+        Kind::Movie => "requests.release",
+        Kind::Tv => "requests.next_episode",
+    };
+    Some(tx.t(key).replace("{date}", &date))
+}
+
+/// Today, as the managers write a day.
+fn today() -> String {
+    time::rfc3339(time::now_unix()).chars().take(10).collect()
+}
+
+/// `Season 2`, `Seasons 2, 3 and 5` as far as commas go.
+fn seasons_words(tx: &Texts, seasons: &[u32]) -> Option<String> {
+    let numbers: Vec<String> = seasons.iter().map(u32::to_string).collect();
+    let key = match seasons {
+        [] => return None,
+        [_] => "requests.season",
+        _ => "requests.seasons",
+    };
+    Some(tx.t(key).replace("{numbers}", &numbers.join(", ")))
+}
+
+/// A language in the reader's words, or as its manager calls it.
+fn language(tx: &Texts, code: &str, name: Option<&str>) -> String {
+    let known = tx.known("media.language", code);
+    if known != code {
+        return known;
+    }
+    name.filter(|name| !name.is_empty())
+        .map_or_else(|| code.to_uppercase(), str::to_owned)
+}
+
+/// How the subtitle asked for with a title goes.
+fn subtitle_words(tx: &Texts, subtitle: &WithSubtitle) -> String {
+    let key = match subtitle.state {
+        SubtitleState::Waiting => "requests.subtitle.waiting",
+        SubtitleState::Searching => "requests.subtitle.searching",
+        SubtitleState::Found => "requests.subtitle.found",
+        SubtitleState::NotFound => "requests.subtitle.not_found",
+        SubtitleState::Failed => "requests.subtitle.failed",
+    };
+    tx.t(key)
+        .replace("{language}", &language(tx, &subtitle.code, None))
+}
+
+/// The button that takes a request back, behind its question.
+fn cancel(tx: &Texts, item: &Followed) -> Option<CardCommand> {
+    let arguments = json!({ "request": item.id, "confirm": true });
+    item.can_cancel.then(|| CardCommand {
+        label: tx.t("requests.cancel"),
+        command: Command::call("media_request_cancel", arguments).confirmed(
+            tx.t("requests.cancel_question")
+                .replace("{title}", &item.title),
+        ),
+    })
+}
+
 /// One request. The manager's own sentence is for who operates the lab.
-fn request(tx: &Texts, item: &Followed, operator: bool) -> Card {
+fn request(tx: &Texts, item: &Followed, operator: bool, today: &str) -> Card {
     let mut card = Card {
         title: item.title.clone(),
         image: item.picture.clone(),
+        command: cancel(tx, item),
         ..Card::default()
     };
     let asked_by = item
@@ -184,6 +249,8 @@ fn request(tx: &Texts, item: &Followed, operator: bool) -> Card {
                 let (why, next) = reason_keys(item.state, item.reason);
                 card.lines.extend([tx.t(why), tx.t(next)]);
             }
+            card.lines
+                .extend(coming(tx, item.kind, item.date.as_deref(), today));
             card.footer = asked_by;
         }
         Group::Attention => {
@@ -212,6 +279,12 @@ fn request(tx: &Texts, item: &Followed, operator: bool) -> Card {
             });
         }
     }
+    if group_of(item.state) != Group::Attention {
+        let subtitle = item.subtitle.as_ref();
+        card.lines
+            .extend(subtitle.map(|subtitle| subtitle_words(tx, subtitle)));
+    }
+    card.lines.extend(seasons_words(tx, &item.seasons));
     card
 }
 
@@ -226,6 +299,7 @@ pub fn followed(
     name: &dyn Fn(&str) -> String,
 ) -> Screen {
     let operator = tx.caller.is_some_and(|who| who.role.may_act());
+    let today = today();
     let mut blocks = vec![search(tx, "")];
     let mut silent: Vec<&str> = following
         .errors
@@ -247,7 +321,7 @@ pub fn followed(
             .items
             .iter()
             .filter(|item| group_of(item.state) == group)
-            .map(|item| request(tx, item, operator))
+            .map(|item| request(tx, item, operator, &today))
             .collect();
         if !cards.is_empty() {
             blocks.push(rows(tx.t(key), cards));
@@ -286,9 +360,16 @@ pub enum Found<'a> {
 }
 
 /// The place of the one search: what the house has first, then what can be
-/// asked for. `asks` says whether the reader may ask one request manager.
+/// asked for. `asks` says whether the reader may ask one request manager, and
+/// `subtitles` whether a subtitle can be asked for with a title.
 #[must_use]
-pub fn ask(tx: &Texts, q: &str, found: &Found<'_>, asks: &dyn Fn(&str) -> bool) -> Screen {
+pub fn ask(
+    tx: &Texts,
+    q: &str,
+    found: &Found<'_>,
+    asks: &dyn Fn(&str) -> bool,
+    subtitles: bool,
+) -> Screen {
     let mut blocks = vec![search(tx, q)];
     let title = tx.t("requests.search_submit");
     let answer = match found {
@@ -372,7 +453,22 @@ pub fn ask(tx: &Texts, q: &str, found: &Found<'_>, asks: &dyn Fn(&str) -> bool) 
             rows: source
                 .items
                 .iter()
-                .map(|found| wanted(tx, &source.id, found, may))
+                .map(|found| {
+                    // With something to choose, the button leads to its page.
+                    let chooses =
+                        may && source.tells_titles && (found.kind == Kind::Tv || subtitles);
+                    let place = chooses.then(|| {
+                        let item = Wanted {
+                            kind: found.kind,
+                            id: found.id,
+                        };
+                        Target::MediaWanted {
+                            source: source.id.clone(),
+                            item: item.to_string(),
+                        }
+                    });
+                    wanted(tx, &source.id, found, may, place)
+                })
                 .collect(),
         });
     }
@@ -408,39 +504,51 @@ fn short(summary: &str) -> String {
 }
 
 /// One title of a request manager: what it is and what can be done with it.
-fn wanted(tx: &Texts, source: &str, found: &Match, may: bool) -> Vec<Cell> {
+/// `place` is where the reader chooses what to ask for of it.
+fn wanted(tx: &Texts, source: &str, found: &Match, may: bool, place: Option<Target>) -> Vec<Cell> {
     let kind = match found.kind {
         Kind::Movie => tx.t("media.kind_movie"),
         Kind::Tv => tx.t("media.kind_tv"),
     };
-    let state = match found.state {
-        Availability::Missing if may => Cell::Command {
-            label: tx.t("requests.ask"),
-            command: ask_command(tx, source, found),
-        },
-        Availability::Missing => Cell::Empty,
-        Availability::Requested => Cell::Open {
-            text: tx.t("requests.already"),
-            target: Target::MediaRequests,
-        },
-        Availability::Partial | Availability::Available => {
-            let label = |key| tx.t(key);
-            match (&found.open, found.state) {
-                (Some(open), state) => Cell::Open {
-                    text: label(if state == Availability::Partial {
-                        "requests.state.partial"
-                    } else {
-                        "requests.state.available"
-                    }),
-                    target: Target::MediaTitle {
-                        source: open.source.clone(),
-                        item: open.item.clone(),
+    let open = |key: &str, target| Cell::Open {
+        text: tx.t(key),
+        target,
+    };
+    let series = found.kind == Kind::Tv;
+    let state = match (found.state, place) {
+        (Availability::Missing, Some(place)) => open("requests.ask", place),
+        // Other seasons of it may be missing.
+        (Availability::Requested, Some(place)) if series => open("requests.already", place),
+        (Availability::Partial, Some(place)) if series => open("requests.other_seasons", place),
+        (state, _) => match state {
+            Availability::Missing if may => Cell::Command {
+                label: tx.t("requests.ask"),
+                command: ask_command(tx, source, found),
+            },
+            Availability::Missing => Cell::Empty,
+            Availability::Requested => Cell::Open {
+                text: tx.t("requests.already"),
+                target: Target::MediaRequests,
+            },
+            Availability::Partial | Availability::Available => {
+                let label = |key| tx.t(key);
+                match (&found.open, found.state) {
+                    (Some(open), state) => Cell::Open {
+                        text: label(if state == Availability::Partial {
+                            "requests.state.partial"
+                        } else {
+                            "requests.state.available"
+                        }),
+                        target: Target::MediaTitle {
+                            source: open.source.clone(),
+                            item: open.item.clone(),
+                        },
                     },
-                },
-                (None, Availability::Partial) => Cell::text(label("requests.state.partial")),
-                (None, _) => Cell::text(label("requests.in_house")),
+                    (None, Availability::Partial) => Cell::text(label("requests.state.partial")),
+                    (None, _) => Cell::text(label("requests.in_house")),
+                }
             }
-        }
+        },
     };
     vec![
         Cell::text(found.title.as_str()),
@@ -450,6 +558,148 @@ fn wanted(tx: &Texts, source: &str, found: &Match, may: bool) -> Vec<Cell> {
         Cell::text(short(&found.summary)),
         state,
     ]
+}
+
+/// A season to choose: its number, how many episodes and the day of the first.
+fn season_words(tx: &Texts, season: &Season) -> String {
+    let mut words = vec![tx
+        .t("requests.season")
+        .replace("{numbers}", &season.number.to_string())];
+    words.extend(
+        season
+            .episodes
+            .map(|count| tx.count("requests.episodes", count.into())),
+    );
+    words.extend(season.date.as_deref().and_then(|date| day(tx.lang, date)));
+    words.join(" · ")
+}
+
+/// The numbers of the seasons of `title` in one of `states`.
+fn seasons_in(title: &WantedTitle, states: &[Availability]) -> Vec<u32> {
+    title
+        .seasons
+        .iter()
+        .filter(|season| states.contains(&season.state))
+        .map(|season| season.number)
+        .collect()
+}
+
+/// What `title` is, with what the house has of it and what was asked for.
+fn about(tx: &Texts, title: &WantedTitle) -> Card {
+    let kind = match title.kind {
+        Kind::Movie => tx.t("media.kind_movie"),
+        Kind::Tv => tx.t("media.kind_tv"),
+    };
+    let mut lines: Vec<String> = Some(short(&title.summary))
+        .filter(|summary| !summary.is_empty())
+        .into_iter()
+        .collect();
+    lines.extend(coming(tx, title.kind, title.date.as_deref(), &today()));
+    for (states, key) in [
+        (&[Availability::Available][..], "requests.house_has"),
+        (&[Availability::Partial][..], "requests.house_has_part"),
+        (&[Availability::Requested][..], "requests.already_seasons"),
+    ] {
+        if let Some(seasons) = seasons_words(tx, &seasons_in(title, states)) {
+            lines.push(tx.t(key).replace("{seasons}", &seasons));
+        }
+    }
+    Card {
+        title: title.title.clone(),
+        subtitle: Some(kind_and_year(kind, &Some(title.year.clone()))),
+        lines,
+        image: title.picture.clone(),
+        ..Card::default()
+    }
+}
+
+/// The place of one title that may be asked for: what it is, then the seasons
+/// that are missing and the language of a subtitle to choose, and the button
+/// that asks.
+#[must_use]
+pub fn choose(tx: &Texts, source: &str, found: &Askable) -> Screen {
+    let title = &found.title;
+    let mut blocks = vec![rows(String::new(), vec![about(tx, title)])];
+    let missing: Vec<&Season> = title
+        .seasons
+        .iter()
+        .filter(|season| season.state == Availability::Missing)
+        .collect();
+    let some = if title.seasons.is_empty() {
+        title.state == Availability::Missing
+    } else {
+        !missing.is_empty()
+    };
+    if !some {
+        blocks.push(sentence(tx.t("requests.nothing_missing")));
+        blocks.push(rows(
+            String::new(),
+            vec![Card {
+                title: tx.t("requests.title"),
+                target: Some(Target::MediaRequests),
+                ..Card::default()
+            }],
+        ));
+        return screen(tx.t("requests.ask"), blocks);
+    }
+    if !found.can_request {
+        blocks.push(sentence(tx.t("requests.not_open")));
+        return screen(tx.t("requests.ask"), blocks);
+    }
+    let mut arguments = json!({
+        "source": source,
+        "kind": title.kind,
+        "id": title.id,
+        "confirm": true,
+    });
+    let mut fields = Vec::new();
+    if (1..=SEASONS_MAX).contains(&missing.len()) {
+        let options: Vec<Choice> = missing
+            .iter()
+            .map(|season| Choice::new(season.number.to_string(), season_words(tx, season)))
+            .collect();
+        let every: Vec<&str> = options.iter().map(|one| one.value.as_str()).collect();
+        let every = every.join(",");
+        let label = tx.t("requests.choose_seasons");
+        let mut field = Field::new("seasons", label, FieldKind::Many { options });
+        field.value = every;
+        fields.push(field);
+    } else if title.kind == Kind::Tv {
+        arguments["all_seasons"] = true.into();
+    }
+    if !found.subtitles.is_empty() {
+        let mut options = vec![Choice::new("", tx.t("requests.no_subtitle"))];
+        options.extend(found.subtitles.iter().map(|spoken| {
+            Choice::new(
+                spoken.code.as_str(),
+                language(tx, &spoken.code, Some(&spoken.name)),
+            )
+        }));
+        let label = tx.t("requests.choose_subtitle");
+        let mut field = Field::new("subtitle", label, FieldKind::Choice { options });
+        field.hint = Some(tx.t("requests.subtitle_hint"));
+        fields.push(field);
+    }
+    blocks.push(Block::Form {
+        title: if title.year.is_empty() {
+            tx.t("requests.ask_question_no_year")
+        } else {
+            tx.t("requests.ask_question").replace("{year}", &title.year)
+        }
+        .replace("{title}", &title.title),
+        note: Some(tx.t("requests.ask_follow")),
+        command: Command::call("media_request", arguments).then(Target::MediaRequests),
+        fields,
+        submit: tx.t("requests.ask"),
+        error: None,
+    });
+    screen(tx.t("requests.ask"), blocks)
+}
+
+/// The place of a title that cannot be read, saying `why`.
+#[must_use]
+pub fn unread(tx: &Texts, why: &str) -> Screen {
+    screen(tx.t("requests.ask"), vec![sentence(tx.t(why))])
 }
 
 /// The button's call, asked first with its consequence.
