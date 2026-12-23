@@ -75,19 +75,6 @@ fn reader(caller: &Caller) -> bool {
         .is_some_and(|principal| principal.role >= Role::Viewer && principal.role.may_read())
 }
 
-/// Roster details are for an operator person, never a viewer or a program.
-fn roster_reader(caller: &Caller) -> bool {
-    caller.is_person()
-        && caller
-            .principal
-            .as_ref()
-            .is_some_and(|principal| principal.role.may_act())
-}
-
-fn roster_key_visible(key: &str, roster_reader: bool) -> bool {
-    roster_reader || !paapeos_core::settings::names_people(key)
-}
-
 fn refused() -> Response {
     (
         StatusCode::FORBIDDEN,
@@ -123,7 +110,6 @@ pub(crate) async fn api_settings(
     let current = service.cut_version(settings.current());
     let merged = service.cut_settings(settings.merged());
     let ignored = service.cut_reason(settings.ignored());
-    let roster_reader = roster_reader(&caller);
     let now = view(&merged);
     let file = view(&service.cut_settings(settings.file().clone()));
     let keys: std::collections::BTreeSet<String> = now
@@ -131,7 +117,7 @@ pub(crate) async fn api_settings(
         .chain(file.keys())
         .cloned()
         .chain(current.overlay.keys())
-        .filter(|key| roster_key_visible(key, roster_reader) && service.names_setting(key))
+        .filter(|key| service.tells_setting(&asker, key))
         .collect();
     let values: Vec<serde_json::Value> = keys
         .into_iter()
@@ -149,7 +135,7 @@ pub(crate) async fn api_settings(
         .overlay
         .keys()
         .into_iter()
-        .filter(|key| roster_key_visible(key, roster_reader) && service.names_setting(key))
+        .filter(|key| service.tells_setting(&asker, key))
         .collect();
     Json(json!({
         "version": current.version,
@@ -178,7 +164,6 @@ pub(crate) async fn api_history(
     };
     let asker = caller.asker();
     let service = state.service.administered_by(&asker);
-    let roster_reader = roster_reader(&caller);
     match settings.history().await {
         Ok(versions) => Json(json!({
             "current": settings.current().version,
@@ -186,7 +171,7 @@ pub(crate) async fn api_history(
                 "version": v.version,
                 "at": paapeos_core::model::time::rfc3339(v.at),
                 "by": v.by,
-                "keys": v.keys.iter().filter(|key| roster_key_visible(key, roster_reader) && service.names_setting(key)).collect::<Vec<_>>(),
+                "keys": v.keys.iter().filter(|key| service.tells_setting(&asker, key)).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
         }))
         .into_response(),

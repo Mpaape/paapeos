@@ -153,6 +153,18 @@ A service's window has no address bar. paapeOS itself never asks for a
 password or a token in a window, only for an approval on another device:
 a window that asks for one is the service's own, or is imitating it.
 
+## Films and downloads
+
+A film or a song in Files plays in the window, however large it is: the
+program reads it a piece of 8 MiB at a time. Any other file larger than
+64 MiB cannot be shown in the window, which then says to download it.
+
+**Download**, on a file, on what a task left or on a program the server
+keeps, saves it in your Downloads folder (your home folder when the system
+names none), with its progress and a way to cancel. A file that is already
+there is never written over: the new one gets a number. The program
+downloads it itself, with its own credential.
+
 ## Play on a gaming computer
 
 In the Games section, choosing an app of a
@@ -191,15 +203,26 @@ found: put it on `PATH` under that name.
 The window's size and place are kept in `desktop.toml`, beside the
 configuration file, and come back unless the screen they were on is gone.
 
+## Use another server
+
+**Use another server**, in the menu under the paapeOS mark and in Settings, About,
+asks for its address. The credential of the present server stays in the
+vault: type its address again to go back to it.
+
 ## Sign this device out
 
-Sign-out is available through the command line.
+**Sign out of this device**, in the same two places, asks once, revokes the
+credential on the server, forgets it here and shows the first screen. If the
+server cannot be told, the window says so: revoke the device under
+**Devices** from another one.
+
+The command line does the same:
 
 ```sh
 paapeos-desktop sign-out
 ```
 
-revokes the credential on the server and forgets it here. On Windows the
+On Windows the
 program has no console and prints nothing there; add `| Out-Host` in
 PowerShell to read what it says. Revoking it
 under **Devices** from another device works too: the window asks to be

@@ -8,12 +8,27 @@ use axum::Router;
 use http::header::{HOST, ORIGIN, REFERER};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode, Uri};
 use paapeos_client::Url;
-use paapeos_desktop::proxy::{admit, Incoming, Proxy, DEFAULT_LIMIT, SHELL_WEBVIEW};
+use paapeos_desktop::proxy::{admit, Incoming, Proxy, Texts, DEFAULT_LIMIT, SHELL_WEBVIEW};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
+
+/// What forwards to `server`, for a page drawn from `local`, trusting the
+/// authorities in `ca` too.
+///
+/// # Errors
+/// The bundle holds no valid certificate, or the HTTP client cannot start.
+pub fn upstream(server: Url, local: Url, ca: Option<Vec<u8>>) -> Result<Proxy, String> {
+    let here = paapeos_desktop::config::is_loopback(&server);
+    let proxy = Proxy::new(server, local, ca, Duration::from_secs(30))?;
+    Ok(if here {
+        proxy.without_system_proxy()
+    } else {
+        proxy
+    })
+}
 
 /// Whether a request may reach the shell's proxy.
 #[must_use]
@@ -85,7 +100,8 @@ pub struct Bridge {
 }
 
 impl Bridge {
-    /// Starts a loopback server, with a fresh 128-bit host name for this shell.
+    /// Starts a loopback server, with a fresh 128-bit host name for this
+    /// shell, that says with `texts` what it could not forward.
     ///
     /// # Errors
     /// The listener, randomness or upstream HTTP client could not be created.
@@ -93,6 +109,7 @@ impl Bridge {
         server: Url,
         credential: Option<String>,
         ca: Option<Vec<u8>>,
+        texts: Texts,
         revoked: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, String> {
         if !matches!(server.scheme(), "http" | "https")
@@ -117,11 +134,7 @@ impl Bridge {
         let name: String = secret.iter().map(|b| format!("{b:02x}")).collect();
         let local = Url::parse(&format!("http://{name}.localhost:{port}/"))
             .map_err(|_| "cannot create the shell origin")?;
-        let upstream_loopback = paapeos_desktop::config::is_loopback(&server);
-        let mut proxy = Proxy::new(server, local.clone(), ca, Duration::from_secs(30))?;
-        if upstream_loopback {
-            proxy = proxy.without_system_proxy();
-        }
+        let proxy = upstream(server, local.clone(), ca)?.with_texts(texts);
         proxy.set_credential(credential);
         let shared = Arc::new(Shared {
             local,
@@ -223,6 +236,7 @@ fn rejected(status: StatusCode) -> Response {
 mod tests {
     use super::*;
     use http::header::{HOST, ORIGIN, REFERER};
+    use paapeos_core::presentation::i18n::{I18n, Lang};
 
     #[test]
     fn only_the_private_host_and_its_origin_can_forward_requests() {
@@ -289,6 +303,7 @@ mod tests {
             upstream_url,
             Some("synthetic-credential".into()),
             None,
+            Texts::new(&I18n::load().unwrap(), Lang::En),
             || {},
         )
         .await

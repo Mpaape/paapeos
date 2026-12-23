@@ -128,7 +128,7 @@ impl Asks {
     }
 
     /// What was asked of `source` for `work`, newest first.
-    fn of(&self, source: &str, work: &Work, now: Instant) -> Vec<Ask> {
+    pub(crate) fn of(&self, source: &str, work: &Work, now: Instant) -> Vec<Ask> {
         let mut kept = self.lock();
         kept.forget(now);
         kept.asks
