@@ -492,7 +492,7 @@ async fn without_one_player_the_person_chooses_in_the_application() {
         };
         assert_eq!(
             serde_json::to_value(&end).unwrap(),
-            json!({ "state": "open", "player": null, "reason": reason, "players": expected })
+            json!({ "state": "open", "player": null, "reason": reason, "players": expected, "resume": true })
         );
         assert!(cinema.played.lock().unwrap().is_empty());
         assert!(matches!(
