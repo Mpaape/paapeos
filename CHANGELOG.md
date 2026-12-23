@@ -93,6 +93,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A task's last output is no longer lost when the server comes back at the very moment the agent gives up sending it: the report of how the task ended waits for the output, and goes without it only when the server answers everything else.
 - The Android TV application passes the media address and the application id it was packed with to its page: the diagnosis page no longer reads them as not asked.
 - **Saving a setting no longer stops every film that is playing** ([#111](https://github.com/Mpaape/paapeos/issues/111)): a film ends only when the change concerns its media server, the person who watches, or a rule of access that names either.
+- Pages fit a phone's screen: the one a device trusts the house's certificate from was twice as wide, with its steps squeezed into half a column, and so was a part of the project's site.
 
 ### Security
 
