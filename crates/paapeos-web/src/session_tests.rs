@@ -624,6 +624,31 @@ async fn press(router: &Router, ticket: &str) -> Answer {
     .await
 }
 
+#[tokio::test]
+async fn a_member_who_redeems_an_invitation_lands_on_their_home() {
+    let store = Arc::new(MemoryStore::default());
+    let router = server(&store, true, &both_tokens());
+    let bearer = format!("Bearer {OPERATOR}");
+    let invited = call_from(
+        &router,
+        OPERATOR_AT,
+        "POST",
+        INVITE,
+        &[
+            ("content-type", "application/json"),
+            ("authorization", &bearer),
+        ],
+        &serde_json::json!({"name":"Kid","role":"member"}).to_string(),
+    )
+    .await;
+    assert_eq!(invited.status, StatusCode::OK, "{}", invited.body);
+    let url = invited.json()["url"].as_str().unwrap().to_string();
+    let pressed = press(&router, url.split_once('#').unwrap().1).await;
+    assert_eq!(pressed.status, StatusCode::SEE_OTHER, "{}", pressed.body);
+    // No section is shown to members here: their devices.
+    assert_eq!(pressed.location(), "/sessions");
+}
+
 /// User agents of the programs that fetch a link pasted in a chat or a
 /// mail, to preview or scan it, and of a phone's browser.
 const FETCHERS: &[&str] = &[
