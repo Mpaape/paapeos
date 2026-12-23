@@ -2093,6 +2093,7 @@ fn report(version: &str) -> paapeos_core::updates::packages::PackageReport {
         lists_refreshed_at: 0,
         can_apply: false,
         pending_unknown: false,
+        unread: None,
     }
 }
 
