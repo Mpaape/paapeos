@@ -1,13 +1,55 @@
-//! Libraries and current playback of a Jellyfin server.
+//! Libraries and current playback of a Jellyfin server, its catalogue as one
+//! person sees it, and the applications that can be told to play from it.
+//!
+//! Every path and field was read in the project's own descriptions of its
+//! API, for 10.9.11 and 12.4, and in the source of the same versions. The
+//! oldest version with all of them is 10.9: before it these paths held the
+//! user (`/Users/{userId}/Items/{itemId}`), and those were taken out.
+//!
+//! - <https://repo.jellyfin.org/files/openapi/stable/jellyfin-openapi-10.9.11.json>
+//!   and `jellyfin-openapi-12.4.json` beside it:
+//!   - players: `GET /Sessions` (`Id`, `DeviceName`, `Client`,
+//!     `SupportsRemoteControl`, `PlayableMediaTypes`), and what each plays
+//!     (`NowPlayingItem`: `Id`, `SeasonId`, `SeriesId`);
+//!   - playing on one: `POST /Sessions/{sessionId}/Playing` (`playCommand`,
+//!     `itemIds`, `startPositionTicks`);
+//!   - people: `GET /Users` (`isDisabled`);
+//!   - the catalogue, each with `userId`: `GET /UserViews`, `GET /Items`,
+//!     `GET /Items/{itemId}`, `GET /Items/{itemId}/Ancestors`,
+//!     `GET /Items/Latest`, `GET /UserItems/Resume`, `GET /Shows/NextUp`
+//!     (`seriesId`, `enableResumable`; `disableFirstEpisode` is in 10.9 to
+//!     10.11 and ignored after), `GET /Shows/{seriesId}/Seasons` and
+//!     `GET /Shows/{seriesId}/Episodes` (`seasonId`, `isMissing`);
+//!   - pictures: `GET /Items/{itemId}/Images/{imageType}` (`maxWidth`,
+//!     `quality`, `format`).
+//! - <https://github.com/jellyfin/jellyfin/blob/v10.9.11/Emby.Server.Implementations/Session/SessionManager.cs>
+//!   and `WebSocketController.cs` in the same place: what a command does. A
+//!   session the server does not know is a 404, a person who may not play the
+//!   title a 400, and one whose application has closed its connection a 204,
+//!   as if it had played.
+//! - <https://github.com/jellyfin/jellyfin/blob/v10.9.11/Jellyfin.Api/Helpers/RequestHelpers.cs>:
+//!   an API key is no person, and may ask in the name of any.
+
+mod players;
+#[cfg(test)]
+mod stand_in;
+mod titles;
 
 use crate::http::{base, expect, json, secret, text};
+use crate::player_apps::player_apps;
 use async_trait::async_trait;
 use futures::future::join_all;
+use paapeos_core::media_catalog::{
+    CatalogLibrary, CatalogPage, Picture, PictureKind, ShelfKind, Title, TitleDetail, TitlePage,
+};
+use paapeos_core::media_players::{Player, PlayerApp};
 use paapeos_core::model::{Library, Playback};
 use paapeos_core::ports::{MediaProvider, ProviderError, ProviderResult};
-use reqwest::Client;
+use reqwest::{Client, Method, RequestBuilder};
 use serde_json::Value;
 use std::path::PathBuf;
+use std::time::Instant;
+use tokio::sync::Mutex;
 
 /// A [`MediaProvider`] that reads the libraries and the current playback of
 /// a Jellyfin server, authenticated by an API key.
@@ -16,6 +58,12 @@ pub struct Jellyfin {
     url: String,
     name: String,
     token_file: PathBuf,
+    catalog_id: Option<String>,
+    apps: Vec<PlayerApp>,
+    /// The option `user`: a name or an id.
+    user: Option<String>,
+    /// The id of that user, and when the server said it.
+    known_user: Mutex<Option<(String, Instant)>>,
 }
 
 impl Jellyfin {
@@ -27,22 +75,56 @@ impl Jellyfin {
             url: base(url),
             name: name.unwrap_or("Jellyfin").to_string(),
             token_file,
+            catalog_id: None,
+            apps: Vec::new(),
+            user: None,
+            known_user: Mutex::new(None),
         }
     }
 
+    /// Offer the catalogue under a stable configured service id, as `user`
+    /// (a name or an id) sees it: the server's only user when `None`.
+    #[must_use]
+    pub fn with_catalog(mut self, id: &str, user: Option<&str>) -> Self {
+        self.catalog_id = Some(id.to_owned());
+        self.user = user.map(str::to_owned);
+        self
+    }
+
+    /// Say which application to open on each kind of device: the project's
+    /// own, or those of `option` (`tizen=<id>,android-tv=<id>`).
+    ///
+    /// # Errors
+    ///
+    /// A sentence that says how the option is written.
+    pub fn with_player_apps(mut self, option: Option<&str>) -> Result<Self, String> {
+        self.apps = player_apps(&players::APPS, option)?;
+        Ok(self)
+    }
+
     async fn get(&self, path: &str, query: &[(&str, &str)]) -> ProviderResult<Value> {
+        json(self.request(Method::GET, path, query).await?, "jellyfin").await
+    }
+
+    /// A request to the server. The key goes in its header, never in the
+    /// address.
+    async fn request(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> ProviderResult<RequestBuilder> {
         let key = secret(&self.token_file, "Jellyfin API key").await?;
         // The only scheme Jellyfin still accepts by default: `X-Emby-Token`
         // and `api_key` are off since 12.0.
-        let request = self
+        Ok(self
             .client
-            .get(format!("{}{path}", self.url))
+            .request(method, format!("{}{path}", self.url))
             .query(query)
             .header(
                 reqwest::header::AUTHORIZATION,
                 format!("MediaBrowser Token=\"{key}\""),
-            );
-        json(request, "jellyfin").await
+            ))
     }
 
     /// How many items of `types` the library holds; `None` when the server
@@ -87,6 +169,81 @@ impl MediaProvider for Jellyfin {
     async fn playing(&self) -> ProviderResult<Vec<Playback>> {
         parse_sessions(&self.get("/Sessions", &[]).await?)
     }
+
+    async fn players(&self) -> ProviderResult<Vec<Player>> {
+        self.list_players().await
+    }
+
+    async fn play_on(&self, player: &str, item: &str, resume: bool) -> ProviderResult<()> {
+        self.start_on(player, item, resume).await
+    }
+
+    async fn plays(&self, player: &str, item: &str) -> ProviderResult<bool> {
+        players::parse_plays(&self.get("/Sessions", &[]).await?, player, item)
+    }
+
+    fn player_apps(&self) -> Vec<PlayerApp> {
+        self.apps.clone()
+    }
+
+    fn catalog_id(&self) -> Option<&str> {
+        self.catalog_id.as_deref()
+    }
+
+    async fn catalog_libraries(&self) -> ProviderResult<Vec<CatalogLibrary>> {
+        self.browsable().await
+    }
+
+    async fn catalog_items(
+        &self,
+        library: &str,
+        offset: usize,
+        limit: usize,
+    ) -> ProviderResult<CatalogPage> {
+        self.playable(library, offset, limit).await
+    }
+
+    async fn open_media(
+        &self,
+        _library: &str,
+        _item: &str,
+    ) -> ProviderResult<paapeos_core::media_catalog::MediaContent> {
+        Err(ProviderError::Unsupported(
+            "jellyfin: paapeOS does not play this server's files itself; watch in Jellyfin's application".into(),
+        ))
+    }
+
+    async fn catalog_shelf(&self, shelf: ShelfKind, limit: usize) -> ProviderResult<Vec<Title>> {
+        self.shelf(shelf, limit).await
+    }
+
+    async fn catalog_titles(
+        &self,
+        library: &str,
+        offset: usize,
+        limit: usize,
+    ) -> ProviderResult<TitlePage> {
+        self.titles(library, offset, limit).await
+    }
+
+    async fn catalog_title(&self, item: &str) -> ProviderResult<TitleDetail> {
+        self.detail(item).await
+    }
+
+    async fn catalog_picture(
+        &self,
+        item: &str,
+        kind: PictureKind,
+        width: u32,
+    ) -> ProviderResult<Picture> {
+        self.picture(item, kind, width).await
+    }
+}
+
+/// Whether `id` is one of the server's: 32 hexadecimal digits. Nothing else
+/// enters a path.
+fn is_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// What counts as one item in a library of this `CollectionType`: what the
@@ -187,13 +344,14 @@ mod tests {
             titles,
             [
                 ("Films", "movies"),
+                ("Music", "music"),
                 ("Other", "mixed"),
                 ("Shows", "tvshows")
             ]
         );
-        assert_eq!(folders[0].0, "0123456789abcdef0123456789abcdef");
+        assert_eq!(folders[0].0, "db4c1708cbb5dd1676284a40f2950aba");
         assert!(parse_folders(&json!({ "error": "x" })).is_err());
-        assert_eq!(parse_total(&fixture(COUNT)), Some(123));
+        assert_eq!(parse_total(&fixture(COUNT)), Some(1));
         assert_eq!(parse_total(&json!({ "Items": [] })), None);
         assert_eq!(counted_types("playlists"), None);
     }
@@ -202,11 +360,11 @@ mod tests {
     fn only_what_plays_is_listed_with_its_series() {
         let sessions = parse_sessions(&fixture(SESSIONS)).unwrap();
         assert_eq!(sessions.len(), 2);
-        assert_eq!(sessions[0].title, "Example Series · Pilot");
+        assert_eq!(sessions[0].title, "Paper Boat");
         assert_eq!(sessions[0].user.as_deref(), Some("ana"));
-        assert_eq!(sessions[0].player.as_deref(), Some("Firefox"));
+        assert_eq!(sessions[0].player.as_deref(), Some("Tablet"));
         assert_eq!(sessions[0].state.as_deref(), Some("playing"));
-        assert_eq!(sessions[1].title, "A Film");
+        assert_eq!(sessions[1].title, "Paper Boats · Pilot");
         assert_eq!(sessions[1].state.as_deref(), Some("paused"));
         assert!(parse_sessions(&json!({})).is_err());
     }
@@ -291,7 +449,12 @@ mod tests {
             .collect();
         assert_eq!(
             items,
-            [("Films", Some(123)), ("Other", Some(123)), ("Shows", None)]
+            [
+                ("Films", Some(1)),
+                ("Music", Some(1)),
+                ("Other", Some(1)),
+                ("Shows", None)
+            ]
         );
         assert_eq!(media.playing().await.unwrap().len(), 2);
     }

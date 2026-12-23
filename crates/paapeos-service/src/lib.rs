@@ -11,6 +11,6 @@ pub mod windows;
 pub use exec::{execute, Failure, Options, Secret};
 pub use facts::{AccountTool, DirFacts, Facts};
 pub use layout::{
-    ConfigFile, Description, Layout, Manager, Os, System, UpgradeLayout, UpgradeUnits,
+    ConfigFile, Description, HelperLayout, Layout, Manager, Os, System, UpdateUnits, UpgradeUnits,
 };
 pub use plan::{Owner, Plan, Refusal, Setup, Step, Upgrades};

@@ -86,7 +86,7 @@ profile whose `phones` allows it run there.
 |---|---|---|
 | `--grace-seconds` | `10` | How long an attempt asked to stop (cancelled, or the agent stopping) has before it is killed. |
 | `--container-engine` | `auto` | `auto` (Podman if it answers, else Docker), `podman`, `docker` or `none`. |
-| `--bundles` | `bundles` in its directory | Where input bundles are looked up, as `sha256-<digest>.tar`. |
+| `--bundles` | `bundles` in its directory | Where input bundles are looked up, as `sha256-<digest>.tar`, before the server is asked for them. |
 | `--log-buffer-bytes` | `4194304` | The most output of one attempt kept while the server cannot be reached; the oldest is dropped first, and the output says how much. |
 
 ### `status`
@@ -124,6 +124,7 @@ upgrades the agent and restarts it.
 | `--name`, `--label`, `--max-tasks`, `--storage-group`, `--ca`, `--identity`, `--gpu`, `--phone` | | As for `join`. `--ca` must be readable by the agent's account. |
 | `--upgrades` | | How far the agent may upgrade itself when the server asks for it: `off`, `patch` (newer patches of the minor version it runs), `minor` (anything newer of its major version) or `any`. `off` on a first install; when not given, the choice stays as it was. Linux with systemd only ([Upgrades](#upgrades)). |
 | `--upgrades-from` | | With `--upgrades`: where upgrades are downloaded from, one directory per version (`URL/v1.2.3/`), such as a mirror for machines without internet access. It must serve the project's own signed files. The project's releases when not given. |
+| `--security-updates` | | Let the server ask for this system's security updates, which a helper of root installs: `on` (also with no value) or `off`. Off on a first install; when not given, the choice stays as it was. Linux with systemd only ([Security updates](#security-updates)). |
 | `--dry-run` | | Print the plan and change nothing (also without root). |
 
 What it does, per system (`--dir` is not used: the directory is the
@@ -153,14 +154,15 @@ installs `paapeos-agent.service`; when a directory it would write in can be
 written by a user other than root (or the one who ran `sudo`); on a fresh
 Windows install when the data directory already exists (remove it
 deliberately rather than adopting its unknown owner and files); and when the
-machine has not joined and no `--url` and token are given. `--upgrades`
-other than `off` is also refused with OpenRC, launchd and the Windows
-service control manager, on Android, and for an agent a package installed.
+machine has not joined and no `--url` and token are given. `--upgrades` and
+`--security-updates`, other than `off`, are also refused with OpenRC, launchd
+and the Windows service control manager, on Android, and for an agent a
+package installed.
 
 ### `uninstall`
 
-Stops and removes the service, its upgrade units and its binary, as root or
-administrator.
+Stops and removes the service, the units of its helpers and its binary, as
+root or administrator.
 The directory (with the machine's credential) and the account stay, for a
 later `install`; `--purge` deletes them too, only those of this agent, after
 printing the plan. The machine stays in the pool until an operator removes
@@ -180,6 +182,11 @@ gives what runs its grace period, as SIGTERM does on Unix. The log is
 Hidden: what `paapeos-agent-upgrade.service` runs, as root, when the agent
 asked for an upgrade. `--within off|patch|minor|any` is the limit and
 `--from URL` the mirror; `install` writes both into the unit.
+
+### `apply-security-updates`
+
+Hidden: what `paapeos-agent-updates.service` runs, as root, when the agent
+asked for the system's security updates. It takes no option and no input.
 
 ### `man`
 
@@ -226,6 +233,52 @@ the same version again for twelve hours.
 A mirror over HTTPS needs a certificate of a public authority; one with a
 private authority can serve plain HTTP, since the signature is what counts.
 
+## Security updates
+
+An update run of the server ([updates](updates.md#packages-of-a-machine)) may
+ask a machine to install the security updates its package manager has waiting.
+A machine does it only if its administrator said so there
+([ADR 56](../adr/0056-machine-packages.md)):
+
+```sh
+sudo paapeos-agent install --security-updates
+```
+
+This works on Linux with systemd, with `apt-get` (Debian, Ubuntu) or `apk`.
+Elsewhere the option is refused, and the machine goes on reporting what waits.
+
+1. The server drains the machine, waits for its work to end, and names a run
+   in the answer to a heartbeat. The agent makes the empty file
+   `updates.request`, once per run.
+2. `paapeos-agent-updates.path` sees the file and starts
+   `paapeos-agent-updates.service` as root. It deletes the file without
+   reading it.
+3. With `apt-get` it refreshes the lists, asks `apt-get -s dist-upgrade` what
+   would change, and installs the packages that come from a security archive,
+   each at that version. It removes no package and keeps the configuration
+   files you changed. With `apk`, which marks no update as a security one, it
+   runs `apk update` and `apk upgrade`.
+4. It writes how it ended to `/var/lib/paapeos-agent-updates/result.json`. The
+   agent reads that, reads the packages again and tells the server both.
+
+**It never restarts the machine.** When the system asks for a restart, the run
+and the item's page say so. A package may restart services, among them the
+container engine or kubelet, and a service that is not restarted keeps the old
+library until it is.
+
+To keep a package as it is, use `apt-mark hold`. The settings of
+`unattended-upgrades` do not apply here.
+
+| To | Run |
+|---|---|
+| see what the last run installed, or why it failed | `journalctl -u paapeos-agent-updates` |
+| see whether it is allowed | `systemctl status paapeos-agent-updates.path` |
+| turn it off | `sudo paapeos-agent install --security-updates off` |
+| watch again after more than ten requests in an hour | `sudo systemctl reset-failed 'paapeos-agent-updates.*' && sudo systemctl restart paapeos-agent-updates.path` |
+
+A task runs under the agent's account, so it can make the request too. The
+worst result is that the security updates get installed sooner.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -233,7 +286,7 @@ private authority can serve plain HTTP, since the signature is what counts.
 | `0` | It stopped as asked. |
 | `1` | An error; the message says which. For `install` and `uninstall`: a step failed; what that run did was undone, and the message says what was left. |
 | `3` | The server refuses the machine's credential: it was removed, or joined again from elsewhere. Restarting does not help; a new enrolment does. A service manager should not restart it on this code. |
-| `4` | `install`, `uninstall` or `upgrade` refused before changing anything (see [`install`](#install)). |
+| `4` | `install`, `uninstall`, `upgrade` or `apply-security-updates` refused before changing anything (see [`install`](#install)). |
 | `130` | A second signal stopped it at once. |
 
 ## Files
@@ -254,9 +307,11 @@ The directory is `--dir`, else:
 | `run.lock` | Held while `run` works. |
 | `upgrade.request` | The version the agent asks root's helper for; the helper deletes it at once. |
 | `upgrade.asked` | The version it last asked for. |
+| `updates.request` | An empty file: the agent asks root's helper for the security updates; the helper deletes it at once. |
+| `updates.asked` | The run of security updates it last asked for. |
 | `work/` | One scratch directory per attempt, removed when it ends, and all of them when `run` starts. |
 | `secrets/` | One file per secret a task may name: `secrets/<name>`, its value with a trailing line break dropped. On Unix a file others can read is refused. |
-| `bundles/` | Input bundles, `sha256-<64 hex>.tar`. |
+| `bundles/` | Input bundles put there by hand, `sha256-<64 hex>.tar`; what the agent downloads is not kept. |
 
 ## What a task gets
 
@@ -281,11 +336,16 @@ agent's, which a task cannot override:
 | `PAAPEOS_GPUS` | the GPU devices it holds, by id |
 | `CUDA_VISIBLE_DEVICES`, `NVIDIA_VISIBLE_DEVICES` | the same devices, so it sees only those |
 
-**Inputs.** A bundle is looked up in the bundle directory by its SHA-256,
-hashed again, and unpacked only if it matches; otherwise the attempt is
-refused (`input_mismatch`) before anything runs, and the task fails. The
-server keeps and serves bundles, but this agent does not fetch them yet:
-they reach a machine through its bundle directory (a shared mount, say). A git input is fetched with the
+**Inputs.** A bundle is looked up in the bundle directory by its SHA-256
+(a shared mount, say); one that is not there is downloaded from the server
+with the machine's credential, within ten minutes and only while the
+attempt's lease holds. Either way it is hashed, and unpacked only if it
+matches; otherwise the attempt is refused (`input_mismatch`) before
+anything runs, and the task fails. A bundle the server does not have or
+does not send (a server older than the route answers 404, or it went away
+during the download) refuses the attempt as `input_unavailable`, and the
+task goes back to the queue, where that machine is left out for ten
+minutes unless its agent starts again. A git input is fetched with the
 machine's `git` (`https`, `http`, `ssh` or `git`), checked out at its full
 commit id, and the checkout is verified. An input's path, like a process's
 working directory, must stay inside the scratch directory: one that goes

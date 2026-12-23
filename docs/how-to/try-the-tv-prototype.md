@@ -149,8 +149,15 @@ Choose a film or an episode. In the flat list of an older server, its title,
 synopsis and duration come first: choose Play there. On a television, the media server's own
 application plays it (ADR 62): paapeOS asks the server, opens the
 application and, when you come back to paapeOS, says what happened. The
-server waits for the application to appear as a player and starts the title
-on it, from where it was left.
+server waits for the application to appear as a player and tells it to start
+the title, from where it was left.
+
+**It is playing** is said only when the media server shows the title on this
+television. Some versions of the application accept the command and play
+nothing: then the screen says that the application **is open: choose the title
+there**, and so does the phone or the assistant that asked for it. When the
+player refuses at once, the application is not opened and the screen says so,
+with **Play here** and **Return**.
 
 You may have to do this once, in the media server's application:
 
@@ -159,8 +166,11 @@ You may have to do this once, in the media server's application:
   has such a setting (often called remote control, or advertise as player).
 
 When the server finds no player in time, the application stays open and you
-choose the title there. When it finds several that could be this television,
-paapeOS asks which one it is, and remembers the answer on this television.
+choose the title there. When the application was already open, or several
+could be this television, paapeOS asks which one it is, even when it knows
+only one: it could be in another room. The answer is remembered on this
+television once a title played there, and forgotten when one does not, so the
+question may come back.
 The server keeps this for ten minutes: back after a whole film, the screen
 only says that the application was opened.
 
@@ -169,9 +179,11 @@ kind of television (a browser, for instance), when it is not installed, or
 when the television refuses to open it; the screen says which. **Play here**
 chooses it at any time.
 
-Not yet confirmed on a real television: that the application opens by the
-identifier the server gives, that it appears as a player, and that it starts
-on the title and at the point reached.
+Seen on a real Samsung television (Tizen 8.0, December 2026): the application
+opens by the identifier the server gives and appears as a player about six
+seconds later. Told to play, it accepted and played nothing, which is what
+**choose the title there** is for. Not yet seen: a version that starts on the
+title and at the point reached.
 
 ## Browse and request a title
 

@@ -404,6 +404,17 @@ pub trait MediaProvider: Send + Sync {
         Err(ProviderError::Unsupported("players unavailable".into()))
     }
 
+    /// Whether `player` has a session on `item` now: on that title itself,
+    /// or on an episode of the season or series it names. A player that
+    /// accepts a command may still play nothing.
+    ///
+    /// # Errors
+    ///
+    /// A provider error if the source does not say what its players play.
+    async fn plays(&self, _player: &str, _item: &str) -> ProviderResult<bool> {
+        Err(ProviderError::Unsupported("sessions unavailable".into()))
+    }
+
     /// The source's own application on each kind of device.
     fn player_apps(&self) -> Vec<crate::media_players::PlayerApp> {
         Vec::new()
@@ -441,6 +452,22 @@ pub trait MediaProvider: Send + Sync {
         ))
     }
 
+    /// The catalogue item of the work with these identifiers: a series when
+    /// `tvdb` is given, a film otherwise. `title` only narrows the search; an
+    /// item is answered only when its own identifiers hold the one asked for.
+    ///
+    /// # Errors
+    ///
+    /// A provider error if the source cannot be asked.
+    async fn catalog_find(
+        &self,
+        _title: &str,
+        _tmdb: Option<u64>,
+        _tvdb: Option<u64>,
+    ) -> ProviderResult<Option<String>> {
+        Ok(None)
+    }
+
     /// Resolve an item from a particular library to a direct-play object.
     ///
     /// # Errors
@@ -453,6 +480,71 @@ pub trait MediaProvider: Send + Sync {
     ) -> ProviderResult<crate::media_catalog::MediaContent> {
         Err(ProviderError::Unsupported(
             "media playback unavailable".into(),
+        ))
+    }
+
+    /// What the source offers to continue, or what it added last, at most
+    /// `limit` titles.
+    ///
+    /// # Errors
+    ///
+    /// A provider error if the source cannot be asked.
+    async fn catalog_shelf(
+        &self,
+        _shelf: crate::media_catalog::ShelfKind,
+        _limit: usize,
+    ) -> ProviderResult<Vec<crate::media_catalog::Title>> {
+        Err(ProviderError::Unsupported(
+            "media catalogue unavailable".into(),
+        ))
+    }
+
+    /// A page of the films of a film library, or of the series of a series
+    /// library; never loose episodes.
+    ///
+    /// # Errors
+    ///
+    /// A provider error if the library is unavailable or cannot be browsed.
+    async fn catalog_titles(
+        &self,
+        _library: &str,
+        _offset: usize,
+        _limit: usize,
+    ) -> ProviderResult<crate::media_catalog::TitlePage> {
+        Err(ProviderError::Unsupported(
+            "media catalogue unavailable".into(),
+        ))
+    }
+
+    /// One title, with its seasons or episodes and the next to watch.
+    ///
+    /// # Errors
+    ///
+    /// A provider error if there is no such title or it cannot be read.
+    async fn catalog_title(
+        &self,
+        _item: &str,
+    ) -> ProviderResult<crate::media_catalog::TitleDetail> {
+        Err(ProviderError::Unsupported(
+            "media catalogue unavailable".into(),
+        ))
+    }
+
+    /// A picture of a title at one of
+    /// [`PICTURE_WIDTHS`](crate::media_catalog::PICTURE_WIDTHS), at most
+    /// [`PICTURE_MAX`](crate::media_catalog::PICTURE_MAX) bytes.
+    ///
+    /// # Errors
+    ///
+    /// A provider error if the title has no such picture or it cannot be read.
+    async fn catalog_picture(
+        &self,
+        _item: &str,
+        _kind: crate::media_catalog::PictureKind,
+        _width: u32,
+    ) -> ProviderResult<crate::media_catalog::Picture> {
+        Err(ProviderError::Unsupported(
+            "media catalogue unavailable".into(),
         ))
     }
 }
@@ -469,6 +561,16 @@ pub trait DownloadProvider: Send + Sync {
     ///
     /// A [`ProviderError`] when the source cannot be asked.
     async fn downloads(&self) -> ProviderResult<Downloads>;
+
+    /// What a media manager's queue holds, by the identifiers of each title.
+    /// A download client, which knows none, answers nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`DownloadProvider::downloads`].
+    async fn fetching(&self) -> ProviderResult<Vec<crate::media_requests::Fetching>> {
+        Ok(Vec::new())
+    }
 }
 
 /// A media manager's list of what it monitors and does not have.
@@ -532,6 +634,15 @@ pub trait RequestProvider: Send + Sync {
     ) -> ProviderResult<crate::media_requests::Availability> {
         Err(ProviderError::Unsupported("requests unavailable".into()))
     }
+
+    /// The newest requests in every state.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the source cannot be asked.
+    async fn tracked(&self) -> ProviderResult<Vec<crate::media_requests::Tracked>> {
+        Ok(Vec::new())
+    }
 }
 
 /// An indexer manager: its indexers and which ones are failing.
@@ -562,6 +673,39 @@ pub trait SubtitleProvider: Send + Sync {
     ///
     /// A [`ProviderError`] when the source cannot be asked.
     async fn subtitles(&self) -> ProviderResult<Subtitles>;
+
+    /// Service id for providers that say what one title has and take asks.
+    fn subtitle_id(&self) -> Option<&str> {
+        None
+    }
+
+    /// The subtitles `work` has and misses. A work the manager does not have
+    /// is an answer, not an error.
+    ///
+    /// # Errors
+    ///
+    /// The manager is unavailable, or cannot look a work up by these ids.
+    async fn subtitles_of(
+        &self,
+        _work: &crate::media_subtitles::Work,
+    ) -> ProviderResult<crate::media_subtitles::Subtitled> {
+        Err(ProviderError::Unsupported("subtitles unavailable".into()))
+    }
+
+    /// Search for the best subtitle of `work` in `language` and wait for the
+    /// end: `Found` or `NotFound`. It may take minutes; the caller bounds it.
+    ///
+    /// # Errors
+    ///
+    /// The manager is unavailable, does not have the work, or its search
+    /// failed.
+    async fn ask_subtitle(
+        &self,
+        _work: &crate::media_subtitles::Work,
+        _language: &str,
+    ) -> ProviderResult<crate::media_subtitles::Asked> {
+        Err(ProviderError::Unsupported("searches unavailable".into()))
+    }
 }
 
 /// Current network throughput per interface, from a monitoring system.

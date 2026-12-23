@@ -1,0 +1,38 @@
+{
+ "Name": "The Second One",
+ "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+ "Id": "00000000000000000000000000000822",
+ "DateCreated": "2026-12-20T18:00:00.2493257Z",
+ "Overview": "What happens in The Second One.",
+ "RunTimeTicks": 14400000000,
+ "ProductionYear": 2024,
+ "IndexNumber": 2,
+ "ParentIndexNumber": 2,
+ "ProviderIds": {
+  "Tvdb": "92082"
+ },
+ "IsFolder": false,
+ "Type": "Episode",
+ "ParentBackdropItemId": "00000000000000000000000000000800",
+ "ParentBackdropImageTags": [
+  "bd1"
+ ],
+ "UserData": {
+  "PlaybackPositionTicks": 3120000000,
+  "PlayCount": 0,
+  "IsFavorite": false,
+  "Played": false,
+  "Key": "k"
+ },
+ "SeriesName": "A Series",
+ "SeriesId": "00000000000000000000000000000800",
+ "SeasonId": "00000000000000000000000000000802",
+ "SeasonName": "Season 2",
+ "SeriesPrimaryImageTag": "sp1",
+ "ImageTags": {
+  "Primary": "st2082"
+ },
+ "BackdropImageTags": [],
+ "LocationType": "FileSystem",
+ "MediaType": "Video"
+}

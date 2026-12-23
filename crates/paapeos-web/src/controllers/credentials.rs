@@ -232,7 +232,7 @@ pub(crate) async fn page_issue(
     Form(form): Form<IssueForm>,
 ) -> Response {
     let Some(principal) = form_caller(&caller, &headers, &form.csrf) else {
-        return (StatusCode::FORBIDDEN, "this form has expired").into_response();
+        return crate::controllers::pages::expired(&state, &caller, &headers, "/credentials");
     };
     let expires_in_days = match form.expires_in_days.trim() {
         "" => None,
@@ -303,7 +303,7 @@ pub(crate) async fn page_revoke(
     Form(form): Form<RevokeForm>,
 ) -> Response {
     let Some(principal) = form_caller(&caller, &headers, &form.csrf) else {
-        return (StatusCode::FORBIDDEN, "this form has expired").into_response();
+        return crate::controllers::pages::expired(&state, &caller, &headers, "/credentials");
     };
     match state
         .auth

@@ -1,0 +1,27 @@
+# Installs the system's security updates, as root, once per request of the
+# agent (ADR 56). It takes no input: the request is an empty file, which it
+# deletes without reading. It never restarts the machine.
+[Unit]
+Description=Security updates of the system, asked for by the paapeOS machine agent
+After=network-online.target
+Wants=network-online.target
+# The agent's account can ask as often as it likes: ten times an hour, then
+# the path unit stops until it is restarted.
+StartLimitIntervalSec=1h
+StartLimitBurst=10
+# A tool that restarts services after an update must not restart this one in
+# the middle of it.
+RefuseManualStop=yes
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/paapeos-agent apply-security-updates
+# Where it writes how it ended, for the agent to read.
+StateDirectory=paapeos-agent-updates
+StateDirectoryMode=0755
+UMask=0022
+# A package manager is not stopped in the middle, nor a service it started.
+KillMode=process
+TimeoutStopSec=15min
+# Not sandboxed: packages write anywhere in the system, load kernel modules
+# and add accounts.

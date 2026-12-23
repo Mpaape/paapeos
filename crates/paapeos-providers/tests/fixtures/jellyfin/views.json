@@ -1,0 +1,45 @@
+{
+ "Items": [
+  {
+   "Name": "Films",
+   "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "Id": "0123456789abcdef0123456789abcdef",
+   "IsFolder": true,
+   "Type": "CollectionFolder",
+   "CollectionType": "movies"
+  },
+  {
+   "Name": "Shows",
+   "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "Id": "fedcba9876543210fedcba9876543210",
+   "IsFolder": true,
+   "Type": "CollectionFolder",
+   "CollectionType": "tvshows"
+  },
+  {
+   "Name": "Music",
+   "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "Id": "00000000000000000000000000000033",
+   "IsFolder": true,
+   "Type": "CollectionFolder",
+   "CollectionType": "music"
+  },
+  {
+   "Name": "Other",
+   "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "Id": "00112233445566778899aabbccddeeff",
+   "IsFolder": true,
+   "Type": "CollectionFolder"
+  },
+  {
+   "Name": "Collections",
+   "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "Id": "00000000000000000000000000000044",
+   "IsFolder": true,
+   "Type": "CollectionFolder",
+   "CollectionType": "boxsets"
+  }
+ ],
+ "TotalRecordCount": 5,
+ "StartIndex": 0
+}

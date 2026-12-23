@@ -469,8 +469,10 @@ never started is abandoned, a running one becomes uncertain.
     "pending": [{"name": "libssl3", "installed": "3.0.11-1~deb12u2", "candidate": "3.0.15-1~deb12u1", "security": true}],
     "reboot_required": false,
     "at": 1767225600,
-    "lists_refreshed_at": 1767200000
-  }
+    "lists_refreshed_at": 1767200000,
+    "can_apply": true
+  },
+  "maintenance": {"run": "1767225600-41", "state": "waiting"}
 }
 ```
 
@@ -481,6 +483,14 @@ registration (20 000 packages, 200 characters a text); a larger one refuses
 the heartbeat (`invalid`), and so does a body over 2 MiB (HTTP 413).
 `"pending_unknown": true` says that the package manager could not tell what
 waits, so an empty `pending` does not mean that nothing does.
+`can_apply` says that the machine's administrator lets the server ask for its
+security updates ([ADR 56](../adr/0056-machine-packages.md)); a registration's
+report has it too.
+
+`maintenance` is in a heartbeat only while the server's last answer names a
+run (`maintenance`, below). `state` is `waiting`, `done` or `failed`, with why
+in `detail` (at most 300 bytes). An end is first said in a heartbeat that
+carries `packages` as they are after it, or after that one.
 
 An updated agent can include `sample.interfaces`, an array of up to 64
 entries such as `{"name":"eth0","address":"192.0.2.10","prefix":24}`.
@@ -519,12 +529,17 @@ attempt the agent holds.
   "sample_ignored": false,
   "timing": {"heartbeat_seconds": 10, "lease_seconds": 45, "poll_seconds": 25},
   "upgrade": "1.2.4",
-  "wants_packages": true
+  "wants_packages": true,
+  "maintenance": "1767225600-41"
 }
 ```
 
 - `wants_packages`: absent unless the server keeps package reports; the agent
   may then send `packages`.
+- `maintenance`: absent unless an update run asks this machine for its
+  security updates. It names the run until the machine said how it ended and
+  reported its packages after that; the agent asks its helper once per run. It
+  says nothing of what to install: the machine decides that.
 - `upgrade`: absent unless `[pool.upgrade]` asks this machine to run that
   newer agent version now; its release passed the signature check. An agent
   that does not upgrade itself ignores it. A machine of the pool's lists has

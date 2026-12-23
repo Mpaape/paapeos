@@ -13,7 +13,7 @@ enabled = true
 
 [updates.sources]
 registries = true       # newer tags and digests of your images
-image_contents = true   # read the images' layers for their packages
+image_contents = true   # read the images' layers for packages and libraries
 osv = true              # advisories from OSV.dev
 kev = true              # CISA's known exploited vulnerabilities
 epss = true             # how likely each is to be exploited
@@ -30,7 +30,8 @@ paapeos updates
 updates on 2027-01-03 at 03:00"), then what is available and when, then
 everything installed with whether it was checked. **Not checked is not
 safe**: an item says "Not checked" when no source looked at it, and "Cannot
-be checked" for an image with no package database (a static binary).
+be checked" for an image with no package database and no library paapeOS
+reads (a static binary).
 
 The images come from every `[[services]]` of adapter `kubernetes`. A
 machine's packages come from its agent, which reads the databases of dpkg and
@@ -96,7 +97,40 @@ If paapeOS runs in the cluster with `deploy/kubernetes/paapeos.yaml`, its
 `/tmp` is a 1 GiB `emptyDir`, where images' layers are read one at a time;
 raise its `sizeLimit` if you raise `[updates.limits] layer_mib`.
 
-## 3. Choose, per item
+## 3. Let it patch your machines
+
+Each machine of the pool reports the security updates that wait on it. To let
+paapeOS install them, say so on the machine, as root (Linux with systemd, with
+an agent installed by `paapeos-agent install`):
+
+```sh
+sudo paapeos-agent install --security-updates
+```
+
+With `apply = true` on the server, the machine is then updated at the quiet
+night or the monthly window: it takes no new work, finishes what it runs, has
+the security packages installed by a small helper of root, and takes work
+again once nothing is pending. To do it now:
+
+```sh
+paapeos updates apply packages:pool/machines/nas
+```
+
+Know this before you turn it on:
+
+- **It cannot be undone.** A run that goes wrong ends `failed`, tells you, and
+  stops every update until `paapeos updates resume`.
+- **The machine is never restarted.** When it needs a restart, its page in
+  Updates says so.
+- A package may restart services, such as the container engine or kubelet. A
+  Kubernetes node is not drained in the cluster: run `kubectl drain` yourself
+  if its pods must move first.
+- To keep a package as it is, run `sudo apt-mark hold <package>` there.
+
+`sudo paapeos-agent install --security-updates off` takes it back
+([details](../reference/agent.md#security-updates)).
+
+## 4. Choose, per item
 
 ```sh
 paapeos updates show image:cluster/web/site/app
@@ -124,7 +158,7 @@ pattern = "image:cluster/db/*"
 auto = false             # only when I say
 ```
 
-## 4. Workloads declared in git
+## 5. Workloads declared in git
 
 If a workload's image is declared in a git repository that the cluster
 follows, changing it in the cluster would be undone. Tell paapeOS where it
@@ -150,9 +184,13 @@ the pinned new one, on a branch `paapeos/update-<name>-<version>`.
 
 ## What it does not do yet
 
-- Apply a machine's packages: they are reported and checked, and wait for
-  you.
+- Install packages on macOS, Windows or Linux without systemd, or on a machine
+  whose agent came from a Debian or RPM package: they are reported and checked,
+  and wait for you.
+- Restart a machine, or drain a Kubernetes node in its cluster.
 - Take snapshots: no storage adapter can yet, so a stateful item is refused
   unless a rule says `without_snapshot = true`.
-- Read libraries inside applications (a Go binary's modules, a
-  `package-lock.json`): only the system's packages are checked.
+- Read every library inside an image: Python, Node and Rust (built with
+  `cargo auditable`) libraries are checked beside the system's packages, but
+  not Go modules, Java archives or others. A machine's report has its system
+  packages only.
