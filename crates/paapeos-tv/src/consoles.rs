@@ -270,7 +270,7 @@ mod tests {
         );
         assert_eq!(
             status(saturn(true, false)).1,
-            "Whoever looks after the house chooses it"
+            "Ask who looks after the house"
         );
         assert_eq!(
             status(saturn(false, true)),

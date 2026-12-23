@@ -328,7 +328,7 @@ English (shortened):
 
 | Front end | Drawing |
 |---|---|
-| Web | `<section class="shelf">`, `<h2>` title, note, then `<form class="form" method="post" action="/actions/command">` with two hidden inputs, `csrf` (the session's token) and `command` (the command as JSON), and the fields. Consecutive fields with the same `group` are a `<fieldset>` with that `<legend>`. Each field has its `<label for>`; its hint and error are tied to the control with `aria-describedby`, and a field with an error has `aria-invalid="true"`. `error` is a `p.notice-inline.failed` with `role="alert"` above the fields. Without a session (a token-only client) the form is a link to sign in. |
+| Web | `<section class="shelf">`, `<h2>` title, note, then `<form class="form" method="post" action="/actions/command">` with two hidden inputs, `csrf` (the session's token) and `command` (the command as JSON), and the fields. Consecutive fields with the same `group` are a `<fieldset>` with that `<legend>`. Each field has its `<label for>`; its hint and error are tied to the control with `aria-describedby`, and a field with an error has `aria-invalid="true"`. `error` is a `p.notice-inline.failed` with `role="alert"` above the fields. When the command has a `confirm`, the button opens it as a question (`<details>`) with the button that sends inside. Without a session (a token-only client) the form is a link to sign in. |
 | Text and TUI | Not drawn in this build: the CLI has its own commands for what the pool's forms do (`paapeos pool enroll`, `paapeos tasks run`). |
 
 The web sends what the person typed, field by field, as

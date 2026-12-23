@@ -930,6 +930,72 @@ mod tests {
     }
 
     #[test]
+    fn the_consoles_are_tiles_after_the_computers_and_no_table() {
+        let converter = |answers: bool| -> ConvertersView {
+            serde_json::from_value(json!({"converters": [{
+                "id": "converter", "name": "Converter", "reachable": answers, "slot": null,
+                "resolution": null, "scanlines": false, "filters": [], "resolutions": [],
+                "may_act": true, "error": null, "consoles": [
+                    {"id": "console-1", "name": "Console", "slot": "A", "input": "HDMI 2",
+                     "current": false}]}]}))
+            .expect("the converters")
+        };
+        let mut games = house();
+        let more = screen(json!([
+            {"type": "notice", "title": "Converter", "tone": "failed", "text": "It is away.",
+             "detail": null, "code": null},
+            {"type": "table", "title": "Consoles", "columns": [], "rows": [
+                [{"type": "open", "text": "Console",
+                  "target": {"kind": "converter", "converter": "converter"}}]]},
+        ]));
+        games.blocks.extend(more.blocks);
+        for answers in [true, false] {
+            let bands = place(
+                &games,
+                None,
+                &[],
+                Some(&converter(answers)),
+                Device::Tizen,
+                EN,
+            );
+            let rows = rows(&bands);
+            assert_eq!(rows[0].0, "Where to play");
+            assert_eq!(rows[0].1.last(), Some(&"Console"));
+            assert_eq!(rows.len(), 2, "{rows:?}");
+            // Its tile says that it does not answer.
+            assert!(!bands
+                .iter()
+                .any(|band| matches!(band, Band::Part(Part::Notice { .. }))));
+        }
+        // Without the consoles' own answer, what the screen says of them.
+        let bands = place(&games, None, &[], None, Device::Tizen, EN);
+        assert!(rows(&bands).contains(&("Consoles", vec!["Console"])));
+    }
+
+    #[test]
+    fn the_library_goes_on_until_a_search_is_shorter() {
+        let mut page = library(&[("Alpha", 2)]);
+        assert_eq!(end(Some(&page), 1, EN), (None, None), "all of it is here");
+        assert_eq!(end(None, 0, EN), (None, None));
+        let more = screen(
+            json!([{"type": "table", "title": "", "columns": [], "rows": [
+            [{"type": "open", "text": "More games",
+              "target": {"kind": "game_library", "offset": 60}}]]}]),
+        );
+        page.blocks.extend(more.blocks);
+        assert_eq!(end(Some(&page), SHELF - 1, EN), (Some(60), None));
+        let (next, find) = end(Some(&page), SHELF, EN);
+        assert_eq!(next, None);
+        assert_eq!(find.expect("a way on").leads, Leads::Search);
+        // The pages stand one after another in one row.
+        let pages = [page, library(&[("Beta", 3)])];
+        let bands = place(&house(), None, &pages, None, Device::Tizen, EN);
+        let row = shelf(&bands).expect("the library");
+        let names: Vec<_> = bands[row].items().iter().map(|one| &one.title).collect();
+        assert_eq!(names, ["Alpha", "Beta"]);
+    }
+
+    #[test]
     fn the_home_has_eight_playable_games_and_the_computers() {
         let names: Vec<String> = (1..=10).map(|n| format!("Game {n}")).collect();
         let playable: Vec<(&str, u64)> = names.iter().map(String::as_str).zip(1..).collect();

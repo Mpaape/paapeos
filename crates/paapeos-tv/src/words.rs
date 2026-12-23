@@ -146,9 +146,9 @@ table! {
     opening: "Opening…", "Abriendo…", "Abrindo…";
     code: "en", "es", "pt";
     its_converter_does_not_answer: "Its converter is not answering", "Su conversor no responde", "O conversor dele não responde";
-    chosen_on_input: "Chosen now, on {input}", "Elegida ahora, en {input}", "Escolhido agora, na entrada {input}";
+    chosen_on_input: "Chosen now, on {input}", "Elegida ahora, en {input}", "Escolhido, na entrada {input}";
     on_input: "On {input}", "En {input}", "Na entrada {input}";
-    who_looks_after_chooses: "Whoever looks after the house chooses it", "La elige quien cuida la casa", "Quem cuida da casa escolhe";
+    who_looks_after_chooses: "Ask who looks after the house", "Pídelo a quien cuida la casa", "Peça a quem cuida da casa";
     looking_for_its_converter: "Looking whether its converter answers", "Viendo si su conversor responde", "Vendo se o conversor dele responde";
     choosing_console: "Choosing {console}…", "Eligiendo {console}…", "Escolhendo {console}…";
     loading_its_profile: "Loading its profile in the converter", "Cargando su perfil en el conversor", "Carregando o perfil dele no conversor";

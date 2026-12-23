@@ -402,6 +402,27 @@ mod tests {
     }
 
     #[test]
+    fn games_stand_between_what_is_here_and_what_to_ask_for() {
+        let games = vec![Item {
+            title: "Orbit".into(),
+            ..Item::default()
+        }];
+        let answer = |house: Value| -> Everywhere {
+            let missing = asks(vec![entry(7, "tv", "missing", Value::Null)]);
+            serde_json::from_value(json!({"house": house,
+                "ask": {"can_request": true, "sources": missing}}))
+            .expect("the server's answer")
+        };
+        let series = films(json!([{"id": "1", "kind": "series", "title": "A Series"}]));
+        let bands = answers(&answer(series), games.clone(), en);
+        let headings: Vec<_> = bands.iter().map(|band| heading(band).0).collect();
+        assert_eq!(headings, ["In the house", "Games", "To ask for"]);
+        assert_eq!(tops(&bands), [2.0, 36.0, 62.0]);
+        // Only games: nothing says that nothing has the name.
+        assert_eq!(answers(&Everywhere::default(), games, en).len(), 1);
+    }
+
+    #[test]
     fn what_the_house_has_comes_first_and_opens_its_page() {
         let house = films(json!([
             {"id": "1", "kind": "series", "title": "A Series"},
