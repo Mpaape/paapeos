@@ -94,7 +94,10 @@ pub enum LineAction {
 pub fn opens(target: &Target) -> bool {
     matches!(
         target,
-        Target::Conversation { .. } | Target::StudyDeck { .. } | Target::StudyReview { .. }
+        Target::Conversation { .. }
+            | Target::StudyDeck { .. }
+            | Target::StudyReview { .. }
+            | Target::Programs
     )
 }
 

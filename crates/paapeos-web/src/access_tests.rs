@@ -64,10 +64,15 @@ struct Lab {
 }
 
 fn lab(mode: &str) -> Lab {
+    lab_with(mode, "", "")
+}
+
+/// A lab with more `tokens`, and the rules of access `rules`.
+fn lab_with(mode: &str, tokens: &str, rules: &str) -> Lab {
     let raw = format!(
         "mode = \"{mode}\"\n\
          [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
-         [[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n",
+         [[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n{tokens}",
         auth::hash_token(OPERATOR),
         auth::hash_token(VIEWER)
     );
@@ -84,6 +89,7 @@ fn lab(mode: &str) -> Lab {
             restart_namespaces: vec!["web".to_string()],
             ..Actions::default()
         })
+        .with_access(toml::from_str(rules).unwrap())
         .with_audit(paapeos_app::audit::stamped(audit.clone()));
     let router = router(AppState {
         service: Arc::new(service),
@@ -526,6 +532,71 @@ async fn a_viewer_session_gets_no_restart_button() {
     assert_eq!(page.status, StatusCode::OK);
     assert!(!page.body.contains("action=\"/actions/restart\""));
     assert!(page.body.contains("action=\"/logout\""));
+}
+
+/// `operate` on one service, for a member and for a viewer: the call and
+/// the button; `read` for an operator takes both away. The catalogue stays
+/// the server's, for viewers and above.
+#[tokio::test]
+async fn a_rule_of_access_opens_one_services_actions_and_closes_them() {
+    const KID: &str = "a-member-token-of-the-test-0123456789";
+    let kid = format!(
+        "[[tokens]]\nname = \"kid\"\nrole = \"member\"\nsha256 = \"{}\"\n",
+        auth::hash_token(KID)
+    );
+    let button = "action=\"/actions/restart\"";
+    for (rules, acts) in [
+        // phone (operator), tv (viewer), kid (member).
+        ("", [true, false, false]),
+        (
+            "[services.cluster.people]\nphone = \"read\"\ntv = \"operate\"\nkid = \"operate\"\n",
+            [false, true, true],
+        ),
+        (
+            "[services.cluster.people]\nphone = \"operate\"\ntv = \"read\"\nkid = \"read\"\n",
+            [true, false, false],
+        ),
+        (
+            "[services.other.people]\ntv = \"operate\"\nkid = \"operate\"\n",
+            [true, false, false],
+        ),
+    ] {
+        let lab = lab_with("token", &kid, rules);
+        for (token, acts) in [OPERATOR, VIEWER, KID].into_iter().zip(acts) {
+            let bearer = bearer(token);
+            let headers = [("authorization", bearer.as_str())];
+            let before = lab.control.0.lock().unwrap().len();
+            let tried = call_restart(&lab, &headers, &restart_call(true)).await;
+            assert_eq!(
+                tried.status == StatusCode::OK,
+                acts,
+                "{rules}: {}",
+                tried.body
+            );
+            let ran = call_restart(&lab, &headers, &restart_call(false)).await;
+            let status = if acts {
+                StatusCode::ACCEPTED
+            } else {
+                StatusCode::FORBIDDEN
+            };
+            assert_eq!(ran.status, status, "{rules}: {}", ran.body);
+            let restarted = lab.control.0.lock().unwrap().len() - before;
+            assert_eq!(restarted, usize::from(acts), "{rules}");
+
+            let cookie = sign_in(&lab, token).await;
+            let cookie = [("cookie", cookie.as_str())];
+            let infra = call(&lab, "GET", "/infra", &cookie, "").await;
+            let listed = call(&lab, "GET", "/api/v1/actions", &headers, "").await;
+            if token == KID {
+                assert_eq!(infra.status, StatusCode::FORBIDDEN);
+                assert_eq!(listed.status, StatusCode::FORBIDDEN);
+            } else {
+                assert_eq!(infra.status, StatusCode::OK);
+                assert_eq!(infra.body.contains(button), acts, "{rules} {token}");
+                assert!(listed.body.contains("restart_workload"));
+            }
+        }
+    }
 }
 
 async fn mcp_restart(lab: &Lab, headers: &[(&str, &str)]) -> serde_json::Value {

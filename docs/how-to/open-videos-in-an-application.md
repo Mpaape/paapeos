@@ -30,6 +30,8 @@ feed reader that follows a channel.
 | Device | A video link |
 |---|---|
 | Android telephone, in the [Android client](install-android-client.md) | Opens in NewPipe. Without it, a short message says so and the link opens in the browser |
+| Android television | Offered to NewPipe; opened as any other link when NewPipe does not take it |
+| Samsung television (Tizen) | Not available, and the television says so |
 | Browser | An ordinary link |
 | Desktop client | Not available: the ordinary link, in the browser |
 
@@ -44,6 +46,10 @@ channel, and the short links of `youtu.be`. Any other page, the site's front
 page included, goes to the browser. A link inside a service's own screen
 stays there. If you declare a service at one of these addresses, its links
 open in the service's screen.
+
+An Android television has no list of its own: it offers every link to
+NewPipe, which takes the addresses its own manifest declares. None of this has
+been confirmed on a real television.
 
 ## When it does not work
 

@@ -824,6 +824,16 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         );
         shot(browser, "14-menu");
         browser.nothing_went_wrong(&format!("{size}: the system menu"));
+        browser.click(
+            "Get the applications",
+            "#layers [role='menuitem'][data-act='place:programs']",
+        );
+        browser.wait_for(
+            "the applications",
+            "document.querySelector('#wins .wb .scr')",
+        );
+        shot(browser, "14-get-the-applications");
+        browser.nothing_went_wrong(&format!("{size}: the applications"));
     }
 
     // The Services explorer, and a service's sheet.
@@ -1279,12 +1289,63 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     walk_blocks(&mut browser, &lab.url, &lab.token);
 }
 
+/// What the tab holds of an invitation.
+const HELD: &str = "JSON.parse(sessionStorage.getItem('paapeos.invitation'))";
+
+/// On the page of an invitation, on Android: a reloaded tab still offers to
+/// open and to get the application, until its ten minutes are over.
+fn survives_a_reload_and_not_ten_minutes(browser: &mut Browser, ticket: &str) {
+    const FRESH: &str = "!window.old && document.readyState === 'complete'";
+    let reload = |browser: &mut Browser| {
+        browser.eval("window.old = true");
+        browser.call("Page.reload", serde_json::json!({}));
+        browser.wait_for("the page again", FRESH);
+    };
+    let offers = "[document.querySelector('[data-enrol-app]').hidden, \
+                  document.querySelector('[data-enrol-get]').hidden, \
+                  document.querySelector('[data-enrol-over]').hidden, \
+                  [...document.querySelectorAll('input[name=ticket]')].map(i => i.value)]";
+    let link = "document.querySelector('[data-enrol-app] a').href";
+    let before = browser.eval(link);
+    reload(browser);
+    assert_eq!(
+        browser.eval(offers),
+        serde_json::json!([false, false, true, [ticket, ticket, ticket]])
+    );
+    assert_eq!(browser.eval(link), before);
+    let left = browser.eval("document.querySelector('[data-enrol-left]').textContent");
+    assert!(left.as_str().is_some_and(|left| left.contains("10")));
+    // Near the end it still does; past it, it does not, and says what to
+    // do, however often it is reloaded.
+    for (seconds, over) in [(540, false), (601, true)] {
+        browser.eval(&format!(
+            "sessionStorage.setItem('paapeos.invitation', \
+             JSON.stringify({{ticket: '{ticket}', seen: Date.now() - {seconds} * 1000}}))"
+        ));
+        reload(browser);
+        let filled = if over { "" } else { ticket };
+        let shown = serde_json::json!([over, over, !over, [filled, filled, filled]]);
+        assert_eq!(browser.eval(offers), shown, "{seconds} seconds");
+    }
+    reload(browser);
+    assert_eq!(
+        browser.eval(offers),
+        serde_json::json!([true, true, false, ["", "", ""]])
+    );
+    let kept = browser.eval("sessionStorage.getItem('paapeos.invitation')");
+    assert!(!kept.as_str().unwrap_or_default().contains(ticket));
+    browser.shot("invitation-over");
+}
+
 #[test]
 fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secret() {
     const ANDROID: &str = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 \
                            (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
     const COMPUTER: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 \
                             (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+    const IPHONE: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) \
+                          AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 \
+                          Mobile/15E148 Safari/604.1";
     const READY: &str = "document.querySelector('[data-enrol] button:not([disabled])')";
     const OFFERED: &str = "!document.querySelector('[data-enrol-app]').hidden";
     let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
@@ -1330,6 +1391,7 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
     for (agent, base, offered) in [
         (ANDROID, PUBLIC, true),
         (COMPUTER, PUBLIC, false),
+        (IPHONE, PUBLIC, false),
         // The application refuses a server without HTTPS.
         (ANDROID, lab.url.as_str(), false),
     ] {
@@ -1354,6 +1416,17 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
                 .as_str()
             );
             browser.shot("invitation-android");
+            survives_a_reload_and_not_ten_minutes(&mut browser, &ticket);
+        }
+        // An iPhone installs it from its browser: its steps, and no file.
+        let steps = "[document.querySelector('[data-enrol-apple]').hidden, \
+                     document.querySelector('[data-enrol-get]').hidden]";
+        if !offered {
+            let shown = serde_json::json!([agent != IPHONE, true]);
+            assert_eq!(browser.eval(steps), shown, "{agent}");
+        }
+        if agent == IPHONE {
+            browser.shot("invitation-iphone");
         }
         browser.nothing_went_wrong(&page);
     }
@@ -1362,8 +1435,28 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
         assert!(!request.contains(&ticket), "{request}");
     }
 
-    // Nothing was spent: the usual button still signs this browser in.
+    // Nothing was spent: the usual button still signs this browser in, and
+    // the tab then holds the invitation no more.
+    assert_eq!(browser.eval(&format!("{HELD}.ticket")), ticket.as_str());
+    // This house keeps no application: the page that says so keeps it too.
+    browser.eval("document.querySelector('form[action=\"/device/enrol/app\"]').requestSubmit()");
+    browser.wait_for(
+        "the refusal",
+        "document.readyState === 'complete' && document.querySelector('a[href$=\"/releases/latest\"]')",
+    );
+    browser.wait_for("the button that is still good", READY);
+    assert_eq!(browser.eval("location.pathname"), "/device/enrol");
+    browser.shot("invitation-refused");
+    let problems = std::mem::take(&mut browser.problems);
+    assert!(
+        problems.iter().all(|problem| problem.contains("410")),
+        "{problems:?}"
+    );
     browser.click("the usual button", "[data-enrol] button");
     browser.wait_for("signing in", "location.pathname !== '/device/enrol'");
+    browser.wait_for(
+        "the page's script",
+        "document.readyState === 'complete' && sessionStorage.length === 0",
+    );
     browser.nothing_went_wrong("the usual button");
 }

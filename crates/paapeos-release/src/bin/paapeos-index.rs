@@ -14,7 +14,9 @@ struct Cli {
     /// The release's version, such as `0.14.0`.
     #[arg(long = "release")]
     release: String,
-    /// The release's tag, such as `v0.14.0`.
+    /// The release's tag: `v0.14.0`, or `android-v0.14.1` for a release of
+    /// that program alone, which needs `--previous` and keeps every other
+    /// entry of it.
     #[arg(long)]
     tag: String,
     /// The repository that publishes it, `owner/name`.

@@ -262,6 +262,7 @@ pub fn target_path(target: &Target) -> Option<String> {
             service_id(service).then(|| format!("/security/services/{service}"))
         }
         Target::Trust => Some("/trust".to_string()),
+        Target::Programs => Some("/get".to_string()),
         Target::Topology => Some("/infra/topology".to_string()),
         Target::Project { project } => project
             .parse::<paapeos_core::projects::ProjectRef>()
@@ -435,7 +436,7 @@ fn studio_catalog() -> Vec<Route> {
             "POST",
             "/api/v1/studio/images",
             Api,
-            "Run a workflow ({workflow, prompt, negative?, seed?, width?, height?, steps?, model?}); operator only, audited",
+            "Run a workflow ({workflow, prompt, negative?, seed?, width?, height?, steps?, model?}); an operator, or whom a rule lets operate the generator; audited",
             || post(studio::generate),
         )
         .with(Access::Act),
@@ -871,6 +872,14 @@ fn core_catalog() -> Vec<Route> {
         .with(Access::Act)
         .for_members(),
         route(
+            "GET",
+            "/get",
+            Page,
+            "Get the applications: the program for the reader's own device first, then every one this server keeps (ADR 59). Members too",
+            || get(pages::programs),
+        )
+        .for_members(),
+        route(
             "POST",
             "/sessions/revoke",
             Page,
@@ -960,6 +969,14 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "Redeem a single-use invitation (form: ticket) for a remembered browser session; same site only, the same answer for an unknown, spent or expired ticket",
             || post(device::enrol_redeem),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            "/device/enrol/app",
+            Page,
+            "Download the kept Android application with a live invitation (form: ticket, platform), which stays good; same site only, one same page for any other ticket or when nothing is kept",
+            || post(device::enrol_app),
         )
         .with(Access::Public),
         route(
@@ -1207,7 +1224,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/api/v1/actions/restart",
             Api,
-            "Rolling restart of a workload ({source, scope, kind, name}; namespace still read for scope); operator only, in an allowed scope, audited",
+            "Rolling restart of a workload ({source, scope, kind, name}; namespace still read for scope); an operator, or whom a rule lets operate the source, in an allowed scope, audited",
             || post(actions::api_restart),
         )
         .with(Access::Act),
@@ -1518,7 +1535,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/api/v1/apps/installed/{id}/actions/{action}",
             Api,
-            "Run an app's action it was granted (params); operators; audited",
+            "Run an app's action it was granted (params): an operator, or whom a rule lets operate the app; audited",
             || post(apps::action),
         )
         .with(Access::Act),
@@ -1714,7 +1731,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/api/v1/home/actions",
             Api,
-            "Act on one device ({device, action, value?, confirm?}): an operator, or a person [home] people names on what does not open the house; only what [home] allow names, confirmed for what opens the house, audited",
+            "Act on one device ({device, action, value?, confirm?}): an operator, or a person [home] people names or a rule lets operate the home on what does not open the house; only what [home] allow names, confirmed for what opens the house, audited",
             || post(home::act),
         )
         .with(Access::Act)
@@ -1757,6 +1774,22 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "The cover the library holds of a game, through the server",
             || get(games::cover),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/games/{service}/covers",
+            Api,
+            "Up to 24 covers in one answer, as base64 (?ids=1,2), for a client that cannot point an image at the server",
+            || get(games::covers),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/games/consoles",
+            Api,
+            "The consoles behind each video converter: the one chosen, the television's input of each, how the converter draws and whether the caller may change it (ADR 61)",
+            || get(games::consoles),
         )
         .for_members(),
         route(
@@ -2083,7 +2116,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/api/v1/network/actions",
             Api,
-            "Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name, enrol (only with [network] remote_access; its configuration is shown once, never kept) or revoke a device; operator only, audited",
+            "Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name, enrol (only with [network] remote_access; its configuration is shown once, never kept) or revoke a device; an operator, or whom a rule lets operate the source; audited",
             || post(network::act),
         )
         .with(Access::Act),

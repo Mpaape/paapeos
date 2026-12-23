@@ -20,6 +20,12 @@ struct Sums(Option<Vec<FileSum>>);
 impl Releases for Sums {
     async fn checked(&self, version: &str) -> Result<CheckedRelease, ReleaseError> {
         assert_eq!(version, "0.14.0");
+        self.of(version)
+    }
+}
+
+impl Sums {
+    fn of(&self, version: &str) -> Result<CheckedRelease, ReleaseError> {
         match &self.0 {
             Some(sums) => Ok(CheckedRelease {
                 version: version.into(),
@@ -29,6 +35,22 @@ impl Releases for Sums {
             }),
             None => Err(ReleaseError::NotTrusted("no such signer".into())),
         }
+    }
+}
+
+/// A source where only the release `android-v0.14.1` is signed, with these
+/// sums.
+struct Alone(Sums);
+
+#[paapeos_core::async_trait]
+impl Releases for Alone {
+    async fn checked(&self, version: &str) -> Result<CheckedRelease, ReleaseError> {
+        panic!("the release {version} of everything is asked for");
+    }
+
+    async fn checked_program(&self, tag: &str) -> Result<CheckedRelease, ReleaseError> {
+        assert_eq!(tag, "android-v0.14.1");
+        self.0.of("0.14.1")
     }
 }
 
@@ -85,7 +107,7 @@ async fn site(pages: Vec<(&str, Page)>) -> String {
     format!("http://{address}")
 }
 
-fn adapter(source: Option<&str>, releases: Sums) -> HttpIndexes {
+fn adapter(source: Option<&str>, releases: impl Releases + 'static) -> HttpIndexes {
     let mut settings = UpdatesSettings::default();
     settings.limits.file_mib = 2;
     HttpIndexes::new(
@@ -118,7 +140,10 @@ fn first(read: &ReadIndex) -> &str {
 
 const PUBLISHED: &str = "https://github.com/owner/name/releases/download/v0.14.0/notes.zip";
 
-async fn project(bytes: &[u8], releases: Sums) -> Result<ReadIndex, IndexFailure> {
+async fn project(
+    bytes: &[u8],
+    releases: impl Releases + 'static,
+) -> Result<ReadIndex, IndexFailure> {
     let source = site(vec![("/index.json", page(bytes))]).await;
     adapter(Some(&source), releases)
         .read(&IndexPlace::Project)
@@ -208,7 +233,14 @@ async fn the_projects_index_is_refused_when_the_release_does_not_vouch_for_it() 
     let answer = project(&bytes, Sums(None)).await;
     not_trusted(answer, "no such signer");
 
-    for tag in ["0.14.0", "app-notes-v1.2.0", "v0.14.0/../v0.1.0", "v"] {
+    for tag in [
+        "0.14.0",
+        "app-notes-v1.2.0",
+        "server-v0.14.0",
+        "android-v0.14.1/../v0.1.0",
+        "v0.14.0/../v0.1.0",
+        "v",
+    ] {
         let bytes = index("paapeos", tag, PUBLISHED);
         let answer = project(&bytes, listing("index.json", &bytes)).await;
         not_trusted(answer, "not v<version>");
@@ -217,6 +249,31 @@ async fn the_projects_index_is_refused_when_the_release_does_not_vouch_for_it() 
     let bytes = index("example", "v0.14.0", PUBLISHED);
     let answer = project(&bytes, listing("index.json", &bytes)).await;
     not_trusted(answer, "has the id example");
+}
+
+#[tokio::test]
+async fn the_index_of_one_program_alone_is_believed_through_the_sums_of_its_tag() {
+    let bytes = index("paapeos", "android-v0.14.1", PUBLISHED);
+    let read = project(&bytes, Alone(listing("index.json", &bytes)))
+        .await
+        .unwrap();
+    assert_eq!(
+        read.trust,
+        Trust::Signed {
+            signer: "https://example.org/workflow".into(),
+            release: "android-v0.14.1".into(),
+        }
+    );
+
+    let answer = project(&bytes, Alone(listing("notes.zip", &bytes))).await;
+    not_trusted(answer, "android-v0.14.1 do not list index.json");
+    let answer = project(&bytes, Alone(listing("index.json", b"another"))).await;
+    not_trusted(answer, &sum(b"another"));
+    let answer = project(&bytes, Alone(Sums(None))).await;
+    not_trusted(answer, "no such signer");
+    // A source that reads no such release refuses, and nothing is believed.
+    let answer = project(&bytes, listing("index.json", &bytes)).await;
+    not_trusted(answer, "of one program alone");
 }
 
 #[tokio::test]

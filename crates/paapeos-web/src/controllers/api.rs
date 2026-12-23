@@ -205,6 +205,13 @@ pub(crate) async fn api_open(
     let lang = lang_from(&headers, state.server.default_lang);
     let asker = caller.asker();
     let texts = state.texts_as(lang, &asker);
+    if let paapeos_core::presentation::ui::Target::Programs = target {
+        // The one place that depends on what it is read on.
+        let reader = crate::controllers::device::reader(&headers);
+        let shell = state.server.shell;
+        let screen = state.service.programs_screen(&texts, reader, shell).await;
+        return Json(screen).into_response();
+    }
     match crate::controllers::pages::place_screen(&state, &caller, &texts, &target).await {
         Some((status, screen)) => (status, Json(screen)).into_response(),
         None => (

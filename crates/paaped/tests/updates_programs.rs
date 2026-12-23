@@ -73,6 +73,48 @@ async fn file(Path((key, version, name)): Path<(String, String, String)>) -> Res
     }
 }
 
+/// Serves the index and its files: the port, and the version it lists.
+async fn publish() -> (u16, Published) {
+    let published: Published = Arc::new(Mutex::new("1.0.0"));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let host = Router::new()
+        .route("/index.json", get(index))
+        .route("/files/{key}/{version}/{name}", get(file))
+        .with_state(published.clone());
+    tokio::spawn(async move { axum::serve(listener, host).await.unwrap() });
+    (port, published)
+}
+
+/// A server that reads the index at `port`, with a member's token.
+async fn lab_of(tag: &str, port: u16) -> Lab {
+    let extra = format!(
+        r#"
+[updates]
+enabled = true
+apply = true
+
+[[updates.indexes]]
+id = "house"
+address = "http://127.0.0.1:{port}/index.json"
+
+[[auth.tokens]]
+name = "phone"
+role = "member"
+sha256 = "{}"
+"#,
+        paapeos_web::auth::hash_token(MEMBER_TOKEN)
+    );
+    Lab::start_with(
+        tag,
+        LabOptions {
+            extra,
+            ..LabOptions::default()
+        },
+    )
+    .await
+}
+
 async fn act(lab: &Lab, id: &str, args: Value) -> Result<Value, ClientError> {
     let Value::Object(args) = args else {
         panic!("arguments are an object")
@@ -130,40 +172,8 @@ fn pairs(expected: [(&str, &str); 2]) -> Vec<(String, String)> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn programs_are_kept_served_and_updated_each_on_its_own() {
-    let published: Published = Arc::new(Mutex::new("1.0.0"));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let host = Router::new()
-        .route("/index.json", get(index))
-        .route("/files/{key}/{version}/{name}", get(file))
-        .with_state(published.clone());
-    tokio::spawn(async move { axum::serve(listener, host).await.unwrap() });
-
-    let extra = format!(
-        r#"
-[updates]
-enabled = true
-apply = true
-
-[[updates.indexes]]
-id = "house"
-address = "http://127.0.0.1:{port}/index.json"
-
-[[auth.tokens]]
-name = "phone"
-role = "member"
-sha256 = "{}"
-"#,
-        paapeos_web::auth::hash_token(MEMBER_TOKEN)
-    );
-    let mut lab = Lab::start_with(
-        "updates-programs",
-        LabOptions {
-            extra,
-            ..LabOptions::default()
-        },
-    )
-    .await;
+    let (port, published) = publish().await;
+    let mut lab = lab_of("updates-programs", port).await;
     let member = |lab: &Lab| {
         let config = ClientConfig::new(&lab.url()).unwrap();
         Client::new(config.with_token(MEMBER_TOKEN)).unwrap()
@@ -259,4 +269,165 @@ sha256 = "{}"
         .await
         .unwrap();
     assert_eq!(phone.offers().await.unwrap().programs.len(), 1);
+}
+
+const ANDROID: &str = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 \
+                       (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+const IPHONE: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) \
+                      AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 \
+                      Mobile/15E148 Safari/604.1";
+const MAC: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 \
+                   (KHTML, like Gecko) Version/18.1 Safari/605.1.15";
+
+/// `/get` as the holder of `token` reads it with the browser `agent`.
+async fn get_page(lab: &Lab, token: &str, agent: &str) -> String {
+    let response = reqwest::Client::new()
+        .get(format!("{}/get", lab.url()))
+        .bearer_auth(token)
+        .header("user-agent", agent)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    response.text().await.unwrap()
+}
+
+/// A form of the invitation's page, sent as its browser does.
+async fn send_form(lab: &Lab, path: &str, form: &[(&str, &str)]) -> reqwest::Response {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+        .post(format!("{}{path}", lab.url()))
+        .header("origin", lab.url())
+        .header("sec-fetch-site", "same-origin")
+        .header("user-agent", ANDROID)
+        .form(form)
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn everybody_of_the_house_gets_the_applications_and_an_invited_phone_too() {
+    const APP: &str = "/device/enrol/app";
+    let (port, _published) = publish().await;
+    let lab = lab_of("get-the-applications", port).await;
+    let (status, made) = support::house::call(
+        &lab,
+        reqwest::Method::POST,
+        "api/v1/device/invite",
+        support::OPERATOR_TOKEN,
+        Some(json!({"name": "Pocket", "role": "viewer"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{made}");
+    let made: Value = serde_json::from_str(&made).unwrap();
+    let ticket = made["url"].as_str().unwrap().split_once('#').unwrap().1;
+    let live = [("ticket", ticket), ("platform", "android-arm64")];
+
+    // Nothing is kept yet: a live invitation is told no more than a wrong
+    // one, and the place says what an operator does.
+    let nothing = send_form(&lab, APP, &live).await;
+    assert_eq!(nothing.status().as_u16(), 410);
+    let nothing = nothing.text().await.unwrap();
+    assert!(get_page(&lab, support::OPERATOR_TOKEN, ANDROID)
+        .await
+        .contains("href=\"/updates\""));
+    assert!(get_page(&lab, MEMBER_TOKEN, ANDROID)
+        .await
+        .contains("ask who runs this house"));
+
+    act(&lab, "updates_scan", json!({})).await.unwrap();
+    for key in ["android", "player"] {
+        let keep = json!({"index": "house", "key": key});
+        act(&lab, "updates_keep", keep).await.unwrap();
+    }
+
+    // A member's phone reads its own file first, on the page and in the
+    // place the shell opens, and downloads it whole.
+    let own = "/api/v1/updates/programs/android/files/android-arm64";
+    let page = get_page(&lab, MEMBER_TOKEN, ANDROID).await;
+    let first = page.find("/api/v1/updates/programs/").unwrap();
+    assert!(page[first..].starts_with(own), "{page}");
+    assert!(page.contains("/files/android-x86_64"), "and every other");
+    let place: Value = reqwest::Client::new()
+        .post(format!("{}/api/v1/ui/open", lab.url()))
+        .bearer_auth(MEMBER_TOKEN)
+        .header("user-agent", ANDROID)
+        .json(&json!({"kind": "programs"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(place["blocks"][0]["title"], "For this device");
+    assert_eq!(place["blocks"][0]["rows"][0][0]["url"], own);
+    let config = ClientConfig::new(&lab.url()).unwrap();
+    let phone = Client::new(config.with_token(MEMBER_TOKEN)).unwrap();
+    let offer = phone.offer("android").await.unwrap();
+    let whole = content("android", "1.0.0", "android-arm64");
+    assert_eq!(downloaded(&lab, &offer.files[0]).await, whole);
+
+    // The shell is off here: who can change it reads which setting.
+    let operator = get_page(&lab, support::OPERATOR_TOKEN, ANDROID).await;
+    assert!(operator.contains("set shell = true in [server]"));
+    assert!(!page.contains("shell = true"));
+
+    // An iPhone has no package; a Mac may be an iPad.
+    let iphone = get_page(&lab, MEMBER_TOKEN, IPHONE).await;
+    assert!(iphone.contains("Add to Home Screen"));
+    assert!(!iphone.contains("/files/"), "{iphone}");
+    assert!(get_page(&lab, MEMBER_TOKEN, MAC)
+        .await
+        .contains("may say it is a Mac"));
+
+    // Who was invited, and is not signed in, downloads the Android file
+    // and nothing else, and the invitation still signs the phone in.
+    let sent = send_form(&lab, APP, &live).await;
+    assert_eq!(sent.status().as_u16(), 200);
+    assert_eq!(sent.headers()["content-length"], whole.len().to_string());
+    assert!(sent.headers()["content-disposition"]
+        .to_str()
+        .unwrap()
+        .starts_with("attachment;"));
+    assert_eq!(sent.bytes().await.unwrap().to_vec(), whole);
+    let wrong = "ab".repeat(32);
+    let refused = |form: [(&'static str, String); 2]| {
+        let lab = &lab;
+        async move {
+            let form = form.each_ref().map(|(name, value)| (*name, value.as_str()));
+            let answer = send_form(lab, APP, &form).await;
+            assert_eq!(answer.status().as_u16(), 410, "{form:?}");
+            answer.text().await.unwrap()
+        }
+    };
+    for (ticket, platform) in [
+        (wrong.as_str(), "android-arm64"),
+        (ticket, "windows-x86_64"),
+        (ticket, "../android-arm64"),
+        (ticket, "android-other"),
+    ] {
+        let answer = refused([("ticket", ticket.into()), ("platform", platform.into())]).await;
+        assert_eq!(answer, nothing, "{platform}: the same page");
+    }
+    let redeemed = send_form(&lab, "/device/enrol", &[("ticket", ticket)]).await;
+    assert_eq!(redeemed.status().as_u16(), 303);
+    let spent = refused([
+        ("ticket", ticket.into()),
+        ("platform", "android-arm64".into()),
+    ])
+    .await;
+    assert_eq!(spent, nothing);
+    let cookie = redeemed.headers()["set-cookie"].to_str().unwrap();
+    let cookie = cookie.split(';').next().unwrap();
+    let (status, page) = support::house::page(&lab, "device/enrol", cookie).await;
+    assert_eq!(status, 409);
+    assert!(page.contains("href=\"/get\""));
+
+    // The ticket is in no line of the log nor of the audit.
+    assert!(!lab.server_log().contains(ticket));
+    let audit = serde_json::to_string(&lab.audit().await).unwrap();
+    assert!(!audit.contains(ticket));
 }
