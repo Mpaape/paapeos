@@ -614,7 +614,7 @@
 "adapter.qbittorrent" = "Speeds and active torrents of a qBittorrent client (Web API v2)"
 "adapter.seerr" = "Requests waiting for approval in Overseerr, Jellyseerr or Seerr"
 "adapter.prowlarr" = "Indexers, failing ones and health issues of a Prowlarr indexer manager (API v1)"
-"adapter.bazarr" = "Missing subtitles, wanted items and health issues of a Bazarr subtitle manager"
+"adapter.bazarr" = "Missing subtitles, wanted items and health issues of a Bazarr subtitle manager, and a search for the subtitle of one title"
 "adapter.speedtest-tracker" = "Latest speed test results of a Speedtest Tracker server (API v1)"
 "media.downloads" = "Downloads"
 "media.nothing_downloading" = "Nothing is downloading."
