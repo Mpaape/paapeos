@@ -46,8 +46,9 @@ enum Media {
     Bare,
     /// An older server too, of a house without media or with none for this
     /// person. Nobody is signed in there without a credential, though anybody
-    /// may read its other pages (`open`, how a server starts), and `/approve`
-    /// approves a television.
+    /// may read its other pages (`open`, how a server starts), until `/close`
+    /// has it refuse whoever sends no credential. `/approve` approves a
+    /// television.
     Nothing,
     /// All of a [`house`], with its shelves and its pictures.
     House,
@@ -73,6 +74,7 @@ struct Told {
     released: AtomicBool,
     broken: AtomicBool,
     approved: AtomicBool,
+    closed: AtomicBool,
 }
 
 /// The same routes of a server that is late, and refuses.
@@ -304,6 +306,9 @@ fn answer(
     let (status, kind, body) = if line.starts_with("POST /api/v1/reports ") {
         let taken = br#"{"id":"r_1","key":"T-NET-000@home"}"#.to_vec();
         ("201 Created", "application/json", taken)
+    } else if path == "/api/v1/whoami" && !signed_in && told.closed.load(Ordering::SeqCst) {
+        let refused = br#"{"error":"sign in: send an API token as Authorization: Bearer"}"#;
+        ("401 Unauthorized", "application/json", refused.to_vec())
     } else if let Some(body) = media.or(account) {
         ("200 OK", "application/json", body.into_bytes())
     } else if path == "/api/v1/device/token" {
@@ -342,6 +347,10 @@ fn account(path: &str, media: Media, signed_in: bool, told: &Told) -> Option<&'s
         }
         // The flat catalogue's server answers 404: it is not paapeOS.
         "/healthz" if media == Media::Nothing => "ok",
+        "/close" => {
+            told.closed.store(true, Ordering::SeqCst);
+            "{}"
+        }
         "/approve" => {
             told.approved.store(true, Ordering::SeqCst);
             "{}"
@@ -990,6 +999,18 @@ fn a_package_without_a_house_asks_for_its_address_with_the_remote_alone() {
     browser.press(RETURN);
     browser.wait_for("this television again", |document| {
         document.contains(r#"data-place="this-tv""#)
+    });
+    assert_eq!(browser.evaluate(kept), server);
+
+    // A house that lets nobody in without a credential is a house too.
+    get(port, "/close").expect("the house is closed");
+    browser.press(ENTER);
+    browser.wait_for("the address once more", |document| {
+        document.contains("Where is your house?")
+    });
+    choose_key(&mut browser, "Connect");
+    browser.wait_for("the sign-in place of the closed house", |document| {
+        document.contains(r#"data-place="sign-in""#) && document.contains("WDJB-MJHT")
     });
     assert_eq!(browser.evaluate(kept), server);
 }

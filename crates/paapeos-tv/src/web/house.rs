@@ -143,17 +143,18 @@ async fn ask(server: &str) -> Result<Whoami, Refusal> {
         _ => Refusal::NotPaapeos,
     };
     let url = format!("{server}/healthz");
-    let (status, _) = net::text("GET", &url, None, None, None)
+    let (status, body) = net::text("GET", &url, None, None, None)
         .await
         .map_err(refused)?;
-    if !(200..300).contains(&status) {
+    if !rules::alive(status, &body) {
         return Err(Refusal::NotPaapeos);
     }
     let token = super::stored_credential(server);
     let url = format!("{server}/api/v1/whoami");
-    net::json("GET", &url, None, token.as_deref())
+    let (status, body) = net::text("GET", &url, None, token.as_deref(), None)
         .await
-        .map_err(refused)
+        .map_err(refused)?;
+    rules::recognised(status, &body).ok_or(Refusal::NotPaapeos)
 }
 
 /// The house at `server` is this television's from now on. Nothing of the

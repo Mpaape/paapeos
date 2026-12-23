@@ -4,6 +4,7 @@
 //! `web/house.rs`.
 
 use crate::draw::Band;
+use crate::nav::Whoami;
 use crate::page::{Item, Leads, Part, Row, Shape};
 use crate::settings::server;
 use crate::words::Tr;
@@ -70,6 +71,38 @@ pub fn written(text: &str) -> Option<String> {
     server(&whole)
         .ok()
         .filter(|address| address.len() <= LONGEST && address.bytes().all(plain))
+}
+
+/// Whether this is what `GET /healthz` of a paapeOS answers.
+#[must_use]
+pub fn alive(status: u16, body: &str) -> bool {
+    (200..300).contains(&status) && body.trim() == "ok"
+}
+
+/// Who is signed in, when `GET /api/v1/whoami` was answered by a paapeOS. A
+/// house that lets nobody in without a credential refuses the question, and
+/// is a house all the same: nobody is signed in there yet.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_tv::house::recognised;
+///
+/// let refused = recognised(401, r#"{"error":"sign in"}"#).expect("a house");
+/// assert!(refused.nobody());
+/// assert_eq!(recognised(404, "not found"), None);
+/// ```
+#[must_use]
+pub fn recognised(status: u16, body: &str) -> Option<Whoami> {
+    match status {
+        200..=299 => serde_json::from_str(body).ok(),
+        401 => serde_json::from_str::<serde_json::Value>(body)
+            .ok()?
+            .get("error")?
+            .is_string()
+            .then(Whoami::default),
+        _ => None,
+    }
 }
 
 /// What the field holds after a key of the place; `None` for anything else.
@@ -243,6 +276,30 @@ mod tests {
         let (_, detail, _) = message(&band);
         assert!(detail.contains("paapeos tv pack-android --server"));
         assert!(!detail.contains("certificate"), "{detail}");
+    }
+
+    #[test]
+    fn a_house_that_lets_nobody_in_is_a_house_all_the_same() {
+        assert!(alive(200, "ok") && !alive(200, "<html>") && !alive(404, "ok"));
+        let ana = r#"{"mode":"token","signed_in":true,"name":"Ana/Television","role":"operator"}"#;
+        assert!(!recognised(200, ana).expect("somebody").nobody());
+        for (status, body) in [
+            (200, r#"{"mode":"open","signed_in":false}"#),
+            // A house with tokens, asked with none or with one that ended.
+            (401, r#"{"error":"sign in: send an API token"}"#),
+        ] {
+            assert!(recognised(status, body).expect("a house").nobody());
+        }
+        for (status, body) in [
+            (200, "<html>"),
+            (200, r#"{"error":"none"}"#),
+            (401, "<html>sign in</html>"),
+            (401, "{}"),
+            (403, r#"{"error":"no"}"#),
+            (404, r#"{"error":"no"}"#),
+        ] {
+            assert_eq!(recognised(status, body), None, "{status} {body}");
+        }
     }
 
     #[test]
