@@ -10,6 +10,7 @@ use paapeos_core::api::actions::{DryRun, ErrorBody, ErrorKind};
 use paapeos_core::comms::Route;
 use paapeos_core::config::ResolverEntry;
 use paapeos_core::model::{Audience, Principal, Role};
+use paapeos_core::people::Asker;
 use paapeos_core::service::Capability;
 use paapeos_core::settings::{access_key, rule_in, SectionLayout, ServiceRequest};
 use serde::Deserialize;
@@ -304,8 +305,13 @@ fn edit(id: &str, arguments: &Map<String, Value>) -> Result<(Edit, u64), ErrorBo
 
 impl Service {
     /// Runs a settings action, or its dry run.
+    ///
+    /// Whoever does not administer the server changes only what is there for
+    /// them (ADR 49): what is hidden answers as an id nothing has. Of what
+    /// changed they are told what they may read.
     pub(super) async fn run_settings(
         &self,
+        asker: &Asker,
         actor: &Principal,
         id: &str,
         arguments: &Map<String, Value>,
@@ -315,28 +321,33 @@ impl Service {
             return Err(off("[settings] enabled", "changing settings"));
         };
         let (mut edit, version) = edit(id, arguments)?;
+        let service = self.administered_by(asker);
         if let Edit::Access { key, audience, .. } = &mut edit {
             settings.may_change(actor).map_err(settings_error)?;
-            *audience = self.audience_of(settings, key).await?;
+            *audience = service.audience_of(settings, key).await?;
         }
-        settings
-            .save(actor, version, edit, dry_run)
+        let mut saved = settings
+            .save_seeing(actor, version, edit, dry_run, service)
             .await
-            .map_err(settings_error)
+            .map_err(settings_error)?;
+        saved.changes = service.told_changes(asker, saved.changes);
+        Ok(saved)
     }
 
     /// Who uses, by role, the service, app or link the access rule `key` is
-    /// about; refused when there is no such thing and no rule about it.
+    /// about; refused when there is no such thing and no rule about it, or
+    /// none for this caller.
     async fn audience_of(&self, settings: &Settings, key: &str) -> Result<Audience, ErrorBody> {
         let merged = settings.merged();
         let things = self
             .things(&merged, settings.file(), &settings.current())
             .await
             .map_err(super::app_error)?;
+        let there = self.finds_setting(key);
         match things.into_iter().find(|thing| thing.key() == key) {
-            Some(thing) => Ok(thing.audience),
-            None if rule_in(&merged, key).is_some() => Ok(Audience::Viewer),
-            None => Err(ErrorBody::new(
+            Some(thing) if there => Ok(thing.audience),
+            None if there && rule_in(&merged, key).is_some() => Ok(Audience::Viewer),
+            _ => Err(ErrorBody::new(
                 ErrorKind::NotFound,
                 format!("there is nothing \"{key}\" could be about"),
             )
@@ -347,11 +358,14 @@ impl Service {
     /// A settings action, inside its operation.
     pub(super) async fn run_settings_call(
         &self,
+        asker: &Asker,
         actor: &Principal,
         id: &str,
         arguments: &Map<String, Value>,
     ) -> Result<Ran, Refused> {
-        let saved = self.run_settings(actor, id, arguments, false).await?;
+        let saved = self
+            .run_settings(asker, actor, id, arguments, false)
+            .await?;
         Ok(done(json_of(&saved)))
     }
 
@@ -359,11 +373,12 @@ impl Service {
     /// answers.
     pub(super) async fn settings_dry_run(
         &self,
+        asker: &Asker,
         actor: &Principal,
         id: &str,
         arguments: &Map<String, Value>,
     ) -> Result<DryRun, ErrorBody> {
-        let saved = self.run_settings(actor, id, arguments, true).await?;
+        let saved = self.run_settings(asker, actor, id, arguments, true).await?;
         let keys: Vec<&str> = saved.changes.iter().map(|c| c.key.as_str()).collect();
         let reason = match &saved.probe {
             Some(probe) => format!(
