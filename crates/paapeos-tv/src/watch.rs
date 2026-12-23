@@ -520,7 +520,7 @@ pub struct Screen {
 pub fn html(screen: &Screen) -> String {
     let mut out = format!("<h1>{}</h1>", escaped(&screen.heading));
     for (class, text) in [
-        ("line", &screen.line),
+        ("do", &screen.line),
         ("what", &screen.title),
         ("note", &screen.note),
     ] {

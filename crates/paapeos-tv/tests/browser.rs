@@ -3255,7 +3255,8 @@ fn games_that_answer_after_the_sign_out_are_not_offered() {
     });
     std::thread::sleep(Duration::from_millis(300));
     // The bar is drawn again with another place.
-    browser.press(RETURN);
+    to_the_gear(&mut browser);
+    browser.press(ENTER);
     browser.wait_for("this television, nobody's", |document| {
         document.contains("Nobody is signed in on this television")
     });
