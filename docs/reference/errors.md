@@ -50,7 +50,8 @@ HTTP 403. Signed in, but not allowed: the action needs a higher role
 (`needs` says which) or, for whom has not got it, a rule of
 [`[access]`](configuration.md#access) that grants `operate` on what it is
 about; such a rule shows the thing and does not grant its actions
-(`needs` is `[access]`); a browser session did not send its CSRF token in
+(`needs` is `[access]`); a program ran an app's action made for the
+people of the house, without the grant of one of them to open their apps; a browser session did not send its CSRF token in
 `X-CSRF-Token` from the same origin, or a policy refused it (the pool's
 profile, an app's host). The attempt is audited.
 
