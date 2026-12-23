@@ -10,6 +10,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 const TOKEN: &str = "fixture-plex-token";
+/// What the stand-in never answers.
+const SILENT: &str = "/library/metadata/999";
 const ONDECK: &str = include_str!("../../tests/fixtures/plex/ondeck.json");
 const RECENT: &str = include_str!("../../tests/fixtures/plex/recent.json");
 const SERIES_ALL: &str = include_str!("../../tests/fixtures/plex/series-all.json");
@@ -53,6 +55,9 @@ async fn serve(State(stand): State<Arc<Stand>>, uri: Uri, headers: HeaderMap) ->
     assert_eq!(headers["x-plex-token"], TOKEN);
     assert!(!uri.to_string().contains(TOKEN));
     stand.asked.lock().unwrap().push(uri.to_string());
+    if uri.path() == SILENT {
+        std::future::pending::<()>().await;
+    }
     match stand.answers.lock().unwrap().get(uri.path()) {
         Some((content_type, body)) => {
             ([("content-type", content_type.clone())], body.clone()).into_response()
@@ -166,6 +171,24 @@ async fn continue_watching_says_the_point_reached_and_the_ids_of_the_series() {
         .await
         .unwrap();
     assert_eq!(house.stand.asked("/library/metadata/800").len(), 1);
+}
+
+#[tokio::test]
+async fn a_shelf_given_up_on_keeps_the_series_it_had_read() {
+    let house = house("slow").await;
+    let episode = |id: &str, series: &str| {
+        json!({"ratingKey": id, "type": "episode", "title": "x", "index": 1,
+               "parentIndex": 1, "grandparentRatingKey": series})
+    };
+    house.stand.json(
+        "/library/onDeck",
+        json!({"MediaContainer": {"Metadata": [episode("1", "800"), episode("2", "999")]}})
+            .to_string(),
+    );
+    let shelf = house.plex.catalog_shelf(ShelfKind::Continue, 20);
+    let given_up = tokio::time::timeout(std::time::Duration::from_millis(500), shelf).await;
+    assert!(given_up.is_err());
+    assert_eq!(house.plex.series.known()["800"].tvdb, Some(12345));
 }
 
 #[tokio::test]
