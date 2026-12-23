@@ -18,8 +18,10 @@ use super::{asks, forms, Question};
 use crate::screens::Texts;
 use paapeos_core::apps::{is_web_url, ActionDeclaration, BlockKind, Given, InstalledApp};
 pub use paapeos_core::apps::{BUTTONS_MAX, COLUMNS_MAX, FORMS_MAX, ROWS_MAX};
+use paapeos_core::presentation::chart::{Chart, Words};
 use paapeos_core::presentation::ui::{
-    Action, Block, Card, CardStyle, Cell, Column, Command, Fact, Meter, Status, Tone,
+    Action, Block, Card, CardStyle, Cell, ChartStyle, Column, Command, Fact, Meter, Series, Status,
+    Tone,
 };
 use serde_json::{Map, Value};
 
@@ -113,6 +115,7 @@ fn kind_of(block: &Block) -> Option<BlockKind> {
         Block::Table { .. } => Some(BlockKind::Table),
         Block::Cards { .. } => Some(BlockKind::Cards),
         Block::Notice { .. } => Some(BlockKind::Notice),
+        Block::Chart { .. } => Some(BlockKind::Chart),
         Block::Form { .. } => Some(BlockKind::Form),
         _ => None,
     }
@@ -433,6 +436,38 @@ fn block(
             kept.forms += 1;
             form
         }
+        Block::Chart {
+            title,
+            note,
+            unit,
+            style,
+            start,
+            step,
+            series,
+            summary,
+        } => Chart {
+            title: clean(&title),
+            note: note.as_deref().map(clean),
+            unit: clean_to(&unit, 32),
+            style: match style {
+                ChartStyle::Unknown => ChartStyle::Line,
+                known => known,
+            },
+            start,
+            step,
+            series: series
+                .into_iter()
+                .map(|one| Series {
+                    label: clean_to(&one.label, 128),
+                    points: one.points,
+                })
+                .collect(),
+            summary: clean(&summary),
+        }
+        .block(Words {
+            i18n: reader.tx.i18n,
+            lang: reader.tx.lang,
+        }),
         _ => return None,
     })
 }
@@ -443,7 +478,8 @@ pub struct Unreadable(pub String);
 
 /// The blocks of an app's screen answer, cleaned and limited, keeping only
 /// the `allowed` types, and only the buttons and the forms `reader` may send.
-/// A block that cannot be read is replaced by a notice saying so.
+/// A block that cannot be read is replaced by a notice saying so. A
+/// chart without a summary has one written in the reader's language.
 ///
 /// # Errors
 ///
@@ -494,11 +530,12 @@ mod tests {
     use paapeos_core::presentation::i18n::{I18n, Lang};
     use serde_json::json;
 
-    const ALL: [BlockKind; 5] = [
+    const ALL: [BlockKind; 6] = [
         BlockKind::Hero,
         BlockKind::Table,
         BlockKind::Cards,
         BlockKind::Notice,
+        BlockKind::Chart,
         BlockKind::Form,
     ];
 
@@ -662,6 +699,43 @@ mod tests {
         }
         let deep = format!("{{\"blocks\": [{}{}]}}", "[".repeat(5000), "]".repeat(5000));
         assert!(sanitized(deep.as_bytes(), &ALL).is_err());
+    }
+
+    #[test]
+    fn a_declared_chart_is_kept_and_cleaned() {
+        let points: Vec<Value> = (0..400).map(|i| json!(i)).collect();
+        let answer = json!({"blocks": [{"type": "chart", "title": "a\u{0007}", "note": null,
+            "unit": "u".repeat(100), "style": "spiral", "start": 10, "step": 0,
+            "series": [
+                {"label": "\u{202E}x", "points": points},
+                {"label": "b", "points": [1, null]},
+                {"label": "c", "points": []}, {"label": "d", "points": []},
+                {"label": "e", "points": []}
+            ],
+            "summary": "  \u{0007} "}]});
+        assert_eq!(read(answer.clone(), &[BlockKind::Table]), []);
+        let blocks = read(answer, &ALL);
+        let [Block::Chart {
+            title,
+            unit,
+            style,
+            start,
+            step,
+            series,
+            summary,
+            ..
+        }] = &blocks[..]
+        else {
+            panic!("a chart: {blocks:?}")
+        };
+        assert_eq!(title, "a ");
+        assert!(unit.len() <= 32);
+        assert_eq!(*style, ChartStyle::Line);
+        assert_eq!((*start, *step), (50, 1));
+        assert_eq!(series.len(), 4);
+        assert_eq!(series[0].label, "x");
+        assert_eq!(series[0].points.len(), 360);
+        assert!(summary.starts_with("x: Now 399 uuu"), "{summary}");
     }
 
     #[test]

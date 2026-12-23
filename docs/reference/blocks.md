@@ -25,7 +25,7 @@ front end draws it. Why the contract exists is in
 > `drain_machine`. The machine pool's page is built from them. Later, the
 > `secret` block, `Card::image`, the commands `network` and `network_form` and the places
 > `network_filter`, `network_access` and `network_firewall` (ADR 28), and
-> `settings` (ADR 30).
+> `settings` (ADR 30), and the `chart` block with `ChartStyle` and `Series`.
 
 ## Where screens come from
 
@@ -53,12 +53,12 @@ type on this page.
 | Commands are tagged by `action` | `{"action": "restart_workload", ...}`. |
 | Targets are tagged by `kind`, field kinds by `type` | `{"kind": "task", "task": 7}`, `{"type": "number", "min": 1, "max": null}`. |
 | Identifiers of the pool are numbers | `TaskId` and `MachineId` are written as plain integers: `"task": 7`. |
-| Enums of words are `snake_case` | `CardStyle`, `Tone`, `Health`, `Module`. |
+| Enums of words are `snake_case` | `CardStyle`, `ChartStyle`, `Tone`, `Health`, `Module`. |
 | `WorkloadKind` is a neutral word | `"service"`, `"replicated"`, `"per_machine"`, `"unit"`, `"virtual_machine"`; the older `"Deployment"`, `"StatefulSet"` and `"DaemonSet"` are still read ([ADR 24](../adr/0024-neutral-workloads.md)). |
 | `None` is `null` | No field is skipped. `Option` fields are written as `null` when empty. |
 | Lists are always written | An empty `Vec` is `[]`. |
 | Reading back | A missing `Option` field reads as `null`. A missing list is an **error**: send `[]`. `Card::target` and `Card::image` were added later: a card without them reads as `null`. |
-| Unknown kinds, in Rust | `Block`, `Cell`, `Command`, `Target`, `FieldKind`, `Stream`, `CardStyle` and `Tone` are `#[non_exhaustive]`. Rust code that matches on them in the same process, such as the web renderer, needs a wildcard arm and draws an unknown kind as nothing or as `–`. |
+| Unknown kinds, in Rust | `Block`, `Cell`, `Command`, `Target`, `FieldKind`, `Stream`, `CardStyle`, `ChartStyle` and `Tone` are `#[non_exhaustive]`. Rust code that matches on them in the same process, such as the web renderer, needs a wildcard arm and draws an unknown kind as nothing or as `–`. |
 | Unknown kinds, in JSON | Each of those enums has an `Unknown` variant marked `#[serde(other)]`. A screen with an unknown `type`, `style`, `tone`, `action`, `kind` or `stream` still reads: the unknown piece becomes `Unknown` and its fields are dropped. A front end draws an unknown block as nothing, an unknown cell as `–`, an unknown command as its label without a button, an unknown target as plain text, an unknown field kind as a line of text and an unknown stream as output. |
 
 ## Shared values
@@ -372,6 +372,64 @@ Lines a program wrote, oldest first: the output of a task.
 |---|---|
 | Web | `<section class="shelf">`, `<h2>` title, note, then one `<pre class="log" tabindex="0">` that scrolls by itself, one `span.line` per line: `line err` (bad colour) for `error`, `line sys` (muted, italic) for `system`. No lines is `–`. |
 | Text and TUI | Not drawn in this build: `paapeos tasks logs` prints a task's output. |
+
+### `chart`
+
+Values over time, drawn as lines or bars, with the same content in words.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `title` | `String` | The heading. Empty means none. |
+| `note` | `Option<String>` | A sentence that explains how to read it. |
+| `unit` | `String` | What the values are counted in, such as `Mbit/s` or `queries`; empty for a plain count. |
+| `style` | `ChartStyle` | `"line"` or `"bars"`. |
+| `start` | `u64` | When the first point was measured, seconds since 1970, UTC. |
+| `step` | `u32` | Seconds between two points, at least 1. |
+| `series` | `Vec<Series>` | 1 to 4 series of the same times. |
+| `summary` | `String` | The same content in words. |
+
+`Series` is `{ "label": String, "points": [number or null] }`: the values,
+oldest first, `null` where nothing is known.
+
+```json
+{
+  "type": "chart",
+  "title": "Added per day",
+  "note": null,
+  "unit": "",
+  "style": "bars",
+  "start": 1798761600,
+  "step": 86400,
+  "series": [{ "label": "Bookmarks", "points": [2, 0, null, 3] }],
+  "summary": "Now 3, average 1.7, peak 3."
+}
+```
+
+**Cleaning.** The server builds every chart through one constructor
+(`presentation::chart::Chart::block`), which refuses nothing and cleans: a
+number that is not finite becomes `null`, series after the 4th are dropped,
+only the newest 360 points are kept (and `start` moves to match), a `step`
+of 0 becomes 1, and an empty `summary` is written from the points, in the
+reader's language: for each series the newest known value with the unit, the
+average and the peak of the known values ("Now 12 Mbit/s, average 8, peak
+40."), "Last known" instead of "Now" when the newest point is `null` or
+the series ends before the others, and the series' name before each sentence when there are several. A chart an app
+sends is cleaned the same way, its texts cut as every other (the unit at 32
+bytes).
+
+**Scale.** One scale for the whole block, never one per series. It starts at
+zero, except for lines whose every value is far from zero (all on one side
+of it, and the nearest more than half as far as the farthest), which span
+from the lowest to the highest value. Bars always start at zero, since their
+length is what is read.
+
+A front end always shows the summary, and draws no picture without it.
+
+| Front end | Drawing |
+|---|---|
+| Web | `<section class="shelf">`, `<h2>` title, note, then a `<figure class="chart">`: a legend when there are several series, the top of the scale, an SVG made by the server (`role="img"`, the summary as its label; one `path` per series, broken at each `null`), the bottom of the scale and the first and last time in UTC; then the summary. No script. |
+| Visual shell | The same drawing as SVG nodes, the full width of the window and 150 pixels high. |
+| Text and TUI | Heading, note (muted), the summary, then one line per series of block characters (`▁` to `█`, a space where nothing is known) on the common scale, as wide as the terminal allows and at most 60 characters (fewer beside a long label): longer series are averaged into that many. `--json` prints the block as it is. |
 
 ### `secret`
 

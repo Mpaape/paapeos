@@ -31,10 +31,10 @@ call without it with `401`.
 For each widget, serve `GET /paapeos/v1/screens/{screen}` as
 `{"blocks": [...]}` in the language of `Accept-Language`. Blocks are the
 core's [screen blocks](../reference/blocks.md): `hero`, `table`, `cards`,
-`notice` and `form`. paapeOS keeps only the types the widget declares and
-drops anything that is neither data nor a button or a form of your own actions
-(other commands, links that are not `http` or `https`), so send data, not
-markup.
+`notice`, `chart` and `form`. paapeOS keeps only the types the widget declares
+and drops anything that is neither data nor a button or a form of your own
+actions (other commands, links that are not `http` or `https`), so send data,
+not markup.
 
 ```json
 {"blocks": [

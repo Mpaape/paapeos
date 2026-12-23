@@ -279,6 +279,8 @@ pub enum BlockKind {
     Cards,
     /// A sentence with a tone.
     Notice,
+    /// Values over time.
+    Chart,
     /// Values a person is asked for, for one of the app's actions (ADR 65).
     Form,
     /// One this build does not know, read from a newer server; refused in
