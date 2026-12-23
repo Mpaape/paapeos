@@ -70,16 +70,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A form sent from a page that had expired says so and leads back to try again.
 - A page that holds a form no longer reloads by itself and loses what was being typed.
 - A task's last output is no longer lost when the server comes back at the very moment the agent gives up sending it: the report of how the task ended waits for the output, and goes without it only when the server answers everything else.
+- The Android TV application passes the media address and the application id it was packed with to its page: the diagnosis page no longer reads them as not asked.
 
 ### Security
 
 - **Look over your rules of access before upgrading** ([#111](https://github.com/Mpaape/paapeos/issues/111)): one that already says `operate` for a member or a viewer, or for the household, gave them no more than their role until now, and lets them act on that service from this version on. Write `read` where that is all you mean. A service added in Settings says `operate` for whoever added it.
 - An operator whose grant is limited to some capabilities of a service (`only`) no longer declares or applies that service's reach. One granted only `read` on a service is no longer offered buttons to postpone, skip, pin or restore the updates of what it runs, which were refused when pressed ([#111](https://github.com/Mpaape/paapeos/issues/111)).
 - **A screen of an installed app is no longer shown to another person.** The answer an app gave one person was kept for its `refresh_seconds` and could be shown, in that time, to the next person who opened the same screen. It is now kept for whoever asked. Since 0.10.0; only apps that answer each person differently were affected.
-
-### Fixed
-
-- The Android TV application passes the media address and the application id it was packed with to its page: the diagnosis page no longer reads them as not asked.
 
 ## [0.14.0] - 2026-12-22
 
