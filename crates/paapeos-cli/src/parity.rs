@@ -396,13 +396,13 @@ pub const ROUTES: &[Entry] = &[
         "GET",
         "/api/v1/failures",
         "--",
-        Tui::Gap("the words a graphical client shows for a failure; the terminal keeps its own messages"),
+        Tui::Gap("the words a client shows for a failure; the terminal carries the same ones"),
     ),
     entry(
         "POST",
         "/api/v1/reports",
-        "--",
-        Tui::Gap("sent by the application that failed, after the person saw what it holds"),
+        "report",
+        Tui::Gap("the interface keeps what failed; the command shows it and sends it"),
     ),
     entry("GET", "/api/v1/reports", "settings open", Tui::Module("settings")),
     entry(

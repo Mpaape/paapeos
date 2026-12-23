@@ -3,11 +3,12 @@
 //! [`Effect`]s the runner carries out. Tests drive it directly.
 
 use crate::args::module_command;
+use crate::failure::{told, Told};
 use crate::pool::{self, PoolData, TaskData};
 use crate::render::{self, Line, LineAction, Role};
 use crate::text::clean;
 use crate::Texts;
-use paapeos_client::{RestartOutcome, WhoAmI};
+use paapeos_client::{ClientError, RestartOutcome, WhoAmI};
 use paapeos_core::api::pool::MachineView;
 use paapeos_core::model::{AuditOutcome, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{MachineId, TaskId};
@@ -234,6 +235,22 @@ pub enum View {
 }
 
 impl View {
+    /// Its name in a report (ADR 60): never which task or machine.
+    #[must_use]
+    pub fn place(self) -> &'static str {
+        match self {
+            View::Module(module) => module.slug(),
+            View::Pool => POOL,
+            View::Studio => STUDIO,
+            View::Settings => SETTINGS,
+            View::Task(_) => "task",
+            View::Machine(_) => "machine",
+            View::Section(_) => "section",
+            View::Place(place) => place.slug(),
+            View::Opened(_) => "opened",
+        }
+    }
+
     /// The command line that shows the same.
     #[must_use]
     pub fn command(self) -> String {
@@ -270,8 +287,8 @@ pub struct Page {
     pub lines: Vec<Line>,
     /// When it was loaded.
     pub loaded_at: Option<Instant>,
-    /// The error of the last attempt, when it failed.
-    pub error: Option<String>,
+    /// What the last attempt says, when it failed.
+    pub error: Option<Told>,
 }
 
 /// One place of the stack opened over a tab.
@@ -365,20 +382,20 @@ pub enum Msg {
     /// Time to refresh what the panel shows.
     Refresh,
     /// A module's screen arrived, or failed.
-    Screen(Module, Result<Screen, String>),
+    Screen(Module, Result<Screen, ClientError>),
     /// A place's screen arrived, or failed.
-    Place(Place, Result<Screen, String>),
+    Place(Place, Result<Screen, ClientError>),
     /// The pool's machines and tasks arrived, or failed.
-    Pool(Result<PoolData, String>),
+    Pool(Result<PoolData, ClientError>),
     /// The Studio's screen arrived, or failed.
-    Studio(Result<Screen, String>),
+    Studio(Result<Screen, ClientError>),
     /// The settings' screens arrived, or failed.
-    Settings(Result<Screen, String>),
+    Settings(Result<Screen, ClientError>),
     /// A task arrived, or failed.
-    Task(TaskId, Result<Box<TaskData>, String>),
+    Task(TaskId, Result<Box<TaskData>, ClientError>),
     /// A machine arrived, with when it was read (seconds since 1970, by
     /// this computer's clock), or failed.
-    Machine(MachineId, Result<(Box<MachineView>, u64), String>),
+    Machine(MachineId, Result<(Box<MachineView>, u64), ClientError>),
     /// The server said who we are.
     Who(Result<WhoAmI, String>),
     /// A restart ended.
@@ -386,12 +403,12 @@ pub enum Msg {
     /// The declared sections the server lets us see, as id and name.
     Sections(Result<Vec<(String, String)>, String>),
     /// A section's screen arrived, or failed.
-    SectionScreen(u8, Result<Screen, String>),
+    SectionScreen(u8, Result<Screen, ClientError>),
     /// A call ended: done, or the sentence the server answered with.
     Called(Call, Result<Option<String>, String>),
     /// The screen of an opened place arrived, or failed: its index in
     /// [`App::opened`] and the place asked for.
-    Opened(u8, Target, Result<Screen, String>),
+    Opened(u8, Target, Result<Screen, ClientError>),
 }
 
 /// Something for the runner to do.
@@ -457,6 +474,8 @@ pub struct App {
     pub editing_filter: bool,
     /// Whether the help is open.
     pub help: bool,
+    /// Whether what failed is open: what to do about it and the cause.
+    pub failure: bool,
     /// The restart waiting for a yes.
     pub dialog: Option<Dialog>,
     /// A call that asks a question, waiting for a yes.
@@ -500,6 +519,7 @@ impl App {
             filter: String::new(),
             editing_filter: false,
             help: false,
+            failure: false,
             dialog: None,
             asking: None,
             themes: Vec::new(),
@@ -721,7 +741,7 @@ impl App {
     }
 
     /// Keeps an opened place's screen, unless the person has left it.
-    fn place_arrived(&mut self, index: u8, target: &Target, result: Result<Screen, String>) {
+    fn place_arrived(&mut self, index: u8, target: &Target, result: Result<Screen, ClientError>) {
         let view = View::Opened(index);
         if self.opened_target(view).as_ref() != Some(target) {
             return;
@@ -787,19 +807,26 @@ impl App {
     }
 
     /// Keeps what a view loaded, or why it failed (the old lines stay).
-    fn loaded(&mut self, view: View, result: Result<(String, Vec<Line>), String>) {
+    fn loaded(&mut self, view: View, result: Result<(String, Vec<Line>), ClientError>) {
         self.loading.retain(|v| *v != view);
+        let shown = self.view() == view;
         let page = self.pages.entry(view).or_default();
         match result {
             Ok((title, lines)) => {
                 page.title = title;
                 page.lines = lines;
                 page.loaded_at = Some(Instant::now());
-                page.error = None;
+                // It came back by itself: nothing is wrong any more.
+                if page.error.take().is_some() && shown {
+                    self.status = None;
+                    self.failure = false;
+                }
             }
             Err(error) => {
-                let text = self.texts.fill("tui.failed", &[("error", &clean(&error))]);
-                page.error = Some(error);
+                let told = told(&error, &self.texts);
+                let keys = self.texts.t("tui.failure.enter");
+                let text = format!("✖ {} · {keys}", told.short());
+                page.error = Some(told);
                 self.status = Some((text, Role::Bad));
             }
         }
@@ -1012,6 +1039,14 @@ impl App {
             }
             return Vec::new();
         }
+        if self.failure {
+            self.failure = false;
+            return match key.code {
+                KeyCode::Char('r') => self.load(self.view()),
+                KeyCode::Char('q') => vec![Effect::Quit],
+                _ => Vec::new(),
+            };
+        }
         if self.help {
             self.help = false;
             return if key.code == KeyCode::Char('q') && !ctrl {
@@ -1114,7 +1149,22 @@ impl App {
         Vec::new()
     }
 
+    /// What failed, when what is shown could not be loaded and the
+    /// highlighted line does nothing of its own.
+    fn failed_here(&self) -> bool {
+        let acts = self.focus == Focus::Panel
+            && self
+                .visible()
+                .get(self.cursor)
+                .is_some_and(|line| line.action.is_some());
+        !acts && self.page().is_some_and(|page| page.error.is_some())
+    }
+
     fn enter(&mut self) -> Vec<Effect> {
+        if self.failed_here() {
+            self.failure = true;
+            return Vec::new();
+        }
         if self.focus == Focus::Sidebar {
             self.focus = Focus::Panel;
             return Vec::new();

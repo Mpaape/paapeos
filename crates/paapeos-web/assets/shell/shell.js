@@ -55,6 +55,9 @@
     return fetch(path, { method, headers, credentials: 'same-origin', signal, body: body === undefined ? undefined : JSON.stringify(body) })
       .then(async r => {
         const said = await r.text().catch(e => { if (signal && signal.aborted) throw e; return ''; });
+        /* the desktop and the phone say so when their server gave no answer: here that is a lost connection, not a 502 */
+        const lost = r.headers.get('x-paapeos-server');
+        if (lost) throw Object.assign(new Error(said), { name: lost === 'slow' ? 'TimeoutError' : 'NetworkError' });
         let json = null;
         try { json = JSON.parse(said); } catch (e) { }
         return { status: r.status, ok: r.ok, body: json, said };

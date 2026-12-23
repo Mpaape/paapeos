@@ -112,8 +112,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/schema` | `paapeos schema` | Gap | a reference, not a state |
 | `GET` | `/api/v1/docs` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
 | `GET` | `/api/v1/docs/{slug}` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
-| `GET` | `/api/v1/failures` | — | Gap | the words a graphical client shows for a failure; the terminal keeps its own messages |
-| `POST` | `/api/v1/reports` | — | Gap | sent by the application that failed, after the person saw what it holds |
+| `GET` | `/api/v1/failures` | — | Gap | the words a client shows for a failure; the terminal carries the same ones |
+| `POST` | `/api/v1/reports` | `paapeos report` | Gap | the interface keeps what failed; the command shows it and sends it |
 | `GET` | `/api/v1/reports` | `paapeos settings open` | TUI | tab **settings**: the Reports part |
 | `POST` | `/api/v1/reports/{key}/solved` | `paapeos actions run` | Gap | the settings tab only shows; the command runs the action |
 | `GET` | `/api/v1/whoami` | `paapeos whoami` | TUI | header |

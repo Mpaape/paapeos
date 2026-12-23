@@ -141,6 +141,13 @@ pub struct Global {
     /// output is not a terminal.
     #[arg(long, global = true)]
     pub no_color: bool,
+    /// When a command fails, also say what the machine said about it.
+    #[arg(long, global = true)]
+    pub verbose: bool,
+    /// Where reports of failures wait to be sent [default: paapeos/ in the
+    /// user's state directory].
+    #[arg(long, global = true, env = "PAAPEOS_STATE_DIR", value_name = "PATH")]
+    pub state_dir: Option<PathBuf>,
 }
 
 fn parse_lang(text: &str) -> Result<Lang, String> {
@@ -516,6 +523,20 @@ pub enum Command {
         /// What to do; nothing to list them.
         #[command(subcommand)]
         command: Option<NotificationsCommand>,
+    },
+    /// Reports of failures that wait on this computer: see what each one
+    /// holds and send it to your own server. Nothing is sent before you say
+    /// so.
+    Report {
+        /// A line of your own to go with it.
+        #[arg(long, value_name = "TEXT")]
+        note: Option<String>,
+        /// Send without asking.
+        #[arg(long)]
+        yes: bool,
+        /// Throw away what waits instead of sending it.
+        #[arg(long, conflicts_with_all = ["yes", "note"])]
+        discard: bool,
     },
     /// The interactive terminal interface.
     Tui {
