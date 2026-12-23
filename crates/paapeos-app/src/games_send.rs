@@ -460,14 +460,13 @@ impl Service {
         let before = self.sends.lock().insert(session.clone(), sending);
         if let Some(before) = before {
             let actor = admitted.actor.name.as_str();
-            finish(
-                &self.operations,
-                &admitted.audit,
-                &before,
-                End::Replaced,
-                actor,
-            )
-            .await;
+            // After a yes it is being opened there, and may well open.
+            let end = if before.accepted {
+                End::Unknown
+            } else {
+                End::Replaced
+            };
+            finish(&self.operations, &admitted.audit, &before, end, actor).await;
         }
         self.end_in_time(session, id, admitted.audit.clone());
         let done = self

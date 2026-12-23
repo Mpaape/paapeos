@@ -83,6 +83,10 @@ fn fresh(os: Os) -> Facts {
     Facts {
         admin: true,
         current_exe: PathBuf::from("/home/someone/Downloads/demo-agent"),
+        installed_exe: match os {
+            Os::Windows => PathBuf::from(r"C:\Program Files\paapeOS\demo-agent.exe"),
+            _ => PathBuf::from("/usr/local/bin/demo-agent"),
+        },
         account_exists: os == Os::Windows,
         account_tool: match os {
             Os::Linux => Some(AccountTool::Useradd),
@@ -515,6 +519,26 @@ fn the_running_binary_in_its_place_is_not_copied_over_itself() {
     let plan = plan_for(&description, &system, &facts, None).unwrap();
     assert!(!plan.steps.iter().any(|s| matches!(s, Step::Binary { .. })));
     assert!(plan.notes[0].contains("stays as it is"));
+}
+
+#[test]
+fn the_running_binary_behind_a_linked_directory_is_in_its_place() {
+    let facts = Facts {
+        current_exe: PathBuf::from("/data/local/bin/demo-agent"),
+        installed_exe: PathBuf::from("/data/local/bin/demo-agent"),
+        ..installed(Os::Linux)
+    };
+    let system = system(Os::Linux, Some(Manager::Systemd));
+    let plan = plan_for(&agent(), &system, &facts, None).unwrap();
+    assert!(!plan.steps.iter().any(|s| matches!(s, Step::Binary { .. })));
+    // The plan goes on naming the path of the layout.
+    let note = &plan.notes[0];
+    assert!(note.starts_with(&agent_binary(&system)), "{note}");
+}
+
+fn agent_binary(system: &System) -> String {
+    let layout = Layout::new(&agent(), system, None);
+    layout.binary.display().to_string()
 }
 
 #[test]

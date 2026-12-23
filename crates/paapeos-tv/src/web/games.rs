@@ -79,6 +79,7 @@ async fn screen(
     path: &str,
     credential: Option<&str>,
 ) -> Result<Screen, net::Failure> {
+    sent::known(server, credential).await;
     let url = format!("{server}/api/v1/games/{path}");
     net::json("GET", &url, None, credential).await
 }

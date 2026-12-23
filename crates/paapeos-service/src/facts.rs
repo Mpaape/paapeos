@@ -40,6 +40,12 @@ pub struct Facts {
     pub admin: bool,
     /// The program that runs now, copied to the layout's binary.
     pub current_exe: PathBuf,
+    /// Where the layout's binary really is, links in its directory followed
+    /// (`/usr/local` may be one), or as the layout names it when there is no
+    /// such directory: what [`current_exe`](Facts::current_exe) is when the
+    /// installed program runs. The program itself is not followed when it is
+    /// a link: that is not a program an installer put there.
+    pub installed_exe: PathBuf,
     /// The account the service runs as exists.
     pub account_exists: bool,
     /// How to create an account, if the system has a way the installer knows.
@@ -84,6 +90,16 @@ fn plain(path: PathBuf) -> PathBuf {
         .filter(|rest| !rest.starts_with("UNC\\"))
         .map(PathBuf::from);
     stripped.unwrap_or(path)
+}
+
+/// `binary` with the links in its directory followed; itself when that
+/// cannot be done.
+fn resolved(binary: &Path) -> PathBuf {
+    let dir = binary.parent().and_then(|dir| dir.canonicalize().ok());
+    match (dir, binary.file_name()) {
+        (Some(dir), Some(name)) => plain(dir.join(name)),
+        _ => binary.to_path_buf(),
+    }
 }
 
 /// The system this program runs on: its kind and service manager.
@@ -145,6 +161,7 @@ pub fn gather(description: &Description, system: &System, layout: &Layout) -> Fa
     let mut facts = Facts {
         admin: is_admin(),
         current_exe,
+        installed_exe: resolved(&layout.binary),
         account_exists: false,
         account_tool: None,
         nologin: PathBuf::from("/usr/sbin/nologin"),
@@ -310,6 +327,28 @@ fn windows_facts(_description: &Description, _facts: &mut Facts) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_in_a_linked_directory_is_known_where_it_is() {
+        let dir = std::env::temp_dir().join(format!("paapeos-linked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data/bin")).unwrap();
+        std::os::unix::fs::symlink(dir.join("data"), dir.join("local")).unwrap();
+        let real = dir.join("data/bin/demo-agent");
+        std::fs::write(&real, "").unwrap();
+        // As the system names the program that runs.
+        let running = real.canonicalize().unwrap();
+        let named = dir.join("local/bin/demo-agent");
+        assert_eq!(resolved(&named), running);
+        // A link to somebody's own program is not the installed one.
+        std::fs::rename(&real, dir.join("own")).unwrap();
+        std::os::unix::fs::symlink(dir.join("own"), &real).unwrap();
+        assert_ne!(resolved(&named), named.canonicalize().unwrap());
+        let nowhere = dir.join("none/bin/demo-agent");
+        assert_eq!(resolved(&nowhere), nowhere);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_verbatim_windows_path_compares_with_a_plain_one() {

@@ -16,6 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use paapeos_app::apps::{AppError, Apps};
 use paapeos_app::events::{Notifier, StreamsFull, STREAMS_MAX, STREAMS_PER_HOLDER};
+use paapeos_app::updates::told_app;
 use paapeos_core::access::Subject;
 use paapeos_core::api::apps::{
     ActionRequest, AppList, AppRefusal, AppRefusalKind, InstallRequest, MarkRead, Marked,
@@ -296,7 +297,7 @@ pub(crate) async fn update(
     changed_by(&state, &caller)?
         .update(&actor, &id, request)
         .await
-        .map(ok)
+        .map(|app| ok(told_app(app, actor.role.may_act())))
         .map_err(failure)
 }
 
@@ -326,7 +327,7 @@ async fn set_enabled(
     changed_by(state, caller)?
         .set_enabled(&actor, id, enabled)
         .await
-        .map(ok)
+        .map(|app| ok(told_app(app, actor.role.may_act())))
         .map_err(failure)
 }
 

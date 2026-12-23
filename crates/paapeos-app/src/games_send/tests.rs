@@ -321,6 +321,17 @@ async fn not_now_nobody_and_a_newer_one_each_end_with_their_own_sentence() {
     assert!(yes.await);
     tokio::time::sleep(Duration::from_secs(301)).await;
     assert_eq!(now(&service, &ana, &fourth).0, OperationState::Uncertain);
+
+    // Said yes, and another sent while it opens: it may have opened, so it
+    // is not said to have been given up.
+    let fifth = send(&service, &ana, steam("tv-1")).await.unwrap();
+    let yes = service.sent_answered(&tv, "tv-1", &fifth.id.0, SentAnswer::Play);
+    assert!(yes.await);
+    let sixth = send(&service, &ana, steam("tv-1")).await.unwrap();
+    let (state, said) = now(&service, &ana, &fifth);
+    assert_eq!(state, OperationState::Uncertain, "{said}");
+    assert!(said.starts_with("Somebody said yes"), "{said}");
+    assert_eq!(waits(&service, "tv-1").await.unwrap().id, sixth.id.0);
 }
 
 #[tokio::test(start_paused = true)]

@@ -42,6 +42,7 @@ pub(crate) use tagging::current as operation_now;
 pub use tagging::{tagged, within};
 
 use crate::access::Decision;
+use crate::updates::told_app;
 use crate::{ActionError, Service};
 use catalog::*;
 use paapeos_core::api::actions::{
@@ -934,12 +935,11 @@ impl Service {
                             manifest: update.manifest,
                             grants: update.grants,
                         };
-                        json_of(
-                            &apps
-                                .update(actor, &update.id, request)
-                                .await
-                                .map_err(app_error)?,
-                        )
+                        let app = apps
+                            .update(actor, &update.id, request)
+                            .await
+                            .map_err(app_error)?;
+                        json_of(&told_app(app, true))
                     }
                     APP_REMOVE => {
                         let app: IdArgument = read(&arguments)?;
@@ -949,12 +949,11 @@ impl Service {
                     _ => {
                         let app: IdArgument = read(&arguments)?;
                         let enable = id == APP_ENABLE;
-                        json_of(
-                            &apps
-                                .set_enabled(actor, &app.id, enable)
-                                .await
-                                .map_err(app_error)?,
-                        )
+                        let app = apps
+                            .set_enabled(actor, &app.id, enable)
+                            .await
+                            .map_err(app_error)?;
+                        json_of(&told_app(app, true))
                     }
                 };
                 Ok(done(result))

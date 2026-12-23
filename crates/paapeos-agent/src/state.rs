@@ -188,6 +188,15 @@ pub struct State {
     /// here).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub phone: bool,
+    /// Whether it offers virtual machines where it can run them (`join
+    /// --virtual-machines`, or `virtual_machines = false` here); `run` may
+    /// be told otherwise.
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    pub virtual_machines: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl std::fmt::Debug for State {
@@ -403,6 +412,7 @@ mod tests {
                 crate::gpu::parse_declared("id=1").unwrap(),
             ],
             phone: true,
+            virtual_machines: false,
         }
     }
 
@@ -415,6 +425,12 @@ mod tests {
         state().save(&paths.state_file()).unwrap();
         assert_eq!(State::load(&paths.state_file()).unwrap(), Some(state()));
         assert!(!format!("{:?}", state()).contains("secret-value"));
+        // A file of before offers them, and one that does says nothing.
+        let mut offers = state();
+        offers.virtual_machines = true;
+        let text = toml::to_string(&offers).unwrap();
+        assert!(!text.contains("virtual_machines"), "{text}");
+        assert_eq!(toml::from_str::<State>(&text).unwrap(), offers);
         // Saving again replaces it, and leaves no temporary file behind.
         let mut other = state();
         other.name = "desk-2".into();

@@ -1503,6 +1503,57 @@ fn walk_app_buttons(browser: &mut Browser, base: &str) {
     );
     browser.wait_for("the row gone", &format!("!({row})"));
     browser.nothing_went_wrong("an app's button");
+    walk_app_form(browser);
+}
+
+/// An app's own form, below its table: whose it is, its question, what is
+/// wrong beside the field, and the new row once it is right.
+fn walk_app_form(browser: &mut Browser) {
+    let form = "document.querySelector('#wins .wb .frm')";
+    let press = "#wins .wb .frm button[type='submit']";
+    let write = |name: &str, value: &str| {
+        format!(
+            "(() => {{ const i = {form}.querySelector('[name=\"{name}\"]'); i.value = '{value}'; \
+             i.dispatchEvent(new Event('input', {{ bubbles: true }})); }})()"
+        )
+    };
+    browser.wait_for(
+        "the app's form",
+        "[...document.querySelectorAll('#wins .wb .blk')].some(b => b.querySelector('.frm') && b.textContent.includes('Bookmarks: Add a bookmark'))",
+    );
+    browser.eval(&write("p.title", "Maps"));
+    let asked = "document.querySelector('#wins .wb .confirm .cq')";
+    let yes = "#wins .wb .confirm .btn.danger";
+    browser.click("the form's button", press);
+    browser.wait_for(
+        "the form's question",
+        &format!("{asked} && {asked}.textContent.startsWith('Bookmarks: ')"),
+    );
+    // Pressed again, it is asked once.
+    browser.click("the form's button again", press);
+    assert_eq!(
+        browser.eval("document.querySelectorAll('#wins .wb .confirm').length"),
+        1
+    );
+    browser.shot("blocks-app-form");
+    browser.click("yes, with a field left empty", yes);
+    browser.wait_for(
+        "what is wrong, beside its field",
+        &format!("{form} && {form}.querySelector('[name=\"p.url\"][aria-invalid]') && {form}.querySelector('[name=\"p.title\"]').value === 'Maps'"),
+    );
+    browser.eval(&write("p.url", "https://maps.example.org/"));
+    browser.click("the form's button, filled in", press);
+    browser.wait_for("the question again", asked);
+    browser.click("yes", yes);
+    browser.wait_for(
+        "what the app said of it",
+        "document.querySelector('#toast.on') && document.querySelector('#toast').textContent === 'Maps was added'",
+    );
+    browser.wait_for(
+        "the new row, on the screen the form was on",
+        "[...document.querySelectorAll('#wins .wb tr')].some(r => r.textContent.includes('maps.example.org'))",
+    );
+    browser.only_this_went_wrong("an app's form", "422");
 }
 
 /// The page opened as the desktop application's proxy does: a bearer

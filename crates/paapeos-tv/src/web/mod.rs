@@ -789,7 +789,11 @@ impl App {
                 title: title.clone(),
             }),
             Leads::Season { source, item } => Act::Season(source.clone(), item.clone()),
-            Leads::Search if *self.history.current() != Place::Search => Act::Go(Place::Search),
+            // From elsewhere it leads to the letters; there, and where the
+            // address is written, it is the field.
+            Leads::Search if !matches!(self.history.current(), Place::Search | Place::House) => {
+                Act::Go(Place::Search)
+            }
             Leads::Search => Act::Search,
             Leads::Results => Act::Results,
             Leads::House => Act::Go(Place::House),
