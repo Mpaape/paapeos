@@ -2,7 +2,7 @@
 
 use paapeos_core::access::Level;
 use paapeos_core::api::actions::{ActionParam, ActionSource, ActionSpec};
-use paapeos_core::apps::{InstalledApp, ParamKind};
+use paapeos_core::apps::{app_action_id, ActionDeclaration, InstalledApp, ParamKind};
 use paapeos_core::model::Role;
 use serde_json::json;
 
@@ -1227,58 +1227,51 @@ pub fn native() -> Vec<ActionSpec> {
     .collect()
 }
 
-/// The catalog id of the action `action` of the app `app`.
+/// The action `action` of `app`. Its texts are the app's own: untrusted.
+/// Without a `confirm`, it is one that runs without a question
+/// ([`asks`](crate::apps::asks)).
 #[must_use]
-pub fn app_action_id(app: &str, action: &str) -> String {
-    format!("app.{app}.{action}")
-}
-
-/// The actions an operator granted to `app`, while it is enabled. Its
-/// texts are the app's own: untrusted.
-#[must_use]
-pub fn app_actions(app: &InstalledApp) -> Vec<ActionSpec> {
-    if app.state != paapeos_core::apps::AppState::Enabled {
-        return Vec::new();
-    }
+pub fn app_action(app: &InstalledApp, action: &ActionDeclaration) -> ActionSpec {
     let id = app.id().as_str();
-    app.manifest
-        .actions
-        .iter()
-        .filter(|action| app.grants.may_run(action.id.as_str()))
-        .map(|action| ActionSpec {
-            id: app_action_id(id, action.id.as_str()),
-            title: action.label.clone(),
-            description: format!(
-                "An action of the app {id}, granted by an operator. Audited as app.{id}.{}.",
-                action.audit.verb
-            ),
-            params: action
-                .params
-                .iter()
-                .map(|param| ActionParam {
-                    name: param.name.as_str().to_string(),
-                    kind: param.kind,
-                    description: param.label.clone().unwrap_or_default(),
-                    required: param.required,
-                    max_length: (param.kind == ParamKind::String).then(|| param.max_length()),
-                    minimum: param.minimum,
-                    maximum: param.maximum,
-                    choices: param
-                        .choices
-                        .iter()
-                        .map(|c| c.as_str().to_string())
-                        .collect(),
-                    schema: None,
-                })
-                .collect(),
-            role: Role::Operator,
-            confirm: Some(action.confirm.clone()),
-            destructive: action.danger,
-            dry_run: false,
-            follows: false,
-            source: ActionSource::App {
-                app: id.to_string(),
-            },
-        })
-        .collect()
+    let audited = if action.personal {
+        format!("About the caller's own data: audited as app.{id}.personal, without what it was.")
+    } else {
+        format!("Audited as app.{id}.{}.", action.audit.verb)
+    };
+    ActionSpec {
+        id: app_action_id(id, action.id.as_str()),
+        title: action.label.clone(),
+        description: format!("An action of the app {id}, granted by an operator. {audited}"),
+        params: action
+            .params
+            .iter()
+            .map(|param| ActionParam {
+                name: param.name.as_str().to_string(),
+                kind: param.kind,
+                description: param.label.clone().unwrap_or_default(),
+                required: param.required,
+                max_length: (param.kind == ParamKind::String).then(|| param.max_length()),
+                minimum: param.minimum,
+                maximum: param.maximum,
+                choices: param
+                    .choices
+                    .iter()
+                    .map(|c| c.as_str().to_string())
+                    .collect(),
+                schema: None,
+            })
+            .collect(),
+        role: if action.for_members() {
+            Role::Member
+        } else {
+            Role::Operator
+        },
+        confirm: crate::apps::asks(action, &app.grants).map(|question| question.english()),
+        destructive: action.danger,
+        dry_run: false,
+        follows: false,
+        source: ActionSource::App {
+            app: id.to_string(),
+        },
+    }
 }

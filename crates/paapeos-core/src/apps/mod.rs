@@ -11,9 +11,13 @@
 //!
 //! The use cases (`paapeos-app`) enforce every grant; the clients never do.
 
+mod call;
 mod manifest;
 mod version;
 
+pub use call::{
+    app_action_id, Given, NotOwnCall, ParamProblem, BLOCKS_MAX, BUTTONS_MAX, COLUMNS_MAX, ROWS_MAX,
+};
 pub use manifest::{
     is_web_url, ActionDeclaration, AppInfo, AuditName, BlockKind, Entry, EventDeclaration,
     HealthCheck, Installation, Level, Manifest, ManifestError, ManifestRule, NotifyMode, Param,
@@ -240,8 +244,11 @@ impl Grants {
     /// never widens what a grant covers:
     ///
     /// - a read is kept while `new` still asks for it;
-    /// - an action is kept only when its role, parameters, audit name and
-    ///   `danger` are the same in both manifests;
+    /// - an action is kept only when its terms are the same in both
+    ///   manifests: who it is for (its role, its audience and the app's own
+    ///   audience), what a person is told (its label and its question, in
+    ///   every language) and what it does (its parameters, audit name,
+    ///   `danger`, `undo` and `personal`);
     /// - `notify` is kept only when every event `new` declares `opt_in` was
     ///   declared `opt_in` in `old` with the same severity.
     ///
@@ -250,10 +257,9 @@ impl Grants {
     pub fn kept_for(&self, old: &Manifest, new: &Manifest) -> Grants {
         let same_terms = |id: &LocalId| match (old.action(id.as_str()), new.action(id.as_str())) {
             (Some(before), Some(after)) => {
-                before.role == after.role
-                    && before.params == after.params
-                    && before.audit == after.audit
-                    && before.danger == after.danger
+                // The two are of the same id, so this is every other key: one
+                // added later is a term too.
+                old.app.audience == new.app.audience && before == after
             }
             _ => false,
         };

@@ -692,6 +692,56 @@
     svg.append(line);
     return svg;
   }
+  /* A chart block: the drawing of the classic page, as SVG nodes. One scale
+     for all series, from zero unless every value of a line is far from it;
+     the numbers are always there in words. */
+  function scale(series, style) {
+    const known = series.flatMap(s => (s.points || []).filter(Number.isFinite));
+    if (!known.length) return null;
+    const low = known.reduce((a, b) => Math.min(a, b)), high = known.reduce((a, b) => Math.max(a, b));
+    if (style !== 'bars' && low < high && ((low > 0 && low > high / 2) || (high < 0 && high < low / 2))) return [low, high];
+    const bottom = Math.min(low, 0), top = Math.max(high, 0);
+    return bottom < top ? [bottom, top] : [0, 1];
+  }
+  function plotPath(points, index, count, times, style, [bottom, top]) {
+    const y = v => 100 - Math.max(0, Math.min(1, (v / 2 - bottom / 2) / (top / 2 - bottom / 2) || 0)) * 100;
+    const slot = 300 / Math.max(1, times);
+    let d = '', run = 0;
+    points.forEach((v, at) => {
+      if (!Number.isFinite(v)) { run = 0; return; }
+      if (style === 'bars') {
+        const bar = slot * 0.8 / count, x = slot * (at + 0.1) + bar * index, base = y(0).toFixed(2);
+        d += `M${x.toFixed(2)} ${base}V${y(v).toFixed(2)}h${bar.toFixed(2)}V${base}Z`;
+        return;
+      }
+      const x = times > 1 ? at * 300 / (times - 1) : 150;
+      d += `${run ? 'L' : 'M'}${x.toFixed(2)} ${y(v).toFixed(2)}`;
+      /* a value alone between two holes is a dot */
+      if (!run && !Number.isFinite(points[at + 1])) d += 'h0';
+      run += 1;
+    });
+    return d;
+  }
+  function plot(b) {
+    const series = b.series || [], range = scale(series, b.style);
+    if (!range) return null;
+    const times = Math.max(...series.map(s => (s.points || []).length));
+    const value = v => (Math.abs(v) < 0.005 ? 0 : v).toLocaleString(S.DATA.lang, { maximumFractionDigits: Math.abs(v) < 1 ? 2 : 1, useGrouping: false }) + (b.unit ? ' ' + b.unit : '');
+    const time = at => { const d = new Date((b.start + at * b.step) * 1000); return isNaN(d) ? '' : d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC'; };
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    for (const [k, v] of Object.entries({ viewBox: '0 0 300 100', preserveAspectRatio: 'none', class: b.style === 'bars' ? 'plot bars' : 'plot', role: 'img', 'aria-label': b.summary })) svg.setAttribute(k, v);
+    series.forEach((s, i) => {
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('class', 'ser' + i);
+      path.setAttribute('d', plotPath(s.points || [], i, series.length, times, b.style, range));
+      svg.append(path);
+    });
+    return h('figure', { class: 'chart' },
+      series.length > 1 ? h('ul', { class: 'chart-key' }, series.map((s, i) => h('li', { class: 'ser' + i }, h('span', {}, s.label)))) : null,
+      h('span', {}, value(range[1])), svg, h('span', {}, value(range[0])),
+      h('div', { class: 'chart-times' }, h('span', {}, time(0)), h('span', {}, time(Math.max(0, times - 1)))));
+  }
   function cell(c, ctx, subject) {
     switch (c && c.type) {
       case 'text': return document.createTextNode(c.text);
@@ -870,6 +920,9 @@
       case 'hero': return h('section', { class: 'hero h-' + wordOf(b.health) }, b.eyebrow ? h('span', { class: 'eb' }, b.eyebrow) : null, h('p', { class: 'lead' }, b.headline),
         (b.facts || []).length ? h('dl', { class: 'facts' }, b.facts.map(f => h('div', {}, h('dt', {}, f.label), h('dd', {}, f.value)))) : null);
       case 'table': return table(b, ctx);
+      /* never a picture without its numbers in words */
+      case 'chart': return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null,
+        b.summary ? [plot(b), h('p', { class: 'note' }, b.summary)] : null);
       case 'cards': return h('section', { class: 'blk' }, heading(b.title), h('div', { class: 'cards c-' + (b.style || 'panel') }, (b.cards || []).map(c => card(c, ctx))));
       case 'notice': {
         const copier = b.code ? h('button', { class: 'lnk', type: 'button' }, '⧉') : null;

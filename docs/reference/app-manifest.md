@@ -160,7 +160,7 @@ At most 16.
 | `id` | yes | Local id. |
 | `placement` | yes | `overview` (one block, `cards` or `notice`), `section` (after the section's own blocks) or `screen` (a screen of its own). |
 | `title`, `titles` | yes, no | 1 to 120 characters. |
-| `blocks` | yes | The block types it may send: `hero`, `table`, `cards`, `notice`. Not empty, no repeats. Any other block is dropped. |
+| `blocks` | yes | The block types it may send: `hero`, `table`, `cards`, `notice`, `chart` ([cleaned and limited](blocks.md#chart) as the core's own). Not empty, no repeats. Any other block is dropped. |
 | `screen` | yes | The local id the app serves at `GET /paapeos/v1/screens/{screen}`. |
 | `refresh_seconds` | no | 10 to 86 400; 30 by default. How long the core reuses the answer, for the person it was given to: another person, or the same one with another role, makes the core ask again. |
 
@@ -172,19 +172,21 @@ At most 32.
 |---|---|---|
 | `id` | yes | Local id; the app serves it at `POST /paapeos/v1/actions/{id}`. |
 | `label`, `labels` | yes, no | 1 to 60 characters. |
-| `role` | yes | `operator`. |
-| `confirm`, `confirms` | yes, no | 1 to 200 characters; `{param}` placeholders name declared parameters. |
+| `role` | yes | `operator`, or `member` for [an action of the household](#actions-of-the-household). |
+| `confirm`, `confirms` | see the rule, no | The question a person answers first: 1 to 200 characters; `{param}` placeholders name declared parameters. An action that names its `undo` may leave it out; one with `danger = true` may not. |
+| `undo` | no | The id of another action of this manifest, the one that takes this one back. For an action with `role = "member"`, that one is for members too. |
+| `personal` | no | `true` when it is about the caller's own data; only with `role = "member"`. `false` by default. |
 | `audit.verb` | yes | Dotted lowercase words (`bill.mark_paid`), at most 64 bytes. Recorded as `app.<app id>.<verb>`. |
 | `audit.target` | no | What it acts on, with `{param}` placeholders; 1 to 200 characters. |
-| `danger` | no | Drawn as a destructive button. |
-| `audience` | no | `member`, `viewer` or `operator` (when absent). It only narrows: an action is carried out for an operator, who must also be in the app's audience, or for whom a rule of [`[access]`](configuration.md#access) grants `operate` on the app, which replaces both audiences. |
+| `danger` | no | Drawn as a destructive button, and always asked first. |
+| `audience` | no | `member`, `viewer` or `operator`. When absent it follows the role: `operator` for one, `member` for the other, which may say nothing narrower. It only narrows who the role is for; a rule of [`[access]`](configuration.md#access) that names the app for somebody replaces both audiences. |
 | `params` | no | At most 8. |
 
 `[[actions.params]]`:
 
 | Key | Required | Rule |
 |---|---|---|
-| `name` | yes | Local id. |
+| `name` | yes | Local id; not `command`, `csrf` or `dry_run`, which the forms of paapeOS use for themselves. |
 | `type` | yes | `string`, `integer`, `boolean` or `choice`. |
 | `label`, `labels` | no | 1 to 60 characters. |
 | `required` | no | `true` by default. |
@@ -192,6 +194,44 @@ At most 32.
 | `minimum`, `maximum` | `integer` only | `minimum` ≤ `maximum`. |
 | `choices` | `choice` only, required | 1 to 32 local ids, no repeats. |
 | `audited` | no | `true` by default; `false` keeps the value out of the audit log. |
+
+### Actions of the household
+
+An action with `role = "member"` is for the people of the house, not only for
+its operators. The role is a request: like any action, it runs only once an
+operator granted it at install.
+
+```toml
+[[actions]]
+id = "tick"
+label = "Done"
+role = "member"
+undo = "untick"
+personal = true
+audit = { verb = "quest.tick" }
+```
+
+**Who runs it.** First, the app is enabled and was granted the action. Then a
+rule of [`[access]`](configuration.md#access) that names the app for the
+caller decides alone: `operate` allows it, anything less refuses it.
+Otherwise an operator runs any action, and somebody else runs one for members
+when the app's `audience`, its section's and the action's admit them. `app.audience`
+is `viewer` when absent, so an app for the household says `member` there too.
+A program runs one only for a person who let it open their apps: its own role,
+`member` or `viewer`, is not enough.
+
+**What is asked first.** paapeOS decides, not the app. An action runs at one tap
+only when it is for members, `personal`, not `danger`, and its `undo` was
+granted as well. Any other is asked: with its `confirm`, or, when it has none,
+with a question made from its `label`.
+
+**What is kept of a personal one.** The audit log says who used the app, when
+and how it ended, as `app.<app id>.personal`; not the action, its parameters
+(whatever `audited` says), the reason given nor the app's own words when it
+fails, which go only to the caller. A refused attempt is recorded the same way.
+Only an operator and whoever ran it read that entry, and no event is published.
+Each person may run 60 a minute in each app, apart from the 10 a minute of
+every other action.
 
 ## `[[events]]`
 
@@ -221,6 +261,10 @@ At most 32.
 - `app.version` is the app's. An update replaces the installed manifest only
   with a **newer** version; the same version may only change the grants; a
   manifest that changed without a new version is refused.
+- An update keeps the grant of an action only while everything about it is the
+  same: its role, label, question, parameters, audit name, `danger`, `undo`,
+  `personal`, its audience and the app's. Otherwise an operator grants it
+  again; the audit entry of the update names the actions left ungranted.
 - Every manifest an app was installed or updated with is kept, with its
   revision and time (`GET /api/v1/apps/installed/{id}`).
 
@@ -245,7 +289,7 @@ scheme, host and port.
 | `Authorization` | `Bearer <secret>`: the app's secret, made by the core at install and shown once to the operator. Not sent for the manifest. The app refuses any other call without it (`401`). |
 | `Accept-Language` | `en`, `es` or `pt`. |
 | `X-Paapeos-Version` | The core's version. |
-| `X-Paapeos-Request` | A unique id; the same on a retry of an action. |
+| `X-Paapeos-Request` | A unique id of the call. |
 | `X-Paapeos-Actor`, `X-Paapeos-Role` | For a call made for a caller who signed in: the name they sign in with (`ana`, or `ana/phone` for a program of hers) and their role, for the app's records only. The core already decided what is allowed. |
 | `X-Paapeos-Person` | For a screen, an action or a search asked by a person: an opaque key of them, 32 hexadecimal digits. See [one person's data](#one-persons-data). |
 
@@ -277,7 +321,7 @@ devices of one person share it, and nobody else does.
 | `GET /.well-known/paapeos/manifest` | always | The manifest as JSON: the same keys as the TOML file. |
 | `GET <health.path>` | `health` | A status in `expect_status`; the body is not read. |
 | `GET /paapeos/v1/screens/{screen}` | `overview`, `screen` | `{"blocks": [...]}`: [screen blocks](blocks.md). Anything else in the object (`module`, `title`) is ignored. |
-| `POST /paapeos/v1/actions/{id}` | `actions` | Body `{"request_id", "params"}`; answer `{"outcome": "succeeded" \| "failed", "message"}`. Carry out one `request_id` at most once. |
+| `POST /paapeos/v1/actions/{id}` | `actions` | Body `{"request_id", "params"}`; answer `{"outcome": "succeeded" \| "failed", "message"}`. Carry out one `request_id` at most once; [two presses have two](#buttons). |
 | `GET /paapeos/v1/events?after={cursor}` | `notifications` | `{"events": [{"id", "key", "text", "url"?, "resolved"?}], "next": "<cursor>"}`. Honour `after`: what was sent before it is not sent again. `next` is printable text of at most 512 bytes and, with events, differs from `after`: a page of events without such a cursor is not published. |
 | `GET /paapeos/v1/search?q={query}&limit={n}` | `search` | `{"results": [{"kind", "title", "subtitle"?, "url"?, "screen"?}]}`. |
 
@@ -289,21 +333,69 @@ Everything is untrusted data:
   becomes a notice. Only the widget's declared block types are kept, at most
   32 blocks, 200 rows and 16 columns per table (cells cut or padded to the
   columns), 64 cards per block, 16 facts, lines, meters or tags, 64 trend
-  points, 2 KiB per text, control characters removed. A link, a card's
-  address or a card's action is kept only when `http` or `https`. Commands,
-  forms, logs, internal targets (`open` cells, `target`) and module links
-  are dropped. An overview widget keeps one block.
-- **Actions.** The core checks the role, the grant and every parameter
+  points, 4 series of 360 points per chart (and 32 bytes of its unit), 2 KiB
+  per text, control characters removed. A link, a card's
+  address or a card's action is kept only when `http` or `https`. Of the
+  commands only [the app's own buttons](#buttons) are kept. Forms, logs,
+  internal targets (`open` cells, `target`) and module links are dropped. An
+  overview widget keeps one block.
+- **Actions.** The core checks the grant, who asks and every parameter
   against its declaration (no unknown name, every required one, its type and
   bounds), writes `requested` to the audit log, calls the app, and writes the
   outcome: `succeeded`, or `failed` with the app's message (cut to 500
-  characters), or with why the app could not be asked or understood.
+  characters), or with why the app could not be asked or understood. Of a
+  [personal action](#actions-of-the-household) it writes less.
 - **Events.** Read at most once a minute, at most 100 a call; an undeclared
   id is dropped; the severity is the declaration's; texts cut to 500
   characters, keys to 128; an address only when `http` or `https`. The
   cursor is kept before the events are published.
 - **Search.** Only declared kinds, at most `max_results`; an address only
   when `http` or `https`; a screen only when the app declares it.
+
+### Buttons
+
+A cell of a table may be a button for one of the app's own actions: a
+[`command` cell](blocks.md#cell) with a `call`
+([ADR 65](../adr/0065-what-an-apps-screen-may-hold.md)).
+
+```json
+{"type": "command", "label": "Remove", "command": {
+  "action": "call", "id": "app.bookmarks.remove",
+  "arguments": {"title": "Docs"}}}
+```
+
+It is kept when all of this holds, and is an empty cell otherwise:
+
+- `id` is `app.<this app's id>.<an action of its manifest>`;
+- the person the screen is built for
+  [may run the action](#actions-of-the-household), and an operator granted it.
+  When nobody is signed in there is no button;
+- every argument is a declared parameter, of its type and within its bounds,
+  without characters that cannot be seen, and no required one is missing;
+- it is one of the first 64 kept on the screen.
+
+What a person reads is the core's, whatever the app sent as `label`, `confirm`
+or `then`:
+
+- the label is the action's declared `label`. What the button is about belongs
+  in the row's other cells;
+- the question starts with the app's name: "Bookmarks: Remove Docs?". It is
+  the declared `confirm`, with its placeholders filled, or one made from the
+  label. An action that [runs at one tap](#actions-of-the-household) has none;
+- the title of its table starts with the app's name: "Bookmarks: Addresses".
+
+After a press the person reads the `message` of the answer (500 characters)
+and the screen is asked for again. The classic pages say only whether it was
+done, and show the screen again.
+
+Every press is a call of its own with its own `request_id`: somebody who
+presses twice sends two ids, so a new `request_id` is not proof that the person
+asked for a second one. What must happen once needs a token of the app's own
+among the arguments, which the app takes only once.
+
+`paapeos app check --person KEY --role member` says which buttons that person
+would be left with, and why each other one is dropped
+([the command](cli.md)).
 
 ### Reading back
 

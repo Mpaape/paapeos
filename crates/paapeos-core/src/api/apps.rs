@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AppRefusalKind {
-    /// The caller may not do this: only an operator installs, changes or
-    /// runs actions of apps.
+    /// The caller may not do this: only an operator installs or changes apps
+    /// and runs an action that is not for members.
     Forbidden,
     /// Installing apps is off (`[app_platform] enabled = false`).
     Off,

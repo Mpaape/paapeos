@@ -34,7 +34,7 @@ pub struct Pairing {
     pub code: String,
     /// How long the code is good for.
     pub lasts: String,
-    /// How to leave this place.
+    /// How to leave this place; empty where Return only goes back.
     pub leave: String,
 }
 
@@ -91,9 +91,10 @@ pub fn device_name(model: Option<&str>, room: Option<&str>, tr: Tr) -> String {
 }
 
 /// What the place shows for a code, which has `grant.expires_in` seconds
-/// left.
+/// left. `leaves` says whether Return leaves the application from there, and
+/// not to the place that opened it.
 #[must_use]
-pub fn pairing(grant: &DeviceAuthorization, tr: Tr) -> Pairing {
+pub fn pairing(grant: &DeviceAuthorization, leaves: bool, tr: Tr) -> Pairing {
     let picture = grant.qr_svg.as_deref().and_then(picture);
     let (point, open) = if picture.is_some() {
         (tr.point_a_phone_camera, tr.or_open_on_the_phone)
@@ -109,7 +110,7 @@ pub fn pairing(grant: &DeviceAuthorization, tr: Tr) -> Pairing {
         then: tr.and_type.to_owned(),
         code: grant.user_code.clone(),
         lasts: lasts(grant.expires_in, tr),
-        leave: tr.to_leave_press_twice.to_owned(),
+        leave: if leaves { tr.to_leave_press_twice } else { "" }.to_owned(),
     }
 }
 
@@ -177,13 +178,15 @@ mod tests {
 
     #[test]
     fn without_a_picture_the_address_and_the_code_are_the_way() {
-        let with = pairing(&grant(Some(svg(41))), pt);
+        let with = pairing(&grant(Some(svg(41))), true, pt);
         assert_eq!(with.point, "Aponte a câmera do celular para o código.");
         assert_eq!(with.open, "Ou abra no celular");
         assert!(with.picture.is_some());
-        let without = pairing(&grant(None), en);
+        assert_eq!(with.leave, "Para sair, aperte Voltar duas vezes.");
+        let without = pairing(&grant(None), false, en);
         assert_eq!(without.picture, None);
         assert_eq!(without.point, "");
+        assert_eq!(without.leave, "");
         assert_eq!(without.open, "Open on a phone");
         assert_eq!(without.code, "BCDF-GHJK");
     }

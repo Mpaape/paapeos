@@ -5,7 +5,7 @@ manifest_version = 1
 
 [app]
 id = "bookmarks"
-version = "0.1.0"
+version = "0.2.0"
 name = "Bookmarks"
 names = { es = "Marcadores", pt = "Favoritos" }
 summary = "Addresses worth keeping, shared by the household."
@@ -32,7 +32,7 @@ placement = "section"
 title = "Bookmarks"
 titles = { es = "Marcadores", pt = "Favoritos" }
 screen = "bookmarks"
-blocks = ["table", "notice"]
+blocks = ["table", "notice", "chart"]
 
 [[actions]]
 id = "add"
@@ -54,10 +54,11 @@ max_length = 1024
 
 [[actions]]
 id = "remove"
-label = "Remove a bookmark"
-labels = { es = "Quitar un marcador", pt = "Remover um favorito" }
+label = "Remove"
+labels = { es = "Quitar", pt = "Remover" }
 role = "operator"
 confirm = "Remove {title}?"
+confirms = { es = "¿Quitar {title}?", pt = "Remover {title}?" }
 danger = true
 audit = { verb = "bookmark.remove", target = "bookmark {title}" }
 

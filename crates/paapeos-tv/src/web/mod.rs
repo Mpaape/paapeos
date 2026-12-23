@@ -1283,7 +1283,8 @@ async fn signin(shown: u32, server: String) {
             return false;
         }
         app.title = tr().sign_in.to_owned();
-        let pairing = signin::pairing(&authorization, tr());
+        let leaves = app.history.trail().nth(1) != Some(&Place::ThisTv);
+        let pairing = signin::pairing(&authorization, leaves, tr());
         app.put(vec![Band::Pairing(Box::new(pairing))], true, true);
         true
     });

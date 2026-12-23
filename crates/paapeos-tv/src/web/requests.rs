@@ -240,8 +240,10 @@ pub(super) fn write(key: &Leads) {
         };
         app.query = query;
         app.say("");
+        // The answers of a search still under way are for other letters: they
+        // would take the focus from the keys.
+        next_turn();
         if app.query.trim().chars().count() < 2 {
-            next_turn();
             FOUND.with_borrow_mut(Vec::clear);
         }
         draw_search(app, false);

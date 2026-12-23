@@ -235,7 +235,8 @@ impl ActionSpec {
 
 /// `GET /api/v1/actions`: the actions the server offers, native first,
 /// then the apps' in the order of their ids. Every one is listed, with the
-/// role it needs, whatever the caller's.
+/// role it needs, whatever the caller's; but an app's action for members only
+/// to whoever may run it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionList {
     /// The actions.

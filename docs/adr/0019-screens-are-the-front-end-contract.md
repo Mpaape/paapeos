@@ -1,6 +1,8 @@
 # 19. Front ends open places and run commands as the screen carried them
 
-Date: 2026-12-17. Status: proposed.
+Date: 2026-12-17. Status: proposed; amended by
+[ADR 65](0065-what-an-apps-screen-may-hold.md) (an installed app's screen
+carries commands too, only for its own actions and in the core's words).
 
 ## Context
 
@@ -42,6 +44,18 @@ as for reading.
    page on the web): nothing is run or audited, and the place shows or
    refuses by its own rules. An older front end reads the command as
    `Unknown`.
+
+## A chart block (issue 130)
+
+Values over time are one more kind of block, `chart`, which an older front
+end reads as unknown and draws as nothing. Its numbers never depend on the
+picture: the block carries them in words (`summary`), the server writes that
+sentence when whoever built the chart did not, and no front end draws a chart
+without it. The server cleans every chart (finite numbers, at most 4 series
+of 360 points) and each front end draws all series on one scale, by the rule
+of the [blocks reference](../reference/blocks.md#chart). The web pages and the
+visual shell draw it as SVG without a library or a script of another origin,
+and the terminal as block characters.
 
 ## Consequences
 

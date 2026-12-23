@@ -879,6 +879,14 @@ fn parse_on_off(text: &str) -> Result<bool, String> {
     }
 }
 
+fn parse_person_key(text: &str) -> Result<String, String> {
+    if (1..=128).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_graphic()) {
+        Ok(text.to_string())
+    } else {
+        Err("a key has 1 to 128 visible ASCII characters".into())
+    }
+}
+
 fn parse_person_role(text: &str) -> Result<CoreRole, String> {
     match text.trim() {
         "member" => Ok(CoreRole::Member),
@@ -1029,8 +1037,9 @@ pub enum BundleCommand {
 /// What `paapeos app` does.
 #[derive(Debug, Clone, Subcommand)]
 pub enum AppCommand {
-    /// Start a new app in a directory: its manifest, a Cargo project on
-    /// the app SDK, a screen. No server needed.
+    /// Start a new app in a directory, as a repository of its own: the
+    /// program on the app SDK and its manifest, checks, a release with the
+    /// app's index and a container file. No server needed.
     New {
         /// The directory to create; it must not exist or be empty.
         dir: PathBuf,
@@ -1041,6 +1050,21 @@ pub enum AppCommand {
         /// from git.
         #[arg(long, value_name = "PATH")]
         sdk_path: Option<PathBuf>,
+        /// Write the program alone: `Cargo.toml`, the manifest,
+        /// `src/main.rs` and `.gitignore`.
+        #[arg(long)]
+        bare: bool,
+        /// The repository's licence; `none` writes no licence and names
+        /// none.
+        #[arg(
+            long,
+            value_name = "ID",
+            default_value = "Apache-2.0",
+            value_parser = ["Apache-2.0", "none"],
+            ignore_case = true,
+            conflicts_with = "bare"
+        )]
+        license: String,
     },
     /// Check an app's manifest without a server: a directory with
     /// `paapeos-app.toml`, or the file.
@@ -1060,6 +1084,19 @@ pub enum AppCommand {
         /// Seconds each call may take.
         #[arg(long, default_value_t = 10, value_name = "SECONDS")]
         timeout: u64,
+        /// Read the screens as this person: any key of yours, sent as
+        /// paapeOS sends the opaque key of whoever asks. A member unless
+        /// `--role` says otherwise.
+        #[arg(long, value_name = "KEY", value_parser = parse_person_key)]
+        person: Option<String>,
+        /// Read the screens as somebody with this role: `viewer`, `member`
+        /// or `operator`. Without `--person`, as a program that was not
+        /// allowed to open its person's apps.
+        #[arg(long, value_name = "ROLE", value_parser = parse_person_role)]
+        role: Option<CoreRole>,
+        /// Fail when no button of the app is left on any screen.
+        #[arg(long)]
+        expect_buttons: bool,
     },
     /// Write the index of your own app, to publish beside its manifest
     /// (ADR 59): `index.json` and `app-<id>-<version>.toml`. No server

@@ -1,4 +1,4 @@
-//! Writing an app: `paapeos app new` starts one, `paapeos app validate`
+//! Writing an app: `paapeos app new` starts its repository (ADR 67), `paapeos app validate`
 //! checks its manifest without a server, and `paapeos app check` asks a
 //! running app every route of the protocol and reads each answer as the
 //! core would; `paapeos app index` writes the app's own index
@@ -6,10 +6,19 @@
 
 use crate::args::AppCommand;
 use crate::{app_index, CliError};
-use paapeos_app_sdk::{paths, EventsAnswer, Manifest, ScreenAnswer, SearchAnswer};
-use paapeos_core::apps::{Entry, Level, Placement};
+use paapeos_app_sdk::{
+    paths, EventsAnswer, Manifest, ScreenAnswer, SearchAnswer, HEADER_ACTOR, HEADER_PERSON,
+    HEADER_ROLE,
+};
+use paapeos_core::apps::{
+    ActionDeclaration, Entry, Given, Level, Placement, BLOCKS_MAX, BUTTONS_MAX, COLUMNS_MAX,
+    ROWS_MAX,
+};
+use paapeos_core::model::{Principal, Role};
+use paapeos_core::presentation::ui::{Block, Cell, Command};
 use paapeos_core::updates::index::Index;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -41,8 +50,21 @@ pub fn is_offline(command: &AppCommand) -> bool {
 /// failed.
 pub async fn run(command: &AppCommand, json: bool, out: &mut dyn Write) -> Result<(), CliError> {
     match command {
-        AppCommand::New { dir, id, sdk_path } => {
-            let made = new(dir, id.as_deref(), sdk_path.as_deref())?;
+        AppCommand::New {
+            dir,
+            id,
+            sdk_path,
+            bare,
+            license,
+        } => {
+            let files = if *bare {
+                Files::Program
+            } else {
+                Files::Repository {
+                    license: !license.eq_ignore_ascii_case("none"),
+                }
+            };
+            let made = new(dir, id.as_deref(), sdk_path.as_deref(), files)?;
             if json {
                 writeln!(out, "{}", json!({ "id": made.0, "files": made.1 }))?;
             } else {
@@ -74,9 +96,18 @@ pub async fn run(command: &AppCommand, json: bool, out: &mut dyn Write) -> Resul
             url,
             secret_file,
             timeout,
+            person,
+            role,
+            expect_buttons,
         } => {
             let secret = secret_for_check(secret_file.as_deref())?;
-            let checks = check(url, secret.as_deref(), Duration::from_secs(*timeout)).await;
+            let seen = Seen {
+                role: role.or(person.as_ref().map(|_| Role::Member)),
+                person: person.clone(),
+                expect_buttons: *expect_buttons,
+            };
+            let timeout = Duration::from_secs(*timeout);
+            let checks = check(url, secret.as_deref(), timeout, &seen).await;
             report(&checks, json, out)?;
             let failed = checks
                 .iter()
@@ -214,6 +245,20 @@ fn summary(manifest: &Manifest) -> String {
     )
 }
 
+/// What [`new`] writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Files {
+    /// The program alone: `Cargo.toml`, the manifest, `src/main.rs` and
+    /// `.gitignore`.
+    Program,
+    /// A whole repository, with its checks, its release and its container
+    /// file (ADR 67).
+    Repository {
+        /// Whether it is under Apache-2.0; without it, no licence is said.
+        license: bool,
+    },
+}
+
 /// Writes a new app into `dir`, which must not exist or be empty, and
 /// returns its id and the files written.
 ///
@@ -225,6 +270,7 @@ pub fn new(
     dir: &Path,
     id: Option<&str>,
     sdk_path: Option<&Path>,
+    files: Files,
 ) -> Result<(String, Vec<String>), CliError> {
     if dir.exists()
         && std::fs::read_dir(dir)
@@ -241,14 +287,7 @@ pub fn new(
         None => slug_of(dir),
     };
     let name = title_of(&id);
-    let manifest = template::MANIFEST
-        .replace("{id}", &id)
-        .replace("{name}", &name);
-    Manifest::from_toml(&manifest).map_err(|error| {
-        CliError::Usage(format!(
-            "{id:?} cannot be an app's id ({error}); give one with --id, such as my-app"
-        ))
-    })?;
+    let license = files == Files::Repository { license: true };
     let sdk = match sdk_path {
         Some(path) => format!("{{ path = {:?} }}", path.display().to_string()),
         None => format!(
@@ -257,16 +296,63 @@ pub fn new(
             env!("CARGO_PKG_VERSION")
         ),
     };
-    let files = [
+    let license_line = if license {
+        "license = \"Apache-2.0\"\n"
+    } else {
+        ""
+    };
+    let license_section = if license {
+        "\n## Licence\n\nApache-2.0: see [LICENSE](LICENSE).\n"
+    } else {
+        ""
+    };
+    // The SDK's last: a path is the only value that could hold a mark.
+    let values = [
+        ("@id@", id.as_str()),
+        ("@name@", name.as_str()),
+        ("@license@", license_line),
+        ("@license-section@", license_section),
+        ("@paapeos@", env!("CARGO_PKG_VERSION")),
+        ("@repository@", env!("CARGO_PKG_REPOSITORY")),
+        ("@rust@", env!("CARGO_PKG_RUST_VERSION")),
+        ("@sdk@", sdk.as_str()),
+    ];
+    let fill = |template: &str| {
+        // A checkout may have ended the templates' lines with `\r\n`.
+        values
+            .iter()
+            .fold(template.replace("\r\n", "\n"), |text, (mark, value)| {
+                text.replace(mark, value)
+            })
+    };
+
+    let manifest = fill(template::MANIFEST);
+    Manifest::from_toml(&manifest).map_err(|error| {
+        CliError::Usage(format!(
+            "{id:?} cannot be an app's id ({error}); give one with --id, such as my-app"
+        ))
+    })?;
+    let mut written = vec![
         (
             "Cargo.toml",
-            template::CARGO.replace("{id}", &id).replace("{sdk}", &sdk),
+            fill(match files {
+                Files::Program => template::CARGO,
+                Files::Repository { .. } => template::CARGO_REPOSITORY,
+            }),
         ),
         (MANIFEST_FILE, manifest),
-        ("src/main.rs", template::MAIN.replace("{name}", &name)),
+        ("src/main.rs", fill(template::MAIN)),
         (".gitignore", template::GITIGNORE.to_string()),
     ];
-    for (name, text) in &files {
+    if files != Files::Program {
+        // The secret of `deploy/compose.yaml` is never committed.
+        written[3].1.push_str("/deploy/secret\n");
+        written.extend(template::REPOSITORY.map(|(name, text)| (name, fill(text))));
+    }
+    if license {
+        written.push(("LICENSE", fill(template::LICENSE)));
+    }
+    for (name, text) in &written {
         let path: PathBuf = dir.join(name);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -275,7 +361,10 @@ pub fn new(
     }
     Ok((
         id,
-        files.iter().map(|(name, _)| (*name).to_string()).collect(),
+        written
+            .iter()
+            .map(|(name, _)| (*name).to_string())
+            .collect(),
     ))
 }
 
@@ -308,14 +397,64 @@ fn title_of(id: &str) -> String {
     words.join(" ")
 }
 
-/// One check of a running app: passed, failed, or not run (`None`).
+/// For whom `paapeos app check` reads an app's screens, and what it expects
+/// there. By default, for nobody: a server open to anyone.
+#[derive(Debug, Clone, Default)]
+pub struct Seen {
+    /// The key of the person who asks, as the core sends it.
+    pub person: Option<String>,
+    /// Their role; `None` when nobody is signed in.
+    pub role: Option<Role>,
+    /// Whether a screen without any button is a failure.
+    pub expect_buttons: bool,
+}
+
+/// The name an app is told for whoever the check asks as.
+const ACTOR: &str = "paapeos-app-check";
+
+impl Seen {
+    /// Why the core would drop a button of `declared` for this reader, were
+    /// the app granted it, with no rule of `[access]` for it.
+    fn refused(&self, manifest: &Manifest, declared: &ActionDeclaration) -> Option<String> {
+        let id = &declared.id;
+        let Some(role) = self.role else {
+            return Some("nobody is signed in: say who reads it with --person and --role".into());
+        };
+        if role.may_act() {
+            return None;
+        }
+        if !declared.for_members() {
+            return Some(format!("only an operator runs \"{id}\""));
+        }
+        let reader = Principal {
+            name: ACTOR.into(),
+            role,
+        };
+        let role = role.slug();
+        if !manifest.app.audience.admits(Some(&reader)) {
+            return Some(format!("the app's audience does not admit a {role}"));
+        }
+        if !declared.audience.admits(Some(&reader)) {
+            return Some(format!("the audience of \"{id}\" does not admit a {role}"));
+        }
+        if self.person.is_none() {
+            return Some(format!(
+                "a program runs \"{id}\" only for a person who let it open their apps: give --person"
+            ));
+        }
+        None
+    }
+}
+
+/// One check of a running app: passed, failed, or neither (`None`): not run,
+/// or something to know that is not a failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
     /// What was checked.
     pub name: String,
-    /// Passed, failed, or not run.
+    /// Passed, failed, or neither.
     pub ok: Option<bool>,
-    /// What was seen, or why it was not run.
+    /// What was seen, what to know, or why it was not run.
     pub detail: String,
 }
 
@@ -336,7 +475,7 @@ impl Check {
         }
     }
 
-    fn skip(name: impl Into<String>, detail: impl Into<String>) -> Check {
+    fn note(name: impl Into<String>, detail: impl Into<String>) -> Check {
         Check {
             name: name.into(),
             ok: None,
@@ -383,6 +522,17 @@ async fn ask(
     secret: Option<&str>,
     method: reqwest::Method,
 ) -> Result<Answer, String> {
+    ask_as(http, url, secret, method, &Seen::default()).await
+}
+
+/// As [`ask`], telling the app who asks as the core tells it.
+async fn ask_as(
+    http: &reqwest::Client,
+    url: &str,
+    secret: Option<&str>,
+    method: reqwest::Method,
+    seen: &Seen,
+) -> Result<Answer, String> {
     let mut request = http
         .request(method, url)
         .header("accept-language", "en")
@@ -390,6 +540,14 @@ async fn ask(
         .header("x-paapeos-request", "paapeos-app-check");
     if let Some(secret) = secret {
         request = request.bearer_auth(secret);
+    }
+    if let Some(role) = seen.role {
+        request = request
+            .header(HEADER_ACTOR, ACTOR)
+            .header(HEADER_ROLE, role.slug());
+    }
+    if let Some(person) = &seen.person {
+        request = request.header(HEADER_PERSON, person);
     }
     if url.contains("/actions/") {
         request = request.json(&json!({ "request_id": "paapeos-app-check", "params": {} }));
@@ -415,8 +573,9 @@ async fn ask(
 }
 
 /// Asks the app at `url` every route its manifest declares, without
-/// carrying out any action, and reads each answer as the core would.
-pub async fn check(url: &str, secret: Option<&str>, timeout: Duration) -> Vec<Check> {
+/// carrying out any action, and reads each answer as the core would for
+/// whom `seen` says.
+pub async fn check(url: &str, secret: Option<&str>, timeout: Duration, seen: &Seen) -> Vec<Check> {
     let base = url.trim_end_matches('/');
     let mut checks = Vec::new();
     let http = match reqwest::Client::builder()
@@ -535,24 +694,39 @@ pub async fn check(url: &str, secret: Option<&str>, timeout: Duration) -> Vec<Ch
     }
 
     let Some(secret) = secret else {
-        checks.push(Check::skip(
+        checks.push(Check::note(
             "routes",
             "not asked: give the secret with --secret-file or PAAPEOS_APP_SECRET",
         ));
+        if seen.expect_buttons {
+            checks.push(Check::fail("buttons", "no screen was asked for"));
+        }
         return checks;
     };
 
+    let mut buttons = Buttons::default();
     for widget in &manifest.widgets {
         let name = format!("screen {}", widget.screen.as_str());
         let url = format!("{base}/paapeos/v1/screens/{}", widget.screen.as_str());
-        checks.push(
-            match ask(&http, &url, Some(secret), reqwest::Method::GET).await {
-                Ok(answer) if answer.status == 200 => screen_check(&name, widget, &answer.body),
-                Ok(answer) => Check::fail(name, format!("answered HTTP {}", answer.status)),
-                Err(error) => Check::fail(name, error),
-            },
-        );
+        match ask_as(&http, &url, Some(secret), reqwest::Method::GET, seen).await {
+            Ok(answer) if answer.status == 200 => {
+                checks.extend(screen_check(
+                    &name,
+                    &manifest,
+                    widget,
+                    &answer.body,
+                    seen,
+                    &mut buttons,
+                ));
+            }
+            Ok(answer) => checks.push(Check::fail(
+                name,
+                format!("answered HTTP {}", answer.status),
+            )),
+            Err(error) => checks.push(Check::fail(name, error)),
+        }
     }
+    checks.extend(buttons.checks(&manifest, seen));
 
     if manifest.offers(Level::Notifications) || !manifest.events.is_empty() {
         checks.push(events_check(&http, base, secret, &manifest).await);
@@ -562,7 +736,7 @@ pub async fn check(url: &str, secret: Option<&str>, timeout: Duration) -> Vec<Ch
         let query = "a".repeat(search.min_query().max(1) as usize);
         let url = format!("{base}{}?q={query}&limit=1", paths::SEARCH);
         checks.push(
-            match ask(&http, &url, Some(secret), reqwest::Method::GET).await {
+            match ask_as(&http, &url, Some(secret), reqwest::Method::GET, seen).await {
                 Ok(answer) if answer.status == 200 => {
                     match serde_json::from_slice::<SearchAnswer>(&answer.body) {
                         Ok(found) if found.results.len() > 1 => Check::fail(
@@ -595,7 +769,7 @@ pub async fn check(url: &str, secret: Option<&str>, timeout: Duration) -> Vec<Ch
     }
 
     for action in &manifest.actions {
-        checks.push(Check::skip(
+        checks.push(Check::note(
             format!("action {}", action.id.as_str()),
             "not called: an action changes something; run it from paapeOS once installed",
         ));
@@ -603,14 +777,176 @@ pub async fn check(url: &str, secret: Option<&str>, timeout: Duration) -> Vec<Ch
     checks
 }
 
-fn screen_check(name: &str, widget: &paapeos_core::apps::Widget, body: &[u8]) -> Check {
+/// The buttons of the app's screens.
+#[derive(Default)]
+struct Buttons {
+    /// How many the reader would be shown.
+    kept: usize,
+    /// The actions some screen offers, whoever may press them.
+    offered: BTreeSet<String>,
+}
+
+impl Buttons {
+    /// What is said of them once every screen was read.
+    fn checks(&self, manifest: &Manifest, seen: &Seen) -> Vec<Check> {
+        let mut checks: Vec<Check> = manifest
+            .actions
+            .iter()
+            .filter(|action| action.at_one_tap(|_| true))
+            .filter_map(|action| Some((&action.id, action.undo.as_ref()?)))
+            .filter(|(_, undo)| !self.offered.contains(undo.as_str()))
+            .map(|(id, undo)| {
+                Check::note(
+                    format!("undo of {id}"),
+                    format!(
+                        "warning: \"{id}\" runs without a question because \"{undo}\" takes it back, and no screen read now has a button for \"{undo}\""
+                    ),
+                )
+            })
+            .collect();
+        if seen.expect_buttons {
+            checks.push(if self.kept == 0 {
+                Check::fail("buttons", "no button is left on any screen")
+            } else {
+                Check::pass("buttons", format!("{} button(s)", self.kept))
+            });
+        }
+        checks
+    }
+}
+
+/// Buttons of one screen the core would drop for one reason.
+struct Dropped {
+    label: String,
+    why: String,
+    /// Whether it is dropped for everybody: a mistake of the app.
+    mistake: bool,
+    times: usize,
+}
+
+/// Reads the buttons of `blocks` as the core would for `seen`: counts the
+/// ones kept, and says why each other one is dropped.
+fn read_buttons(
+    manifest: &Manifest,
+    blocks: &[Block],
+    seen: &Seen,
+    buttons: &mut Buttons,
+) -> (usize, Vec<Dropped>) {
+    let mut kept = 0;
+    let mut dropped: Vec<Dropped> = Vec::new();
+    for (nth, block) in blocks.iter().enumerate() {
+        let Block::Table { columns, rows, .. } = block else {
+            continue;
+        };
+        for (at, row) in rows.iter().enumerate() {
+            for (column, cell) in row.iter().enumerate() {
+                let Cell::Command { label, command } = cell else {
+                    continue;
+                };
+                let answer = if nth >= BLOCKS_MAX {
+                    Err((format!("a screen keeps {BLOCKS_MAX} blocks"), false))
+                } else if at >= ROWS_MAX {
+                    Err((format!("a table keeps {ROWS_MAX} rows"), false))
+                } else if column >= columns.len().min(COLUMNS_MAX) {
+                    Err(("it is outside the table's columns".into(), true))
+                } else {
+                    button(manifest, command, seen, buttons)
+                };
+                match answer {
+                    Ok(()) if kept < BUTTONS_MAX => kept += 1,
+                    Ok(()) => drop_button(
+                        &mut dropped,
+                        label,
+                        format!("a screen keeps {BUTTONS_MAX} buttons"),
+                        false,
+                    ),
+                    Err((why, mistake)) => drop_button(&mut dropped, label, why, mistake),
+                }
+            }
+        }
+    }
+    buttons.kept += kept;
+    (kept, dropped)
+}
+
+/// Whether the core keeps a button of `command`, or why not and whether that
+/// is a mistake of the app.
+fn button(
+    manifest: &Manifest,
+    command: &Command,
+    seen: &Seen,
+    buttons: &mut Buttons,
+) -> Result<(), (String, bool)> {
+    let (declared, _) = manifest
+        .own_call(command, Given::All)
+        .map_err(|problem| (problem.to_string(), true))?;
+    buttons.offered.insert(declared.id.to_string());
+    match seen.refused(manifest, declared) {
+        Some(why) => Err((why, false)),
+        None => Ok(()),
+    }
+}
+
+fn drop_button(dropped: &mut Vec<Dropped>, label: &str, why: String, mistake: bool) {
+    match dropped
+        .iter_mut()
+        .find(|known| known.label == label && known.why == why)
+    {
+        Some(known) => known.times += 1,
+        None => dropped.push(Dropped {
+            label: label.to_string(),
+            why,
+            mistake,
+            times: 1,
+        }),
+    }
+}
+
+fn screen_check(
+    name: &str,
+    manifest: &Manifest,
+    widget: &paapeos_core::apps::Widget,
+    body: &[u8],
+    seen: &Seen,
+    buttons: &mut Buttons,
+) -> Vec<Check> {
+    let screen = match read_screen(name, widget, body) {
+        Ok(screen) => screen,
+        Err(failed) => return vec![failed],
+    };
+    let (kept, dropped) = read_buttons(manifest, &screen.blocks, seen, buttons);
+    let mut detail = format!("{} block(s)", screen.blocks.len());
+    if kept > 0 {
+        detail.push_str(&format!(", {kept} button(s)"));
+    }
+    let mut checks = vec![Check::pass(name, detail)];
+    checks.extend(dropped.into_iter().map(|button| {
+        let times = if button.times > 1 {
+            format!(" ({} times)", button.times)
+        } else {
+            String::new()
+        };
+        Check {
+            name: format!("button \"{}\" of {name}", button.label),
+            ok: button.mistake.then_some(false),
+            detail: format!("dropped{times}: {}", button.why),
+        }
+    }));
+    checks
+}
+
+fn read_screen(
+    name: &str,
+    widget: &paapeos_core::apps::Widget,
+    body: &[u8],
+) -> Result<ScreenAnswer, Check> {
     let screen: ScreenAnswer = match serde_json::from_slice(body) {
         Ok(screen) => screen,
         Err(error) => {
-            return Check::fail(
+            return Err(Check::fail(
                 name,
                 format!("not {{\"blocks\": [...]}} of known blocks: {error}"),
-            )
+            ))
         }
     };
     let declared: Vec<String> = widget
@@ -630,25 +966,25 @@ fn screen_check(name: &str, widget: &paapeos_core::apps::Widget, body: &[u8]) ->
             })
             .unwrap_or_default();
         if !declared.contains(&kind) {
-            return Check::fail(
+            return Err(Check::fail(
                 name,
                 format!(
                     "a {kind} block is not declared in the widget's blocks ({}): the core drops it",
                     declared.join(", ")
                 ),
-            );
+            ));
         }
     }
     if widget.placement == Placement::Overview && screen.blocks.len() > 1 {
-        return Check::fail(
+        return Err(Check::fail(
             name,
             format!(
                 "an overview widget shows one block, and this one sends {}",
                 screen.blocks.len()
             ),
-        );
+        ));
     }
-    Check::pass(name, format!("{} block(s)", screen.blocks.len()))
+    Ok(screen)
 }
 
 async fn events_check(
@@ -744,105 +1080,172 @@ fn encode(text: &str) -> String {
         .collect()
 }
 
-/// What `paapeos app new` writes.
+/// What `paapeos app new` writes. `@id@` and its like are filled in: a mark
+/// that no TOML, shell, YAML or workflow expression writes by itself.
 mod template {
-    pub(super) const CARGO: &str = r#"[workspace]
-
-[package]
-name = "{id}"
-version = "0.1.0"
-edition = "2021"
-publish = false
-
-[dependencies]
-paapeos-app-sdk = {sdk}
-"#;
-
-    pub(super) const MANIFEST: &str = r#"# The manifest of this app: what paapeOS shows and grants. Check it with
-# `paapeos app validate .`; the reference is `paapeos docs app-manifest`.
-manifest_version = 1
-
-[app]
-id = "{id}"
-version = "0.1.0"
-name = "{name}"
-section = "apps"
-icon = "apps"
-levels = ["shortcut", "health", "screen"]
-paapeos = ">=0.10.0"
-
-[entry]
-kind = "http"
-protocol = "paapeos-app/1"
-
-[health]
-path = "/healthz"
-
-[[widgets]]
-id = "hello"
-placement = "section"
-title = "{name}"
-screen = "hello"
-blocks = ["notice"]
-"#;
-
-    pub(super) const MAIN: &str = r#"//! {name}: an app for paapeOS, built with paapeos-app-sdk.
-//!
-//! `PAAPEOS_APP_SECRET` (or `PAAPEOS_APP_SECRET_FILE`) is the secret
-//! paapeOS printed at install; `PAAPEOS_APP_ADDRESS` is where it listens.
-
-use paapeos_app_sdk::ui::{Block, Tone};
-use paapeos_app_sdk::{App, AppError, Caller, Manifest, ScreenAnswer, Secret};
-use std::process::ExitCode;
-
-struct Hello {
-    manifest: Manifest,
-}
-
-impl App for Hello {
-    fn manifest(&self) -> &Manifest {
-        &self.manifest
-    }
-
-    async fn screen(&self, _: &Caller, screen: &str) -> Result<ScreenAnswer, AppError> {
-        match screen {
-            "hello" => Ok(ScreenAnswer::new(vec![Block::Notice {
-                title: String::new(),
-                tone: Tone::Good,
-                text: "Hello from {name}.".to_string(),
-                detail: None,
-                code: None,
-            }])),
-            _ => Err(AppError::NotFound),
-        }
-    }
-}
-
-fn main() -> ExitCode {
-    let start = || -> Result<(), String> {
-        let manifest = Manifest::from_toml(include_str!("../paapeos-app.toml"))
-            .map_err(|error| error.to_string())?;
-        let secret = Secret::from_env()?;
-        let address =
-            std::env::var("PAAPEOS_APP_ADDRESS").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
-        paapeos_app_sdk::run(Hello { manifest }, secret, &address).map_err(|error| error.to_string())
-    };
-    match start() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("{error}");
-            ExitCode::FAILURE
-        }
-    }
-}
-"#;
-
+    pub(super) const CARGO: &str = include_str!("app_template/Cargo.toml.in");
+    pub(super) const CARGO_REPOSITORY: &str = include_str!("app_template/Cargo.repository.toml.in");
+    pub(super) const MANIFEST: &str = include_str!("app_template/paapeos-app.toml.in");
+    pub(super) const MAIN: &str = include_str!("app_template/main.rs.in");
     pub(super) const GITIGNORE: &str = "/target\n";
+    /// This repository's own licence, Apache-2.0.
+    pub(super) const LICENSE: &str = include_str!("../../../LICENSE");
+
+    /// What a repository has beside the program.
+    pub(super) const REPOSITORY: [(&str, &str); 10] = [
+        ("README.md", include_str!("app_template/README.md.in")),
+        ("AGENTS.md", include_str!("app_template/AGENTS.md.in")),
+        ("CHANGELOG.md", include_str!("app_template/CHANGELOG.md.in")),
+        (
+            "rust-toolchain.toml",
+            include_str!("app_template/rust-toolchain.toml.in"),
+        ),
+        (
+            ".gitattributes",
+            include_str!("app_template/gitattributes.in"),
+        ),
+        (
+            "tests/manifest.rs",
+            include_str!("app_template/manifest_test.rs.in"),
+        ),
+        (
+            ".github/workflows/ci.yml",
+            include_str!("app_template/ci.yml"),
+        ),
+        (
+            ".github/workflows/release.yml",
+            include_str!("app_template/release.yml"),
+        ),
+        ("Dockerfile", include_str!("app_template/Dockerfile.in")),
+        (
+            "deploy/compose.yaml",
+            include_str!("app_template/compose.yaml.in"),
+        ),
+    ];
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const REPOSITORY: Files = Files::Repository { license: true };
+
+    /// A new app written with `files`: its names and their texts.
+    fn written(tag: &str, files: Files) -> Vec<(String, String)> {
+        let dir = std::env::temp_dir().join(format!("paapeos-app-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (_, names) = new(&dir, Some("my-notes"), None, files).unwrap();
+        let written = names
+            .into_iter()
+            .map(|name| {
+                let text = std::fs::read_to_string(dir.join(&name)).unwrap();
+                (name, text)
+            })
+            .collect();
+        validate(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        written
+    }
+
+    fn text<'a>(written: &'a [(String, String)], name: &str) -> &'a str {
+        let found = written.iter().find(|(file, _)| file == name);
+        &found.unwrap_or_else(|| panic!("no {name}")).1
+    }
+
+    /// The first `@mark@` left in `text`.
+    fn mark(text: &str) -> Option<&str> {
+        let parts: Vec<&str> = text.split('@').collect();
+        parts.windows(3).map(|three| three[1]).find(|word| {
+            !word.is_empty() && word.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+        })
+    }
+
+    #[test]
+    fn a_new_app_is_a_repository_with_every_mark_filled_in() {
+        let written = written("repository", REPOSITORY);
+        let mut names: Vec<&str> = written.iter().map(|(name, _)| name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            [
+                ".gitattributes",
+                ".github/workflows/ci.yml",
+                ".github/workflows/release.yml",
+                ".gitignore",
+                "AGENTS.md",
+                "CHANGELOG.md",
+                "Cargo.toml",
+                "Dockerfile",
+                "LICENSE",
+                "README.md",
+                "deploy/compose.yaml",
+                "paapeos-app.toml",
+                "rust-toolchain.toml",
+                "src/main.rs",
+                "tests/manifest.rs",
+            ]
+        );
+        assert_eq!(mark("a @id@ b"), Some("id"));
+        for (name, text) in &written {
+            assert_eq!(mark(text), None, "{name}");
+            assert!(!text.contains('\r'), "{name}");
+        }
+
+        let rust = env!("CARGO_PKG_RUST_VERSION");
+        let cargo = text(&written, "Cargo.toml");
+        for line in [
+            format!("rust-version = \"{rust}\""),
+            "license = \"Apache-2.0\"".to_string(),
+            "unsafe_code = \"forbid\"".to_string(),
+        ] {
+            assert!(cargo.contains(&line), "{cargo}");
+        }
+        assert!(text(&written, "rust-toolchain.toml").contains(&format!("\"{rust}\"")));
+        assert!(text(&written, MANIFEST_FILE).contains("license = \"Apache-2.0\""));
+        assert!(text(&written, "LICENSE").contains("Version 2.0, January 2004"));
+        assert!(text(&written, "README.md").contains("## Open programs looked at"));
+
+        // GitHub's and the shell's own braces are left as they are.
+        let release = text(&written, ".github/workflows/release.yml");
+        assert!(release.contains("${{ matrix.arch }}") && release.contains("\"${previous[@]}\""));
+        assert!(release.contains("--id my-notes --name \"My Notes\""));
+        let version = format!("PAAPEOS_VERSION: \"{}\"", env!("CARGO_PKG_VERSION"));
+        for workflow in [text(&written, ".github/workflows/ci.yml"), release] {
+            assert!(workflow.contains(&version), "{workflow}");
+            for uses in workflow.lines().filter(|line| line.contains("uses:")) {
+                let pin = uses.split_once('@').map(|(_, pin)| pin);
+                let (sha, comment) = pin.and_then(|pin| pin.split_once(" # ")).unwrap();
+                assert!(
+                    sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()),
+                    "{uses}"
+                );
+                assert!(comment.starts_with('v'), "{uses}");
+            }
+        }
+    }
+
+    #[test]
+    fn bare_writes_the_program_alone_and_none_says_no_licence() {
+        let bare = written("bare", Files::Program);
+        let names: Vec<&str> = bare.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Cargo.toml", MANIFEST_FILE, "src/main.rs", ".gitignore"]
+        );
+        for (name, text) in &bare {
+            assert_eq!(mark(text), None, "{name}");
+            assert!(!text.contains("license"), "{name}: {text}");
+        }
+        assert!(!text(&bare, "Cargo.toml").contains("rust-version"));
+        assert_eq!(text(&bare, ".gitignore"), "/target\n");
+
+        let free = written("unlicensed", Files::Repository { license: false });
+        assert!(free.iter().all(|(name, _)| name != "LICENSE"));
+        for name in ["Cargo.toml", MANIFEST_FILE, "README.md"] {
+            assert!(!text(&free, name).contains("Apache"), "{name}");
+            assert_eq!(mark(text(&free, name)), None, "{name}");
+        }
+    }
 
     #[test]
     fn a_directory_name_becomes_an_id_and_a_name() {
@@ -854,7 +1257,13 @@ mod tests {
     fn a_new_app_has_a_valid_manifest_and_refuses_a_used_directory() {
         let dir = std::env::temp_dir().join(format!("paapeos-app-new-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let (id, files) = new(&dir, Some("hello-world"), Some(Path::new("/sdk"))).unwrap();
+        let (id, files) = new(
+            &dir,
+            Some("hello-world"),
+            Some(Path::new("/sdk")),
+            REPOSITORY,
+        )
+        .unwrap();
         assert_eq!(id, "hello-world");
         assert!(files.contains(&"src/main.rs".to_string()));
         let manifest = validate(&dir).unwrap();
@@ -864,7 +1273,10 @@ mod tests {
             cargo.contains("paapeos-app-sdk = { path = \"/sdk\" }"),
             "{cargo}"
         );
-        assert!(matches!(new(&dir, None, None), Err(CliError::Usage(_))));
+        assert!(matches!(
+            new(&dir, None, None, REPOSITORY),
+            Err(CliError::Usage(_))
+        ));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -873,7 +1285,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("paapeos-app-bad-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(matches!(
-            new(&dir, Some("Not An Id!"), None),
+            new(&dir, Some("Not An Id!"), None, REPOSITORY),
             Err(CliError::Usage(_))
         ));
         assert!(!dir.exists());
@@ -883,12 +1295,209 @@ mod tests {
     fn the_default_sdk_is_the_release_of_this_command() {
         let dir = std::env::temp_dir().join(format!("paapeos-app-git-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        new(&dir, Some("git-sdk"), None).unwrap();
+        new(&dir, Some("git-sdk"), None, REPOSITORY).unwrap();
         let cargo = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
         assert!(
             cargo.contains(&format!("tag = \"v{}\"", env!("CARGO_PKG_VERSION"))),
             "{cargo}"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    const HOUSE: &str = r#"
+manifest_version = 1
+
+[app]
+id = "house"
+version = "1.0.0"
+name = "House"
+section = "home"
+icon = "home"
+audience = "member"
+levels = ["screen", "actions"]
+
+[entry]
+kind = "http"
+protocol = "paapeos-app/1"
+
+[[widgets]]
+id = "today"
+placement = "screen"
+title = "Today"
+screen = "today"
+blocks = ["table"]
+
+[[actions]]
+id = "tick"
+label = "Done"
+role = "member"
+personal = true
+undo = "untick"
+audit = { verb = "quest.tick" }
+
+[[actions.params]]
+name = "quest"
+type = "integer"
+minimum = 1
+maximum = 9
+
+[[actions]]
+id = "untick"
+label = "Undo"
+role = "member"
+personal = true
+undo = "tick"
+audit = { verb = "quest.untick" }
+
+[[actions]]
+id = "reset"
+label = "Start again"
+role = "operator"
+confirm = "Start again?"
+audit = { verb = "quest.reset" }
+"#;
+
+    /// An app whose screen holds these cells, for one person as a member.
+    struct House(Manifest, Vec<Cell>);
+
+    impl paapeos_app_sdk::App for House {
+        fn manifest(&self) -> &Manifest {
+            &self.0
+        }
+
+        async fn screen(
+            &self,
+            caller: &paapeos_app_sdk::Caller,
+            _: &str,
+        ) -> Result<ScreenAnswer, paapeos_app_sdk::AppError> {
+            let told = (caller.person.as_deref(), caller.role.as_deref());
+            let known = told == (Some("K"), Some("member"));
+            let cells = if known { &self.1[..] } else { &[] };
+            Ok(ScreenAnswer::new(vec![Block::Table {
+                title: "Today".into(),
+                note: None,
+                columns: vec![paapeos_core::presentation::ui::Column::text("")],
+                rows: cells.iter().map(|cell| vec![cell.clone()]).collect(),
+            }]))
+        }
+    }
+
+    /// Runs `paapeos app check` as a member with the key `K` on an app that
+    /// shows `cells`: whether it passed, and what it printed.
+    async fn checked(cells: impl FnOnce(&Manifest) -> Vec<Cell>) -> (bool, String) {
+        let manifest = Manifest::from_toml(HOUSE).unwrap();
+        let cells = cells(&manifest);
+        let dir = std::env::temp_dir().join(format!(
+            "paapeos-app-check-{}-{}",
+            std::process::id(),
+            cells.len()
+        ));
+        std::fs::write(&dir, "s3cret").unwrap();
+        let app = paapeos_app_sdk::router(
+            std::sync::Arc::new(House(manifest, cells)),
+            paapeos_app_sdk::Secret::File(dir.clone()),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        let mut out = Vec::new();
+        let command = AppCommand::Check {
+            url,
+            secret_file: Some(dir.clone()),
+            timeout: 5,
+            person: Some("K".into()),
+            role: None,
+            expect_buttons: true,
+        };
+        let ran = run(&command, false, &mut out).await;
+        server.abort();
+        std::fs::remove_file(&dir).unwrap();
+        (ran.is_ok(), String::from_utf8(out).unwrap())
+    }
+
+    #[tokio::test]
+    async fn check_says_which_buttons_a_person_is_left_with() {
+        use paapeos_app_sdk::button;
+        use paapeos_app_sdk::serde_json::Map;
+
+        // Sound, for a member; and the operator's own is not a mistake.
+        let (passed, said) = checked(|m| {
+            vec![
+                button(m, "tick", [("quest", 3)]).unwrap(),
+                button(m, "untick", Map::new()).unwrap(),
+                button(m, "reset", Map::new()).unwrap(),
+            ]
+        })
+        .await;
+        assert!(passed, "{said}");
+        assert!(
+            said.contains("✓ screen today — 1 block(s), 2 button(s)"),
+            "{said}"
+        );
+        assert!(
+            said.contains(
+                "· button \"Start again\" of screen today — dropped: only an operator runs \"reset\""
+            ),
+            "{said}"
+        );
+        assert!(!said.contains("warning"), "{said}");
+
+        // None is left: each says why, and nothing takes a tick back.
+        let (passed, said) = checked(|m| {
+            let mut stranger = button(m, "tick", [("quest", 3)]).unwrap();
+            if let Cell::Command {
+                command: Command::Call { action, .. },
+                ..
+            } = &mut stranger
+            {
+                *action = "app.other.tick".into();
+            }
+            vec![
+                button(m, "tick", [("quest", 30)]).unwrap(),
+                button(m, "tick", [("quest", 3), ("force", 1)]).unwrap(),
+                stranger.clone(),
+                stranger,
+            ]
+        })
+        .await;
+        assert!(!passed, "{said}");
+        for line in [
+            "✗ button \"Done\" of screen today — dropped: quest is not a valid value for its type",
+            "✗ button \"Done\" of screen today — dropped: the action has no parameter \"force\"",
+            "dropped (2 times): \"app.other.tick\" is not an action this manifest declares",
+            "✗ buttons — no button is left on any screen",
+            "warning: \"tick\" runs without a question",
+        ] {
+            assert!(said.contains(line), "{line}\n{said}");
+        }
+    }
+
+    /// What is past a limit of the core is not counted as shown.
+    #[test]
+    fn buttons_past_what_a_screen_keeps_are_not_counted() {
+        let manifest = Manifest::from_toml(HOUSE).unwrap();
+        let tick = paapeos_app_sdk::button(&manifest, "tick", [("quest", 3)]).unwrap();
+        let table = |rows: usize| Block::Table {
+            title: "Today".into(),
+            note: None,
+            columns: vec![paapeos_core::presentation::ui::Column::text("")],
+            rows: vec![vec![tick.clone()]; rows],
+        };
+        let seen = Seen {
+            person: Some("K".into()),
+            role: Some(Role::Member),
+            expect_buttons: false,
+        };
+        for (blocks, kept, why) in [
+            (vec![table(1); 33], 32, "a screen keeps 32 blocks"),
+            (vec![table(65)], 64, "a screen keeps 64 buttons"),
+        ] {
+            let mut buttons = Buttons::default();
+            let (left, dropped) = read_buttons(&manifest, &blocks, &seen, &mut buttons);
+            assert_eq!((left, buttons.kept), (kept, kept), "{why}");
+            assert_eq!(dropped.len(), 1, "{why}");
+            assert_eq!((dropped[0].why.as_str(), dropped[0].times), (why, 1));
+            assert!(!dropped[0].mistake, "{why}");
+        }
     }
 }

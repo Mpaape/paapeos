@@ -155,8 +155,10 @@ Where the table says operators, a rule of [`[access]`](configuration.md#access)
 that grants `operate` on the one service the call is about does as well, and one
 that grants less refuses an operator
 ([which actions](../adr/0049-access-to-services.md#what-operate-means-for-whom-the-role-does-not-act)).
-The list is the server's, not cut to what each caller may run; a member's
-program is still offered only the tools shown to members.
+The list is the server's, not cut to what each caller may run, but for an app's
+action [for members](app-manifest.md#actions-of-the-household), which is offered
+only to who may run it; a member's program is still offered only the tools shown
+to members.
 
 | Tool | Title | Does |
 |---|---|---|

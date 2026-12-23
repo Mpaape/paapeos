@@ -1626,6 +1626,7 @@
 "apps.approve_again" = "This device was approved before it could open your own apps. Approve it again and tick 'Open my screens of installed apps and use their buttons', or ask whoever looks after the house to let it in as you."
 "apps.section_empty" = "No app is installed in this section."
 "apps.section_failed" = "The apps of this section could not be read."
+"apps.ask_label" = 'Run "{label}"?'
 "apps.widget_failed" = "This app's widget could not be loaded."
 "apps.block_broken" = "The app sent a block that could not be read."
 "cli.app.title" = "Installed apps"
@@ -3341,3 +3342,6 @@
 "tui.failure.keys" = "r try again · any other key closes"
 "tui.failure.kept" = "Leave and run paapeos report to see a report of this and send it to your server."
 "tui.ended" = "paapeos tui ended by itself last time. Leave and run paapeos report to see what was kept, and send it or throw it away."
+"chart.summary" = "Now {now}, average {average}, peak {peak}."
+"chart.summary_gap" = "Last known {now}, average {average}, peak {peak}."
+"chart.nothing" = "Nothing is known yet."
