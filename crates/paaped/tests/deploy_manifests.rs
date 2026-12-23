@@ -7,6 +7,8 @@
 const KUBERNETES: &str = include_str!("../../../deploy/kubernetes/paapeos.yaml");
 const COMPOSE: &str = include_str!("../../../deploy/compose/compose.yaml");
 const DEPLOY_DOC: &str = include_str!("../../../docs/how-to/install-offline.md");
+const COMPOSE_TUTORIAL: &str = include_str!("../../../docs/tutorials/first-deploy-compose.md");
+const DOCKERFILE: &str = include_str!("../../../Dockerfile");
 
 fn image() -> String {
     format!("ghcr.io/mpaape/paapeos:{}", env!("CARGO_PKG_VERSION"))
@@ -28,6 +30,43 @@ fn the_compose_file_runs_this_version() {
         "deploy/compose/compose.yaml must use {}",
         image()
     );
+}
+
+#[test]
+fn the_compose_server_keeps_its_state() {
+    const DIRECTORY: &str = "/var/lib/paapeos";
+    // A checkout on Windows may have other line ends.
+    let compose = COMPOSE.replace('\r', "");
+    let tutorial = COMPOSE_TUTORIAL.replace('\r', "");
+    let dockerfile = DOCKERFILE.replace('\r', "");
+    // A named volume at the state's directory, declared below.
+    assert!(
+        compose.contains(&format!("\n      - state:{DIRECTORY}\n"))
+            && compose.contains("\nvolumes:\n  state:"),
+        "deploy/compose/compose.yaml must mount a named volume at {DIRECTORY}"
+    );
+    // The configuration the tutorial writes keeps the state inside it.
+    let written = tutorial
+        .split_once("<<'TOML'\n")
+        .and_then(|(_, rest)| rest.split_once("\nTOML\n"))
+        .expect("the tutorial writes config.toml")
+        .0;
+    let config: toml::Table = toml::from_str(written).unwrap();
+    let path = config
+        .get("state")
+        .and_then(|state| state.get("path"))
+        .and_then(toml::Value::as_str)
+        .expect("[state] path in the tutorial's configuration");
+    assert!(path.starts_with(&format!("{DIRECTORY}/")), "{path}");
+    // The image runs as nonroot with a read-only root: the volume takes its
+    // owner from a directory the image has.
+    assert!(
+        dockerfile.contains(&format!(
+            "COPY --from=state --chown=nonroot:nonroot {DIRECTORY} {DIRECTORY}\n"
+        )),
+        "the Dockerfile must make {DIRECTORY} owned by the account it runs as"
+    );
+    assert!(dockerfile.contains("\nUSER nonroot:nonroot\n"));
 }
 
 #[test]

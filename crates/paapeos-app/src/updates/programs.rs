@@ -8,11 +8,12 @@
 //! record names; [`Programs::sweep`] removes what no record does.
 
 use super::{actions, refused, unavailable, Looks, Offered, Updates};
+use crate::screens::programs::{Place, Reader};
 use crate::screens::{updates as screen, Texts};
 use paapeos_core::apps::Version;
 use paapeos_core::model::{Principal, WorkloadRef};
 use paapeos_core::ports::{ProviderError, ProviderResult, StateStore};
-use paapeos_core::presentation::ui::Block;
+use paapeos_core::presentation::ui::{Block, Screen};
 use paapeos_core::sections::is_slug;
 use paapeos_core::updates::index::{Entry, EntryKind, Fit, Offer, OfferFile, Offers};
 use paapeos_core::updates::view::{Refusal, RefusalKind};
@@ -718,7 +719,11 @@ impl crate::Service {
     /// included.
     pub(crate) async fn updates_blocks(&self, tx: &Texts<'_>) -> Vec<Block> {
         let overview = self.updates_overview(tx.caller).await;
-        let mut blocks = screen::updates_blocks(tx, &overview);
+        let acts = |item: &ItemRef| {
+            tx.caller
+                .is_some_and(|caller| self.changes_item(caller, item))
+        };
+        let mut blocks = screen::updates_blocks_by(tx, &overview, &acts);
         if let (Ok(overview), Some(updates)) = (&overview, self.updates()) {
             let can_keep = updates.programs().is_some_and(|kept| kept.can_keep());
             let programs = match self.program_offers().await {
@@ -732,6 +737,27 @@ impl crate::Service {
             blocks.splice(at..at, programs);
         }
         blocks
+    }
+
+    /// Get the applications (the place `Target::Programs`), for whoever
+    /// reads it on `reader`; `shell` says whether the server serves the
+    /// visual shell, which is what the applications open.
+    pub async fn programs_screen(
+        &self,
+        tx: &Texts<'_>,
+        reader: Option<Reader>,
+        shell: bool,
+    ) -> Screen {
+        let programs = self.updates().and_then(|updates| updates.programs());
+        let offers = self.program_offers().await;
+        let place = Place {
+            offers: offers.as_ref(),
+            reader,
+            no_directory: programs.is_some_and(|programs| !programs.can_keep()),
+            shell,
+            authority: self.house_authority().await.is_some(),
+        };
+        crate::screens::programs::screen(tx, &place)
     }
 
     /// The programs kept, to read one of them.

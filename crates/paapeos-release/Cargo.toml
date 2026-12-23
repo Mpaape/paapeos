@@ -16,5 +16,6 @@ workspace = true
 [dependencies]
 clap.workspace = true
 paapeos-core.workspace = true
+paapeos-provenance.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

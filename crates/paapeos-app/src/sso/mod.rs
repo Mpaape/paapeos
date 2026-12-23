@@ -280,6 +280,17 @@ pub struct LogoutTarget {
     session: Option<String>,
 }
 
+/// Who a session with `origin` is at its provider, whenever they signed in:
+/// the fingerprints of the provider and of the subject. `None` for a session
+/// that single sign-on did not open.
+#[must_use]
+pub fn identity(origin: &str) -> Option<String> {
+    let mut parts = origin.strip_prefix("oidc:")?.split(':');
+    let provider = parts.next()?;
+    let subject = parts.nth(1)?;
+    Some(format!("{provider}:{subject}"))
+}
+
 /// The parts of a session's origin after `oidc:<provider>:<role mapping>:`:
 /// `<subject>:<signed in at>[f][:<session>]`, where `f` marks a sign-in in
 /// which the person authenticated at the provider just then.

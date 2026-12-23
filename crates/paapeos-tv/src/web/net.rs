@@ -61,7 +61,9 @@ pub(super) enum Failure {
 }
 
 impl Failure {
-    /// The failure as a sentence and, when there is one, a detail.
+    /// The failure as a sentence and, when there is one, a detail: what the
+    /// machine said, shown under Details. What a person reads first is
+    /// [`crate::failure`].
     pub(super) fn words(&self) -> (String, Option<String>) {
         match self {
             Failure::NoAnswer(why) => (

@@ -1,6 +1,6 @@
 //! The home screen: the title to go on with, presented large, and the
 //! shelves of what the media servers hold.
-use super::{follow, games, message, net, tr, with};
+use super::{follow, games, net, tr, with};
 use crate::catalog::{self, Home};
 use crate::draw::Band;
 
@@ -13,14 +13,16 @@ pub(super) async fn load(shown: u32, server: &str, credential: Option<&str>) -> 
         Err(failure @ net::Failure::NoAnswer(_)) => {
             with(|app| {
                 if app.shown == shown && !app.stays() {
-                    let (text, detail) = failure.words();
-                    app.arrived(vec![message(server, &text, detail, true)]);
-                    app.say("");
+                    super::failure::screen(app, &failure);
                 }
             });
             return true;
         }
-        Err(_) => return false,
+        Err(_) => {
+            // The bar still says whether there are games.
+            games::look(server, credential).await;
+            return false;
+        }
     };
     let bands = catalog::home(&home, tr);
     let returning = with(|app| {
@@ -33,8 +35,10 @@ pub(super) async fn load(shown: u32, server: &str, credential: Option<&str>) -> 
         return true;
     };
     if bands.is_empty() {
-        // The bar still says whether requests can be followed.
+        // The bar still says whether requests can be followed, and whether
+        // there are games.
         follow::home_row(shown, server, credential).await;
+        games::look(server, credential).await;
         return false;
     }
     // The first time, what is known is drawn at once. Later the screen
@@ -42,10 +46,14 @@ pub(super) async fn load(shown: u32, server: &str, credential: Option<&str>) -> 
     if !returning {
         draw(shown, bands.clone(), None);
     }
-    let offered = follow::offered();
+    let offered = (follow::offered(), games::offered());
     let asked = follow::home_row(shown, server, credential).await;
     let playing = games::home_row(server, credential).await;
-    if returning || asked.is_some() || playing.is_some() || offered != follow::offered() {
+    if returning
+        || asked.is_some()
+        || playing.is_some()
+        || offered != (follow::offered(), games::offered())
+    {
         let mut bands = bands;
         bands.extend(playing);
         let at = asked.map(|row| {
