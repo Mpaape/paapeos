@@ -753,13 +753,13 @@ pub const ROUTES: &[Entry] = &[
         "GET",
         "/api/v1/games/library",
         "games",
-        Tui::Gap("the tab shows the games section; searching is the command"),
+        Tui::Opened,
     ),
     entry(
         "GET",
         "/api/v1/games/library/ui",
         "games",
-        Tui::Gap("the tab shows the games section; searching is the command"),
+        Tui::Opened,
     ),
     entry(
         "GET",
