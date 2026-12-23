@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **The media catalogue a television needs** ([#121](https://github.com/Mpaape/paapeos/issues/121), [ADR 48](docs/adr/0048-media-direct-play.md)): a home with what to continue, what was added last and a shelf for each library; films and series with their seasons, episodes and the next one to watch; and posters, backdrops and stills served by paapeOS, so that no client learns the media server's address or token. Plex first. See [the routes](docs/reference/api.md#the-catalogue-a-television-draws).
+- **The media catalogue a television needs** ([#121](https://github.com/Mpaape/paapeos/issues/121), [ADR 48](docs/adr/0048-media-direct-play.md)): a home with what to continue, what was added last and a shelf for each library; films and series with their seasons, episodes and the next one to watch; and posters, backdrops and stills served by paapeOS, so that no client learns the media server's address or token. Plex first, and not yet run against a real server. See [the routes](docs/reference/api.md#the-catalogue-a-television-draws).
 - The Plex adapter lists the applications that can play (televisions, telephones, desktops) and can start a film or an episode on one of them, from where it was left ([#121](https://github.com/Mpaape/paapeos/issues/121)): it is the first adapter **Watch** works with. Not yet confirmed with a real server and player. The options `player_url` and `player_apps` say where players reach the server and which application to open ([the adapters reference](docs/reference/adapters.md#plex)).
 
 ### Changed
