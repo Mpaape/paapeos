@@ -17,7 +17,7 @@
 use super::{asks, forms, Question};
 use crate::screens::Texts;
 use paapeos_core::apps::{is_web_url, ActionDeclaration, BlockKind, Given, InstalledApp};
-pub use paapeos_core::apps::{BUTTONS_MAX, COLUMNS_MAX, FORMS_MAX, ROWS_MAX};
+pub use paapeos_core::apps::{BLOCKS_MAX, BUTTONS_MAX, COLUMNS_MAX, FORMS_MAX, ROWS_MAX};
 use paapeos_core::presentation::chart::{Chart, Words};
 use paapeos_core::presentation::ui::{
     Action, Block, Card, CardStyle, Cell, ChartStyle, Column, Command, Fact, Meter, Series, Status,
@@ -27,8 +27,6 @@ use serde_json::{Map, Value};
 
 /// The most bytes of a screen read from an app.
 pub const SCREEN_MAX_BYTES: usize = 256 * 1024;
-/// The most blocks a screen keeps.
-pub const BLOCKS_MAX: usize = 32;
 /// The most cards a block keeps.
 pub const CARDS_MAX: usize = 64;
 /// The most bytes of one text.

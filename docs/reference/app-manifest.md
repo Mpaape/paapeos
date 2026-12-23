@@ -389,10 +389,10 @@ After a press the person reads the `message` of the answer (500 characters)
 and the screen is asked for again. The classic pages say only whether it was
 done, and show the screen again.
 
-Every press is a call of its own with its own `request_id`, so an equal
-`request_id` is not proof that two presses are one, nor a different one that
-they are two. What must happen once needs a token of the app's own among the
-arguments, which the app takes only once.
+Every press is a call of its own with its own `request_id`: somebody who
+presses twice sends two ids, so a new `request_id` is not proof that the person
+asked for a second one. What must happen once needs a token of the app's own
+among the arguments, which the app takes only once.
 
 `paapeos app check --person KEY --role member` says which buttons and forms
 that person would be left with, and why each other one is dropped

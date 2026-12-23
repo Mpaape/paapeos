@@ -70,8 +70,10 @@ What an answer is kept under ([ADR 14](0014-app-protocol.md)) has one more
 part: what a rule of `[access]` says of the app for the caller. A device may be
 ruled apart from its person, and must not be shown the person's buttons.
 
-This record is where what an app's screen may hold is decided. Places,
-charts, a secret shown once and personal events are added to it by the changes
+This record is where what an app's screen may hold is decided. A `chart` block
+is data, and is kept and cleaned as the other blocks are
+([ADR 19](0019-screens-are-the-front-end-contract.md#a-chart-block-issue-130)).
+Places, a secret shown once and personal events are added to it by the changes
 that bring them; until then the core drops them.
 
 ### Forms

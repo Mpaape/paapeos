@@ -1540,12 +1540,12 @@ fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
     // The last walk left the page without its session.
     sign_in(browser, base, token);
     home(browser);
-    // In place of the lab's own, which has the same id and no chart.
+    // It takes the place of the lab's app, which answers in its name.
     ask(
         browser,
         "DELETE",
         "/api/v1/apps/installed/bookmarks",
-        "undefined",
+        "null",
     );
     let installed = ask(
         browser,

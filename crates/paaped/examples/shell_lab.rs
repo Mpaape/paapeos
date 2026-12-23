@@ -33,8 +33,8 @@
 //! screen of `examples/apps/bookmarks`. Its folder source is `<dir>/files`.
 //!
 //! With `PAAPEOS_LAB_APP` naming the `host:port` of a running app, an app
-//! may be installed from that address too (the browser test installs the
-//! bookmarks example itself, in place of the lab's, to draw its chart).
+//! may be installed from that address (the browser test installs the bookmarks
+//! example to draw its chart).
 
 use axum::body::{Body, Bytes};
 use axum::http::{header, Method, StatusCode, Uri};
@@ -1539,8 +1539,8 @@ fn config_toml(
         ("diary-ana", "web", "web/diary-ana", false, ""),
         ("notes-bo", "web", "web/notes-bo", false, ""),
     ];
-    // Where an app may be installed from: the lab's own address, and the one
-    // of the app the test runs, when it does.
+    // Where an app may be installed from: this lab's own, and the test's when
+    // it runs one.
     let own = upstream.trim_start_matches("http://").to_string();
     let apps = Value::from_iter([own].into_iter().chain(std::env::var("PAAPEOS_LAB_APP")));
     let mut text = format!(

@@ -16,8 +16,8 @@ mod manifest;
 mod version;
 
 pub use call::{
-    app_action_id, is_app_action, Given, NotOwnCall, ParamProblem, BUTTONS_MAX, COLUMNS_MAX,
-    FIELD_PREFIX, FORMS_MAX, ROWS_MAX,
+    app_action_id, is_app_action, Given, NotOwnCall, ParamProblem, BLOCKS_MAX, BUTTONS_MAX,
+    COLUMNS_MAX, FIELD_PREFIX, FORMS_MAX, ROWS_MAX,
 };
 pub use manifest::{
     is_web_url, ActionDeclaration, AppInfo, AuditName, BlockKind, Entry, EventDeclaration,
