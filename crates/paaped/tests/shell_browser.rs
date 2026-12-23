@@ -1155,16 +1155,30 @@ fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
         "requirements": task["requirements"],
     });
     let sent = ask(browser, "POST", "/api/v1/tasks", &request.to_string());
-    browser.wait_for(
-        &format!("the notice of the finished task ({sent})"),
-        "window.paapeosShell.api('GET', '/api/v1/notifications?limit=20').then(r => r.body.notifications.some(n => n.event.kind === 'task_finished'))",
-    );
+    // Both the lab's task and this one: the bell is read once, when opened.
+    let second = sent["task"]["id"].as_u64().or_else(|| sent["id"].as_u64());
+    let second = second.unwrap_or_else(|| panic!("the task sent: {sent}"));
+    eventually("the notice of the finished task", || {
+        let told = ask(
+            browser,
+            "GET",
+            "/api/v1/notifications?limit=20",
+            "undefined",
+        );
+        told["notifications"]
+            .as_array()?
+            .iter()
+            .any(|n| n["event"]["kind"] == "task_finished" && n["event"]["task"] == second)
+            .then_some(())
+    });
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.click("the bell", "#b-bell");
     // In the reader's language, whatever the browser's is.
-    let notice = "[...document.querySelectorAll('#layers button.n')].find(b => b.querySelector('.tx').textContent.startsWith(window.paapeosShell.T.task_finished.split('{')[0]))";
-    browser.wait_for("a notice that leads to its task", notice);
+    let notice = format!(
+        "[...document.querySelectorAll('#layers button.n')].find(b => b.querySelector('.tx').textContent.startsWith(window.paapeosShell.T.task_finished.replace('{{task}}', '{second}')))"
+    );
+    browser.wait_for("a notice that leads to its task", &notice);
     browser.shot("blocks-notices");
     browser.eval(&format!("{notice}.click()"));
     browser.wait_for(
