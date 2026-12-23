@@ -1267,6 +1267,7 @@
 "pool.no_machines" = "No machine has joined the pool yet."
 "pool.no_machines_hint" = "Enrol one: it runs paapeos-agent and joins with a single-use token."
 "pool.machines_note" = "Free is what the scheduler can still commit on each machine. Labels under self. are announced by the machine itself and are never trusted for policy."
+"pool.files_title" = "Files it kept"
 "pool.col.machine" = "Machine"
 "pool.col.system" = "System"
 "pool.col.cpu" = "CPU"

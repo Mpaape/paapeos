@@ -1267,6 +1267,7 @@
 "pool.no_machines" = "Ninguna máquina se ha unido al grupo todavía."
 "pool.no_machines_hint" = "Inscribe una: ejecuta paapeos-agent y se une con un token de un solo uso."
 "pool.machines_note" = "Libre es lo que el planificador aún puede comprometer en cada máquina. Las etiquetas bajo self. las anuncia la propia máquina y nunca se confía en ellas para las políticas."
+"pool.files_title" = "Archivos que guardó"
 "pool.col.machine" = "Máquina"
 "pool.col.system" = "Sistema"
 "pool.col.cpu" = "CPU"

@@ -1267,6 +1267,7 @@
 "pool.no_machines" = "Nenhuma máquina entrou no pool ainda."
 "pool.no_machines_hint" = "Inscreva uma: ela roda o paapeos-agent e entra com um token de uso único."
 "pool.machines_note" = "Livre é o que o agendador ainda pode comprometer em cada máquina. Os rótulos sob self. são anunciados pela própria máquina e nunca são confiáveis para as políticas."
+"pool.files_title" = "Arquivos que guardou"
 "pool.col.machine" = "Máquina"
 "pool.col.system" = "Sistema"
 "pool.col.cpu" = "CPU"
