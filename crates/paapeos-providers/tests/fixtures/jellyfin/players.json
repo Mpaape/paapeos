@@ -1,0 +1,228 @@
+[
+ {
+  "PlayState": {
+   "CanSeek": false,
+   "IsPaused": false,
+   "IsMuted": false,
+   "RepeatMode": "RepeatNone",
+   "PlaybackOrder": "Default"
+  },
+  "AdditionalUsers": [],
+  "Capabilities": {
+   "PlayableMediaTypes": [
+    "Audio",
+    "Video"
+   ],
+   "SupportedCommands": [],
+   "SupportsMediaControl": true,
+   "SupportsPersistentIdentifier": true
+  },
+  "RemoteEndPoint": "192.0.2.1",
+  "PlayableMediaTypes": [
+   "Audio",
+   "Video"
+  ],
+  "Id": "00000000000000000000000000000d01",
+  "UserId": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+  "UserName": "ana",
+  "Client": "Jellyfin for Tizen",
+  "LastActivityDate": "2026-12-22T23:28:12.2493257Z",
+  "DeviceName": "Samsung Smart TV",
+  "DeviceId": "device-1",
+  "ApplicationVersion": "1.0",
+  "IsActive": true,
+  "SupportsMediaControl": true,
+  "SupportsRemoteControl": true,
+  "NowPlayingQueue": [],
+  "HasCustomDeviceName": false,
+  "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+  "SupportedCommands": []
+ },
+ {
+  "PlayState": {
+   "CanSeek": false,
+   "IsPaused": false,
+   "IsMuted": false,
+   "RepeatMode": "RepeatNone",
+   "PlaybackOrder": "Default"
+  },
+  "AdditionalUsers": [],
+  "Capabilities": {
+   "PlayableMediaTypes": [
+    "Audio",
+    "Video"
+   ],
+   "SupportedCommands": [],
+   "SupportsMediaControl": true,
+   "SupportsPersistentIdentifier": true
+  },
+  "RemoteEndPoint": "192.0.2.2",
+  "PlayableMediaTypes": [
+   "Audio",
+   "Video"
+  ],
+  "Id": "00000000000000000000000000000d02",
+  "UserId": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+  "UserName": "ana",
+  "Client": "Jellyfin Android TV",
+  "LastActivityDate": "2026-12-22T23:28:12.2493257Z",
+  "DeviceName": "Bedroom",
+  "DeviceId": "device-2",
+  "ApplicationVersion": "1.0",
+  "IsActive": true,
+  "SupportsMediaControl": true,
+  "SupportsRemoteControl": true,
+  "NowPlayingQueue": [],
+  "HasCustomDeviceName": false,
+  "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+  "SupportedCommands": []
+ },
+ {
+  "PlayState": {
+   "CanSeek": false,
+   "IsPaused": false,
+   "IsMuted": false,
+   "RepeatMode": "RepeatNone",
+   "PlaybackOrder": "Default"
+  },
+  "AdditionalUsers": [],
+  "Capabilities": {
+   "PlayableMediaTypes": [
+    "Audio",
+    "Video"
+   ],
+   "SupportedCommands": [],
+   "SupportsMediaControl": false,
+   "SupportsPersistentIdentifier": true
+  },
+  "RemoteEndPoint": "192.0.2.3",
+  "PlayableMediaTypes": [
+   "Audio",
+   "Video"
+  ],
+  "Id": "00000000000000000000000000000d03",
+  "UserId": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+  "UserName": "ana",
+  "Client": "Jellyfin Android",
+  "LastActivityDate": "2026-12-22T23:28:12.2493257Z",
+  "DeviceName": "Telephone",
+  "DeviceId": "device-3",
+  "ApplicationVersion": "1.0",
+  "IsActive": true,
+  "SupportsMediaControl": false,
+  "SupportsRemoteControl": false,
+  "NowPlayingQueue": [],
+  "HasCustomDeviceName": false,
+  "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+  "SupportedCommands": []
+ },
+ {
+  "PlayState": {
+   "CanSeek": false,
+   "IsPaused": false,
+   "IsMuted": false,
+   "RepeatMode": "RepeatNone",
+   "PlaybackOrder": "Default"
+  },
+  "AdditionalUsers": [],
+  "Capabilities": {
+   "PlayableMediaTypes": [
+    "Audio",
+    "Video"
+   ],
+   "SupportedCommands": [],
+   "SupportsMediaControl": true,
+   "SupportsPersistentIdentifier": true
+  },
+  "RemoteEndPoint": "192.0.2.4",
+  "PlayableMediaTypes": [
+   "Audio",
+   "Video"
+  ],
+  "Id": "00000000000000000000000000000d04",
+  "UserId": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+  "UserName": "ana",
+  "Client": "Jellyfin Web",
+  "LastActivityDate": "2026-12-22T23:28:12.2493257Z",
+  "DeviceName": "Firefox",
+  "DeviceId": "device-4",
+  "ApplicationVersion": "1.0",
+  "IsActive": true,
+  "SupportsMediaControl": true,
+  "SupportsRemoteControl": true,
+  "NowPlayingQueue": [],
+  "HasCustomDeviceName": false,
+  "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+  "SupportedCommands": []
+ },
+ {
+  "PlayState": {
+   "CanSeek": false,
+   "IsPaused": false,
+   "IsMuted": false,
+   "RepeatMode": "RepeatNone",
+   "PlaybackOrder": "Default"
+  },
+  "AdditionalUsers": [],
+  "Capabilities": {
+   "PlayableMediaTypes": [
+    "Audio"
+   ],
+   "SupportedCommands": [],
+   "SupportsMediaControl": true,
+   "SupportsPersistentIdentifier": true
+  },
+  "RemoteEndPoint": "192.0.2.5",
+  "PlayableMediaTypes": [
+   "Audio"
+  ],
+  "Id": "00000000000000000000000000000d05",
+  "UserId": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+  "UserName": "ana",
+  "Client": "Finamp",
+  "LastActivityDate": "2026-12-22T23:28:12.2493257Z",
+  "DeviceName": "Speakers",
+  "DeviceId": "device-5",
+  "ApplicationVersion": "1.0",
+  "IsActive": true,
+  "SupportsMediaControl": true,
+  "SupportsRemoteControl": true,
+  "NowPlayingQueue": [],
+  "HasCustomDeviceName": false,
+  "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+  "SupportedCommands": []
+ },
+ {
+  "PlayState": {
+   "CanSeek": false,
+   "IsPaused": false,
+   "IsMuted": false,
+   "RepeatMode": "RepeatNone",
+   "PlaybackOrder": "Default"
+  },
+  "AdditionalUsers": [],
+  "Capabilities": {
+   "PlayableMediaTypes": [],
+   "SupportedCommands": [],
+   "SupportsMediaControl": false,
+   "SupportsPersistentIdentifier": true
+  },
+  "RemoteEndPoint": "192.0.2.6",
+  "PlayableMediaTypes": [],
+  "Id": "00000000000000000000000000000d06",
+  "UserId": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+  "UserName": "ana",
+  "Client": "paapeos",
+  "LastActivityDate": "2026-12-22T23:28:12.2493257Z",
+  "DeviceName": "media",
+  "DeviceId": "device-6",
+  "ApplicationVersion": "1.0",
+  "IsActive": true,
+  "SupportsMediaControl": false,
+  "SupportsRemoteControl": false,
+  "NowPlayingQueue": [],
+  "HasCustomDeviceName": false,
+  "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+  "SupportedCommands": []
+ }
+]

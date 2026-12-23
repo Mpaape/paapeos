@@ -650,6 +650,8 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 | `frp` | `username` | string | none | The user of the client's web server (HTTP Basic); `token_file` holds the password. |
 | `frp` | `machine` | IP address | the IP in `url` | The machine the client runs on: what its `127.0.0.1` means. |
 | `hf-hub` | `author` | string | none | Only this user's or organization's models. Required without `url`. |
+| `jellyfin` | `user` | string | the server's only enabled user | Whose catalogue is shown, by name or id: what was watched, the point reached and what comes next. Needed when the server has several users. |
+| `jellyfin` | `player_apps` | string | [the known ones](adapters.md#jellyfin) | The application to open on a kind of device, as `"tizen=<id>,android-tv=<id>"`; replaces the default of each platform it names. |
 | `plex` | `player_url` | URL | the service's `url` | Where televisions and other players reach the media server: scheme, host and port, no path. |
 | `plex` | `player_apps` | string | [the known ones](adapters.md#plex) | The application to open on a kind of device, as `"tizen=<id>,android-tv=<id>"`; replaces the default of each platform it names. |
 | `qbittorrent` | `username` | string | none | Log in with this user; `token_file` holds the password. |

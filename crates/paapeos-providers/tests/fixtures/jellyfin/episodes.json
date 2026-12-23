@@ -1,0 +1,156 @@
+{
+ "Items": [
+  {
+   "Name": "The Opening",
+   "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "Id": "00000000000000000000000000000821",
+   "DateCreated": "2026-12-20T18:00:00.2493257Z",
+   "Overview": "What happens in The Opening.",
+   "RunTimeTicks": 14400000000,
+   "ProductionYear": 2024,
+   "IndexNumber": 1,
+   "ParentIndexNumber": 2,
+   "ProviderIds": {
+    "Tvdb": "92081"
+   },
+   "IsFolder": false,
+   "Type": "Episode",
+   "ParentBackdropItemId": "00000000000000000000000000000800",
+   "ParentBackdropImageTags": [
+    "bd1"
+   ],
+   "UserData": {
+    "PlaybackPositionTicks": 0,
+    "PlayCount": 1,
+    "IsFavorite": false,
+    "Played": true,
+    "Key": "k"
+   },
+   "SeriesName": "A Series",
+   "SeriesId": "00000000000000000000000000000800",
+   "SeasonId": "00000000000000000000000000000802",
+   "SeasonName": "Season 2",
+   "SeriesPrimaryImageTag": "sp1",
+   "ImageTags": {
+    "Primary": "st2081"
+   },
+   "BackdropImageTags": [],
+   "LocationType": "FileSystem",
+   "MediaType": "Video"
+  },
+  {
+   "Name": "The Second One",
+   "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "Id": "00000000000000000000000000000822",
+   "DateCreated": "2026-12-20T18:00:00.2493257Z",
+   "Overview": "What happens in The Second One.",
+   "RunTimeTicks": 14400000000,
+   "ProductionYear": 2024,
+   "IndexNumber": 2,
+   "ParentIndexNumber": 2,
+   "ProviderIds": {
+    "Tvdb": "92082"
+   },
+   "IsFolder": false,
+   "Type": "Episode",
+   "ParentBackdropItemId": "00000000000000000000000000000800",
+   "ParentBackdropImageTags": [
+    "bd1"
+   ],
+   "UserData": {
+    "PlaybackPositionTicks": 3120000000,
+    "PlayCount": 0,
+    "IsFavorite": false,
+    "Played": false,
+    "Key": "k"
+   },
+   "SeriesName": "A Series",
+   "SeriesId": "00000000000000000000000000000800",
+   "SeasonId": "00000000000000000000000000000802",
+   "SeasonName": "Season 2",
+   "SeriesPrimaryImageTag": "sp1",
+   "ImageTags": {
+    "Primary": "st2082"
+   },
+   "BackdropImageTags": [],
+   "LocationType": "FileSystem",
+   "MediaType": "Video"
+  },
+  {
+   "Name": "The Third One",
+   "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "Id": "00000000000000000000000000000823",
+   "DateCreated": "2026-12-20T18:00:00.2493257Z",
+   "Overview": "What happens in The Third One.",
+   "RunTimeTicks": 14400000000,
+   "ProductionYear": 2024,
+   "IndexNumber": 3,
+   "ParentIndexNumber": 2,
+   "ProviderIds": {
+    "Tvdb": "92083"
+   },
+   "IsFolder": false,
+   "Type": "Episode",
+   "ParentBackdropItemId": "00000000000000000000000000000800",
+   "ParentBackdropImageTags": [
+    "bd1"
+   ],
+   "UserData": {
+    "PlaybackPositionTicks": 0,
+    "PlayCount": 0,
+    "IsFavorite": false,
+    "Played": false,
+    "Key": "k"
+   },
+   "SeriesName": "A Series",
+   "SeriesId": "00000000000000000000000000000800",
+   "SeasonId": "00000000000000000000000000000802",
+   "SeasonName": "Season 2",
+   "SeriesPrimaryImageTag": "sp1",
+   "ImageTags": {
+    "Primary": "st2083"
+   },
+   "BackdropImageTags": [],
+   "LocationType": "FileSystem",
+   "MediaType": "Video"
+  },
+  {
+   "Name": "Not Here Yet",
+   "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "Id": "00000000000000000000000000000824",
+   "DateCreated": "2026-12-20T18:00:00.2493257Z",
+   "Overview": "What happens in Not Here Yet.",
+   "RunTimeTicks": 14400000000,
+   "ProductionYear": 2024,
+   "IndexNumber": 4,
+   "ParentIndexNumber": 2,
+   "ProviderIds": {
+    "Tvdb": "92084"
+   },
+   "IsFolder": false,
+   "Type": "Episode",
+   "ParentBackdropItemId": "00000000000000000000000000000800",
+   "ParentBackdropImageTags": [
+    "bd1"
+   ],
+   "UserData": {
+    "PlaybackPositionTicks": 0,
+    "PlayCount": 0,
+    "IsFavorite": false,
+    "Played": false,
+    "Key": "k"
+   },
+   "SeriesName": "A Series",
+   "SeriesId": "00000000000000000000000000000800",
+   "SeasonId": "00000000000000000000000000000802",
+   "SeasonName": "Season 2",
+   "SeriesPrimaryImageTag": "sp1",
+   "ImageTags": {},
+   "BackdropImageTags": [],
+   "LocationType": "Virtual",
+   "MediaType": "Video"
+  }
+ ],
+ "TotalRecordCount": 4,
+ "StartIndex": 0
+}
