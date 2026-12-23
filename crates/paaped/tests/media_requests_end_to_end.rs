@@ -1,0 +1,491 @@
+//! Asking for a title and following it, end to end (ADR 64): the real
+//! `paaped` binary over a media server, a request manager and a films queue
+//! written for the test, used through the classic pages and as the shell uses
+//! it.
+
+mod support;
+
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::http::{header, HeaderMap, Method as Verb, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use reqwest::Method;
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+use support::house::{act, browser_of, call, device_of, hidden, page, version};
+use support::{toml_string, Lab, LabOptions, TempDir, OPERATOR_TOKEN};
+
+const KEY: &str = "a-key-of-the-stand-ins";
+
+/// The films the request manager knows: id and name.
+const FILMS: [(u64, &str); 3] = [(603, "A Film"), (604, "A Slow Film"), (605, "Another Film")];
+
+/// How far the house has got with what was asked.
+#[derive(Default)]
+struct Upstream {
+    /// The ids asked for, in order.
+    asked: Vec<u64>,
+    /// The queue holds them.
+    fetching: bool,
+    /// [`FILMS`]'s first is in the library.
+    arrived: bool,
+}
+
+type Shared = Arc<Mutex<Upstream>>;
+
+fn film(upstream: &Upstream, id: u64) -> Value {
+    let name = FILMS.iter().find(|(known, _)| *known == id).unwrap().1;
+    let mut film = json!({ "id": id, "mediaType": "movie", "title": name, "adult": false,
+        "releaseDate": "2024-03-30", "overview": "A house by the water." });
+    if upstream.asked.contains(&id) {
+        film["mediaInfo"] = json!({ "tmdbId": id, "status": 3 });
+    }
+    film
+}
+
+fn in_library() -> Value {
+    json!({ "ratingKey": "77", "type": "movie", "title": "A Film", "year": 2024,
+        "duration": 5_400_000, "librarySectionID": 1, "Guid": [{ "id": "tmdb://603" }] })
+}
+
+fn plex(upstream: &Upstream, rest: &str, query: &str) -> Response {
+    let matching = query.contains("title=A+Film") || query.contains("title=A%20Film");
+    let found = match rest {
+        "library/sections" => {
+            let libraries = json!({ "MediaContainer": { "Directory": [
+                { "key": "1", "title": "Films", "type": "movie" },
+            ]}});
+            return axum::Json(libraries).into_response();
+        }
+        "library/sections/1/all" if upstream.arrived && matching => vec![in_library()],
+        "library/metadata/77" if upstream.arrived => vec![in_library()],
+        "library/sections/1/all"
+        | "library/onDeck"
+        | "library/recentlyAdded"
+        | "status/sessions" => Vec::new(),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    let size = found.len();
+    let container = json!({ "size": size, "totalSize": size, "Metadata": found });
+    axum::Json(json!({ "MediaContainer": container })).into_response()
+}
+
+fn requests(
+    upstream: &mut Upstream,
+    verb: &Verb,
+    rest: &str,
+    query: &str,
+    body: &[u8],
+) -> Response {
+    let answer = match (verb.as_str(), rest) {
+        ("GET", "api/v1/search") => {
+            let results: Vec<Value> = FILMS
+                .iter()
+                .filter(|(_, name)| {
+                    query.contains(&format!("query={}&", name.replace(' ', "+")))
+                        || query.contains(&format!("query={}&", name.replace(' ', "%20")))
+                })
+                .map(|(id, _)| film(upstream, *id))
+                .collect();
+            json!({ "page": 1, "totalPages": 1, "results": results })
+        }
+        ("POST", "api/v1/request") => {
+            let asked: Value = serde_json::from_slice(body).unwrap();
+            upstream.asked.push(asked["mediaId"].as_u64().unwrap());
+            json!({ "id": upstream.asked.len(), "status": 2 })
+        }
+        ("GET", "api/v1/request") => {
+            let results: Vec<Value> = upstream
+                .asked
+                .iter()
+                .enumerate()
+                .map(|(index, id)| {
+                    let arrived = upstream.arrived && *id == 603;
+                    json!({ "id": index + 1, "type": "movie",
+                        "status": if arrived { 5 } else { 2 },
+                        "createdAt": format!("2026-12-20T1{index}:00:00.000Z"),
+                        "media": { "tmdbId": id, "status": if arrived { 5 } else { 3 } },
+                        "requestedBy": { "displayName": "Ana" } })
+                })
+                .collect();
+            json!({ "results": results })
+        }
+        ("GET", "api/v1/request/count") => json!({ "pending": 0 }),
+        ("GET", path) => match path
+            .strip_prefix("api/v1/movie/")
+            .and_then(|id| id.parse().ok())
+        {
+            Some(id) => film(upstream, id),
+            None => return StatusCode::NOT_FOUND.into_response(),
+        },
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    axum::Json(answer).into_response()
+}
+
+fn queue(upstream: &Upstream, rest: &str) -> Response {
+    let entry = |id: u64, left: u64, stuck: Option<&str>| {
+        json!({ "movie": { "tmdbId": id, "title": "A title" }, "size": 1000, "sizeleft": left,
+            "timeleft": "00:21:00", "status": "downloading",
+            "trackedDownloadStatus": if stuck.is_some() { "warning" } else { "ok" },
+            "trackedDownloadState": "downloading", "errorMessage": stuck })
+    };
+    let records: Vec<Value> = upstream
+        .asked
+        .iter()
+        .filter(|id| upstream.fetching && !(upstream.arrived && **id == 603))
+        .map(|id| match id {
+            604 => entry(
+                *id,
+                800,
+                Some("The download is stalled with no connections"),
+            ),
+            _ => entry(*id, 630, None),
+        })
+        .collect();
+    match rest {
+        "api/v3/queue" => {
+            axum::Json(json!({ "totalRecords": records.len(), "records": records })).into_response()
+        }
+        "api/v3/wanted/missing" => {
+            axum::Json(json!({ "totalRecords": 0, "records": [] })).into_response()
+        }
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// The three products, each under a path of its own.
+async fn products(
+    State(upstream): State<Shared>,
+    verb: Verb,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let (product, rest) = path.split_once('/').unwrap_or((path, ""));
+    // Health is asked at each one's own address, without a key.
+    if rest.is_empty() {
+        return StatusCode::OK.into_response();
+    }
+    let key = ["x-plex-token", "x-api-key"]
+        .iter()
+        .find_map(|name| headers.get(*name));
+    if key.is_none_or(|key| key != KEY) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            [(header::CONTENT_TYPE, "text/plain")],
+            "no key",
+        )
+            .into_response();
+    }
+    let query = uri.query().unwrap_or_default();
+    let mut upstream = upstream.lock().unwrap();
+    match product {
+        "cinema" => plex(&upstream, rest, query),
+        "asks" => requests(&mut upstream, &verb, rest, query, &body),
+        "films" => queue(&upstream, rest),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+struct House {
+    lab: Lab,
+    upstream: Shared,
+    _secrets: TempDir,
+}
+
+impl House {
+    async fn start() -> House {
+        let upstream = Shared::default();
+        let router = axum::Router::new()
+            .fallback(products)
+            .with_state(upstream.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let secrets = TempDir::new("requests-secrets");
+        let key_file = secrets.path().join("key");
+        std::fs::write(&key_file, KEY).unwrap();
+        let lab = Lab::start_with(
+            "requests",
+            LabOptions {
+                extra: format!(
+                    "[settings]\nfiles_dir = {}\n",
+                    toml_string(&secrets.path().display().to_string())
+                ),
+                history: true,
+                ..LabOptions::default()
+            },
+        )
+        .await;
+        for (id, adapter) in [("cinema", "plex"), ("asks", "seerr"), ("films", "radarr")] {
+            let service = json!({
+                "id": id, "adapter": adapter, "url": format!("http://{address}/{id}"),
+                "token_file": key_file.display().to_string(),
+            });
+            set(&lab, "settings_service_set", service).await;
+        }
+        set(&lab, "settings_interface_set", json!({ "shell": true })).await;
+        House {
+            lab,
+            upstream,
+            _secrets: secrets,
+        }
+    }
+}
+
+async fn set(lab: &Lab, id: &str, mut arguments: Value) {
+    arguments["version"] = version(lab).await.into();
+    let (status, answer) = act(lab, id, arguments).await;
+    assert_eq!(status, 200, "{id}: {answer}\n{}", lab.server_log());
+}
+
+/// The screen of a place, as the shell opens it.
+async fn open(lab: &Lab, token: &str, place: Value) -> (u16, Value) {
+    let (status, text) = call(lab, Method::POST, "api/v1/ui/open", token, Some(place)).await;
+    (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+}
+
+/// The buttons of a screen: each command of its tables.
+fn buttons(screen: &Value) -> Vec<Value> {
+    screen["blocks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|block| block["rows"].as_array())
+        .flatten()
+        .flat_map(|row| row.as_array().into_iter().flatten())
+        .filter(|cell| cell["type"] == "command")
+        .map(|cell| cell["command"].clone())
+        .collect()
+}
+
+/// What the classic form of a command sends, and where it goes after.
+async fn press(lab: &Lab, cookie: &str, form: &str) -> (u16, Option<String>) {
+    let csrf = hidden(form, "csrf").expect("a token");
+    let command = hidden(form, "command").expect("a command");
+    let response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+        .post(format!("{}/actions/command", lab.url()))
+        .header(reqwest::header::COOKIE, cookie)
+        .header(reqwest::header::ORIGIN, lab.url())
+        .form(&[("csrf", csrf), ("command", command)])
+        .send()
+        .await
+        .unwrap();
+    let to = response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    (response.status().as_u16(), to)
+}
+
+/// `text` holds every one of `reads`, in that order.
+fn reads(text: &str, reads: &[&str]) {
+    let mut from = 0;
+    for wanted in reads {
+        let at = text[from..]
+            .find(wanted)
+            .unwrap_or_else(|| panic!("{wanted} is not after {from} in {text}"));
+        from += at + wanted.len();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_film_is_searched_asked_for_after_a_question_and_followed_until_it_opens() {
+    let house = House::start().await;
+    let lab = &house.lab;
+    for name in ["ana", "bo", "cy"] {
+        set(lab, "people_add", json!({ "name": name, "role": "member" })).await;
+    }
+    // Ana asks; Bo only reads; Cy is given nothing.
+    for (person, id, may) in [
+        ("ana", "cinema", "read"),
+        ("ana", "asks", "operate"),
+        ("ana", "films", "read"),
+        ("bo", "cinema", "read"),
+        ("bo", "asks", "read"),
+        ("bo", "films", "read"),
+    ] {
+        let grant = json!({ "kind": "service", "id": id, "person": person, "may": may });
+        set(lab, "access_set", grant).await;
+    }
+    let ana = browser_of(lab, "ana").await;
+    let ana_token = device_of(lab, "ana").await;
+    let bo = browser_of(lab, "bo").await;
+    let bo_token = device_of(lab, "bo").await;
+    let cy = browser_of(lab, "cy").await;
+    let cy_token = device_of(lab, "cy").await;
+
+    // The ways to it, for who has a request manager.
+    let (_, shell) = page(lab, "shell", &ana).await;
+    reads(&shell, &["data-key=\"sys:requests\""]);
+    assert!(
+        shell.contains("data-open=\"place:media_requests\""),
+        "{shell}"
+    );
+    let (status, list) = page(lab, "media/requests", &ana).await;
+    assert_eq!(status, 200, "{list}");
+    reads(
+        &list,
+        &["href=\"/media/requests\"", "Nothing asked for yet."],
+    );
+    reads(
+        &list,
+        &["action=\"/media/ask\"", "Search a film or a series"],
+    );
+
+    // Ana searches what the house lacks and is asked before anything is.
+    let (status, found) = page(lab, "media/ask?q=A+Film", &ana).await;
+    assert_eq!(status, 200, "{found}");
+    reads(
+        &found,
+        &[
+            "To ask for",
+            "A Film",
+            "Film, 2024",
+            "Ask for A Film (2024)? Follow it in Requests.",
+            "name=\"command\"",
+        ],
+    );
+    assert!(!found.contains(KEY), "{found}");
+    // Bo reads the same without a button.
+    let (_, closed) = page(lab, "media/ask?q=A+Film", &bo).await;
+    reads(
+        &closed,
+        &["Asking for titles is not open to you here.", "A Film"],
+    );
+    assert!(!closed.contains("name=\"command\""), "{closed}");
+    assert!(house.upstream.lock().unwrap().asked.is_empty());
+
+    // She confirms, and lands on the requests.
+    let form = &found[found.find("Ask for A Film").unwrap()..];
+    assert_eq!(
+        press(lab, &ana, form).await,
+        (303, Some("/media/requests".to_owned())),
+        "{}",
+        lab.server_log()
+    );
+    assert_eq!(house.upstream.lock().unwrap().asked, [603]);
+    let (_, list) = page(lab, "media/requests", &ana).await;
+    reads(
+        &list,
+        &["On their way", "A Film", "Searching", "Asked by Ana"],
+    );
+
+    // The shell does the same through the API, with the other two.
+    for name in ["A Slow Film", "Another Film"] {
+        let place = json!({ "kind": "media_ask", "q": name });
+        let (status, screen) = open(lab, &ana_token, place.clone()).await;
+        assert_eq!(status, 200, "{screen}");
+        let [command] = &buttons(&screen)[..] else {
+            panic!("one button: {screen}");
+        };
+        assert_eq!(command["id"], "media_request");
+        assert_eq!(command["then"], json!({ "kind": "media_requests" }));
+        assert!(
+            command["confirm"].as_str().unwrap().contains(name),
+            "{command}"
+        );
+        let (_, theirs) = open(lab, &bo_token, place).await;
+        assert_eq!(buttons(&theirs), Vec::<Value>::new(), "{theirs}");
+        let body = json!({ "command": command, "fields": {} });
+        let (status, done) =
+            call(lab, Method::POST, "api/v1/commands", &ana_token, Some(body)).await;
+        assert_eq!(status, 200, "{done}");
+        let done: Value = serde_json::from_str(&done).unwrap();
+        assert_eq!(done["outcome"], "done", "{done}");
+        assert_eq!(done["target"], json!({ "kind": "media_requests" }));
+    }
+
+    // It downloads, and one of them stops.
+    house.upstream.lock().unwrap().fetching = true;
+    let (_, list) = page(lab, "media/requests", &ana).await;
+    reads(
+        &list,
+        &[
+            "On their way",
+            "Another Film",
+            "Downloading, 37%",
+            "21 min left",
+            "A Film",
+            "Needs attention",
+            "A Slow Film",
+            "The download stopped.",
+            "It may start again by itself.",
+        ],
+    );
+    // The manager's own sentence is for who operates the lab.
+    assert!(!list.contains("no connections"), "{list}");
+    let (_, operators) = open(lab, OPERATOR_TOKEN, json!({ "kind": "media_requests" })).await;
+    assert!(
+        operators.to_string().contains("no connections"),
+        "{operators}"
+    );
+    let (_, theirs) = page(lab, "media/requests", &bo).await;
+    reads(&theirs, &["On their way", "Needs attention"]);
+    assert!(!theirs.contains("name=\"command\""), "{theirs}");
+    // Films and series leads there, and the media screen says where each is.
+    let (_, films) = page(lab, "media/titles", &ana).await;
+    reads(
+        &films,
+        &[
+            "href=\"/media/ask\"",
+            "href=\"/media/requests\"",
+            "Requests on their way",
+            "2 on their way",
+        ],
+    );
+    let (status, media) = call(lab, Method::GET, "api/v1/ui/media", OPERATOR_TOKEN, None).await;
+    assert_eq!(status, 200, "{media}");
+    reads(&media, &["State", "Downloading, 37%"]);
+    assert!(media.contains("\"media_requests\""), "{media}");
+
+    // It arrives, and opens.
+    house.upstream.lock().unwrap().arrived = true;
+    let (_, list) = page(lab, "media/requests", &ana).await;
+    reads(
+        &list,
+        &[
+            "Arrived",
+            "href=\"/media/title/cinema/77\"",
+            "A Film",
+            "Ready to watch",
+        ],
+    );
+    let (status, title) = page(lab, "media/title/cinema/77", &ana).await;
+    assert_eq!(status, 200, "{title}");
+    reads(&title, &["A Film"]);
+    // The same search now shows it at home, with nothing left to ask.
+    let (_, screen) = open(
+        lab,
+        &ana_token,
+        json!({ "kind": "media_ask", "q": "A Film" }),
+    )
+    .await;
+    assert!(screen.to_string().contains("In the house"), "{screen}");
+    assert_eq!(buttons(&screen), Vec::<Value>::new(), "{screen}");
+
+    // Who was given no source sees none of it.
+    let (_, shell) = page(lab, "shell", &cy).await;
+    assert!(!shell.contains("sys:requests"), "{shell}");
+    for path in ["media/requests", "media/ask?q=A+Film"] {
+        let (status, body) = page(lab, path, &cy).await;
+        assert_eq!(status, 200, "{path}: {body}");
+        assert!(!body.contains("Another Film"), "{path}: {body}");
+        assert!(!body.contains("name=\"command\""), "{path}: {body}");
+    }
+    for place in [
+        json!({ "kind": "media_requests" }),
+        json!({ "kind": "media_ask", "q": "A Film" }),
+    ] {
+        let (status, screen) = open(lab, &cy_token, place).await;
+        assert_eq!(status, 200, "{screen}");
+        assert!(!screen.to_string().contains("Another Film"), "{screen}");
+        assert_eq!(buttons(&screen), Vec::<Value>::new(), "{screen}");
+    }
+}
