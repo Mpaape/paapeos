@@ -987,14 +987,22 @@ A grant is one of these words, each including the ones before it, or
 | `discover` | Know it is there: its name and its state. |
 | `open` | Have its address. |
 | `read` | Read in paapeOS what it holds. |
-| `operate` | Carry out its actions, where their role lets them act too. |
+| `operate` | Carry out its actions, whatever their role. |
 
 - A rule **replaces** the role for what it names, for operators too. What it
   does not grant is not granted; an empty table grants nobody anything.
-- For now `operate` gives nobody more than their role: an action still asks for
-  the role it always asked for besides. An operator who is granted less does not
-  act on that service. Asking for titles is the exception: whoever is granted
-  `operate` on a request service asks, a member too.
+- `operate` on one service lets a member or a viewer act there and nowhere else:
+  restart its workloads, pause a DNS filter, take a device out of a way in,
+  generate an image, update what it runs, watch on a player, wake a gaming
+  computer, ask for a title, declare how far it is reached, run an installed
+  app's actions ([the whole table](../adr/0049-access-to-services.md#what-operate-means-for-whom-the-role-does-not-act)).
+  An operator who is granted less does not act on that service. With `only`, it
+  is the actions of those capabilities.
+- On the smart home, `operate` is being named in [`[home] people`](#home): what
+  `allow` names, never a lock, an alarm or a door.
+- A member's screens show the buttons of what they may do. Restarting, updating
+  and the network services have no screen open to members: there they act over
+  `POST /api/v1/actions/{id}`; a viewer has the buttons.
 - Operators read every service in Settings, which they administer, also those a
   rule hides from them everywhere else.
 - A program approved for a person (a television, a telephone) gets what that
