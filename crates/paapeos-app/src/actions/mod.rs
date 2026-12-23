@@ -42,6 +42,7 @@ pub(crate) use tagging::current as operation_now;
 pub use tagging::{tagged, within};
 
 use crate::access::Decision;
+use crate::events::SubscriptionError;
 use crate::updates::told_app;
 use crate::{ActionError, Service};
 use catalog::*;
@@ -595,7 +596,7 @@ impl Service {
             self.studio.videos.configured() && self.pool().is_some()
         } else if id == STUDIO_BUILD {
             self.studio.games.configured() && self.pool().is_some()
-        } else if id == NOTIFICATIONS_READ {
+        } else if id == NOTIFICATIONS_READ || id == NOTIFICATIONS_CHOOSE {
             self.notifier().is_some()
         } else if id == REPORTS_SOLVE {
             self.state_store.is_some()
@@ -989,7 +990,8 @@ impl Service {
                     return Err(off("[events]", "the notification centre").into());
                 };
                 let mark: paapeos_core::api::apps::MarkRead = read(&arguments)?;
-                if !asker.is_person() || !actor.role.may_read() {
+                // A member too: it is their own list (ADR 63).
+                if !asker.is_person() {
                     return Err(ErrorBody::new(
                         ErrorKind::Forbidden,
                         "only a person reads notifications",
@@ -1002,6 +1004,21 @@ impl Service {
                     .await
                     .map_err(|error| ErrorBody::new(ErrorKind::Unavailable, error.to_string()))?;
                 Ok(done(json!({ "marked": marked })))
+            }
+            NOTIFICATIONS_CHOOSE => {
+                let chosen = arguments
+                    .iter()
+                    .map(|(topic, on)| (topic.clone(), on == "yes"))
+                    .collect();
+                let topics = self.choose_notices(asker, &chosen).await.map_err(|error| {
+                    let kind = match &error {
+                        SubscriptionError::Invalid(_) => ErrorKind::Invalid,
+                        SubscriptionError::NotTheirs(_) => ErrorKind::Forbidden,
+                        SubscriptionError::Unavailable(_) => ErrorKind::Unavailable,
+                    };
+                    ErrorBody::new(kind, error.to_string())
+                })?;
+                Ok(done(json!({ "topics": topics })))
             }
             id if is_settings(id) => self.run_settings_call(asker, actor, id, &arguments).await,
             PEOPLE_END_SESSION | PEOPLE_REVOKE => {

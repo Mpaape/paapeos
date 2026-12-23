@@ -20,8 +20,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::house::{
-    act, act_as, ask_to_sign_in, browser_of, call, collect, device_of, get_as, hidden, mcp, page,
-    version,
+    act, act_as, browser_of, call, device_of, get_as, hidden, mcp, page, television, version,
 };
 use support::{eventually, toml_string, Lab, LabOptions, TempDir, OPERATOR_TOKEN, VIEWER_TOKEN};
 
@@ -595,35 +594,6 @@ async fn a_program_that_changes_settings_neither_touches_nor_reads_what_is_hidde
     assert!(own.contains("\"target\":\"access\""), "{own}");
     assert!(!own.contains("access."), "{own}");
     house.unedited();
-}
-
-/// Lets a program in as `<person>/tv`, the way the person does it: from
-/// their own browser, on the page that shows the code.
-async fn television(lab: &Lab, person: &str) -> String {
-    let cookie = browser_of(lab, person).await;
-    let (device_code, code) = ask_to_sign_in(lab).await;
-    let (status, asking) = page(lab, &format!("device?code={code}"), &cookie).await;
-    assert_eq!(status, 200, "{asking}");
-    let csrf = hidden(&asking, "csrf").expect("the form that approves");
-    let approved = reqwest::Client::new()
-        .post(format!("{}/device", lab.url()))
-        .header(header::COOKIE, &cookie)
-        .header(header::ORIGIN, lab.url())
-        .form(&[
-            ("code", code.as_str()),
-            ("role", "member"),
-            ("name", "tv"),
-            ("decision", "approve"),
-            ("csrf", &csrf),
-        ])
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(approved.status().as_u16(), 200);
-    let (status, credential) = collect(lab, &device_code).await;
-    assert_eq!(status, 200, "{credential}");
-    assert_eq!(credential["name"], format!("{person}/tv"));
-    credential["access_token"].as_str().unwrap().to_string()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

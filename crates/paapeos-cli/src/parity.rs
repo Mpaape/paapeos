@@ -210,6 +210,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/messages/{inbox}/thread", "messages show", Tui::Opened),
     entry("GET", "/study/decks/{deck}", "study cards", Tui::Opened),
     entry("GET", "/study/decks/{deck}/review", "study review", Tui::Opened),
+    entry("GET", "/notifications", "notifications list", Tui::Gap(NOTIFICATIONS)),
     entry("GET", "/outbox", "comms outbox", Tui::Gap(COMMS)),
     entry("GET", "/settings", "settings show", Tui::Module("settings")),
     entry("GET", "/settings/{part}", "settings open", Tui::Module("settings")),

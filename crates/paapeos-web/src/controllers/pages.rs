@@ -244,6 +244,26 @@ pub(crate) async fn place_screen(
             ),
         });
     }
+    if let Target::Notifications = target {
+        let subject = caller
+            .subject()
+            .unwrap_or_else(paapeos_core::access::Subject::nobody);
+        let screen = state.service.notifications_screen(tx, &subject).await;
+        return Some(screen.map_or_else(
+            || {
+                let (status, key) = if caller.is_person() {
+                    (StatusCode::NOT_FOUND, "notices.off")
+                } else {
+                    (StatusCode::UNAUTHORIZED, "notices.sign_in")
+                };
+                (
+                    status,
+                    refused_screen(tx.t("shell.notifications"), tx.t(key)),
+                )
+            },
+            |screen| (StatusCode::OK, screen),
+        ));
+    }
     if let Some(answer) = media_place(state, tx, target).await {
         return Some(answer);
     }
@@ -725,6 +745,17 @@ pub(crate) async fn study_review(
 pub(crate) struct OutboxQuery {
     #[serde(default)]
     state: Option<String>,
+}
+
+/// `GET /notifications`: the caller's own, and what they choose to be told of
+/// (ADR 63). It holds a form, so it does not reload by itself.
+pub(crate) async fn notifications(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    place_page(&state, &caller, &cx, &Target::Notifications, true).await
 }
 
 /// `GET /outbox?state=`: the outbox (ADR 32).

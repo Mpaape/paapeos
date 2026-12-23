@@ -243,7 +243,7 @@ pub const PERSON_READS: [PersonTool; 3] = [
     PersonTool {
         name: "notifications",
         title: "My notifications",
-        description: "The caller's notifications, newest first, and how many are unread. Only what the caller subscribed to.",
+        description: "The caller's notifications, newest first, and how many are unread. What the caller subscribed to, and what became of what they asked for.",
         schema: || json!({
             "type": "object",
             "properties": { "unread": { "type": "boolean" } },

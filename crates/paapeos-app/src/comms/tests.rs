@@ -203,6 +203,7 @@ fn message(kind: MessageKind, priority: Priority) -> Message {
         text: "node-1".into(),
         html: None,
         dedup_key: None,
+        place: None,
     }
 }
 
@@ -1281,6 +1282,16 @@ async fn what_is_down_is_louder_than_what_came_back() {
     }
 }
 
+fn asked(state: &str) -> EventKind {
+    EventKind::RequestChanged {
+        source: "asks".into(),
+        request: "42".into(),
+        title: "Echo Valley".into(),
+        what: "tv".into(),
+        state: state.into(),
+    }
+}
+
 #[test]
 fn every_event_is_described_whole_in_every_language() {
     let i18n = paapeos_core::presentation::i18n::I18n::load().unwrap();
@@ -1332,6 +1343,12 @@ fn every_event_is_described_whole_in_every_language() {
             over: true,
         },
         bill(),
+        asked("asked"),
+        asked("partial"),
+        asked("stuck"),
+        asked("available"),
+        asked("declined"),
+        asked("failed"),
     ];
     for lang in Lang::ALL {
         for (seq, kind) in (1..).zip(kinds.clone()) {

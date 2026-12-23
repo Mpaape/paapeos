@@ -118,6 +118,7 @@ impl Channel for CentreChannel {
                 subject: message.subject.clone(),
                 text: message.text.clone(),
                 source: envelope.source.clone(),
+                place: message.place.clone(),
                 at: time::now_unix(),
                 keep: self.keep,
             },
