@@ -26,6 +26,10 @@ on the phone.
 
 1. Open the address in Safari.
 2. Tap **Share**, then **Add to Home Screen**, then **Add**.
+3. Open paapeOS from its icon on the home screen.
+
+There is no package for them: this is the application on an iPhone and an
+iPad. The page `/get` of your server shows the same steps there.
 
 ## Desktop (Chrome, Edge)
 

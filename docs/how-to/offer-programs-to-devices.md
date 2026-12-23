@@ -51,12 +51,25 @@ the download has ended, which may take minutes.
 
 ## 3. Install it on a phone
 
-Sign in to your server in the phone's browser as somebody who may open the
-**Updates** screen, and choose the file for its processor under **Programs
-for your devices**: `android-arm64` for almost every phone, `android-x86_64`
-for one with an Intel or AMD processor. Then follow
+Everybody of the house finds what is kept on one page, **Get the
+applications**: `https://<your server>/get`, the chip of that name at the
+foot of the classic pages, or the shell's menu and search. The file for the
+device you open it with comes first; `android-x86_64` is only for a phone
+with an Intel or AMD processor. On a computer the page also shows its address
+as a QR code, to go on with the phone. Then follow
 [Install the Android client](install-android-client.md#install-from-a-release)
 from its second step.
+
+A phone that is not signed in yet gets the application from an
+[invitation](sign-in-on-a-new-device.md): the page the invitation opens
+offers **Get the application**, which does not use the invitation up. Install
+it, go back to that page and press **Open in the paapeOS application**, all
+within the ten minutes the invitation lasts.
+
+The applications open the visual shell, so set `shell = true` in `[server]`:
+with it off, the page says so. An iPhone or an iPad has no package: there the
+page gives the steps that [install paapeOS from the
+browser](install-as-app.md#iphone-and-ipad-safari).
 
 Once installed, the client asks the server by itself for a newer version, for
 members too: any signed-in device may read what is kept and download it.

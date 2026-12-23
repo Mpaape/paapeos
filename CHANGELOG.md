@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Get the applications** ([#115](https://github.com/Mpaape/paapeos/issues/115), [how to](docs/how-to/offer-programs-to-devices.md#3-install-it-on-a-phone)): a page for everybody of the house, members included, at `/get`, in the shell's menu and at the foot of the classic pages. It offers the program the server keeps for the device you open it with, then every other one; on an iPhone or an iPad it gives the steps that install paapeOS from the browser, and on a computer a QR code to go on with the phone.
+- **An invitation offers the Android application** before the phone is signed in: the page it opens downloads the package the server keeps, without using the invitation up. It now keeps the invitation when the tab is reloaded, counts the minutes left and says what to do when they are over ([#115](https://github.com/Mpaape/paapeos/issues/115)).
 - The Plex adapter lists the applications that can play (televisions, telephones, desktops) and can start a film or an episode on one of them, from where it was left ([#121](https://github.com/Mpaape/paapeos/issues/121)): it is the first adapter **Watch** works with. Not yet confirmed with a real server and player. The options `player_url` and `player_apps` say where players reach the server and which application to open ([the adapters reference](docs/reference/adapters.md#plex)).
 
 ### Changed

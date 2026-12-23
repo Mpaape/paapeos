@@ -4,6 +4,9 @@ The Android client opens the paapeOS shell in the phone's system WebView.
 It uses the same server and device sign-in as the other clients. The app
 requires Android 9 (API 28) or later and a 64-bit ARM or x86-64 processor.
 
+The server must serve that shell, which is off by default: set `shell = true`
+in `[server]`.
+
 ## Install from a release
 
 1. On the phone, open the release's page on GitHub and download the package
@@ -33,7 +36,9 @@ To check a package before installing it, see
 
 A server can also [keep the client for its
 devices](offer-programs-to-devices.md): the phone then downloads it from the
-server, and is offered newer versions by it.
+server, and is offered newer versions by it. Anybody of the house who is
+signed in finds it at `https://<your server>/get`, and the page of an
+invitation offers it to a phone that is not signed in yet.
 
 ## Install a debug build
 
@@ -65,7 +70,10 @@ short-code approval is also available.
 The page offers the app only on Android and at an HTTPS address, the only
 kind the app accepts. The browser cannot tell the page whether the app is
 installed: without it, the phone may open its app store, so go back and
-press **Sign this device in** to sign the browser in instead. Sharing the
+press **Get the application** to download it from the server, when it keeps
+it, or **Sign this device in** to sign the browser in instead. The page keeps
+the invitation in that tab, also when it is reloaded, for the ten minutes it
+lasts. Sharing the
 link to paapeOS, or pasting it into the app, works too, as long as it is
 the whole link: the page takes the secret off the browser's address bar.
 

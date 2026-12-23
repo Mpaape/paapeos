@@ -81,6 +81,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/login` | `paapeos login` | Gap | sign in with paapeos login |
 | `POST` | `/logout` | `paapeos logout` | Gap | sign out with paapeos logout |
 | `GET` | `/sessions` | `paapeos devices list` | Gap | a list to act on once; paapeos devices |
+| `GET` | `/get` | `paapeos updates programs` | Gap | the Updates tab lists the programs kept; paapeos updates programs gives each file's address, for a device to download |
 | `POST` | `/sessions/revoke` | `paapeos devices revoke` | Gap | a list to act on once; paapeos devices |
 | `GET` | `/credentials` | `paapeos agents list` | Gap | a token is shown once; paapeos agents |
 | `POST` | `/credentials` | `paapeos agents new` | Gap | a token is shown once; paapeos agents |
@@ -92,6 +93,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `GET` | `/device/enrol` | — | Gap | open the invitation on the new device |
 | `POST` | `/device/enrol` | — | Gap | open the invitation on the new device |
+| `POST` | `/device/enrol/app` | — | Gap | open the invitation on the new device |
 | `GET` | `/device/invite` | `paapeos people invite` | Gap | show a single-use link and QR code on the terminal |
 | `POST` | `/device/invite` | `paapeos people invite` | Gap | show a single-use link and QR code on the terminal |
 | `GET` | `/device` | none | Gap | a person approves in a browser, never a program |

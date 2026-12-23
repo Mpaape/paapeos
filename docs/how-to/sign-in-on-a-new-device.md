@@ -19,7 +19,9 @@ it neither takes the invitation nor learns what it grants. The page
 needs JavaScript to read the link: without it, the button stays off.
 On an Android phone the page also offers **Open in the paapeOS
 application**, which hands the invitation to the
-[Android client](install-android-client.md) instead.
+[Android client](install-android-client.md) instead, and **Get the
+application**, which downloads that client from the server
+[when it keeps it](offer-programs-to-devices.md).
 Check the label under **Devices** or with `paapeos devices list`.
 Use `--role member` for household access. Use `--role operator` only
 when you intend to give the device control.
