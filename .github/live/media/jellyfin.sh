@@ -29,7 +29,9 @@ cp "$media/poster.jpg" "$film/poster.jpg"
 mv "$media/poster.jpg" "$boats/poster.jpg"
 echo '<tvshow><title>Paper Boats</title><plot>They float.</plot><tvdbid>12345</tvdbid><uniqueid type="tvdb">12345</uniqueid></tvshow>' \
   > "$boats/tvshow.nfo"
-echo '<movie><title>Paper Boat</title><year>2026</year><tmdbid>603</tmdbid><uniqueid type="tmdb">603</uniqueid></movie>' \
+# An id TMDB does not have: with a real one the server fetches that film's
+# pictures, whatever the library says about providers.
+echo '<movie><title>Paper Boat</title><year>2026</year><tmdbid>999999603</tmdbid><uniqueid type="tmdb">999999603</uniqueid></movie>' \
   > "$film/movie.nfo"
 chmod -R a+rX "$media"
 

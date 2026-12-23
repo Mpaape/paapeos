@@ -129,10 +129,10 @@ async fn jellyfin() {
     let mut found = media.catalog_search("Paper", 20).await.expect("the search");
     found.sort_by(|a, b| a.title.cmp(&b.title));
     assert_eq!(names(&found), ["Paper Boat", "Paper Boats", "Paper Kites"]);
-    assert_eq!(found[0].ids.tmdb, Some(603));
+    assert_eq!(found[0].ids.tmdb, Some(999_999_603));
     for (title, tmdb, tvdb, expected) in [
-        ("Paper Boat", Some(603), None, Some(&film.id)),
-        ("Paper Boat", Some(604), None, None),
+        ("Paper Boat", Some(999_999_603), None, Some(&film.id)),
+        ("Paper Boat", Some(999_999_604), None, None),
         ("Paper Boats", None, Some(12345), Some(&series.title.id)),
         ("Paper Kites", None, Some(12345), None),
     ] {
