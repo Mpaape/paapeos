@@ -316,6 +316,17 @@ impl Apps {
 
     /// The throttle and the role, for every operator action.
     async fn admit(&self, actor: &Principal, action: &str, target: &str) -> Result<(), AppError> {
+        self.throttled(actor, action, target).await?;
+        self.may_act(actor, action, target).await
+    }
+
+    /// The throttle alone.
+    async fn throttled(
+        &self,
+        actor: &Principal,
+        action: &str,
+        target: &str,
+    ) -> Result<(), AppError> {
         match self
             .throttle
             .admit(&actor.name, self.settings.action_limit, Instant::now())
@@ -347,7 +358,7 @@ impl Apps {
                 ))
             }
         }
-        self.may_act(actor, action, target).await
+        Ok(())
     }
 
     /// The role, for every operator action.
@@ -1752,9 +1763,11 @@ impl Apps {
 
     // ------------------------------------------------------------- actions
 
-    /// Runs the action `action` of the app `id` for `actor`: an operator,
-    /// an enabled app, a declared action the operator granted, and
-    /// parameters that match their declaration. Audited as
+    /// Runs the action `action` of the app `id` for `actor`: an operator, or
+    /// whom a rule grants the app's actions (ADR 49), which then replaces
+    /// the app's audience and the action's; an enabled app, a declared
+    /// action an operator granted it, and parameters that match their
+    /// declaration. Audited as
     /// `app.<id>.<verb>`: `requested` before the app is called, then the
     /// outcome the app answered, or the reason it could not.
     ///
@@ -1774,7 +1787,14 @@ impl Apps {
         lang: &str,
     ) -> Result<ActionDone, AppError> {
         let fallback = format!("app.{}.{}", clean_to(id, 32), clean_to(action, 32));
-        self.admit(actor, &fallback, &fallback).await?;
+        self.throttled(actor, &fallback, &fallback).await?;
+        let granted = self
+            .visible
+            .app(id)
+            .is_some_and(|level| level >= Reach::Operate);
+        if !granted {
+            self.may_act(actor, &fallback, &fallback).await?;
+        }
         let record = match self.seen(id, Some(actor), Reach::Discover).await {
             Ok(record) => record,
             Err(AppError::Refused(refusal)) => {
@@ -1811,12 +1831,14 @@ impl Apps {
             return Err(self.refuse(actor, refused(refusal)).await);
         };
         let audience = [record.app.manifest.app.audience, declared.audience];
-        if !audience
-            .iter()
-            .all(|audience| actor.role.reaches(*audience))
+        if !granted
+            && !audience
+                .iter()
+                .all(|audience| actor.role.reaches(*audience))
         {
             // An audience only narrows: an operator-only action of an app
-            // shown to members is still for operators (ADR 22).
+            // shown to members is still for operators (ADR 22), but for
+            // whom a rule names to operate the app.
             let refusal = AppRefusal::new(
                 AppRefusalKind::Forbidden,
                 format!(

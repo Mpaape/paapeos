@@ -234,7 +234,9 @@ impl Helper<'_> {
         let bundle = read(&http, &format!("{base}/SHA256SUMS.sigstore.json"), SUMS_MAX).await?;
         let release = paapeos_provenance::check_with(
             &self.trust,
-            version,
+            // The release of everything: one of a program alone, signed for
+            // another tag, never proves an agent.
+            &paapeos_provenance::Tag::Release(version.into()),
             &self.source,
             &self.repository,
             &sums,

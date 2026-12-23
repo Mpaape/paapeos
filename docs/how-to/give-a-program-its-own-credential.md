@@ -13,6 +13,11 @@ than their own ([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)).
 The commands below then take your own token in `PAAPEOS_TOKEN`, with
 `--role member` for a member.
 
+A credential of somebody known only through single sign-on, not a person of
+the house, lasts at most 30 days, whatever was asked, and each new sign-in
+extends it: the server cannot see when the identity provider lets that person
+go.
+
 ## From the command line
 
 ```sh

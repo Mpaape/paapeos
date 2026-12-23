@@ -34,6 +34,7 @@ pub mod network;
 pub mod networking;
 pub mod personal;
 pub mod pool;
+pub mod programs;
 pub mod projects;
 pub mod security;
 pub mod settings;

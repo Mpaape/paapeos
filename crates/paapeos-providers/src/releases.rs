@@ -1,5 +1,5 @@
 //! Releases of paapeOS, read over HTTP and proven signed (ADR 43): the
-//! adapter behind [`Releases`]. It reads `<source>/v<version>/SHA256SUMS`
+//! adapter behind [`Releases`]. It reads `<source>/<tag>/SHA256SUMS`
 //! and its Sigstore bundle; `paapeos-provenance` verifies the bundle offline
 //! against the trust root compiled in, for the release workflow of the
 //! repository.
@@ -8,8 +8,8 @@
 //! the signature is required either way.
 
 use paapeos_core::pool::{CheckedRelease, ReleaseError, Releases};
-use paapeos_provenance::workflow_identity;
 pub use paapeos_provenance::{check, own_repository, sigstore};
+use paapeos_provenance::{check_with, workflow_identity, Tag};
 use std::time::Duration;
 
 /// Where the release files are: `source` without its last `/`, else the
@@ -41,6 +41,8 @@ pub struct SignedReleases {
     http: reqwest::Client,
     source: String,
     repository: String,
+    /// [`sigstore::Trust::public_good`], but in tests.
+    trust: sigstore::Trust,
 }
 
 impl SignedReleases {
@@ -84,6 +86,7 @@ impl SignedReleases {
             http,
             source,
             repository,
+            trust: sigstore::Trust::public_good(),
         })
     }
 
@@ -96,7 +99,24 @@ impl SignedReleases {
     /// The identity that must have signed `version`.
     #[must_use]
     pub fn identity(&self, version: &str) -> String {
-        workflow_identity(&self.repository, version)
+        workflow_identity(&self.repository, &Tag::Release(version.into()))
+    }
+
+    /// What `tag` released, proven signed for that tag.
+    async fn proven(&self, tag: &Tag) -> Result<CheckedRelease, ReleaseError> {
+        let base = format!("{}/{tag}", self.source);
+        let sums = self.read(&format!("{base}/SHA256SUMS")).await?;
+        let bundle = self
+            .read(&format!("{base}/SHA256SUMS.sigstore.json"))
+            .await?;
+        check_with(
+            &self.trust,
+            tag,
+            &self.source,
+            &self.repository,
+            &sums,
+            &bundle,
+        )
     }
 
     async fn read(&self, url: &str) -> Result<Vec<u8>, ReleaseError> {
@@ -121,12 +141,16 @@ impl SignedReleases {
 #[paapeos_core::async_trait]
 impl Releases for SignedReleases {
     async fn checked(&self, version: &str) -> Result<CheckedRelease, ReleaseError> {
-        let base = format!("{}/v{version}", self.source);
-        let sums = self.read(&format!("{base}/SHA256SUMS")).await?;
-        let bundle = self
-            .read(&format!("{base}/SHA256SUMS.sigstore.json"))
-            .await?;
-        check(version, &self.source, &self.repository, &sums, &bundle)
+        self.proven(&Tag::Release(version.into())).await
+    }
+
+    async fn checked_program(&self, tag: &str) -> Result<CheckedRelease, ReleaseError> {
+        match Tag::parse(tag) {
+            Some(tag @ Tag::Program { .. }) => self.proven(&tag).await,
+            _ => Err(ReleaseError::NotTrusted(format!(
+                "\"{tag}\" is not the tag of a release of one program"
+            ))),
+        }
     }
 }
 
@@ -199,6 +223,41 @@ mod tests {
             broken.checked("0.12.0").await,
             Err(ReleaseError::NotTrusted(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn a_program_released_alone_is_proven_by_its_own_tag_only() {
+        use paapeos_provenance::testing::{sign, Signing};
+        let tag = Tag::parse("android-v1.2.3").unwrap();
+        let (bundle, trust) = sign(SUMS, &Signing::tag("owner/name", &tag));
+        // The same files under both tags, as a mirror could serve them.
+        let app = axum::Router::new()
+            .route("/{tag}/SHA256SUMS", get(|| async { SUMS }))
+            .route(
+                "/{tag}/SHA256SUMS.sigstore.json",
+                get(move || async move { bundle }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let source = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let mut releases = SignedReleases::new(Some(&source), Some("owner/name")).unwrap();
+        releases.trust = trust;
+
+        let checked = releases.checked_program("android-v1.2.3").await.unwrap();
+        assert!(checked.signer.ends_with("refs/tags/android-v1.2.3"));
+        assert_eq!(checked.version, "1.2.3");
+        // Never proof of a server's or an agent's file, nor of another version.
+        for refused in [
+            releases.checked("1.2.3").await,
+            releases.checked_program("android-v1.2.4").await,
+            releases.checked_program("v1.2.3").await,
+            releases.checked_program("server-v1.2.3").await,
+        ] {
+            assert!(
+                matches!(refused, Err(ReleaseError::NotTrusted(_))),
+                "{refused:?}"
+            );
+        }
     }
 
     #[tokio::test]

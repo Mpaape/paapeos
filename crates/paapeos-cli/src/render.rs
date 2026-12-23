@@ -100,6 +100,7 @@ pub fn opens(target: &Target) -> bool {
             | Target::MediaHome
             | Target::MediaLibrary { .. }
             | Target::MediaTitle { .. }
+            | Target::Programs
     )
 }
 

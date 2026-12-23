@@ -434,8 +434,8 @@ jobs:
           set -euo pipefail
           bin=target/$BUILD_DIR
           url=http://127.0.0.1:8090
-          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)
-          if [ -z "$release" ]; then echo "::notice::no release of $GITHUB_REPOSITORY yet: nothing to install"; exit 0; fi
+          release=$(bash .github/scripts/newest-full-release.sh)
+          if [ -z "$release" ]; then echo "::notice::no full release of $GITHUB_REPOSITORY yet: nothing to install"; exit 0; fi
           "$bin/paaped" token new --name ci --role operator > token.txt
           operator=$(sed -n 3p token.txt | tr -d ' ')
           { printf '[server]\nlisten = "127.0.0.1:8090"\n\n[auth]\nmode = "token"\n\n'

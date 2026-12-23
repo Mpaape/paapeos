@@ -17,6 +17,9 @@ pub struct Settings {
     pub probe_media: Option<String>,
     /// The id of another application the diagnosis page tries to open.
     pub probe_app: Option<String>,
+    /// The id of the application this television plays a gaming
+    /// computer's stream with.
+    pub stream_app: Option<String>,
     /// Whether the application opens on the diagnosis page (`start` is
     /// `diagnosis`), with the home screen behind it.
     pub start_at_diagnosis: bool,
@@ -52,6 +55,7 @@ impl Settings {
         let mut settings = Settings {
             probe_media: value("probe-media"),
             probe_app: value("probe-app"),
+            stream_app: value("stream-app"),
             start_at_diagnosis: value("start").as_deref() == Some("diagnosis"),
             ..Settings::default()
         };
@@ -154,6 +158,13 @@ mod tests {
             Some("https://media.example.org/film.mkv")
         );
         assert_eq!(settings.probe_app.as_deref(), Some("org.example.player"));
+        assert_eq!(settings.stream_app, None);
+        assert_eq!(
+            Settings::read(none, "stream-app=org.example.stream")
+                .stream_app
+                .as_deref(),
+            Some("org.example.stream")
+        );
         assert!(!settings.start_at_diagnosis);
         assert!(Settings::read(none, "start=diagnosis").start_at_diagnosis);
         assert!(!Settings::read(none, "start=elsewhere").start_at_diagnosis);
