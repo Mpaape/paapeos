@@ -521,6 +521,8 @@ A cluster whose workloads may be changed. Needs the opt-in manifest `deploy/kube
 | `service` | string | required | A `[[services]]` id of adapter `kubernetes`. |
 | `namespaces` | list of strings | required | The only namespaces changed. |
 | `token_file` | path | the service's | The updater's own token. |
+| `snapshots` | boolean | `true` | Before a workload that keeps data is updated, take a `VolumeSnapshot` of each of its claims, and update only once all are ready ([how](updates.md#snapshots-before-an-update)). |
+| `snapshot_class` | string | the cluster's default | The `VolumeSnapshotClass` of those snapshots. |
 
 ### `[[updates.managed]]`
 

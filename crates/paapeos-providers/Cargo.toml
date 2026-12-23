@@ -66,6 +66,7 @@ serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 toml.workspace = true
+tracing.workspace = true
 prometheus-parse = "0.3.0"
 
 [dev-dependencies]

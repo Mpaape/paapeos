@@ -334,6 +334,17 @@ pub struct ClusterEntry {
     /// The token of the service account of the opt-in manifest.
     #[serde(default)]
     pub token_file: Option<PathBuf>,
+    /// Whether the volume claims of a workload that keeps data are
+    /// snapshotted before it is updated.
+    #[serde(default = "yes")]
+    pub snapshots: bool,
+    /// The `VolumeSnapshotClass` asked for; the cluster's default when none.
+    #[serde(default)]
+    pub snapshot_class: Option<String>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// `[updates.limits]`.
@@ -473,6 +484,15 @@ impl UpdatesSettings {
             {
                 return Err(format!("[[updates.clusters]] \"{bad}\" is not a namespace"));
             }
+            if let Some(bad) = cluster
+                .snapshot_class
+                .as_deref()
+                .filter(|c| !crate::model::WorkloadRef::is_cluster_name(c))
+            {
+                return Err(format!(
+                    "[[updates.clusters]] \"{bad}\" is not a snapshot class"
+                ));
+            }
         }
         for registry in &self.registries {
             if registry.host.is_empty() || registry.host.contains('/') {
@@ -547,6 +567,10 @@ mod tests {
         assert!(read("[[clusters]]\nservice = \"c\"\nnamespaces = []\n").is_err());
         assert!(read("[[clusters]]\nservice = \"c\"\nnamespaces = [\"Web\"]\n").is_err());
         assert!(read(
+            "[[clusters]]\nservice = \"c\"\nnamespaces = [\"web\"]\nsnapshot_class = \"\"\n"
+        )
+        .is_err());
+        assert!(read(
             "[[managed]]\npattern = \"*\"\nforge = \"f\"\nrepository = \"../x\"\npath = \"a\"\n"
         )
         .is_err());
@@ -596,6 +620,8 @@ mod tests {
         let web: ItemRef = "image:cluster/web/site/app".parse().unwrap();
         assert_eq!(settings.rule_for(&db).track, Some(Track::Minor));
         assert_eq!(settings.rule_for(&web), Rule::default());
+        assert!(settings.clusters[0].snapshots, "on unless switched off");
+        assert_eq!(settings.clusters[0].snapshot_class, None);
         assert!(settings.may_change("cluster", "web"));
         assert!(!settings.may_change("cluster", "db"));
         assert!(!settings.may_change("other", "web"));
