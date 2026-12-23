@@ -387,6 +387,111 @@ async fn enrolling_is_off_by_default_and_revoking_is_not() {
     assert_eq!(*mesh.calls.lock().unwrap(), vec!["revoke 12"]);
 }
 
+/// What a rule grants on one filter, or on one way in, is that one's alone,
+/// for whom it names, and the screens offer exactly it.
+#[tokio::test]
+async fn a_rule_says_who_acts_on_a_filter_and_on_a_way_in() {
+    use paapeos_core::access::Subject;
+    let filters = ["dns", "dns2"].map(|_| Arc::new(Filter::default()));
+    let mesh = Arc::new(Mesh::default());
+    let port = |n: usize| filters[n].clone() as Arc<dyn DnsFilter>;
+    let providers = Providers {
+        filters: vec![
+            Source::new("dns", "Home DNS", port(0)),
+            Source::new("dns2", "Other DNS", port(1)),
+        ],
+        access: vec![Source::new(
+            "vpn",
+            "Mesh",
+            mesh.clone() as Arc<dyn AccessPath>,
+        )],
+        ..Providers::default()
+    };
+    let store = Arc::new(MemoryStore::default());
+    let rules = "[services.dns.people]\nbo = \"operate\"\ncy = \"read\"\n\
+         eva = { may = \"operate\", only = [\"access\"] }\n\
+         [services.vpn.people]\ndi = \"operate\"\ncy = \"read\"\n";
+    let house = Arc::new(
+        Service::new(providers, Vec::new(), Duration::from_millis(500))
+            .with_audit(store.clone())
+            .with_action_limit(ActionLimit {
+                burst: 100,
+                window: Duration::from_secs(60),
+            })
+            .with_access(toml::from_str(rules).unwrap()),
+    );
+    let on = |source: &str| ActionRequest {
+        action: NetworkAction::PauseFiltering {
+            source: source.into(),
+            minutes: 5,
+        },
+        confirm: true,
+    };
+    let revoke = || ActionRequest {
+        action: NetworkAction::RevokePeer {
+            source: "vpn".into(),
+            peer: "p1".into(),
+        },
+        confirm: true,
+    };
+    // Whom, and what they carry out of: dns, dns2, vpn.
+    for (name, role, acts) in [
+        ("bo", Role::Member, [true, false, false]),
+        ("bo", Role::Viewer, [true, false, false]),
+        ("di", Role::Member, [false, false, true]),
+        ("cy", Role::Member, [false, false, false]),
+        ("cy", Role::Operator, [false, true, false]),
+        ("eva", Role::Member, [false, false, false]),
+        ("eva", Role::Operator, [false, true, false]),
+        ("zoe", Role::Member, [false, false, false]),
+        ("zoe", Role::Operator, [false, true, false]),
+    ] {
+        let who = Principal {
+            name: name.into(),
+            role,
+        };
+        let view = house.viewed(&house.visible_to(&Subject::person(&who)));
+        for (request, wanted) in [on("dns"), on("dns2"), revoke()].into_iter().zip(acts) {
+            let source = request.action.source().to_string();
+            let capability = capability_of(&request.action);
+            let calls = || {
+                filters.iter().map(|one| one.calls().len()).sum::<usize>()
+                    + mesh.calls.lock().unwrap().len()
+            };
+            let before = calls();
+            let unconfirmed = ActionRequest {
+                confirm: false,
+                ..request.clone()
+            };
+            let answer = view.network_act(&who, unconfirmed).await.unwrap();
+            assert!(matches!(answer.event.outcome, AuditOutcome::Refused(_)));
+            let answer = view.network_act(&who, request).await.unwrap();
+            let ran = answer.event.outcome == AuditOutcome::Succeeded;
+            assert_eq!(ran, wanted, "{name} {role:?} {source}: {answer:?}");
+            assert_eq!(calls() - before, usize::from(wanted));
+            assert_eq!(
+                view.may_act_on_network(Some(&who), &source, capability),
+                wanted,
+                "the button: {name} {role:?} {source}"
+            );
+        }
+        // One hidden answers a role that acts as one that was never there.
+        if name == "zoe" && role == Role::Operator {
+            let told = |source: &str| {
+                let request = on(source);
+                let (view, who) = (&view, &who);
+                async move { view.network_act(who, request).await.unwrap().event.outcome }
+            };
+            let (AuditOutcome::Refused(hidden), AuditOutcome::Refused(absent)) =
+                (told("dns").await, told("never").await)
+            else {
+                panic!("both are refused");
+            };
+            assert_eq!(hidden.replace("dns", "never"), absent);
+        }
+    }
+}
+
 #[tokio::test]
 async fn an_enrolment_is_given_once_and_its_secret_is_never_kept() {
     let (service, mesh, store) = with_mesh(true);

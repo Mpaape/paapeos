@@ -16,6 +16,7 @@ use paapeos_core::session::{DeviceInvitation, DeviceRefusal, SessionKind};
 use paapeos_core::Section;
 use serde_json::{json, Value};
 use std::io::{IsTerminal, Write};
+use std::path::Path;
 
 /// Runs the command line of this process and returns its exit code.
 ///
@@ -1096,7 +1097,7 @@ async fn login(
     }
     let warning = end_saved_credential(settings, ctx.texts).await;
     config::update_file(&settings.path, |table| {
-        table.insert("url".into(), url.clone().into());
+        remember_server(table, &url, settings.ca_cert.as_deref());
         for key in ["token", "token_file", "token_cmd"] {
             table.remove(key);
         }
@@ -1125,6 +1126,18 @@ async fn login(
         let mut lines = vec![Line::of(format!("● {}", clean(&text)), Role::Good)];
         lines.extend(warning.map(|warning| Line::of(clean(&warning), Role::Bad)));
         ctx.lines(&lines)
+    }
+}
+
+/// Writes into the configuration file what reaches the server a sign-in
+/// spoke to: its address and, when one was given, the certificate authority
+/// it answers with, so that the next command needs neither. The authority's
+/// path is made absolute: the next command may run in another directory.
+fn remember_server(table: &mut toml::Table, url: &str, ca_cert: Option<&Path>) {
+    table.insert("url".into(), url.into());
+    if let Some(path) = ca_cert {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        table.insert("ca_cert".into(), path.display().to_string().into());
     }
 }
 
@@ -1258,7 +1271,7 @@ async fn device_login(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliE
     };
     let warning = end_saved_credential(settings, ctx.texts).await;
     config::update_file(&settings.path, |table| {
-        table.insert("url".into(), url.clone().into());
+        remember_server(table, &url, settings.ca_cert.as_deref());
         for key in ["token", "token_file", "token_cmd"] {
             table.remove(key);
         }
@@ -1633,6 +1646,21 @@ mod tests {
         ] {
             assert_eq!(device_session(not_one), None, "{not_one}");
         }
+    }
+
+    #[test]
+    fn signing_in_keeps_the_authority_as_an_absolute_path() {
+        let mut table = toml::Table::new();
+        remember_server(&mut table, "https://paapeos.example.org", None);
+        assert!(!table.contains_key("ca_cert"), "none was given");
+        remember_server(
+            &mut table,
+            "https://paapeos.example.org",
+            Some(Path::new("ca.pem")),
+        );
+        let saved = Path::new(table["ca_cert"].as_str().unwrap());
+        assert!(saved.is_absolute(), "{}", saved.display());
+        assert_eq!(saved, std::env::current_dir().unwrap().join("ca.pem"));
     }
 
     #[test]

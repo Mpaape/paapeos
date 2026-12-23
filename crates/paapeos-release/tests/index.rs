@@ -354,3 +354,173 @@ fn the_program_writes_the_index_and_the_manifests_of_the_examples() {
         .collect();
     assert_eq!(written, ["index.json"]);
 }
+
+/// What the job that signs leaves for a release of the Android client.
+fn android_files(version: &str) -> Vec<ReleaseFile> {
+    let mut files: Vec<ReleaseFile> = android(version).iter().map(|name| file(name)).collect();
+    files.push(file("android-certificate.txt"));
+    files
+}
+
+fn alone(
+    version: &str,
+    files: &[ReleaseFile],
+    apps: &[AppManifest],
+    previous: Option<&Index>,
+) -> Result<Written, String> {
+    write(&Inputs {
+        version,
+        tag: &format!("android-v{version}"),
+        repository: "owner/paapeos",
+        files,
+        apps,
+        previous,
+    })
+}
+
+#[test]
+fn the_android_client_alone_changes_its_entry_and_no_other() {
+    let apps = [manifest("1.0.0", "", "Router")];
+    let first = release("0.14.0", &files("0.14.0"), &apps, None).unwrap();
+    // The unchanged manifests, or none at all: the same index.
+    for apps in [&apps[..], &[]] {
+        let next = alone("0.14.1", &android_files("0.14.1"), apps, Some(&first.index)).unwrap();
+        assert!(next.files.is_empty());
+        assert_eq!(next.index.release.as_deref(), Some("android-v0.14.1"));
+        assert_eq!(keys(&next.index), keys(&first.index));
+        for key in ["server", "command", "agent", "router"] {
+            assert_eq!(text(&next, key), text(&first, key), "{key}");
+        }
+        let client = entry(&next.index, "android");
+        assert_eq!(client.version.to_string(), "0.14.1");
+        assert_eq!(client.server.min.to_string(), "0.14.0");
+        assert_eq!(
+            client.page.as_deref(),
+            Some("https://github.com/owner/paapeos/releases/tag/android-v0.14.1")
+        );
+        let urls: Vec<&str> = client.files.iter().map(|file| file.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            android("0.14.1").map(|name| format!(
+                "https://github.com/owner/paapeos/releases/download/android-v0.14.1/{name}"
+            ))
+        );
+        // The rest of the document, but the release's name, is the same.
+        let rest = |written: &Written| {
+            written
+                .json
+                .replace(&text(written, "android"), "")
+                .replace("android-v0.14.1", "v0.14.0")
+        };
+        assert_eq!(rest(&next), rest(&first));
+
+        // The next full release takes over from it, above it only.
+        let full = release("0.15.0", &files("0.15.0"), apps, Some(&next.index)).unwrap();
+        assert_eq!(entry(&full.index, "android").version.to_string(), "0.15.0");
+        let refused = release("0.14.0", &files("0.14.0"), apps, Some(&next.index)).unwrap_err();
+        assert!(
+            refused.contains("of android is lower than 0.14.1"),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn a_release_of_one_program_is_refused_in_words() {
+    let apps = [manifest("1.0.0", "", "Router")];
+    let first = release("0.14.0", &files("0.14.0"), &apps, None).unwrap();
+    let previous = Some(&first.index);
+    let packages = android_files("0.14.1");
+    let refused = |answer: Result<Written, String>, says: &str| {
+        let why = answer.unwrap_err();
+        assert!(why.contains(says), "{why}");
+    };
+
+    refused(
+        alone("0.14.1", &packages, &[], None),
+        "make a full release first",
+    );
+    refused(
+        alone("0.13.1", &android_files("0.13.1"), &[], previous),
+        "of android is lower than 0.14.0",
+    );
+    let mut rebuilt = android_files("0.14.0");
+    rebuilt[0].size += 1;
+    refused(
+        alone("0.14.0", &rebuilt, &[], previous),
+        "need a higher version",
+    );
+    refused(alone("0.14.1", &[], &[], previous), "no file of android");
+    refused(
+        alone("0.14.1", &files("0.14.1"), &[], previous),
+        "files of server, which belong to a full release",
+    );
+    // A manifest that changed, under its version or a new one, and a new app.
+    refused(
+        alone(
+            "0.14.1",
+            &packages,
+            &[manifest("1.0.0", "", "Gateway")],
+            previous,
+        ),
+        "raise app.version",
+    );
+    refused(
+        alone(
+            "0.14.1",
+            &packages,
+            &[manifest("1.0.1", "", "Gateway")],
+            previous,
+        ),
+        "it belongs to a full release",
+    );
+    // A tag of another version, or of no shape a server reads.
+    for tag in ["android-v0.14.2", "v0.14.2", "server-v0.14.1", "0.14.1"] {
+        let answer = write(&Inputs {
+            version: "0.14.1",
+            tag,
+            repository: "owner/paapeos",
+            files: &packages,
+            apps: &[],
+            previous,
+        });
+        refused(answer, "is not one of the version 0.14.1");
+    }
+}
+
+#[test]
+fn the_program_writes_the_index_of_the_android_client_alone() {
+    let root = scratch("paapeos-index-alone");
+    let first = run(&root, "0.14.0", None, "first");
+    let dist = root.join("android");
+    std::fs::create_dir_all(&dist).unwrap();
+    for name in android("0.14.1") {
+        std::fs::write(dist.join(&name), &name).unwrap();
+    }
+    let mut command = Command::new(env!("CARGO_BIN_EXE_paapeos-index"));
+    command
+        .args(["--release", "0.14.1", "--tag", "android-v0.14.1"])
+        .args(["--repository", "owner/paapeos"])
+        .arg("--dist")
+        .arg(&dist)
+        .arg("--out")
+        .arg(root.join("next"));
+    let output = command.output().unwrap();
+    assert!(!output.status.success());
+    let why = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(why.contains("make a full release first"), "{why}");
+    assert!(!root.join("next").exists());
+
+    command.arg("--previous").arg(root.join("first/index.json"));
+    assert!(command.output().unwrap().status.success());
+    let bytes = std::fs::read(root.join("next/index.json")).unwrap();
+    let next = Index::from_json(&bytes).unwrap();
+    assert_eq!(next.release.as_deref(), Some("android-v0.14.1"));
+    assert_eq!(entry(&next, "android").version.to_string(), "0.14.1");
+    let others = |index: &Index| -> Vec<Entry> {
+        let mut entries = index.entries.clone();
+        entries.retain(|entry| entry.key != "android");
+        entries
+    };
+    assert_eq!(others(&next), others(&first));
+}

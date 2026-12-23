@@ -20,6 +20,7 @@ pub mod firefly;
 pub mod folder;
 pub mod forgejo;
 pub mod gatus;
+pub mod gbs_control;
 pub mod home_assistant;
 pub mod http;
 pub mod immich;

@@ -37,8 +37,9 @@ base64 = "0.23"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
-# The `truenas` adapter: JSON-RPC on a WebSocket, over our own TLS stream.
-tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+# The `truenas` adapter: JSON-RPC on a WebSocket, over our own TLS stream; and
+# the plain web socket of a video converter (ADR 61).
+tokio-tungstenite.workspace = true
 url = "2"
 webpki-roots = "1"
 # Reads certificates: an authority's name constraints, the names a service
@@ -73,6 +74,7 @@ toml.workspace = true
 prometheus-parse = "0.3.0"
 
 [dev-dependencies]
+paapeos-provenance = { workspace = true, features = ["testing"] }
 # Certificates for the local TLS servers of the SMTP channel's tests, and for
 # the files of the ACME adapter's.
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }

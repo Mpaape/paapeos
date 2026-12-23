@@ -230,6 +230,21 @@ pub trait Releases: Send + Sync {
     ///
     /// [`ReleaseError`] when it cannot be read or is not trusted.
     async fn checked(&self, version: &str) -> Result<CheckedRelease, ReleaseError>;
+
+    /// The release of one program alone that `tag` names, such as
+    /// `android-v1.2.3`, once its `SHA256SUMS` is proven signed for that
+    /// very tag (ADR 59). It proves what it lists, and no file of a release
+    /// of everything.
+    ///
+    /// # Errors
+    ///
+    /// [`ReleaseError`] when it cannot be read or is not trusted, and always
+    /// where such releases are not read.
+    async fn checked_program(&self, tag: &str) -> Result<CheckedRelease, ReleaseError> {
+        Err(ReleaseError::NotTrusted(format!(
+            "the release {tag} is of one program alone, which is not read here"
+        )))
+    }
 }
 
 #[cfg(test)]

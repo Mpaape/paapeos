@@ -263,9 +263,14 @@ that allows.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `mode` | `"off"`, `"patch"`, `"minor"`, `"any"` | `"off"` | How far from the version it runs an agent may be taken: patches of its minor version, anything of its major version, or any newer release. |
-| `at_once` | integer, at least 1 | `1` | Most machines asked together. One that has not upgraded after 30 minutes gives up its place, and is asked again 20 hours after the first time. |
+| `at_once` | integer, at least 1 | `1` | Most machines asked together. One that has not upgraded after 30 minutes gives up its place, and is asked again 20 hours after the first time; a machine removed from the pool gives it up at once. |
 | `nights.start` | `HH:MM` (UTC) | `"02:00"` | From when a machine may be asked. |
 | `nights.end` | `HH:MM` (UTC) | `"05:00"` | Until when. An end before the start crosses midnight; equal to it, the whole day. |
+
+While the release cannot be read or checked, the server tries again 1, 5 and
+15 minutes later and then once an hour, and logs each longer wait once. A
+person who asks for an install script meanwhile is answered with a new try
+after a minute.
 
 ### `[pool.profiles.<name>]`
 
@@ -342,7 +347,7 @@ Sections of the navigation besides the built-in ones ([ADR 16](../adr/0016-secti
 
 A section that shows personal data is seen only by whom both its `audience` and its `readers` admit; to anyone else it is not found. Without `readers`, a section that shows a **sensitive** capability (`finance`, `fitness`) admits nobody: name who may read it. One that shows another personal capability is read by everyone its `audience` admits, people and agents. A sensitive section is never shown to a reader who did not sign in, even on an open server. See [set up personal sections](../how-to/set-up-personal-sections.md).
 
-A declared section whose id is `home` shows the smart home before the apps placed in it, one whose id is `messages` the reader's own messages, one whose id is `games` the game libraries and the gaming computers ([ADR 50](../adr/0050-playing-games.md)), and one whose id is `study` the reader's own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). One whose id is `projects` shows the projects read from the code hosts ([ADR 37](../adr/0037-projects.md), [how to](../how-to/follow-your-projects.md)).
+A declared section whose id is `home` shows the smart home before the apps placed in it, one whose id is `messages` the reader's own messages, one whose id is `games` the game libraries, the gaming computers ([ADR 50](../adr/0050-playing-games.md)) and the consoles behind a video converter ([ADR 61](../adr/0061-consoles-through-a-converter.md)), and one whose id is `study` the reader's own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). One whose id is `projects` shows the projects read from the code hosts ([ADR 37](../adr/0037-projects.md), [how to](../how-to/follow-your-projects.md)).
 
 ## `[events]`
 
@@ -398,6 +403,15 @@ One channel. `<name>` is 1 to 64 letters, digits and `- _ .`. Every table has `a
 | `min_priority` | string | `"low"` | The lowest priority it takes. |
 | `channels` | list of strings | required | Channels of `[comms.channels]`. |
 | `digest` | boolean | `false` | Collect into the next digest instead of sending at once. |
+
+The routes can also be [changed from paapeOS](#settings-changed-here), and those saved
+there replace the file's whole list. If the file then drops a channel that a
+saved route names, the server still starts, but what was changed from paapeOS
+no longer passes the checks: it runs on the file alone, with only the changes
+to people and access kept, so the file's routes apply and every other saved
+setting waits. The log and the settings screens say why. Put the channel back
+in the file, or forget the changes with `paaped settings reset` (with the server
+stopped).
 
 ### `[comms.users.<name>]`
 
@@ -611,10 +625,10 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | Key | Type | Required | Meaning |
 |---|---|---|---|
 | `id` | string | yes | Short and unique: lowercase letters, digits and hyphens. Names the service in the API and in the health history. |
-| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `uptime-kuma`, `node-list`, `kubernetes`, `proxmox`, `libvirt`, `truenas`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `jellyfin`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `cert-manager`, `certificate-files`, `acme`, `traefik`, `caddy`, `cloudflared`, `frp`, `sunshine`, `newpipe`, `web`. |
+| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `uptime-kuma`, `node-list`, `kubernetes`, `proxmox`, `libvirt`, `truenas`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `jellyfin`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `cert-manager`, `certificate-files`, `acme`, `traefik`, `caddy`, `cloudflared`, `frp`, `sunshine`, `gbs-control`, `newpipe`, `web`. |
 | `name` | string | no | What people see; the id when not given. |
 | `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default, and `libvirt` reads this machine without one. |
-| `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`node-list`, `cloudflared`, `libvirt`, `vaultwarden`, `sunshine`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
+| `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`node-list`, `cloudflared`, `libvirt`, `vaultwarden`, `sunshine`, `gbs-control`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
 | `runs_on` | string | no | Where it runs, in your own words; shown on the service map. |
 | `category` | string | no | When set, the service is also a tile on the Apps screen, in this group, if its `url` is a page to open (`http://` or `https://`); a source of files never is. |
 | `health_path` | string | no | Path (starting with `/`) asked to learn whether it answers; `url` itself when not given. |
@@ -668,6 +682,8 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 | `sunshine` | `broadcast` | string | `255.255.255.255:9` | Where the magic packet goes: an IPv4 address, with or without a port. It does not leave a container or pod network ([adapter](adapters.md#sunshine)). |
 | `sunshine` | `apps` | list of strings | `[]` | The apps to offer, named as in Sunshine; they are declared, not read. |
 | `sunshine` | `wake_seconds` | integer | `180` | How long a wake-up is waited for, from 1 to 900. |
+| `gbs-control` | `consoles` | list of tables | none (required) | The consoles connected to the converter, each `{ name, slot, input }`: the name people read, the converter's slot saved for it (one character, as its page shows it) and the television's input the converter is on. |
+| `gbs-control` | `socket_port` | integer | `81` | The port of the converter's web socket, only when something forwards it elsewhere. |
 | `folder` | `path` | absolute path | none (required) | The folder that is the source's root; read only, never left by `..` or a link. |
 | `folder`, `smb` | `person` | string | none | Whose folder it is: only that person reads it (ADR 36). Exactly one of `person` and `readers`. |
 | `folder`, `smb` | `readers` | list of strings | none | The people a shared folder is shared with; at least one. |
@@ -989,14 +1005,22 @@ A grant is one of these words, each including the ones before it, or
 | `discover` | Know it is there: its name and its state. |
 | `open` | Have its address. |
 | `read` | Read in paapeOS what it holds. |
-| `operate` | Carry out its actions, where their role lets them act too. |
+| `operate` | Carry out its actions, whatever their role. |
 
 - A rule **replaces** the role for what it names, for operators too. What it
   does not grant is not granted; an empty table grants nobody anything.
-- For now `operate` gives nobody more than their role: an action still asks for
-  the role it always asked for besides. An operator who is granted less does not
-  act on that service. Asking for titles is the exception: whoever is granted
-  `operate` on a request service asks, a member too.
+- `operate` on one service lets a member or a viewer act there and nowhere else:
+  restart its workloads, pause a DNS filter, take a device out of a way in,
+  generate an image, update what it runs, watch on a player, wake a gaming
+  computer, ask for a title, declare how far it is reached, run an installed
+  app's actions ([the whole table](../adr/0049-access-to-services.md#what-operate-means-for-whom-the-role-does-not-act)).
+  An operator who is granted less does not act on that service. With `only`, it
+  is the actions of those capabilities.
+- On the smart home, `operate` is being named in [`[home] people`](#home): what
+  `allow` names, never a lock, an alarm or a door.
+- A member's screens show the buttons of what they may do. Restarting, updating
+  and the network services have no screen open to members: there they act over
+  `POST /api/v1/actions/{id}`; a viewer has the buttons.
 - Operators read every service in Settings, which they administer, also those a
   rule hides from them everywhere else.
 - A program approved for a person (a television, a telephone) gets what that

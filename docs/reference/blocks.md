@@ -586,6 +586,8 @@ never writes a route.
 | `network_access` | `source: String` | One way in from outside: whether it can work, its devices, and the enrol form for operators. | `/network/access/{source}` |
 | `network_firewall` | `source: String` | One firewall, read only: what is open to the outside, its certificates, zones, rules, forwards and leases. | `/network/firewalls/{source}` |
 | `topology` | none | The lab's topology as tables: its links and devices, the textual equivalent of the diagram. Viewers. | `/infra/topology` |
+| `trust` | none | Trust this device: the house's authority and the step for each system ([ADR 33](../adr/0033-certificates-and-reach.md)). Members too. | `/trust` |
+| `programs` | none | Get the applications: the program for the device that asks, by its `User-Agent`, then every one the server keeps ([ADR 59](../adr/0059-updates-of-apps-and-programs.md)). Members too. | `/get` |
 | `project` | `project: String` (`service/owner/name`) | One project: what waits for the owner, its roadmap, what is in progress and to do, its pull requests and releases ([ADR 37](../adr/0037-projects.md)). | `/projects/{service}/{owner}/{name}` |
 | `conversation` | `inbox: String`, `conversation: String` | One conversation of the reader's own inbox: its messages, mark read, reply ([ADR 32](../adr/0032-outbox-and-section-buttons.md)). | `/messages/{inbox}/thread?conversation=` |
 | `study_deck` | `deck: u64` | One of the reader's decks: what is due, add a card, remove it. | `/study/decks/{deck}` |
