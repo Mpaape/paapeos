@@ -315,7 +315,9 @@ for the people `[home] people` names), their own messages, study decks and
 photos (`/api/v1/messages...`, `/api/v1/study...`,
 `/api/v1/studio/photos...`), the places of a conversation and a deck
 (`GET /messages/{inbox}/thread`, `GET /study/decks/{deck}` and
-`.../review`), and the routes that press a screen's buttons
+`.../review`), the pages of films and series (`GET /media/titles`,
+`GET /media/titles/{source}/{library}` and `GET /media/title/{source}/{item}`,
+over the sources of their view), and the routes that press a screen's buttons
 (`POST /actions/command`, `POST /api/v1/actions/{id}`,
 `GET /api/v1/operations/{id}`). Whose things each shows is decided in its
 use case: a person's own, never anyone else's. And what a rule of access
@@ -364,6 +366,9 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/trust/house.crt` | page | public | The house's authority certificate (PEM); 404 when none is known |
 | `GET` | `/trust/house.mobileconfig` | page | public | A configuration profile with the house's authority, for iPhone, iPad and Mac |
 | `GET` | `/network/filters/{id}` | page | read | One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators |
+| `GET` | `/media/titles` | page | act | Films and series: what the caller was watching, then a row for each library (ADR 64) |
+| `GET` | `/media/titles/{source}/{library}` | page | act | The films or series of one library, a page at a time (offset=) |
+| `GET` | `/media/title/{source}/{item}` | page | act | One film, series, season or episode |
 | `GET` | `/projects` | page | read | Projects: one sentence, what waits for the owner, one line per project (ADR 37) |
 | `GET` | `/projects/{service}/{owner}/{name}` | page | read | One project: what waits, its roadmap, what is in progress and to do, pull requests with their checks, releases |
 | `GET` | `/updates` | page | read | Updates: one sentence, what is available, everything installed and whether it was checked |
@@ -379,7 +384,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/pool/phone` | page | public | The page a phone's enrolment code opens (its token in the fragment): the same for everyone, with the line for the terminal app; spends and reveals nothing |
 | `GET` | `/pool/tasks/new` | page | read | Form that submits a task to the pool (operators) |
 | `GET` | `/studio/{part}` | page | read | One part of the Studio (photos, images, videos, games), with its details (ADR 29) |
-| `GET` | `/settings` | page | act | Settings: services, network, certificates, people, communications, interface and history, changed here over the configuration file (ADR 30) |
+| `GET` | `/settings` | page | act | Settings: services, network, certificates, people, communications, interface and history, changed here over the configuration file (ADR 30), and the failures reported (ADR 60) |
 | `GET` | `/settings/{part}` | page | act | One part of the settings, with where each value comes from and, for operators, its forms |
 | `GET` | `/settings/{part}/{item}` | page | act | One item of the settings: a service, or the form that adds one of an adapter |
 | `GET` | `/pool/tasks/{id}` | page | read | One task of the pool: its attempts, how the scheduler saw each machine, its output |
@@ -427,7 +432,10 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/schema` | api | public | JSON Schema (draft 2020-12) of the public JSON types: screens, events, sections, the error envelope |
 | `GET` | `/api/v1/docs` | api | public | Every reference page compiled into this server: `{"pages": [{"slug", "title"}]}` |
 | `GET` | `/api/v1/docs/{slug}` | api | public | One reference page, as Markdown; 404 with the error envelope for a page it does not have |
-| `GET` | `/api/v1/failures` | api | public | What can go wrong and what to do about it, in the caller's language ([ADR 60](../adr/0060-failures-and-reports.md)): `kinds` (`kind`, `letters`, `remedies` with the one in front first, `recovers`, `title`, `text`, where `{service}` is the service's name), `statuses` (the kind of an HTTP status, by itself or by class such as `4xx`), `clients` (the letter each code begins with), the labels in `do`, `empty`, `slow`, `code`, and `reports`: whether this server takes reports |
+| `GET` | `/api/v1/failures` | api | public | What can go wrong and what to do about it, in the caller's language ([ADR 60](../adr/0060-failures-and-reports.md)): `kinds` (`kind`, `letters`, `remedies` with the one in front first, `recovers`, `title`, `text`, where `{service}` is the service's name), `statuses` (the kind of an HTTP status, by itself or by class such as `4xx`), `clients` (the letter each code begins with), the labels in `do`, `empty`, `slow`, `code`, `reports`: whether this server takes reports, `sent`: what to say once one is sent, and `version`: the server's |
+| `POST` | `/api/v1/reports` | api | act | Send a report of a failure to this server ([ADR 60](../adr/0060-failures-and-reports.md)): `client`, `version`, `system`, `place`, `code`, `at`, `steps` (at most ten), `note` (at most 500 characters); every person who signed in. Cleaned again here; answers `201` with `id` and `key` (`code@place`). A field over 200 bytes, or a report with no code or place, is `422`; too many at once is `429` |
+| `GET` | `/api/v1/reports` | api | act | The reports of the last 30 days (at most 500), grouped by `key`, newest first: `groups` (`key`, `code`, `client`, `place`, `count`, `first`, `last`, `versions`, `systems`, `notes` at most five, `solved`, `issue`: the address of a new issue of the project with the facts written, which the server never opens). Operators |
+| `POST` | `/api/v1/reports/{key}/solved` | api | act | Mark the reports of one failure solved; a later report of it opens it again. Operators; audited as `reports.solve` |
 | `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the caller's name, role and kind |
 | `POST` | `/api/v1/device/invite` | api | act | Create a single-use device invitation with a personal operator token: of one's own ({name, role}), or of a person of the roster ({person}, ADR 44) |
 | `POST` | `/api/v1/device/enrol` | api | public | Redeem a single-use invitation for a native device credential |
@@ -984,7 +992,7 @@ The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `gaming_wake`, `gaming_wake_cancel`, `consoles_select`, `consoles_set`, `consoles_restore`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
-`studio_build`, `notifications_read` and the fourteen `updates_*` actions
+`studio_build`, `reports_solve`, `notifications_read` and the fourteen `updates_*` actions
 (ADR 34, ADR 59), each listed while its module is on.
 An app's texts (title, confirmation, parameter labels) are untrusted.
 
@@ -1445,9 +1453,25 @@ by itself with its `Last-Event-ID`. At most 64 streams are open at once,
 and at most 8 for one caller (callers without a name, in open mode, share
 one share), so no caller can take them all.
 
+The kinds are `health_changed`, `action_ran`, `app_installed`, `app_updated`,
+`app_removed`, `app_state_changed`, `task_finished`, `attention_changed` and
+`app_event`. An `attention_changed` says that an item of the overview's
+`attention` began, got worse, or is `over`:
+
+```json
+{ "seq": 41, "at": "2026-12-23T03:12:00Z", "kind": "attention_changed",
+  "key": "storage-nas-sdb-5f0c21aa", "what": "storage", "severity": "down",
+  "title": "nas · sdb", "detail": "Disk 8TB", "module": "storage",
+  "source": "metrics", "over": false }
+```
+
+`key` stays the same until the condition is over. `source` is the service that
+reported it, absent when no one service did; an item of `/api/v1/overview`
+carries it too.
+
 **Notifications** belong to the caller (a token or a session): nobody is
 subscribed to anything until they `PUT` their topics: `health`, `actions`,
-`apps`, `tasks` or `app:<id>`. An app's events notify only while it is
+`apps`, `tasks`, `attention` or `app:<id>`. An app's events notify only while it is
 enabled, granted `notify`, and the event is declared `notify = "opt_in"`.
 
 ## Errors

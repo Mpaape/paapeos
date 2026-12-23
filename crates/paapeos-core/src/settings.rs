@@ -62,6 +62,8 @@ pub enum SettingsPart {
     Comms,
     /// What every interface starts from.
     Interface,
+    /// The failures people reported (ADR 60).
+    Reports,
     /// The versions saved, to go back to one.
     History,
     /// A part this build does not know, sent by a newer server.
@@ -71,13 +73,14 @@ pub enum SettingsPart {
 
 impl SettingsPart {
     /// Every part, in the order the screens list them.
-    pub const ALL: [SettingsPart; 7] = [
+    pub const ALL: [SettingsPart; 8] = [
         SettingsPart::Services,
         SettingsPart::Network,
         SettingsPart::Certificates,
         SettingsPart::People,
         SettingsPart::Comms,
         SettingsPart::Interface,
+        SettingsPart::Reports,
         SettingsPart::History,
     ];
 
@@ -91,6 +94,7 @@ impl SettingsPart {
             SettingsPart::People => "people",
             SettingsPart::Comms => "comms",
             SettingsPart::Interface => "interface",
+            SettingsPart::Reports => "reports",
             SettingsPart::History => "history",
             SettingsPart::Unknown => "unknown",
         }
