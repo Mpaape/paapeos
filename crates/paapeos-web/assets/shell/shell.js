@@ -1009,8 +1009,8 @@
     win.pressed = { what, left, top, drawn: 0 };
     return false;
   }
-  /* what was pressed drew the window anew */
-  const redrawn = win => { if (win && win.pressed) win.pressed.drawn = performance.now(); };
+  /* a press drew the window anew: a command's, or one that led to a view */
+  const redrawn = win => { if (win) (win.pressed = win.pressed || {}).drawn = performance.now(); };
   function command(cmd, label, ctx, subject) {
     if (!cmd || cmd.action === 'unknown') return document.createTextNode(label);
     const b = h('button', { class: 'btn sm', type: 'button', 'aria-label': subject ? `${label} ${subject}` : label }, label);
@@ -1053,7 +1053,7 @@
     if (r.status === 202 && ctx) ctx.soon = Date.now() + SOON;
     /* what was typed was sent */
     const sent = () => { const f = from && from.closest && from.closest('form'); if (f) delete f.dataset.touched; };
-    if (r.body.outcome === 'done') { sent(); S.toast(r.body.message || T.done); await openPlace(r.body.target, ctx, true); redrawn(ctx); return; }
+    if (r.body.outcome === 'done') { sent(); S.toast(r.body.message || T.done); openPlace(r.body.target, ctx, true); return; }
     const said = r.body.outcome === 'screen' && r.body.screen && stayed(cmd, fields, r);
     if (said) { sent(); S.toast(said); if (ctx) reread(ctx); return; }
     if (r.body.outcome === 'screen' && r.body.screen) {
@@ -1217,6 +1217,7 @@
     if (drawn) {
       const was = win.broken;
       show(win, r.body.title, screen(r.body, win), replace, unasked);
+      if (!unasked) redrawn(win);
       // How it was read, to read it again.
       Object.assign(topView(win), { ask, at: Date.now(), tried: 0, sig: JSON.stringify(r.body) });
       foot(win);

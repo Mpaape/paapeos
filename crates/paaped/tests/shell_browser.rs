@@ -1246,33 +1246,47 @@ fn walk_double_tap(browser: &mut Browser, base: &str) {
     for gap in [150, 700] {
         browser.open(&format!("{base}/shell?gap={gap}"));
         home(browser);
-        // The section's screen is a list of things to do, answered here: one
-        // that is done leaves it, and the next takes its place.
+        // The section's screen leads to a list of things to do, both answered
+        // here: one that is done leaves it, and the next takes its place.
         browser.eval(
             "(() => { const real = window.fetch; window.ran = []; window.left = ['a', 'b', 'c']; \
              const answer = body => Promise.resolve(new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })); \
              const list = () => ({ title: 'To do', blocks: [{ type: 'table', title: '', columns: [{ label: 'What' }, { label: '' }], \
                rows: window.left.map(id => [{ type: 'text', text: id }, { type: 'command', label: 'Done', command: { action: 'call', id: 'app.todo.done', arguments: { id } } }]) }] }); \
+             const door = { title: 'Home', blocks: [{ type: 'table', title: '', columns: [{ label: 'What' }], \
+               rows: [[{ type: 'open', text: 'To do', target: { kind: 'notifications' } }]] }] }; \
              window.fetch = (path, options) => { \
-               if (String(path).endsWith('/sections/home/screen')) return answer(list()); \
+               if (String(path).endsWith('/sections/home/screen')) return answer(door); \
+               if (String(path).endsWith('/api/v1/ui/open')) return answer(list()); \
                if (!String(path).endsWith('/api/v1/commands')) return real(path, options); \
                const id = JSON.parse(options.body).command.arguments.id; \
                window.ran.push(id); window.left = window.left.filter(x => x !== id); \
                return answer({ outcome: 'screen', screen: { title: 'Done', blocks: [{ type: 'notice', tone: 'good', title: '', text: 'Done' }] } }); }; })()",
         );
         open_window(browser, "section:home");
+        let door = "document.querySelector('#wins .wb th button')";
         let button = "document.querySelector('#wins .wb td button')";
-        browser.wait_for("the first thing to do", button);
+        let point = |browser: &mut Browser, of: &str| {
+            let at = browser.eval(&format!(
+                "(r => [r.left + r.width / 2, r.top + r.height / 2])({of}.getBoundingClientRect())"
+            ));
+            (at[0].as_f64().expect("x"), at[1].as_f64().expect("y"))
+        };
+        let ran = |browser: &mut Browser| browser.eval("window.ran.join()");
+        browser.wait_for("what leads to the list", door);
         // What opens finishes moving first: the taps go to a point.
         browser.wait_for(
             "the window at rest",
             "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)",
         );
-        let at = browser.eval(&format!(
-            "(r => [r.left + r.width / 2, r.top + r.height / 2])({button}.getBoundingClientRect())"
-        ));
-        let (x, y) = (at[0].as_f64().expect("x"), at[1].as_f64().expect("y"));
-        let ran = |browser: &mut Browser| browser.eval("window.ran.join()");
+        // The first tap leads to a view, and brings its button there.
+        let (x, y) = point(browser, door);
+        browser.tap(x, y);
+        browser.wait_for("the first thing to do", button);
+        let (x, y) = point(browser, button);
+        browser.tap(x, y);
+        assert_eq!(ran(browser), "", "a tap on what just came");
+        std::thread::sleep(Duration::from_secs(1));
         let first = Instant::now();
         browser.tap(x, y);
         browser.wait_for(
