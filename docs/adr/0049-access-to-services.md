@@ -188,6 +188,11 @@ service or app under a taken one is refused, and tells that it is taken. And
 going back to an older version leaves what is hidden from the program as it is
 now, and does not bring back a service that is gone and had a rule.
 
+**A service that is gone is not named.** Its rule may have gone with it, and
+nobody keeps that it was private. Whoever does not administer the server reads
+in the history of the settings, in their list and in the audit log the family
+of its key (`services`), as for a rule, and not its id.
+
 **The text of a rule is for operators who are people.** A rule names people and
 what is private to them. As with the roster (ADR 44), only an operator signed in
 as a person reads a change of `access.*` or `people.*`, in the audit log and in

@@ -361,10 +361,10 @@ impl crate::settings::Apply for Kept {
 /// A lab without rules, where `ops` changed `cluster` in Settings, and added
 /// `diary` for ana alone and took it out again: its rule went with it.
 async fn once_private() -> Arc<Service> {
-    use crate::settings::{Edit, Policy, Settings};
-    use paapeos_core::api::settings::ServiceRequest;
+    use crate::settings::{Edit, Settings};
+    use paapeos_core::settings::{Policy, ServiceRequest};
     let store = Arc::new(paapeos_store::MemoryStore::default());
-    let file = "[[services]]\nid = \"cluster\"\nadapter = \"web\"\nurl = \"http://192.0.2.7\"\n";
+    let file = "[[services]]\nid = \"cluster\"\nadapter = \"web\"\nurl = \"http://192.0.2.7\"\n[people.ana]\nrole = \"viewer\"\n";
     let settings = Settings::new(
         store.clone(),
         store.clone(),
