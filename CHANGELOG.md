@@ -13,8 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A rule of access says who may act on a service, whatever their role** ([#111](https://github.com/Mpaape/paapeos/issues/111), [ADR 49](docs/adr/0049-access-to-services.md#what-operate-means-for-whom-the-role-does-not-act)): somebody granted `operate` on one service acts there without becoming an operator, a member too. It covers restarting its workloads, a DNS filter or a way in, the smart home's lights (never its locks), declaring and applying its reach, an image generator, updates of what it runs, and an installed app's own actions, besides asking for titles, watching on a player and waking a gaming computer, which it covered already. The buttons on the screens say the same as the call. Without a rule nothing changes ([how to](docs/how-to/manage-people.md#choose-what-they-may-use)).
+- `media_watch` can be tried first (`dry_run`): it says whether it would be allowed and whether the player is there, and plays nothing.
 - **The television application has a new home** ([#121](https://github.com/Mpaape/paapeos/issues/121)): the title to go on with presented large, and shelves of what was begun, what is new and each library, with the pictures of your media server. A bar on top leads to Home, each library by its own name, Search and More (Apps, Activity, System, Diagnosis). A series is one page with its seasons and episodes, what was watched of them and the episode that comes next. A server without the new answers keeps the home of before.
 - The television package no longer holds covers or a private catalogue: the `tv-artwork` and `tv-libraries` blocks in the page are not read any more. Pictures come from the server.
+- **Breaking (Rust API):** `Service::may_act_on_network` and `Service::may_change_reach` take the service asked about ([#111](https://github.com/Mpaape/paapeos/issues/111)).
+
+### Security
+
+- **Look over your rules of access before upgrading** ([#111](https://github.com/Mpaape/paapeos/issues/111)): one that already says `operate` for a member or a viewer, or for the household, gave them no more than their role until now, and lets them act on that service from this version on. Write `read` where that is all you mean. A service added in Settings says `operate` for whoever added it.
+- An operator whose grant is limited to some capabilities of a service (`only`) no longer declares or applies that service's reach, and one granted only `read` on a service is no longer offered to postpone, skip, pin or restore the updates of what it runs; the calls were refused already ([#111](https://github.com/Mpaape/paapeos/issues/111)).
 
 ## [0.14.0] - 2026-12-22
 

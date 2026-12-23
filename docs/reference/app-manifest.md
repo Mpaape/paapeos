@@ -177,7 +177,7 @@ At most 32.
 | `audit.verb` | yes | Dotted lowercase words (`bill.mark_paid`), at most 64 bytes. Recorded as `app.<app id>.<verb>`. |
 | `audit.target` | no | What it acts on, with `{param}` placeholders; 1 to 200 characters. |
 | `danger` | no | Drawn as a destructive button. |
-| `audience` | no | `member`, `viewer` or `operator` (when absent). It only narrows: an action is carried out for an operator only, who must also be in the app's audience. |
+| `audience` | no | `member`, `viewer` or `operator` (when absent). It only narrows: an action is carried out for an operator, who must also be in the app's audience, or for whom a rule of [`[access]`](configuration.md#access) grants `operate` on the app, which replaces both audiences. |
 | `params` | no | At most 8. |
 
 `[[actions.params]]`:

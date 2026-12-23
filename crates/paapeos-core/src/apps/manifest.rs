@@ -417,7 +417,8 @@ pub struct ActionDeclaration {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<Param>,
     /// Who sees it (ADR 22): `operator` when absent. It only narrows: an
-    /// action is only ever carried out for an operator ([`Self::role`]).
+    /// action is only ever carried out for an operator ([`Self::role`]), or
+    /// for whom a rule lets operate the app (ADR 49), whatever this says.
     #[serde(default = "operators")]
     pub audience: crate::model::Audience,
 }

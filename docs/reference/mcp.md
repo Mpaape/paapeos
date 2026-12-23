@@ -145,6 +145,13 @@ something is no action of the catalog.
   with what the use case answered when it answered (the refused restart's
   audit event) and the operation.
 
+Where the table says operators, a rule of [`[access]`](configuration.md#access)
+that grants `operate` on the one service the call is about does as well, and one
+that grants less refuses an operator
+([which actions](../adr/0049-access-to-services.md#what-operate-means-for-whom-the-role-does-not-act)).
+The list is the server's, not cut to what each caller may run; a member's
+program is still offered only the tools shown to members.
+
 | Tool | Title | Does |
 |---|---|---|
 | `restart_workload` | Restart a workload | Rolling restart of a cluster workload: `namespace`, `kind` (`Deployment`, `StatefulSet` or `DaemonSet`), `name`; `dry_run`. The operation is `running` until every replica is ready again, then `succeeded`; `failed` if not within 10 minutes. |
@@ -169,7 +176,7 @@ something is no action of the catalog.
 | `studio_video_submit` | Start a video job | `POST /api/v1/studio/videos`: `preset`, `source` (`bundle`, `file`), `start_ms`, `end_ms`, `at_ms`. A task of the pool: operators; audited. |
 | `studio_build` | Build a game project | `POST /api/v1/studio/games/{project}/builds`: `project`, `export`, `commit` (full id). A task of the pool: operators; audited. |
 | `home_act` | Act on a smart-home device | `POST /api/v1/home/actions`: `device`, `action`, `value`, `confirm`. Operators; only what `[home] allow` names; what opens the house also needs `confirm`; audited. |
-| `media_watch` | Watch on a player | `POST /api/v1/media/catalog/{source}/watch`, on another device: `source`, `item`, `player` (as `GET /api/v1/media/players` lists it), `resume`. Operators, or whom a rule grants `operate` on the source; looks for the player for 25 seconds; audited and limited. |
+| `media_watch` | Watch on a player | `POST /api/v1/media/catalog/{source}/watch`, on another device: `source`, `item`, `player` (as `GET /api/v1/media/players` lists it), `resume`. Operators, or whom a rule grants `operate` on the source; looks for the player for 25 seconds; audited and limited. With `dry_run`, whether it would be allowed and whether the player is there now. |
 | `gaming_wake` | Wake a gaming computer | `computer`. Sends the magic packet and waits for the streaming service. Operators, or a person `[access]` lets act on it; audited. |
 | `gaming_wake_cancel` | Stop waiting for a computer | `computer`. The wake-up fails as cancelled; a packet already sent cannot be withdrawn. Audited. |
 | `messages_read` | Mark a conversation read | `POST /api/v1/messages/{inbox}/read`: `inbox`, `conversation`, `message`. Audited without content. |
