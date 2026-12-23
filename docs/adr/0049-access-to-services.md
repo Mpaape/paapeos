@@ -137,6 +137,7 @@ action out, by a dry run and by the screen that offers its button:
 | `updates_apply`, `_postpone`, `_skip`, `_pin`, `_auto`, `_restore` | the service that runs the image | `cluster` |
 | `media_watch` | its `source` | `media` |
 | `gaming_wake`, `gaming_wake_cancel` | the computer | `gaming-computers` |
+| `games_send` | the television, by a rule of `[access.televisions]`; whoever it is signed in as always may ([ADR 50](0050-playing-games.md)) | none |
 | an installed app's own actions | the app | an app has none; the rule replaces the audience of the app and of the action |
 
 Every other action is about no single service and keeps its role: people,

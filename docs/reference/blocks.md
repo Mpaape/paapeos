@@ -677,6 +677,7 @@ never writes a route.
 | `study_review` | `deck: u64`, `card: u64?` | Reviewing: the next due card's front; with `card`, its answer and the grades. | `/study/decks/{deck}/review[?card=]` |
 | `game_library` | `search: String?`, `platform: String?`, `favourites: bool`, `playable: bool`, `offset: u64?` | The games of the libraries that match, for whom the Games section is shown to ([ADR 50](../adr/0050-playing-games.md)). | `/games/library[?search=&platform=&favourites=true&playable=true&offset=]` |
 | `converter` | `converter: String` | One video converter, for whom the Games section is shown to: what it says of itself, its consoles and, for an operator, its settings ([ADR 61](../adr/0061-consoles-through-a-converter.md)). | `/games/converters/{converter}` |
+| `game_send` | `source: String`, `game: u64?`, `app: usize?` | One game of a library or one application of a gaming computer: this device, a button for each television the reader may send it to, and what became of the last time ([ADR 50](../adr/0050-playing-games.md)). | `/games/send?source=[&game=&app=]` |
 | `file_search` | `q: String`, `source: String?` | What the reader's sources of files hold by that name, in one source when named ([ADR 36](../adr/0036-files.md)). | `/files/search[?q=&source=]` |
 | `updates` | none | The updates of the lab: what is old or vulnerable and what is planned ([ADR 34](../adr/0034-updates.md)). | `/updates` |
 | `outbox` | `state: String?` | The outbox of communications, filtered by state. | `/outbox[?state=]` |

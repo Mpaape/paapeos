@@ -302,9 +302,10 @@ With games or gaming computers on the server
 ends with a row of the games the library can play and of the computers. A
 server without them, or that shows this account none, has neither.
 
-The place presents a favourite large (else what was added lately), then
-where to play, the favourites and the library, with the covers the server
-holds. The library asks for more as you near the end of the row, up to 180
+The place presents what was played last large (else a favourite, else what
+was added lately), then the row **Continue playing**, where to play, the
+favourites and the library, with the covers the server holds. The home has
+**Continue playing** beside **Continue watching**. The library asks for more as you near the end of the row, up to 180
 games; its last tile then leads to **Search**, which finds a game of the
 library by its name, whether or not it is in the row.
 
@@ -316,6 +317,13 @@ to choose with the television's remote: paapeOS does not switch it. Going back
 meanwhile does not stop the change. Only an operator chooses a console: on a
 television signed in with another role the tile says whom to ask, and nothing
 is sent.
+
+**A game sent from a telephone**
+([how to](play-games.md#send-a-game-to-the-television)) is asked about over
+what is on the screen: who sent it, what it is, **Not now** and **Play**. The
+television looks for one every five seconds while it is signed in and nothing
+plays, opens or is being typed; a film is never interrupted. Return is "not
+now".
 
 Name the application that plays a computer's stream when you pack
 (`pack` and `pack-android` alike), by the television's own id for it:

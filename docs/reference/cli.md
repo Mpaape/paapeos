@@ -527,6 +527,8 @@ paapeos games --playable --offset 30
 
 `paapeos games computers` lists the gaming computers instead: off (nothing answers), free or busy, and the apps declared on each; `--json` prints `GET /api/v1/games/computers`. To wake one, or to stop waiting for it, run the action: `paapeos actions run gaming_wake computer=tower --wait` and `paapeos actions run gaming_wake_cancel computer=tower`. Stopping the wait does not withdraw a wake-up packet already sent.
 
+`paapeos games televisions` lists the televisions you may send a game to, with the id of each. Send one with `paapeos actions run games_send source=ID television=ID` and `game=N` of a library or `app=N` of a computer: the television asks on its screen first, and `--wait` prints what became of it.
+
 `paapeos games` also lists the consoles behind a video converter ([adapter](adapters.md#gbs-control)), with the input to choose on the television. An operator chooses one and changes how it is drawn with actions: `paapeos actions run consoles_select converter=converter console=console-1`, `paapeos actions run consoles_set converter=converter setting=scanlines value=on` and `paapeos actions run consoles_restore converter=converter`.
 
 ### `paapeos projects [list|show]`
