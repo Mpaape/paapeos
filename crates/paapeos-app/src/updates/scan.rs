@@ -2,7 +2,7 @@
 
 use super::{indexes, Looked, Updates, SCAN_KEY};
 use paapeos_core::updates::index::Fit;
-use paapeos_core::updates::packages::PackageReport;
+use paapeos_core::updates::packages::{PackageReport, NOTHING_WAITS};
 use paapeos_core::updates::policy::{Candidate, Decision, When, Why};
 use paapeos_core::updates::ports::PackageQuery;
 use paapeos_core::updates::slots;
@@ -428,6 +428,13 @@ impl Updates {
                     );
                 }
                 let pending: Vec<_> = report.pending.iter().filter(|p| p.security).collect();
+                // Empty where the machine's administrator allows nothing, or
+                // where asking would find nothing to install.
+                let target = if report.can_apply && report.runs() != NOTHING_WAITS {
+                    NOTHING_WAITS.to_string()
+                } else {
+                    String::new()
+                };
                 let fixable: Vec<String> = status
                     .advisories
                     .iter()
@@ -440,7 +447,7 @@ impl Updates {
                     status.candidate = Some(Candidate {
                         class: ChangeClass::Patch,
                         version: format!("{} fixed versions", fixable.len()),
-                        target: String::new(),
+                        target,
                         beyond: None,
                         server: None,
                     });
@@ -449,7 +456,7 @@ impl Updates {
                     status.candidate = Some(Candidate {
                         class: ChangeClass::Patch,
                         version: format!("{} security updates", pending.len()),
-                        target: String::new(),
+                        target,
                         beyond: None,
                         server: None,
                     });

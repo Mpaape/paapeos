@@ -126,6 +126,10 @@ pub struct RunOptions {
     /// How far the owner lets the agent ask for upgrades (ADR 53): what the
     /// installed root helper takes.
     pub upgrades: UpgradeMode,
+    /// Where the root helper that installs the system's security updates
+    /// writes how it ended (ADR 56), when the machine's administrator
+    /// installed it.
+    pub security_updates: Option<PathBuf>,
 }
 
 impl Default for RunOptions {
@@ -139,6 +143,7 @@ impl Default for RunOptions {
             log_buffer_bytes: crate::logs::PENDING_DEFAULT_BYTES,
             load: crate::facts::Load::Measured,
             upgrades: UpgradeMode::Off,
+            security_updates: None,
         }
     }
 }
@@ -326,8 +331,11 @@ pub async fn agent(
         .with_context(|| format!("cannot create {}", paths.root().display()))?;
     warn_if_plain(&state.server);
     let executors = executors(&options.engines, options.grace).await;
-    let registration =
+    let mut registration =
         facts::registration(&announce(state), executors.runners(), &paths.work_dir());
+    if let Some(report) = &mut registration.packages {
+        report.can_apply = options.security_updates.is_some();
+    }
     registration.validate().map_err(|error| {
         anyhow::anyhow!("this machine cannot be described to the pool: {error}")
     })?;
@@ -352,6 +360,7 @@ pub async fn agent(
         hidden: vec![state.credential.clone()],
         load: options.load,
         upgrades: options.upgrades,
+        security_updates: options.security_updates,
     })
 }
 

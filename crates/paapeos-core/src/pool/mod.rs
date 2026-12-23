@@ -55,6 +55,7 @@ mod capacity;
 mod install;
 pub mod lifecycle;
 mod machine;
+mod maintenance;
 mod policy;
 mod records;
 mod schedule;
@@ -86,6 +87,7 @@ pub use machine::{
     Gpu, InterfaceAddress, Limit, Machine, MachineId, Origin, Os, OsError, Platform, Power,
     Registration, Resting, Runner, RunnerKind, Sample, StaleSample, Usage,
 };
+pub use maintenance::{MaintenanceReport, MaintenanceState};
 pub use policy::{
     OnBattery, PhoneUse, PolicyError, PoolSettings, PowerScope, PowerSettings, Profile,
 };
