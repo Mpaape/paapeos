@@ -60,7 +60,9 @@ Without the worker files the original browser transport remains available.
 On first launch, approve the displayed code on the server's `/device` page.
 Reopening the application resumes a pending approval until the code expires.
 If the server has reached its limit of pending requests, the television
-waits a minute before trying again. Return leaves the sign-in screen.
+waits a minute before trying again. Return there leaves the application, on
+the second press; opened from [this television](#this-television), it goes
+back to it.
 
 For playback, choose a library in the bar and a title, as
 [watching a title](#watch-a-title) says. The player inside paapeOS needs a
@@ -131,8 +133,9 @@ the server with the device's credential, in groups; the package holds none.
 A title without a picture shows its name in its place.
 
 The bar on top names the places: Home, the first four libraries by their own
-names, Requests (when the server follows them) and Search. With more than four
-libraries, **Library** comes after them and shows them all. Up from the first
+names, Requests (when the server follows them) and Search. With more libraries
+than fit beside the other places, two to four are named and **Library** comes
+after them and shows them all. Up from the first
 row reaches the bar, down goes back to where focus was. The place you are in
 is underlined. A place your account may not open is not there.
 
@@ -160,7 +163,9 @@ the application shows it) and the version. **Sign out of this television**
 asks first, and starts at **Stay**. Signing out forgets the credential on the
 television at once and ends its session on the server. When the server does
 not end it, the television says so: remove it under Devices, in the shell or
-the portal. Then the television shows a new code, for whoever signs in next.
+the portal. Then the television shows a new code, for whoever signs in next,
+and nothing of what was searched for before. With nobody signed in, the gear
+says so and offers **Sign in**.
 
 ## Watch a title
 
@@ -176,7 +181,7 @@ television. Some versions of the application accept the command and play
 nothing: then the screen says that the application **is open: choose the title
 there**, and so does the phone or the assistant that asked for it. When the
 player refuses at once, the application is not opened and the screen says so,
-with **Play here** and **Return**.
+with **Return** and, where it can, **Play here**.
 
 You may have to do this once, in the media server's application:
 
@@ -190,13 +195,16 @@ could be this television, paapeOS asks which one it is, even when it knows
 only one: it could be in another room. The answer is remembered on this
 television once a title played there, and forgotten when one does not, so the
 question may come back.
-The server keeps this for ten minutes: back after a whole film, the screen
-only says that the application was opened.
+The server keeps this for ten minutes: back after a whole film, paapeOS is on
+the page the film was chosen from.
 
 The player inside paapeOS is used when there is no application for this
 kind of television (a browser, for instance), when it is not installed, or
-when the television refuses to open it; the screen says which. **Play here**
-chooses it at any time.
+when the television refuses to open it; the screen says which once the film
+plays. **Play here** chooses it at any time. It needs the house at an HTTPS
+address and a player of the television's own or a browser's, so an Android
+television does not offer it. Where a film plays in neither, one sentence says
+what to do, as installing the application.
 
 Seen on a real Samsung television (Tizen 8.0, December 2026): the application
 opens by the identifier the server gives and appears as a player about six
@@ -228,7 +236,8 @@ the original files.
 With a request service configured, choose Search in the bar. Focus starts on
 the first letter; the answers come at the right as you write, the best one
 large and the others under it, each saying whether it is in the house, on its
-way or can be asked for. Right from the letters reaches them, left goes back.
+way or can be asked for. One that is in the house opens on its own page.
+Right from the letters reaches them, left goes back.
 To write with the television's own keyboard, choose the field over the
 letters. Choosing **Request** shows the title once more with Cancel first:
 confirming a series requests every season. The server checks availability
@@ -326,7 +335,7 @@ the last check opens the other application by intent.
 show what was asked for: asked, approved, searching, downloading with its
 percentage and the time left, or why it does not move. The place asks again
 every 20 seconds while it is open. Choosing a card that is stuck shows the
-manager's own sentence; one that arrived opens the title. When something
+why, and what can be done; one that arrived opens the title. When something
 arrives the television says so once, and remembers that it did. A server
 without this route shows neither the entry nor the row.
 

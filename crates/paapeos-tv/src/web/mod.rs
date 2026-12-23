@@ -345,9 +345,12 @@ impl App {
         let requests = follow::offered() && self.account.may_open(Entry::Requests);
         let others = usize::from(games) + usize::from(requests);
         let named = nav::named(self.libraries.len(), others);
+        let nobody = self.account.who().is_some_and(Whoami::nobody);
         for entry in self.account.bar() {
             match entry {
-                Entry::Library if self.nothing_to_watch => {}
+                // Nor is there any library to open before somebody signs in.
+                Entry::Library
+                    if self.nothing_to_watch || (nobody && self.libraries.is_empty()) => {}
                 Entry::Library if !self.libraries.is_empty() => {
                     for library in self.libraries.iter().take(named) {
                         let tab = Tab {
