@@ -76,9 +76,16 @@ fn headline(tx: &Texts, filters: &[FilterView]) -> (String, Health) {
 /// resume buttons on the rows.
 #[must_use]
 pub fn filters(tx: &Texts, filters: &[FilterView], may_act: bool) -> Vec<Block> {
+    filters_by(tx, filters, &|_| may_act)
+}
+
+/// [`filters`], with the button only on the rows of the filters, by id, that
+/// `acts` says the reader acts on (ADR 49).
+fn filters_by(tx: &Texts, filters: &[FilterView], acts: &dyn Fn(&str) -> bool) -> Vec<Block> {
     if filters.is_empty() {
         return Vec::new();
     }
+    let may_act = filters.iter().any(|filter| acts(&filter.id));
     let (headline, health) = headline(tx, filters);
     let ready: Vec<_> = filters.iter().filter_map(|f| f.status.ready()).collect();
     let queries: u64 = ready.iter().map(|status| status.queries).sum();
@@ -137,7 +144,9 @@ pub fn filters(tx: &Texts, filters: &[FilterView], may_act: bool) -> Vec<Block> 
                     row.push(state);
                     row.push(Cell::text(status.queries.to_string()));
                     row.push(Cell::text(percent(status.blocked_percent())));
-                    if may_act {
+                    if may_act && !acts(&filter.id) {
+                        row.push(Cell::Empty);
+                    } else if may_act {
                         let (label, act) = if status.protection == Protection::On {
                             (
                                 tx.t("network.pause")
@@ -211,7 +220,17 @@ pub fn services(
     access_views: &[paapeos_core::network::AccessView],
     may_act: bool,
 ) -> Vec<Block> {
-    let mut blocks = filters(tx, filter_views, may_act);
+    services_by(tx, filter_views, access_views, &|_| may_act)
+}
+
+/// [`services`], with the buttons of the filters `acts` says, by id.
+pub(crate) fn services_by(
+    tx: &Texts,
+    filter_views: &[FilterView],
+    access_views: &[paapeos_core::network::AccessView],
+    acts: &dyn Fn(&str) -> bool,
+) -> Vec<Block> {
+    let mut blocks = filters_by(tx, filter_views, acts);
     if access_views.is_empty() {
         return blocks;
     }

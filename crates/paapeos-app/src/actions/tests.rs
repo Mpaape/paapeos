@@ -350,6 +350,101 @@ async fn a_restart_not_ready_in_time_fails_and_one_nobody_can_see_is_uncertain()
     assert_eq!(blind.restarts(), 1);
 }
 
+/// What a rule grants on one source of workloads is that source's: whom it
+/// names acts there whatever their role, or does not whatever their role.
+#[tokio::test]
+async fn a_rule_says_who_restarts_the_workloads_of_a_source() {
+    let (web, edge) = (Arc::new(Counting::default()), Arc::new(Counting::default()));
+    let store = Arc::new(MemoryStore::default());
+    let providers = Providers {
+        cluster: ["cluster", "edge"]
+            .map(|id| Sourced::new(id, Rolling::new(&[(1, 1)]) as Arc<dyn ClusterProvider>))
+            .into(),
+        control: vec![
+            Sourced::new("cluster", web.clone()),
+            Sourced::new("edge", edge.clone()),
+        ],
+        ..Providers::default()
+    };
+    let scopes = ["cluster", "edge"].map(|id| (id.to_string(), vec!["web".to_string()]));
+    let rules = "[services.cluster.people]\n\
+         ana = \"operate\"\nbo = \"read\"\nop = \"read\"\ncy = \"none\"\n\
+         eva = { may = \"operate\", only = [\"media\"] }\n";
+    let house = Arc::new(
+        Service::new(providers, Vec::new(), Duration::from_millis(500))
+            .with_actions(Actions {
+                allowed_scopes: scopes.into(),
+                ..Actions::default()
+            })
+            .with_audit(store.clone())
+            .with_access(toml::from_str(rules).unwrap()),
+    );
+    let operator = Some("role operator");
+    for (name, role, source, needs) in [
+        ("ana", Role::Member, "cluster", None),
+        ("ana", Role::Viewer, "cluster", None),
+        ("ana", Role::Member, "edge", operator),
+        ("ana", Role::Viewer, "edge", operator),
+        ("ana", Role::Member, "never", operator),
+        ("bo", Role::Member, "cluster", Some("[access]")),
+        // Its media is not the workload behind it.
+        ("eva", Role::Member, "cluster", operator),
+        ("op", Role::Operator, "cluster", Some("[access]")),
+        ("op", Role::Operator, "edge", None),
+        // Hidden: the answer of one that was never there.
+        ("cy", Role::Member, "cluster", operator),
+        (
+            "cy",
+            Role::Operator,
+            "cluster",
+            Some("[actions.allowed_scopes]"),
+        ),
+        (
+            "cy",
+            Role::Operator,
+            "never",
+            Some("[actions.allowed_scopes]"),
+        ),
+    ] {
+        let who = person(name, role);
+        let asker = Asker::person(who.clone());
+        let subject = paapeos_core::access::Subject::person(&who);
+        let view = house.viewed(&house.visible_to(&subject));
+        let what = format!("{name} {role:?} {source}");
+        assert_eq!(
+            view.may_restart(Some(&who), source, "web"),
+            needs.is_none(),
+            "the button of {what}"
+        );
+        for dry_run in [true, false] {
+            let before = (*web.0.lock().unwrap(), *edge.0.lock().unwrap());
+            let mut request = restart_args();
+            request.arguments.insert("source".into(), json!(source));
+            request.dry_run = dry_run;
+            let called = view.call(&asker, RESTART, request, None, "en").await;
+            let after = (*web.0.lock().unwrap(), *edge.0.lock().unwrap());
+            match called {
+                Ok(_) => assert_eq!(needs, None, "{what}"),
+                Err(error) => {
+                    assert!(needs.is_some(), "{what}: {error:?}");
+                    assert_eq!(error.body.needs.as_deref(), needs, "{what}");
+                }
+            }
+            let ran = u32::from(needs.is_none() && !dry_run);
+            let expected = match source {
+                "cluster" => (before.0 + ran, before.1),
+                _ => (before.0, before.1 + ran),
+            };
+            assert_eq!(after, expected, "{what}, tried: {dry_run}");
+        }
+        if needs.is_some() {
+            let last = store.recent(1).await.unwrap().remove(0);
+            assert_eq!(last.actor, name);
+            assert!(matches!(last.outcome, AuditOutcome::Refused(_)), "{last:?}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn the_same_idempotency_key_restarts_once() {
     let lab = lab(Some(Rolling::new(&[(1, 1)])), 5_000);

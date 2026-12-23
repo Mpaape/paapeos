@@ -376,7 +376,7 @@ the kind: 3 for `unauthorized`, `forbidden` and `not_granted`, 4 for
 
 ### `paapeos login [--device | --prompt]`
 
-Saves the server's address and a credential in the configuration file (mode 600). Any other token setting in the file is removed.
+Saves the server's address and a credential in the configuration file (mode 600). Any other token setting in the file is removed. A certificate authority given with `--ca-cert` or `PAAPEOS_CA_CERT` is saved too, as an absolute path in `ca_cert`, so that the commands that follow trust the same server.
 
 **Approved from another device.** In a terminal, when no token is given, `paapeos login` asks the server for a code and shows it with the address to approve it, then waits:
 
@@ -514,6 +514,8 @@ paapeos games --playable --offset 30
 ```
 
 `paapeos games computers` lists the gaming computers instead: off (nothing answers), free or busy, and the apps declared on each; `--json` prints `GET /api/v1/games/computers`. To wake one, or to stop waiting for it, run the action: `paapeos actions run gaming_wake computer=tower --wait` and `paapeos actions run gaming_wake_cancel computer=tower`. Stopping the wait does not withdraw a wake-up packet already sent.
+
+`paapeos games` also lists the consoles behind a video converter ([adapter](adapters.md#gbs-control)), with the input to choose on the television. An operator chooses one and changes how it is drawn with actions: `paapeos actions run consoles_select converter=converter console=console-1`, `paapeos actions run consoles_set converter=converter setting=scanlines value=on` and `paapeos actions run consoles_restore converter=converter`.
 
 ### `paapeos projects [list|show]`
 
@@ -673,12 +675,12 @@ Your own bash or zsh, set up by settings. Needs no server. See [make the termina
 - `paapeos shell alias <name> [command]`: a short name; without a command, forgets it.
 - `paapeos shell init <bash|zsh>`: prints what the shell evaluates.
 
-### `paapeos tv pack --module <dir> [--server URL] [--ca-certificate PEM] [--probe-media URL] [--probe-app ID]`
+### `paapeos tv pack --module <dir> [--server URL] [--ca-certificate PEM] [--probe-media URL] [--probe-app ID] [--stream-app ID]`
 
 Makes the web package (`.wgt`) of the television prototype
 ([ADR 38](../adr/0038-television-client-on-tizen.md)), without a server.
 `paapeos tv pack-android --module <dir> [--server URL] [--probe-media URL]
-[--probe-app ID] [--package ID] [--sdk DIR] [--keystore FILE --key-alias ALIAS]`
+[--probe-app ID] [--stream-app ID] [--package ID] [--sdk DIR] [--keystore FILE --key-alias ALIAS]`
 makes the Android TV application (`.apk`) instead
 ([ADR 46](../adr/0046-television-client-on-android-tv.md)): the same page
 and module in a WebView host with a leanback entry, compiled, dexed and
@@ -696,7 +698,9 @@ paapeos tv pack --module dist --out paapeos-tv.wgt \
 (by default `crates/paapeos-tv/app`) holds the page, the manifest and the
 style sheet. The server's address and what the diagnosis page tries are
 written into the package's copy of the page, and the manifest lets the
-application reach those origins and no other. `--package-id` sets the
+application reach those origins and no other. `--stream-app` is the id of the
+application this television plays a gaming computer's stream with
+([the games](../how-to/try-the-tv-prototype.md#games)). `--package-id` sets the
 television's name for it (ten letters or digits). The same files give the
 same bytes. Sign the package in place with `paapeos tv sign --profile NAME FILE`,
 then install it on the selected connected television with

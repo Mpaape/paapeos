@@ -7,7 +7,8 @@
 //! button):
 //!
 //! 1. the action is looked up and its arguments checked against its spec;
-//! 2. a dry run checks the caller's role and says what would happen,
+//! 2. a dry run checks that the caller may (a rule of access on the service
+//!    the call is about, or their role: ADR 49) and says what would happen,
 //!    storing nothing;
 //! 3. otherwise an [`Operation`] is written down (`requested`), or the one
 //!    the caller's `Idempotency-Key` started is answered, and nothing runs
@@ -18,7 +19,7 @@
 //! 5. an action that goes on after it returned is followed: a restart is
 //!    `running` until every replica of the workload is ready again.
 //!
-//! The use cases keep their role checks, throttles and audit: the catalog
+//! The use cases keep their access checks, throttles and audit: the catalog
 //! adds none of its own on top of a run, and takes none away.
 
 // An envelope is a few strings; refusals are the rare path, and boxing
@@ -28,6 +29,7 @@
 pub mod catalog;
 mod media_calls;
 pub mod operations;
+pub(crate) mod resource;
 mod security_calls;
 mod settings_calls;
 mod tagging;
@@ -39,6 +41,7 @@ pub use operations::{Begun, Operations};
 pub(crate) use tagging::current as operation_now;
 pub use tagging::{tagged, within};
 
+use crate::access::Decision;
 use crate::{ActionError, Service};
 use catalog::*;
 use paapeos_core::api::actions::{
@@ -50,6 +53,7 @@ use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, WorkloadKin
 use paapeos_core::people::Asker;
 use paapeos_core::ports::{AuditLog, ClusterProvider};
 use paapeos_core::presentation::i18n::Lang;
+use paapeos_core::service::Capability;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -375,6 +379,27 @@ struct ComputerArgument {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SelectArguments {
+    converter: String,
+    console: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetArguments {
+    converter: String,
+    setting: String,
+    value: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConverterArgument {
+    converter: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TaskArgument {
     task: u64,
 }
@@ -465,6 +490,19 @@ struct WatchArguments {
     resume: Option<bool>,
 }
 
+impl WatchArguments {
+    fn parts(self) -> (String, crate::media_watch::WatchRequest) {
+        let request = crate::media_watch::WatchRequest {
+            item: self.item,
+            player: Some(self.player),
+            own: false,
+            platform: None,
+            resume: self.resume.unwrap_or(true),
+        };
+        (self.source, request)
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DeliveryArgument {
@@ -533,6 +571,8 @@ impl Service {
                 .any(|provider| provider.subtitle_id().is_some())
         } else if id.starts_with("gaming_") {
             !self.providers.gaming.is_empty()
+        } else if id.starts_with("consoles_") {
+            !self.providers.converters.is_empty()
         } else if id.starts_with("messages_") {
             !self.providers.inboxes.is_empty()
         } else if id.starts_with("study_") {
@@ -620,19 +660,36 @@ impl Service {
                 )
                 .into());
             }
-            if actor.role < spec.role || !actor.role.may_read() {
-                return Err(ErrorBody::new(
-                    ErrorKind::Forbidden,
-                    format!("{} needs the role {}", spec.id, json_of(&spec.role)),
-                )
-                .needs(format!(
-                    "role {}",
-                    json_of(&spec.role).as_str().unwrap_or("operator")
-                ))
-                .into());
+            let resource = self.resource_of(&spec.id, &arguments);
+            let decision = match &resource {
+                Some((id, capability)) => self.may_act_on(actor, id, *capability),
+                None if actor.role < spec.role || !actor.role.may_read() => Decision::ByRole,
+                None => Decision::Allowed,
+            };
+            match decision {
+                Decision::ByRole => {
+                    return Err(ErrorBody::new(
+                        ErrorKind::Forbidden,
+                        format!("{} needs the role {}", spec.id, json_of(&spec.role)),
+                    )
+                    .needs(format!(
+                        "role {}",
+                        json_of(&spec.role).as_str().unwrap_or("operator")
+                    ))
+                    .into());
+                }
+                Decision::ByRule => {
+                    let id = resource.map(|(id, _)| id).unwrap_or_default();
+                    let reason = crate::access::only_shown(&id);
+                    return Err(ErrorBody::new(ErrorKind::Forbidden, reason)
+                        .needs("[access]")
+                        .into());
+                }
+                // One hidden from them is not there for the use case.
+                Decision::Allowed | Decision::Hidden => {}
             }
             return self
-                .dry_run(actor, &spec, arguments)
+                .dry_run(asker, actor, &spec, arguments)
                 .await
                 .map(Called::DryRun)
                 .map_err(CallError::from);
@@ -779,6 +836,9 @@ impl Service {
             MEDIA_REQUEST => self.run_media_request(actor, arguments, lang).await,
             MEDIA_SUBTITLE => self.run_media_subtitle(actor, arguments, lang).await,
             GAMING_WAKE | GAMING_WAKE_CANCEL => self.run_gaming(asker, &spec.id, arguments).await,
+            CONSOLES_SELECT | CONSOLES_SET | CONSOLES_RESTORE => {
+                self.run_consoles(asker, &spec.id, arguments).await
+            }
             id if id.starts_with("messages_") => self.run_messages(asker, id, arguments).await,
             id if id.starts_with("study_") => self.run_study(asker, id, arguments).await,
             id if id.starts_with("updates_") => self.run_updates(actor, id, arguments).await,
@@ -1022,6 +1082,7 @@ impl Service {
             .into());
         }
         let confirmed = request.confirm;
+        let decision = self.network_decision(actor, &request.action);
         let event = self
             .network_act(actor, request)
             .await
@@ -1040,10 +1101,12 @@ impl Service {
             AuditOutcome::Succeeded => ran(OperationState::Succeeded, None),
             AuditOutcome::Failed(reason) => ran(OperationState::Failed, Some(reason.clone())),
             AuditOutcome::Refused(reason) => {
-                let body = if !actor.role.may_act() {
+                let body = if decision == Decision::ByRole {
                     ErrorBody::new(ErrorKind::Forbidden, reason.clone()).needs("role operator")
                 } else if !confirmed {
                     ErrorBody::new(ErrorKind::Invalid, reason.clone()).needs("confirm")
+                } else if decision == Decision::ByRule {
+                    ErrorBody::new(ErrorKind::Forbidden, reason.clone()).needs("[access]")
                 } else {
                     ErrorBody::new(ErrorKind::Invalid, reason.clone()).needs("action")
                 };
@@ -1156,12 +1219,17 @@ impl Service {
             .home_act(asker, &request)
             .await
             .map_err(|error| self.not_carried_out(error))?;
+        let by_rule = self.providers.home.as_ref().is_some_and(|home| {
+            self.may_act_on(actor, &home.source, Some(Capability::Home)) == Decision::ByRule
+        });
         let result = Some(json_of(&answer));
         let (state, detail) = match &answer.event.outcome {
             AuditOutcome::Succeeded => (OperationState::Succeeded, None),
             AuditOutcome::Failed(reason) => (OperationState::Failed, Some(reason.clone())),
             AuditOutcome::Refused(reason) => {
-                let body = if !actor.role.may_act() {
+                let body = if by_rule {
+                    ErrorBody::new(ErrorKind::Forbidden, reason.clone()).needs("[access]")
+                } else if !actor.role.may_act() {
                     ErrorBody::new(ErrorKind::Forbidden, reason.clone()).needs("role operator")
                 } else if answer.needs_confirmation {
                     ErrorBody::new(ErrorKind::Invalid, reason.clone()).needs("confirm")
@@ -1189,42 +1257,40 @@ impl Service {
         arguments: Map<String, Value>,
         lang: &str,
     ) -> Result<Ran, Refused> {
-        use crate::media_watch::{operation_state, WatchError, WatchRequest};
-        let asked: WatchArguments = read(&arguments)?;
-        let request = WatchRequest {
-            item: asked.item,
-            player: Some(asked.player),
-            own: false,
-            platform: None,
-            resume: asked.resume.unwrap_or(true),
-        };
+        use crate::media_watch::operation_state;
+        let (source, request) = read::<WatchArguments>(&arguments)?.parts();
         let answer = self
-            .media_watch(asker, None, &asked.source, request)
+            .media_watch(asker, None, &source, request)
             .await
-            .map_err(|error| match error {
-                WatchError::Forbidden => ErrorBody::new(
-                    ErrorKind::Forbidden,
-                    "you may not play on another device from this source",
-                )
-                .needs("role operator"),
-                WatchError::Invalid(reason) => ErrorBody::new(ErrorKind::Invalid, reason),
-                WatchError::Missing => {
-                    ErrorBody::new(ErrorKind::NotFound, "no such media source").needs("source")
-                }
-                WatchError::Unsupported => ErrorBody::new(
-                    ErrorKind::NotConfigured,
-                    "this media source has no players to command",
-                )
-                .needs("source"),
-                WatchError::Upstream(error) => ErrorBody::new(ErrorKind::Failed, error.to_string()),
-                WatchError::Action(error) => self.not_carried_out(error),
-            })?;
+            .map_err(|error| self.watch_error(error))?;
         let status = answer.status();
         Ok(Ran {
             state: operation_state(&status),
             detail: Some(status.sentence(Lang::parse(lang).unwrap_or(Lang::En))),
             result: Some(json_of(&answer)),
         })
+    }
+
+    fn watch_error(&self, error: crate::media_watch::WatchError) -> ErrorBody {
+        use crate::media_watch::WatchError;
+        match error {
+            WatchError::Forbidden => ErrorBody::new(
+                ErrorKind::Forbidden,
+                "you may not play on another device from this source",
+            )
+            .needs("role operator"),
+            WatchError::Invalid(reason) => ErrorBody::new(ErrorKind::Invalid, reason),
+            WatchError::Missing => {
+                ErrorBody::new(ErrorKind::NotFound, "no such media source").needs("source")
+            }
+            WatchError::Unsupported => ErrorBody::new(
+                ErrorKind::NotConfigured,
+                "this media source has no players to command",
+            )
+            .needs("source"),
+            WatchError::Upstream(error) => ErrorBody::new(ErrorKind::Failed, error.to_string()),
+            WatchError::Action(error) => self.not_carried_out(error),
+        }
     }
 
     /// Wakes a gaming computer, or stops waiting for it (ADR 50): the use
@@ -1255,6 +1321,64 @@ impl Service {
             AuditOutcome::Succeeded => (
                 OperationState::Succeeded,
                 Some(crate::gaming::CANCELLED.to_string()),
+            ),
+            AuditOutcome::Failed(reason) => (OperationState::Failed, Some(reason.clone())),
+            AuditOutcome::Refused(reason) => {
+                let (kind, needs) = answer.refusal.unwrap_or((ErrorKind::Forbidden, ""));
+                let body = ErrorBody::new(kind, reason.clone());
+                let body = if needs.is_empty() {
+                    body
+                } else {
+                    body.needs(needs)
+                };
+                return Err(Refused { body, result });
+            }
+            _ => (OperationState::Uncertain, None),
+        };
+        Ok(Ran {
+            state,
+            detail,
+            result,
+        })
+    }
+
+    /// Changes a video converter (ADR 61): the use case decides who may,
+    /// audits, and puts back what fails half-way.
+    async fn run_consoles(
+        &self,
+        asker: &Asker,
+        id: &str,
+        arguments: Map<String, Value>,
+    ) -> Result<Ran, Refused> {
+        use crate::consoles::ConsolesChange;
+        let answer = match id {
+            CONSOLES_SELECT => {
+                let asked: SelectArguments = read(&arguments)?;
+                let change = ConsolesChange::Select(&asked.console);
+                self.consoles_change(asker, &asked.converter, change).await
+            }
+            CONSOLES_SET => {
+                let asked: SetArguments = read(&arguments)?;
+                let change = ConsolesChange::Set(&asked.setting, &asked.value);
+                self.consoles_change(asker, &asked.converter, change).await
+            }
+            _ => {
+                let asked: ConverterArgument = read(&arguments)?;
+                self.consoles_change(asker, &asked.converter, ConsolesChange::Restore)
+                    .await
+            }
+        }
+        .map_err(|error| self.not_carried_out(error))?;
+        let result = Some(json_of(&answer));
+        let (state, detail) = match &answer.event.outcome {
+            AuditOutcome::Succeeded => (
+                OperationState::Succeeded,
+                answer.console.as_ref().map(|console| {
+                    format!(
+                        "{} is ready: choose {} on the television",
+                        console.name, console.input
+                    )
+                }),
             ),
             AuditOutcome::Failed(reason) => (OperationState::Failed, Some(reason.clone())),
             AuditOutcome::Refused(reason) => {
@@ -1358,6 +1482,7 @@ impl Service {
     /// What `spec` would do with `arguments`, changing nothing.
     async fn dry_run(
         &self,
+        asker: &Asker,
         actor: &Principal,
         spec: &ActionSpec,
         arguments: Map<String, Value>,
@@ -1365,6 +1490,28 @@ impl Service {
         match spec.id.as_str() {
             id if is_settings(id) => self.settings_dry_run(actor, id, &arguments).await,
             EXPOSURE_APPLY => self.exposure_dry_run(actor, &arguments).await,
+            MEDIA_WATCH => {
+                let (source, request) = read::<WatchArguments>(&arguments)?.parts();
+                let there = self
+                    .would_watch(asker, &source, &request)
+                    .await
+                    .map_err(|error| self.watch_error(error))?;
+                let there = if there {
+                    "is there now"
+                } else {
+                    "is not there now, and would be waited for a short while"
+                };
+                let player = quoted(request.player.as_deref().unwrap_or_default(), 200);
+                Ok(DryRun {
+                    action: spec.id.clone(),
+                    dry_run: true,
+                    would_run: true,
+                    reason: format!(
+                        "it would tell the player \"{player}\" to play the title, interrupting what it shows: the player {there}"
+                    ),
+                    plan: None,
+                })
+            }
             RESTART => {
                 let restart: RestartArguments = read(&arguments)?;
                 let (kind, workload) = restart.parts()?;

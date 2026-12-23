@@ -158,6 +158,101 @@ async fn a_viewer_a_bad_parameter_and_an_unknown_workflow_are_refused_and_record
         .all(|e| matches!(e.outcome, AuditOutcome::Refused(_))));
 }
 
+/// A rule on a generator says who runs the workflows of that one.
+#[tokio::test]
+async fn a_rule_says_who_generates_with_a_generator() {
+    use paapeos_core::access::Subject;
+    let (service, first, store) = lab();
+    let second = Arc::new(Generator::default());
+    let mut service = service.with_action_limit(crate::ActionLimit {
+        burst: 100,
+        window: Duration::from_secs(60),
+    });
+    service.providers.images.push(GeneratorEntry {
+        service: "other".into(),
+        name: "Other".into(),
+        generator: second.clone(),
+    });
+    let document = json!({ "6": { "inputs": { "text": "" } } }).to_string();
+    service.studio.workflows = ["comfy", "other"]
+        .map(|id| {
+            let declaration = WorkflowDeclaration {
+                id: format!("on-{id}"),
+                name: id.into(),
+                service: Some(id.into()),
+                file: "/w.json".into(),
+                slots: Slots {
+                    prompt: "/6/inputs/text".into(),
+                    ..Slots::default()
+                },
+            };
+            Workflow::load(declaration, &document).unwrap()
+        })
+        .into();
+    let rules = "[services.comfy.people]\n\
+         bo = \"operate\"\ncy = \"read\"\nzoe = \"none\"\n\
+         eva = { may = \"operate\", only = [\"models\"] }\n";
+    let house = Arc::new(service.with_access(toml::from_str(rules).unwrap()));
+    for (name, role, on_first, on_second) in [
+        ("bo", Role::Member, None, Some("only an operator")),
+        ("bo", Role::Viewer, None, Some("only an operator")),
+        (
+            "cy",
+            Role::Member,
+            Some("you are granted to see"),
+            Some("only an operator"),
+        ),
+        ("cy", Role::Operator, Some("you are granted to see"), None),
+        (
+            "eva",
+            Role::Member,
+            Some("only an operator"),
+            Some("only an operator"),
+        ),
+        (
+            "zoe",
+            Role::Member,
+            Some("only an operator"),
+            Some("only an operator"),
+        ),
+        (
+            "zoe",
+            Role::Operator,
+            Some("the workflow's generator is not"),
+            None,
+        ),
+    ] {
+        let who = Principal {
+            name: name.into(),
+            role,
+        };
+        let view = house.viewed(&house.visible_to(&Subject::person(&who)));
+        for (id, generator, refused) in [
+            ("on-comfy", &first, on_first),
+            ("on-other", &second, on_second),
+        ] {
+            let what = format!("{name} {role:?} {id}");
+            let before = generator.submitted.lock().unwrap().len();
+            let request = GenerateRequest {
+                workflow: id.into(),
+                ..request("a boat")
+            };
+            let answer = view.generate_image(&who, &request).await;
+            let ran = generator.submitted.lock().unwrap().len() - before;
+            assert_eq!(ran, usize::from(refused.is_none()), "{what}");
+            match (answer, refused) {
+                (Ok(_), None) => {}
+                (Err(error), Some(why)) => {
+                    assert!(error.message.starts_with(why), "{what}: {error:?}");
+                    let last = store.recent(1).await.unwrap().remove(0);
+                    assert!(matches!(last.outcome, AuditOutcome::Refused(_)), "{last:?}");
+                }
+                (answer, _) => panic!("{what}: {answer:?}"),
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn without_an_audit_log_nothing_is_generated() {
     let (service, generator, _) = lab();
