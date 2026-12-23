@@ -182,6 +182,14 @@ selected `id` and `kind` with `confirm: true`. For a series, explicitly
 confirm all seasons with `all_seasons: true`. Submission is audited and
 rate limited. A new device session needs its own authorization.
 
+The action `media_request` of the [catalog](#action-catalog) asks the same way
+with no device, so a button, an MCP tool and `paapeos actions run` can ask:
+who may by their role or by a rule, with the same `confirm`. Its operation's
+`detail` is a sentence for a person, in the caller's language ("Asked for A
+Film.", or why nothing was asked), and it is audited once, as `media.request`.
+`media_subtitle` does the same for [subtitles](#subtitles), and its operation
+ends when the search does.
+
 `GET /api/v1/media/search?q=…` is one search over what the house has and what
 can be asked for, for whoever signed in (a member in their view), with the same
 text rules (`400` otherwise):
@@ -958,14 +966,14 @@ a new build.
 | `confirm` | The question a person answers first, with `{param}` placeholders |
 | `destructive` | Whether it changes or removes something not easily put back |
 | `dry_run` | Whether it can be tried without changing anything |
-| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready; `media_watch`, until the title was seen playing or the time is over) |
+| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready; `media_watch`, until the title was seen playing or the time is over; `media_subtitle`, until the search ends) |
 | `source` | `{"kind": "native"}` or `{"kind": "app", "app": "<id>"}` |
 
 The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `pool_cancel`, `pool_retry`, `pool_drain`, `app_install`, `app_update`,
 `app_remove`, `app_enable`, `app_disable`, `comms_send`, `comms_test`,
 `certificates_renew`,
-`comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `gaming_wake`, `gaming_wake_cancel`, `consoles_select`, `consoles_set`, `consoles_restore`, `messages_read`, `messages_reply`,
+`comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `media_request`, `media_subtitle`, `gaming_wake`, `gaming_wake_cancel`, `consoles_select`, `consoles_set`, `consoles_restore`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
 `studio_build`, `reports_solve`, `notifications_read` and the fourteen `updates_*` actions

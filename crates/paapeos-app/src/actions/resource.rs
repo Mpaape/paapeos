@@ -47,6 +47,8 @@ pub(crate) fn about(id: &str) -> Option<About> {
         UPDATES_APPLY | UPDATES_POSTPONE | UPDATES_SKIP | UPDATES_PIN | UPDATES_RESTORE
         | UPDATES_AUTO => About::Item,
         MEDIA_WATCH => About::Service("source", Some(Capability::Media)),
+        MEDIA_REQUEST => About::Service("source", Some(Capability::Requests)),
+        MEDIA_SUBTITLE => About::Service("source", Some(Capability::Subtitles)),
         GAMING_WAKE | GAMING_WAKE_CANCEL => {
             About::Service("computer", Some(Capability::GamingComputers))
         }
