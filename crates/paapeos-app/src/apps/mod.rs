@@ -8,8 +8,10 @@
 //!   is (ADR 4): a refusal once, an action as `requested` before anything
 //!   changes and then its outcome.
 //! - **Viewers** list apps, read their screens and search them.
-//! - **Apps** never act as a person. An app may read back only the
-//!   capabilities it was granted, with the secret it shares with the core.
+//! - **Apps** never act as a person. An app is told which person asks by a
+//!   key that is its own for them ([`person_key`], ADR 14), and may read back
+//!   only the capabilities it was granted, with the secret it shares with the
+//!   core.
 //! - **Time** ([`Apps::tick`]) checks the health of each app that offers it
 //!   and reads the events of each app that declares them.
 //!
@@ -38,19 +40,21 @@ use paapeos_core::apps::{
     InstalledApp, Level, LocalId, Manifest, ManifestError, Origin, ParamKind, Placement, Version,
 };
 use paapeos_core::config::AppPlatform;
+use paapeos_core::credentials::{holder, ActorKind};
 use paapeos_core::events::EventKind;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Health, Module, Principal, Role};
+use paapeos_core::people::{person_key, Asker, Own};
 use paapeos_core::ports::{
     AppCall, AppClient, AppRequest, AppStore, AuditLog, Clock, EventSink, ProviderError,
 };
 use paapeos_core::presentation::i18n::TextKey;
-use paapeos_core::presentation::ui::{Block, Card, CardStyle, Screen, Status, Tone};
+use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Column, Screen, Status, Tone};
 use paapeos_core::sections::{SectionCatalog, SectionDeclaration};
 use paapeos_core::service::{AdapterInfo, Capability};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Audit names of the apps' life cycle. An app's own action is recorded as
@@ -171,15 +175,58 @@ pub struct Apps {
     /// What the rules of `[access]` say of installed apps for the caller
     /// these are for (ADR 49); nothing for the whole.
     visible: Visible,
+    /// The value people's keys for apps are made with, once read.
+    salt: Arc<OnceLock<[u8; 32]>>,
     /// Whether who changes these apps changes only the ones they see: a
     /// program that does not administer the server.
     seen_only: bool,
 }
 
+/// Who a widget's answer was made for, as far as the app was told.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum AskedFor {
+    /// A person, by their storage key, on whichever device of theirs.
+    Person(String, Role),
+    /// A caller the app is told only the name of: a program that was not
+    /// granted its person's apps.
+    Caller(String, Role),
+    /// Nobody: open mode with no sign-in.
+    Nobody,
+}
+
+impl AskedFor {
+    fn of(tx: &Texts<'_>) -> AskedFor {
+        match (tx.asker.storage_owner(Own::Apps), tx.caller) {
+            (Some(owner), Some(caller)) => AskedFor::Person(owner, caller.role),
+            (None, Some(caller)) => AskedFor::Caller(caller.name.clone(), caller.role),
+            (_, None) => AskedFor::Nobody,
+        }
+    }
+
+    /// The storage key of the person the app is told of, if it is told one.
+    fn person(&self) -> Option<&str> {
+        match self {
+            AskedFor::Person(owner, _) => Some(owner),
+            AskedFor::Caller(..) | AskedFor::Nobody => None,
+        }
+    }
+}
+
+/// Whether the asker is a program a person approved from a device
+/// (`ana/phone`) without letting it open their apps (ADR 52). It can only be
+/// approved again, so the core says so where an app would show nothing.
+fn approved_without_apps(asker: &Asker) -> bool {
+    asker.kind == Some(ActorKind::Client)
+        && asker.principal().is_some_and(|principal| {
+            principal.role.for_people() && holder(&principal.name) != principal.name
+        })
+        && asker.owner(Own::Apps).is_none()
+}
+
 /// A widget's answer in one language to one caller: app, widget, language
 /// code, and who asked. The app is told who asks (ADR 14) and may answer with
 /// that person's own things, so what it answered one is not shown to another.
-type WidgetKey = (AppId, LocalId, String, Option<(String, Role)>);
+type WidgetKey = (AppId, LocalId, String, AskedFor);
 /// Widgets' answers, each with when it expires.
 type Answers = HashMap<WidgetKey, (Instant, Vec<Block>)>;
 
@@ -237,6 +284,7 @@ impl Apps {
             screens: Arc::default(),
             due: Arc::default(),
             visible: Visible::default(),
+            salt: Arc::default(),
             seen_only: false,
         }
     }
@@ -688,6 +736,7 @@ impl Apps {
             secret: None,
             lang: "en",
             actor: None,
+            person: None,
             request_id: &id,
         };
         let bytes =
@@ -1479,11 +1528,29 @@ impl Apps {
         Ok(())
     }
 
+    /// The key `app` is told for the person whose storage key is `owner`.
+    async fn person_for(&self, app: &AppId, owner: &str) -> Result<String, ProviderError> {
+        let salt = match self.salt.get() {
+            Some(salt) => *salt,
+            None => {
+                let mut new = [0; 32];
+                getrandom::fill(&mut new).map_err(|error| {
+                    ProviderError::Unsupported(format!("no random numbers: {error}"))
+                })?;
+                let kept = self.store.person_salt(new).await?;
+                *self.salt.get_or_init(|| kept)
+            }
+        };
+        Ok(person_key(&salt, app, owner))
+    }
+
+    /// Asks the app of `record` for `actor`, telling it the key of the person
+    /// whose storage key is `owner`, when the call is made for one.
     async fn call(
         &self,
         record: &AppRecord,
         lang: &str,
-        actor: Option<&Principal>,
+        (actor, owner): (Option<&Principal>, Option<&str>),
         request_id: &str,
         request: AppRequest<'_>,
     ) -> Result<Vec<u8>, ProviderError> {
@@ -1495,11 +1562,16 @@ impl Apps {
         // was taken out of the list is not contacted any more.
         self.allowed(endpoint)
             .map_err(|refusal| ProviderError::Invalid(refusal.message))?;
+        let person = match owner {
+            Some(owner) => Some(self.person_for(record.app.id(), owner).await?),
+            None => None,
+        };
         let call = AppCall {
             endpoint,
             secret: Some(&record.secret),
             lang,
             actor,
+            person: person.as_deref(),
             request_id,
         };
         tokio::time::timeout(self.settings.limit, client.ask(call, request))
@@ -1519,11 +1591,12 @@ impl Apps {
         widget: &paapeos_core::apps::Widget,
         tx: &Texts<'_>,
     ) -> Result<Vec<Block>, AppError> {
+        let asked_for = AskedFor::of(tx);
         let key = (
             record.app.id().clone(),
             widget.id.clone(),
             tx.lang.code().to_string(),
-            tx.caller.map(|caller| (caller.name.clone(), caller.role)),
+            asked_for.clone(),
         );
         if let Some((until, blocks)) = lock(&self.screens).get(&key) {
             if *until > Instant::now() {
@@ -1535,7 +1608,7 @@ impl Apps {
             .call(
                 record,
                 tx.lang.code(),
-                tx.caller,
+                (tx.caller, asked_for.person()),
                 &request_id(),
                 AppRequest::Screen {
                     screen: widget.screen.as_str(),
@@ -1762,13 +1835,33 @@ impl Apps {
                 cards,
             });
         }
-        for record in &records {
-            if !matches!(record.app.manifest.entry, Entry::Http { .. })
-                || !self.settings.platform.enabled
-                || !self.shown(record, tx.caller, Reach::Read)
-            {
-                continue;
-            }
+        let served: Vec<&AppRecord> = records
+            .iter()
+            .filter(|record| {
+                matches!(record.app.manifest.entry, Entry::Http { .. })
+                    && self.settings.platform.enabled
+                    && self.shown(record, tx.caller, Reach::Read)
+            })
+            .collect();
+        if !served.is_empty() && approved_without_apps(tx.asker) {
+            blocks.push(Block::Notice {
+                title: String::new(),
+                tone: Tone::NotConfigured,
+                text: tx.t("apps.approve_again"),
+                detail: None,
+                code: None,
+            });
+            blocks.push(Block::Table {
+                title: String::new(),
+                note: None,
+                columns: vec![Column::text(String::new())],
+                rows: vec![vec![Cell::Link {
+                    text: tx.t("device.approve_title"),
+                    url: "/device".to_string(),
+                }]],
+            });
+        }
+        for record in served {
             for widget in record
                 .app
                 .manifest
@@ -1793,7 +1886,9 @@ impl Apps {
 
     // ------------------------------------------------------------- actions
 
-    /// Runs the action `action` of the app `id` for `actor`: an operator, or
+    /// Runs the action `action` of the app `id` for `actor`, who is `asker`
+    /// (the app is told the person's key only when they may open their apps):
+    /// an operator, or
     /// whom a rule grants the app's actions (ADR 49), which then replaces
     /// the app's audience and the action's; an enabled app, a declared
     /// action an operator granted it, and parameters that match their
@@ -1810,6 +1905,7 @@ impl Apps {
     /// [`AppError::Unavailable`] when the audit log cannot be written.
     pub async fn run_action(
         &self,
+        asker: &Asker,
         actor: &Principal,
         id: &str,
         action: &str,
@@ -1907,7 +2003,7 @@ impl Apps {
             .call(
                 &record,
                 lang,
-                Some(actor),
+                (Some(actor), asker.storage_owner(Own::Apps).as_deref()),
                 &request,
                 AppRequest::Action {
                     action: declared.id.as_str(),
@@ -1947,6 +2043,7 @@ impl Apps {
             hits: Vec::new(),
             failed: Vec::new(),
         };
+        let owner = tx.asker.storage_owner(Own::Apps);
         for record in self.store.apps().await.map_err(unavailable)? {
             let Some(declared) = record.app.manifest.search.clone() else {
                 continue;
@@ -1962,7 +2059,7 @@ impl Apps {
                 .call(
                     &record,
                     tx.lang.code(),
-                    tx.caller,
+                    (tx.caller, owner.as_deref()),
                     &request_id(),
                     AppRequest::Search {
                         query,
@@ -2148,7 +2245,7 @@ impl Apps {
             .call(
                 &record,
                 "en",
-                None,
+                (None, None),
                 &request_id(),
                 AppRequest::Events { after: &after },
             )

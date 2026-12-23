@@ -592,6 +592,7 @@ async fn a_members_programs_page_offers_only_what_they_may_issue() {
         "name=\"reads_photos\"",
         "name=\"reads_study\"",
         "name=\"reads_files\"",
+        "name=\"reads_apps\"",
         "href=\"/credentials\"",
     ] {
         assert!(page.body.contains(offered), "{offered}: {}", page.body);
