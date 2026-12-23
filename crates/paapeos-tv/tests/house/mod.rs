@@ -1,0 +1,184 @@
+//! A house to walk through: what its server answers about its media, with
+//! invented titles and pictures drawn for them. The pictures are the files
+//! beside this one, named after the item and the kind.
+
+use base64::Engine as _;
+use serde_json::{json, Value};
+use std::path::Path;
+
+/// The answer to a path of the API; `None` for a route there is not.
+pub fn answer(path: &str) -> Option<String> {
+    let (route, query) = path.split_once('?').unwrap_or((path, ""));
+    let route = route.strip_prefix("/api/v1/media/")?;
+    let answer = match route {
+        "home" => home(&episodes(2)[4]),
+        "catalog/films/titles/series" => json!({"items": series(), "next_offset": null}),
+        "catalog/films/titles/movies" if query.contains("offset=0&") => {
+            json!({"items": films(), "next_offset": 30})
+        }
+        "catalog/films/titles/movies" => {
+            json!({"items": [film("farol", "Baía Escura", 2019, 97)], "next_offset": null})
+        }
+        "catalog/films/title/km94" => json!({"title": films()[0], "children": []}),
+        "catalog/films/title/luas" => json!({
+            "title": series()[0],
+            "next": episodes(2)[4],
+            "children": [season(1, 10, 0), season(2, 8, 4)],
+        }),
+        "catalog/films/title/luas-1" => {
+            json!({"title": season(1, 10, 0), "children": episodes(1)})
+        }
+        "catalog/films/title/luas-2" => {
+            json!({"title": season(2, 8, 4), "next": episodes(2)[4], "children": episodes(2)})
+        }
+        "catalog/films/pictures" => pictures(query),
+        _ => return None,
+    };
+    Some(answer.to_string())
+}
+
+/// The home of the house with a film that was begun presented large.
+pub fn home_with_a_film() -> String {
+    home(&films()[0]).to_string()
+}
+
+fn home(hero: &Value) -> Value {
+    let begun = |id: &str, series: &str, season: u32, episode: u32, minutes: u64, left: u64| {
+        json!({"id": id, "kind": "episode", "title": "", "library": "series", "series": series,
+               "series_id": id, "season": season, "episode": episode, "minutes": minutes,
+               "position_secs": (minutes - left) * 60, "pictures": ["poster", "still"]})
+    };
+    let mut next = begun("vale-4-1", "Vale do Eco", 4, 1, 45, 0);
+    next["position_secs"] = Value::Null;
+    json!({
+        "hero": {"source": "films", "title": hero},
+        "shelves": [
+            {"id": "continue", "kind": "continue", "source": "films", "title": null,
+             "library": null, "more": false, "items": [
+                begun("raposa-1-7", "A Raposa e o Relógio", 1, 7, 24, 11),
+                films()[0],
+                begun("trem-1-3", "Relâmpago em Agosto", 1, 3, 47, 40),
+                next,
+                episodes(2)[4]]},
+            {"id": "films/series", "kind": "library", "source": "films", "title": "Series",
+             "library": "series", "library_kind": "show", "items": series(), "more": false},
+            {"id": "films/movies", "kind": "library", "source": "films", "title": "Films",
+             "library": "movies", "library_kind": "movie", "items": films(), "more": true},
+        ],
+        "sources": [{"id": "films", "name": "Living room", "error": null}],
+    })
+}
+
+fn film(id: &str, title: &str, year: u32, minutes: u32) -> Value {
+    json!({"id": id, "kind": "film", "title": title, "library": "movies", "year": year,
+           "minutes": minutes, "watched": false, "pictures": ["poster"]})
+}
+
+fn films() -> Vec<Value> {
+    let mut road = film("km94", "Quilômetro 94", 2021, 114);
+    road["position_secs"] = json!(66 * 60);
+    road["pictures"] = json!(["poster", "backdrop"]);
+    road["summary"] = json!("A lorry, a night, and a sign that was not there yesterday.");
+    let mut dish = film("satelite", "Satélite 12", 2026, 102);
+    dish["watched"] = json!(true);
+    vec![road, dish]
+}
+
+fn series() -> Vec<Value> {
+    let one = |id: &str, title: &str, year: u32, unwatched: u32| {
+        json!({"id": id, "kind": "series", "title": title, "library": "series", "year": year,
+               "unwatched": unwatched, "pictures": ["poster"]})
+    };
+    let mut moons = one("luas", "Três Luas de Vidro", 2025, 4);
+    moons["pictures"] = json!(["poster", "backdrop"]);
+    moons["summary"] = json!(
+        "A mapmaker goes back to the village she grew up in and finds, on the wall of the \
+         house, the map of a sea that is gone."
+    );
+    vec![
+        moons,
+        one("raposa", "A Raposa e o Relógio", 2024, 6),
+        one("trem", "Relâmpago em Agosto", 2023, 5),
+        one("vale", "Vale do Eco", 2020, 0),
+        one("nuvens", "O Correio das Nuvens", 2026, 12),
+    ]
+}
+
+fn season(number: u32, children: u32, unwatched: u32) -> Value {
+    json!({"id": format!("luas-{number}"), "kind": "season", "title": format!("Season {number}"),
+           "series": "Três Luas de Vidro", "series_id": "luas", "library": "series",
+           "season": number, "children": children, "unwatched": unwatched,
+           "pictures": ["poster"]})
+}
+
+fn episodes(season: u32) -> Vec<Value> {
+    let first = [
+        "Sand",
+        "The ferry",
+        "Salt",
+        "Low tide",
+        "A letter",
+        "Glass",
+        "Fog",
+        "The key",
+        "North",
+        "Home",
+    ];
+    let second = [
+        "The return",
+        "Ink",
+        "A door in the dunes",
+        "The six o'clock train",
+        "The map on the wall",
+        "Who lights the lighthouse",
+        "The camp",
+        "A signal from far away",
+    ];
+    let (names, watched): (&[&str], usize) = if season == 1 {
+        (&first, 10)
+    } else {
+        (&second, 4)
+    };
+    let lengths = [52, 49, 50, 47, 48, 51, 46, 58, 50, 61];
+    names
+        .iter()
+        .zip(lengths)
+        .enumerate()
+        .map(|(at, (name, minutes))| {
+            let number = at + 1;
+            let mut episode = json!({
+                "id": format!("luas-{season}-{number}"), "kind": "episode", "title": name,
+                "library": "series", "series": "Três Luas de Vidro", "series_id": "luas",
+                "season": season, "episode": number, "minutes": minutes,
+                "watched": at < watched, "pictures": ["still"]});
+            if (season, number) == (2, 5) {
+                episode["position_secs"] = json!(25 * 60);
+            }
+            episode
+        })
+        .collect()
+}
+
+/// The pictures asked for, as the server gives them: together, as text.
+fn pictures(query: &str) -> Value {
+    let value = |name: &str| {
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+            .unwrap_or_default()
+    };
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/house");
+    let mut found = Vec::new();
+    let mut missing = Vec::new();
+    for item in value("items").split(',') {
+        match std::fs::read(here.join(format!("{item}.{}.webp", value("kind")))) {
+            Ok(bytes) => found.push(json!({
+                "item": item,
+                "type": "image/webp",
+                "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+            })),
+            Err(_) => missing.push(item),
+        }
+    }
+    json!({"pictures": found, "missing": missing})
+}
