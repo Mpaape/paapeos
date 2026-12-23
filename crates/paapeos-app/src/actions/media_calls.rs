@@ -4,6 +4,7 @@
 //! the caller's language.
 
 use super::{read, Operations, Ran, Refused};
+use crate::access::Decision;
 use crate::media_requests::RequestError;
 use crate::Service;
 use paapeos_core::api::actions::{ErrorBody, ErrorKind, Operation, OperationState};
@@ -11,6 +12,7 @@ use paapeos_core::media_requests::{Availability, Kind, Selection};
 use paapeos_core::media_subtitles::{Asked, Selection as Subtitle};
 use paapeos_core::model::{time, Principal};
 use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_core::service::Capability;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::sync::{Arc, LazyLock};
@@ -89,7 +91,7 @@ impl Service {
                 let (kind, needs, key) = match why {
                     RequestError::Forbidden => (
                         ErrorKind::Forbidden,
-                        "role operator",
+                        self.wanting(actor, &asked.source, Capability::Requests),
                         "media.ask.not_granted",
                     ),
                     RequestError::Invalid if !selection.confirm => {
@@ -121,6 +123,14 @@ impl Service {
             detail: Some(detail),
             result: Some(json!({ "id": selection.id, "state": state })),
         })
+    }
+
+    /// What `actor` lacks to ask `source`: another rule, or the role.
+    fn wanting(&self, actor: &Principal, source: &str, capability: Capability) -> &'static str {
+        match self.may_act_on(actor, source, Some(capability)) {
+            Decision::ByRule => "[access]",
+            _ => "role operator",
+        }
     }
 
     /// The title's name, when its manager still tells it.
@@ -169,7 +179,7 @@ impl Service {
                 let (kind, needs, key) = match why {
                     RequestError::Forbidden => (
                         ErrorKind::Forbidden,
-                        "role operator",
+                        self.wanting(actor, &source, Capability::Subtitles),
                         "media.subtitle_ask.not_granted",
                     ),
                     RequestError::Invalid if !selection.confirm => (

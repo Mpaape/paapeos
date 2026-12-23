@@ -882,7 +882,8 @@ mod media_asks {
     #[tokio::test]
     async fn without_the_grant_or_the_confirmation_nothing_is_asked_and_one_refusal_is_audited() {
         for (name, request, kind, needs) in [
-            ("kim", film(), ErrorKind::Forbidden, "role operator"),
+            ("kim", film(), ErrorKind::Forbidden, "[access]"),
+            ("lee", film(), ErrorKind::Forbidden, "role operator"),
             (
                 "sam",
                 json!({ "source": "asks", "kind": "movie", "id": 603 }),
@@ -969,7 +970,8 @@ mod media_asks {
         let mut unconfirmed = subtitle();
         unconfirmed["confirm"] = json!(false);
         for (name, request, needs) in [
-            ("kim", subtitle(), "role operator"),
+            ("kim", subtitle(), "[access]"),
+            ("lee", subtitle(), "role operator"),
             ("sam", unconfirmed, "confirm"),
         ] {
             let (service, _, _, store) = house(Asked::Found, true);
