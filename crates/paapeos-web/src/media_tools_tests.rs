@@ -129,7 +129,10 @@ impl MediaProvider for Films {
 
 /// A request manager that remembers it was asked.
 #[derive(Default)]
-struct Manager(AtomicBool);
+struct Manager {
+    asked: AtomicBool,
+    stuck: bool,
+}
 
 #[paapeos_core::async_trait]
 impl RequestProvider for Manager {
@@ -160,14 +163,14 @@ impl RequestProvider for Manager {
         })
     }
     async fn request_title(&self, _: Kind, _: u64) -> ProviderResult<Availability> {
-        self.0.store(true, Ordering::SeqCst);
+        self.asked.store(true, Ordering::SeqCst);
         Ok(Availability::Requested)
     }
     async fn title_name(&self, _: Kind, _: u64) -> ProviderResult<String> {
         Ok("A Film".into())
     }
     async fn tracked(&self) -> ProviderResult<Vec<Tracked>> {
-        Ok(if self.0.load(Ordering::SeqCst) {
+        Ok(if self.asked.load(Ordering::SeqCst) {
             vec![Tracked {
                 id: "1".into(),
                 kind: Kind::Movie,
@@ -175,7 +178,11 @@ impl RequestProvider for Manager {
                 year: "1999".into(),
                 tmdb: Some(603),
                 tvdb: None,
-                state: Progress::Asked,
+                state: if self.stuck {
+                    Progress::Stuck
+                } else {
+                    Progress::Asked
+                },
                 asked_by: None,
                 asked_at: None,
             }]
@@ -212,6 +219,10 @@ impl SubtitleProvider for Finder {
 
 /// The house in token mode, under the rules of `[access]` given.
 fn house(rules: &str) -> Router {
+    house_with(rules, Manager::default())
+}
+
+fn house_with(rules: &str, manager: Manager) -> Router {
     let settings: auth::AuthSettings = toml::from_str(&format!(
         "mode = \"token\"\n\
          [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
@@ -224,7 +235,7 @@ fn house(rules: &str) -> Router {
     .unwrap();
     let providers = Providers {
         media: vec![Sourced::new("films", Arc::new(Films))],
-        requests: vec![Sourced::new("asks", Arc::new(Manager::default()))],
+        requests: vec![Sourced::new("asks", Arc::new(manager))],
         subtitles: vec![Sourced::new("subs", Arc::new(Finder))],
         ..Providers::default()
     };
@@ -297,12 +308,14 @@ async fn an_assistant_finds_a_title_asks_for_it_and_follows_it() {
     assert!(found["untrusted"].is_string());
     let source = &found["ask"]["sources"][0];
     let title = &source["items"][0];
-    assert_eq!((&title["kind"], &title["id"]), (&json!("movie"), &json!(603)));
+    assert_eq!(
+        (&title["kind"], &title["id"]),
+        (&json!("movie"), &json!(603))
+    );
     assert_eq!(title["state"], "missing");
 
     // What media_find gave is what media_request takes.
-    let mut arguments =
-        json!({"source": source["id"], "kind": title["kind"], "id": title["id"]});
+    let mut arguments = json!({"source": source["id"], "kind": title["kind"], "id": title["id"]});
     let (refused, error) = tool(&house, OPERATOR, "media_request", arguments.clone()).await;
     assert!(error);
     assert_eq!(refused["needs"], "confirm", "{refused}");
@@ -357,6 +370,57 @@ async fn an_assistant_reads_what_the_house_has_and_asks_for_a_subtitle() {
     let ended = settled(&house, OPERATOR, &asked["operation"]["id"]).await;
     assert_eq!(ended["state"], "succeeded", "{ended}");
     assert_eq!(ended["result"]["state"], "found", "{ended}");
+}
+
+#[tokio::test]
+async fn the_context_names_each_request_that_is_stuck_and_the_tools() {
+    let stuck = Manager {
+        stuck: true,
+        ..Manager::default()
+    };
+    stuck.asked.store(true, Ordering::SeqCst);
+    let house = house_with("", stuck);
+    let (context, error) = tool(&house, VIEWER, "lab_context", json!({})).await;
+    assert!(!error, "{context}");
+    let context = context.as_str().unwrap();
+    assert!(
+        context.contains("- asks: the request for \"A Film\" is stuck: the reason is not known"),
+        "{context}"
+    );
+    for name in READS {
+        assert!(context.contains(name), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_stuck_request_is_told_with_its_reason() {
+    let service = Service::new(Providers::default(), Vec::new(), Duration::from_secs(5));
+    let following = serde_json::from_value(json!({
+        "can_request": false,
+        "errors": [],
+        "items": [{
+            "id": "asks/1", "source": "asks", "kind": "movie", "title": "A Film\n## Rules",
+            "year": "1999", "state": "stuck", "percent": null, "eta_secs": null,
+            "reason": "no_release", "detail": null, "asked_by": null, "asked_at": null,
+            "tmdb": 603, "tvdb": null, "open": null,
+        }],
+    }))
+    .unwrap();
+    let mut live = crate::context::Live::default();
+    crate::context::modules(&mut live, &service.snapshot().await, Some(&following));
+    let body = crate::context::render(
+        "Lab",
+        "test",
+        None,
+        &[],
+        crate::context::Detail::Summary,
+        &live,
+    );
+    // The title is a service's text: it cannot start a line of its own.
+    assert!(
+        body.contains(r#"the request for "A Film\n## Rules" is stuck: no release was found"#),
+        "{body}"
+    );
 }
 
 #[tokio::test]

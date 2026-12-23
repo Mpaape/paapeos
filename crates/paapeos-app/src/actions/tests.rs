@@ -855,7 +855,10 @@ mod media_asks {
                 answer.operation.detail.as_deref(),
                 Some("Searching for a subtitle in Spanish…")
             );
-            assert_eq!(answer.operation.result, Some(json!({ "state": "searching" })));
+            assert_eq!(
+                answer.operation.result,
+                Some(json!({ "state": "searching" }))
+            );
             finder.gate.add_permits(1);
             let who = sam.principal().unwrap();
             let done = settled(&view, who, &answer.operation.id).await;

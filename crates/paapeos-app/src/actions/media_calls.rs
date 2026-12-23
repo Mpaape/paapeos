@@ -61,9 +61,7 @@ fn ended(lang: &str, state: Option<Asked>) -> (OperationState, String) {
         Some(Asked::Found) => (OperationState::Succeeded, "media.subtitle_ask.found"),
         Some(Asked::NotFound) => (OperationState::Failed, "media.subtitle_ask.not_found"),
         Some(Asked::Failed) => (OperationState::Failed, "media.subtitle_ask.failed"),
-        Some(Asked::Searching) | None => {
-            (OperationState::Uncertain, "media.subtitle_ask.unseen")
-        }
+        Some(Asked::Searching) | None => (OperationState::Uncertain, "media.subtitle_ask.unseen"),
     };
     (state, say(lang, key, &[]))
 }
@@ -193,9 +191,7 @@ impl Service {
                         "source",
                         "media.subtitle_ask.unknown_source",
                     ),
-                    RequestError::Upstream => {
-                        (ErrorKind::Failed, "", "media.subtitle_ask.failed")
-                    }
+                    RequestError::Upstream => (ErrorKind::Failed, "", "media.subtitle_ask.failed"),
                     RequestError::Action(error) => return self.ask_stopped(error, lang),
                 };
                 refusal(kind, needs, say(lang, key, &[]))

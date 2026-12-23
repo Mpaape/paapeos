@@ -1053,9 +1053,10 @@ async fn media_read(
     let service = &state.service;
     let asker = caller.asker();
     let signed_in = || {
-        caller.principal.as_ref().ok_or_else(|| {
-            paapeos_core::ports::ProviderError::Unauthorized("sign in first".into())
-        })
+        caller
+            .principal
+            .as_ref()
+            .ok_or_else(|| paapeos_core::ports::ProviderError::Unauthorized("sign in first".into()))
     };
     let answer = match name {
         "media_find" => {
