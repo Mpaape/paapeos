@@ -30,6 +30,10 @@
 //! its API: this computer joins the pool with the real agent (its state in
 //! `<dir>/agent`), runs one task (`paaped --version`), and the operator
 //! gets a study deck. Its folder source is `<dir>/files`.
+//!
+//! With `PAAPEOS_LAB_APP` naming the `host:port` of a running app, apps may
+//! be installed from that address (the browser test installs the bookmarks
+//! example to draw its chart).
 
 use axum::body::Body;
 use axum::http::{header, Method, StatusCode, Uri};
@@ -1793,6 +1797,12 @@ label = "1 GbE"
 "#,
         assistant = at("apps/assistant"),
     ));
+    if let Ok(app) = std::env::var("PAAPEOS_LAB_APP") {
+        text.push_str(&format!(
+            "\n[app_platform]\nenabled = true\nallowed_hosts = [{}]\n",
+            Value::from(app)
+        ));
+    }
     Ok(text)
 }
 
