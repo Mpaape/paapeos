@@ -126,7 +126,7 @@ The question of whether the service answers (`health_path`) trusts `[http] extra
 
 ## uptime-kuma
 
-The monitors of an Uptime Kuma, as health checks. It has no REST API: its Prometheus page is read.
+The monitors of an Uptime Kuma, as health checks. It has no REST API: its Prometheus page is read. It has **not** been tried against a real Uptime Kuma: it is tested with fixtures and a local server.
 
 | | |
 |---|---|
@@ -140,7 +140,7 @@ The address a monitor watches (`monitor_url`) is never kept nor logged: it can h
 
 ## node-list
 
-Machines from a list in the configuration, for a house with no Kubernetes and no Prometheus.
+Machines from a list in the configuration, for a house with no Kubernetes and no Prometheus. It has **not** been tried against a real `node_exporter`: it is tested with fixtures and a local server.
 
 ```toml
 [[services]]
