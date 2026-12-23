@@ -96,6 +96,17 @@ pub enum Availability {
     Available,
 }
 
+/// What a request manager answered to a submission.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    /// Where the title is now.
+    pub state: Availability,
+    /// The manager's identifier of the request this submission made, as
+    /// [`Tracked::id`] says it. `None` when none was made, because the title
+    /// was there or somebody had asked before, or the manager does not say.
+    pub request: Option<String>,
+}
+
 /// A title as a request manager knows it.
 #[derive(Debug, Serialize)]
 pub struct Match {
@@ -214,6 +225,24 @@ pub enum Progress {
     Failed,
 }
 
+impl Progress {
+    /// The state as one word, as it is written in JSON.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            Progress::Asked => "asked",
+            Progress::Approved => "approved",
+            Progress::Searching => "searching",
+            Progress::Downloading => "downloading",
+            Progress::Stuck => "stuck",
+            Progress::Partial => "partial",
+            Progress::Available => "available",
+            Progress::Declined => "declined",
+            Progress::Failed => "failed",
+        }
+    }
+}
+
 /// What a request manager says of one request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tracked {
@@ -271,6 +300,21 @@ pub enum Reason {
     Declined,
     /// A download queue could not be read, so how far it is stays unknown.
     ManagerUnreachable,
+}
+
+impl Reason {
+    /// The reason as one word, as it is written in JSON.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            Reason::Stalled => "stalled",
+            Reason::ImportBlocked => "import_blocked",
+            Reason::ClientError => "client_error",
+            Reason::NoRelease => "no_release",
+            Reason::Declined => "declined",
+            Reason::ManagerUnreachable => "manager_unreachable",
+        }
+    }
 }
 
 /// The catalogue item that opens a title.

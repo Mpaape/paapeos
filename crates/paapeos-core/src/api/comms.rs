@@ -214,6 +214,7 @@ mod tests {
             text: "secret".into(),
             html: None,
             dedup_key: None,
+            place: None,
         };
         let viewer = serde_json::to_value(MessageSummary::of(&message, "sso", false)).unwrap();
         assert!(viewer.get("subject").is_none());

@@ -184,6 +184,7 @@ pub(crate) async fn run(
                 text,
                 html: html_file.as_deref().map(read).transpose()?,
                 dedup_key: dedup_key.clone(),
+                place: None,
             };
             message
                 .validate()

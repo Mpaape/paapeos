@@ -108,6 +108,11 @@ fn state_key(state: Progress) -> &'static str {
     }
 }
 
+/// What follows from a request that is not moving: the key of its sentence.
+pub(crate) fn next_key(state: Progress, reason: Option<Reason>) -> &'static str {
+    reason_keys(state, reason).1
+}
+
 /// Why a request is not moving, and what follows from it.
 fn reason_keys(state: Progress, reason: Option<Reason>) -> (&'static str, &'static str) {
     match reason {

@@ -227,6 +227,7 @@ fn envelope() -> Envelope {
             text: "node-1 is at 97%".into(),
             html: Some("<p>node-1</p>".into()),
             dedup_key: None,
+            place: None,
         },
         address: "ops@example.com".into(),
         source: "monitoring".into(),
