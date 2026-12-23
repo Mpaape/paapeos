@@ -532,3 +532,46 @@ async fn what_was_delivered_or_logged_is_read_by_the_rules_of_now() {
     let (one, unread) = notifier.list_for(&bo, "bo", true, 1).await.unwrap();
     assert_eq!((one.len(), unread), (1, 2));
 }
+
+#[tokio::test]
+async fn what_needs_attention_is_told_to_who_reads_its_source() {
+    let store = Arc::new(MemoryStore::default());
+    let bus = bus(&store, 1000, 4).await;
+    let rules = "[services.diary.people]\nana = \"discover\"\n\
+                 [services.nas.people]\nana = \"read\"\n";
+    let notifier = house(&store, &bus, rules).await;
+    let everyone = ["ana", "bo", "kid", "guest"];
+    for name in everyone {
+        notifier
+            .subscribe(name, vec![Topic::Attention])
+            .await
+            .unwrap();
+    }
+    let attention = |source: Option<&str>| EventKind::AttentionChanged {
+        key: "storage-nas-sdb".into(),
+        what: paapeos_core::api::AttentionKind::Storage,
+        severity: Health::Down,
+        title: "nas · sdb".into(),
+        detail: String::new(),
+        module: paapeos_core::model::Module::Storage,
+        source: source.map(str::to_string),
+        over: false,
+    };
+    for source in [Some("diary"), Some("nas"), Some("wiki"), None] {
+        bus.publish(attention(source)).await.unwrap();
+    }
+    notifier.catch_up().await.unwrap();
+    // Knowing that a service is there is not reading it, and what no one
+    // source reports is for who has nothing hidden.
+    assert_eq!(unread_ids(&notifier, "ana").await, [3, 2]);
+    assert_eq!(unread_ids(&notifier, "bo").await, [3]);
+    assert_eq!(unread_ids(&notifier, "guest").await, [3]);
+    assert!(unread_ids(&notifier, "kid").await.is_empty());
+    let bo = who("bo", Role::Viewer);
+    let page = notifier.read(&Subject::person(&bo), 0, 10).await.unwrap();
+    assert_eq!(page.events.iter().map(|e| e.seq).collect::<Vec<_>>(), [3]);
+    notifier.set_access(AccessPolicy::default());
+    bus.publish(attention(None)).await.unwrap();
+    notifier.catch_up().await.unwrap();
+    assert_eq!(unread_ids(&notifier, "bo").await, [5, 4, 3, 2, 1]);
+}

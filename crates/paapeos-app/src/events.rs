@@ -591,6 +591,7 @@ impl Notifier {
     }
 }
 
+pub(crate) mod confirm;
 mod pool;
 mod readers;
 #[cfg(test)]

@@ -274,9 +274,14 @@ impl Service {
     /// The issuers and the authority, without asking any service: what the
     /// public trust routes need, reused for 30 seconds.
     async fn issuers(&self) -> Arc<Certificates> {
+        self.issuers_at().await.1
+    }
+
+    /// The same, with when it was read.
+    pub(crate) async fn issuers_at(&self) -> (Instant, Arc<Certificates>) {
         self.security
             .issuers_cache
-            .get(|| async { Arc::new(self.read_issuers().await) })
+            .get_at(VIEW_TTL, || async { Arc::new(self.read_issuers().await) })
             .await
     }
 
