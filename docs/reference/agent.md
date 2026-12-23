@@ -83,6 +83,7 @@ profile whose `phones` allows it run there.
 |---|---|---|
 | `--grace-seconds` | `10` | How long an attempt asked to stop (cancelled, or the agent stopping) has before it is killed. |
 | `--container-engine` | `auto` | `auto` (Podman if it answers, else Docker), `podman`, `docker` or `none`. |
+| `--virtual-machines` | `auto` | `auto` offers the `vm` runner where QEMU answers and the machine has room; `none` never does. |
 | `--bundles` | `bundles` in its directory | Where input bundles are looked up, as `sha256-<digest>.tar`, before the server is asked for them. |
 | `--log-buffer-bytes` | `4194304` | The most output of one attempt kept while the server cannot be reached; the oldest is dropped first, and the output says how much. |
 
@@ -309,6 +310,7 @@ The directory is `--dir`, else:
 | `work/` | One scratch directory per attempt, removed when it ends, and all of them when `run` starts. |
 | `secrets/` | One file per secret a task may name: `secrets/<name>`, its value with a trailing line break dropped. On Unix a file others can read is refused. |
 | `bundles/` | Input bundles put there by hand, `sha256-<64 hex>.tar`; what the agent downloads is not kept. |
+| `images/` | Images of virtual machines, `sha256-<64 hex>.qcow2`, put there by hand or downloaded from the server; they stay for the next task. Delete one to free its room. |
 
 ## What a task gets
 
@@ -328,7 +330,7 @@ agent's, which a task cannot override:
 |---|---|
 | `PAAPEOS_TASK` | the task's id |
 | `PAAPEOS_ATTEMPT` | the attempt's generation (1, 2, ...) |
-| `PAAPEOS_SCRATCH` | the scratch directory (`/work` in a container) |
+| `PAAPEOS_SCRATCH` | the scratch directory (`/work` in a container or a virtual machine) |
 | `TMPDIR`, `TEMP`, `TMP` | the scratch directory |
 | `PAAPEOS_GPUS` | the GPU devices it holds, by id |
 | `CUDA_VISIBLE_DEVICES`, `NVIDIA_VISIBLE_DEVICES` | the same devices, so it sees only those |
@@ -364,12 +366,53 @@ one the task encodes or transforms, gets through.
 |---|---|---|---|
 | `process` | always | time | The program runs directly, never through a shell. On Unix it leads its own process group, and stopping it stops every process in it. On Windows it and everything it starts are held in a job object, and stopping it terminates the job, also the processes whose parent already exited; there is no grace period for the task. The job ends with the agent: if the agent crashes or is ended, its tasks end with it. |
 | `container` | `podman` or `docker` is on the `PATH`, answers, and runs Linux containers; never on Android | processor, memory, time, network | It announces the system and architecture its containers run on, as the engine's `info` says (`linux/arm64` on a Mac with Apple silicon, for instance), and the scheduler compares a task's `--os` and `--arch` with those, not with the machine's; an engine whose `info` does not say is taken to run the machine's own. An engine set to Windows containers is not offered. The scratch directory is mounted at `/work`; `--cpus` and `--memory` from the task's requirements; `--network none` when it must have no network; the GPUs it holds. Variables reach it through an environment file only the agent's user can read, beside the scratch directory and removed with the attempt: never through the engine command's own environment (which runs on the machine, outside the container) nor its command line. A value with a line break is refused. Disk is not limited. |
+| `vm` | `qemu-system-x86_64` or `qemu-system-aarch64` (the machine's own architecture) is on the `PATH` and answers, and the machine has at least 512 MiB of memory; on Linux and macOS, never on Android | processor, memory, disk, time, network | [Below](#virtual-machines). |
 
 A task whose isolation is `required` is refused (`limit_unavailable`) on a
 runner that cannot enforce every limit it asks for, and the scheduler does
 not place it there in the first place. The `cluster` runner is the
 server's own ([Kubernetes nodes as machines](../how-to/use-kubernetes-nodes-as-machines.md)),
 never an agent's.
+
+### Virtual machines
+
+Each attempt starts a QEMU virtual machine of its own and throws it away
+([ADR 58](../adr/0058-virtual-machine-runner.md)). It was tried on Linux with
+Alpine 3.23 (`x86_64` and `aarch64`) and Debian 13 (`x86_64`).
+
+- **The image** is a qcow2 file with cloud-init and its NoCloud source, as the
+  cloud images of the usual distributions are, and with `sh`, `tar` and
+  `mkfs.ext4`. The task names it by its digest. The agent looks for
+  `images/sha256-<64 hex>.qcow2`, then in the bundle directory, then asks the
+  server, and hashes it before every start. An image that names another file
+  is refused (`unsupported`). It is never written.
+- **How it starts.** On `x86_64`, with a BIOS: an image that only starts with
+  UEFI does not run. On `aarch64`, with the UEFI firmware that comes with QEMU
+  or in the package `qemu-efi-aarch64` or `edk2-aarch64`; without one the
+  runner is not offered.
+- **Speed.** Where the agent's account may open `/dev/kvm`, a guest runs at
+  the processor's own speed; elsewhere it is emulated, about ten times slower,
+  and the agent's log says so when it starts. For an agent installed as a
+  service, add the group: `sudo usermod -aG kvm paapeos-agent`, then restart
+  it.
+- **The program** runs as the guest's administrator, in `/work`, which holds
+  the inputs. Its standard output and standard error arrive together.
+- **Limits.** `cpu_millis` is rounded up to whole processors. `memory_bytes`
+  is the guest's whole memory, system included, at least 256 MiB; QEMU itself
+  uses some more. `disk_bytes` is the size of `/work`; a task that asks for
+  none gets 1 GiB, or twice its inputs when that is more. What the guest
+  writes to its own system goes to a temporary file, at most as large as the
+  image says its disk is. The time counts from the start of the machine. A
+  task with no network gets no network card; some images (Debian's) then wait
+  two minutes for one before they go on.
+- **The network**, when the task may use it, is reached as the agent's account
+  would reach it, services that listen only on the machine included.
+- **When it is stopped**, the machine is turned off at once, with no grace.
+- **When the guest does not do its part** (it never begins the task, or stops
+  before the task ends), the attempt fails and the end of the guest's console
+  is added to its output.
+- The files of `artifacts` are taken out after a success: regular files only.
+  They need room for an archive of them, at most twice the size of `/work`.
 
 ## GPUs
 

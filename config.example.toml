@@ -601,6 +601,7 @@ commands = ["cargo", "make"]
 max_cpu_millis = 8000            # 8 processors
 max_memory_bytes = 17179869184   # 16 GiB
 machine_labels = { trust = "builds" }
+# vm_images = ["sha256:0000000000000000000000000000000000000000000000000000000000000000"]   # virtual machines, by their image's digest
 # allowed_labels = ["zone", "self.tool.cargo"]   # labels its tasks may choose machines by
 # phones = "allowed"                              # "never" (the default), "allowed" or "only"
 

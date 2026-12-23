@@ -208,6 +208,17 @@ pub async fn executors(
                 emulator = %emulator.program.display(),
                 "virtual machines run with this emulator"
             );
+            #[cfg(target_os = "linux")]
+            if let Err(error) = std::fs::File::options()
+                .read(true)
+                .write(true)
+                .open("/dev/kvm")
+            {
+                tracing::warn!(
+                    "this account cannot use /dev/kvm ({error}): virtual machines run without \
+                     the processor's support, many times slower"
+                );
+            }
             executors.push(Arc::new(VmExecutor::new(emulator)));
         }
     }

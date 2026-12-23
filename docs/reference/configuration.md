@@ -276,8 +276,9 @@ Every task names a profile and gets only what it allows. A profile without
 |---|---|---|---|
 | `commands` | list of strings | `[]` | Programs a process task may run, compared exactly. A name without a path is looked up in the search path of the machine's agent, never the task's; such a task may not set `PATH`, `PATHEXT`, `ComSpec`, `GCONV_PATH` or a variable under `LD_` or `DYLD_`. An allowed program still does what its inputs say (a build runs the build scripts it is given), and may read other variables of its own. |
 | `images` | list of strings | `[]` | Images a container task may use: exact references, or prefixes ending in `*`. |
+| `vm_images` | list of strings | `[]` | Images a virtual machine task may start from, each by the digest of its file (`sha256:` and 64 hexadecimal digits). Any program may run inside. |
 | `free_form` | boolean | `false` | Any command or image. Only for profiles kept to trusted callers. |
-| `runners` | list of `"process"`, `"container"`, `"cluster"` | all | Runners its tasks may use. |
+| `runners` | list of `"process"`, `"container"`, `"cluster"`, `"vm"` | all | Runners its tasks may use. |
 | `max_cpu_millis`, `max_memory_bytes`, `max_disk_bytes` | integer | no limit | The most a task may ask for. |
 | `max_gpus` | integer | `0` | The most GPUs a task may ask for. |
 | `max_timeout_seconds` | integer | no limit | The longest time limit. |
@@ -285,7 +286,7 @@ Every task names a profile and gets only what it allows. A profile without
 | `allowed_labels` | list of strings | any | The label keys its tasks may require or prefer, besides its `machine_labels`. |
 | `secrets` | list of strings | `[]` | Secrets its tasks may refer to, by name. |
 | `isolation` | `"required"`, `"best_effort"` | the task's | `required` makes every task need its limits enforced by the runner. |
-| `network` | boolean | allowed | `false` forbids its tasks the network: they run only on a runner that cuts it (the container runner), whatever their isolation, and wait with the reason `isolation` where there is none. |
+| `network` | boolean | allowed | `false` forbids its tasks the network: they run only on a runner that cuts it (containers and virtual machines), whatever their isolation, and wait with the reason `isolation` where there is none. |
 | `phones` | `"never"`, `"allowed"`, `"only"` | `"never"` | Whether its tasks may run on phones. With `max_cpu_millis`, `max_memory_bytes` and `max_timeout_seconds`, a profile that says `allowed` gives phones only small tasks. |
 
 ### `[pool.kubernetes]`
