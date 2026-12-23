@@ -19,6 +19,11 @@ crate is part of the public contract (ADR 21).
 one of the app's own actions; paapeOS writes its label and its question from
 the manifest ([the rules](../../docs/reference/app-manifest.md#buttons)).
 
+**Forms.** `form(&manifest, "add", "Add a bookmark", [("url", "https://")])` asks
+a person for the parameters of an action, for a widget that lists `form`; paapeOS
+writes the fields from the manifest
+([the rules](../../docs/reference/app-manifest.md#forms)).
+
 **Who asks.** `Caller::person` is an opaque key of the person a call is made
 for, the same on every device of theirs and this app's alone: keep a person's
 data by it, and show nothing personal when it is `None`. `Caller::actor` is

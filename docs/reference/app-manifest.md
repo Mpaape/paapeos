@@ -160,7 +160,7 @@ At most 16.
 | `id` | yes | Local id. |
 | `placement` | yes | `overview` (one block, `cards` or `notice`), `section` (after the section's own blocks) or `screen` (a screen of its own). |
 | `title`, `titles` | yes, no | 1 to 120 characters. |
-| `blocks` | yes | The block types it may send: `hero`, `table`, `cards`, `notice`, `chart` ([cleaned and limited](blocks.md#chart) as the core's own). Not empty, no repeats. Any other block is dropped. |
+| `blocks` | yes | The block types it may send: `hero`, `table`, `cards`, `notice`, `chart` ([cleaned and limited](blocks.md#chart) as the core's own) and, for `section` and `screen`, [`form`](#forms). Not empty, no repeats. Any other block is dropped. A paapeOS older than 0.15.1 refuses a manifest that lists `form`: say so in `app.paapeos`. |
 | `screen` | yes | The local id the app serves at `GET /paapeos/v1/screens/{screen}`. |
 | `refresh_seconds` | no | 10 to 86 400; 30 by default. How long the core reuses the answer, for the person it was given to: another person, or the same one with another role, makes the core ask again. |
 
@@ -336,7 +336,8 @@ Everything is untrusted data:
   points, 4 series of 360 points per chart (and 32 bytes of its unit), 2 KiB
   per text, control characters removed. A link, a card's
   address or a card's action is kept only when `http` or `https`. Of the
-  commands only [the app's own buttons](#buttons) are kept. Forms, logs,
+  commands only [the app's own buttons](#buttons) are kept, and of the forms
+  only [the ones for its own actions](#forms), written again. Logs,
   internal targets (`open` cells, `target`) and module links are dropped. An
   overview widget keeps one block.
 - **Actions.** The core checks the grant, who asks and every parameter
@@ -393,9 +394,54 @@ presses twice sends two ids, so a new `request_id` is not proof that the person
 asked for a second one. What must happen once needs a token of the app's own
 among the arguments, which the app takes only once.
 
-`paapeos app check --person KEY --role member` says which buttons that person
-would be left with, and why each other one is dropped
+`paapeos app check --person KEY --role member` says which buttons and forms
+that person would be left with, and why each other one is dropped
 ([the command](cli.md)).
+
+### Forms
+
+A widget that lists `form` in its `blocks` may ask a person for the parameters
+of one of the app's own actions: a [`form` block](blocks.md#form) whose command
+is a `call` ([ADR 65](../adr/0065-what-an-apps-screen-may-hold.md#forms)).
+
+```json
+{"type": "form", "title": "Add a bookmark", "note": null, "error": null,
+ "submit": "", "command": {"action": "call", "id": "app.bookmarks.add", "arguments": {}},
+ "fields": [{"name": "url", "label": "", "kind": {"type": "text"}, "required": true,
+             "value": "https://", "hint": "The whole address", "error": null, "group": null}]}
+```
+
+It is kept when its action may be a [button](#buttons) for that person, except
+that required arguments may be missing, and the action is not declared with
+`danger = true`. At most 4 are kept on a screen.
+
+paapeOS writes the fields: one for each declared parameter the command does not
+fix in `arguments`, in the declared order, with the declared `label` (or the
+`name` when there is none), kind, bounds and `required`. A `string` is a line
+of text; an `integer` a number, or text when it may be negative; a `boolean`
+yes or no; a `choice` its `choices`. Of the app's field with the parameter's
+name it takes:
+
+| Key | What is kept |
+|---|---|
+| `value` | What the field is filled with: of a `string`, its first `max_length` characters; otherwise only a value the parameter takes. |
+| `hint` | At most 200 bytes. |
+| the labels in `kind.options` | For a `choice`, the words shown for each declared choice, at most 60 bytes. One without words shows its id; one that is not declared is dropped. |
+
+There is no hidden field: what the person must not change goes in the command's
+`arguments`. The button says the action's `label`, the title starts with the
+app's name, and the [question](#buttons) is asked when the button is pressed. A
+`confirm` that names a parameter the person writes is replaced by a question made
+from the label.
+
+The fields are sent as `p.<parameter>`, which is only for who sends a
+[command](blocks.md#command) without a front end; the app receives `params` by
+their own names. A value that is refused comes back in the form, with the reason beside
+the field, and the app is not called. When the app itself answers `failed`, the
+person reads its `message`.
+
+A `choice` cannot yet be one of a person's own things (an account, a list): show
+those as rows of a table, with a button in each.
 
 ### Reading back
 

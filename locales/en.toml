@@ -1656,6 +1656,7 @@
 "form.range" = "Write a number from {min} to {max}."
 "form.choice" = "Pick one of the choices."
 "form.line" = "Line {line} is not in the form {format}."
+"form.text" = "At most {max} characters, on one line."
 "form.invalid" = "This value is not valid."
 "copy.label" = "Copy"
 "copy.done" = "Copied"

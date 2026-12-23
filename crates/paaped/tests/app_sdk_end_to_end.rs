@@ -3,8 +3,8 @@
 //! Cargo workspace, run as its own process, checked with `paapeos app
 //! validate` and `paapeos app check`, installed into the real `paaped`, and
 //! used through it: its screen, a granted action, its search, the button of a
-//! row. `paapeos app new` writes a repository whose program passes the checks
-//! its own workflow runs: format, lints and tests.
+//! row, its form. `paapeos app new` writes a repository whose program passes
+//! the checks its own workflow runs: format, lints and tests.
 
 #[path = "support/example_app.rs"]
 mod example_app;
@@ -291,6 +291,77 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
         matches!(&screen.blocks[0], Block::Notice { text, .. } if text == "No bookmarks yet."),
         "{screen:?}"
     );
+
+    // The form, whose fields, words and question are the core's; a viewer is
+    // shown none.
+    let Block::Form {
+        title,
+        command: add,
+        fields,
+        submit,
+        ..
+    } = &screen.blocks[1]
+    else {
+        panic!("a form: {screen:?}")
+    };
+    assert_eq!(title, "Bookmarks: Add a bookmark");
+    assert_eq!(submit, "Add a bookmark");
+    let asked: Vec<_> = fields.iter().map(|f| (&*f.name, &*f.label)).collect();
+    assert_eq!(asked, [("p.title", "Title"), ("p.url", "Address")]);
+    let Press::Call { confirm, .. } = add else {
+        panic!("a call: {add:?}")
+    };
+    assert_eq!(
+        confirm.as_deref(),
+        Some("Bookmarks: Run \"Add a bookmark\"?")
+    );
+    let read_only = lab
+        .viewer
+        .app_screen("bookmarks", "bookmarks")
+        .await
+        .unwrap();
+    assert_eq!(read_only.blocks.len(), 1, "{read_only:?}");
+
+    // A value that is too long comes back in its field; the rest stays.
+    let filled = |title: &str| {
+        [("p.title", title), ("p.url", "https://maps.example.org/")]
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let long = "x".repeat(121);
+    let refused = lab.operator.run_command(add, &filled(&long)).await.unwrap();
+    assert_eq!(refused.status, 422, "{refused:?}");
+    let CommandAnswer::Screen { screen } = &refused.answer else {
+        panic!("the form again: {refused:?}")
+    };
+    let Block::Form { fields, .. } = &screen.blocks[0] else {
+        panic!("the form again: {screen:?}")
+    };
+    assert_eq!(fields[0].value, long);
+    assert_eq!(
+        fields[0].error.as_deref(),
+        Some("At most 120 characters, on one line.")
+    );
+    assert_eq!(fields[1].error, None);
+    assert_eq!(fields[1].value, "https://maps.example.org/");
+
+    // Filled in right, the row is there.
+    let sent = lab
+        .operator
+        .run_command(add, &filled("Maps"))
+        .await
+        .unwrap();
+    assert_eq!(sent.status, 200, "{sent:?}");
+    let screen = lab
+        .operator
+        .app_screen("bookmarks", "bookmarks")
+        .await
+        .unwrap();
+    let Block::Table { rows, .. } = &screen.blocks[0] else {
+        panic!("a table: {screen:?}")
+    };
+    assert_eq!(rows[0][0], Cell::text("Maps"));
 
     lab.kill().await;
 }

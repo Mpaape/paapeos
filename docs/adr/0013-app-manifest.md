@@ -67,6 +67,9 @@ input.
    question is asked is the core's to decide, never the app's. The parameter
    names the web's forms use (`command`, `csrf`, `dry_run`) are refused; an
    app already installed with one keeps working until its next update.
+   A widget's `blocks` may list `form`, except for the overview
+   ([ADR 65](0065-what-an-apps-screen-may-hold.md#forms)). An older paapeOS
+   refuses such a manifest, naming the key.
    An update keeps the grant of an action only while every key of it, and the
    app's audience, are the same: a new label is a new promise to whoever
    presses it, so it is granted again.
