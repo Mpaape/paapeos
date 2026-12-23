@@ -68,6 +68,21 @@ namespaces = ["web", "media"]
 token_file = "/run/secrets/paapeos-updater/token"
 ```
 
+A workload that keeps data is updated only after a snapshot of each of its
+volume claims is ready. That needs, in the cluster, the snapshot CRDs, the
+snapshot controller and storage whose CSI driver takes snapshots, with a
+`VolumeSnapshotClass` (set `snapshot_class` if none is the default). Many
+home storage classes take none (`local-path`, `hostPath`, plain NFS): there
+the run fails, says why and changes nothing
+([details](../reference/updates.md#snapshots-before-an-update)). If you would
+rather update such a workload without a snapshot, say so:
+
+```toml
+[[updates.rules]]
+pattern = "image:cluster/web/site/*"
+without_snapshot = true
+```
+
 From now on:
 
 - what fixes a known exploited vulnerability (or a critical one) is applied
@@ -95,6 +110,75 @@ putting the previous one back.
 If paapeOS runs in the cluster with `deploy/kubernetes/paapeos.yaml`, its
 `/tmp` is a 1 GiB `emptyDir`, where images' layers are read one at a time;
 raise its `sizeLimit` if you raise `[updates.limits] layer_mib`.
+
+## Restore the data from a snapshot
+
+When an update goes wrong, paapeOS puts the previous **image** back. It does
+not put the **data** back: what the new version wrote or migrated stays. If
+the previous version cannot work with it, restore the snapshot yourself. The
+steps are for a Deployment `site` in namespace `web`, container `app`, with
+the claim `site-data`.
+
+1. Find the snapshot taken before the update (its name starts with the
+   claim's, then the run's):
+
+   ```sh
+   kubectl -n web get volumesnapshot -l paapeos.io/item=site.app \
+     --sort-by=.metadata.creationTimestamp
+   ```
+
+2. Stop the workload, and wait for its pods to be gone:
+
+   ```sh
+   kubectl -n web scale deployment/site --replicas=0
+   ```
+
+3. With it stopped, set the image of before the update, unless paapeOS
+   already put it back (`paapeos updates show` says what ran):
+
+   ```sh
+   kubectl -n web set image deployment/site app=registry.example.org/lab/site:1.0.0
+   ```
+
+4. Replace the claim by one made from the snapshot. **Deleting the claim
+   deletes what is on it now**: take a snapshot or a copy of it first if you
+   may want it. Write down its storage class, size and access modes
+   (`kubectl -n web get pvc site-data -o yaml`), then:
+
+   ```sh
+   kubectl -n web delete pvc site-data
+   kubectl apply -f - <<'YAML'
+   apiVersion: v1
+   kind: PersistentVolumeClaim
+   metadata:
+     name: site-data
+     namespace: web
+   spec:
+     storageClassName: csi-class
+     accessModes: [ReadWriteOnce]
+     resources:
+       requests:
+         storage: 10Gi        # no less than the snapshot's restore size
+     dataSource:
+       apiGroup: snapshot.storage.k8s.io
+       kind: VolumeSnapshot
+       name: site-data-run-0000000007-abcde
+   YAML
+   ```
+
+   Do the same for each claim of the workload. A StatefulSet's claims are
+   replaced the same way, keeping their names.
+
+5. Start it again, look at it, and let updates go on:
+
+   ```sh
+   kubectl -n web scale deployment/site --replicas=1
+   kubectl -n web rollout status deployment/site
+   paapeos updates resume
+   ```
+
+A snapshot usually lives in the same storage as the volume: it undoes an
+update, and is not a backup.
 
 ## 3. Let it patch your machines
 
@@ -187,8 +271,7 @@ the pinned new one, on a branch `paapeos/update-<name>-<version>`.
   whose agent came from a Debian or RPM package: they are reported and checked,
   and wait for you.
 - Restart a machine, or drain a Kubernetes node in its cluster.
-- Take snapshots: no storage adapter can yet, so a stateful item is refused
-  unless a rule says `without_snapshot = true`.
+- Restore a snapshot by itself, or take one of a volume that is not a claim.
 - Read every library inside an image: Python, Node and Rust (built with
   `cargo auditable`) libraries are checked beside the system's packages, but
   not Go modules, Java archives or others. A machine's report has its system

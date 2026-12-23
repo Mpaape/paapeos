@@ -296,9 +296,16 @@ Spanish and Portuguese.
 - What is shown read-only is what would happen once applying is on: an
   item a listed namespace or a managed pattern covers is shown with its
   slot, not as a person's.
-- Snapshots have the port and no adapter yet: with no snapshot adapter every
-  stateful item is refused unless its rule allows it. A CSI `VolumeSnapshot`
-  adapter is the natural first one.
+- Snapshots have one adapter, CSI `VolumeSnapshot`s of a cluster's claims
+  (on for each `[[updates.clusters]]` entry unless `snapshots = false`): the
+  image changes once every claim has a ready one, within `health_minutes`,
+  and a volume that is no claim refuses the run by name. A snapshot that
+  fails ends the run `failed`, unless the item's rule says
+  `without_snapshot = true`. The three newest sets of an item are kept.
+  Restoring one stays a person's act, since it throws away what was written
+  since. It speaks to the API server itself: the `kube` crate needs a newer
+  Rust than the project's. Where nothing can snapshot an item, it is refused
+  unless its rule allows it.
 - The journal lives in the state store, so `[state] path` is needed for the
   crash guarantees; without it the server warns at start, as for the pool
   and the outbox.
