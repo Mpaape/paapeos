@@ -3,7 +3,8 @@
 //! certificate in the release workflow's name, runs no cargo and restores
 //! no cache, so no build script, procedural macro or poisoned cache ever
 //! sees that token. The job that holds the package repositories' signing key
-//! is kept to the same rule.
+//! is kept to the same rule. A key that signs is a secret of an environment,
+//! which the tags of a release reach and a branch does not.
 
 const WORKFLOW: &str = include_str!("../../../.github/workflows/release.yml");
 
@@ -108,6 +109,86 @@ fn a_job_that_holds_the_repository_key_builds_nothing() {
     // workflow it calls.
     assert_eq!(code(WORKFLOW).matches(KEY).count(), inside);
     assert!(!code(WORKFLOW).contains("secrets: inherit"));
+}
+
+#[test]
+fn a_job_that_names_a_secret_names_an_environment() {
+    // The workflow file of any pushed branch reads the repository's secrets.
+    let mut naming: Vec<(String, String)> = Vec::new();
+    let mut inside = 0;
+    for (id, body) in jobs(WORKFLOW) {
+        let body = code(&body);
+        let secrets = secrets_of(&body);
+        inside += secrets.len();
+        if secrets.iter().all(|secret| secret == "GITHUB_TOKEN") {
+            continue;
+        }
+        let environment = body
+            .lines()
+            .find_map(|line| line.strip_prefix("    environment: "))
+            .unwrap_or_else(|| panic!("the job {id} names {secrets:?} and no environment"));
+        naming.push((id, environment.to_string()));
+    }
+    assert_eq!(
+        naming,
+        [
+            ("android-sign".to_string(), "android-signing".to_string()),
+            ("repositories".to_string(), "repository-signing".to_string()),
+        ]
+    );
+    // Nowhere else, such as the workflow's own `env`, nor by another form.
+    assert_eq!(secrets_of(&code(WORKFLOW)).len(), inside);
+    assert!(!code(WORKFLOW).contains("secrets["));
+    assert!(!code(WORKFLOW).contains("toJSON(secrets"));
+}
+
+/// The secrets `body` names, each time it does.
+fn secrets_of(body: &str) -> Vec<String> {
+    body.split("secrets.")
+        .skip(1)
+        .map(|rest| {
+            rest.chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_pre_release_is_the_latest_of_nothing() {
+    let meta = job("meta");
+    assert!(meta.contains("prerelease: ${{ steps.version.outputs.prerelease }}"));
+    let (alone, whole) = meta.split_once("exit 0").unwrap();
+    assert!(whole
+        .contains("if [[ \"$version\" == *-* ]]; then prerelease=true; else prerelease=false; fi"));
+    assert!(whole.contains("echo \"prerelease=$prerelease\" >> \"$GITHUB_OUTPUT\""));
+    // The Android client alone works only as the latest, so it has none.
+    let refused = alone.find("[[ \"$version\" != *-* ]] ||").unwrap();
+    assert!(refused < alone.find("version-codes.txt").unwrap());
+    assert!(alone.contains("echo \"prerelease=false\" >> \"$GITHUB_OUTPUT\""));
+    // Published as one, which the address of the latest never answers with.
+    let release = steps(&job("publish"))
+        .into_iter()
+        .find(|step| step.contains("softprops/action-gh-release") && step.contains("== 'all'"))
+        .expect("a release of everything is published");
+    assert!(release.contains("prerelease: ${{ needs.meta.outputs.prerelease == 'true' }}\n"));
+    assert!(release.contains(
+        "make_latest: ${{ needs.meta.outputs.prerelease == 'true' && 'false' || 'true' }}\n"
+    ));
+    // The image has no other line that moves `latest`.
+    let image = job("image");
+    let latest: Vec<&str> = image
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.contains("latest") && !line.starts_with("runs-on:"))
+        .collect();
+    assert_eq!(
+        latest,
+        ["${{ needs.meta.outputs.prerelease == 'false' && format('{0}:latest', env.IMAGE) || '' }}"]
+    );
+    // Nor do the package repositories take it for the newest.
+    const NEWEST: &str = include_str!("../../../.github/scripts/newest-full-release.sh");
+    assert!(code(NEWEST).contains(" --exclude-pre-releases "));
 }
 
 #[test]
@@ -356,7 +437,7 @@ fn a_tag_of_the_android_client_is_refused_before_anything_is_built() {
     // The newest full release reads its index, or every server loses it all.
     assert!(at("newest-full-release.sh") < at("grep -qF 'Tag::Program'"));
     assert!(at("publish a full release first") < allowed);
-    assert_eq!(alone.matches("exit 1").count(), 4);
+    assert_eq!(alone.matches("exit 1").count(), 5);
     // What that check looks for is in this tree, so in the next release.
     let reader = "crates/paapeos-provenance/src/lib.rs";
     assert!(alone.contains(reader));

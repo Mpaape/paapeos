@@ -766,6 +766,16 @@ impl Auth {
         self
     }
 
+    /// How many codes and failed proofs each person has in a window; for a
+    /// test, after [`with_sessions`](Self::with_sessions).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_lookup_limit(mut self, limit: paapeos_app::ActionLimit) -> Auth {
+        let devices = self.devices.take().and_then(Arc::into_inner);
+        self.devices = devices.map(|devices| Arc::new(devices.with_limits(limit, limit)));
+        self
+    }
+
     /// Keeps the credentials of programs in `store`, recording each one
     /// issued and revoked in `audit` (ADR 22).
     #[must_use]
@@ -985,17 +995,12 @@ impl Auth {
         if record.kind != SessionKind::Browser {
             return Ok(true);
         }
-        let now = time::now_unix();
-        if self.confirmed(&record, proof, now) {
-            return Ok(true);
-        }
-        if let Some(devices) = &self.devices {
-            devices
-                .count_failed_proof(by, now)
-                .await
-                .map_err(|error| store(error.to_string()))?;
-        }
-        Ok(false)
+        self.proof_holds(by, &record, proof)
+            .await
+            .map_err(|error| match error {
+                DeviceError::TooMany { retry_after } => CredentialError::TooMany { retry_after },
+                error => store(error.to_string()),
+            })
     }
 
     /// Who `by`, asking with the session `session`, is at the identity
@@ -1212,7 +1217,6 @@ impl Auth {
         confirm: &str,
         name: &str,
     ) -> Result<(String, String, u64), DeviceLoginError> {
-        let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
         let sessions = self
             .sessions
             .as_ref()
@@ -1222,12 +1226,8 @@ impl Auth {
             .await
             .map_err(DeviceLoginError::Sessions)?
             .ok_or(DeviceLoginError::Unavailable)?;
-        let now = time::now_unix();
-        if !self.confirmed(&record, confirm, now) {
-            devices
-                .count_failed_proof(principal, now)
-                .await
-                .map_err(DeviceLoginError::Refused)?;
+        let proved = self.proof_holds(principal, &record, confirm).await;
+        if !proved.map_err(DeviceLoginError::Refused)? {
             return Err(DeviceLoginError::Refused(DeviceError::NotAllowed(
                 "to invite a device for someone, prove it is you".to_string(),
             )));
@@ -1301,9 +1301,37 @@ impl Auth {
         ticket.len() == 64 && ticket.bytes().all(|b| b.is_ascii_hexdigit())
     }
 
+    /// Whether `by`, who holds the session `record`, proves with `proof` that
+    /// it is them. A failed proof is counted with the codes they look up,
+    /// and past that limit every one is refused, the right one too: who holds
+    /// a copied cookie learns nothing by guessing on.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::TooMany`] until the window ends, and
+    /// [`DeviceError::NotAudited`] when that cannot be recorded.
+    async fn proof_holds(
+        &self,
+        by: &Principal,
+        record: &SessionRecord,
+        proof: &str,
+    ) -> Result<bool, DeviceError> {
+        let now = time::now_unix();
+        let Some(devices) = &self.devices else {
+            return Ok(self.confirmed(record, proof, now));
+        };
+        devices.may_prove(by, now).await?;
+        if self.confirmed(record, proof, now) {
+            return Ok(true);
+        }
+        devices.count_failed_proof(by, now).await?;
+        Ok(false)
+    }
+
     /// Whether `record`'s holder proved just now that it is them: the token
     /// the session was opened with, typed again, or a sign-in at the
     /// identity provider just now. A copy of the cookie alone is neither.
+    /// Only [`proof_holds`](Self::proof_holds) asks, which counts.
     fn confirmed(&self, record: &SessionRecord, confirm: &str, now: u64) -> bool {
         // A sign-in at the provider counts only when the person
         // authenticated there again during it (not a provider session
@@ -2061,18 +2089,17 @@ impl Auth {
             (_, decision) => decision,
         };
         if let Decision::Approve { role, .. } = &decision {
-            let role = *role;
             // A copy of the cookie alone is not enough to hand out a role
-            // that may act.
-            let confirmed = self.confirmed(&record, confirm, time::now_unix());
-            // Letting a device in as someone else asks for it whatever
-            // their role (ADR 44): whoever approves holds that device.
-            if (role.may_act() || person.is_some()) && !confirmed {
-                // Counted as a lookup, so the token cannot be guessed here.
-                devices
-                    .lookup(principal, code, time::now_unix())
+            // that may act. Letting a device in as someone else asks for
+            // the proof whatever their role (ADR 44): whoever approves holds
+            // that device.
+            let needs_proof = role.may_act() || person.is_some();
+            let proved = !needs_proof
+                || self
+                    .proof_holds(principal, &record, confirm)
                     .await
                     .map_err(DeviceLoginError::Refused)?;
+            if !proved {
                 let why = match (record.origin.starts_with(SSO_ORIGIN), person.is_some()) {
                     (true, false) => "to grant a role that may act, sign in again with the identity provider, which asks for the password again, then approve within five minutes",
                     (false, false) => "to grant a role that may act, type the token this device signed in with",
@@ -2119,7 +2146,15 @@ impl Auth {
             .map_err(DeviceLoginError::Refused)
     }
 
+    /// Records that `actor` was refused to let a device in for `person`. Not
+    /// what is refused past a limit: the limiter recorded that once.
     pub(crate) async fn admit_refused(&self, actor: &str, person: &str, error: &DeviceLoginError) {
+        if matches!(
+            error,
+            DeviceLoginError::Refused(DeviceError::TooMany { .. })
+        ) {
+            return;
+        }
         if let Some(devices) = &self.devices {
             devices
                 .admit_refused(actor, person, &error.to_string(), time::now_unix())

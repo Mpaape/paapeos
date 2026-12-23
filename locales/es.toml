@@ -1116,7 +1116,7 @@
 "device.sso_again" = "Iniciar sesión de nuevo con {provider}"
 "device.sso_again_hint" = "Conceder operador, o dejar entrar el dispositivo de otra persona, requiere un inicio de sesión reciente: {provider} vuelve a pedir tu contraseña, aunque ya hayas iniciado sesión allí, y vuelves aquí. Dura cinco minutos."
 "device.sso_fresh" = "Acabas de iniciar sesión de nuevo en {provider}: durante cinco minutos no se pide otra prueba."
-"device.lookup_too_many" = "Se buscaron demasiados códigos en poco tiempo. Espera un minuto e inténtalo de nuevo."
+"device.lookup_too_many" = "Demasiados intentos en poco tiempo. Espera {seconds} segundos e inténtalo de nuevo."
 "device.enrol_title" = "Entrar con este dispositivo"
 "device.enrol_title_phone" = "Entrar con este celular"
 "device.enrol_lead" = "Esta invitación es para un solo dispositivo. Vale una vez."

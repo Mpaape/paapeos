@@ -36,7 +36,8 @@ pub(crate) struct Reader {
     visible: Visible,
     /// The name their own actions carry.
     name: Option<String>,
-    /// `None` when nobody here knows it: then no audience refuses them.
+    /// `None` when nobody here knows it: then the audience of an app that is
+    /// installed does not refuse them.
     role: Option<Role>,
 }
 
@@ -79,7 +80,8 @@ impl Reader {
         match self.visible.app(app) {
             Some(granted) => granted >= level,
             None => {
-                // One removed since has no audience left to ask.
+                // One that is not installed may be followed by a viewer: that
+                // tells nothing, since `shows` is asked of each event.
                 let audience = audiences.get(app).copied().unwrap_or_default();
                 self.role.is_none_or(|role| role.reaches(audience))
             }
@@ -88,6 +90,11 @@ impl Reader {
 
     fn shows(&self, event: &EventKind, audiences: &Audiences) -> bool {
         if let Some((app, level)) = app_of(event) {
+            // One removed since has no audience left to ask, and it may have
+            // been for operators only.
+            if self.visible.app(app).is_none() && !audiences.contains_key(app) {
+                return self.role.is_some_and(Role::may_act);
+            }
             return self.sees_app(app, level, audiences);
         }
         match event {
