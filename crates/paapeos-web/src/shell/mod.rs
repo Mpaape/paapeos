@@ -480,6 +480,10 @@ pub(crate) async fn shell_page(
             apps: &apps,
             installed: &installed,
             topology_name: i18n.t(lang, "topology.title"),
+            titles_name: state
+                .service
+                .has_titles(&caller.asker())
+                .then(|| i18n.t(lang, "titles.title")),
             own_names: (
                 i18n.t(lang, "shell.services"),
                 i18n.t(lang, "shell.settings"),

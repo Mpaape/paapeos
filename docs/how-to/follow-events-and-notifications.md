@@ -1,10 +1,12 @@
 # How to follow events and notifications
 
 paapeOS records what changes as events: a service or an app whose health
-changed, an audited action that ran (refusals included), an app installed,
+changed, something that began to need attention or is over, an audited action
+that ran (refusals included), an app installed,
 updated, removed, enabled or disabled, a task of the pool that finished,
 and an app's own declared events. The design is
-[ADR 15](../adr/0015-event-bus.md).
+[ADR 15](../adr/0015-event-bus.md); when a change is told is
+[ADR 63](../adr/0063-what-is-told-without-being-looked-at.md).
 
 ## Read the event log
 
@@ -34,7 +36,7 @@ curl -N -H "Authorization: Bearer $PAAPEOS_TOKEN" \
 Notifications are yours alone, and you get nothing until you subscribe:
 
 ```sh
-paapeos notifications subscribe health tasks app:personal-finance
+paapeos notifications subscribe health attention app:personal-finance
 paapeos notifications                 # newest first, with how many are unread
 paapeos notifications read            # mark every one read
 paapeos notifications subscribe       # subscribe to nothing again
@@ -42,11 +44,24 @@ paapeos notifications subscribe       # subscribe to nothing again
 
 | Topic | What it brings |
 |---|---|
-| `health` | a service or an app changed health (services are sampled only while `[state] history_days` is above `0` or the app platform is on) |
+| `health` | a service or an app changed health |
+| `attention` | something on the overview's "needs attention" list began, got worse, or is over: an alert, a check, a machine, a disk or a pool, a job, a workload, DNS, a certificate about to end, an app or a data source that does not answer |
 | `actions` | an audited action ended: succeeded, failed or refused |
 | `apps` | an app was installed, updated, removed, enabled or disabled |
 | `tasks` | a task of the pool finished |
 | `app:<id>` | that app's events, when it was granted `notify` and declares the event `opt_in` |
+
+Services and what needs attention are sampled only while `[state] history_days`
+is above `0`, the app platform is on, or a rule of `[[comms.events]]` sends
+`health` or `attention`. Then:
+
+- A service's change, or an item of the list, is told once `[events] confirm`
+  samples in a row show it (2 by default), recoveries included.
+- An item is over only when the source that reported it answers and no longer
+  lists it. While the source is away nothing is told of its items.
+- A service that is down is told as `health`, not as `attention` as well.
+- With a `[state] path`, a restart repeats nothing and tells what changed while
+  the server was off.
 
 ## What the rules of access leave out
 
@@ -57,6 +72,7 @@ the messages of `[[comms.events]]`:
 | Event | Who is told |
 |---|---|
 | a service or an app changed health; an app was installed, updated, removed, enabled or disabled | who may `discover` it |
+| something needs attention, or is over | who may `read` the service that reported it; when no one service did (DNS, a link), those from whom nothing is hidden |
 | an app's own event | who may `read` the app |
 | an audited action ended | who carried it out, and those from whom nothing is hidden |
 | a task of the pool finished | everyone, as before |

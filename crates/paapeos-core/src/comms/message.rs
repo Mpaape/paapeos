@@ -153,6 +153,23 @@ impl Priority {
             Priority::Urgent => "urgent",
         }
     }
+
+    /// One step quieter; the lowest stays as it is.
+    ///
+    /// ```
+    /// use paapeos_core::comms::Priority;
+    ///
+    /// assert_eq!(Priority::Urgent.quieter(), Priority::High);
+    /// assert_eq!(Priority::Low.quieter(), Priority::Low);
+    /// ```
+    #[must_use]
+    pub fn quieter(self) -> Priority {
+        match self {
+            Priority::Low | Priority::Normal => Priority::Low,
+            Priority::High => Priority::Normal,
+            Priority::Urgent => Priority::High,
+        }
+    }
 }
 
 impl std::str::FromStr for Priority {

@@ -1,0 +1,78 @@
+# 64. Films and series in the browser and the applications
+
+Date: 2026-12-22. Status: proposed.
+
+## Context
+
+The media servers' catalogue, with its shelves, seasons and pictures
+([ADR 48](0048-media-direct-play.md#the-catalogues-shape)), was built for the
+television. On a phone, on a computer and in the portal the media screen
+showed a library as a title and a count that led nowhere, and a member could
+not open that screen at all. The Android and desktop applications draw the
+same shell, so the gap was three clients wide
+([#121](https://github.com/Mpaape/paapeos/issues/121)).
+
+The media module's screen is for whoever looks after the house: downloads,
+indexers, what is missing. What a family wants is another thing: what to go
+on with, and what there is.
+
+## Decision
+
+The browser and the applications read the catalogue through paapeOS, each
+person in their own view, as three places drawn by the server in blocks:
+films and series (`media_home`), a library (`media_library`) and a title
+(`media_title`). The shell, the classic pages and the terminal draw them; no
+front end has a script or a page of its own for films.
+
+**Who.** Whoever browses media: viewers, operators, and members over the
+sources a rule of access grants them ([ADR 49](0049-access-to-services.md)).
+A house without accounts is asked to sign in, as the catalogue's routes
+already do. The media module's own screen stays for viewers and operators. A source that
+is not theirs, a library or a title of it, and its pictures answer as ones
+that do not exist. An id that is not letters, digits, `-` or `_`, at most 64,
+never reaches an address.
+
+**Pictures** are served by paapeOS, sized, at a path of paapeOS. No page and no
+screen holds an address or a token of the media server, so a source that
+fails is named and its error is not written. Three widths are asked for: 320
+for a poster, 480 for a wide picture in a row, 1280 for the one at the top.
+
+**What a page shows.** Only what the source reported. An episode's page also
+reads its series and its season, to list the episodes that follow and the
+other seasons; when either cannot be read, that part is left out.
+
+**The look.** Three styles of card are added to the contract: `feature` (one
+thing large, its words where its picture ends), `shelf` (posters in a row that
+slides) and `still` (wide pictures in such a row). An older client reads each
+as unknown and draws plain cards. The link to all of a library is the last
+card of its row; the shell places it at the end of the heading.
+
+**A browser never plays through paapeOS.** The ticket of a stream is for an
+approved device ([ADR 48](0048-media-direct-play.md)). Watching from these
+pages is handed to a player of the house or to the media server's own page
+([ADR 62](0062-the-house-around-the-players.md)).
+
+## Consequences
+
+- A phone, a computer and the applications gain films and series at once, and
+  a client that draws blocks needs nothing for them.
+- A row of twenty posters is twenty requests for pictures. They are loaded
+  when they come near, kept for a day by the browser and for an hour by the
+  server.
+- An episode's page takes up to three readings of the media server, one after
+  the other.
+- The point reached is the one of the account the media server is read with,
+  as on the television: two people who share a source share it.
+- The rows of a screen are placed by the shell's style sheet, which needs a
+  browser with `:has()` (2023); an older one draws plain cards.
+
+## Alternatives
+
+- **Opening the media module's screen to members.** It shows downloads and
+  what is wrong with them, which is not theirs to look after.
+- **A page of films with a script of its own.** Every client would need it
+  again, and the shell would learn what a film is.
+- **Pictures straight from the media server.** Its address and a token would
+  be in every page, and a phone away from home would not reach it.
+- **Playing in the browser.** No conversion, no subtitles made ready and a
+  ticket that any page could hold; the media server has a page that does it.

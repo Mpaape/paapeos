@@ -71,7 +71,8 @@ pub const OUTBOX_DAYS_MAX: u64 = 3650;
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct EventRule {
-    /// The topics: `health`, `actions`, `apps`, `tasks` or `app:<id>`.
+    /// The topics: `health`, `actions`, `apps`, `tasks`, `attention`
+    /// or `app:<id>`.
     pub topics: Vec<crate::events::Topic>,
     /// The kind of the messages.
     #[serde(default = "notice")]
@@ -613,7 +614,7 @@ impl CommsSettings {
                 .any(|topic| matches!(topic, crate::events::Topic::Unknown(_)))
             {
                 return Err(format!(
-                    "{at}: topics are health, actions, apps, tasks or app:<id>"
+                    "{at}: topics are health, actions, apps, tasks, attention or app:<id>"
                 ));
             }
             if rule.kind == MessageKind::Unknown {

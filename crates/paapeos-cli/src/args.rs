@@ -1587,7 +1587,7 @@ pub enum SettingsCommand {
     /// file, here), and the file's value.
     Show,
     /// One part's screen: services, network, certificates, people, comms,
-    /// interface or history; with an item, a service by id or a route by
+    /// interface, reports or history; with an item, a service by id or a route by
     /// number.
     Open {
         /// The part.
@@ -2188,8 +2188,8 @@ pub enum NotificationsCommand {
     },
     /// The topics you subscribed to.
     Subscriptions,
-    /// Subscribe to exactly these topics: health, actions, apps, tasks or
-    /// `app:<id>`. None to subscribe to nothing.
+    /// Subscribe to exactly these topics: health, actions, apps, tasks,
+    /// attention or `app:<id>`. None to subscribe to nothing.
     Subscribe {
         /// The topics.
         topics: Vec<String>,
