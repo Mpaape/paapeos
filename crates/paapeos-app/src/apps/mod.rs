@@ -30,7 +30,7 @@ pub use acts::{asks, is_personal, Question};
 pub use forms::{sent_values, Filled};
 pub use sanitize::{
     clean, clean_to, screen_blocks, Reader, Unreadable, BLOCKS_MAX, BUTTONS_MAX, CARDS_MAX,
-    COLUMNS_MAX, POINTS_MAX, ROWS_MAX, SCREEN_MAX_BYTES, SMALL_LIST_MAX, TEXT_MAX_BYTES,
+    COLUMNS_MAX, FORMS_MAX, POINTS_MAX, ROWS_MAX, SCREEN_MAX_BYTES, SMALL_LIST_MAX, TEXT_MAX_BYTES,
 };
 
 use crate::access::Visible;
