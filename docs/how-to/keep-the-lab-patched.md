@@ -119,8 +119,9 @@ the previous version cannot work with it, restore the snapshot yourself. The
 steps are for a Deployment `site` in namespace `web`, container `app`, with
 the claim `site-data`.
 
-1. Find the snapshot taken before the update (its name starts with the
-   claim's, then the run's):
+1. Find the snapshot taken before the update. Its name starts with the
+   claim's, then the run's (`paapeos updates runs image:cluster/web/site/app`
+   lists the runs):
 
    ```sh
    kubectl -n web get volumesnapshot -l paapeos.io/item=site.app \
@@ -134,7 +135,7 @@ the claim `site-data`.
    ```
 
 3. With it stopped, set the image of before the update, unless paapeOS
-   already put it back (`paapeos updates show` says what ran):
+   already put it back:
 
    ```sh
    kubectl -n web set image deployment/site app=registry.example.org/lab/site:1.0.0
