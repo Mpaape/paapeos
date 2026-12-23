@@ -700,7 +700,7 @@ A gaming computer that streams with [Sunshine](https://docs.lizardbyte.dev/proje
 | `options.admin_url` | Where that page answers, when it is not `https` one port after `url`, as Sunshine has it |
 | `options.wake_seconds` | How long a wake-up is waited for, 1 to 900 (180 without it) |
 | Writes | With the password, `POST /api/apps/close`, which ends what the computer streams (action `gaming_release`): for who started it through paapeOS, and for an operator; audited. Nothing else is asked with it. Waking sends a magic packet (action `gaming_wake`), with the role operator or for a person a rule of `[access]` lets act on the computer; audited. `gaming_wake_cancel` ends the wait; a packet already sent cannot be withdrawn |
-| How it was tried | Reading, waking and giving back against stand-ins written from its source, of the versions 2025.924 and 2026.9 |
+| How it was tried | Its state, the pinned certificate, the password and the call that ends what it streams against Sunshine 2026.914 without a graphics card, in the workflow `live`; that a running game ends, only against a stand-in written from its source (2025.924 and 2026.914) |
 | Never shows | Whether a device is paired: without a client certificate Sunshine cannot say |
 
 **A magic packet does not leave a container or pod network.** It is a broadcast of the local network: from a container with its own network, or from a pod, it never reaches the computer, and nothing answers to say so. Run paapeOS with host networking, give `options.broadcast` a directed broadcast (`192.0.2.255`) that your router lets through, or run the server on the computer's own network. The computer's firmware and network card must also have Wake-on-LAN turned on.

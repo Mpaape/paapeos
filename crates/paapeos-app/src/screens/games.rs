@@ -477,6 +477,13 @@ fn change_block(
             Cell::text(one.text.clone()),
             if one.name == current {
                 Cell::text(tx.t("games.choice.this_one"))
+            } else if !one.reason.takes() {
+                // What is in use is not offered, but to who may end it.
+                if one.may_release {
+                    release_cell(tx, &one.id, &one.name, true)
+                } else {
+                    Cell::Empty
+                }
             } else {
                 Cell::Open {
                     text: tx.t("games.choice.use").replace("{computer}", &one.name),
@@ -1526,6 +1533,103 @@ mod tests {
             may_release: false,
             yours: false,
         }
+    }
+
+    #[test]
+    fn the_page_of_a_game_offers_only_what_can_be_done_now() {
+        let i18n = I18n::load().unwrap();
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "lab",
+            adapters: &[],
+            caller: None,
+            asker: &paapeos_core::people::NOBODY,
+        };
+        let on = |id: &str, reason: Reason, may_release: bool| GameComputer {
+            id: id.into(),
+            name: id.into(),
+            app: 1,
+            reason,
+            text: format!("{id}: {}", reason.slug()),
+            may_release,
+        };
+        let page = |computers: Vec<GameComputer>| crate::play::PlayPage {
+            tile: paapeos_core::gaming::GameTile {
+                id: "rally".into(),
+                name: "Rally".into(),
+                cover: None,
+                computer: Some(computers[0].id.clone()),
+                reason: computers[0].reason,
+                text: computers[0].text.clone(),
+                computers,
+            },
+            named: false,
+            program: "Client".into(),
+            app: "Rally".into(),
+            ready: false,
+            pairing: false,
+            asleep: false,
+            may_stop: false,
+            asks: true,
+            televisions: Vec::new(),
+            latest: None,
+        };
+        let text = |page| serde_json::to_string(&game_play(&tx, &page)).unwrap();
+        // Off: pressing wakes it, and names it. The busy one is no choice,
+        // and an operator may end what it streams, asked first.
+        let off = page(vec![
+            on("attic", Reason::Off, false),
+            on("tower", Reason::Busy, true),
+            on("cellar", Reason::Busy, false),
+            on("den", Reason::Free, false),
+        ]);
+        let told = text(off.clone());
+        assert!(told.contains("Wake attic and play"), "{told}");
+        assert!(
+            told.contains(r#""computer":"attic","game":"rally""#),
+            "{told}"
+        );
+        assert!(told.contains("Use den") && !told.contains("Use tower"));
+        assert!(told.contains("End what tower streams?"), "{told}");
+        assert!(!told.contains("Use cellar") && !told.contains("End what cellar"));
+        // Ready: only the way to the player; a while later, about pairing.
+        let ready = crate::play::PlayPage {
+            ready: true,
+            ..page(vec![on("attic", Reason::Free, false)])
+        };
+        let told = text(ready.clone());
+        assert!(told.contains("/games/computers/attic/play?app=1"), "{told}");
+        assert!(!told.contains("gaming_play") && !told.contains("PIN"));
+        assert!(!told.contains("Change computer"), "{told}");
+        let unpaired = crate::play::PlayPage {
+            pairing: true,
+            ..ready
+        };
+        let told = text(unpaired);
+        assert!(told.contains("If it asks for a PIN, pair this device once"));
+        assert!(
+            told.contains("play-games.md#pair-each-device-once"),
+            "{told}"
+        );
+        // What the reader left running is given back at once.
+        let mine = crate::play::PlayPage {
+            ready: true,
+            asks: false,
+            ..page(vec![on("attic", Reason::Yours, true)])
+        };
+        let told = text(mine);
+        assert!(told.contains("gaming_release") && !told.contains("End what"));
+        // One that did not wake says so, and is offered again.
+        let asleep = crate::play::PlayPage {
+            asleep: true,
+            ..off
+        };
+        let told = text(asleep);
+        assert!(told.contains("attic did not wake up"), "{told}");
+        // In use, and nothing else has it: the sentence alone.
+        let none = page(vec![on("tower", Reason::Busy, false)]);
+        assert_eq!(game_play(&tx, &none).blocks.len(), 1);
     }
 
     #[test]

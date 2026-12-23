@@ -391,11 +391,17 @@ audited.
 in use and one asleep with one game under two names: the one asleep is chosen,
 woken and answers; a member who may not wake reads why; with both in use
 nothing is taken; the computer is changed; giving back is refused to another
-member, asks an operator first, and is done for who started it. The stand-in of
-Sunshine's web page was written from its source (2025.924 and 2026.9); that
-only the certificate given is accepted is tested over TLS in
-`crates/paapeos-providers/src/sunshine.rs`. The television's test chooses,
-changes and gives back with keys alone.
+member, asks an operator first, and is done for who started it. The shell's browser test does the same at
+a telephone's size, and the television's chooses, changes and gives back with
+keys alone.
+
+**Sunshine's own web page, against a real Sunshine 2026.914** without a graphics
+card, in the workflow `live`: the script
+[`studio/sunshine`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/sunshine.sh)
+starts it, and the test `sunshine` of `live_studio.rs` reads that it is free,
+ends what it streams, which was nothing, and is refused with another name and
+without the copy of its certificate. Only a paired device starts a game there,
+so that a running one closes was tried on a stand-in alone.
 
 **The hand-over, by tests only.**
 
