@@ -2467,6 +2467,9 @@ async fn media_requests_are_granted_to_one_live_viewer_device_only() {
                 year: "2025".into(),
                 summary: String::new(),
                 state: Availability::Missing,
+                tmdb: None,
+                tvdb: None,
+                open: None,
             }])
         }
         async fn request_title(&self, kind: Kind, id: u64) -> ProviderResult<Availability> {

@@ -41,6 +41,15 @@ pub struct Match {
     pub summary: String,
     /// Whether to offer a request.
     pub state: Availability,
+    /// Identifier on TMDB.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tmdb: Option<u64>,
+    /// Identifier on TVDB, when the manager knows it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tvdb: Option<u64>,
+    /// What opens it, once some of it is available and a catalogue has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open: Option<Open>,
 }
 
 /// A selection the caller has confirmed.
@@ -81,6 +90,28 @@ pub struct Search {
     pub sources: Vec<Source>,
     /// The caller may submit to these services.
     pub can_request: bool,
+}
+
+/// What one catalogue source of the house holds of a search.
+#[derive(Debug, Serialize)]
+pub struct Held {
+    /// Service identifier.
+    pub source: String,
+    /// Configured name.
+    pub name: String,
+    /// Films and series, in the source's order.
+    pub items: Vec<crate::media_catalog::Title>,
+    /// A failure limited to this source.
+    pub error: Option<String>,
+}
+
+/// One search over what the house has and what can be asked for.
+#[derive(Debug, Serialize)]
+pub struct Everywhere {
+    /// The catalogue sources that search.
+    pub house: Vec<Held>,
+    /// The request managers, without the titles the house already lists.
+    pub ask: Search,
 }
 
 /// How far a request has got.

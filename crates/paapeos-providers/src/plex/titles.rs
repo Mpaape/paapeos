@@ -293,7 +293,7 @@ fn library_of(value: &Value) -> Option<String> {
 /// An entry of a `Metadata` list, when it is a film, a series, a numbered
 /// season or an episode. The ids are the entry's own: those of a season or
 /// an episode are replaced by the series'.
-fn title(entry: &Value, library: Option<&str>) -> Option<Title> {
+pub(super) fn title(entry: &Value, library: Option<&str>) -> Option<Title> {
     let number = |key: &str| entry.get(key).and_then(Value::as_u64);
     let small = |key: &str| number(key).and_then(|value| u32::try_from(value).ok());
     let id = text(entry, "/ratingKey").filter(|id| numeric_id(id))?;

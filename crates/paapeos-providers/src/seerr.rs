@@ -260,8 +260,14 @@ fn search_item(item: &Value) -> Option<Match> {
         _ => return None,
     };
     let year = year(&item[date]);
+    let id = item["id"].as_u64().filter(|id| *id > 0)?;
+    // A result's id is its id on TMDB; only a series has one on TVDB, and
+    // only once the manager has taken it in.
+    let tvdb = item["mediaInfo"]["tvdbId"]
+        .as_u64()
+        .filter(|tvdb| kind == Kind::Tv && *tvdb > 0);
     Some(Match {
-        id: item["id"].as_u64().filter(|id| *id > 0)?,
+        id,
         kind,
         title: parse_title(item)?,
         year,
@@ -272,6 +278,9 @@ fn search_item(item: &Value) -> Option<Match> {
             .take(450)
             .collect(),
         state: availability(item)?,
+        tmdb: Some(id),
+        tvdb,
+        open: None,
     })
 }
 
@@ -431,6 +440,29 @@ mod tests {
             env!("CARGO_MANIFEST_DIR")
         );
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_search_says_each_title_by_its_ids_in_public_databases() {
+        let found: Vec<_> = fixture("search")["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(search_item)
+            .collect();
+        let ids: Vec<_> = found
+            .iter()
+            .map(|one| (one.kind, one.tmdb, one.tvdb, one.state))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                (Kind::Movie, Some(603), None, Availability::Available),
+                (Kind::Tv, Some(1399), Some(121_361), Availability::Partial),
+                (Kind::Movie, Some(604), None, Availability::Missing),
+            ]
+        );
+        assert!(found.iter().all(|one| one.open.is_none()));
     }
 
     #[test]
