@@ -326,7 +326,7 @@ table! {
     cancel_the_request: "Cancel the request", "Cancelar el pedido", "Cancelar o pedido";
     cancel_this_request: "Cancel this request? What was already downloaded is not deleted.", "¿Cancelar este pedido? Lo que ya se descargó no se borra.", "Cancelar este pedido? O que já foi baixado não é apagado.";
     cancelling: "Cancelling…", "Cancelando…", "Cancelando…";
-    request_cancelled: "Request cancelled. What was already downloaded was not deleted.", "Pedido cancelado. Lo que ya se descargó no se borró.", "Pedido cancelado. O que já foi baixado não foi apagado.";
+    request_cancelled: "Request cancelled. What was already downloaded was not deleted, and the title may still arrive if a media manager was already told of it.", "Pedido cancelado. Lo que ya se descargó no se borró, y el título aún puede llegar si un gestor de medios ya lo estaba buscando.", "Pedido cancelado. O que já foi baixado não foi apagado, e o título ainda pode chegar se um gerenciador de mídia já o estava procurando.";
     too_late_to_cancel: "It is too late to cancel: part of it arrived, or it was refused.", "Ya no se puede cancelar: una parte llegó, o fue rechazado.", "Não dá mais para cancelar: uma parte chegou, ou ele foi recusado.";
     request_not_there: "This request is not there any more.", "Este pedido ya no está.", "Este pedido não está mais lá.";
     cancel_not_known: "It is not known whether it was cancelled. Look at it in Requests.", "No se sabe si se canceló. Míralo en Pedidos.", "Não se sabe se foi cancelado. Veja em Pedidos.";

@@ -227,8 +227,9 @@ which does, with `tells_titles` in each source.
 paapeOS, or an operator, and only while nothing of it arrived (`409` after
 that, or once it was refused). Somebody else's request is `404`, as one that
 does not exist; one nobody is known to have made is an operator's. It is audited as
-`media.request.cancel`. Nothing that was downloaded is deleted, and a download
-that a media manager already started may still arrive.
+`media.request.cancel`. Nothing that was downloaded is deleted, and the title
+may still arrive: a media manager that was already told of it keeps looking for
+it.
 
 The action `media_request` of the [catalog](#action-catalog) asks the same way
 with no device, so a button, an MCP tool and `paapeos actions run` can ask:
