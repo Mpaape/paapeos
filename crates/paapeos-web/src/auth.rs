@@ -988,9 +988,13 @@ impl Auth {
             .session(id)
             .await
             .map_err(|error| store(error.to_string()))?;
-        let Some(record) = record.filter(|record| record.kind == SessionKind::Browser) else {
-            return Ok(true);
+        let Some(record) = record else {
+            // Revoked while it asked: it proves nothing any more.
+            return Ok(false);
         };
+        if record.kind != SessionKind::Browser {
+            return Ok(true);
+        }
         self.proof_holds(by, &record, proof)
             .await
             .map_err(|error| match error {
@@ -2638,6 +2642,33 @@ mod tests {
         assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
         assert_eq!(parse_hash(&hash), Some(digest(&one)));
         assert_eq!(hash_token(&format!(" {one}\n")), hash, "spaces are trimmed");
+    }
+
+    #[tokio::test]
+    async fn a_session_revoked_meanwhile_issues_nothing_that_acts() {
+        let store: Arc<MemoryStore> = Arc::default();
+        let auth = with_store(&entry("phone", "operator", PHONE), &store)
+            .with_credentials(store.clone(), store.clone());
+        let by = Principal {
+            name: "phone".to_string(),
+            role: Role::Operator,
+        };
+        let issue = |session: Option<&'static str>| {
+            let request = NewCredential {
+                name: "helper".to_string(),
+                kind: paapeos_core::credentials::ActorKind::Agent,
+                role: Role::Operator,
+                expires_in_days: None,
+                reads: Vec::new(),
+            };
+            auth.issue_credential(&by, true, session, "", request)
+        };
+        assert!(matches!(
+            issue(Some("gone")).await,
+            Err(CredentialError::NeedsProof)
+        ));
+        // A token that came with the request is its own proof.
+        assert!(issue(None).await.is_ok());
     }
 
     #[test]
