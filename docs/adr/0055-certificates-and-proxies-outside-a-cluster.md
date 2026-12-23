@@ -41,7 +41,11 @@ reach picks the enforcer whose source reported the routes that lead to
 the service. No route known refuses with `routes_not_known`; routes of
 several sources refuse with `several_sources`, because closing one door
 says nothing about the other; a source with no enforcer refuses with
-`proxy_not_supported`. The change kept while it is checked
+`proxy_not_supported`. A source of routes that could not be read refuses
+with `routes_not_known` before any plan is asked for: the service may stay
+open through it. So does a route, or a silent source, that a rule keeps the
+caller from seeing (ADR 49); the answer does not say which. A firewall that
+could not be read refuses nothing, because nothing is written there. The change kept while it is checked
 (`exposure/pending`) names its source, and only that source puts it back,
 after a restart too. If that source is no longer configured the change
 stays kept and no new one is written, instead of undoing it in another

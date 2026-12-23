@@ -8,7 +8,8 @@ use paapeos_core::exposure::enforce::Change;
 use paapeos_core::exposure::reach::{PageProbe, PageProber, PublishedRoutes, RouteKind};
 use paapeos_core::exposure::Network;
 use paapeos_core::model::Role;
-use paapeos_core::ports::{AuditLog, ProviderResult};
+use paapeos_core::network::firewall::{Firewall, FirewallRule, PortForward, Zone};
+use paapeos_core::ports::{AuditLog, ProviderError, ProviderResult};
 use paapeos_core::service::ServiceInfo;
 use paapeos_store::MemoryStore;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -453,13 +454,20 @@ async fn a_caller_that_gives_up_does_not_stop_the_check_or_the_undo() {
         ..Pages::default()
     });
     let lab = lab(true, route(Some(true), None), pages, true);
-    // The caller gives up while the change is being checked.
-    let gave_up = tokio::time::timeout(
-        Duration::from_millis(120),
-        lab.service.apply_reach(&who(Role::Operator), &apply(true)),
-    )
-    .await;
-    assert!(gave_up.is_err(), "the caller gave up");
+    // The caller gives up once the change is being written.
+    let writing = async {
+        while lab.enforcer.calls.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let (operator, request) = (who(Role::Operator), apply(true));
+    tokio::select! {
+        biased;
+        () = writing => {}
+        answer = lab.service.apply_reach(&operator, &request) => {
+            panic!("it answered before the caller gave up: {answer:?}")
+        }
+    }
     // What the undo needs is forgotten only after the undo, so waiting for
     // the call alone would sometimes find it still there.
     let settled = async {
@@ -663,6 +671,111 @@ async fn a_rule_says_who_changes_the_reach_of_a_service() {
         assert_eq!(answer.err(), applies, "{what} applies");
         let after = enforcer.calls.lock().unwrap().len();
         assert_eq!(after > before, applies.is_none(), "{what} wrote");
+    }
+}
+
+/// A proxy that does not answer.
+struct Silent;
+
+#[async_trait]
+impl PublishedRoutes for Silent {
+    async fn published(&self) -> ProviderResult<Published> {
+        Err(ProviderError::Unreachable("no answer".into()))
+    }
+}
+
+#[async_trait]
+impl Firewall for Silent {
+    async fn zones(&self) -> ProviderResult<Vec<Zone>> {
+        Err(ProviderError::Unreachable("no answer".into()))
+    }
+    async fn rules(&self) -> ProviderResult<Vec<FirewallRule>> {
+        Err(ProviderError::Unreachable("no answer".into()))
+    }
+    async fn forwards(&self) -> ProviderResult<Vec<PortForward>> {
+        Err(ProviderError::Unreachable("no answer".into()))
+    }
+}
+
+fn routes_not_known() -> ApplyOutcome {
+    ApplyOutcome::Refused {
+        refusal: Refusal::RoutesNotKnown,
+    }
+}
+
+/// The proxy that answers would be closed while the service may stay open
+/// through the one that does not.
+#[tokio::test]
+async fn a_proxy_that_does_not_answer_refuses_an_apply_and_a_firewall_does_not() {
+    let mut proxies = lab(true, route(Some(true), None), Arc::default(), false);
+    proxies.service.providers.routes.push(Source::new(
+        "edge",
+        "Edge",
+        Arc::new(Silent) as Arc<dyn PublishedRoutes>,
+    ));
+    for confirm in [false, true] {
+        let answer = proxies
+            .service
+            .apply_reach(&who(Role::Operator), &apply(confirm))
+            .await
+            .unwrap();
+        assert_eq!(answer.outcome, routes_not_known());
+        assert!(answer.plan.changes.is_empty(), "no plan was asked for");
+    }
+    assert!(proxies.enforcer.calls.lock().unwrap().is_empty());
+
+    let mut firewall = lab(true, route(Some(true), None), Arc::default(), false);
+    firewall.service.providers.firewalls.push(Source::new(
+        "gate",
+        "Gate",
+        Arc::new(Silent) as Arc<dyn Firewall>,
+    ));
+    let view = firewall.service.security().await;
+    assert!(
+        view.reach.service("player").unwrap().unknown.iter().any(
+            |unknown| matches!(unknown, Unknown::RoutesUnreadable { source, .. } if source == "gate")
+        ),
+        "the firewall reads as not known"
+    );
+    let answer = firewall
+        .service
+        .apply_reach(&who(Role::Operator), &apply(true))
+        .await
+        .unwrap();
+    assert_eq!(answer.outcome, ApplyOutcome::Applied);
+}
+
+/// Whoever a rule keeps from seeing a proxy is refused as soon as it leads
+/// to the service or does not answer, without being told of it.
+#[tokio::test]
+async fn a_way_in_the_caller_does_not_see_refuses_an_apply_and_is_not_named() {
+    use paapeos_core::access::Subject;
+    let leads = || Arc::new(Routes(vec![route(Some(true), None)])) as Arc<dyn PublishedRoutes>;
+    let other = || Arc::new(Routes(vec![elsewhere()])) as Arc<dyn PublishedRoutes>;
+    let silent = || Arc::new(Silent) as Arc<dyn PublishedRoutes>;
+    for (hidden, outcome) in [
+        (leads(), routes_not_known()),
+        (silent(), routes_not_known()),
+        (other(), ApplyOutcome::Applied),
+    ] {
+        let mut lab = lab(true, route(Some(true), None), Arc::default(), false);
+        let providers = &mut lab.service.providers;
+        providers.routes.push(Source::new("edge", "Edge", hidden));
+        let rules = "[services.player.people]\nbo = \"operate\"\n\
+             [services.cluster.people]\nbo = \"operate\"\n\
+             [services.edge.people]\nbo = \"none\"\n";
+        let house = Arc::new(lab.service.with_access(toml::from_str(rules).unwrap()));
+        let bo = Principal {
+            name: "bo".into(),
+            role: Role::Member,
+        };
+        let view = house.viewed(&house.visible_to(&Subject::person(&bo)));
+        let answer = view.apply_reach(&bo, &apply(true)).await.unwrap();
+        assert_eq!(answer.outcome, outcome);
+        let said = serde_json::to_string(&(&answer, &*view.security().await)).unwrap();
+        assert!(!said.to_lowercase().contains("edge"), "{said}");
+        let wrote = !lab.enforcer.calls.lock().unwrap().is_empty();
+        assert_eq!(wrote, outcome == ApplyOutcome::Applied);
     }
 }
 

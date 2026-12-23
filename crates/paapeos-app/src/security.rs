@@ -12,7 +12,8 @@ use paapeos_core::exposure::enforce::{
     ApplyAnswer, ApplyOutcome, ApplyRequest, Plan, ReachEnforcer, Refusal, Target,
 };
 use paapeos_core::exposure::reach::{
-    compare, signs_in, Declaration, DeclareRequest, Observations, Published, Reach, Route, Subject,
+    compare, signs_in, Declaration, DeclareRequest, Observations, Published, Reach, Route,
+    ServiceReach, Subject, Unknown,
 };
 use paapeos_core::exposure::{concerns, Certificates, IssuerSource, Settings, View};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
@@ -211,7 +212,9 @@ impl Service {
             .collect()
     }
 
-    async fn observe(&self) -> Observations {
+    /// What each source of routes publishes, and the ones that could not be
+    /// read, with their error.
+    async fn read_routes(&self) -> (Published, Vec<(String, String)>) {
         let routes = futures::future::join_all(self.providers.routes.iter().map(|source| async {
             let read = tokio::time::timeout(self.limit, source.port.published()).await;
             (source.id.clone(), read)
@@ -235,6 +238,11 @@ impl Service {
                 Err(_) => unreadable.push((id, "timed out".to_string())),
             }
         }
+        (published, unreadable)
+    }
+
+    async fn observe(&self) -> Observations {
+        let (published, mut unreadable) = self.read_routes().await;
         let openings = if self.providers.firewalls.is_empty() {
             None
         } else {
@@ -370,9 +378,7 @@ impl Service {
         if !known {
             // What is declared is not known: nothing is drawn as safe.
             for service in &mut reach.services {
-                service
-                    .unknown
-                    .push(paapeos_core::exposure::reach::Unknown::DeclarationsUnreadable);
+                service.unknown.push(Unknown::DeclarationsUnreadable);
             }
         }
         let concerns = concerns(&reach, &certificates, now);
@@ -742,6 +748,8 @@ impl Service {
             })
         } else if self.security.own_url.is_none() {
             Some(Refusal::NoOwnAddress)
+        } else if self.has_a_silent_source(service) || self.hides_a_way_in(service).await {
+            Some(Refusal::RoutesNotKnown)
         } else {
             None
         };
@@ -932,6 +940,51 @@ impl Service {
         } else {
             left()
         }
+    }
+
+    /// Whether a source of routes could not be read when `service` was
+    /// compared: it may stay open through that one. A firewall that could
+    /// not be read is in the same list and does not count, since nothing is
+    /// written there.
+    fn has_a_silent_source(&self, service: &ServiceReach) -> bool {
+        service.unknown.iter().any(|unknown| {
+            matches!(unknown, Unknown::RoutesUnreadable { source, .. }
+                if self.providers.routes.iter().any(|own| own.id == *source))
+        })
+    }
+
+    /// Whether the whole house has a source of routes this caller's view
+    /// does not show that leads to `service`, or that could not be read.
+    /// It is asked at the moment and nothing is kept: the view
+    /// and its cache never learn of them.
+    async fn hides_a_way_in(&self, service: &ServiceReach) -> bool {
+        let whole = self.whole();
+        let hidden = |id: &str| self.providers.routes.iter().all(|own| own.id != id);
+        if !whole
+            .providers
+            .routes
+            .iter()
+            .any(|source| hidden(&source.id))
+        {
+            return false;
+        }
+        let (mut published, unreadable) = whole.read_routes().await;
+        published.routes.retain(|route| hidden(&route.source));
+        published.listeners.clear();
+        let observed = Observations {
+            route_sources: whole.providers.routes.len(),
+            published,
+            ..Observations::default()
+        };
+        let compared = compare(
+            &self.security.settings.house(),
+            std::slice::from_ref(&service.service),
+            &[],
+            &observed,
+            time::now_unix(),
+        );
+        unreadable.iter().any(|(id, _)| hidden(id))
+            || compared.services.iter().any(|one| !one.routes.is_empty())
     }
 
     /// The enforcer that writes to what carries `routes`: the one of the
