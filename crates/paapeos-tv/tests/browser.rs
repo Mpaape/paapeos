@@ -971,6 +971,59 @@ fn a_server_that_is_gone_is_said_so_and_the_home_comes_back() {
     );
 }
 
+/// The places the home leads to come back by themselves too, and a search
+/// that fails leaves its letters on the screen.
+#[test]
+fn the_games_and_the_requests_come_back_and_the_search_keeps_its_letters() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    for (media, name, there) in [
+        (Media::Games, "Games", "Where to play"),
+        (Media::Following, "Requests", "1 on the way"),
+    ] {
+        let down = Arc::new(AtomicBool::new(false));
+        let (port, _) = serve_while(PathBuf::from(&dist), media, Arc::clone(&down));
+        let mut browser = Browser::start(&chromium, &format!("gone-{name}"));
+        browser.open(&format!(
+            "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
+        ));
+        browser.wait_for("the entry of the bar", |document| {
+            document.contains(&format!(r#"id="item-0-3">{name}</div>"#))
+        });
+        browser.on("item-1-0");
+        browser.go(UP, "item-0-0");
+        for column in 1..4 {
+            browser.go(RIGHT, &format!("item-0-{column}"));
+        }
+        down.store(true, Ordering::SeqCst);
+        browser.press(ENTER);
+        let gone = browser.wait_for("the failure of the place", |document| {
+            document.contains("The server is not answering.")
+        });
+        assert!(gone.contains("Code T-NET-000, at "), "{gone}");
+        down.store(false, Ordering::SeqCst);
+        let back = browser.wait_for("the place by itself", |document| document.contains(there));
+        assert!(!back.contains("T-NET-000"), "{back}");
+
+        if media == Media::Following {
+            browser.go(UP, "item-0-3");
+            browser.go(RIGHT, "item-0-4");
+            browser.press(ENTER);
+            browser.wait_for("the letters", |document| {
+                document.contains(r#"id="request-query""#)
+            });
+            down.store(true, Ordering::SeqCst);
+            browser.press(ENTER);
+            browser.press(ENTER);
+            let failed = browser.wait_for("the failure of the search", |document| {
+                document.contains("The server is not answering. (T-NET-000)")
+            });
+            assert!(failed.contains(r#"id="request-query""#), "{failed}");
+        }
+    }
+}
+
 /// A film that was begun goes on where it was left, and starts again only
 /// when that is what was chosen.
 #[test]

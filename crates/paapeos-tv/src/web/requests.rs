@@ -261,9 +261,10 @@ async fn search(shown: u32, server: String, query: String, token: Option<String>
                 None,
                 true,
             )],
+            // Beside the letters, which stay to be written with.
             Err(error) => {
-                super::failure::screen(app, &error);
-                return;
+                let said = super::failure::line("search", &error);
+                vec![message("", &said, None, true)]
             }
         };
         FOUND.set(bands);
