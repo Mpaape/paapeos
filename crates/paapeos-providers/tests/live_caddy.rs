@@ -15,6 +15,18 @@ fn docker(args: &[&str]) -> Output {
     Command::new("docker").args(args).output().expect("docker")
 }
 
+/// The one site served over HTTPS, with a certificate of Caddy's own
+/// authority: the clients know its name at the proxy's address.
+const SECURE: &str = "secure.home.example.org";
+
+fn scheme(host: &str) -> &'static str {
+    if host == SECURE {
+        "https"
+    } else {
+        "http"
+    }
+}
+
 /// The status `host` answers with to `client`, a container beside the proxy.
 fn asked(client: &str, host: &str) -> u16 {
     let proxy = match client {
@@ -22,19 +34,14 @@ fn asked(client: &str, host: &str) -> u16 {
         _ => "http://203.0.113.10/",
     };
     let header = format!("Host: {host}");
-    let output = docker(&[
-        "exec",
-        client,
-        "wget",
-        "-S",
-        "-T",
-        "5",
-        "-O",
-        "/dev/null",
-        "--header",
-        &header,
-        proxy,
-    ]);
+    let url = format!("https://{host}/");
+    let mut args = vec!["exec", client, "wget", "-S", "-T", "5", "-O", "/dev/null"];
+    if host == SECURE {
+        args.extend(["--no-check-certificate", url.as_str()]);
+    } else {
+        args.extend(["--header", header.as_str(), proxy]);
+    }
+    let output = docker(&args);
     let said = String::from_utf8_lossy(&output.stderr).to_string();
     said.split_once("HTTP/1.1 ")
         .and_then(|(_, rest)| rest.get(..3)?.parse().ok())
@@ -51,7 +58,7 @@ fn target(service: &str, host: &str, reach: Reach, routes: Vec<Route>) -> Target
     let network = |text: &str| Network::parse(text).expect("a network");
     Target {
         service: service.into(),
-        url: Some(format!("http://{host}")),
+        url: Some(format!("{}://{host}", scheme(host))),
         reach,
         house: House {
             domains: Vec::new(),
@@ -106,15 +113,18 @@ async fn caddy() {
     assert_eq!(
         names,
         [
-            "srv0/files.home.example.org",
-            "srv0/half.home.example.org",
-            "srv0/notes.lab.example.org",
-            "srv0/photos.home.example.org",
-            "srv0/private.home.example.org",
-            "srv0/tasks.home.example.org",
-            "srv0/wiki.home.example.org",
-            "srv1/:8081",
-            "srv2/:8082",
+            // The servers are numbered by the addresses they listen on:
+            // `:443` first.
+            "srv0/secure.home.example.org",
+            "srv1/files.home.example.org",
+            "srv1/half.home.example.org",
+            "srv1/notes.lab.example.org",
+            "srv1/photos.home.example.org",
+            "srv1/private.home.example.org",
+            "srv1/tasks.home.example.org",
+            "srv1/wiki.home.example.org",
+            "srv2/:8081",
+            "srv3/:8082",
         ]
     );
     let sign_in = |host: &str| {
@@ -124,6 +134,11 @@ async fn caddy() {
     assert_eq!(sign_in(wiki), Some(false));
     assert_eq!((sign_in(photos), sign_in(tasks)), (Some(true), Some(true)));
     assert_eq!((asked("inside", wiki), asked("stranger", wiki)), (200, 200));
+    assert_eq!(sign_in(SECURE), Some(false));
+    assert_eq!(
+        (asked("inside", SECURE), asked("stranger", SECURE)),
+        (200, 200)
+    );
 
     // The house alone gets in as soon as `apply` returns.
     let house = applied(plan("wiki", wiki, Reach::House).await).await;
@@ -149,16 +164,24 @@ async fn caddy() {
     assert_eq!(asked("inside", notes), 200);
     assert_eq!(asked("stranger", notes), 403);
 
+    // The same over HTTPS.
+    let secure = applied(plan("secure", SECURE, Reach::House).await).await;
+    assert_eq!(
+        (asked("inside", SECURE), asked("stranger", SECURE)),
+        (200, 403)
+    );
+
     // Two services under one name are not told apart.
     let half = plan("half", "half.home.example.org", Reach::House).await;
     assert!(matches!(half.refusal, Some(Refusal::Shared { .. })));
 
     // Undone: the configuration the test found, to the letter.
-    for plan in [&inner, &signed, &house] {
+    for plan in [&secure, &inner, &signed, &house] {
         enforcer.undo(plan).await.expect("undone");
     }
     assert_eq!(config(&url).await.0, first);
     assert_eq!(asked("stranger", wiki), 200);
+    assert_eq!(asked("stranger", SECURE), 200);
 
     // The same through the sign-in in front of the API, which is Caddy's own
     // and is loaded again by the change it carries.
@@ -180,7 +203,7 @@ async fn caddy() {
     let http = reqwest::Client::new();
     let (_, stale) = config(&url).await;
     let late = plan("wiki", wiki, Reach::House).await;
-    let routes = format!("{url}/config/apps/http/servers/srv0/routes/0");
+    let routes = format!("{url}/config/apps/http/servers/srv1/routes/0");
     let other = json!({
         "match": [{ "host": ["new.home.example.org"] }],
         "handle": [{ "handler": "static_response", "status_code": 204 }],

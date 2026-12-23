@@ -17,6 +17,7 @@ docker run -d --name photos --network house --ip 192.0.2.22 "$backend"
 docker run -d --name notes --network house --ip 192.0.2.23 "$backend"
 docker run -d --name sso --network house --ip 192.0.2.24 "$backend"
 docker run -d --name tasks --network house --ip 192.0.2.25 "$backend"
+docker run -d --name secure --network house --ip 192.0.2.29 "$backend"
 hash=$(docker run --rm -i "$image" caddy hash-password <<< "$password")
 
 # The owner's own file: paapeOS never sees it.
@@ -24,7 +25,14 @@ cat > "$LIVE_DIR/Caddyfile" <<CADDY
 {
 	# Every address of the container; only 127.0.0.1 of the machine.
 	admin :2019
-	auto_https off
+	# Certificates for the sites that ask for one, and no redirect to them.
+	auto_https disable_redirects
+}
+
+# One site over HTTPS, with a certificate of Caddy's own authority.
+https://secure.home.example.org {
+	tls internal
+	reverse_proxy 192.0.2.29:80
 }
 
 http://wiki.home.example.org {
@@ -108,9 +116,15 @@ docker network connect --ip 203.0.113.10 outside caddy
 docker start caddy
 live_wait "$url/config/" 60
 
-# Someone in the house and someone outside it, who ask with wget.
-docker run -d --name inside --network house --entrypoint sleep "$image" 3600
-docker run -d --name stranger --network outside --entrypoint sleep "$image" 3600
+# Someone in the house and someone outside it, who ask with wget. Each knows
+# the HTTPS site's name at the proxy's address of their network, so that they
+# send it and get its certificate.
+docker run -d --name inside --network house --add-host secure.home.example.org:192.0.2.10 \
+  --entrypoint sleep "$image" 3600
+docker run -d --name stranger --network outside --add-host secure.home.example.org:203.0.113.10 \
+  --entrypoint sleep "$image" 3600
+live_until 60 "the certificate" docker exec inside \
+  wget --no-check-certificate -q -O /dev/null https://secure.home.example.org/
 
 # What it really says, to renew the fixture from; never the hash of a password.
 mkdir -p live-artifacts

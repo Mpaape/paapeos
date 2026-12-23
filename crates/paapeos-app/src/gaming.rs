@@ -205,7 +205,8 @@ pub(crate) fn event(actor: &str, action: &str, target: &str, outcome: AuditOutco
 }
 
 /// Looks at `computer` every `interval` until it answers, its wait passes or
-/// the wait is stopped.
+/// the wait is stopped. A wait that passes says what the last look found
+/// wrong, when one did: something else answers there, not nothing.
 async fn follow(
     computer: Arc<dyn GamingComputer>,
     wakes: Arc<Wakes>,
@@ -216,6 +217,7 @@ async fn follow(
 ) {
     let deadline = computer.wake_wait();
     let started = tokio::time::Instant::now();
+    let mut wrong = None;
     loop {
         let left = deadline.saturating_sub(started.elapsed());
         tokio::select! {
@@ -224,6 +226,10 @@ async fn follow(
         }
         let answered = match tokio::time::timeout(limit, computer.state()).await {
             Ok(Ok(state)) if state.status != ComputerStatus::Off => Some(state.status),
+            Ok(Err(error)) => {
+                wrong = Some(error);
+                None
+            }
             _ => None,
         };
         let (state, detail) = match answered {
@@ -233,9 +239,14 @@ async fn follow(
             ),
             None if started.elapsed() >= deadline => (
                 OperationState::Failed,
-                format!(
-                    "no answer from its streaming service after {} s",
-                    deadline.as_secs()
+                wrong.map_or_else(
+                    || {
+                        format!(
+                            "no answer from its streaming service after {} s",
+                            deadline.as_secs()
+                        )
+                    },
+                    |error| error.message().to_string(),
                 ),
             ),
             None => continue,
@@ -586,13 +597,15 @@ mod tests {
     use async_trait::async_trait;
     use paapeos_core::api::actions::{CallRequest, Operation};
     use paapeos_core::gaming::{ComputerApp, ComputerState};
-    use paapeos_core::ports::ProviderResult;
+    use paapeos_core::ports::{ProviderError, ProviderResult};
     use paapeos_store::MemoryStore;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// A computer that starts answering after `after` looks.
     struct FakeComputer {
         after: usize,
+        /// What another program on its port makes of every look.
+        other: Option<&'static str>,
         looks: AtomicUsize,
         woken: AtomicUsize,
     }
@@ -623,6 +636,9 @@ mod tests {
         }
         async fn state(&self) -> ProviderResult<ComputerState> {
             let looks = self.looks.fetch_add(1, Ordering::SeqCst);
+            if let Some(said) = self.other {
+                return Err(ProviderError::Invalid(said.into()));
+            }
             let mut state = ComputerState::off();
             if looks >= self.after {
                 state.status = ComputerStatus::Free;
@@ -636,8 +652,16 @@ mod tests {
     }
 
     fn service(after: usize) -> (Service, Arc<FakeComputer>, Arc<MemoryStore>) {
+        service_of(after, None)
+    }
+
+    fn service_of(
+        after: usize,
+        other: Option<&'static str>,
+    ) -> (Service, Arc<FakeComputer>, Arc<MemoryStore>) {
         let computer = Arc::new(FakeComputer {
             after,
+            other,
             looks: AtomicUsize::new(0),
             woken: AtomicUsize::new(0),
         });
@@ -728,10 +752,25 @@ mod tests {
             .unwrap();
         let done = ended(&service, &operation).await;
         assert_eq!(done.state, OperationState::Failed);
-        assert!(done.detail.unwrap().contains("after 60 s"));
+        assert_eq!(
+            done.detail.as_deref(),
+            Some("no answer from its streaming service after 60 s")
+        );
         // The place is free again.
         let again = call(&service, Role::Operator, catalog::GAMING_WAKE).await;
         assert_eq!(again.unwrap().state, OperationState::Running);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wake_that_something_else_answered_says_so_at_the_end() {
+        let said = "streaming: unexpected response";
+        let (service, _computer, _store) = service_of(0, Some(said));
+        let operation = call(&service, Role::Operator, catalog::GAMING_WAKE)
+            .await
+            .unwrap();
+        let done = ended(&service, &operation).await;
+        assert_eq!(done.state, OperationState::Failed);
+        assert_eq!(done.detail.as_deref(), Some(said));
     }
 
     #[tokio::test(start_paused = true)]

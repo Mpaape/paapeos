@@ -25,6 +25,8 @@ use support::{eventually, Lab, LabOptions};
 
 const MEMBER_TOKEN: &str = "pe_test_member_0123456789abcdef0123456789abcdef";
 const PLATFORMS: [&str; 2] = ["android-arm64", "android-x86_64"];
+/// A page about a version, on the host the index is read from.
+const PAGE: &str = "http://127.0.0.1/notes";
 
 /// The file of `key` at `version` for `platform`: larger than one piece of
 /// a download.
@@ -60,7 +62,7 @@ async fn index(State(published): State<Published>) -> Json<Value> {
             })
             .collect();
         json!({"key": key, "kind": "program", "name": key, "version": version,
-               "server": {"min": "0.1.0"}, "files": files})
+               "page": PAGE, "server": {"min": "0.1.0"}, "files": files})
     };
     Json(json!({"format": 1, "id": "house", "name": "The house",
                 "entries": [entry("android"), entry("player")]}))
@@ -199,6 +201,12 @@ async fn programs_are_kept_served_and_updated_each_on_its_own() {
     // A member's device reads the offer and downloads the index's file.
     let offer = phone.offer("android").await.unwrap();
     assert_eq!(offer.index, "house");
+    // The page is on the host of a private index: for who may act alone.
+    assert_eq!(offer.page, None);
+    let listed = phone.offers().await.unwrap().programs;
+    assert!(listed.iter().all(|offer| offer.page.is_none()));
+    let whole = lab.operator.offer("android").await.unwrap();
+    assert_eq!(whole.page.as_deref(), Some(PAGE));
     let platforms: Vec<_> = offer.files.iter().map(|file| &file.platform).collect();
     assert_eq!(platforms, PLATFORMS);
     for file in &offer.files {

@@ -14,7 +14,7 @@ use crate::media_watch::text_of;
 use crate::{ActionError, Service};
 use paapeos_core::access::{Level, Resource, Subject};
 use paapeos_core::api::actions::{ErrorKind, OperationId, OperationState};
-use paapeos_core::credentials::holder;
+use paapeos_core::credentials::{holder, ActorKind};
 use paapeos_core::games::{
     SentAnswer, SentGame, SentView, SentWhat, Television, TelevisionsView, SENT_SECONDS,
 };
@@ -214,10 +214,22 @@ async fn finish(
 /// Why a game was not sent: the kind, what is missing, and a sentence.
 pub(crate) type Refusal = (ErrorKind, &'static str, String);
 
+/// Whether `asker` is a person, or a device of theirs, or a program that is
+/// let in to do more than read. A device approved by a person (`ana/phone`)
+/// is them, whatever its role; an issued credential (`bot`) is no device of
+/// anybody's.
+pub(crate) fn acts_as_somebody(asker: &Asker) -> bool {
+    asker.principal().is_some_and(|actor| {
+        let theirs = asker.kind == Some(ActorKind::Client) && holder(&actor.name) != actor.name;
+        theirs || asker.is_person() || actor.role != Role::Viewer
+    })
+}
+
 impl Service {
     /// Whether `asker` may send something to `television`: whoever it is
-    /// signed in as; else as a rule of `[access]` about it says, and without
-    /// one an operator. A program let in to read sends nothing.
+    /// signed in as, in person or from a device of theirs; else as a rule of
+    /// `[access]` about it says, and without one an operator. Any other
+    /// program let in to read sends nothing.
     fn may_send_to(&self, asker: &Asker, television: &SessionRecord) -> bool {
         let Some(actor) = asker
             .principal()
@@ -225,11 +237,8 @@ impl Service {
         else {
             return false;
         };
-        if !asker.is_person() && actor.role == Role::Viewer {
-            return false;
-        }
         if holder(&actor.name) == holder(&television.principal.name) {
-            return true;
+            return acts_as_somebody(asker);
         }
         let resource = Resource::Television(&television.device);
         if self.access.rule(&resource).is_none() {

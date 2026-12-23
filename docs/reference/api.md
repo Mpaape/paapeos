@@ -763,7 +763,7 @@ A converter that does not answer has `reachable` `false`, `error` in words, and 
 
 Each library of `/api/v1/games` also carries `played`, a section: the ten games the account that owns its token played last, the last one first, each with `last_played`. It is `not_configured` when the library does not say (RomM before 4.6 may not).
 
-**A game sent to a television.** The action `games_send` takes `source` (the library's or the computer's id), `television` (an `id` of `/api/v1/games/televisions`) and `game` of a library or `app` of a computer; or `play`, a game of `/api/v1/games/play`, in place of the three: whoever is signed in on the television decides which computer can be woken for it. Its operation is `running` until somebody at the television answers, and its `detail` is a sentence in the caller's language: `succeeded` when the game was opened there; `failed` when it was not now, did not open, was replaced by a newer one, or nobody answered in 60 seconds; `uncertain` when somebody said yes and the television was not heard of again. For whoever is signed in on that television, a person `[access.televisions]` lets operate it, or, without a rule, an operator; audited (`games.send`, `games.sent`) without the game's name.
+**A game sent to a television.** The action `games_send` takes `source` (the library's or the computer's id), `television` (an `id` of `/api/v1/games/televisions`) and `game` of a library or `app` of a computer; or `play`, a game of `/api/v1/games/play`, in place of the three: whoever is signed in on the television decides which computer can be woken for it. Its operation is `running` until somebody at the television answers, and its `detail` is a sentence in the caller's language: `succeeded` when the game was opened there; `failed` when it was not now, did not open, was replaced by a newer one, or nobody answered in 60 seconds; `uncertain` when somebody said yes and the television was not heard of again. For whoever is signed in on that television (a program signed in as the same person, such as the telephone's application or the terminal, is that person), a person `[access.televisions]` lets operate it, or, without a rule, an operator; audited (`games.send`, `games.sent`) without the game's name.
 
 A television is a session that asked `/api/v1/games/sent` at least once with the credential it collected when it signed in; any other caller gets `403`. The answer is `{"sent": null}` or:
 
@@ -1253,7 +1253,11 @@ The audit log, newest first, as a section of events (at most 1000). Each attempt
 actions, unless they are an operator. An entry `app.<id>.personal` says that
 somebody used an app for themselves
 ([what is kept](app-manifest.md#actions-of-the-household)): only an operator
-and that person read it.
+and that person read it. Who is not an operator reads what updates did
+(`updates.*`) without the address of an index that is not the project's, which
+may name a place inside the network: that an index was added and that a run
+failed are said, and the address reads `an address told to operators`, in the
+`reason` too.
 
 Filters, each optional, all of them applied: `actor` (exactly, such as
 `phone/hermes`), `action` (exactly, such as `credential.create`), `target`

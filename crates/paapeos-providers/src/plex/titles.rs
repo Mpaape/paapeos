@@ -21,17 +21,33 @@ use paapeos_core::ports::{ProviderError, ProviderResult};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 /// How many series are read at the same time for their ids.
 const SERIES_AT_ONCE: usize = 8;
 
+/// How long a series that had no id is taken to have none: the server may
+/// match it later.
+const ASK_AGAIN: Duration = Duration::from_secs(600);
+
 /// The ids of each series already read, by its rating key.
 #[derive(Default)]
-pub(super) struct SeriesIds(Mutex<HashMap<String, TitleIds>>);
+pub(super) struct SeriesIds(Mutex<HashMap<String, SeriesRead>>);
+
+/// What a series answered, and when.
+pub(super) struct SeriesRead {
+    ids: TitleIds,
+    at: Instant,
+}
 
 impl SeriesIds {
-    fn known(&self) -> MutexGuard<'_, HashMap<String, TitleIds>> {
+    fn known(&self) -> MutexGuard<'_, HashMap<String, SeriesRead>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn keep(&self, series: String, ids: TitleIds) {
+        let at = Instant::now();
+        self.known().insert(series, SeriesRead { ids, at });
     }
 }
 
@@ -128,9 +144,7 @@ impl Plex {
             }
         };
         if found.kind == TitleKind::Series {
-            self.series
-                .known()
-                .insert(found.id.clone(), found.ids.clone());
+            self.series.keep(found.id.clone(), found.ids.clone());
         }
         let body = self
             .get(&format!("/library/metadata/{}/children", found.id), &[])
@@ -224,9 +238,14 @@ impl Plex {
     }
 
     /// Gives every season and episode the ids of its series, reading each
-    /// series not read before once. A series that cannot be read leaves its
-    /// ids unknown: the titles are still worth showing.
+    /// series not read before once, and one that had none again after
+    /// [`ASK_AGAIN`]. A series that cannot be read leaves its ids unknown:
+    /// the titles are still worth showing.
     async fn series_ids(&self, titles: &mut [Title]) {
+        self.series_ids_after(titles, ASK_AGAIN).await;
+    }
+
+    async fn series_ids_after(&self, titles: &mut [Title], ask_again: Duration) {
         let of_a_series =
             |title: &&Title| matches!(title.kind, TitleKind::Season | TitleKind::Episode);
         let unread: BTreeSet<String> = {
@@ -235,7 +254,11 @@ impl Plex {
                 .iter()
                 .filter(of_a_series)
                 .filter_map(|title| title.series_id.clone())
-                .filter(|id| !known.contains_key(id))
+                .filter(|id| {
+                    known.get(id).is_none_or(|read| {
+                        read.ids == TitleIds::default() && read.at.elapsed() >= ask_again
+                    })
+                })
                 .collect()
         };
         // Each is kept as it is read: whoever stops waiting for a slow server
@@ -243,7 +266,7 @@ impl Plex {
         stream::iter(unread)
             .for_each_concurrent(SERIES_AT_ONCE, |id| async move {
                 if let Ok((_, entry)) = self.metadata(&id, &[("includeGuids", "1")]).await {
-                    self.series.known().insert(id, ids(&entry));
+                    self.series.keep(id, ids(&entry));
                 }
             })
             .await;
@@ -254,7 +277,7 @@ impl Plex {
                     .series_id
                     .as_ref()
                     .and_then(|id| known.get(id))
-                    .cloned()
+                    .map(|read| read.ids.clone())
                     .unwrap_or_default();
             }
         }

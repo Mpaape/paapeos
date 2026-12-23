@@ -137,7 +137,9 @@ Declare each game you added to Sunshine in `apps`: that list is what makes
 The computer then shows in the Games section, in
 `paapeos games computers` and to agents over MCP (`gaming_computers`):
 **off** (nothing answers: also asleep or out of reach), **free** or
-**busy**. paapeOS reads no app list from Sunshine, which would need the
+**busy**. **off** is also a name that does not resolve, since in many houses
+the name of a sleeping computer stops resolving: if waking never helps, check
+`url`. paapeOS reads no app list from Sunshine, which would need the
 computer's administrator password: `apps` is what it offers.
 
 Waking takes the role operator, or a [rule of access](../reference/configuration.md#access)
@@ -276,8 +278,9 @@ For a television to be offered:
 2. Leave it open. It is asked only while nothing plays in it.
 
 Whoever is signed in on the television may send to it, and so may an operator.
-To let others, name the television in a rule, which also replaces what an
-operator may:
+A program signed in as the same person, such as their telephone's application or
+the terminal, is that person, whatever their role. To let others, name the
+television in a rule, which also replaces what an operator may:
 
 ```toml
 [access.televisions.living-room]      # signed in as "Living room"

@@ -72,7 +72,9 @@ the game with the remote does. Three things follow from that:
   place or the time is over. A television that said yes and is not heard of
   again leaves it uncertain, never "opened".
 
-Whoever a television is signed in as may send to it. Else a rule of
+Whoever a television is signed in as may send to it, in person or from a
+program they approved there (`ana/phone`), whatever their role: it is them. A
+credential that was issued is nobody's device. Else a rule of
 `[access.televisions]` decides ([ADR 49](0049-access-to-services.md)), and
 without one an operator may. The name and the address of what is played are
 read by the server where the game is, never taken from the sender, and the

@@ -128,8 +128,11 @@ could not be read may name an address inside the network, so only operators
 see it. Neither is anybody else told where an index other than the project's
 is read from: its address, and those of its files, are empty for them, here
 and in what `GET /api/v1/apps/installed` says of an app's `origin`, and why an
-update failed is told to them without the addresses in it. Operators see them
-without their query, where a key may be.
+update failed is told to them without the addresses in it, in the runs and in
+[the audit log](api.md#get-apiv1auditlimit100). A page about a version on the
+host of such an index is not told to them either, here and in the programs the
+server keeps (`GET /api/v1/updates/programs`); a device that updates itself
+needs none. Operators see them without their query, where a key may be.
 
 The project's own index was read as a server reads it, from the release
 v0.14.0, and believed by the signature of that release

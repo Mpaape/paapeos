@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use paapeos_core::api::actions::CallRequest;
 use paapeos_core::games::{Game, GameLibrary, GamePage, Library};
 use paapeos_core::gaming::GamingComputer;
-use paapeos_core::model::AuditEvent;
+use paapeos_core::model::{AuditEvent, Role};
 use paapeos_core::ports::{AuditLog, ProviderResult, Sourced};
 use paapeos_store::MemoryStore;
 use serde_json::{json, Value};
@@ -317,6 +317,14 @@ async fn when_none_can_be_taken_the_sentence_says_why_and_nothing_is_touched() {
     let reads = Asker::program(bo.principal().unwrap().clone(), kind, None);
     let refused = rally(&service, &reads, None).await.unwrap_err();
     assert_eq!(refused.0, ErrorKind::Forbidden);
+    // A television signed in as them is them.
+    let television = Principal {
+        name: "bo/Bedroom".into(),
+        role: Role::Viewer,
+    };
+    let client = paapeos_core::credentials::ActorKind::Client;
+    let television = Asker::program(television, client, None);
+    assert_eq!(rally(&service, &television, None).await.unwrap().0, "attic");
 }
 
 #[tokio::test(start_paused = true)]

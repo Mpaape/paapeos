@@ -8,6 +8,7 @@
 //! and goes on where they left it; what somebody starts in the streaming
 //! program itself is known to nobody here. Which game is in no audit event.
 
+use crate::games_send::acts_as_somebody;
 use crate::gaming::{Admitted, GamingAnswer, Joining};
 use crate::household::GAMES;
 use crate::media_watch::text_of;
@@ -18,7 +19,7 @@ use paapeos_core::gaming::{
     choose, game_key, join, Candidate, ComputerApp, ComputerEntry, ComputerState, ComputerStatus,
     ComputersView, GameComputer, GameTile, GamesToPlay, Joined, Reason,
 };
-use paapeos_core::model::{time, AuditOutcome, Principal, Role};
+use paapeos_core::model::{time, AuditOutcome, Principal};
 use paapeos_core::people::Asker;
 use paapeos_core::ports::StateStore;
 use paapeos_core::presentation::i18n::Lang;
@@ -389,9 +390,11 @@ impl Service {
     /// Whether `asker` may play: whoever the games are shown to, but not a
     /// program let in to read.
     fn plays(&self, asker: &Asker) -> bool {
-        asker.principal().is_some_and(|actor| {
-            actor.role.for_people() && (asker.is_person() || actor.role != Role::Viewer)
-        }) && self.household_shows(asker, GAMES)
+        asker
+            .principal()
+            .is_some_and(|actor| actor.role.for_people())
+            && acts_as_somebody(asker)
+            && self.household_shows(asker, GAMES)
     }
 
     /// Whether `asker` may end what the computer `id` streams, whoever
