@@ -27,7 +27,8 @@ read only:
   address. An ingress class with `tunnel` or `cloudflare` in its name is a
   tunnel route, published to the internet;
 - the routers of a Traefik outside a cluster (the
-  [`traefik`](../reference/adapters.md#traefik) adapter), below;
+  [`traefik`](../reference/adapters.md#traefik) adapter), and the sites of a
+  Caddy (the [`caddy`](../reference/adapters.md#caddy) adapter), below;
 - node ports and load balancers of the cluster;
 - a firewall's port forwards and rules ([ADR 28](../adr/0028-network-services.md)).
   A forward to a reverse proxy counts for every service behind it;
@@ -60,6 +61,51 @@ port: publish it on `127.0.0.1` when both run on one machine, or allow one
 address in the firewall. Never forward it from the router. When it has to
 cross a network you share, put a `basicAuth` and HTTPS in front of it and
 give paapeOS the user (`username`) and the password (`token_file`).
+
+### A Caddy
+
+```toml
+[[services]]
+id = "proxy"
+adapter = "caddy"
+url = "http://127.0.0.1:2019"         # its admin API
+
+[services.options]
+addresses = ["192.0.2.30:443"]        # where the proxy answers
+```
+
+The admin API is on as Caddy comes, on `localhost:2019`, so this is all it
+takes when paapeOS runs on the same machine.
+
+**Never open port 2019 to a network.** That API asks nobody to sign in, and
+whoever reaches it can change everything: publish any address, read the
+secrets in the configuration, or stop Caddy. When paapeOS runs on another
+machine, leave the API on `localhost` and put a site of Caddy's own in front
+of it, with HTTPS, a password, and only paapeOS's machine let in:
+
+```caddyfile
+caddy-admin.home.example.org {
+	@others not remote_ip 192.0.2.15      # paapeOS's machine
+	abort @others
+	basic_auth {
+		paapeos <what `caddy hash-password` prints>
+	}
+	reverse_proxy localhost:2019 {
+		header_up Host localhost:2019
+	}
+}
+```
+
+The `header_up` line is needed: on `localhost` the API answers only requests
+that name it so (`host not allowed` otherwise). Then
+`url = "https://caddy-admin.home.example.org"`, with `username = "paapeos"`
+in the options and the password in the file `token_file` names.
+
+In a container, `localhost` is the container's own. Set `admin :2019` in
+the Caddyfile and publish the port on the machine's loopback only
+(`-p 127.0.0.1:2019:2019`). Every container on the same Docker network can
+then reach the API, so give Caddy's only containers you trust with it, or
+use the site above.
 
 ## 3. Read the Security page
 
@@ -136,6 +182,40 @@ router that leads to the service, just above it, that lets in only the
 house's networks. Your own files are never touched, and removing that one
 gives your router back.
 
+### Through a Caddy
+
+Say that Caddy sees who connects, and nothing more:
+
+```toml
+[services.options]
+sees_clients = true                   # read "The proxy trap" first
+```
+
+paapeOS puts one handler, `paapeos-reach-<service>`, first in the site that
+leads to the service. It answers 403 to whoever is outside the house's
+networks. The rest of the configuration is not changed, and undoing it
+gives back the same configuration.
+
+**A reload drops it.** The change is made to the configuration Caddy runs,
+not to your Caddyfile: `caddy reload`, or a restart that reads the
+Caddyfile, opens the service again. paapeOS says so when it shows the
+change, and Security shows the finding again at its next look; apply it
+again then. To keep it for good, write it in the site yourself:
+
+```caddyfile
+@outside not remote_ip 192.0.2.0/24
+abort @outside
+```
+
+In a site made of `handle` blocks, Caddy runs that `abort` after them, too
+late. Put it in a block of its own, before the others:
+
+```caddyfile
+handle @outside {
+	abort
+}
+```
+
 ### When it refuses
 
 It refuses, before anything is written, when:
@@ -147,13 +227,13 @@ It refuses, before anything is written, when:
   read;
 - the cluster's proxy is not ingress-nginx (its allow-list annotation
   means nothing to Traefik and others, so paapeOS does not count it
-  either), or the proxy outside it has no `dynamic_dir`;
+  either), or the Traefik outside it has no `dynamic_dir`;
 - routes of several sources lead to the service: a change to one proxy
   would leave the others open;
 - an allow-list, a network policy or a file is there that you wrote:
   paapeOS never changes or removes one it did not write;
 - an ingress or a host leads to several services, or the service is behind
-  several ingresses or routers;
+  several ingresses, routers or sites;
 - the router leads to Traefik itself (`api@internal`);
 - the service's pods use the machine's network (`hostNetwork`), which a
   network policy does not cover.
@@ -170,10 +250,11 @@ service has `externalTrafficPolicy: Local`, or the annotation
 `paapeos.org/proxy-protocol: "true"` when the proxy protocol carries it.
 When it is not known, it refuses too.
 
-A Traefik outside a cluster cannot say, so you do, with
+A Traefik outside a cluster or a Caddy cannot say, so you do, with
 `sees_clients = true`. Before you write it, open one service from two
-devices, one of them on another network, and look at Traefik's access log:
-it must show each device's own address. A container whose port Docker
+devices, one of them on another network, and look at the proxy's access log
+(in Caddy, `log` in the site, and `remote_ip` in what it writes): it must
+show each device's own address. A container whose port Docker
 publishes may see Docker's gateway instead, for every client or for those
 over IPv6.
 

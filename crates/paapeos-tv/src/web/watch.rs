@@ -56,6 +56,9 @@ thread_local! {
     static HANDED: RefCell<Option<Handed>> = const { RefCell::new(None) };
     /// What the things on the screen do, row by row.
     static CHOICES: RefCell<Vec<Vec<Choice>>> = const { RefCell::new(Vec::new()) };
+    /// Whether the film was chosen from its beginning. It stays for the
+    /// place: the player chosen there afterwards starts it the same way.
+    static AFRESH: Cell<bool> = const { Cell::new(false) };
     /// Why the film about to play here does.
     static REASON: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Counts the times the page came back, so only the last one is answered.
@@ -153,6 +156,12 @@ fn told(app: &mut App, heading: String, title: &str, playing: bool) {
         ..Screen::default()
     };
     draw(app, &screen, vec![ways(playing)]);
+}
+
+/// Says how the film that is about to be watched was chosen: from its
+/// beginning, or from the point reached.
+pub(super) fn chosen_afresh(afresh: bool) {
+    AFRESH.with(|slot| slot.set(afresh));
 }
 
 /// The first thing the place shows, before anything is known.
@@ -427,7 +436,12 @@ pub(super) async fn hand_over(
         "{server}/api/v1/media/catalog/{}/watch",
         media::segment(&source)
     );
-    let body = rules::request(&item, platform, remembered.as_deref());
+    let body = rules::request(
+        &item,
+        platform,
+        remembered.as_deref(),
+        !AFRESH.with(Cell::get),
+    );
     let started = net::json::<rules::Started>("POST", &url, Some(&body), token).await;
     if !current(shown) {
         return;

@@ -782,6 +782,14 @@ impl App {
             // A wait that ran out of time: it is still off.
             Next::Wait { computer } | Next::Off { computer } => (computer, Play::Off),
             Next::Failed(message) => (String::new(), Play::Failed { message }),
+            Next::Unlisted => {
+                let message = self.text("desktop.play.unlisted");
+                (String::new(), Play::Failed { message })
+            }
+            Next::NoApp { computer } => {
+                let message = self.text("desktop.play.no_app");
+                (computer, Play::Failed { message })
+            }
             Next::Other { computer, program } => (
                 computer,
                 Play::Failed {
@@ -799,6 +807,12 @@ impl App {
                 let state = match stream::launch(&Places::here(), &host, &app) {
                     Ok(()) => Play::Started { program },
                     Err(stream::LaunchError::Missing) => Play::Missing { program },
+                    Err(stream::LaunchError::Refused(value)) => Play::Failed {
+                        message: self
+                            .text("desktop.play.refused")
+                            .replace("{program}", &program)
+                            .replace("{value}", &value),
+                    },
                     Err(error) => Play::Failed {
                         message: self
                             .text("desktop.play.cannot")

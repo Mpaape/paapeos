@@ -10,11 +10,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A [guide to playing games](docs/how-to/play-games.md): hosting RomM and keeping each person's saves, registering a gaming computer, pairing and the wake-up network rule, what was tried and what a person still has to see (#108).
+- **The Android client opens videos in NewPipe and streams in Moonlight** ([#109](https://github.com/Mpaape/paapeos/issues/109), [#108](https://github.com/Mpaape/paapeos/issues/108)): where the server has the `newpipe` entry, a video link goes to NewPipe, or to the browser with a message when it is not installed ([how to](docs/how-to/open-videos-in-an-application.md)). Playing a gaming computer opens Moonlight on it, already paired there, with the app you chose, or says that Moonlight is not installed or the computer does not answer.
+- The Plex adapter lists the applications that can play (televisions, telephones, desktops) and can start a film or an episode on one of them, from where it was left ([#121](https://github.com/Mpaape/paapeos/issues/121)): it is the first adapter **Watch** works with. Not yet confirmed with a real server and player. The options `player_url` and `player_apps` say where players reach the server and which application to open ([the adapters reference](docs/reference/adapters.md#plex)).
+
+### Changed
+
+- **The television application has a new home** ([#121](https://github.com/Mpaape/paapeos/issues/121)): the title to go on with presented large, and shelves of what was begun, what is new and each library, with the pictures of your media server. A bar on top leads to Home, each library by its own name, Search and More (Apps, Activity, System, Diagnosis). A series is one page with its seasons and episodes, what was watched of them and the episode that comes next. A server without the new answers keeps the home of before.
+- The television package no longer holds covers or a private catalogue: the `tv-artwork` and `tv-libraries` blocks in the page are not read any more. Pictures come from the server.
+
+## [0.14.0] - 2026-12-22
+
+### Added
+
 - The desktop client starts Moonlight: choosing an app of a gaming computer
   runs it on this computer, once the server shows the computer answers, and
   says so when Moonlight is not found. Pairing is still done inside Moonlight
   ([how to](docs/how-to/run-the-desktop-client.md#play-on-a-gaming-computer), #108).
-- **The Android client opens videos in NewPipe and streams in Moonlight** ([#109](https://github.com/Mpaape/paapeos/issues/109), [#108](https://github.com/Mpaape/paapeos/issues/108)): where the server has the `newpipe` entry, a video link goes to NewPipe, or to the browser with a message when it is not installed ([how to](docs/how-to/open-videos-in-an-application.md)). Playing a gaming computer opens Moonlight on it, already paired there, with the app you chose, or says that Moonlight is not installed or the computer does not answer.
 - Gaming computers in the Games section: paapeOS shows whether a computer
   that streams with Sunshine is off, free or busy, wakes it over the network,
   waits until it answers (or gives up, or stops waiting when you say so) and
@@ -41,6 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configuration keys for updates of apps and programs: `[updates.sources] index` switches on reading the project's index, `[[updates.indexes]]` names indexes somebody else publishes (not signed), `[updates] index_hours` says how often they are looked at and `[updates.limits] file_mib` how large a downloaded file may be ([#115](https://github.com/Mpaape/paapeos/issues/115)).
 - The server reads an index over HTTP: the project's is believed only when the signed checksums of its release list it, and `[pool.install] releases` can name a mirror of it. A downloaded file is kept only when its size and SHA-256 are the ones listed ([#115](https://github.com/Mpaape/paapeos/issues/115), [the update index](docs/reference/update-index.md#what-a-reader-checks)).
 - **A Traefik outside a cluster** ([#49](https://github.com/Mpaape/paapeos/issues/49)): the adapter `traefik` shows on the Security page what its routers publish, with sign-in and allow-lists. Told which directory its file provider watches, and that it sees each client's address, paapeOS applies a reach there with a file of its own, checks it and undoes it; your own files are never changed ([how to](docs/how-to/keep-services-in-the-house.md#a-traefik-outside-a-cluster)).
+- The server keeps the input bundles of the machine pool: an operator uploads an archive with `paapeos pool bundles add` (in pieces, `PUT /api/v1/pool/bundles/{digest}`), and only the machine whose task needs it can fetch it. `[pool] bundle_bytes`, `bundles_total_bytes` and `bundle_days` limit what is kept; a bundle a task still needs is never removed. The agent does not fetch them by itself yet ([#48](https://github.com/Mpaape/paapeos/issues/48)).
+- **A Caddy** ([#49](https://github.com/Mpaape/paapeos/issues/49)): the adapter `caddy` shows on the Security page what its sites publish, with sign-in and allow-lists, and applies a reach through its admin API: one handler in the site of the service, checked, and undone to the same configuration. A reload from a Caddyfile drops it, which paapeOS says before it writes ([how to](docs/how-to/keep-services-in-the-house.md#a-caddy)).
 - **Conversations and study decks open in the terminal interface** ([#51](https://github.com/Mpaape/paapeos/issues/51)): Enter on one in `paapeos tui` opens it, Esc goes back to the list where you were, a conversation can be marked read and a deck reviewed card by card. Writing a reply stays `paapeos messages reply`.
 - **A games library to browse and play from** ([#108](https://github.com/Mpaape/paapeos/issues/108)): search a library by text, platform, favourites and what plays in a browser, a page at a time, over the API (`GET /api/v1/games/library`), the `games` MCP tool and `paapeos games --search --platform --favourites --playable`. Each title, the newest ones in the games section included, links to the game's page in the library, which plays it and keeps the saves ([ADR 50](docs/adr/0050-playing-games.md)). Favourites are those of the account that owns the library's token.
 - **Game covers** ([#108](https://github.com/Mpaape/paapeos/issues/108)): the newest games and what a search finds are posters with the cover the library holds, on the web pages and in the shell. The server passes the cover on (`GET /api/v1/games/{service}/{id}/cover`) to whoever sees the games section, and never fetches one from a third party. A card of a screen may carry an `image`, a path on the server ([blocks](docs/reference/blocks.md#card)).
@@ -83,6 +96,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The Android client reaches a server with an authority of your own** ([#72](https://github.com/Mpaape/paapeos/issues/72)): it trusts the authorities you installed in Android's settings, for the server and for the services it opens; before, it refused such a server even then. When the phone does not know who signed the certificate, a page says how to install the authority, and **Try again** is enough afterwards ([how to](docs/how-to/install-android-client.md#a-server-with-an-authority-of-your-own)).
 - The alert for a known exploited vulnerability that will not be fixed alone is sent; before, the communications layer refused it because of a space in its deduplication key, and only the server's log said so.
 - The button **Sign this device in** on the page of an invitation works in a browser again. The page asked browsers to send no referrer, which also made them hide where the button's request came from, so the server refused it as coming from another site.
 - On Windows, stopping a task, or its end, now ends every process it started, also one whose parent had already exited, which before kept running. The agent holds each task in a job object, so its tasks also end if the agent itself crashes ([issue 48](https://github.com/Mpaape/paapeos/issues/48)).
@@ -666,7 +680,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/Mpaape/paapeos/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/Mpaape/paapeos/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/Mpaape/paapeos/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Mpaape/paapeos/compare/v0.10.0...v0.11.0

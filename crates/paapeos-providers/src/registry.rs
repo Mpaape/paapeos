@@ -326,10 +326,10 @@ pub const ADAPTERS: &[Adapter] = &[
     },
     Adapter {
         name: "plex",
-        summary: "Libraries and current playback of a Plex server",
+        summary: "Libraries and current playback of a Plex server, and the applications that can play from it",
         capabilities: &[Capability::Media],
         needs_url: true,
-        options: &[],
+        options: &["player_url", "player_apps"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
         build: plex,
@@ -635,6 +635,16 @@ pub const ADAPTERS: &[Adapter] = &[
         build: traefik,
     },
     Adapter {
+        name: "caddy",
+        summary: "What a Caddy publishes, and applying a reach through its admin API (ADR 55)",
+        capabilities: &[Capability::Routes],
+        needs_url: true,
+        options: &["addresses", "sees_clients", "username"],
+        token: TokenUse::Optional,
+        accounts: Accounts::None,
+        build: caddy,
+    },
+    Adapter {
         name: "web",
         summary: "Any service with an address: it is mapped and checked, nothing is read from it",
         capabilities: &[],
@@ -867,6 +877,8 @@ fn required_token(entry: &ServiceEntry) -> Result<PathBuf, String> {
 
 fn plex(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     let token_file = required_token(entry)?;
+    let player_url = entry.string("player_url").map_err(|e| e.to_string())?;
+    let player_apps = entry.string("player_apps").map_err(|e| e.to_string())?;
     Ok(Plug {
         media: Some(Arc::new(
             Plex::new(
@@ -875,7 +887,8 @@ fn plex(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
                 entry.name.as_deref(),
                 token_file,
             )
-            .with_catalog_id(&entry.id),
+            .with_catalog_id(&entry.id)
+            .with_players(player_url.as_deref(), player_apps.as_deref())?,
         )),
         ..Plug::default()
     })
@@ -1256,8 +1269,17 @@ fn certificate_files(entry: &ServiceEntry, _: &Build<'_>) -> Result<Plug, String
     })
 }
 
-fn traefik(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
-    use crate::exposure::traefik::{front_address, Front, Login, Traefik};
+/// Where a proxy outside a cluster answers, and how to sign in to its API.
+fn proxy(
+    entry: &ServiceEntry,
+) -> Result<
+    (
+        crate::exposure::traefik::Front,
+        crate::exposure::traefik::Login,
+    ),
+    String,
+> {
+    use crate::exposure::traefik::{front_address, Front, Login};
     let addresses = entry
         .strings("addresses")
         .map_err(|e| e.to_string())?
@@ -1276,6 +1298,24 @@ fn traefik(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     if login.username.is_some() && login.token_file.is_none() {
         return Err("options.username needs a token_file with the password".into());
     }
+    Ok((front, login))
+}
+
+fn caddy(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let (front, login) = proxy(entry)?;
+    let client = cx.client.clone();
+    let proxy = crate::exposure::caddy::Caddy::new(client, url(entry), login, front);
+    let proxy = Arc::new(proxy);
+    Ok(Plug {
+        routes: Some(proxy.clone()),
+        enforcer: Some(proxy),
+        ..Plug::default()
+    })
+}
+
+fn traefik(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    use crate::exposure::traefik::Traefik;
+    let (front, login) = proxy(entry)?;
     let dir = entry
         .string("dynamic_dir")
         .map_err(|e| e.to_string())?
@@ -1796,6 +1836,30 @@ mod tests {
     }
 
     #[test]
+    fn a_media_server_says_what_to_open_and_where_players_reach_it() {
+        let raw = "[[services]]\nid = \"films\"\nadapter = \"plex\"\nurl = \"http://192.0.2.10:32400\"\ntoken_file = \"/run/t\"\n";
+        let (providers, _) = built(raw).expect("no option is needed");
+        let apps = providers.media[0].provider.player_apps();
+        assert!(apps.iter().any(|app| app.platform == "tizen"));
+        let set = format!(
+            "{raw}[services.options]\nplayer_url = \"https://media.example.org\"\nplayer_apps = \"tizen=Abc123.player\"\n"
+        );
+        let (providers, _) = built(&set).expect("both options");
+        let apps = providers.media[0].provider.player_apps();
+        let tizen = apps.iter().find(|app| app.platform == "tizen");
+        assert_eq!(tizen.map(|app| app.id.as_str()), Some("Abc123.player"));
+        for (option, value) in [
+            ("player_url", "\"media.example.org\""),
+            ("player_apps", "\"tizen\""),
+            ("player_apps", "true"),
+        ] {
+            let bad = format!("{raw}[services.options]\n{option} = {value}\n");
+            let error = built(&bad).err().expect("refused");
+            assert!(error.contains(option), "{error}");
+        }
+    }
+
+    #[test]
     fn services_plug_into_the_modules_they_feed() {
         let raw = "[[services]]\nid = \"metrics\"\nadapter = \"prometheus\"\nurl = \"http://p:9090\"\nruns_on = \"rack\"\n\
                    [[services]]\nid = \"hub\"\nadapter = \"hf-hub\"\nurl = \"http://h:8080\"\nhealth_path = \"/readyz\"\n\
@@ -2067,6 +2131,28 @@ mod tests {
             ("dynamic_dir = \"dynamic\"", "absolute"),
             ("addresses = [\"proxy.example.org\"]", "options.addresses"),
             ("username = \"ana\"", "token_file"),
+        ] {
+            let error = proxy(wrong).err().expect(wrong);
+            assert!(error.contains(says), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_caddy_applies_a_reach_where_it_is_read() {
+        let proxy = |options: &str| {
+            built(&format!(
+                "[[services]]\nid = \"proxy\"\nadapter = \"caddy\"\nurl = \"http://127.0.0.1:2019\"\n[services.options]\n{options}\n"
+            ))
+        };
+        let (providers, services) =
+            proxy("addresses = [\"192.0.2.30:443\"]\nsees_clients = true").unwrap();
+        assert_eq!(services[0].capabilities, vec![Capability::Routes]);
+        assert_eq!(providers.routes[0].id, "proxy");
+        assert_eq!(providers.enforcers[0].id, "proxy", "the same source");
+        for (wrong, says) in [
+            ("addresses = [\"proxy.example.org\"]", "options.addresses"),
+            ("username = \"ana\"", "token_file"),
+            ("dynamic_dir = \"/etc/caddy\"", "dynamic_dir"),
         ] {
             let error = proxy(wrong).err().expect(wrong);
             assert!(error.contains(says), "{error}");

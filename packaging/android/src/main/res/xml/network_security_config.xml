@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the web views trust, by default the system's authorities alone: also
+     the ones a person installed on the phone (ADR 41), as a household's own.
+     Plain HTTP stays allowed: the shell is drawn from an address of this
+     device, and a household may declare services without TLS. Where this file
+     exists, Android ignores usesCleartextTraffic of the manifest. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

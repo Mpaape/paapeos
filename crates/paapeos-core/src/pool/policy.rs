@@ -56,6 +56,12 @@ pub struct PoolSettings {
     pub task_log_bytes: u64,
     /// Most bytes of artifacts kept per task (ADR 29).
     pub artifact_bytes: u64,
+    /// Largest input bundle the server keeps, in bytes.
+    pub bundle_bytes: u64,
+    /// Most bytes of all input bundles together.
+    pub bundles_total_bytes: u64,
+    /// How many days a bundle nobody uses is kept.
+    pub bundle_days: u64,
     /// How long an enrolment token is valid when its creator does not say.
     pub enrolment_ttl_seconds: u64,
     /// `[pool.profiles.<name>]`: what may run.
@@ -75,6 +81,9 @@ impl Default for PoolSettings {
             timing: Timing::default(),
             task_log_bytes: limits::TASK_LOG_DEFAULT_BYTES,
             artifact_bytes: super::TASK_ARTIFACT_DEFAULT_BYTES,
+            bundle_bytes: super::BUNDLE_DEFAULT_BYTES,
+            bundles_total_bytes: super::BUNDLES_DEFAULT_TOTAL_BYTES,
+            bundle_days: super::BUNDLE_DEFAULT_DAYS,
             enrolment_ttl_seconds: limits::ENROLMENT_TTL_DEFAULT_SECONDS,
             profiles: BTreeMap::new(),
             install: super::InstallSettings::default(),
@@ -103,6 +112,20 @@ impl PoolSettings {
                 "pool.artifact_bytes must be at least {}",
                 super::ARTIFACT_PIECE_MAX_BYTES
             ));
+        }
+        for (key, value) in [
+            ("bundle_bytes", self.bundle_bytes),
+            ("bundles_total_bytes", self.bundles_total_bytes),
+        ] {
+            if value < super::BUNDLE_PIECE_MAX_BYTES as u64 {
+                return Err(format!(
+                    "pool.{key} must be at least {}",
+                    super::BUNDLE_PIECE_MAX_BYTES
+                ));
+            }
+        }
+        if self.bundle_days == 0 {
+            return Err("pool.bundle_days must be at least 1".to_string());
         }
         if !(limits::ENROLMENT_TTL_MIN_SECONDS..=limits::ENROLMENT_TTL_MAX_SECONDS)
             .contains(&self.enrolment_ttl_seconds)

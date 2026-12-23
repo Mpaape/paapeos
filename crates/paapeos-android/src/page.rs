@@ -28,6 +28,12 @@ pub enum Problem {
         /// What the connection said.
         reason: String,
     },
+    /// Nobody this phone trusts signed the server's certificate: the page
+    /// says how to install the household's authority.
+    Untrusted {
+        /// The server's address.
+        url: String,
+    },
     /// The server answered something the client cannot go on with.
     Server {
         /// The server's address.
@@ -54,6 +60,7 @@ impl Problem {
     pub fn client(url: &str, error: &ClientError) -> Problem {
         let (url, reason) = (url.to_owned(), error.to_string());
         match error {
+            _ if error.untrusted_authority() => Problem::Untrusted { url },
             ClientError::Unreachable(_) | ClientError::Timeout(_) => {
                 Problem::Unreachable { url, reason }
             }
@@ -90,6 +97,7 @@ impl Problem {
             Problem::Refused(Refusal::Ticket) => t("android.refused.ticket"),
             Problem::Refused(Refusal::Invitation) => t("android.refused.invitation"),
             Problem::Unreachable { url, reason } => at("desktop.unreachable", url, reason),
+            Problem::Untrusted { url } => t("android.untrusted.lead").replace("{url}", url),
             Problem::Server { url, reason } => at("android.problem.server", url, reason),
             Problem::Revoked => t("android.revoked"),
             Problem::Denied => t("desktop.denied"),
@@ -158,6 +166,13 @@ pub enum UpdatePage {
         current: Version,
     },
 }
+
+/// What this client's pages need beyond the desktop client's style. A
+/// paragraph `go` makes its link look like a button.
+const MORE_STYLE: &str = "a,li{overflow-wrap:anywhere}progress{width:100%}\
+ol{text-align:left;padding-left:1.5rem}li{margin:.5rem 0}\
+.go a{display:inline-block;padding:.6rem 1.25rem;border-radius:.5rem;\
+background:var(--accent);color:#fff;text-decoration:none}";
 
 /// What moves the bar of [`UpdatePage::Downloading`].
 const PROGRESS: &str = "<script>function paapeosProgress(done,total){\
@@ -269,10 +284,43 @@ fn update(page: &UpdatePage, i18n: &I18n, lang: Lang) -> String {
     }
 }
 
+/// How to install the authority of the server at `url` on this phone. What
+/// is compared is what was installed: the server's page and its file come
+/// over a connection nobody verified, and only one of them may be genuine.
+fn untrusted(problem: &Problem, url: &str, i18n: &I18n, lang: Lang) -> String {
+    let t = |key: &str| escape(i18n.t(lang, key));
+    let page = format!("{}/trust", url.trim_end_matches('/'));
+    let open = escape(
+        &i18n
+            .t(lang, "android.untrusted.open")
+            .replace("{page}", &page),
+    );
+    format!(
+        "<h1>{}</h1><p class=\"problem\" role=\"alert\">{}</p>\
+         <ol><li>{open}</li><li>{} {} {}</li><li>{}</li><li>{}</li></ol>{}{}{}",
+        t("android.untrusted.title"),
+        escape(&problem.text(i18n, lang)),
+        t("android.untrusted.download"),
+        t("trust.android.1"),
+        t("android.untrusted.names"),
+        t("android.untrusted.compare"),
+        t("android.untrusted.back"),
+        link(&page, i18n.t(lang, "android.untrusted.page"), &["https://"])
+            .map(|link| format!("<p class=\"go\">{link}</p>"))
+            .unwrap_or_default(),
+        button("retry", false, &t("desktop.problem.retry")),
+        button("change_address", true, &t("desktop.problem.address")),
+    )
+}
+
 fn draw(screen: &Screen, i18n: &I18n, lang: Lang, remembering: bool) -> String {
     let t = |key: &str| escape(i18n.t(lang, key));
     let change = || button("change_address", true, &t("desktop.problem.address"));
     let body = match screen {
+        Screen::Address {
+            problem: Some(problem @ Problem::Untrusted { url }),
+            ..
+        } => untrusted(problem, url, i18n, lang),
         Screen::Address { value, problem } => format!(
             "<h1>{}</h1><p>{}</p>\
              <form id=\"address\"><label for=\"url\">{}</label>\
@@ -329,7 +377,7 @@ fn draw(screen: &Screen, i18n: &I18n, lang: Lang, remembering: bool) -> String {
     format!(
         "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>paapeOS</title><style>{STYLE}a{{overflow-wrap:anywhere}}progress{{width:100%}}</style></head>\
+         <title>paapeOS</title><style>{STYLE}{MORE_STYLE}</style></head>\
          <body><main>{body}</main><script>{SCRIPT}</script></body></html>",
         lang.code()
     )
@@ -352,6 +400,7 @@ mod tests {
                 url: url(),
                 reason: reason(),
             },
+            Problem::Untrusted { url: url() },
             Problem::Server {
                 url: url(),
                 reason: reason(),
@@ -421,6 +470,7 @@ mod tests {
                     "desktop.",
                     "{url}",
                     "{reason}",
+                    "{page}",
                     "{minutes}",
                     "{version}",
                     "{current}",
@@ -496,6 +546,56 @@ mod tests {
             }
         }
         assert_eq!(sent.len(), 6);
+    }
+
+    #[test]
+    fn an_unknown_authority_is_told_with_the_way_to_install_it() {
+        let i18n = I18n::load().unwrap();
+        let url = "https://paapeos.example.org/";
+        let failed = |why: &str| {
+            let reason = format!("connection failed: invalid peer certificate: {why}");
+            Problem::client(url, &ClientError::Unreachable(reason))
+        };
+        for why in ["NotValidForName", "BadSignature"] {
+            assert!(matches!(failed(why), Problem::Unreachable { .. }), "{why}");
+        }
+        let problem = failed("UnknownIssuer");
+        assert_eq!(problem, Problem::Untrusted { url: url.into() });
+        let screen = |problem| Screen::Address {
+            value: url.into(),
+            problem: Some(problem),
+        };
+        let page = render(&screen(problem), &i18n, Lang::En);
+        let trust = "https://paapeos.example.org/trust";
+        assert!(page.contains(&format!("<a href=\"{trust}\">")));
+        // The fingerprint is that of what was installed, before trying again.
+        for lang in [Lang::En, Lang::Es, Lang::Pt] {
+            let page = render(&screen(failed("UnknownIssuer")), &i18n, lang);
+            let steps = [
+                "android.untrusted.download",
+                "trust.android.1",
+                "android.untrusted.names",
+                "android.untrusted.compare",
+                "android.untrusted.back",
+            ]
+            .map(|key| page.find(&escape(i18n.t(lang, key))).expect(key));
+            assert!(steps.is_sorted(), "{steps:?}");
+        }
+        for kind in ["retry", "change_address"] {
+            assert!(page.contains(&format!("data-send=\"{kind}\"")));
+            let message = format!("{{\"kind\":\"{kind}\"}}");
+            assert!(paapeos_desktop::page::read_message(&message).is_some());
+        }
+        // The link leaves for the browser.
+        assert!(matches!(
+            crate::links::decide(trust, crate::links::View::Own, None),
+            crate::links::Step::System(_)
+        ));
+        let hostile = Problem::Untrusted {
+            url: "\"><script>alert(1)</script>".into(),
+        };
+        let page = render(&screen(hostile), &i18n, Lang::En);
+        assert!(!page.contains("<script>alert") && !page.contains("href="));
     }
 
     #[test]
