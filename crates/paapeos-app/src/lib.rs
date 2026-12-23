@@ -45,6 +45,7 @@ pub mod media_requests;
 pub mod media_search;
 pub mod media_subtitles;
 pub mod media_titles;
+mod media_wanted;
 pub mod media_watch;
 pub mod messages;
 pub mod network;
@@ -351,6 +352,9 @@ pub struct Service {
     providers: Providers,
     /// Pictures of titles read last, shared with the views.
     pictures: Arc<media_titles::PictureCache>,
+    /// Which titles the house does not have were shown, and to whom; shared
+    /// with the views.
+    wanted: Arc<media_wanted::Wanteds>,
     actions: Actions,
     audit_log: Option<Arc<dyn AuditLog>>,
     media_request_sessions: Vec<String>,
@@ -514,6 +518,7 @@ impl Service {
         Service {
             providers,
             pictures: Arc::default(),
+            wanted: Arc::default(),
             actions: Actions::default(),
             audit_log: None,
             media_request_sessions: Vec::new(),

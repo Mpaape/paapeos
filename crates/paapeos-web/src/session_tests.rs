@@ -2498,6 +2498,8 @@ async fn media_requests_are_granted_to_one_live_viewer_device_only() {
                 tmdb: None,
                 tvdb: None,
                 open: None,
+                poster: false,
+                picture: None,
             }])
         }
         async fn request_title(&self, kind: Kind, id: u64) -> ProviderResult<Availability> {
@@ -2632,6 +2634,7 @@ async fn media_requests_are_followed_over_the_api() {
                 state: Progress::Approved,
                 asked_by: Some("ana".into()),
                 asked_at: Some("2026-12-20T18:00:00Z".into()),
+                poster: true,
             }])
         }
     }
@@ -2684,7 +2687,8 @@ async fn media_requests_are_followed_over_the_api() {
                 "id": "asks/42", "source": "asks", "kind": "movie", "title": "A Film",
                 "year": "2024", "state": "downloading", "percent": 37, "eta_secs": 1260,
                 "reason": null, "detail": null, "asked_by": "ana",
-                "asked_at": "2026-12-20T18:00:00Z", "tmdb": 603, "tvdb": null, "open": null
+                "asked_at": "2026-12-20T18:00:00Z", "tmdb": 603, "tvdb": null, "open": null,
+                "picture": "/api/v1/media/requests/asks/picture/movie-603?kind=poster&width=320"
             }],
             "errors": [{"source": "series-manager", "error": "queue unavailable"}]
         })

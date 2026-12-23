@@ -996,6 +996,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/media/requests", "--", Tui::Gap("the television request screen")),
     entry("GET", "/api/v1/media/search", "--", Tui::Gap("the television search screen")),
     entry("POST", "/api/v1/media/requests/{source}", "--", Tui::Gap("the television request screen")),
+    entry("GET", "/api/v1/media/requests/{source}/picture/{item}", "--", Tui::Gap("the television request screen")),
     entry("GET", "/api/v1/media/catalog", "--", Tui::Gap("the television catalogue and native media decoder")),
     entry("GET", "/api/v1/media/home", "--", Tui::Gap("the television catalogue and native media decoder")),
     entry("GET", "/api/v1/media/catalog/{source}/titles/{library}", "--", Tui::Gap("the television catalogue and native media decoder")),

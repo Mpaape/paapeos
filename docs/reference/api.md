@@ -95,7 +95,9 @@ caller may keep for a day. The widths are 160, 320, 480, 1280 and 1920.
 returns up to 24 of them as `{"pictures": [{"item", "type", "data"}],
 "missing": [...]}`, `data` in base64; an item the source could not be asked
 about is in neither list, to be asked again. No answer holds an address or a
-token of the media server.
+token of the media server. The same route gives the pictures of titles the
+house does not have, with a request manager as `source` and `movie-<id>` or
+`tv-<id>` as items ([below](#pictures-of-what-the-house-does-not-have)).
 
 ### Watching in the media server's own application
 
@@ -182,6 +184,9 @@ selected `id` and `kind` with `confirm: true`. For a series, explicitly
 confirm all seasons with `all_seasons: true`. Submission is audited and
 rate limited. A new device session needs its own authorization.
 
+A title found, or asked for, whose poster the request manager has says in
+`picture` where paapeOS serves it (below).
+
 `GET /api/v1/media/search?q=…` is one search over what the house has and what
 can be asked for, for whoever signed in (a member in their view), with the same
 text rules (`400` otherwise):
@@ -192,7 +197,8 @@ text rules (`400` otherwise):
    "error":null}],
  "ask":{"sources":[{"id":"asks","name":"Requests","url":null,"error":null,
    "items":[{"id":550,"kind":"movie","title":"Another Film","year":"1999","summary":"",
-     "state":"available","tmdb":550,"open":{"source":"films","item":"200"}}]}],
+     "state":"available","tmdb":550,"open":{"source":"films","item":"200"},
+     "picture":"/api/v1/media/requests/asks/picture/movie-550?kind=poster&width=320"}]}],
    "can_request":true}}
 ```
 
@@ -203,8 +209,8 @@ entry with `error`, and one whose adapter does not search has none. `ask` is
 the answer of `requests/search`, without the titles the house lists: the same
 kind of work with the same TMDB or TVDB id, never by name alone. In both, a
 match that is `available` or `partial` says in `open` which catalogue item
-opens it, when a catalogue you may read has one with its id; `tmdb`, `tvdb`
-and `open` are left out when unknown. Today only Plex searches and opens.
+opens it, when a catalogue you may read has one with its id; `tmdb`, `tvdb`,
+`open` and `picture` are left out when unknown. Today only Plex searches and opens.
 
 `GET /api/v1/media/requests` follows the newest 50 requests of every request
 manager, newest first, for whoever may search them:
@@ -214,7 +220,8 @@ manager, newest first, for whoever may search them:
  "items":[{"id":"asks/42","source":"asks","kind":"movie","title":"A Film","year":"2024",
    "state":"downloading","percent":37,"eta_secs":1260,"reason":null,"detail":null,
    "asked_by":"ana","asked_at":"2026-12-20T18:00:00Z","tmdb":603,"tvdb":null,
-   "open":null}],
+   "open":null,
+   "picture":"/api/v1/media/requests/asks/picture/movie-603?kind=poster&width=320"}],
  "errors":[{"source":"series-manager","error":"queue unavailable"}]}
 ```
 
@@ -232,6 +239,21 @@ the request manager does not give that id, and also carries `reason`
 `{"source":"films","item":"123"}` when the title is available and a catalogue
 you may read has an item with its id; today only Plex answers that. A source
 that did not answer is listed in `errors` and the others still answer.
+`picture` is `null` when the request manager has no poster.
+
+#### Pictures of what the house does not have
+
+`GET /api/v1/media/requests/{source}/picture/{item}?kind=poster&width=320`
+returns the picture of a title a request manager knows, with the kinds
+`poster` and `backdrop`, the widths, the limits and the headers of the
+[catalogue's pictures](#the-catalogue-a-television-draws). `item` is
+`movie-<id>` or `tv-<id>`. paapeOS asks the request manager alone for it, never
+the site the picture comes from.
+
+It answers only for a title that a search showed the same person in the last
+hour, or that is in a request they may read; any other is `404`, whether or not
+the manager knows it and whoever else searched for it. `422` is a manager that
+serves no pictures: the client keeps its own tile.
 
 ### Subtitles
 
@@ -305,7 +327,8 @@ media catalogue (`GET /api/v1/media/catalog`,
 players (`GET /api/v1/media/players`,
 `POST /api/v1/media/catalog/{source}/watch` and
 `GET /api/v1/media/watch/{id}`), the media requests
-(`GET /api/v1/media/requests`, `GET /api/v1/media/requests/search` and
+(`GET /api/v1/media/requests`, `GET /api/v1/media/requests/search`,
+`GET /api/v1/media/requests/{source}/picture/{item}` and
 `POST /api/v1/media/requests/{source}`), the one
 [search](#media-requests) (`GET /api/v1/media/search`) and the subtitles
 (`GET /api/v1/media/subtitles` and
@@ -432,6 +455,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/media/requests` | api | act | The newest media requests, each followed to where it is now |
 | `GET` | `/api/v1/media/search` | api | act | Find films and series in the house's catalogues and among those that may be requested |
 | `POST` | `/api/v1/media/requests/{source}` | api | act | Submit one confirmed media request |
+| `GET` | `/api/v1/media/requests/{source}/picture/{item}` | api | act | A picture of a title that may be requested or was |
 | `GET` | `/api/v1/media/catalog` | api | act | Libraries available for direct playback |
 | `GET` | `/api/v1/media/home` | api | act | The home screen of the media sources: continue watching, recently added and a shelf for each library |
 | `GET` | `/api/v1/media/catalog/{source}/titles/{library}` | api | act | A page of the films or series of a library |
