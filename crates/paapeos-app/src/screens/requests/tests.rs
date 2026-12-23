@@ -91,6 +91,8 @@ fn asked(title: &str, id: u64, kind: Kind, state: Progress) -> Tracked {
         asked_by: Some("Ana".into()),
         asked_at: None,
         poster: id == 1,
+        seasons: Vec::new(),
+        date: None,
     }
 }
 

@@ -305,6 +305,8 @@ pub struct Source {
     pub items: Vec<Match>,
     /// A failure limited to this source.
     pub error: Option<String>,
+    /// One title of it may be read before asking ([`Askable`]).
+    pub tells_titles: bool,
 }
 
 /// Search results with the caller's permissions.

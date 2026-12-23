@@ -17,7 +17,7 @@ use paapeos_core::media_requests::{
 use paapeos_core::media_subtitles::{Asked, Selection as Subtitle, Subtitled, Work, WorkKind};
 use paapeos_core::model::{AuditOutcome, Principal, Role};
 use paapeos_core::ports::{
-    ProviderError, ProviderResult, RequestProvider, Sourced, StateStore, SubtitleProvider,
+    ProviderError, ProviderResult, RequestProvider, Sourced, StateStore,
 };
 use paapeos_core::roster::state_key;
 use paapeos_core::service::Capability;

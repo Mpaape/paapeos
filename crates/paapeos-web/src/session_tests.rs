@@ -2722,6 +2722,8 @@ async fn media_requests_are_followed_over_the_api() {
                 asked_by: Some("ana".into()),
                 asked_at: Some("2026-12-20T18:00:00Z".into()),
                 poster: true,
+                seasons: Vec::new(),
+                date: None,
             }])
         }
     }

@@ -142,6 +142,7 @@ impl Service {
                     url: source.request_url(),
                     items,
                     error,
+                    tells_titles: source.tells_titles(),
                 }
             })
         });

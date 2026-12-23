@@ -188,6 +188,8 @@ impl RequestProvider for Manager {
                 asked_by: None,
                 asked_at: None,
                 poster: false,
+                seasons: Vec::new(),
+                date: None,
             }]
         } else {
             Vec::new()
