@@ -206,7 +206,7 @@ async fn a_guest_that_failed_to_start_says_so_with_its_tasks() {
         .any(|line| line.contains("/nodes/pve1/qemu/104/status/current ")));
     assert!(asked
         .iter()
-        .any(|line| line.contains("/nodes/pve1/tasks?vmid=104&limit=50 ")));
+        .any(|line| line.contains("/nodes/pve1/tasks?vmid=104&limit=50&source=all ")));
 }
 
 #[tokio::test]

@@ -335,7 +335,7 @@ url = "http://192.0.2.20:2375"   # a read-only socket proxy on the storage box
 
 | | |
 |---|---|
-| Reads | The Proxmox VE API under `/api2/json`: `GET /cluster/resources` (one call for nodes, guests and machines), `/version` and, for a diagnosis, `/nodes/{node}/{qemu,lxc}/{vmid}/status/current` and `/nodes/{node}/tasks?vmid=&limit=50` |
+| Reads | The Proxmox VE API under `/api2/json`: `GET /cluster/resources` (one call for nodes, guests and machines), `/version` and, for a diagnosis, `/nodes/{node}/{qemu,lxc}/{vmid}/status/current` and `/nodes/{node}/tasks?vmid=&limit=50&source=all` (the running ones too: without `source` the product answers the finished ones alone) |
 | Provides | `cluster` (its nodes, its virtual machines and containers as workloads) and their diagnosis, never a restart or any other change; `machines` (each node with its processor, memory and root disk) |
 | Needs | `url` (port 8006) and `token_file` |
 | Token | **Required**: an API token, sent as `Authorization: PVEAPIToken=` followed by what the file holds, `user@realm!name=secret` |

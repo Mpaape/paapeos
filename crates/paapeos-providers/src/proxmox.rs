@@ -438,6 +438,9 @@ impl WorkloadDiagnostics for Proxmox {
             let query = [
                 ("vmid", guest.vmid.to_string()),
                 ("limit", MAX_EVENTS.to_string()),
+                // The finished ones alone by default: what runs now is part
+                // of a diagnosis.
+                ("source", "all".to_string()),
             ];
             let (current, tasks) =
                 futures::try_join!(self.get(&status, &[]), self.get(&log, &query))?;
