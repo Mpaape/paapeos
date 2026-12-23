@@ -34,7 +34,7 @@ mod tests;
 pub(crate) use indexes::SERVER_KEY;
 pub use indexes::{Looked, Looks, Offered};
 pub use install::{AppUpdater, IndexInstall};
-pub(crate) use lab::told_address;
+pub(crate) use lab::{cut_event, keeps_page, told_address};
 pub use lab::{told_app, AppsInventory, PoolPackages, ProvidersLab, ServerInventory};
 pub use machines::MachineUpdater;
 pub use programs::{Kept, KeptFile, KeptPrograms, KeptVersion, ProgramUpdater, Programs};

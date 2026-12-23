@@ -878,10 +878,15 @@ impl Service {
         out
     }
 
-    /// `event` as `asker` reads it. A change of settings they are not told
-    /// says who made it, when, and the family of its key: not its text, nor
-    /// the reason given for it.
+    /// `event` as `asker` reads it. Who may not act reads what updates did
+    /// without the address of a private index. A change of settings they are
+    /// not told says who made it, when, and the family of its key: not its
+    /// text, nor the reason given for it.
     fn told_event(&self, asker: &Asker, mut event: AuditEvent) -> AuditEvent {
+        let acts = asker.principal().is_some_and(|who| who.role.may_act());
+        if !acts && event.action.starts_with("updates.") {
+            crate::updates::cut_event(&mut event);
+        }
         if event.action != CHANGE_ACTION {
             return event;
         }

@@ -50,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The page a phone opens to join the pool keeps its code for 15 minutes in its tab, through a reload and another language, and changing its language or theme no longer leads elsewhere.
 - In the shell, the second tap of a double tap no longer presses the button that came under the finger after the first.
 - On Android, several links opened at once read the server's list of services once, and a gaming computer that answers without what Moonlight needs is no longer said to be off.
+- **A person's own telephone sends a game to their own television** ([how to](docs/how-to/play-games.md#send-a-game-to-the-television)): a viewer could do it from a browser and not from a program signed in as them, such as the telephone's application or the terminal. Another person's television takes what it took before.
+- **`paapeos-agent install` no longer takes an option it does not use** ([reference](docs/reference/agent.md#install)): on a machine that had joined, `--phone`, `--label`, `--virtual-machines` and the others that are read only when joining changed nothing without a word. They are now refused, with where to change them; so is `--url` with another address than the one joined.
 
 ### Security
 
@@ -60,6 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The keys that sign a release are out of a branch's reach** ([how to](docs/how-to/publish-a-release.md#once-where-the-keys-that-sign-are-kept)): the release workflow reads them from GitHub environments that only the tags of a release reach. Whoever publishes from a copy of this repository makes the two environments and moves the secrets there; until then a release signs as before.
 - **A reach is applied only when every way in was read** ([ADR 55](docs/adr/0055-certificates-and-proxies-outside-a-cluster.md)): with two proxies of which one did not answer, or one that a rule hides from whoever asks, paapeOS wrote the narrower reach in the other and said it was applied, while the service could stay open. It now refuses, and does not name what the person may not see.
 - The house's profile for iPhone, iPad and Mac is signed once an hour instead of at every request of its public address, and a failure is tried, and logged, once a minute at most.
+- **The audit log no longer tells a viewer where a private index is**: who is not an operator reads that an index was added and that a run of updates failed, without the address.
+- **Nor does the page of a kept program**: `GET /api/v1/updates/programs` and the screen of updates tell a page on the host of a private index only to who may act, as `GET /api/v1/updates` does.
 
 ## [0.15.0] - 2026-12-23
 
