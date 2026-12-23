@@ -306,6 +306,7 @@ pub(crate) struct ContextQuery {
 /// Everything an agent needs to work on this lab, as one Markdown document.
 pub(crate) async fn api_context(
     State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
     Query(query): Query<ContextQuery>,
 ) -> Response {
     (
@@ -313,7 +314,9 @@ pub(crate) async fn api_context(
             (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        state.context_document(query.detail).await,
+        state
+            .context_document(caller.principal.as_ref(), query.detail)
+            .await,
     )
         .into_response()
 }
