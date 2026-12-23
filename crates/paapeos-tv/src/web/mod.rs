@@ -1523,10 +1523,10 @@ fn activate(at: Position) {
             }
         }
         Some(Act::Back) => back(),
-        Some(Act::SignOut) => this_tv::sign_out(),
         Some(Act::Search) => requests::submit_search(),
         Some(Act::Request(request)) => requests::submit(request),
         Some(Act::Retry) => show(),
+        Some(Act::SignOut) => this_tv::sign_out(),
         Some(Act::Watch(at)) => watch::choose(at),
         Some(Act::Nothing) | None => {}
     }

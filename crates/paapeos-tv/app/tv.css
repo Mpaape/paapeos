@@ -177,26 +177,9 @@ h1 { font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; }
 #bands .synopsis h2 { font-size: 4.3rem; line-height: 4.5rem; }
 #bands .synopsis .text { font-size: 1.35rem; color: var(--dim); }
 #bands .synopsis .detail { font-size: 1.45rem; line-height: 2.05rem; color: var(--ink); max-width: 50rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 7; overflow: hidden; }
-.notice + .row .panel, .about + .row .panel { width: auto; min-height: 3.9rem; padding: 0 1.8rem; background: var(--glass); }
-.notice + .row .panel h3, .about + .row .panel h3 { font-size: 1.45rem; line-height: 1; white-space: nowrap; }
-.item.panel.focus, .notice + .row .panel.focus, .about + .row .panel.focus { background: #fff; }
-
-/* This television: a card, and the question of signing out beside it. */
-.about { width: 45rem; padding-bottom: 2rem; }
-.card { border-radius: 0.8rem; background: var(--card); }
-.card .who { display: flex; align-items: center; gap: 1.4rem; min-height: 8.8rem; padding: 1rem 1.6rem; }
-.card .letter { flex: none; width: 5rem; height: 5rem; border-radius: 50%; background: #2b4169; text-align: center; font-size: 2.6rem; line-height: 5rem; font-weight: 750; }
-.card h2 { font-size: 2.1rem; line-height: 2.5rem; font-weight: 750; overflow-wrap: anywhere; }
-.card p { font-size: 1.35rem; line-height: 1.75rem; color: var(--dim); }
-.card dl > div { display: flex; align-items: center; min-height: 4.6rem; padding: 0.8rem 1.6rem; font-size: 1.45rem; line-height: 1.9rem; }
-.card .who + dl > div, .card dl > div + div { box-shadow: inset 0 0.05rem rgba(188, 202, 219, 0.16); }
-.card dt { flex: none; width: 13.5rem; padding-right: 1rem; color: var(--dim); }
-.card dd { min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
-.about .chosen { width: max-content; margin-top: 2rem; padding: 0 1.8rem; border-radius: 0.6rem; background: var(--glass); font-size: 1.45rem; line-height: 3.9rem; font-weight: 650; }
-.ask { position: absolute; left: 48.4rem; top: 7.1rem; width: 38rem; padding: 2.6rem 2.6rem 2.8rem; border-radius: 1rem; background: #1b2c4a; box-shadow: 0 1.5rem 4rem rgba(0, 0, 0, 0.55); }
-.ask h2 { font-size: 3.1rem; line-height: 3.4rem; font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; text-wrap: balance; }
-.ask .text { font-size: 1.55rem; line-height: 2.2rem; margin-top: 1.1rem; }
-.ask .actions { gap: 1.3rem; margin-top: 2.2rem; }
+.notice + .row .panel { width: auto; min-height: 3.9rem; padding: 0 1.8rem; background: var(--glass); }
+.notice + .row .panel h3 { font-size: 1.45rem; line-height: 1; white-space: nowrap; }
+.item.panel.focus, .notice + .row .panel.focus { background: #fff; }
 #request-query { font: 550 1.9rem/1 "Archivo", "SamsungOne", sans-serif; width: 40rem; height: 4.4rem; margin-top: 1.4rem; padding: 0 1.5rem; border: 0; border-radius: 0.6rem; background: #dfe7f4; color: #0a1220; caret-color: var(--coral); outline: 0.25rem solid transparent; outline-offset: 0.3rem; }
 /* While the field is written in, the button under it waits. */
 .question:focus-within + .row .item.panel.focus { background: var(--glass); color: var(--ink); outline-color: transparent; }
@@ -214,6 +197,26 @@ h1 { font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; }
 .result.failed .state { color: var(--down); }
 .result.running .state, .result.waiting .state { color: var(--degraded); }
 .result.absent .state, .result.not-asked .state { color: var(--unknown); }
+
+/* This television: a card, and the question of signing out beside it. */
+.about { width: 45rem; padding-bottom: 2rem; }
+.card { border-radius: 0.8rem; background: var(--card); }
+.card .who { display: flex; align-items: center; gap: 1.4rem; min-height: 8.8rem; padding: 1rem 1.6rem; }
+.card .letter { flex: none; width: 5rem; height: 5rem; border-radius: 50%; background: #2b4169; text-align: center; font-size: 2.6rem; line-height: 5rem; font-weight: 750; }
+.card h2 { font-size: 2.1rem; line-height: 2.5rem; font-weight: 750; overflow-wrap: anywhere; }
+.card p { font-size: 1.35rem; line-height: 1.75rem; color: var(--dim); }
+.card dl > div { display: flex; align-items: center; min-height: 4.6rem; padding: 0.8rem 1.6rem; font-size: 1.45rem; line-height: 1.9rem; }
+.card .who + dl > div, .card dl > div + div { box-shadow: inset 0 0.05rem rgba(188, 202, 219, 0.16); }
+.card dt { flex: none; width: 13.5rem; padding-right: 1rem; color: var(--dim); }
+.card dd { min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
+.about .chosen { width: max-content; margin-top: 2rem; padding: 0 1.8rem; border-radius: 0.6rem; background: var(--glass); font-size: 1.45rem; line-height: 3.9rem; font-weight: 650; }
+.ask { position: absolute; left: 48.4rem; top: 7.1rem; width: 38rem; padding: 2.6rem 2.6rem 2.8rem; border-radius: 1rem; background: #1b2c4a; box-shadow: 0 1.5rem 4rem rgba(0, 0, 0, 0.55); }
+.ask h2 { font-size: 3.1rem; line-height: 3.4rem; font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; text-wrap: balance; }
+.ask .text { font-size: 1.55rem; line-height: 2.2rem; margin-top: 1.1rem; }
+.ask .actions { gap: 1.3rem; margin-top: 2.2rem; }
+.about + .row .panel { width: auto; min-height: 3.9rem; padding: 0 1.8rem; background: var(--glass); }
+.about + .row .panel h3 { font-size: 1.45rem; line-height: 1; white-space: nowrap; }
+.about + .row .item.panel.focus { background: #fff; }
 
 /* A film has the whole screen, in its own shape. What is said over it comes
    with a key and goes by itself (src/player.rs). The page behind it is clear,

@@ -87,25 +87,6 @@ fn watching(path: &str, body: &str) -> Option<&'static str> {
     })
 }
 
-/// Who is signed in and with what, whatever the server's age.
-fn account(path: &str) -> Option<&'static str> {
-    Some(match path {
-        "/api/v1/whoami" => {
-            r#"{"mode":"token","signed_in":true,"name":"Ana/Television","role":"operator","kind":"client","via":"session"}"#
-        }
-        "/api/v1/sessions" => {
-            r#"{"persistent":true,"sessions":{"state":"ready","data":[
-                {"id":"phone","name":"Ana","role":"operator","kind":"browser","device":"Phone","approved_from":null,"reads":[],"remember":true,"created_at":"2026-12-14T18:00:00Z","last_used_at":"2026-12-15T08:10:00Z","expires_at":"2027-01-14T08:10:00Z","current":false},
-                {"id":"this-one","name":"Ana","role":"operator","kind":"device","device":"Television","approved_from":"Phone","reads":[],"remember":true,"created_at":"2026-12-14T18:00:00Z","last_used_at":"2026-12-15T08:10:00Z","expires_at":"2027-01-14T08:10:00Z","current":true}]}}"#
-        }
-        "/api/v1/sessions/this-one" => r#"{"id":1}"#,
-        "/api/v1/device/code" => {
-            r#"{"device_code":"secret","user_code":"WDJB-MJHT","verification_uri":"https://paapeos.example.org/device","verification_uri_complete":"https://paapeos.example.org/device?code=WDJB-MJHT","expires_in":600,"interval":60}"#
-        }
-        _ => return None,
-    })
-}
-
 fn answer(mut stream: TcpStream, dist: &Path, media: Media, posted: &Posted) {
     // The whole request is read before answering: closing a connection
     // with unread bytes resets it.
@@ -146,13 +127,8 @@ fn answer(mut stream: TcpStream, dist: &Path, media: Media, posted: &Posted) {
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+    let account = account(path, media).map(str::to_owned);
     let media = match path {
-        // One server does not answer about its sessions.
-        path if account(path).is_some()
-            && !(media == Media::Nothing && path.starts_with("/api/v1/sessions")) =>
-        {
-            account(path).map(str::to_owned)
-        }
         "/api/v1/media/home" if media == Media::FilmHouse => Some(house::home_with_a_film()),
         _ if media == Media::FilmHouse => {
             house::answer(path).or_else(|| watching(path, &sent).map(str::to_owned))
@@ -198,7 +174,7 @@ fn answer(mut stream: TcpStream, dist: &Path, media: Media, posted: &Posted) {
         }
         _ => watching(path, &sent).map(str::to_owned),
     };
-    let (status, kind, body) = if let Some(body) = media {
+    let (status, kind, body) = if let Some(body) = media.or(account) {
         ("200 OK", "application/json", body.into_bytes())
     } else {
         match std::fs::read(dist.join(name)) {
@@ -221,6 +197,27 @@ fn answer(mut stream: TcpStream, dist: &Path, media: Media, posted: &Posted) {
         body.len()
     );
     let _ = stream.write_all(&body);
+}
+
+/// Who is signed in and with what, whatever the server's age. The server of
+/// the house without media does not answer about its sessions.
+fn account(path: &str, media: Media) -> Option<&'static str> {
+    Some(match path {
+        path if path.starts_with("/api/v1/sessions") && media == Media::Nothing => return None,
+        "/api/v1/whoami" => {
+            r#"{"mode":"token","signed_in":true,"name":"Ana/Television","role":"operator","kind":"client","via":"session"}"#
+        }
+        "/api/v1/sessions" => {
+            r#"{"persistent":true,"sessions":{"state":"ready","data":[
+                {"id":"phone","name":"Ana","role":"operator","kind":"browser","device":"Phone","approved_from":null,"reads":[],"remember":true,"created_at":"2026-12-14T18:00:00Z","last_used_at":"2026-12-15T08:10:00Z","expires_at":"2027-01-14T08:10:00Z","current":false},
+                {"id":"this-one","name":"Ana","role":"operator","kind":"device","device":"Television","approved_from":"Phone","reads":[],"remember":true,"created_at":"2026-12-14T18:00:00Z","last_used_at":"2026-12-15T08:10:00Z","expires_at":"2027-01-14T08:10:00Z","current":true}]}}"#
+        }
+        "/api/v1/sessions/this-one" => r#"{"id":1}"#,
+        "/api/v1/device/code" => {
+            r#"{"device_code":"secret","user_code":"WDJB-MJHT","verification_uri":"https://paapeos.example.org/device","verification_uri_complete":"https://paapeos.example.org/device?code=WDJB-MJHT","expires_in":600,"interval":60}"#
+        }
+        _ => return None,
+    })
 }
 
 /// How long a step may take before the test gives up.
