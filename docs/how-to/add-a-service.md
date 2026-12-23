@@ -68,6 +68,23 @@ url = "https://wiki.homelab.example"
 category = "docs"
 ```
 
+## Example: machines without Kubernetes or Prometheus
+
+Run [`node_exporter`](https://github.com/prometheus/node_exporter) on each
+machine you want figures of, and list them; a device that cannot run it is
+only asked whether a port answers.
+
+```toml
+[[services]]
+id = "nodes"
+adapter = "node-list"
+[services.options]
+nodes = ["nas=http://192.0.2.11:9100", "router=tcp://192.0.2.1:22"]
+```
+
+A machine that is also read through Prometheus shows twice: list it in one of
+the two. See [the adapters reference](../reference/adapters.md#node-list).
+
 ## Moving from `[providers]`
 
 The older `[providers.*]` blocks still work but are deprecated: `paaped`

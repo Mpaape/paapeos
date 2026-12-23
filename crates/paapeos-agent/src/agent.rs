@@ -18,6 +18,9 @@
 //! - A heartbeat's answer may name a newer version of the agent. Where the
 //!   owner allows upgrades, it takes no more work, waits until it holds
 //!   nothing and asks root's helper for it ([`crate::upgrade`]).
+//! - It may also name a run of the system's security updates. The server has
+//!   drained the machine then; the agent asks another helper of root, and
+//!   says in its heartbeats how it goes ([`crate::maintenance`]).
 //! - The agent stops on a signal: it stops polling, asks what runs to stop,
 //!   kills what is left after the grace period, and reports it fenced.
 
@@ -25,6 +28,7 @@ use crate::exec::{self, Control, Ended, Executors, Job, Lease, Stop};
 use crate::facts::Sampler;
 use crate::inputs::Inputs;
 use crate::logs::{self, LogBuffer, SharedLog};
+use crate::maintenance;
 use crate::secrets::Secrets;
 use crate::state::AgentPaths;
 use crate::status::{AttemptStatus, Phase, Status};
@@ -35,8 +39,8 @@ use paapeos_core::api::pool::{
     SessionRequest, SessionResponse, StartRequest, WorkRequest,
 };
 use paapeos_core::pool::{
-    validate_packages, AttemptKey, AttemptRef, MachineId, Outcome, RefusalKind, Registration,
-    Sample, UpgradeMode,
+    validate_packages, AttemptKey, AttemptRef, MachineId, MaintenanceReport, MaintenanceState,
+    Outcome, RefusalKind, Registration, Sample, UpgradeMode,
 };
 use paapeos_core::updates::packages::PackageReport;
 use std::collections::BTreeMap;
@@ -77,8 +81,14 @@ pub struct Agent {
     pub packages_root: Option<std::path::PathBuf>,
     /// How far the owner lets it ask for upgrades.
     pub upgrades: UpgradeMode,
+    /// Where root's helper writes how the system's security updates ended,
+    /// when the owner lets the agent ask for them (ADR 56).
+    pub security_updates: Option<std::path::PathBuf>,
 }
 
+/// How many times the output of an attempt may fail, while the server answers
+/// heartbeats, before the attempt is reported without it.
+const OUTPUT_ROUNDS: u32 = 3;
 /// How long root's helper has to take a request for an upgrade.
 const UPGRADE_TAKEN: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
 /// How long it then has to replace this agent, which waits without work.
@@ -117,6 +127,10 @@ struct PackageOutbox {
     /// The last heartbeat that carried the report failed: the next goes
     /// without it, so that a report never keeps leases from being renewed.
     hold: bool,
+    /// The run of security updates the last answer named.
+    run: Option<String>,
+    /// How that run stands.
+    maintenance: Option<MaintenanceReport>,
 }
 
 /// Why a session ended.
@@ -417,6 +431,14 @@ impl Session {
         *self.end.borrow()
     }
 
+    /// Whether the server answered the last heartbeat.
+    fn connected(&self) -> bool {
+        self.contact
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .connected
+    }
+
     /// Whether the session ended for good: a later one replaced it, or the
     /// credential was refused. Nothing more is sent for it.
     fn replaced(&self) -> bool {
@@ -606,10 +628,30 @@ impl Session {
             return;
         };
         let mut sent = None;
+        // The run whose end was said, together with a report read after it.
+        let mut told: Option<MaintenanceReport> = None;
         loop {
             let changed = crate::packages::changed_at(&root);
-            if self.outbox().wanted && crate::packages::due(sent, changed, Instant::now()) {
-                if let Some(report) = crate::packages::current(&root).await {
+            let (wanted, run) = {
+                let outbox = self.outbox();
+                (outbox.wanted, outbox.run.clone())
+            };
+            let stands = match &run {
+                // Named again, by a server that started again, it is told again.
+                None => {
+                    told = None;
+                    None
+                }
+                Some(run) if told.as_ref().is_some_and(|told| told.run == *run) => told.clone(),
+                Some(run) => Some(self.maintain(run)),
+            };
+            let ended = told != stands
+                && stands
+                    .as_ref()
+                    .is_some_and(|stands| stands.state != MaintenanceState::Waiting);
+            if wanted && (ended || crate::packages::due(sent, changed, Instant::now())) {
+                if let Some(mut report) = crate::packages::current(&root).await {
+                    report.can_apply = self.agent.security_updates.is_some();
                     match validate_packages(&report) {
                         Ok(()) => self.outbox().report = Some(report),
                         Err(error) => tracing::warn!(%error, "the packages are not reported"),
@@ -617,8 +659,25 @@ impl Session {
                 }
                 sent = Some((changed, Instant::now()));
             }
+            if ended {
+                told.clone_from(&stands);
+            }
+            // After the report, so that no heartbeat says an end without it.
+            self.outbox().maintenance = stands;
             let every = Duration::from_secs(self.timing().heartbeat_seconds.max(1));
             tokio::time::sleep(every).await;
+        }
+    }
+
+    /// Asks for the security updates of `run`, once, and says how it stands.
+    fn maintain(&self, run: &str) -> MaintenanceReport {
+        match &self.agent.security_updates {
+            Some(result) => maintenance::follow(&self.agent.paths, result, run),
+            None => MaintenanceReport {
+                run: run.to_string(),
+                state: MaintenanceState::Failed,
+                detail: Some("this machine does not let paapeOS install them".into()),
+            },
         }
     }
 
@@ -641,19 +700,26 @@ impl Session {
             table.values().map(|held| held.reference).collect()
         };
         let sample = self.sample.borrow().clone().unwrap_or_default();
+        let (packages, maintenance) = {
+            let mut outbox = self.outbox();
+            let send = outbox.wanted && !outbox.hold;
+            let packages = if send { outbox.report.take() } else { None };
+            // Only what the last answer asked about: an older server refuses
+            // the field.
+            let run = outbox.run.clone();
+            let maintenance = outbox.maintenance.clone();
+            (
+                packages,
+                maintenance.filter(|m| Some(&m.run) == run.as_ref()),
+            )
+        };
         let sent = Instant::now();
         let request = HeartbeatRequest {
             incarnation: self.incarnation,
             sample,
             held,
-            packages: {
-                let mut outbox = self.outbox();
-                if outbox.wanted && !outbox.hold {
-                    outbox.report.take()
-                } else {
-                    None
-                }
-            },
+            packages,
+            maintenance,
         };
         match self.agent.client.pool_heartbeat(&request).await {
             Ok(answer) => {
@@ -661,6 +727,7 @@ impl Session {
                     let mut outbox = self.outbox();
                     outbox.wanted = answer.wants_packages;
                     outbox.hold = false;
+                    outbox.run = answer.maintenance;
                 }
                 *self
                     .timing
@@ -708,6 +775,11 @@ impl Session {
                     let mut outbox = self.outbox();
                     outbox.report.get_or_insert(report);
                     outbox.hold = true;
+                }
+                if !again {
+                    // Nothing a server refused may keep leases from being
+                    // renewed: it names the run again.
+                    self.outbox().run = None;
                 }
                 self.on_error(&error);
                 self.contact(Err(error.to_string()));
@@ -1195,22 +1267,24 @@ impl Session {
         }
     }
 
-    /// Sends what is left of the output, a few tries at most.
-    async fn ship_all(&self, reference: AttemptRef, log: &SharedLog) {
+    /// Sends what is left of the output, a few tries at most. Returns
+    /// whether some of it is still waiting.
+    async fn ship_all(&self, reference: AttemptRef, log: &SharedLog) -> bool {
         let mut failures = 0;
         for _ in 0..64 {
             match self.ship(reference, log).await {
-                Shipped::Empty | Shipped::NotCurrent => return,
+                Shipped::Empty | Shipped::NotCurrent => return false,
                 Shipped::Sent => {}
                 Shipped::Failed => {
                     failures += 1;
                     if failures >= 3 || self.ended().is_some() {
-                        return;
+                        return true;
                     }
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
             }
         }
+        false
     }
 
     async fn ship(&self, reference: AttemptRef, log: &SharedLog) -> Shipped {
@@ -1258,6 +1332,11 @@ impl Session {
     /// until the server answers or refuses it for good: output that could
     /// not be sent (the server unreachable, which is often why an attempt
     /// was fenced) goes before every new try of the report.
+    ///
+    /// A report behind which output still waits is not sent: the server may
+    /// come back at that very moment, take it, and the output would be lost.
+    /// Only when the server answers heartbeats and still does not take the
+    /// output, [`OUTPUT_ROUNDS`] times, does the report go without it.
     async fn report(&self, reference: AttemptRef, outcome: Outcome, log: Option<&SharedLog>) {
         let mut backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(30));
         let request = ReportRequest {
@@ -1265,6 +1344,7 @@ impl Session {
             outcome,
         };
         let mut answers_again = self.answers_again.subscribe();
+        let mut rounds = 0;
         loop {
             // What comes after this, the next try waits for.
             answers_again.borrow_and_update();
@@ -1275,26 +1355,35 @@ impl Session {
                 tracing::info!(attempt = %reference, "the session was replaced: not reported");
                 return;
             }
-            if let Some(log) = log {
-                self.ship_all(reference, log).await;
-            }
+            let waiting = match log {
+                Some(log) => self.ship_all(reference, log).await,
+                None => false,
+            };
             if self.replaced() {
                 tracing::info!(attempt = %reference, "the session was replaced: not reported");
                 return;
             }
-            match self.agent.client.pool_report(&request).await {
-                Ok(answer) => {
-                    tracing::info!(attempt = %reference, task = ?answer.task, "reported");
-                    return;
-                }
-                Err(error) => {
-                    self.on_error(&error);
-                    // A conflict is asked again, as an unreachable server.
-                    if error.refusal().is_some_and(|kind| !kind.is_transient()) {
-                        tracing::warn!(attempt = %reference, %error, "report refused: forgotten");
+            if waiting && self.connected() {
+                rounds += 1;
+            }
+            // A session that ends (the agent stops) tells what it can.
+            if waiting && rounds < OUTPUT_ROUNDS && self.ended().is_none() {
+                tracing::debug!(attempt = %reference, "its output waits: not reported yet");
+            } else {
+                match self.agent.client.pool_report(&request).await {
+                    Ok(answer) => {
+                        tracing::info!(attempt = %reference, task = ?answer.task, "reported");
                         return;
                     }
-                    tracing::debug!(attempt = %reference, %error, "report not delivered yet");
+                    Err(error) => {
+                        self.on_error(&error);
+                        // A conflict is asked again, as an unreachable server.
+                        if error.refusal().is_some_and(|kind| !kind.is_transient()) {
+                            tracing::warn!(attempt = %reference, %error, "report refused: forgotten");
+                            return;
+                        }
+                        tracing::debug!(attempt = %reference, %error, "report not delivered yet");
+                    }
                 }
             }
             if self.replaced() {

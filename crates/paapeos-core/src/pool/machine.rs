@@ -861,7 +861,8 @@ pub fn validate_packages(
             .pending
             .iter()
             .flat_map(|p| [&p.name, &p.installed, &p.candidate]),
-    );
+    )
+    .chain(report.unread.as_ref());
     for text in texts {
         validate_text("packages", text, FIELD_MAX)?;
     }

@@ -1,0 +1,36 @@
+{
+  "data": [
+    {
+      "alternativeTitles": [],
+      "audio_language": [{ "name": "English", "code2": "en", "code3": "eng" }],
+      "created_at_timestamp": "2026-01-02 03:04:05",
+      "fanart": "/images/movies/MediaCover/2/fanart.jpg",
+      "imdbId": "tt0000002",
+      "missing_subtitles": [
+        { "name": "Portuguese", "code2": "pt", "code3": "por", "forced": false, "hi": false }
+      ],
+      "monitored": true,
+      "overview": "An example.",
+      "path": "/films/Example Film (2024)/Example.Film.2024.1080p.mkv",
+      "poster": "/images/movies/MediaCover/2/poster.jpg",
+      "profileId": 1,
+      "radarrId": 2,
+      "sceneName": "Example.Film.2024.1080p",
+      "subtitles": [
+        {
+          "name": "English", "code2": "en", "code3": "eng", "path": null,
+          "forced": false, "hi": false, "file_size": 0, "embedded_track_id": 2, "id": 11
+        },
+        {
+          "name": "Spanish", "code2": "es", "code3": "spa",
+          "path": "/films/Example Film (2024)/Example.Film.2024.1080p.es.hi.srt",
+          "forced": false, "hi": true, "file_size": 51234, "embedded_track_id": null, "id": 12
+        }
+      ],
+      "tags": [],
+      "title": "Example Film",
+      "year": "2024"
+    }
+  ],
+  "total": 1
+}

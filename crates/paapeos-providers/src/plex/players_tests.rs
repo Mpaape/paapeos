@@ -1,6 +1,7 @@
 use super::*;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
+use paapeos_core::media_players::PLATFORMS;
 use paapeos_core::ports::MediaProvider;
 use reqwest::Client;
 use serde_json::json;
@@ -91,6 +92,7 @@ async fn server(answers: Answers) -> (Plex, Arc<Mutex<Vec<Seen>>>, TokenFile) {
 async fn answer(line: &str, answers: Answers) -> Response {
     let body = match line {
         "GET /clients" => include_str!("../../tests/fixtures/plex/clients.json"),
+        "GET /status/sessions" => include_str!("../../tests/fixtures/plex/sessions.json"),
         "GET /identity" => include_str!("../../tests/fixtures/plex/identity.json"),
         "GET /library/metadata/812" => {
             include_str!("../../tests/fixtures/plex/metadata-resume.json")
@@ -218,7 +220,6 @@ async fn a_title_starts_through_the_server_where_it_was_left() {
     assert_eq!(command.target.as_deref(), Some("tv0living0room"));
     assert_eq!(command.controller.as_deref(), Some("paapeos-films"));
     for (key, value) in [
-        ("commandID", "1"),
         ("type", "video"),
         ("providerIdentifier", "com.plexapp.plugins.library"),
         ("machineIdentifier", SERVER),
@@ -236,7 +237,52 @@ async fn a_title_starts_through_the_server_where_it_was_left() {
     plex.play_on("tv0living0room", "812", false).await.unwrap();
     let again = seen.lock().unwrap().last().unwrap().clone();
     assert_eq!(again.query["offset"], "0");
-    assert_eq!(again.query["commandID"], "2");
+    let number = |one: &Seen| one.query["commandID"].parse::<u64>().unwrap();
+    assert!(number(&again) > number(command));
+}
+
+#[tokio::test]
+async fn a_second_life_numbers_its_commands_above_the_first() {
+    let mut last = 0;
+    for life in 0..3 {
+        let (plex, seen, _token) = server(accepts()).await;
+        for _ in 0..2 {
+            plex.play_on("tv0living0room", "812", true).await.unwrap();
+            let sent = seen.lock().unwrap().last().unwrap().clone();
+            let number: u64 = sent.query["commandID"].parse().unwrap();
+            assert!(number > last, "life {life}: {number} after {last}");
+            last = number;
+        }
+    }
+    // Nothing else survives a restart, so the clock is where they start.
+    assert!(last > 1_700_000_000_000, "{last}");
+    // Faster than the clock, they still grow.
+    let burst: Vec<u64> = (0..1000).map(|_| next_command()).collect();
+    assert!(burst.windows(2).all(|two| two[0] < two[1]));
+}
+
+#[tokio::test]
+async fn a_player_plays_a_title_only_when_a_session_says_so() {
+    let (plex, seen, _token) = server(accepts()).await;
+    for (player, item, plays) in [
+        ("tv0living0room", "4311", true), // the episode itself
+        ("tv0living0room", "4310", true), // its season
+        ("tv0living0room", "4300", true), // its series
+        ("tv0living0room", "812", false), // the film of another player
+        ("b3f1c2d4e5a60718-com-plexapp-android", "812", true),
+        ("b3f1c2d4e5a60718-com-plexapp-android", "4311", false),
+        ("nobody", "812", false),
+    ] {
+        let found = plex.plays(player, item).await.unwrap();
+        assert_eq!(found, plays, "{player} {item}");
+    }
+    let asked = seen.lock().unwrap()[0].clone();
+    assert_eq!(asked.line, "GET /status/sessions");
+    assert_eq!(asked.token, TOKEN);
+
+    let none = json!({ "MediaContainer": { "size": 0 } });
+    assert!(!parse_plays(&none, "tv0living0room", "812").unwrap());
+    assert!(parse_plays(&json!({ "error": "x" }), "tv0living0room", "812").is_err());
 }
 
 #[tokio::test]

@@ -58,6 +58,45 @@ device session ends or another playback is started by the same device.
 The source's credentials stay on the server. The initial implementation
 supports direct play of supported movie and episode files from Plex.
 
+### The catalogue a television draws
+
+Beside the flat catalogue above, five routes answer what a screen of
+pictures needs ([ADR 48](../adr/0048-media-direct-play.md#the-catalogues-shape)).
+They admit the same callers, and a member sees only the sources a rule grants
+them. The first adapter is Plex.
+
+A **title** is `{"id", "kind", "title", "ids", "pictures"}`, where `kind` is
+`film`, `series`, `season` or `episode`, `ids` holds `tmdb`, `tvdb` and `imdb`
+(of a season or an episode, the series'), and `pictures` names those that
+exist: `poster`, `backdrop`, `still`. What the source does not tell is left
+out: `library`, `year`, `summary`, `minutes`, `series`, `series_id`,
+`season`, `episode`, `children` (seasons of a series, episodes of a season),
+`unwatched`, `watched`, `position_secs` (the point reached) and `added` (Unix
+seconds).
+
+`GET /api/v1/media/home` returns `hero` (`{"source", "title"}`: the first
+title to continue, else the first added with a backdrop), `shelves` and
+`sources`. A shelf is `{"id", "kind", "source", "title", "library",
+"library_kind", "items", "more"}` with at most 20 titles: `continue`, `recent`
+and one `library` shelf for each library that holds something. A source in
+`sources` that failed has its `error`.
+
+`GET /api/v1/media/catalog/{source}/titles/{library}` returns the films of a
+film library or the series of a series library, never loose episodes, as
+`items` and `next_offset` (`offset`, and `limit` at most 100, default 30).
+`GET /api/v1/media/catalog/{source}/title/{item}` returns `title`, `children`
+(the seasons of a series, the episodes of a season) and, for a series or a
+season, `next`: the episode to watch next.
+
+`GET /api/v1/media/catalog/{source}/picture/{item}?kind=poster&width=320`
+returns the picture's bytes (JPEG, PNG or WebP, at most 2 MiB), which the
+caller may keep for a day. The widths are 160, 320, 480, 1280 and 1920.
+`GET /api/v1/media/catalog/{source}/pictures?kind=poster&width=320&items=a,b,c`
+returns up to 24 of them as `{"pictures": [{"item", "type", "data"}],
+"missing": [...]}`, `data` in base64; an item the source could not be asked
+about is in neither list, to be asked again. No answer holds an address or a
+token of the media server.
+
 ### Watching in the media server's own application
 
 paapeOS tells the application of the media server to play
@@ -91,7 +130,9 @@ absent when the source does not say.
   whom a rule grants `operate` on the source.
 - `resume` goes on from where the title was left; `true` when absent.
 
-It answers `200` when the named player took the title at once, else `202`:
+It answers `202` while the watch goes on, also when the named player is there
+and took the command. `200` is a watch that ended at once: `state` is
+`failed`, with its `reason`, and the application is not worth opening.
 
 ```json
 { "watch": "w_3f9a1c0d2e4b5a67", "state": "waiting",
@@ -101,9 +142,11 @@ It answers `200` when the named player took the title at once, else `202`:
 
 The server then looks once a second, for `wait_secs`. It takes the player
 that was named or, for the caller's own device, the one of its platform that
-appears; one that was already there only after ten seconds, when it is the
-only one. The title is started once. A newer request for the same device
-replaces one that still waits.
+appears; never one that was already there and was not named. It tells the
+player to start the title and then asks the media server, for up to ten
+seconds more, whether it plays there. On the caller's own device a command
+that came to nothing is sent again while the time lasts, three times in all.
+A newer request for the same device replaces one that still waits.
 
 `GET /api/v1/media/watch/{id}` says where it stands, to the caller that
 asked, on the device that asked; anybody else gets `404`:
@@ -114,10 +157,14 @@ asked, on the device that asked; anybody else gets `404`:
 
 | `state` | Means |
 |---|---|
-| `waiting` | The server looks for the player |
-| `playing` | The player took the title: `player` is its `id`, to remember, and `name` |
-| `open` | No player was found: the person chooses in the application. `reason` is `no_player`, or `several` with the `players` to choose from |
-| `failed` | `reason` is `refused` (the player did not take it) or `unreachable` (the media server could not be asked). Also in the answer to the request, when it failed at once |
+| `waiting` | The server looks for the player, or for the title on it |
+| `playing` | The media server shows the title on the player: its `id` is the one to remember. An adapter that [does not confirm](adapters.md) leaves the player's own answer |
+| `open` | The person chooses in the application. `reason` is `no_player`; `several`, with the `players` to choose from, one included; or `unconfirmed`: the player took the command and nothing played |
+| `failed` | `reason` is `refused` (the player did not take it) or `unreachable` (the player or the media server did not answer). Also in the answer to the request, when it failed at once |
+
+`player` is the one the title was sent to (`id`, `name` and the application's
+`product`), in every state once there is one: only `playing` says that it
+plays.
 
 Every attempt is limited and audited as `media.watch`, with ids and no title.
 Watches are kept in memory for ten minutes, 64 at most. `422` is a request
@@ -134,6 +181,91 @@ too), or, the older way, by a viewer's explicitly
 selected `id` and `kind` with `confirm: true`. For a series, explicitly
 confirm all seasons with `all_seasons: true`. Submission is audited and
 rate limited. A new device session needs its own authorization.
+
+`GET /api/v1/media/search?q=…` is one search over what the house has and what
+can be asked for, for whoever signed in (a member in their view), with the same
+text rules (`400` otherwise):
+
+```json
+{"house":[{"source":"films","name":"Films",
+   "items":[{"id":"123","kind":"film","title":"A Film","ids":{"tmdb":603},"pictures":["poster"]}],
+   "error":null}],
+ "ask":{"sources":[{"id":"asks","name":"Requests","url":null,"error":null,
+   "items":[{"id":550,"kind":"movie","title":"Another Film","year":"1999","summary":"",
+     "state":"available","tmdb":550,"open":{"source":"films","item":"200"}}]}],
+   "can_request":true}}
+```
+
+`house` has one entry for each catalogue source that searches: at most 20
+films and series, each a [title](#the-catalogue-a-television-draws), opened
+with its `source` and `id`; never loose episodes. A source that fails keeps its
+entry with `error`, and one whose adapter does not search has none. `ask` is
+the answer of `requests/search`, without the titles the house lists: the same
+kind of work with the same TMDB or TVDB id, never by name alone. In both, a
+match that is `available` or `partial` says in `open` which catalogue item
+opens it, when a catalogue you may read has one with its id; `tmdb`, `tvdb`
+and `open` are left out when unknown. Today only Plex searches and opens.
+
+`GET /api/v1/media/requests` follows the newest 50 requests of every request
+manager, newest first, for whoever may search them:
+
+```json
+{"can_request":true,
+ "items":[{"id":"asks/42","source":"asks","kind":"movie","title":"A Film","year":"2024",
+   "state":"downloading","percent":37,"eta_secs":1260,"reason":null,"detail":null,
+   "asked_by":"ana","asked_at":"2026-12-20T18:00:00Z","tmdb":603,"tvdb":null,
+   "open":null}],
+ "errors":[{"source":"series-manager","error":"queue unavailable"}]}
+```
+
+`state` is `asked` (waiting for approval), `approved`, `searching`,
+`downloading`, `stuck`, `partial`, `available`, `declined` or `failed`. An
+approved request is joined with the media managers' queues, a film by its
+TMDB id and a series by its TVDB id: `downloading` with `percent` and
+`eta_secs` (each `null` when not known), or `stuck` with `reason`, and the
+manager's sentence in `detail`, cut before any address or path. Without an
+entry it is `searching`; it stays `approved` when there is no queue to read or
+the request manager does not give that id, and also carries `reason`
+`manager_unreachable` when a queue did not answer.
+`reason` is `stalled`, `import_blocked`, `client_error`, `no_release`,
+`declined` or `manager_unreachable`. `open` is
+`{"source":"films","item":"123"}` when the title is available and a catalogue
+you may read has an item with its id; today only Plex answers that. A source
+that did not answer is listed in `errors` and the others still answer.
+
+### Subtitles
+
+Whoever browses media reads which subtitles a title has with
+`GET /api/v1/media/subtitles`. A film is `?kind=film` with one id or more of
+`tmdb`, `tvdb` and `imdb` (`tt…`); an episode is `?kind=episode` with the ids
+**of its series**, `season` and `episode`. Send every id you know: a manager
+looks titles up by the ones it lists, and says so in `error` when none of
+them was sent.
+
+```json
+{"sources":[{"id":"subs","name":"Subtitles","known":true,
+  "has":[{"code":"en","name":"English","forced":false,"hi":false}],
+  "missing":[{"code":"pt","name":"Portuguese","forced":false,"hi":false}],
+  "asks":[{"code":"pt","state":"searching"}],
+  "can_ask":true,"error":null}]}
+```
+
+`known` is `false` when the manager does not have the title. `missing` holds
+only the languages the manager's own profile wants for it; another language is
+added there. `forced` subtitles translate only what is spoken in another
+language, and `hi` ones are written for people who do not hear well.
+
+`POST /api/v1/media/subtitles/{source}` takes the same fields as JSON, with
+`language` (a `code` of the lists: two letters, or three) and `confirm: true`,
+and answers `202` with `{"state":"searching"}`. The manager takes the best
+subtitle it finds; choosing among its results is not offered. How it ended is
+read in `asks`: `found`, `not_found` or `failed`, kept in memory for an hour,
+the newest 64, and gone when the server restarts. A search is waited for at
+most two minutes. Asking again while it goes on starts no other search and
+records nothing. Who may ask is who may
+[request media](#media-requests), with `operate` on the subtitle manager; each
+ask and its end are audited as `media.subtitle`, by ids and never by title, and
+rate limited with the caller's other actions.
 
 ### Member access
 
@@ -167,12 +299,17 @@ photos (`/api/v1/messages...`, `/api/v1/study...`,
 use case: a person's own, never anyone else's. And what a rule of access
 grants them is read through `GET /api/v1/services`, `GET /api/v1/apps`, the
 media catalogue (`GET /api/v1/media/catalog`,
-`GET /api/v1/media/catalog/{source}/{library}` and
-`POST /api/v1/media/catalog/{source}/play`), its players
-(`GET /api/v1/media/players`, `POST /api/v1/media/catalog/{source}/watch` and
-`GET /api/v1/media/watch/{id}`) and the media requests
-(`GET /api/v1/media/requests/search` and
-`POST /api/v1/media/requests/{source}`): a member is answered from a
+`GET /api/v1/media/catalog/{source}/{library}`,
+`POST /api/v1/media/catalog/{source}/play` and the
+[five routes of the richer catalogue](#the-catalogue-a-television-draws)), its
+players (`GET /api/v1/media/players`,
+`POST /api/v1/media/catalog/{source}/watch` and
+`GET /api/v1/media/watch/{id}`), the media requests
+(`GET /api/v1/media/requests`, `GET /api/v1/media/requests/search` and
+`POST /api/v1/media/requests/{source}`), the one
+[search](#media-requests) (`GET /api/v1/media/search`) and the subtitles
+(`GET /api/v1/media/subtitles` and
+`POST /api/v1/media/subtitles/{source}`): a member is answered from a
 [view](../adr/0049-access-to-services.md) that holds nothing else, so without
 a rule each answers as if nothing were configured. A test walks the whole catalog as a member
 (`crates/paapeos-web/src/audience_tests.rs`). A machine's credential
@@ -265,6 +402,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/schema` | api | public | JSON Schema (draft 2020-12) of the public JSON types: screens, events, sections, the error envelope |
 | `GET` | `/api/v1/docs` | api | public | Every reference page compiled into this server: `{"pages": [{"slug", "title"}]}` |
 | `GET` | `/api/v1/docs/{slug}` | api | public | One reference page, as Markdown; 404 with the error envelope for a page it does not have |
+| `GET` | `/api/v1/failures` | api | public | What can go wrong and what to do about it, in the caller's language ([ADR 60](../adr/0060-failures-and-reports.md)): `kinds` (`kind`, `letters`, `remedies` with the one in front first, `recovers`, `title`, `text`, where `{service}` is the service's name), `statuses` (the kind of an HTTP status, by itself or by class such as `4xx`), `clients` (the letter each code begins with), the labels in `do`, `empty`, `slow`, `code`, and `reports`: whether this server takes reports |
 | `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the caller's name, role and kind |
 | `POST` | `/api/v1/device/invite` | api | act | Create a single-use device invitation with a personal operator token: of one's own ({name, role}), or of a person of the roster ({person}, ADR 44) |
 | `POST` | `/api/v1/device/enrol` | api | public | Redeem a single-use invitation for a native device credential |
@@ -291,14 +429,23 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/apps` | api | read | Apps with URL, source and health |
 | `GET` | `/api/v1/media` | api | read | Media servers: libraries and current playback |
 | `GET` | `/api/v1/media/requests/search` | api | act | Find films and series that may be requested |
+| `GET` | `/api/v1/media/requests` | api | act | The newest media requests, each followed to where it is now |
+| `GET` | `/api/v1/media/search` | api | act | Find films and series in the house's catalogues and among those that may be requested |
 | `POST` | `/api/v1/media/requests/{source}` | api | act | Submit one confirmed media request |
 | `GET` | `/api/v1/media/catalog` | api | act | Libraries available for direct playback |
+| `GET` | `/api/v1/media/home` | api | act | The home screen of the media sources: continue watching, recently added and a shelf for each library |
+| `GET` | `/api/v1/media/catalog/{source}/titles/{library}` | api | act | A page of the films or series of a library |
+| `GET` | `/api/v1/media/catalog/{source}/title/{item}` | api | act | A title with its seasons or episodes and the next to watch |
+| `GET` | `/api/v1/media/catalog/{source}/picture/{item}` | api | act | A picture of a title at a given width |
+| `GET` | `/api/v1/media/catalog/{source}/pictures` | api | act | Up to 24 pictures of titles in one answer |
 | `GET` | `/api/v1/media/catalog/{source}/{library}` | api | act | A page of playable media |
 | `POST` | `/api/v1/media/catalog/{source}/play` | api | act | Open a direct-play stream with a device-scoped authorization |
 | `GET` | `/api/v1/media/players` | api | act | The devices that can play for each media source, and its applications |
 | `POST` | `/api/v1/media/catalog/{source}/watch` | api | act | Play a title in the media server's own application, on this device or another |
 | `GET` | `/api/v1/media/watch/{id}` | api | act | Where a title asked for with watch stands, for whoever asked |
 | `GET` | `/api/v1/media/stream/{id}` | api | public | Media bytes; requires the stream-specific authorization cookie |
+| `GET` | `/api/v1/media/subtitles` | api | act | The subtitles a film or an episode has, misses and was asked for |
+| `POST` | `/api/v1/media/subtitles/{source}` | api | act | Ask a subtitle manager for one subtitle |
 | `GET` | `/api/v1/code` | api | read | Code hosts and their repositories |
 | `GET` | `/api/v1/agents` | api | read | Agents with workload and health |
 | `GET` | `/api/v1/infra/topology` | api | read | Resources, layers, observed health, connections and sources |
@@ -786,12 +933,13 @@ a new build.
 | `confirm` | The question a person answers first, with `{param}` placeholders |
 | `destructive` | Whether it changes or removes something not easily put back |
 | `dry_run` | Whether it can be tried without changing anything |
-| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready; `media_watch`, until the player took the title) |
+| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready; `media_watch`, until the title was seen playing or the time is over) |
 | `source` | `{"kind": "native"}` or `{"kind": "app", "app": "<id>"}` |
 
 The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `pool_cancel`, `pool_retry`, `pool_drain`, `app_install`, `app_update`,
 `app_remove`, `app_enable`, `app_disable`, `comms_send`, `comms_test`,
+`certificates_renew`,
 `comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `gaming_wake`, `gaming_wake_cancel`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,

@@ -889,3 +889,207 @@ async fn settings_can_sign_out_where_the_bar_has_no_system_menu() {
     let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
     assert!(!page.body.contains("action=\"/logout\""));
 }
+
+/// Signs in on the sign-in page with no page asked for; returns where the
+/// browser is sent and the session's cookie.
+async fn signs_in(lab: &Router, token: &str) -> (String, String) {
+    let answer = call(
+        lab,
+        "POST",
+        "/login",
+        &[("content-type", "application/x-www-form-urlencoded")],
+        &format!("token={token}&next=%2F"),
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
+    let cookie = answer.headers["set-cookie"].to_str().unwrap();
+    (
+        answer.headers["location"].to_str().unwrap().to_string(),
+        cookie.split(';').next().unwrap().to_string(),
+    )
+}
+
+fn household() -> paapeos_core::sections::SectionCatalog {
+    let home: paapeos_core::sections::SectionDeclaration = toml::from_str(
+        "id = \"home\"\nicon = \"home\"\norder = 5\naudience = \"member\"\nnames = { en = \"Home\", es = \"Casa\", pt = \"Casa\" }\n",
+    )
+    .unwrap();
+    paapeos_core::sections::SectionCatalog::new(vec![home]).unwrap()
+}
+
+#[tokio::test]
+async fn a_person_lands_on_their_home() {
+    let off = shell_lab_with(false, false, household());
+    let (to, cookie) = signs_in(&off, MEMBER).await;
+    assert_eq!(to, "/sections/home");
+    let root = call(&off, "GET", "/", &[("cookie", &cookie)], "").await;
+    assert_eq!(root.status, StatusCode::SEE_OTHER);
+    assert_eq!(root.headers["location"], "/sections/home");
+    assert_eq!(signs_in(&off, VIEWER).await.0, "/");
+    // With no section to open, their devices.
+    assert_eq!(
+        signs_in(&shell_lab(false, false), MEMBER).await.0,
+        "/sessions"
+    );
+
+    let on = shell_lab_with(true, false, household());
+    for token in [MEMBER, VIEWER, OPERATOR] {
+        assert_eq!(signs_in(&on, token).await.0, "/shell");
+    }
+    // An operator who asks for the overview gets the overview.
+    let (_, cookie) = signs_in(&on, OPERATOR).await;
+    let root = call(&on, "GET", "/", &[("cookie", &cookie)], "").await;
+    assert_eq!(root.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_member_is_refused_a_page_in_words_and_a_stale_form_leads_back() {
+    let lab = shell_lab_with(true, false, household());
+    let (_, cookie) = signs_in(&lab, MEMBER).await;
+    let page = call(&lab, "GET", "/infra", &[("cookie", &cookie)], "").await;
+    assert_eq!(page.status, StatusCode::FORBIDDEN);
+    assert!(
+        page.body.contains("This page is not one of yours"),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("href=\"/shell\""), "{}", page.body);
+    assert!(page.body.contains("href=\"/sessions\""), "{}", page.body);
+    let api = call(&lab, "GET", "/api/v1/infra", &[("cookie", &cookie)], "").await;
+    assert_eq!(api.status, StatusCode::FORBIDDEN);
+    assert_eq!(api.json()["error"], "a member may not use this route");
+    let stale = call(
+        &lab,
+        "POST",
+        "/sessions/revoke",
+        &[
+            ("cookie", &cookie),
+            ("content-type", "application/x-www-form-urlencoded"),
+        ],
+        "id=x&csrf=old",
+    )
+    .await;
+    assert_eq!(stale.status, StatusCode::FORBIDDEN);
+    assert!(
+        stale.body.contains("Go back and try again"),
+        "{}",
+        stale.body
+    );
+    assert!(stale.body.contains("href=\"/sessions\""), "{}", stale.body);
+}
+
+#[tokio::test]
+async fn the_shell_installs_and_leads_to_devices_and_the_language() {
+    for (on, start, shortcuts) in [(true, "/shell", 0), (false, "/", 3)] {
+        let lab = shell_lab(on, false);
+        let manifest = call(&lab, "GET", "/manifest.webmanifest", &[], "")
+            .await
+            .json();
+        assert_eq!(manifest["id"], "/");
+        assert_eq!(manifest["start_url"], start);
+        assert_eq!(manifest["shortcuts"].as_array().unwrap().len(), shortcuts);
+        let (_, cookie) = signs_in(&lab, VIEWER).await;
+        let classic = call(&lab, "GET", "/sessions", &[("cookie", &cookie)], "").await;
+        assert_eq!(classic.body.contains("href=\"/shell\""), on);
+    }
+    let lab = shell_lab(true, false);
+    let (_, cookie) = signs_in(&lab, VIEWER).await;
+    let shell = call(&lab, "GET", "/shell", &[("cookie", &cookie)], "")
+        .await
+        .body;
+    for wanted in [
+        "rel=\"manifest\" href=\"/manifest.webmanifest\"",
+        "name=\"theme-color\"",
+        "rel=\"apple-touch-icon\"",
+        "href=\"/sessions\"",
+        "href=\"/device\"",
+        "href=\"/lang/en\"",
+        "href=\"/lang/es\"",
+        "href=\"/lang/pt\"",
+    ] {
+        assert!(shell.contains(wanted), "{wanted}");
+    }
+    // The script registers a worker only where this mark is absent: in a
+    // browser, never in a program that brings its own credential.
+    assert!(!shell.contains("paapeos-bearer"));
+    let program = call(
+        &lab,
+        "GET",
+        "/shell",
+        &[("authorization", &bearer(VIEWER))],
+        "",
+    )
+    .await
+    .body;
+    assert!(program.contains("name=\"paapeos-bearer\""));
+    let script = call(&lab, "GET", "/shell/assets/shell.js", &[], "")
+        .await
+        .body;
+    assert!(script.contains("!bearer && 'serviceWorker' in navigator"));
+    let chosen = call(
+        &lab,
+        "GET",
+        "/lang/es",
+        &[("referer", "https://paapeos.homelab.example/shell")],
+        "",
+    )
+    .await;
+    assert_eq!(chosen.headers["location"], "/shell");
+}
+
+#[tokio::test]
+async fn what_can_go_wrong_is_told_to_anyone_in_their_language_as_the_core_has_it() {
+    use paapeos_core::failure::{FailureKind, Remedy};
+    use paapeos_core::presentation::i18n::Lang;
+
+    let lab = shell_lab(true, false);
+    let i18n = I18n::load().unwrap();
+    for lang in Lang::ALL {
+        // With no credential: whoever sees the sign-in page may read it.
+        let answer = call(
+            &lab,
+            "GET",
+            "/api/v1/failures",
+            &[("accept-language", lang.code())],
+            "",
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK);
+        let table = answer.json();
+        let kinds = table["kinds"].as_array().unwrap();
+        assert_eq!(kinds.len(), FailureKind::ALL.len());
+        for (kind, told) in FailureKind::ALL.into_iter().zip(kinds) {
+            assert_eq!(told["kind"], kind.slug());
+            assert_eq!(told["letters"], kind.letters());
+            assert_eq!(told["remedies"], json!(kind.remedies()));
+            assert_eq!(told["recovers"], kind.recovers());
+            for part in ["title", "text"] {
+                let key = format!("failure.{}.{part}", kind.slug());
+                assert!(i18n.has(lang, &key), "{key}");
+                assert_eq!(told[part], i18n.t(lang, &key));
+            }
+        }
+        // Read as a client reads it, every status is of the core's kind.
+        for status in 100..600_u16 {
+            let own = &table["statuses"][status.to_string()];
+            let class = &table["statuses"][format!("{}xx", status / 100)];
+            let kind = if own.is_null() { class } else { own };
+            assert_eq!(kind, FailureKind::from_status(status).slug(), "{status}");
+        }
+        for name in Remedy::ALL
+            .map(Remedy::slug)
+            .into_iter()
+            .chain(["details", "report", "send"])
+        {
+            assert_eq!(
+                table["do"][name],
+                i18n.t(lang, &format!("failure.do.{name}"))
+            );
+        }
+        for name in ["empty", "slow", "code"] {
+            assert_eq!(table[name], i18n.t(lang, &format!("failure.{name}")));
+        }
+        assert_eq!(table["clients"]["web"], "W");
+        assert_eq!(table["reports"], false);
+    }
+}

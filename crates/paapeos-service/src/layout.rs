@@ -95,6 +95,17 @@ pub struct UpgradeUnits {
     pub service: &'static str,
 }
 
+/// The units of a service whose helper of root installs the system's
+/// security updates (systemd): `<name>-updates.path` and
+/// `<name>-updates.service`, installed as they are.
+#[derive(Clone, Copy, Debug)]
+pub struct UpdateUnits {
+    /// The path unit, as in `deploy/`.
+    pub path: &'static str,
+    /// The one-shot service, as in `deploy/`.
+    pub service: &'static str,
+}
+
 /// A service, as the binary that installs itself describes it.
 #[derive(Clone, Copy, Debug)]
 pub struct Description {
@@ -117,6 +128,8 @@ pub struct Description {
     pub systemd_dynamic_user: bool,
     /// Its upgrade units, if it can upgrade itself.
     pub upgrade: Option<UpgradeUnits>,
+    /// Its units for the system's security updates, if it asks for them.
+    pub updates: Option<UpdateUnits>,
     /// Its configuration file, if it has one.
     pub config: Option<ConfigFile>,
     /// A file in its data directory whose presence means it was set up
@@ -132,9 +145,10 @@ pub struct Description {
     pub by_hand: fn(&Layout) -> String,
 }
 
-/// Where the upgrade units of a service are ([`UpgradeUnits`]).
+/// Where the units of a helper of root are ([`UpgradeUnits`],
+/// [`UpdateUnits`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UpgradeLayout {
+pub struct HelperLayout {
     /// The path unit.
     pub path: PathBuf,
     /// The one-shot service.
@@ -143,8 +157,14 @@ pub struct UpgradeLayout {
     pub state: PathBuf,
 }
 
-impl UpgradeLayout {
-    /// The arguments the installed helper runs with after `upgrade`, which
+impl HelperLayout {
+    /// Whether one of the units is there.
+    #[must_use]
+    pub fn exists(&self) -> bool {
+        self.path.exists() || self.service.exists()
+    }
+
+    /// The arguments the installed upgrade helper runs with after `upgrade`, which
     /// anyone may read and only root writes; `None` when it is not there.
     #[must_use]
     pub fn installed(&self) -> Option<Vec<String>> {
@@ -209,7 +229,10 @@ pub struct Layout {
     /// (`/var/lib/private/<name>`), removed on purge.
     pub extra_state: Vec<PathBuf>,
     /// Its upgrade units, where the service has them and systemd runs.
-    pub upgrade: Option<UpgradeLayout>,
+    pub upgrade: Option<HelperLayout>,
+    /// Its units for security updates, where the service has them and
+    /// systemd runs.
+    pub updates: Option<HelperLayout>,
 }
 
 impl Layout {
@@ -225,14 +248,13 @@ impl Layout {
             Os::Linux => {
                 let dynamic =
                     description.systemd_dynamic_user && system.manager == Some(Manager::Systemd);
-                let upgrade = description
-                    .upgrade
-                    .filter(|_| system.manager == Some(Manager::Systemd))
-                    .map(|_| UpgradeLayout {
-                        path: at(&format!("/etc/systemd/system/{name}-upgrade.path")),
-                        service: at(&format!("/etc/systemd/system/{name}-upgrade.service")),
-                        state: at(&format!("/var/lib/{name}-upgrade")),
-                    });
+                let helper = |has: bool, what: &str| {
+                    (has && system.manager == Some(Manager::Systemd)).then(|| HelperLayout {
+                        path: at(&format!("/etc/systemd/system/{name}-{what}.path")),
+                        service: at(&format!("/etc/systemd/system/{name}-{what}.service")),
+                        state: at(&format!("/var/lib/{name}-{what}")),
+                    })
+                };
                 Layout {
                     binary: at(&format!("/usr/local/bin/{program}")),
                     data: at(&format!("/var/lib/{name}")),
@@ -253,7 +275,8 @@ impl Layout {
                     } else {
                         Vec::new()
                     },
-                    upgrade,
+                    upgrade: helper(description.upgrade.is_some(), "upgrade"),
+                    updates: helper(description.updates.is_some(), "updates"),
                 }
             }
             Os::MacOs => {
@@ -276,6 +299,7 @@ impl Layout {
                     account: Some(format!("_{name}")),
                     extra_state: Vec::new(),
                     upgrade: None,
+                    updates: None,
                 }
             }
             Os::Windows => {
@@ -294,6 +318,7 @@ impl Layout {
                     account: Some(format!("NT SERVICE\\{name}")),
                     extra_state: Vec::new(),
                     upgrade: None,
+                    updates: None,
                 }
             }
         }
