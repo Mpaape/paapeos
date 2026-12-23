@@ -1563,10 +1563,13 @@ fn this_television_says_whose_it_is_and_signs_out_after_a_question() {
         })
     };
     let place = to_this_tv(&mut browser);
-    let version = format!("<dd>paapeOS {}</dd>", env!("CARGO_PKG_VERSION"));
+    let version = format!("<li>paapeOS {}</li>", env!("CARGO_PKG_VERSION"));
     for words in [
-        "Signed in on this television, and looks after the house",
-        &format!("<dd>{server}</dd>"),
+        "Who is signed in on this TV",
+        "Looks after the house",
+        "Name of this TV: Television",
+        &format!("<li>{server}</li>"),
+        "<li>English</li>",
         &version,
         r#"<div class="item place gear here""#,
     ] {

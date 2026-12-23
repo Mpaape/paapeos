@@ -85,12 +85,16 @@ pub enum Look {
 /// A card about something, as this television's.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Facts {
+    /// Over the name, what it names.
+    pub lead: String,
     /// Who it is about; empty for nobody.
     pub name: String,
     /// A line under the name, or in its place when it is about nobody.
     pub note: String,
-    /// What each fact is, and the fact.
-    pub facts: Vec<(String, String)>,
+    /// What the thing it is about is called; empty when not known.
+    pub called: String,
+    /// What is only looked up, in one quiet line low on the screen.
+    pub quiet: Vec<String>,
     /// What was chosen under the card, while a question about it is open: it
     /// stays on the screen and takes no focus.
     pub chosen: Option<String>,
@@ -368,30 +372,21 @@ pub fn html(bands: &[Band]) -> String {
 }
 
 fn facts_html(out: &mut String, id: &str, facts: &Facts) {
-    let _ = write!(
-        out,
-        r#"<section class="band about" id="{id}"><div class="card">"#
-    );
-    if let Some(letter) = facts.name.chars().next() {
-        out.push_str(r#"<div class="who">"#);
-        tag(out, "span", "letter", &letter.to_uppercase().to_string());
-        out.push_str("<div>");
-        tag(out, "h2", "", &facts.name);
-        tag(out, "p", "", &facts.note);
-        out.push_str("</div></div>");
-    } else if !facts.note.is_empty() {
-        out.push_str(r#"<div class="who">"#);
+    let nobody = if facts.name.is_empty() { " nobody" } else { "" };
+    let _ = write!(out, r#"<section class="band about{nobody}" id="{id}">"#);
+    tag(out, "p", "lead", &facts.lead);
+    if facts.name.is_empty() {
         tag(out, "h2", "", &facts.note);
-        out.push_str("</div>");
+    } else {
+        tag(out, "h2", "", &facts.name);
+        tag(out, "p", "role", &facts.note);
     }
-    out.push_str("<dl>");
-    for (name, value) in &facts.facts {
-        out.push_str("<div>");
-        tag(out, "dt", "", name);
-        tag(out, "dd", "", value);
-        out.push_str("</div>");
+    tag(out, "p", "called", &facts.called);
+    out.push_str(r#"<ul class="quiet">"#);
+    for fact in &facts.quiet {
+        tag(out, "li", "", fact);
     }
-    out.push_str("</dl></div>");
+    out.push_str("</ul>");
     tag(
         out,
         "p",
@@ -767,9 +762,11 @@ mod tests {
         let bands = vec![
             Band::Heading(hostile.into()),
             Band::Facts(Facts {
+                lead: hostile.into(),
                 name: hostile.into(),
                 note: hostile.into(),
-                facts: vec![(hostile.into(), hostile.into())],
+                called: hostile.into(),
+                quiet: vec![hostile.into()],
                 chosen: Some(hostile.into()),
             }),
             Band::Question {
@@ -825,7 +822,7 @@ mod tests {
         assert_eq!(
             html.matches("&lt;img src=x onerror=alert(1)&gt;&quot;&#39;&amp;")
                 .count(),
-            31
+            32
         );
         let bar = [Band::Bar(vec![Tab {
             name: hostile.into(),

@@ -136,10 +136,6 @@ table! {
     app_did_not_open_why: "{app} did not open: {why}", "{app} no se abrió: {why}", "{app} não abriu: {why}";
     return_stays_in_paapeos: "Return stays in paapeOS", "Volver se queda en paapeOS", "Voltar fica no paapeOS";
     it_did_not_answer_the_wake: "It did not answer the wake-up.", "No respondió al encendido.", "Ele não respondeu ao sinal para acordar.";
-    signed_in_on_this_television_and: "Signed in on this television, and looks after the house", "Entró en esta TV y cuida la casa", "Entrou nesta TV e cuida da casa";
-    signed_in_on_this_television: "Signed in on this television", "Entró en esta TV", "Entrou nesta TV";
-    house_address: "House address", "Dirección de la casa", "Endereço da casa";
-    version: "Version", "Versión", "Versão";
     sign_out_of_this_television: "Sign out of this television", "Salir de esta TV", "Sair desta TV";
     sign_out_of_this_television_too: "Sign out of this television?", "¿Salir de esta TV?", "Sair desta TV?";
     to_use_paapeos_here_again_somebody: "To use paapeOS here again, somebody of the house will have to approve this television from a phone.", "Para usar paapeOS aquí otra vez, alguien de la casa tendrá que aprobar esta TV desde un teléfono.", "Para usar o paapeOS aqui de novo, alguém da casa vai precisar aprovar esta TV pelo celular.";
@@ -307,6 +303,11 @@ table! {
     refused_on_the_phone_press_ok: "The request was refused on the phone. Press OK to try again.", "El pedido fue rechazado en el teléfono. Pulsa OK para intentarlo de nuevo.", "O pedido foi recusado no celular. Aperte OK para tentar de novo.";
     television_model: "Television {model}", "Televisor {model}", "Televisão {model}";
     television: "Television", "Televisor", "Televisão";
+    who_is_signed_in: "Who is signed in on this TV", "Quién entró en esta TV", "Quem entrou nesta TV";
+    looks_after_the_house: "Looks after the house", "Cuida la casa", "Cuida da casa";
+    lives_in_the_house: "Lives in the house", "Vive en la casa", "Mora na casa";
+    only_watches_along: "Only watches along", "Solo acompaña", "Só acompanha";
+    this_tv_is_called: "Name of this TV: {name}", "Nombre de esta TV: {name}", "Nome desta TV: {name}";
 }
 
 /// The sentences of a language.

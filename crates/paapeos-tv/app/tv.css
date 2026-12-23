@@ -354,22 +354,24 @@ html:not(.failing)[data-place="search"] .heading { height: 2rem; padding: 0; vis
 .result.absent .state, .result.not-asked .state { color: var(--unknown); }
 
 /* This television: a card, and the question of signing out beside it. */
-.about { width: 45rem; padding-bottom: 2rem; }
-.card { border-radius: 0.8rem; background: var(--card); }
-.card .who { display: flex; align-items: center; gap: 1.4rem; min-height: 8.8rem; padding: 1rem 1.6rem; }
-.card .letter { flex: none; width: 5rem; height: 5rem; border-radius: 50%; background: #2b4169; text-align: center; font-size: 2.6rem; line-height: 5rem; font-weight: 750; }
-.card h2 { font-size: 2.1rem; line-height: 2.5rem; font-weight: 750; overflow-wrap: anywhere; }
-.card p { font-size: 1.35rem; line-height: 1.75rem; color: var(--dim); }
-.card dl > div { display: flex; align-items: center; min-height: 4.6rem; padding: 0.8rem 1.6rem; font-size: 1.45rem; line-height: 1.9rem; }
-.card .who + dl > div, .card dl > div + div { box-shadow: inset 0 0.05rem rgba(188, 202, 219, 0.16); }
-.card dt { flex: none; width: 13.5rem; padding-right: 1rem; color: var(--dim); }
-.card dd { min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
-.about .chosen { width: max-content; margin-top: 2rem; padding: 0 1.8rem; border-radius: 0.6rem; background: var(--glass); font-size: 1.45rem; line-height: 3.9rem; font-weight: 650; }
+/* This television: the person first, large; then the role and the
+   television's name; what is only looked up, low on the screen. */
+html:not(.failing)[data-place="this-tv"] .heading { display: none; }
+.about { width: 55rem; padding: 8rem 0 2.6rem; }
+.about .lead { font-size: 1.7rem; line-height: 2.2rem; font-weight: 600; color: var(--dim); }
+.about h2 { font-size: 8.8rem; line-height: 10.6rem; font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.about.nobody { padding-top: 10rem; }
+.about.nobody h2 { font-size: 5.2rem; line-height: 5.8rem; text-wrap: balance; }
+.about .role { font-size: 1.7rem; line-height: 2.2rem; font-weight: 700; }
+.about .called { font-size: 1.6rem; line-height: 2.2rem; color: var(--dim); }
+.about .quiet { position: absolute; left: 0; top: 43.6rem; display: flex; gap: 2.8rem; padding: 0; list-style: none; font-size: 1.3rem; line-height: 1.7rem; color: var(--dim); white-space: nowrap; }
+.about .chosen:empty { display: none; }
+.about .chosen { width: max-content; margin-top: 2.6rem; padding: 0 1.8rem; border-radius: 0.6rem; background: var(--glass); font-size: 1.45rem; line-height: 3.9rem; font-weight: 650; }
 .ask { position: absolute; left: 48.4rem; top: 7.1rem; width: 38rem; padding: 2.6rem 2.6rem 2.8rem; border-radius: 1rem; background: #1b2c4a; box-shadow: 0 1.5rem 4rem rgba(0, 0, 0, 0.55); }
 .ask h2 { font-size: 3.1rem; line-height: 3.4rem; font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; text-wrap: balance; }
 .ask .text { font-size: 1.55rem; line-height: 2.2rem; margin-top: 1.1rem; }
 .ask .actions { gap: 1.3rem; margin-top: 2.2rem; }
-.about + .row .panel { width: auto; min-height: 3.9rem; padding: 0 1.8rem; background: var(--glass); }
+.about + .row .panel { width: auto; min-height: 4.4rem; padding: 0 1.8rem; background: var(--glass); }
 .about + .row .panel h3 { font-size: 1.45rem; line-height: 1; white-space: nowrap; }
 .about + .row .item.panel.focus { background: #fff; }
 
