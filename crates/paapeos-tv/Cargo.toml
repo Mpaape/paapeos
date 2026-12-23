@@ -22,6 +22,10 @@ paapeos-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+# The pictures of the house the browser test walks through.
+base64 = "0.23"
+
 # Everything that touches a browser is compiled for WebAssembly only, so the
 # workspace's checks on other targets build none of it.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

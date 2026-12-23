@@ -1,0 +1,25 @@
+{
+  "MediaContainer": {
+    "size": 1,
+    "allowSync": true,
+    "identifier": "com.plexapp.plugins.library",
+    "librarySectionID": 2,
+    "librarySectionTitle": "Series",
+    "Metadata": [
+      {
+        "ratingKey": "812",
+        "key": "/library/metadata/812",
+        "parentRatingKey": "805",
+        "grandparentRatingKey": "800",
+        "type": "episode",
+        "title": "The Second One",
+        "grandparentTitle": "A Series",
+        "index": 3,
+        "parentIndex": 2,
+        "duration": 1440000,
+        "viewOffset": 312000,
+        "lastViewedAt": 1766000000
+      }
+    ]
+  }
+}

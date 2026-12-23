@@ -5,9 +5,10 @@ The screenshots in this directory preserve the visual direction introduced in
 future work on the portal, desktop, mobile and television clients.
 
 The portal captures use the existing shell lab. The TV home and details
-captures use the actual WebAssembly client with an illustrative catalogue and
-the existing original wallpaper as placeholder artwork. The More capture is
-from a browser walkthrough. Real installations use their own title covers.
+captures use the actual WebAssembly client with an illustrative catalogue:
+invented titles, with pictures drawn for them. They are made by the browser
+test of `paapeos-tv` with `PAAPEOS_TV_SHOTS` set. Real installations show the
+pictures of their own media servers.
 These references contain no private service addresses or personal library data.
 
 | Screen | Reference |
@@ -39,12 +40,24 @@ and services. Every shortcut must lead to a working destination.
 
 ![More](tv-more.png)
 
-Keep Library, Request a title and Apps in the main navigation, with Activity,
-System and Diagnosis under More. Use landscape artwork for libraries and
-portrait covers for titles. Show title details, synopsis and a prominent Play
-action before playback. Preserve remote focus and restore the selection on
-Return. Real artwork comes from configured sources or an approved local
-artwork catalogue.
+The owner replaced the television's look in December 2026
+([#121](https://github.com/Mpaape/paapeos/issues/121)). What it fixes:
+
+- One bar of places on top, in words: Home, the libraries by their own names,
+  Search and More (Apps, Activity, System, Diagnosis). The place the person is
+  in is underlined in coral.
+- One thing has the focus, always the brightest: white, inside a white ring
+  5 px wide, 6 px away. Everything else stays quiet.
+- Type: Archivo (SIL OFL 1.1), packed with the application. Nothing under
+  24 px at 1920 by 1080; margins of 96 px at the sides.
+- Colours: ground `#060b14`, words `#f5f8fc` and `#bccadb`, coral `#ff3d63`
+  (the point reached, the current place), aqua `#5af0de` (done), pink
+  `#ff9db0` (needs somebody).
+- The night city is the ground of the home, and dimmed elsewhere. A title's
+  page has the title's own picture from the media server.
+- The next row always shows at the bottom edge.
+- Pictures come from the server, never from the package. Focus returns to
+  where it was on Return.
 
 ## Maintaining this reference
 
