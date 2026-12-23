@@ -1076,7 +1076,7 @@
 "device.sso_again" = "Entrar de novo com {provider}"
 "device.sso_again_hint" = "Conceder operador, ou deixar entrar o dispositivo de outra pessoa, exige uma entrada recente: {provider} pede sua senha de novo, mesmo que você já esteja conectado lá, e você volta para cá. Vale por cinco minutos."
 "device.sso_fresh" = "Você acabou de entrar de novo em {provider}: por cinco minutos nenhuma outra prova é pedida."
-"device.lookup_too_many" = "Códigos demais foram consultados em pouco tempo. Espere um minuto e tente de novo."
+"device.lookup_too_many" = "Tentativas demais em pouco tempo. Espere {seconds} segundos e tente de novo."
 "device.enrol_title" = "Entrar com este dispositivo"
 "device.enrol_title_phone" = "Entrar com este celular"
 "device.enrol_lead" = "Este convite é para um só aparelho. Vale uma vez."

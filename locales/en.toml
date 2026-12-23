@@ -1076,7 +1076,7 @@
 "device.sso_again" = "Sign in again with {provider}"
 "device.sso_again_hint" = "Granting operator, or letting in someone else's device, needs a fresh sign-in: {provider} asks for your password again, even if you are signed in there, and you come back here. It lasts five minutes."
 "device.sso_fresh" = "You signed in again at {provider} just now: for five minutes no other proof is asked for."
-"device.lookup_too_many" = "Too many codes were looked up in a short time. Wait a minute and try again."
+"device.lookup_too_many" = "Too many attempts in a short time. Wait {seconds} seconds and try again."
 "device.enrol_title" = "Sign this device in"
 "device.enrol_title_phone" = "Sign in with this phone"
 "device.enrol_lead" = "This invitation is for one device only. It works once."

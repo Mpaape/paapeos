@@ -71,6 +71,12 @@ pub enum CredentialError {
     /// it has to prove who they are first, or a copied cookie would become a
     /// credential that outlives it (ADR 12).
     NeedsProof,
+    /// Too many proofs failed in a short time: none is looked at until
+    /// `retry_after`, the right one neither.
+    TooMany {
+        /// When to try again.
+        retry_after: std::time::Duration,
+    },
     /// What was asked is not valid: the name, the kind, the duration.
     Invalid(String),
     /// The name is already taken: by a credential, an API token or a
@@ -97,6 +103,11 @@ impl std::fmt::Display for CredentialError {
             | CredentialError::NotAudited(why) => f.write_str(why),
             CredentialError::NeedsProof => f.write_str(
                 "to give a program the role operator from a browser, type the token you signed in with, on the Programs page (/credentials)",
+            ),
+            CredentialError::TooMany { retry_after } => write!(
+                f,
+                "too many attempts in a short time: try again in {} s",
+                retry_after.as_secs().max(1)
             ),
             CredentialError::Full => write!(
                 f,
