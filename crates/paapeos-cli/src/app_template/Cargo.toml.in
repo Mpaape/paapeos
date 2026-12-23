@@ -1,0 +1,10 @@
+[workspace]
+
+[package]
+name = "@id@"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+paapeos-app-sdk = @sdk@

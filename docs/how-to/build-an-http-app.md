@@ -42,13 +42,20 @@ anything that is not data (commands, forms, links that are not `http` or
 ]}
 ```
 
+To keep something for each person, key it by `caller.person` (the header
+`X-Paapeos-Person`), the same on every device of theirs. When it is `None`,
+show nothing personal; `caller.actor` is a name for your records, not a
+person ([one person's data](../reference/app-manifest.md#one-persons-data)).
+
 ## 4. Carry out actions
 
 For each action, accept `POST /paapeos/v1/actions/{id}` with
 `{"request_id", "params"}` and answer
 `{"outcome": "succeeded" | "failed", "message": "..."}`. paapeOS has already
-checked that the caller is an operator, that the operator granted your app
-this action, and every parameter against its declaration. Carry out one
+checked that the caller may run it (an operator, or somebody of the house when
+you declare it [for members](../reference/app-manifest.md#actions-of-the-household)),
+that the operator granted your app this action, and every parameter against its
+declaration. Carry out one
 `request_id` at most once: a retry sends the same id. `X-Paapeos-Actor`
 names the person, for your records.
 

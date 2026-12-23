@@ -75,8 +75,38 @@ and `media_ask`.
   small picture at the side. The titles to ask for are a table with a button,
   since a card holds no command; the shell draws it as cards.
 
+## Watching from a title's page
+
+A film's and an episode's page offers what a browser can do with a title it
+does not play: tell a player of the house to, open it in the media server's
+own page, and see its subtitles or ask for one. A series' and a season's page
+offers the first for the episode that comes next. All of it is blocks, so no
+front end learns anything new.
+
+- **Who may name another device** is what the action asks: the role, or a rule
+  that grants `operate` on the source ([ADR 49](0049-access-to-services.md)).
+  Who may not reads one sentence that says who can allow it.
+- **One player is one button** that names it; several are chosen from, since
+  none is guessed; none is a sentence that says what to open.
+- **Only what was seen is said.** The command comes back to the title, and the
+  page shows the caller's latest watch in the sentences of the action:
+  looking, playing only when the media server showed the session, open when
+  the application came up and nothing started, or what failed. While it looks
+  the page offers no second button; a window of the shell is read again until
+  the answer is there.
+- **The media server's own page** is linked only when the source has an
+  address for people (`public_url`), and never at the address paapeOS reads
+  it at. It passes the same rule that withholds addresses as every other.
+- **Subtitles** are one line per manager: what the title has, what was asked
+  for and how it went, and a button for each language it lacks, behind a
+  question. A found subtitle is read by the media server's application;
+  paapeOS's own player does not show it yet, and the page does not promise it.
+
 ## Consequences
 
+- A title's page asks the media server for its players and each subtitle
+  manager for the title, side by side, each within the server's time limit; a
+  part that fails leaves one quiet line and the others.
 - A phone, a computer and the applications gain films and series at once, and
   a client that draws blocks needs nothing for them.
 - A row of twenty posters is twenty requests for pictures. They are loaded

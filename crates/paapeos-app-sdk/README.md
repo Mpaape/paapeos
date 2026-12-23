@@ -15,6 +15,12 @@ crate is part of the public contract (ADR 21).
 - **An event cursor**, [`EventLog`], that pages events the way the core
   asks for them.
 
+**Who asks.** `Caller::person` is an opaque key of the person a call is made
+for, the same on every device of theirs and this app's alone: keep a person's
+data by it, and show nothing personal when it is `None`. `Caller::actor` is
+the name the caller signs in with (`ana`, `ana/phone`), for your records
+only, never a person ([one person's data](../../docs/reference/app-manifest.md#one-persons-data)).
+
 Start with `paapeos app new <dir>`, and read
 [Write an app from zero](../../docs/how-to/write-an-app-from-zero.md). A
 complete example is [`examples/apps/bookmarks`](../../examples/apps/bookmarks).

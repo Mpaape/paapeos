@@ -134,7 +134,7 @@ pub struct Ask {
 }
 
 /// What one subtitle manager says of a work.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Source {
     /// Service identifier.
     pub id: String,

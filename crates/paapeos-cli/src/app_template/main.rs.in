@@ -1,0 +1,50 @@
+//! @name@: an app for paapeOS, built with paapeos-app-sdk.
+//!
+//! `PAAPEOS_APP_SECRET` (or `PAAPEOS_APP_SECRET_FILE`) is the secret
+//! paapeOS printed at install; `PAAPEOS_APP_ADDRESS` is where it listens.
+
+use paapeos_app_sdk::ui::{Block, Tone};
+use paapeos_app_sdk::{App, AppError, Caller, Manifest, ScreenAnswer, Secret};
+use std::process::ExitCode;
+
+struct Hello {
+    manifest: Manifest,
+}
+
+impl App for Hello {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    async fn screen(&self, _: &Caller, screen: &str) -> Result<ScreenAnswer, AppError> {
+        match screen {
+            "hello" => Ok(ScreenAnswer::new(vec![Block::Notice {
+                title: String::new(),
+                tone: Tone::Good,
+                text: "Hello from @name@.".to_string(),
+                detail: None,
+                code: None,
+            }])),
+            _ => Err(AppError::NotFound),
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let start = || -> Result<(), String> {
+        let manifest = Manifest::from_toml(include_str!("../paapeos-app.toml"))
+            .map_err(|error| error.to_string())?;
+        let secret = Secret::from_env()?;
+        let address =
+            std::env::var("PAAPEOS_APP_ADDRESS").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
+        paapeos_app_sdk::run(Hello { manifest }, secret, &address)
+            .map_err(|error| error.to_string())
+    };
+    match start() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}

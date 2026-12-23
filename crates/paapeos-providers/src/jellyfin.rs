@@ -30,6 +30,13 @@
 //!   as if it had played.
 //! - <https://github.com/jellyfin/jellyfin/blob/v10.9.11/Jellyfin.Api/Helpers/RequestHelpers.cs>:
 //!   an API key is no person, and may ask in the name of any.
+//!
+//! The page of one title in the web application, for a person's browser
+//! (`title_page`): `getRouteUrl` of jellyfin-web 10.9.11,
+//! `src/components/router/appRouter.js`, writes
+//! `#/details?id={item}&serverId={ServerId}`, and the server serves that
+//! application at `/web/index.html`. Every item carries its `ServerId`. Not
+//! tried in a browser against a real server.
 
 mod players;
 mod search;
@@ -50,6 +57,7 @@ use paapeos_core::ports::{MediaProvider, ProviderError, ProviderResult};
 use reqwest::{Client, Method, RequestBuilder};
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Instant;
 use tokio::sync::Mutex;
 
@@ -66,6 +74,10 @@ pub struct Jellyfin {
     user: Option<String>,
     /// The id of that user, and when the server said it.
     known_user: Mutex<Option<(String, Instant)>>,
+    /// The option `public_url`: the address people open the server at.
+    public_url: Option<String>,
+    /// The server's own identifier, as the first title read said it.
+    server_id: OnceLock<String>,
 }
 
 impl Jellyfin {
@@ -81,6 +93,8 @@ impl Jellyfin {
             apps: Vec::new(),
             user: None,
             known_user: Mutex::new(None),
+            public_url: None,
+            server_id: OnceLock::new(),
         }
     }
 
@@ -102,6 +116,14 @@ impl Jellyfin {
     pub fn with_player_apps(mut self, option: Option<&str>) -> Result<Self, String> {
         self.apps = player_apps(&players::APPS, option)?;
         Ok(self)
+    }
+
+    /// Set the address people open the server at, for the pages of titles
+    /// (option `public_url`); without one there is no link.
+    #[must_use]
+    pub fn with_public_url(mut self, url: Option<&str>) -> Self {
+        self.public_url = url.map(base);
+        self
     }
 
     async fn get(&self, path: &str, query: &[(&str, &str)]) -> ProviderResult<Value> {
@@ -186,6 +208,11 @@ impl MediaProvider for Jellyfin {
 
     fn player_apps(&self) -> Vec<PlayerApp> {
         self.apps.clone()
+    }
+
+    fn title_page(&self, item: &str) -> Option<String> {
+        let (url, server) = (self.public_url.as_deref()?, self.server_id.get()?);
+        is_id(item).then(|| format!("{url}/web/index.html#/details?id={item}&serverId={server}"))
     }
 
     fn catalog_id(&self) -> Option<&str> {

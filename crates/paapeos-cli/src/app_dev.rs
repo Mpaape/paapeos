@@ -1,12 +1,14 @@
-//! Writing an app: `paapeos app new` starts one, `paapeos app validate`
+//! Writing an app: `paapeos app new` starts its repository (ADR 67), `paapeos app validate`
 //! checks its manifest without a server, and `paapeos app check` asks a
 //! running app every route of the protocol and reads each answer as the
-//! core would. None of them needs a paapeOS server.
+//! core would; `paapeos app index` writes the app's own index
+//! ([`crate::app_index`]). None of them needs a paapeOS server.
 
 use crate::args::AppCommand;
-use crate::CliError;
+use crate::{app_index, CliError};
 use paapeos_app_sdk::{paths, EventsAnswer, Manifest, ScreenAnswer, SearchAnswer};
 use paapeos_core::apps::{Entry, Level, Placement};
+use paapeos_core::updates::index::Index;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -23,11 +25,14 @@ const ANSWER_MAX: usize = 256 * 1024;
 pub fn is_offline(command: &AppCommand) -> bool {
     matches!(
         command,
-        AppCommand::New { .. } | AppCommand::Validate { .. } | AppCommand::Check { .. }
+        AppCommand::New { .. }
+            | AppCommand::Validate { .. }
+            | AppCommand::Check { .. }
+            | AppCommand::Index { .. }
     )
 }
 
-/// Runs `paapeos app new`, `validate` or `check`.
+/// Runs `paapeos app new`, `validate`, `check` or `index`.
 ///
 /// # Errors
 ///
@@ -36,8 +41,21 @@ pub fn is_offline(command: &AppCommand) -> bool {
 /// failed.
 pub async fn run(command: &AppCommand, json: bool, out: &mut dyn Write) -> Result<(), CliError> {
     match command {
-        AppCommand::New { dir, id, sdk_path } => {
-            let made = new(dir, id.as_deref(), sdk_path.as_deref())?;
+        AppCommand::New {
+            dir,
+            id,
+            sdk_path,
+            bare,
+            license,
+        } => {
+            let files = if *bare {
+                Files::Program
+            } else {
+                Files::Repository {
+                    license: !license.eq_ignore_ascii_case("none"),
+                }
+            };
+            let made = new(dir, id.as_deref(), sdk_path.as_deref(), files)?;
             if json {
                 writeln!(out, "{}", json!({ "id": made.0, "files": made.1 }))?;
             } else {
@@ -86,6 +104,60 @@ pub async fn run(command: &AppCommand, json: bool, out: &mut dyn Write) -> Resul
                 )))
             }
         }
+        AppCommand::Index {
+            path,
+            id,
+            name,
+            base,
+            out: into,
+            previous,
+        } => {
+            let (file, text) = read_manifest(path)?;
+            let previous = previous
+                .as_deref()
+                .map(|previous| {
+                    Index::from_json(read(previous)?.as_bytes()).map_err(|error| {
+                        CliError::NotDone(format!("{}: {error}", previous.display()))
+                    })
+                })
+                .transpose()?;
+            let written = app_index::write(&app_index::Inputs {
+                manifest: &text,
+                id,
+                name,
+                base,
+                previous: previous.as_ref(),
+            })
+            .map_err(|refusal| CliError::NotDone(format!("{}: {refusal}", file.display())))?;
+            std::fs::create_dir_all(into)?;
+            // The manifest first: the index never lists a file that is not there.
+            let files = [into.join(&written.file), into.join("index.json")];
+            std::fs::write(&files[0], &written.text)?;
+            std::fs::write(&files[1], &written.json)?;
+            let files = files.map(|file| file.display().to_string());
+            if json {
+                let answer = json!({
+                    "app": written.app,
+                    "version": written.version.to_string(),
+                    "files": files,
+                });
+                writeln!(out, "{answer}")?;
+            } else {
+                writeln!(
+                    out,
+                    "Wrote the index {id} with {} {}:",
+                    written.app, written.version
+                )?;
+                for file in &files {
+                    writeln!(out, "  {file}")?;
+                }
+                writeln!(
+                    out,
+                    "Publish both at {base}, the manifest first. Next time give --previous with this index.json."
+                )?;
+            }
+            Ok(())
+        }
         _ => Err(CliError::Usage("this command needs a server".into())),
     }
 }
@@ -112,15 +184,26 @@ fn secret_for_check(file: Option<&Path>) -> Result<Option<String>, CliError> {
 /// [`CliError::Usage`] when the file cannot be read, [`CliError::NotDone`]
 /// with the field and the rule when the manifest breaks one.
 pub fn validate(path: &Path) -> Result<Manifest, CliError> {
+    let (file, text) = read_manifest(path)?;
+    Manifest::from_toml(&text)
+        .map_err(|error| CliError::NotDone(format!("{}: {error}", file.display())))
+}
+
+/// The manifest at `path` (a file, or a directory that holds one) and what
+/// it holds.
+fn read_manifest(path: &Path) -> Result<(PathBuf, String), CliError> {
     let file = if path.is_dir() {
         path.join(MANIFEST_FILE)
     } else {
         path.to_path_buf()
     };
-    let text = std::fs::read_to_string(&file)
-        .map_err(|error| CliError::Usage(format!("cannot read {}: {error}", file.display())))?;
-    Manifest::from_toml(&text)
-        .map_err(|error| CliError::NotDone(format!("{}: {error}", file.display())))
+    let text = read(&file)?;
+    Ok((file, text))
+}
+
+fn read(file: &Path) -> Result<String, CliError> {
+    std::fs::read_to_string(file)
+        .map_err(|error| CliError::Usage(format!("cannot read {}: {error}", file.display())))
 }
 
 fn summary(manifest: &Manifest) -> String {
@@ -144,6 +227,20 @@ fn summary(manifest: &Manifest) -> String {
     )
 }
 
+/// What [`new`] writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Files {
+    /// The program alone: `Cargo.toml`, the manifest, `src/main.rs` and
+    /// `.gitignore`.
+    Program,
+    /// A whole repository, with its checks, its release and its container
+    /// file (ADR 67).
+    Repository {
+        /// Whether it is under Apache-2.0; without it, no licence is said.
+        license: bool,
+    },
+}
+
 /// Writes a new app into `dir`, which must not exist or be empty, and
 /// returns its id and the files written.
 ///
@@ -155,6 +252,7 @@ pub fn new(
     dir: &Path,
     id: Option<&str>,
     sdk_path: Option<&Path>,
+    files: Files,
 ) -> Result<(String, Vec<String>), CliError> {
     if dir.exists()
         && std::fs::read_dir(dir)
@@ -171,14 +269,7 @@ pub fn new(
         None => slug_of(dir),
     };
     let name = title_of(&id);
-    let manifest = template::MANIFEST
-        .replace("{id}", &id)
-        .replace("{name}", &name);
-    Manifest::from_toml(&manifest).map_err(|error| {
-        CliError::Usage(format!(
-            "{id:?} cannot be an app's id ({error}); give one with --id, such as my-app"
-        ))
-    })?;
+    let license = files == Files::Repository { license: true };
     let sdk = match sdk_path {
         Some(path) => format!("{{ path = {:?} }}", path.display().to_string()),
         None => format!(
@@ -187,16 +278,63 @@ pub fn new(
             env!("CARGO_PKG_VERSION")
         ),
     };
-    let files = [
+    let license_line = if license {
+        "license = \"Apache-2.0\"\n"
+    } else {
+        ""
+    };
+    let license_section = if license {
+        "\n## Licence\n\nApache-2.0: see [LICENSE](LICENSE).\n"
+    } else {
+        ""
+    };
+    // The SDK's last: a path is the only value that could hold a mark.
+    let values = [
+        ("@id@", id.as_str()),
+        ("@name@", name.as_str()),
+        ("@license@", license_line),
+        ("@license-section@", license_section),
+        ("@paapeos@", env!("CARGO_PKG_VERSION")),
+        ("@repository@", env!("CARGO_PKG_REPOSITORY")),
+        ("@rust@", env!("CARGO_PKG_RUST_VERSION")),
+        ("@sdk@", sdk.as_str()),
+    ];
+    let fill = |template: &str| {
+        // A checkout may have ended the templates' lines with `\r\n`.
+        values
+            .iter()
+            .fold(template.replace("\r\n", "\n"), |text, (mark, value)| {
+                text.replace(mark, value)
+            })
+    };
+
+    let manifest = fill(template::MANIFEST);
+    Manifest::from_toml(&manifest).map_err(|error| {
+        CliError::Usage(format!(
+            "{id:?} cannot be an app's id ({error}); give one with --id, such as my-app"
+        ))
+    })?;
+    let mut written = vec![
         (
             "Cargo.toml",
-            template::CARGO.replace("{id}", &id).replace("{sdk}", &sdk),
+            fill(match files {
+                Files::Program => template::CARGO,
+                Files::Repository { .. } => template::CARGO_REPOSITORY,
+            }),
         ),
         (MANIFEST_FILE, manifest),
-        ("src/main.rs", template::MAIN.replace("{name}", &name)),
+        ("src/main.rs", fill(template::MAIN)),
         (".gitignore", template::GITIGNORE.to_string()),
     ];
-    for (name, text) in &files {
+    if files != Files::Program {
+        // The secret of `deploy/compose.yaml` is never committed.
+        written[3].1.push_str("/deploy/secret\n");
+        written.extend(template::REPOSITORY.map(|(name, text)| (name, fill(text))));
+    }
+    if license {
+        written.push(("LICENSE", fill(template::LICENSE)));
+    }
+    for (name, text) in &written {
         let path: PathBuf = dir.join(name);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -205,7 +343,10 @@ pub fn new(
     }
     Ok((
         id,
-        files.iter().map(|(name, _)| (*name).to_string()).collect(),
+        written
+            .iter()
+            .map(|(name, _)| (*name).to_string())
+            .collect(),
     ))
 }
 
@@ -674,105 +815,172 @@ fn encode(text: &str) -> String {
         .collect()
 }
 
-/// What `paapeos app new` writes.
+/// What `paapeos app new` writes. `@id@` and its like are filled in: a mark
+/// that no TOML, shell, YAML or workflow expression writes by itself.
 mod template {
-    pub(super) const CARGO: &str = r#"[workspace]
-
-[package]
-name = "{id}"
-version = "0.1.0"
-edition = "2021"
-publish = false
-
-[dependencies]
-paapeos-app-sdk = {sdk}
-"#;
-
-    pub(super) const MANIFEST: &str = r#"# The manifest of this app: what paapeOS shows and grants. Check it with
-# `paapeos app validate .`; the reference is `paapeos docs app-manifest`.
-manifest_version = 1
-
-[app]
-id = "{id}"
-version = "0.1.0"
-name = "{name}"
-section = "apps"
-icon = "apps"
-levels = ["shortcut", "health", "screen"]
-paapeos = ">=0.10.0"
-
-[entry]
-kind = "http"
-protocol = "paapeos-app/1"
-
-[health]
-path = "/healthz"
-
-[[widgets]]
-id = "hello"
-placement = "section"
-title = "{name}"
-screen = "hello"
-blocks = ["notice"]
-"#;
-
-    pub(super) const MAIN: &str = r#"//! {name}: an app for paapeOS, built with paapeos-app-sdk.
-//!
-//! `PAAPEOS_APP_SECRET` (or `PAAPEOS_APP_SECRET_FILE`) is the secret
-//! paapeOS printed at install; `PAAPEOS_APP_ADDRESS` is where it listens.
-
-use paapeos_app_sdk::ui::{Block, Tone};
-use paapeos_app_sdk::{App, AppError, Caller, Manifest, ScreenAnswer, Secret};
-use std::process::ExitCode;
-
-struct Hello {
-    manifest: Manifest,
-}
-
-impl App for Hello {
-    fn manifest(&self) -> &Manifest {
-        &self.manifest
-    }
-
-    async fn screen(&self, _: &Caller, screen: &str) -> Result<ScreenAnswer, AppError> {
-        match screen {
-            "hello" => Ok(ScreenAnswer::new(vec![Block::Notice {
-                title: String::new(),
-                tone: Tone::Good,
-                text: "Hello from {name}.".to_string(),
-                detail: None,
-                code: None,
-            }])),
-            _ => Err(AppError::NotFound),
-        }
-    }
-}
-
-fn main() -> ExitCode {
-    let start = || -> Result<(), String> {
-        let manifest = Manifest::from_toml(include_str!("../paapeos-app.toml"))
-            .map_err(|error| error.to_string())?;
-        let secret = Secret::from_env()?;
-        let address =
-            std::env::var("PAAPEOS_APP_ADDRESS").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
-        paapeos_app_sdk::run(Hello { manifest }, secret, &address).map_err(|error| error.to_string())
-    };
-    match start() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("{error}");
-            ExitCode::FAILURE
-        }
-    }
-}
-"#;
-
+    pub(super) const CARGO: &str = include_str!("app_template/Cargo.toml.in");
+    pub(super) const CARGO_REPOSITORY: &str = include_str!("app_template/Cargo.repository.toml.in");
+    pub(super) const MANIFEST: &str = include_str!("app_template/paapeos-app.toml.in");
+    pub(super) const MAIN: &str = include_str!("app_template/main.rs.in");
     pub(super) const GITIGNORE: &str = "/target\n";
+    /// This repository's own licence, Apache-2.0.
+    pub(super) const LICENSE: &str = include_str!("../../../LICENSE");
+
+    /// What a repository has beside the program.
+    pub(super) const REPOSITORY: [(&str, &str); 10] = [
+        ("README.md", include_str!("app_template/README.md.in")),
+        ("AGENTS.md", include_str!("app_template/AGENTS.md.in")),
+        ("CHANGELOG.md", include_str!("app_template/CHANGELOG.md.in")),
+        (
+            "rust-toolchain.toml",
+            include_str!("app_template/rust-toolchain.toml.in"),
+        ),
+        (
+            ".gitattributes",
+            include_str!("app_template/gitattributes.in"),
+        ),
+        (
+            "tests/manifest.rs",
+            include_str!("app_template/manifest_test.rs.in"),
+        ),
+        (
+            ".github/workflows/ci.yml",
+            include_str!("app_template/ci.yml"),
+        ),
+        (
+            ".github/workflows/release.yml",
+            include_str!("app_template/release.yml"),
+        ),
+        ("Dockerfile", include_str!("app_template/Dockerfile.in")),
+        (
+            "deploy/compose.yaml",
+            include_str!("app_template/compose.yaml.in"),
+        ),
+    ];
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const REPOSITORY: Files = Files::Repository { license: true };
+
+    /// A new app written with `files`: its names and their texts.
+    fn written(tag: &str, files: Files) -> Vec<(String, String)> {
+        let dir = std::env::temp_dir().join(format!("paapeos-app-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (_, names) = new(&dir, Some("my-notes"), None, files).unwrap();
+        let written = names
+            .into_iter()
+            .map(|name| {
+                let text = std::fs::read_to_string(dir.join(&name)).unwrap();
+                (name, text)
+            })
+            .collect();
+        validate(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        written
+    }
+
+    fn text<'a>(written: &'a [(String, String)], name: &str) -> &'a str {
+        let found = written.iter().find(|(file, _)| file == name);
+        &found.unwrap_or_else(|| panic!("no {name}")).1
+    }
+
+    /// The first `@mark@` left in `text`.
+    fn mark(text: &str) -> Option<&str> {
+        let parts: Vec<&str> = text.split('@').collect();
+        parts.windows(3).map(|three| three[1]).find(|word| {
+            !word.is_empty() && word.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+        })
+    }
+
+    #[test]
+    fn a_new_app_is_a_repository_with_every_mark_filled_in() {
+        let written = written("repository", REPOSITORY);
+        let mut names: Vec<&str> = written.iter().map(|(name, _)| name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            [
+                ".gitattributes",
+                ".github/workflows/ci.yml",
+                ".github/workflows/release.yml",
+                ".gitignore",
+                "AGENTS.md",
+                "CHANGELOG.md",
+                "Cargo.toml",
+                "Dockerfile",
+                "LICENSE",
+                "README.md",
+                "deploy/compose.yaml",
+                "paapeos-app.toml",
+                "rust-toolchain.toml",
+                "src/main.rs",
+                "tests/manifest.rs",
+            ]
+        );
+        assert_eq!(mark("a @id@ b"), Some("id"));
+        for (name, text) in &written {
+            assert_eq!(mark(text), None, "{name}");
+            assert!(!text.contains('\r'), "{name}");
+        }
+
+        let rust = env!("CARGO_PKG_RUST_VERSION");
+        let cargo = text(&written, "Cargo.toml");
+        for line in [
+            format!("rust-version = \"{rust}\""),
+            "license = \"Apache-2.0\"".to_string(),
+            "unsafe_code = \"forbid\"".to_string(),
+        ] {
+            assert!(cargo.contains(&line), "{cargo}");
+        }
+        assert!(text(&written, "rust-toolchain.toml").contains(&format!("\"{rust}\"")));
+        assert!(text(&written, MANIFEST_FILE).contains("license = \"Apache-2.0\""));
+        assert!(text(&written, "LICENSE").contains("Version 2.0, January 2004"));
+        assert!(text(&written, "README.md").contains("## Open programs looked at"));
+
+        // GitHub's and the shell's own braces are left as they are.
+        let release = text(&written, ".github/workflows/release.yml");
+        assert!(release.contains("${{ matrix.arch }}") && release.contains("\"${previous[@]}\""));
+        assert!(release.contains("--id my-notes --name \"My Notes\""));
+        let version = format!("PAAPEOS_VERSION: \"{}\"", env!("CARGO_PKG_VERSION"));
+        for workflow in [text(&written, ".github/workflows/ci.yml"), release] {
+            assert!(workflow.contains(&version), "{workflow}");
+            for uses in workflow.lines().filter(|line| line.contains("uses:")) {
+                let pin = uses.split_once('@').map(|(_, pin)| pin);
+                let (sha, comment) = pin.and_then(|pin| pin.split_once(" # ")).unwrap();
+                assert!(
+                    sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()),
+                    "{uses}"
+                );
+                assert!(comment.starts_with('v'), "{uses}");
+            }
+        }
+    }
+
+    #[test]
+    fn bare_writes_the_program_alone_and_none_says_no_licence() {
+        let bare = written("bare", Files::Program);
+        let names: Vec<&str> = bare.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Cargo.toml", MANIFEST_FILE, "src/main.rs", ".gitignore"]
+        );
+        for (name, text) in &bare {
+            assert_eq!(mark(text), None, "{name}");
+            assert!(!text.contains("license"), "{name}: {text}");
+        }
+        assert!(!text(&bare, "Cargo.toml").contains("rust-version"));
+        assert_eq!(text(&bare, ".gitignore"), "/target\n");
+
+        let free = written("unlicensed", Files::Repository { license: false });
+        assert!(free.iter().all(|(name, _)| name != "LICENSE"));
+        for name in ["Cargo.toml", MANIFEST_FILE, "README.md"] {
+            assert!(!text(&free, name).contains("Apache"), "{name}");
+            assert_eq!(mark(text(&free, name)), None, "{name}");
+        }
+    }
 
     #[test]
     fn a_directory_name_becomes_an_id_and_a_name() {
@@ -784,7 +992,13 @@ mod tests {
     fn a_new_app_has_a_valid_manifest_and_refuses_a_used_directory() {
         let dir = std::env::temp_dir().join(format!("paapeos-app-new-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let (id, files) = new(&dir, Some("hello-world"), Some(Path::new("/sdk"))).unwrap();
+        let (id, files) = new(
+            &dir,
+            Some("hello-world"),
+            Some(Path::new("/sdk")),
+            REPOSITORY,
+        )
+        .unwrap();
         assert_eq!(id, "hello-world");
         assert!(files.contains(&"src/main.rs".to_string()));
         let manifest = validate(&dir).unwrap();
@@ -794,7 +1008,10 @@ mod tests {
             cargo.contains("paapeos-app-sdk = { path = \"/sdk\" }"),
             "{cargo}"
         );
-        assert!(matches!(new(&dir, None, None), Err(CliError::Usage(_))));
+        assert!(matches!(
+            new(&dir, None, None, REPOSITORY),
+            Err(CliError::Usage(_))
+        ));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -803,7 +1020,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("paapeos-app-bad-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(matches!(
-            new(&dir, Some("Not An Id!"), None),
+            new(&dir, Some("Not An Id!"), None, REPOSITORY),
             Err(CliError::Usage(_))
         ));
         assert!(!dir.exists());
@@ -813,7 +1030,7 @@ mod tests {
     fn the_default_sdk_is_the_release_of_this_command() {
         let dir = std::env::temp_dir().join(format!("paapeos-app-git-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        new(&dir, Some("git-sdk"), None).unwrap();
+        new(&dir, Some("git-sdk"), None, REPOSITORY).unwrap();
         let cargo = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
         assert!(
             cargo.contains(&format!("tag = \"v{}\"", env!("CARGO_PKG_VERSION"))),

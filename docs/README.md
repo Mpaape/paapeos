@@ -40,9 +40,11 @@ crate documentation.
 - [Connect an agent over MCP](how-to/connect-an-agent-mcp.md)
 - [Build an app served over HTTP](how-to/build-an-http-app.md)
 - [Write an app from zero](how-to/write-an-app-from-zero.md): in Rust, on the app SDK, outside this repository
+- [Publish an app from your own repository](how-to/publish-an-app-from-your-own-repository.md): tag, release, the app's index and installing from it
 - [Follow events and notifications](how-to/follow-events-and-notifications.md)
 - [Install or build the native Android client](how-to/install-android-client.md)
 - [Open videos in an application](how-to/open-videos-in-an-application.md) on the person's own device
+- [Watch on another device](how-to/watch-on-another-device.md): send a title from the phone or the computer to the television
 - [Build a client app](how-to/build-a-client-app.md) for Android, desktop, Windows or Linux ([português](how-to/build-a-client-app.pt-BR.md))
 - [Run paapeOS as a desktop application](how-to/run-the-desktop-client.md) on Linux, Windows and macOS: the shell in its own window, signed in by approval, services in windows of their own
 - [Try the television prototype](how-to/try-the-tv-prototype.md): build, open in a browser, pack, sign and install on a Samsung television

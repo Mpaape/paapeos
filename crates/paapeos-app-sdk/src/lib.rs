@@ -59,8 +59,8 @@ mod secret;
 pub use events::{EventLog, EVENTS_PER_PAGE};
 pub use protocol::{
     paths, ActionAnswer, ActionRequest, AppError, AppEvent, Caller, EventsAnswer, Outcome,
-    ScreenAnswer, SearchAnswer, SearchResult, HEADER_ACTOR, HEADER_REQUEST, HEADER_ROLE,
-    HEADER_VERSION, PROTOCOL,
+    ScreenAnswer, SearchAnswer, SearchResult, HEADER_ACTOR, HEADER_PERSON, HEADER_REQUEST,
+    HEADER_ROLE, HEADER_VERSION, PROTOCOL,
 };
 #[cfg(feature = "router")]
 pub use router::{router, run, App};

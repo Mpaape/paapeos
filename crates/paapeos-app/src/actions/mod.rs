@@ -518,18 +518,25 @@ impl Service {
     }
 
     /// Every action this server offers now: the native ones of the modules
-    /// that are on, then the actions operators granted to enabled apps.
+    /// that are on, then the actions operators granted to enabled apps,
+    /// whoever may run them.
     pub async fn catalog(&self) -> Vec<ActionSpec> {
+        self.listed(None).await
+    }
+
+    /// The [`catalog`](Self::catalog) as `asker` reads it: an app's action
+    /// for members is listed to whoever may run it and to nobody else.
+    pub async fn catalog_for(&self, asker: &Asker) -> Vec<ActionSpec> {
+        self.listed(Some(asker)).await
+    }
+
+    async fn listed(&self, asker: Option<&Asker>) -> Vec<ActionSpec> {
         let mut specs: Vec<ActionSpec> = native()
             .into_iter()
             .filter(|spec| self.offers(&spec.id))
             .collect();
         if let Some(apps) = self.installed_apps().filter(|apps| apps.enabled()) {
-            if let Ok(list) = apps.operable().await {
-                let mut list = list;
-                list.sort_by(|a, b| a.id().as_str().cmp(b.id().as_str()));
-                specs.extend(list.iter().flat_map(app_actions));
-            }
+            specs.extend(apps.action_specs(asker).await);
         }
         specs
     }
@@ -813,7 +820,7 @@ impl Service {
                 return Err(off("[app_platform] enabled", "installing apps").into());
             };
             let done = apps
-                .run_action(actor, app, action, arguments, lang)
+                .run_action(asker, actor, app, action, arguments, lang)
                 .await
                 .map_err(app_error)?;
             let state = match done.event.outcome {

@@ -11,7 +11,9 @@ use paapeos_app::events::{Bus, Notifier};
 use paapeos_app::{ActionLimit, Providers};
 use paapeos_core::apps::{AppId, AppRecord, ManifestRevision};
 use paapeos_core::config::AppPlatform;
-use paapeos_core::ports::{AppStore, ManualClock, ProviderError, ProviderResult};
+use paapeos_core::ports::{
+    AppCall, AppClient, AppRequest, AppStore, ManualClock, ProviderError, ProviderResult,
+};
 use paapeos_store::MemoryStore;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -19,11 +21,81 @@ use tower::ServiceExt;
 
 const OPERATOR: &str = "paapeos_operator-token-0123456789abcdef";
 const VIEWER: &str = "paapeos_viewer-token-0123456789abcdef";
+const MEMBER: &str = "paapeos_member-token-0123456789abcdef";
 const LINK: &str = include_str!("../../paapeos-core/src/apps/manifest/fixtures/link.toml");
 
 struct Lab {
     router: Router,
     notifier: Arc<Notifier>,
+}
+
+/// An app of the household, served over HTTP: whatever is asked of `tick`
+/// succeeds, unless the quest is `lost`.
+struct Quests;
+
+const QUESTS: &str = r#"
+manifest_version = 1
+[app]
+id = "quests"
+version = "1.0.0"
+name = "Quests"
+section = "house"
+icon = "apps"
+levels = ["shortcut", "actions"]
+audience = "member"
+[entry]
+kind = "http"
+protocol = "paapeos-app/1"
+[[actions]]
+id = "tick"
+label = "Done"
+role = "member"
+undo = "untick"
+personal = true
+audit = { verb = "quest.tick", target = "{quest}" }
+[[actions.params]]
+name = "quest"
+type = "string"
+[[actions]]
+id = "untick"
+label = "Undo"
+role = "member"
+undo = "tick"
+personal = true
+audit = { verb = "quest.untick" }
+[[actions]]
+id = "plan"
+label = "Plan the week"
+role = "member"
+confirm = "Plan the week?"
+audit = { verb = "week.plan" }
+[[actions]]
+id = "clear"
+label = "Clear the week"
+role = "operator"
+confirm = "Clear the week?"
+audit = { verb = "week.clear" }
+"#;
+
+#[paapeos_core::async_trait]
+impl AppClient for Quests {
+    async fn ask(&self, _: AppCall<'_>, request: AppRequest<'_>) -> ProviderResult<Vec<u8>> {
+        let answer = match request {
+            AppRequest::Manifest => {
+                let manifest = paapeos_core::apps::Manifest::from_toml(QUESTS).unwrap();
+                serde_json::to_value(manifest).unwrap()
+            }
+            AppRequest::Action { body, .. } if String::from_utf8_lossy(body).contains("lost") => {
+                json!({ "outcome": "failed", "message": "the river was too cold" })
+            }
+            AppRequest::Action { .. } => json!({ "outcome": "succeeded" }),
+            _ => return Err(ProviderError::NotFound("nothing there".into())),
+        };
+        Ok(answer.to_string().into_bytes())
+    }
+    async fn is_up(&self, _: &str, _: &paapeos_core::apps::HealthCheck) -> ProviderResult<bool> {
+        Ok(true)
+    }
 }
 
 async fn lab() -> Lab {
@@ -52,9 +124,11 @@ async fn lab_ruled(
     let raw = format!(
         "mode = \"{mode}\"\n\
          [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
-         [[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n",
+         [[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n\
+         [[tokens]]\nname = \"kid\"\nrole = \"member\"\nsha256 = \"{}\"\n",
         auth::hash_token(OPERATOR),
-        auth::hash_token(VIEWER)
+        auth::hash_token(VIEWER),
+        auth::hash_token(MEMBER)
     );
     let auth_settings: auth::AuthSettings = toml::from_str(&raw).unwrap();
     let store = Arc::new(MemoryStore::default());
@@ -63,7 +137,11 @@ async fn lab_ruled(
         "id = \"finance\"\nicon = \"wallet\"\norder = 35\nnames = { en = \"Finance\", es = \"Finanzas\", pt = \"Finanças\" }\n",
     )
     .unwrap();
-    let sections = SectionCatalog::new(vec![finance]).unwrap();
+    let house: paapeos_core::sections::SectionDeclaration = toml::from_str(
+        "id = \"house\"\nicon = \"home\"\norder = 36\naudience = \"member\"\nnames = { en = \"House\", es = \"Casa\", pt = \"Casa\" }\n",
+    )
+    .unwrap();
+    let sections = SectionCatalog::new(vec![finance, house]).unwrap();
     let bus = Arc::new(
         Bus::new(store.clone(), clock.clone(), 1000, 8)
             .await
@@ -81,7 +159,7 @@ async fn lab_ruled(
         AppsSettings {
             platform: AppPlatform {
                 enabled: platform,
-                allowed_hosts: vec!["wiki.example.com".into()],
+                allowed_hosts: vec!["wiki.example.com".into(), "192.0.2.40:8080".into()],
             },
             sections: sections.clone(),
             adapters: Vec::new(),
@@ -91,6 +169,7 @@ async fn lab_ruled(
             action_limit: ActionLimit::default(),
         },
     )
+    .with_client(Arc::new(Quests))
     .with_events(bus);
     let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
         .with_audit(store.clone())
@@ -103,11 +182,10 @@ async fn lab_ruled(
         adapters: Vec::new(),
         config: Config::default(),
         server: ServerSettings::default(),
-        auth: Auth::from_settings(&auth_settings).unwrap().with_sessions(
-            store.clone(),
-            store.clone(),
-            false,
-        ),
+        auth: Auth::from_settings(&auth_settings)
+            .unwrap()
+            .with_sessions(store.clone(), store.clone(), false)
+            .with_credentials(store.clone(), store.clone()),
         i18n: I18n::load().unwrap(),
         sections,
         version: "test",
@@ -663,6 +741,9 @@ impl AppStore for Unreadable {
     async fn manifests(&self, _: &AppId) -> ProviderResult<Vec<ManifestRevision>> {
         Err(ProviderError::Unreachable("the disk is gone".into()))
     }
+    async fn person_salt(&self, _: [u8; 32]) -> ProviderResult<[u8; 32]> {
+        Err(ProviderError::Unreachable("the disk is gone".into()))
+    }
 }
 
 #[tokio::test]
@@ -845,4 +926,152 @@ async fn an_installed_app_hidden_by_a_rule_is_in_no_answer() {
         hidden.1.to_string().replace("wiki", "absent"),
         absent.1.to_string()
     );
+}
+
+impl Lab {
+    /// Installs [`Quests`], granted every action it asks for but those in
+    /// `without`.
+    async fn install_quests(&self, without: &[&str]) {
+        let actions: Vec<&str> = ["tick", "untick", "plan", "clear"]
+            .into_iter()
+            .filter(|action| !without.contains(action))
+            .collect();
+        let (status, body) = self
+            .call(
+                "POST",
+                "/api/v1/apps/installed",
+                Some(OPERATOR),
+                Some(json!({
+                    "endpoint": "http://192.0.2.40:8080",
+                    "grants": { "actions": actions },
+                })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+
+    async fn run(&self, token: &str, action: &str, arguments: Value) -> (StatusCode, Value) {
+        self.call(
+            "POST",
+            &format!("/api/v1/actions/app.quests.{action}"),
+            Some(token),
+            Some(json!({ "arguments": arguments })),
+        )
+        .await
+    }
+
+    /// The newest audit entry, as the operator reads it.
+    async fn last_audited(&self) -> Value {
+        let (_, audit) = self
+            .call("GET", "/api/v1/audit?limit=1", Some(OPERATOR), None)
+            .await;
+        audit["data"][0].clone()
+    }
+}
+
+#[tokio::test]
+async fn a_member_runs_an_apps_action_for_members_over_http() {
+    let lab = lab().await;
+    lab.install_quests(&["plan"]).await;
+    let (status, body) = lab.run(MEMBER, "tick", json!({ "quest": "river" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // One for operators, refused and recorded.
+    let (status, body) = lab.run(MEMBER, "clear", json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let last = lab.last_audited().await;
+    assert_eq!(last["actor"], "kid", "{last}");
+    assert_eq!(last["outcome"]["result"], "refused", "{last}");
+    // One the operator did not grant is not in the catalog.
+    let (status, _) = lab.run(MEMBER, "plan", json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // The catalog itself stays closed to members.
+    let (status, _) = lab.call("GET", "/api/v1/actions", Some(MEMBER), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_program_issued_to_read_runs_no_action_of_the_household() {
+    let lab = lab().await;
+    lab.install_quests(&[]).await;
+    // Two programs of the same person: one let to open their apps.
+    let mut tokens = Vec::new();
+    for (name, reads) in [("reader", json!([])), ("tablet", json!(["apps"]))] {
+        let request = json!({ "name": name, "kind": "agent", "role": "viewer", "reads": reads });
+        let (status, issued) = lab
+            .call("POST", "/api/v1/credentials", Some(VIEWER), Some(request))
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{issued}");
+        tokens.push(issued["token"].as_str().unwrap().to_string());
+    }
+    let (reader, tablet) = (tokens[0].as_str(), tokens[1].as_str());
+    for (action, arguments) in [("tick", json!({ "quest": "river" })), ("plan", json!({}))] {
+        let (status, body) = lab.run(reader, action, arguments.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{action} {body}");
+        assert_eq!(lab.last_audited().await["outcome"]["result"], "refused");
+        let path = format!("/api/v1/apps/installed/quests/actions/{action}");
+        let body = json!({ "params": arguments });
+        let (status, body) = lab.call("POST", &path, Some(reader), Some(body)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{action} {body}");
+    }
+    let (status, body) = lab.run(tablet, "tick", json!({ "quest": "river" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // Nor is it offered one; its person and their other program are.
+    for (token, offered) in [(reader, 1), (tablet, 4), (VIEWER, 4)] {
+        let (_, list) = lab.call("GET", "/api/v1/actions", Some(token), None).await;
+        let of_the_app = list["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|spec| spec["id"].as_str().unwrap().starts_with("app.quests."));
+        assert_eq!(of_the_app.count(), offered);
+    }
+}
+
+#[tokio::test]
+async fn a_viewer_finds_nothing_of_another_persons_personal_action() {
+    let lab = lab().await;
+    lab.install_quests(&[]).await;
+    let everything = || async {
+        let mut read = Vec::new();
+        for path in [
+            "/api/v1/audit?limit=1000",
+            "/api/v1/audit?action=app.quests.personal",
+            "/api/v1/audit?actor=kid",
+            "/api/v1/events?after=0",
+        ] {
+            let (status, body) = lab.call("GET", path, Some(VIEWER), None).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            read.push(body.to_string());
+        }
+        read
+    };
+    let before = everything().await;
+    let (status, body) = lab.run(MEMBER, "tick", json!({ "quest": "river" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(everything().await, before, "after a success");
+    let (status, body) = lab.run(MEMBER, "tick", json!({ "quest": "lost" })).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert!(
+        body.to_string().contains("too cold"),
+        "the app's words are for who asked: {body}"
+    );
+    assert_eq!(everything().await, before, "after a failure");
+    let (status, _) = lab.run(MEMBER, "tick", json!({ "river": 1 })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(everything().await, before, "after a refusal");
+
+    // An operator reads that it happened, not what it was.
+    let (_, audit) = lab
+        .call("GET", "/api/v1/audit?actor=kid", Some(OPERATOR), None)
+        .await;
+    let entries = audit["data"].as_array().unwrap();
+    assert_eq!(entries.len(), 5, "{audit}");
+    for entry in entries {
+        assert_eq!(entry["action"], "app.quests.personal");
+        assert_eq!(entry["target"], "quests");
+    }
+    let text = audit.to_string();
+    for word in ["tick", "river", "lost", "cold"] {
+        assert!(!text.contains(word), "{word} in {text}");
+    }
 }

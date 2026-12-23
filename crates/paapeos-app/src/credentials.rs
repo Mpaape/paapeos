@@ -790,7 +790,7 @@ pub(crate) fn granted_reads(reads: &[Own], by_person: bool) -> Result<Vec<Own>, 
     reads.dedup();
     if reads.contains(&Own::Unknown) {
         return Err(CredentialError::Invalid(
-            "reads names messages, photos, study or files".into(),
+            "reads names messages, photos, study, files or apps".into(),
         ));
     }
     if !reads.is_empty() && !by_person {

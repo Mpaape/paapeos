@@ -3,10 +3,12 @@
 //! adapter or module needs no change here.
 
 use crate::icons::icon;
-use crate::routes::{query_pairs, target_path};
+use crate::routes::target_path;
 use crate::views::{
     asked, hue_class, layout, meter, monogram, page_head, sparkline, still, usage_bar, Ctx,
 };
+use axum::extract::Query;
+use axum::http::Uri;
 use maud::{html, Html};
 use paapeos_core::model::Health;
 use paapeos_core::presentation::ui::{
@@ -699,11 +701,14 @@ fn search_form(
     let Some(path) = target_path(target) else {
         return html! {};
     };
-    let (path, query) = path.split_once('?').unwrap_or((&path, ""));
-    let fixed: Vec<(String, String)> = query_pairs(query)
-        .into_iter()
-        .filter(|(name, _)| !fields.iter().any(|field| field.name == *name))
-        .collect();
+    let mut fixed = path
+        .parse::<Uri>()
+        .ok()
+        .and_then(|uri| Query::<Vec<(String, String)>>::try_from_uri(&uri).ok())
+        .map(|Query(pairs)| pairs)
+        .unwrap_or_default();
+    fixed.retain(|(name, _)| !fields.iter().any(|field| field.name == *name));
+    let path = path.split_once('?').map_or(path.as_str(), |(path, _)| path);
     html! {
         section class="shelf" {
             (heading(title))
@@ -1086,6 +1091,38 @@ mod tests {
         assert!(html.contains("<button type=\"submit\" class=\"button primary\">Submit</button>"));
         assert!(!html.contains("aria-invalid"));
         assert!(!html.contains("style="));
+    }
+
+    #[test]
+    fn a_search_is_a_get_that_keeps_what_its_place_already_says() {
+        let mut search = Field::new("search", "Name", FieldKind::Text);
+        search.value = "zelda".to_string();
+        let form = Block::Form {
+            title: String::new(),
+            note: None,
+            command: Command::Open {
+                target: Box::new(Target::GameLibrary {
+                    search: Some("old".to_string()),
+                    platform: Some("snes & \"más\" + 1%".to_string()),
+                    favourites: true,
+                    playable: false,
+                    offset: None,
+                }),
+            },
+            fields: vec![search],
+            submit: "Search".to_string(),
+            error: None,
+        };
+        // Reading takes no session, so there is no token to send.
+        let html = with_cx(None, |cx| block(cx, &form)).into_string();
+        assert!(html.contains("method=\"get\" action=\"/games/library\""));
+        assert!(!html.contains("csrf"), "{html}");
+        let hidden =
+            "<input type=\"hidden\" name=\"platform\" value=\"snes &amp; &quot;más&quot; + 1%\">\
+                      <input type=\"hidden\" name=\"favourites\" value=\"true\">";
+        assert!(html.contains(hidden), "{html}");
+        assert_eq!(html.matches("name=\"search\"").count(), 1, "{html}");
+        assert!(html.contains("value=\"zelda\"") && !html.contains("old"));
     }
 
     #[test]
