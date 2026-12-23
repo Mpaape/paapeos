@@ -40,6 +40,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `matrix` | messages | required (the homeserver) | **required**, `Authorization: Bearer` (the person's access token) | `person` (required) | own |
 | `romm` | games | required | **required**, `Authorization: Bearer` (a client API token) | – | own |
 | `sunshine` | gaming-computers | required | refused | `mac`, `broadcast`, `apps`, `wake_seconds` | shared |
+| `gbs-control` | consoles | required, a private address over `http` | refused (it has no sign-in) | `consoles` (required), `socket_port` | none |
 | `immich` | photos | required | **required**, `x-api-key` (the person's own API key) | `person` (required) | own |
 | `comfyui` | images | required | refused (ComfyUI has none) | – | none |
 | `folder` | files | none | refused | `path` (required), `person` or `readers` | shared |
@@ -57,7 +58,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 
 - `own`: the product has accounts of its own, so people can sign in separately there. In `wg-easy`, accounts created through a provider are all administrators.
 - `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers), or one that answers who asks without a sign-in (`sunshine`, whose streaming clients are paired one by one with the computer, not with a person), or no address of its own at all (`folder`, `certificate-files`, and `newpipe`, an application on a person's device). paapeOS reads it with one credential, or nothing at all, and shows only what is granted.
-- `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus, Bazarr and Traefik's API can be told to ask for a login, and Caddy's admin API needs something in front of it that asks; ComfyUI has none; whoever reaches a Docker Engine controls its machine.
+- `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus, Bazarr and Traefik's API can be told to ask for a login, and Caddy's admin API needs something in front of it that asks; ComfyUI and `gbs-control` have none; whoever reaches a Docker Engine controls its machine.
 - `unknown`: not known. `openai`, `hf-hub` and `web` talk to several products, which differ; for `hangar` it could not be confirmed.
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -66,7 +67,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 
 - **Timeouts.** `[http] timeout_seconds` (5) limits each request; each screen section also has its own limit, so one slow service never holds a page.
 - **TLS.** Certificates are checked against the built-in web roots, plus `[http] extra_ca_files`. There is no switch to turn verification off.
-- **Redirects.** Followed only to the same scheme, host and port, so a token in a header does not reach another host or another service of the same machine. A redirect that is not followed is an error that says so: a service that redirects `http` to `https` is given its `https` address.
+- **Redirects.** Followed only to the same scheme, host and port, so a token in a header does not reach another host or another service of the same machine. A redirect that is not followed is an error that says so: a service that redirects `http` to `https` is given its `https` address. `gbs-control` follows none.
 - **Errors.** HTTP 401 and 403 are `unauthorized`, 404 and 410 `not_found`, timeouts `timeout`. A body without the list an API must return (`data`, `items`, `records`, `MediaContainer`) is `invalid`, never an empty list.
 - **Paging.** Lists are read page by page up to a fixed number of pages (below), so a large installation is not cut at the first page and a wrong filter cannot make paapeOS read a whole public service.
 
@@ -471,6 +472,26 @@ A gaming computer that streams with [Sunshine](https://docs.lizardbyte.dev/proje
 
 Who sees the computers is who sees the section `games`: viewers and operators, and members its declared section admits.
 
+## gbs-control
+
+Consoles behind a video converter that runs the open firmware [gbs-control](https://github.com/ramapcsx2/gbs-control), the boards sold as GBS-Control and GBS-C Pro among them ([ADR 61](../adr/0061-consoles-through-a-converter.md)). Written from the firmware's source and from the one the Pro boards ship; not yet run against a real converter. One `[[services]]` entry is one converter. Shown in the section `games` and at `GET /api/v1/games/consoles`.
+
+**The converter asks nobody to sign in**: whoever reaches its address controls it. So paapeOS accepts it only at a private address: loopback, `10/8`, `172.16/12`, `192.168/16`, link-local, or unique local in IPv6. A configuration with any other address is refused. A host name is accepted only while every address it resolves to is private: it is resolved when the server starts and again for each use, and the connection goes to the address that was checked. A name that does not resolve does not stop the server; the converter is shown as not answering. Keep the converter off networks you do not trust: this rule limits paapeOS, not the device.
+
+| | |
+|---|---|
+| Reads | The converter's web socket on port 81, which says about once a second the slot chosen, the output, the scan lines and the filters |
+| `options.consoles` | Each console as `{ name, slot, input }`. `slot` is one character, as the converter's page names it: `A` to `Z`, `a` to `z`, `0` to `9` or one of `-._~()!*:,`. Save the profile of the console in that slot first, on the converter's own page |
+| `options.socket_port` | The port of the web socket, only when something forwards it elsewhere |
+| Writes | With the role operator, audited: `consoles_select` (`/slot/set`, then `/uc?3`), `consoles_set` (one request for a resolution; one toggle for the scan lines or a filter, sent only when the state says it is needed) and `consoles_restore` (`/gbs/restore-filters`, then `/uc?3`). It saves nothing in a slot, and never restarts or resets the converter |
+| Resolutions | `1080p`, `1024p`, `960p`, `720p`, `480p`, `downscale`, `passthrough`; the state also says `custom`, the slot's own profile. They can be chosen only while there is a picture |
+| Filters | `line_filter`, `peaking`, `step_response` |
+| When a change fails | The state read before it is put back, and the failure says whether that worked |
+| Never shows | Whether the slot has a profile for the console's signal: without one the firmware loads its own default and does not say so |
+| Never does | Switch the television's input: it names the one to choose |
+
+The device is small: one conversation with it at a time, each request with a limit of 4 seconds, and a change is waited for up to 8 seconds in what it says of itself. The server must be on a network that reaches it.
+
 ## immich
 
 One person's photo library on an Immich server, read only, written from Immich's [OpenAPI specification](https://api.immich.app/) at version 3.4.3 and tried against 4.0.1. `token_file` holds **that person's own** API key (Account settings, API keys) with the permissions `user.read`, `asset.read`, `asset.view`, `asset.statistics` and `album.read`, sent as `x-api-key`. `options.person` is the name of the person it belongs to, exactly as paapeOS knows them (an API token's `name`, or the name single sign-on gives): only a caller with that name ever sees it, operators included ([ADR 29](../adr/0029-studio.md)). One service per person; several are fine.
@@ -667,5 +688,6 @@ Not tried, and why:
 | `opnsense` | OPNsense is a firewall on FreeBSD with no container image: it needs a virtual machine or a device of its own |
 | `jellyfin` | Not run against a server yet; the parsers follow the API description of 12.4.0 |
 | `sunshine` | It needs a computer with a graphics card to stream and one that sleeps to wake; its answer is read as its source writes it |
+| `gbs-control` | It needs the converter and a console; its requests and its state are read as the firmware's source writes them |
 | `plex` | A Plex server answers only once an account at plex.tv has claimed it |
 | `tailscale` | It reads the API of a commercial service, which needs an account there |

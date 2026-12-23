@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The consoles of the house, through their video converter** ([#120](https://github.com/Mpaape/paapeos/issues/120), [ADR 61](docs/adr/0061-consoles-through-a-converter.md)): the Games section lists each console with **Select**, which loads its profile in the converter, and says which input to choose on the television. An operator can also change the resolution, the scan lines and the filters, or go back to what the slot was saved with; a change that fails is put back, and paapeOS says so. New adapter `gbs-control`, actions `consoles_select`, `consoles_set` and `consoles_restore`, `GET /api/v1/games/consoles` and the MCP tool `games_consoles`. The converter asks nobody to sign in, so only a private address is accepted ([the adapters reference](docs/reference/adapters.md#gbs-control)). Not yet tried with a real converter.
 - The Plex adapter lists the applications that can play (televisions, telephones, desktops) and can start a film or an episode on one of them, from where it was left ([#121](https://github.com/Mpaape/paapeos/issues/121)): it is the first adapter **Watch** works with. Not yet confirmed with a real server and player. The options `player_url` and `player_apps` say where players reach the server and which application to open ([the adapters reference](docs/reference/adapters.md#plex)).
 
 ### Changed
