@@ -972,9 +972,7 @@ fn signing_out_of_a_house_that_does_not_answer(
     assert_eq!(browser.evaluate(&kept), "null");
 
     // Who signs in next, on the way to the search, finds nothing written.
-    // Nothing is known of them yet, so the bar offers the games again.
     browser.go(RIGHT, "item-0-1");
-    browser.go(RIGHT, "item-0-2");
     browser.press(ENTER);
     eventually("the code before the search", || {
         let here = browser.evaluate("document.querySelector('.place.here').textContent");
@@ -1268,6 +1266,11 @@ fn the_games_and_the_requests_come_back_and_the_search_keeps_its_letters() {
             });
             down.store(true, Ordering::SeqCst);
             browser.press(ENTER);
+            browser.press(ENTER);
+            // Down the letters to the key that searches.
+            for row in 4..11 {
+                browser.go(DOWN, &format!("item-{row}-0"));
+            }
             browser.press(ENTER);
             let failed = browser.wait_for("the failure of the search", |document| {
                 document.contains("The server is not answering. (T-NET-000)")
