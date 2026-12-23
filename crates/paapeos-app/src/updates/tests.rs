@@ -1032,6 +1032,133 @@ fn seen_by_ana(updates: &Arc<Updates>, may: &str) -> crate::Service {
     house.viewed(&house.visible_to(&paapeos_core::access::Subject::person(&ana)))
 }
 
+/// The rule of the service that runs an item says who changes it, whatever
+/// their role, and the item's page offers exactly what would be accepted.
+#[tokio::test]
+async fn a_rule_says_who_updates_what_a_service_runs() {
+    use paapeos_core::access::Subject;
+    let world = World::new(&image("1.0.0", Some(A)));
+    let updates = world.updates(settings(true), None);
+    updates.scan().await.unwrap();
+    let rules = "[services.cluster.people]\n\
+         bo = \"operate\"\nvi = \"operate\"\nben = \"operate\"\n\
+         cy = \"read\"\ncia = \"read\"\nop = \"read\"\nzoe = \"none\"\n\
+         eva = { may = \"operate\", only = [\"media\"] }\n\
+         [apps.wiki.people]\nbo = \"operate\"\n";
+    let house = Arc::new(
+        crate::Service::new(
+            crate::Providers::default(),
+            Vec::new(),
+            Duration::from_secs(1),
+        )
+        .with_updates(updates.clone())
+        .with_access(toml::from_str(rules).unwrap()),
+    );
+    let item = site().to_string();
+    let elsewhere = item.replace("cluster", "edge");
+    assert_ne!(item, elsewhere);
+    let i18n = paapeos_core::presentation::i18n::I18n::load().unwrap();
+    let (role, forbidden) = (Some("role operator"), Some("[access]"));
+    for (name, as_, needs) in [
+        ("bo", Role::Member, None),
+        ("vi", Role::Viewer, None),
+        ("cy", Role::Member, role),
+        ("cia", Role::Viewer, role),
+        ("op", Role::Operator, forbidden),
+        ("eva", Role::Member, role),
+        ("di", Role::Member, role),
+        // Hidden is not there.
+        ("zoe", Role::Operator, Some("")),
+    ] {
+        let who = Principal {
+            name: name.into(),
+            role: as_,
+        };
+        let asker = paapeos_core::people::Asker::person(who.clone());
+        let view = house.viewed(&house.visible_to(&Subject::person(&who)));
+        let call = |id: &'static str, arguments: serde_json::Value| {
+            let request = serde_json::from_value(serde_json::json!({ "arguments": arguments }));
+            let (view, asker) = (&view, &asker);
+            async move {
+                view.call(asker, id, request.unwrap(), None, "en")
+                    .await
+                    .map_err(|error| error.body.needs.unwrap_or_default())
+            }
+        };
+        for (id, mut arguments) in [
+            ("updates_postpone", serde_json::json!({ "days": 1 })),
+            ("updates_postpone", serde_json::json!({ "days": 0 })),
+            ("updates_pin", serde_json::json!({ "pinned": true })),
+            ("updates_pin", serde_json::json!({ "pinned": false })),
+            ("updates_auto", serde_json::json!({ "auto": "rules" })),
+        ] {
+            arguments["item"] = item.clone().into();
+            let answer = call(id, arguments.clone()).await;
+            let what = format!("{name} {as_:?} {id}");
+            assert_eq!(answer.err().as_deref(), needs, "{what}");
+            // Neither what another service runs, nor the app of a rule: an
+            // app is changed by who administers the server.
+            if id == "updates_auto" && !as_.may_act() {
+                for other in [elsewhere.as_str(), "app:apps/hand/wiki"] {
+                    arguments["item"] = other.into();
+                    let refused = call(id, arguments.clone()).await.err();
+                    assert_eq!(refused.as_deref(), role, "{what} {other}");
+                }
+            }
+        }
+        for id in ["updates_scan", "updates_resume"] {
+            let refused = call(id, serde_json::json!({})).await.err();
+            assert_eq!(refused.is_some(), !as_.may_act(), "{name} {id}");
+        }
+        let tx = crate::screens::Texts {
+            i18n: &i18n,
+            lang: paapeos_core::presentation::i18n::Lang::En,
+            site: "lab",
+            adapters: &[],
+            caller: Some(&who),
+            asker: &asker,
+        };
+        let screen = view.updates_item_screen(&item, &tx).await.unwrap();
+        let screen = serde_json::to_string(&screen).unwrap();
+        let list = serde_json::to_string(&view.updates_screen(&tx).await).unwrap();
+        for button in [
+            "updates_apply",
+            "updates_postpone",
+            "updates_skip",
+            "updates_pin",
+            "updates_auto",
+        ] {
+            assert_eq!(screen.contains(button), needs.is_none(), "{name} {button}");
+        }
+        assert_eq!(list.contains("updates_apply"), needs.is_none(), "{name}");
+        assert_eq!(list.contains("updates_schedule"), as_.may_act(), "{name}");
+    }
+
+    // The change itself, by a member, and back.
+    let ben = Principal {
+        name: "ben".into(),
+        role: Role::Member,
+    };
+    let asker = paapeos_core::people::Asker::person(ben.clone());
+    let view = house.viewed(&house.visible_to(&Subject::person(&ben)));
+    for (id, version) in [
+        ("updates_apply", image("1.0.1", Some(B))),
+        ("updates_restore", image("1.0.0", Some(A))),
+    ] {
+        let request = serde_json::json!({ "arguments": { "item": item } });
+        let request = serde_json::from_value(request).unwrap();
+        view.call(&asker, id, request, None, "en").await.unwrap();
+        let run = until_ended(&updates).await;
+        assert_eq!(run.state, RunState::Succeeded, "{run:?}");
+        assert_eq!(world.lab.current(), version, "{id}");
+        updates.scan().await.unwrap();
+    }
+    let audit = world.audit().await;
+    assert!(audit
+        .iter()
+        .any(|event| event.action == "updates.apply" && event.actor == "ben"));
+}
+
 #[tokio::test]
 async fn an_item_of_a_hidden_service_is_neither_shown_nor_changed() {
     let world = World::new(&image("1.0.0", Some(A)));

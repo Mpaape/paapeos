@@ -3,7 +3,8 @@
 //! rolled out. paapeOS's own parts, the machines' packages and the installed
 //! apps, as items.
 
-use super::{refused, LabHealth};
+use super::{refused, By, LabHealth};
+use crate::actions::resource::service_of;
 use crate::apps::Apps;
 use paapeos_core::access::Level;
 use paapeos_core::apps::InstalledApp;
@@ -259,20 +260,37 @@ impl crate::Service {
         Ok(runs)
     }
 
+    /// Whether `actor` may change `item`: an image by the rule of the
+    /// service that runs it, when one names it for them, or by their role;
+    /// anything else by their role alone, where no rule keeps it from them.
+    pub(super) fn changes_item(&self, actor: &Principal, item: &ItemRef) -> bool {
+        match service_of(item) {
+            Some((id, capability)) => {
+                self.may_act_on(actor, &id, capability) == crate::access::Decision::Allowed
+            }
+            None => actor.role.may_act() && self.grants_item(item, Level::Operate),
+        }
+    }
+
     /// Refuses the change `action` of an item this caller is not granted to
-    /// operate, admitted and audited as the change itself would be.
+    /// operate, admitted and audited as the change itself would be; answers
+    /// who changes it. One whom only their role keeps from it is refused by
+    /// the change itself.
     ///
     /// # Errors
     ///
     /// The refusal: the one of an item that does not exist when it is hidden.
-    pub(crate) async fn may_update(
+    pub(crate) async fn may_update<'a>(
         &self,
-        actor: &Principal,
+        actor: &'a Principal,
         action: &str,
         item: &ItemRef,
-    ) -> Result<(), Refusal> {
+    ) -> Result<By<'a>, Refusal> {
         if self.grants_item(item, Level::Operate) {
-            return Ok(());
+            return Ok(By {
+                who: actor,
+                granted: self.changes_item(actor, item),
+            });
         }
         let refusal = if self.grants_item(item, Level::Read) {
             refused(
@@ -319,6 +337,7 @@ impl crate::Service {
                 &Err(refused(RefusalKind::Disabled, "updates are off")),
                 &[],
                 false,
+                false,
             ));
         };
         let audiences = self.audiences(tx.caller).await;
@@ -339,6 +358,8 @@ impl crate::Service {
             &status,
             &runs,
             updates.settings().apply,
+            tx.caller
+                .is_some_and(|caller| self.changes_item(caller, &item)),
         ))
     }
 }

@@ -13,7 +13,7 @@ use paapeos_core::updates::index::{EntryKind, Fit, Offer, Offers, PROJECT};
 use paapeos_core::updates::policy::When;
 use paapeos_core::updates::run::{Run, RunState};
 use paapeos_core::updates::view::{EntryView, IndexView, ItemStatus, Overview, Refusal};
-use paapeos_core::updates::{Coverage, Installed, ItemKind, Severity, Trust};
+use paapeos_core::updates::{Coverage, Installed, ItemKind, ItemRef, Severity, Trust};
 use serde_json::{json, Value};
 
 /// What to write to turn updates on, read-only.
@@ -175,6 +175,16 @@ fn headline(
 /// The blocks of the updates screen, without the screen around them.
 #[must_use]
 pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> Vec<Block> {
+    updates_blocks_by(tx, overview, &|_| may_act(tx))
+}
+
+/// [`updates_blocks`], with the button that updates an item only for those
+/// `acts` says the reader acts on (ADR 49).
+pub(crate) fn updates_blocks_by(
+    tx: &Texts<'_>,
+    overview: &Result<Overview, Refusal>,
+    acts: &dyn Fn(&ItemRef) -> bool,
+) -> Vec<Block> {
     let title = tx.t("updates.title");
     let overview = match overview {
         Ok(overview) => overview,
@@ -260,7 +270,9 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
             Column::text(tx.t("updates.col.when")),
             Column::number(tx.t("updates.col.fixes")),
         ];
-        if acting && overview.apply {
+        let applies =
+            overview.apply && (acting || pending.iter().any(|one| acts(&one.installed.item)));
+        if applies {
             columns.push(Column::text(tx.t("updates.col.action")));
         }
         let rows = pending
@@ -280,8 +292,8 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
                     },
                     Cell::text(status.fixes.len().to_string()),
                 ];
-                if acting && overview.apply {
-                    row.push(if status.appliable {
+                if applies {
+                    row.push(if status.appliable && acts(&status.installed.item) {
                         Cell::Command {
                             label: tx.t("updates.action.update"),
                             command: call(
@@ -877,13 +889,15 @@ fn run_state(tx: &Texts<'_>, state: RunState) -> Cell {
     }
 }
 
-/// One item in detail (`POST /api/v1/ui/open` with an updates item).
+/// One item in detail (`POST /api/v1/ui/open` with an updates item), with
+/// what can be done to it when the reader `acts` on it.
 #[must_use]
 pub fn item(
     tx: &Texts<'_>,
     status: &Result<ItemStatus, Refusal>,
     runs: &[Run],
     apply: bool,
+    acts: bool,
 ) -> Screen {
     let item_title = tx.t("updates.item");
     let status = match status {
@@ -1057,7 +1071,7 @@ pub fn item(
             });
         }
     }
-    if may_act(tx) {
+    if acts {
         let target = json!({"item": name});
         let mut actions = Vec::new();
         if apply && status.appliable && candidate.is_some() && status.fit == Fit::Fits {

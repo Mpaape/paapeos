@@ -1,8 +1,8 @@
 //! Applying: one run at a time, journaled before each step, checked
 //! after, put back when it got worse, resumed or undone after a restart.
 
-use super::{actions, refused, Updates, ACTOR, RUN_PREFIX};
-use paapeos_core::model::{AuditOutcome, Principal};
+use super::{actions, refused, By, Updates, ACTOR, RUN_PREFIX};
+use paapeos_core::model::AuditOutcome;
 use paapeos_core::updates::index::Fit;
 use paapeos_core::updates::policy::When;
 use paapeos_core::updates::run::{recover, Recovery, Run, RunState, Trigger};
@@ -505,15 +505,16 @@ impl Updates {
     /// another run going on.
     pub async fn apply_now(
         self: &Arc<Self>,
-        principal: &Principal,
+        by: impl Into<By<'_>>,
         item: &ItemRef,
     ) -> Result<Run, Refusal> {
-        self.audited(principal, actions::APPLY, &item.to_string(), true, async {
+        let by = by.into();
+        self.audited(by, actions::APPLY, &item.to_string(), true, async {
             let status = self.item(item).await?;
             let guard = self.run_lock.clone_lock()?;
             let this = self.clone();
             let trigger = Trigger::Person {
-                name: principal.name.clone(),
+                name: by.who.name.clone(),
             };
             let (tx, rx) = tokio::sync::oneshot::channel();
             tokio::spawn(async move {
@@ -606,56 +607,49 @@ impl Updates {
     /// or another run going on.
     pub async fn restore_now(
         self: &Arc<Self>,
-        principal: &Principal,
+        by: impl Into<By<'_>>,
         item: &ItemRef,
     ) -> Result<Run, Refusal> {
-        self.audited(
-            principal,
-            actions::RESTORE,
-            &item.to_string(),
-            true,
-            async {
-                let updater = self.updater_for(item);
-                if let Some(why) = updater.and_then(|updater| updater.never_returns()) {
-                    return Err(refused(RefusalKind::Conflict, why));
-                }
-                let last = self
-                    .runs(Some(item), 50)
-                    .await?
-                    .into_iter()
-                    .find(|r| r.state == RunState::Succeeded)
-                    .ok_or_else(|| {
-                        refused(RefusalKind::NotFound, "no update of it to return from")
-                    })?;
-                let mut status = self.item(item).await?;
-                status.fixes.clear();
-                if self.settings.managed_for(item).is_none() && self.updater_for(item).is_none() {
-                    return Err(refused(RefusalKind::Conflict, "nothing here can change it"));
-                }
-                let guard = self.run_lock.clone_lock()?;
-                // The version a person returned from is not offered again.
-                self.skip_version(item, &last.version).await?;
-                let run = self
-                    .new_run(
-                        &status,
-                        last.to.clone(),
-                        last.previous().to_string(),
-                        format!("back from {}", last.version),
-                        Trigger::Return {
-                            name: principal.name.clone(),
-                        },
-                        None,
-                    )
-                    .await?;
-                let this = self.clone();
-                let planned = run.clone();
-                tokio::spawn(async move {
-                    let _guard = guard;
-                    let _ = this.carry(&status, run).await;
-                });
-                Ok(planned)
-            },
-        )
+        let by = by.into();
+        self.audited(by, actions::RESTORE, &item.to_string(), true, async {
+            let updater = self.updater_for(item);
+            if let Some(why) = updater.and_then(|updater| updater.never_returns()) {
+                return Err(refused(RefusalKind::Conflict, why));
+            }
+            let last = self
+                .runs(Some(item), 50)
+                .await?
+                .into_iter()
+                .find(|r| r.state == RunState::Succeeded)
+                .ok_or_else(|| refused(RefusalKind::NotFound, "no update of it to return from"))?;
+            let mut status = self.item(item).await?;
+            status.fixes.clear();
+            if self.settings.managed_for(item).is_none() && self.updater_for(item).is_none() {
+                return Err(refused(RefusalKind::Conflict, "nothing here can change it"));
+            }
+            let guard = self.run_lock.clone_lock()?;
+            // The version a person returned from is not offered again.
+            self.skip_version(item, &last.version).await?;
+            let run = self
+                .new_run(
+                    &status,
+                    last.to.clone(),
+                    last.previous().to_string(),
+                    format!("back from {}", last.version),
+                    Trigger::Return {
+                        name: by.who.name.clone(),
+                    },
+                    None,
+                )
+                .await?;
+            let this = self.clone();
+            let planned = run.clone();
+            tokio::spawn(async move {
+                let _guard = guard;
+                let _ = this.carry(&status, run).await;
+            });
+            Ok(planned)
+        })
         .await
     }
 
