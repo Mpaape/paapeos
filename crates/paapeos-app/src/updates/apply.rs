@@ -405,26 +405,9 @@ impl Updates {
         // Where it still cannot, the item reads as changing, and this one is
         // not started.
         let _ = updater.finish(&item).await;
-        match updater.current(&item).await {
-            Ok(current) if ImageRef::same(&current, &run.from) => {}
-            Ok(current) => {
-                self.end(
-                    &mut run,
-                    RunState::Skipped,
-                    format!("it runs {current} now, not what was scanned: scan again"),
-                )
-                .await?;
-                return Ok(run);
-            }
-            Err(error) => {
-                self.end(
-                    &mut run,
-                    RunState::Skipped,
-                    format!("it cannot be read: {error}"),
-                )
-                .await?;
-                return Ok(run);
-            }
+        if let Err(why) = unchanged(updater.as_ref(), &run).await {
+            self.end(&mut run, RunState::Skipped, why).await?;
+            return Ok(run);
         }
         let before = match updater.health(&item).await {
             Ok(health) if health.healthy() || returning => health,
@@ -463,7 +446,15 @@ impl Updates {
                 Some(snapshots) => {
                     self.journal(&mut run, RunState::Snapshotting).await?;
                     match snapshots.snapshot(&item, &run.id).await {
-                        Ok(name) => run.snapshot = Some(name),
+                        Ok(name) => {
+                            run.snapshot = Some(name);
+                            // It can take minutes: what somebody changed
+                            // since is not written over.
+                            if let Err(why) = unchanged(updater.as_ref(), &run).await {
+                                self.end(&mut run, RunState::Skipped, why).await?;
+                                return Ok(run);
+                            }
+                        }
                         // The owner said it may go without one.
                         Err(error) if may_go_without => {
                             run.detail = Some(format!("no snapshot was taken: {error}"));
@@ -868,6 +859,18 @@ impl Updates {
             }
         }
         drop(guard);
+    }
+}
+
+/// Whether the item of `run` still runs what the run starts from; else why
+/// not.
+async fn unchanged(updater: &dyn Updater, run: &Run) -> Result<(), String> {
+    match updater.current(&run.item).await {
+        Ok(current) if ImageRef::same(&current, &run.from) => Ok(()),
+        Ok(current) => Err(format!(
+            "it runs {current} now, not what was scanned: scan again"
+        )),
+        Err(error) => Err(format!("it cannot be read: {error}")),
     }
 }
 

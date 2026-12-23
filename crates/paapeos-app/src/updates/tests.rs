@@ -230,6 +230,21 @@ impl Snapshots for Takes {
     }
 }
 
+/// Somebody else changes what runs while the snapshot is taken.
+struct Meanwhile(Arc<Lab>, String);
+
+#[async_trait]
+impl Snapshots for Meanwhile {
+    fn can(&self, _: &ItemRef) -> bool {
+        true
+    }
+
+    async fn snapshot(&self, _: &ItemRef, _: &str) -> ProviderResult<String> {
+        *self.0.current.lock().unwrap() = self.1.clone();
+        Ok("data-1".into())
+    }
+}
+
 struct Failing;
 
 #[async_trait]
@@ -619,6 +634,22 @@ async fn a_stateful_item_changes_only_after_its_snapshot() {
             state == RunState::Failed
         );
     }
+}
+
+#[tokio::test]
+async fn what_changed_while_the_snapshot_was_taken_is_not_written_over() {
+    let mut world = World::new(&image("1.0.0", Some(A)));
+    world.lab.traits.lock().unwrap().stateful = true;
+    let theirs = image("2.0.0", Some(C));
+    world.snapshots = vec![Arc::new(Meanwhile(world.lab.clone(), theirs.clone()))];
+    let updates = world.updates(settings(true), None);
+    updates.scan().await.unwrap();
+    updates.apply_now(&operator(), &site()).await.unwrap();
+    let run = until_ended(&updates).await;
+    assert_eq!(run.state, RunState::Skipped, "{run:?}");
+    assert!(run.detail.unwrap().contains("not what was scanned"));
+    assert!(world.lab.applied.lock().unwrap().is_empty());
+    assert_eq!(world.lab.current(), theirs);
 }
 
 #[tokio::test]
