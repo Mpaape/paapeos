@@ -226,8 +226,7 @@ impl Service {
         if holder(&actor.name) == holder(&television.principal.name) {
             // A device approved by them (`ana/phone`) is them, whatever its
             // role; an issued credential (`bot`) is no device of anybody's.
-            let theirs =
-                asker.kind == Some(ActorKind::Client) && holder(&actor.name) != actor.name;
+            let theirs = asker.kind == Some(ActorKind::Client) && holder(&actor.name) != actor.name;
             return theirs || asker.is_person() || actor.role != Role::Viewer;
         }
         let resource = Resource::Television(&television.device);
