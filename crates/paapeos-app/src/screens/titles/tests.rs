@@ -261,8 +261,11 @@ async fn the_home_opens_with_what_was_being_watched_then_each_shelf_in_order() {
             ("Just arrived", CardStyle::Shelf),
             ("Series at home", CardStyle::Shelf),
             ("Films", CardStyle::Shelf),
+            // The way to the search, under the shelves.
+            ("", CardStyle::Row),
         ]
     );
+    assert_eq!(names(sets[5].2), ["Search a film or a series"]);
     let hero = &sets[0].2[0];
     assert_eq!(hero.title, "A Series");
     assert_eq!(

@@ -494,6 +494,7 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                     CardStyle::Feature => "feature",
                     CardStyle::Shelf => "posters slide",
                     CardStyle::Still => "grid slide",
+                    CardStyle::Row => "grid rows",
                     _ => "grid",
                 }) {
                     @for item in cards {
@@ -501,7 +502,9 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                             CardStyle::Poster | CardStyle::Shelf => { (poster(item)) },
                             CardStyle::Panel => { (panel(cx, item)) },
                             CardStyle::Alert => { (alert(item)) },
-                            CardStyle::Feature | CardStyle::Still => { (watched(item)) },
+                            CardStyle::Feature | CardStyle::Still | CardStyle::Row => {
+                                (watched(item))
+                            },
                             _ => { (panel(cx, item)) },
                         }
                     }
@@ -1078,6 +1081,7 @@ mod tests {
             caller: &caller,
             sections: &sections,
             titles: false,
+            requests: false,
         };
         run(&cx)
     }

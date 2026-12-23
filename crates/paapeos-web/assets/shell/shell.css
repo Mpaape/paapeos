@@ -597,6 +597,54 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .scr:has(>.blk>.c-feature>div.card) .tw:has(thead th:empty) .confirm{line-height:1.4}
 .mapp .scr:has(>.blk>.c-feature>div.card) .tw:has(thead th:empty) th{flex:1 0 auto}
 .cmt{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink2s);width:100%}.cmt .bar{flex:1;width:auto;min-width:0}
+/* ---------- requests of films and series (ADR 64): rows, a search bar, and
+   the titles to ask for as cards. ---------- */
+/* A row: the small picture, or the drawn tile of its state, and its words. */
+.c-row{display:flex;flex-direction:column;gap:8px}
+.c-row .card{display:grid;grid-template-columns:60px minmax(0,1fr) auto;align-content:center;column-gap:14px;row-gap:3px;padding:12px;min-height:84px;border-radius:calc(15px*var(--r,1))}
+.c-row .card>*{grid-column:2;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.c-row .card>.ci,.c-row .card:not(:has(.ci))::before{grid-column:1;grid-row:1/span 6;align-self:center;width:60px;height:90px;max-height:none;margin:0;object-fit:cover;border-radius:calc(10px*var(--r,1))}
+.c-row .card:not(:has(.ci))::before{content:"⌕";display:grid;place-items:center;height:60px;background:var(--fill);color:var(--link);font-size:26px}
+.c-row .card:has(.cmt):not(:has(.ci))::before,.c-row .card[data-kind=media_requests]:not(:has(.ci))::before{content:"↓"}
+.c-row .card:has(.p-up):not(:has(.ci))::before{content:"✓"}
+.c-row .card:has(.p-degraded):not(:has(.ci))::before{content:"⚠\FE0E";color:var(--warn)}
+.c-row .ct{grid-row:1;font-size:16px}
+.c-row .cs,.c-row .pill{grid-row:2;justify-self:start}
+.c-row .cs~.pill{grid-row:auto}
+.c-row .cs{color:var(--ink);font-weight:650;font-size:14.5px}
+.c-row .card[data-kind] .cs{color:var(--ink2s);font-weight:400}
+.c-row .pill{white-space:normal;font-weight:400;font-size:14px;color:var(--ink2s)}
+.c-row .pill i{display:none}
+.c-row .pill.p-degraded{color:var(--warn);font-weight:700}
+.c-row .cmt{display:contents}
+.c-row .cmt>span:first-child{grid-column:2;grid-row:2;justify-self:end;font-size:13px;color:var(--ink2s)}
+.c-row .cmt .bar{grid-column:2/-1;grid-row:3;width:100%;height:6px}
+.c-row button.card::after{content:"";grid-column:3;grid-row:1/span 6;align-self:center;width:8px;height:8px;border:solid var(--link);border-width:2px 2px 0 0;transform:rotate(45deg);margin-right:4px}
+/* A search of one box: the box and its button side by side. */
+.frm:has(input[name=q]):not(:has(select)){flex-direction:row;flex-wrap:wrap;align-items:flex-end}
+.frm:has(input[name=q]):not(:has(select))>.fl{flex:1;min-width:0}
+.frm:has(input[name=q]):not(:has(select))>.acts{margin:0}
+/* The titles to ask for: a table of the search that names no columns, each
+   row a card, which turns into the question when its button is pressed. */
+#os .scr:has(input[name=q]) .tw:has(td>.tags){background:none;overflow:visible}
+.scr:has(input[name=q]) .tw:has(td>.tags) :is(table,tbody){display:block}
+.scr:has(input[name=q]) .tw:has(td>.tags) thead{display:none}
+.scr:has(input[name=q]) .tw:has(td>.tags) tr{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;margin-bottom:8px;padding:14px 16px;border-radius:calc(15px*var(--r,1));background:var(--fill)}
+.scr:has(input[name=q]) .tw:has(td>.tags) :is(th,td){display:block;padding:0;box-shadow:none;font-size:15px;text-align:left}
+.scr:has(input[name=q]) .tw:has(td>.tags) th{grid-column:1;font-size:16px;font-weight:700}
+.scr:has(input[name=q]) .tw:has(td>.tags) td:nth-child(2){grid-column:1}
+.scr:has(input[name=q]) .tw:has(td>.tags) td:nth-child(3){grid-column:1/-1;margin-top:8px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.scr:has(input[name=q]) .tw:has(td>.tags) td:nth-child(4){grid-column:2;grid-row:1/span 2;align-self:center}
+.scr:has(input[name=q]) .tw:has(td>.tags) .tag{padding:0;background:none;font-size:13px;color:var(--ink2s)}
+.scr:has(input[name=q]) .tw:has(td>.tags) tr:has(.confirm)>:is(th,td):not(:last-child){display:none}
+.scr:has(input[name=q]) .tw:has(td>.tags) tr:has(.confirm)>td:last-child{grid-column:1/-1;grid-row:auto}
+.scr:has(input[name=q]) .tw tr:has(.confirm)>td:last-child>.btn{display:none}
+.scr:has(input[name=q]) .tw .confirm{margin:0;padding:0;background:none;box-shadow:none;max-width:none}
+.scr:has(input[name=q]) .tw .confirm .cq{font-size:17px;font-weight:700}
+.scr:has(input[name=q]) .tw .confirm .note{display:none}
+.scr:has(input[name=q]) .tw .confirm .btn.danger{background:var(--acc);color:var(--on-acc)}
+/* The way out comes first, the answer that asks after it. */
+.scr:has(input[name=q]) .tw .confirm .acts{flex-direction:row-reverse;justify-content:flex-end}
 .cw{display:flex;flex-direction:column;gap:4px}
 .notice p{max-width:40em}
 .notice.t-failed>p:first-of-type{font-weight:650}

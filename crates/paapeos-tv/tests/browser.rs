@@ -624,8 +624,9 @@ impl Browser {
     /// paapeOS's other clients, nor how it is made.
     fn homely(&mut self) {
         let words = self.evaluate("document.body.innerText + ' ' + document.title");
+        let said = but_the_address(&words);
         for gone in GONE {
-            assert!(!words.contains(gone), "{gone}: {words}");
+            assert!(!said.contains(gone), "{gone}: {words}");
         }
         let address = words.contains("127.0.0.1");
         let its_place = self.evaluate("document.documentElement.dataset.place") == "this-tv";
@@ -763,6 +764,24 @@ fn tools() -> Option<(String, String)> {
         return None;
     };
     Some((dist, chromium))
+}
+
+/// What the page says without the house's address, whose port is any number
+/// and may hold one of the words that must be gone.
+fn but_the_address(words: &str) -> String {
+    let Some(start) = words.find("http://127.0.0.1:") else {
+        return words.to_owned();
+    };
+    let rest = &words[start..];
+    let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    format!("{}{}", &words[..start], &rest[end..])
+}
+
+#[test]
+fn the_port_of_the_house_is_no_word_of_the_page() {
+    let page = "Name of this TV\n\nhttp://127.0.0.1:44045\nEnglish 404";
+    assert_eq!(but_the_address(page), "Name of this TV\n\n\nEnglish 404");
+    assert_eq!(but_the_address("Home"), "Home");
 }
 
 /// Words no place of the application says.

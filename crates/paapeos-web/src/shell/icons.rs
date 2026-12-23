@@ -274,6 +274,10 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "launcher" => {
             r##"<circle cx="6" cy="6" r="2.15" fill="#e5503c"/><circle cx="12" cy="6" r="2.15" fill="#e08e0b"/><circle cx="18" cy="6" r="2.15" fill="#0b8079"/><circle cx="6" cy="12" r="2.15" fill="#2a6fe0"/><circle cx="12" cy="12" r="2.15" fill="#6a4de0"/><circle cx="18" cy="12" r="2.15" fill="#d83a5a"/><circle cx="6" cy="18" r="2.15" fill="#48525c"/><circle cx="12" cy="18" r="2.15" fill="#39b8b0"/><circle cx="18" cy="18" r="2.15" fill="#f2a31b"/>"##
         }
+        // The requests of films and series, in the colours of the media.
+        "requests" => {
+            r#"<rect class="a" x="3" y="5" width="18" height="14" rx="3"/><path class="k" d="M12 8v7M9 12.4l3 3 3-3"/>"#
+        }
         "search" => {
             r##"<circle cx="10.6" cy="10.6" r="6.2" fill="#39b8b0" opacity=".3"/><circle cx="10.6" cy="10.6" r="6.2" fill="none" stroke="#22303a" stroke-width="2.5"/><path d="m15.3 15.3 4.7 4.7" stroke="#22303a" stroke-width="2.8" stroke-linecap="round"/>"##
         }
@@ -288,7 +292,7 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         }
     };
     let canonical: &'static str = match canonical {
-        "media" => "media",
+        "media" | "requests" => "media",
         "code" => "code",
         "agents" => "agents",
         "infra" => "infra",

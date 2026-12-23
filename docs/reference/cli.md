@@ -529,7 +529,7 @@ paapeos games --playable --offset 30
 
 `paapeos games televisions` lists the televisions you may send a game to, with the id of each. Send one with `paapeos actions run games_send source=ID television=ID` and `game=N` of a library or `app=N` of a computer: the television asks on its screen first, and `--wait` prints what became of it.
 
-`paapeos games` also lists the consoles behind a video converter ([adapter](adapters.md#gbs-control)), with the input to choose on the television. An operator chooses one and changes how it is drawn with actions: `paapeos actions run consoles_select converter=converter console=console-1`, `paapeos actions run consoles_set converter=converter setting=scanlines value=on` and `paapeos actions run consoles_restore converter=converter`.
+`paapeos games` also lists the consoles behind a video converter ([adapter](adapters.md#gbs-control)), with the input to choose on the television. An operator chooses one and changes how it is drawn with actions: `paapeos actions run consoles_select converter=converter console=console-1`, `paapeos actions run consoles_set converter=converter setting=scanlines value=on` and `paapeos actions run consoles_restore converter=converter`. The last two ask first, since the picture changes for whoever is watching; `--yes` skips the question.
 
 ### `paapeos projects [list|show]`
 

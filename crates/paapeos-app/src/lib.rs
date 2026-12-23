@@ -1951,7 +1951,10 @@ impl Service {
         match module {
             Module::Overview => screens::overview(tx, &self.overview().await),
             Module::Apps => screens::apps(tx, &self.apps().await),
-            Module::Media => screens::media(tx, &self.media().await),
+            Module::Media => {
+                let (media, followed) = tokio::join!(self.media(), self.followed_by_source(tx));
+                screens::media(tx, &media, &followed)
+            }
             Module::Code => screens::code(tx, &self.code().await),
             Module::Agents => screens::agents(tx, &self.agents().await),
             Module::Infra => {
