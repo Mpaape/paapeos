@@ -569,12 +569,16 @@ async fn whoever_asked_is_told_how_it_ends_and_others_what_they_chose() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(listener, hook).await });
+    let secrets = TempDir::new("requests-hook");
+    let secret = secrets.path().join("hmac");
+    std::fs::write(&secret, "a-secret-of-the-hook").unwrap();
     let house = House::start_with(
         "requests-told",
         &format!(
             "[comms]\nenabled = true\n[comms.channels.hook]\nadapter = \"webhook\"\n\
              url = \"http://127.0.0.1:{port}/hook\"\nallow_private = true\nallow_http = true\n\
-             [[comms.routes]]\nkinds = [\"notice\"]\nchannels = [\"hook\"]\n"
+             secret_file = {}\n[[comms.routes]]\nkinds = [\"notice\"]\nchannels = [\"hook\"]\n",
+            toml_string(&secret.display().to_string())
         ),
     )
     .await;
