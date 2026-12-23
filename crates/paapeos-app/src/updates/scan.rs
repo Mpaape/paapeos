@@ -2,7 +2,7 @@
 
 use super::{indexes, Looked, Updates, SCAN_KEY};
 use paapeos_core::updates::index::Fit;
-use paapeos_core::updates::packages::PackageReport;
+use paapeos_core::updates::packages::{Package, PackageReport};
 use paapeos_core::updates::policy::{Candidate, Decision, When, Why};
 use paapeos_core::updates::ports::PackageQuery;
 use paapeos_core::updates::slots;
@@ -68,6 +68,21 @@ impl Pass {
             entry.detail.get_or_insert(clean(&detail));
         }
     }
+}
+
+/// The advisories affecting what a report holds.
+struct Affecting {
+    advisories: Vec<Advisory>,
+    /// Why they are not all there may be, when they are not.
+    lacks: Option<String>,
+    /// Whether they are all there are for the system's own packages,
+    /// whatever is missing of its libraries.
+    system: bool,
+}
+
+/// The name advisories know a package by: distributions name the source one.
+fn known_as(package: &Package) -> &str {
+    package.source.as_ref().unwrap_or(&package.name)
 }
 
 impl Updates {
@@ -233,20 +248,19 @@ impl Updates {
         }
     }
 
-    /// The advisories affecting the packages of `report` and, when they are
-    /// not all there may be, why; or why they could not be told.
+    /// The advisories affecting the packages of `report`, or why they could
+    /// not be told.
     async fn affecting(
         &self,
         pass: &mut Pass,
         report: &PackageReport,
-    ) -> Result<(Vec<Advisory>, Option<String>), Coverage> {
+    ) -> Result<Affecting, Coverage> {
         if !self.settings.sources.osv {
             return Err(Coverage::NotChecked);
         }
         let Some(source) = &self.adapters.advisories else {
             return Err(Coverage::NotChecked);
         };
-        // Advisories of distributions name source packages.
         let mut seen = BTreeSet::new();
         let queries: Vec<PackageQuery> = report
             .packages
@@ -254,7 +268,7 @@ impl Updates {
             .map(|p| PackageQuery {
                 os: report.os.clone(),
                 ecosystem: p.ecosystem,
-                name: p.source.clone().unwrap_or_else(|| p.name.clone()),
+                name: known_as(p).to_string(),
                 version: p.version.clone(),
             })
             // An image of Node's repeats the same library many times over.
@@ -283,13 +297,23 @@ impl Updates {
                 if !answers.iter().flatten().all(|f| f.complete) {
                     lacks.push("the advisory source had more than one scan reads".to_string());
                 }
+                let system = !report.format.is_empty()
+                    && queries
+                        .iter()
+                        .zip(&answers)
+                        .filter(|(query, _)| query.ecosystem.is_none())
+                        .all(|(_, answer)| answer.as_ref().is_some_and(|f| f.complete));
                 let mut found: Vec<Advisory> = Vec::new();
                 for advisory in answers.into_iter().flatten().flat_map(|f| f.advisories) {
                     if !found.iter().any(|a| a.id == advisory.id) {
                         found.push(advisory);
                     }
                 }
-                Ok((found, (!lacks.is_empty()).then(|| lacks.join("; "))))
+                Ok(Affecting {
+                    advisories: found,
+                    lacks: (!lacks.is_empty()).then(|| lacks.join("; ")),
+                    system,
+                })
             }
             Err(error) => {
                 pass.note("osv", Err(error.to_string()));
@@ -398,29 +422,46 @@ impl Updates {
                     };
                     return status;
                 };
+                // The packages only the system has.
+                let mut system: BTreeSet<String> = BTreeSet::new();
                 let now = match self.image_packages(pass, image, &digest).await {
-                    Ok(report) => self.affecting(pass, &report).await,
+                    Ok(report) => {
+                        let (own, libraries): (Vec<_>, Vec<_>) =
+                            report.packages.iter().partition(|p| p.ecosystem.is_none());
+                        system.extend(own.into_iter().map(|p| known_as(p).to_string()));
+                        for library in libraries {
+                            system.remove(known_as(library));
+                        }
+                        self.affecting(pass, &report).await
+                    }
                     Err(coverage) => Err(coverage),
                 };
                 match now {
-                    Ok((advisories, lacks)) => {
-                        status.coverage = self.checked(SCOPE_LIBRARIES, lacks);
-                        status.advisories = advisories;
+                    Ok(found) => {
+                        status.coverage = self.checked(SCOPE_LIBRARIES, found.lacks);
+                        status.advisories = found.advisories;
                     }
                     Err(coverage) => status.coverage = coverage,
                 }
-                // Which of them the candidate fixes: its own advisories.
-                if let (Some(candidate), true) = (&status.candidate, status.coverage.checked()) {
+                // Which of them the candidate fixes: those it does not have. A
+                // library that was not read in it may still be there, but that
+                // says nothing against its system's packages.
+                if let (Some(candidate), false) = (&status.candidate, status.advisories.is_empty())
+                {
                     if let Ok(target) = candidate.target.parse::<ImageRef>() {
                         if let Some(new_digest) = target.digest.clone() {
                             if let Ok(report) =
                                 self.image_packages(pass, &target, &new_digest).await
                             {
-                                if let Ok((after, None)) = self.affecting(pass, &report).await {
+                                if let Ok(after) = self.affecting(pass, &report).await {
                                     status.fixes = status
                                         .advisories
                                         .iter()
-                                        .filter(|a| !after.iter().any(|b| b.id == a.id))
+                                        .filter(|a| {
+                                            after.lacks.is_none()
+                                                || (after.system && system.contains(&a.package))
+                                        })
+                                        .filter(|a| !after.advisories.iter().any(|b| b.id == a.id))
                                         .map(|a| a.name().to_string())
                                         .collect();
                                 }
@@ -431,9 +472,9 @@ impl Updates {
             }
             Installed::Packages(report) => {
                 match self.affecting(pass, report).await {
-                    Ok((advisories, lacks)) => {
-                        status.coverage = self.checked("os_packages", lacks);
-                        status.advisories = advisories;
+                    Ok(found) => {
+                        status.coverage = self.checked("os_packages", found.lacks);
+                        status.advisories = found.advisories;
                     }
                     Err(coverage) => status.coverage = coverage,
                 }
