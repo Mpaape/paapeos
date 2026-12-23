@@ -131,7 +131,7 @@ languages, an `icon` name and, for a built-in one, its `module`.
 ## 5. Draw a screen
 
 A screen is a title and blocks: `hero`, `table`, `cards`, `notice`, `form`,
-`log`. Table cells are `text`, `code`, `link`, `status`, `meter`, `tags`,
+`log`, `chart`. Table cells are `text`, `code`, `link`, `status`, `meter`, `tags`,
 `warning`, `command`, `open`, `trend` or `empty`.
 
 - **Unknown is normal.** Every enum the server sends has an `Unknown`
