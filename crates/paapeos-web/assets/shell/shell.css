@@ -634,7 +634,7 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .c-news .pill.p-degraded i::before{content:"⚠\FE0E";display:block;font:18px/18px system-ui;text-align:center;color:var(--warn)}
 .c-news button.card::after{content:"";grid-column:3;grid-row:1/span 2;align-self:center;width:8px;height:8px;border:solid var(--link);border-width:2px 2px 0 0;transform:rotate(45deg);margin-right:4px}
 .blk:has(>.c-news)>:is(h2,h3,h4){font-size:13px;color:var(--ink2s)}
-.scr:has(.c-news) .blk:has(>.frm:not(:has(.fl))){display:none}
+.scr:has(.c-news) .frm:not(:has(.fl)){display:none}
 /* Yes or no: the words at the left, both answers at the right. */
 .fl:has(>.seg){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:20px;row-gap:0}
 .fl>.lb{font-weight:700;align-self:end}

@@ -100,7 +100,10 @@ async fn only_a_topic_whose_events_they_could_read_may_be_chosen() {
         .into_iter()
         .map(|one| one.0)
         .collect();
-    assert_eq!(names, ["health", "actions", "apps", "tasks", "attention"]);
+    assert_eq!(names, ["attention", "health", "tasks", "apps", "actions"]);
+    for topic in TOPICS {
+        assert!(ASKED.contains(&topic), "{topic} is never asked about");
+    }
 
     // What nobody knows is refused with the topics there are.
     let subject = Subject::person(bo.asker.principal().unwrap());

@@ -1350,6 +1350,14 @@ fn walk_choices(browser: &mut Browser, base: &str) {
             true,
             "a subject without its two answers"
         );
+        // What is shown is read already, so nothing asks to mark it.
+        assert_eq!(
+            browser.eval(
+                "[...document.querySelectorAll('#wins .btn')].filter(b => b.offsetParent).length"
+            ),
+            1,
+            "a button beside the one that saves"
+        );
         browser.click(
             "the answer yes",
             &format!("#wins .frm .seg input[name='{topic}'][value='yes']"),

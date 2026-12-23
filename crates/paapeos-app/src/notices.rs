@@ -24,6 +24,16 @@ mod tests;
 /// How many notifications the place shows, the newest.
 const SHOWN: usize = 30;
 
+/// The topics that are not an app's, in the order the place asks about them.
+const ASKED: [Topic; TOPICS.len()] = [
+    Topic::Media,
+    Topic::Attention,
+    Topic::Health,
+    Topic::Tasks,
+    Topic::Apps,
+    Topic::Actions,
+];
+
 /// Whether `asker` is a device approved with a code: a program with a name of
 /// its own, `<person>/<name>`, and so with notifications of its own (ADR 42).
 #[must_use]
@@ -163,7 +173,7 @@ impl Service {
         let listed = notifier.list_for(subject, &owner, false, SHOWN).await;
         let mut choices = Vec::new();
         if let Ok(told) = notifier.subscriptions(&owner).await {
-            for topic in TOPICS {
+            for topic in ASKED {
                 if self
                     .may_follow(tx.asker, subject, &topic)
                     .await
