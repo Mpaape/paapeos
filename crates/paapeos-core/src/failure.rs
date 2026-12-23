@@ -328,14 +328,12 @@ fn cut(text: &str, max: usize) -> String {
     short[..end].trim_end().to_string()
 }
 
-/// A place's name: one lowercase word, `-` and `_` inside. No digits (an
-/// id), no capitals and no spaces (a title).
+/// A place's name: one lowercase word, `_` inside. No digits (an id), no
+/// capitals and no spaces (a title).
 fn is_place(text: &str) -> bool {
     text.len() <= PLACE_MAX
         && text.starts_with(|c: char| c.is_ascii_lowercase())
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || matches!(b, b'-' | b'_'))
+        && text.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
 }
 
 /// A line of a source file: `app.rs:120`, or with the folders from its
@@ -748,7 +746,15 @@ mod tests {
 
     #[test]
     fn failure_a_title_or_an_id_is_no_place_even_without_quotes() {
-        for wrong in ["A Great Film", "Great", "title-4821", "", "a.b", "título"] {
+        for wrong in [
+            "A Great Film",
+            "Great",
+            "title-4821",
+            "sign-in",
+            "",
+            "a.b",
+            "título",
+        ] {
             let mut dirty = report();
             dirty.place = wrong.to_string();
             assert_eq!(dirty.cleaned().place, REMOVED, "{wrong}");
