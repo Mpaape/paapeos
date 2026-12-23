@@ -1,0 +1,49 @@
+{
+  "MediaContainer": {
+    "size": 3,
+    "allowSync": false,
+    "identifier": "com.plexapp.plugins.library",
+    "mediaTagPrefix": "/system/bundle/media/flags/",
+    "mediaTagVersion": 1700000000,
+    "key": "800",
+    "parentTitle": "A Series",
+    "viewGroup": "season",
+    "Metadata": [
+      {
+        "leafCount": 10,
+        "thumb": "/library/metadata/800/thumb/1766000000",
+        "viewedLeafCount": 7,
+        "key": "/library/metadata/800/allLeaves",
+        "title": "All episodes"
+      },
+      {
+        "ratingKey": "801",
+        "key": "/library/metadata/801/children",
+        "parentRatingKey": "800",
+        "type": "season",
+        "title": "Season 1",
+        "parentTitle": "A Series",
+        "index": 1,
+        "thumb": "/library/metadata/801/thumb/1766000000",
+        "art": "/library/metadata/800/art/1766000000",
+        "leafCount": 6,
+        "viewedLeafCount": 6,
+        "addedAt": 1760000000
+      },
+      {
+        "ratingKey": "802",
+        "key": "/library/metadata/802/children",
+        "parentRatingKey": "800",
+        "type": "season",
+        "title": "Season 2",
+        "parentTitle": "A Series",
+        "index": 2,
+        "thumb": "/library/metadata/802/thumb/1766000000",
+        "art": "/library/metadata/800/art/1766000000",
+        "leafCount": 4,
+        "viewedLeafCount": 1,
+        "addedAt": 1760000000
+      }
+    ]
+  }
+}

@@ -254,6 +254,7 @@ impl Visible {
             access: sourced.network(&all.access, C::Access, Level::Read),
             firewalls: sourced.network(&all.firewalls, C::Firewall, Level::Read),
             issuers: sourced.network(&all.issuers, C::Certificates, Level::Read),
+            renewers: sourced.network(&all.renewers, C::Certificates, Level::Operate),
             routes: sourced.network(&all.routes, C::Routes, Level::Read),
             enforcers: sourced.network(&all.enforcers, C::Cluster, Level::Operate),
             // paapeOS's own, of no service.
@@ -453,6 +454,7 @@ impl Service {
         // As in `providers`, every field on purpose.
         Service {
             providers: visible.providers(&root.providers),
+            pictures: root.pictures.clone(),
             services: visible.registry(&root.services),
             declared_apps: open,
             declared_agents,
@@ -462,6 +464,7 @@ impl Service {
             media_request_sessions: root.media_request_sessions.clone(),
             watches: root.watches.clone(),
             watch_wait: root.watch_wait,
+            opens: root.opens.clone(),
             health_history: root.health_history.clone(),
             retention: root.retention,
             network: root.network.clone(),
@@ -481,6 +484,7 @@ impl Service {
             operations: root.operations.clone(),
             follow: root.follow,
             wakes: root.wakes.clone(),
+            subtitle_asks: root.subtitle_asks.clone(),
             apps: root.apps.as_ref().map(|apps| {
                 if visible.rules_apps() {
                     Arc::new(apps.viewed(visible))

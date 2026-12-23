@@ -490,7 +490,9 @@ impl Updater for Stuck {
     async fn current(&self, item: &ItemRef) -> ProviderResult<String> {
         self.0.current(item).await
     }
-    async fn apply(&self, _: &ItemRef, _: &str) -> ProviderResult<()> {
+    async fn apply(&self, item: &ItemRef, _: &str) -> ProviderResult<()> {
+        let machine = self.0.machine(item).await?.machine;
+        self.0.pool.begin_maintenance(&machine).await.unwrap();
         Err(ProviderError::Invalid("no".into()))
     }
     async fn health(&self, item: &ItemRef) -> ProviderResult<ItemHealth> {
@@ -520,6 +522,19 @@ async fn a_drain_that_could_not_be_lifted_is_told() {
     let detail = run.detail.unwrap();
     assert!(detail.contains("the change was refused"), "{detail}");
     assert!(detail.contains("what it held is still held"), "{detail}");
+    assert!(nas_agent.drained(&server).await);
+
+    // Once the store answers again, the next run takes it from there, and
+    // the machine works again after it.
+    let server = lab.server(PATIENT);
+    nas_agent.say(&server, Some(packages(1)), None).await;
+    apply(&server).await.unwrap();
+    let run = nas_agent.asked(&server).await;
+    let done = Some((run.as_str(), MaintenanceState::Done, None));
+    nas_agent.say(&server, Some(packages(0)), done).await;
+    let run = ended(&server).await;
+    assert_eq!(run.state, RunState::Succeeded, "{run:?}");
+    assert!(!nas_agent.drained(&server).await);
 }
 
 /// Runs `work` as one server that then stops dead, with what it had going.

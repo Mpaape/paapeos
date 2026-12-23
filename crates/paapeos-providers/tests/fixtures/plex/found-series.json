@@ -1,0 +1,16 @@
+{
+  "MediaContainer": {
+    "size": 1,
+    "librarySectionID": 2,
+    "Metadata": [
+      {
+        "ratingKey": "800",
+        "type": "show",
+        "title": "A Film",
+        "year": 2024,
+        "guid": "plex://show/000000000000000000000800",
+        "Guid": [ { "id": "tmdb://95479" }, { "id": "tvdb://377543" } ]
+      }
+    ]
+  }
+}

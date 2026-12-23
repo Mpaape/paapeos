@@ -209,7 +209,7 @@ impl Default for Nights {
 pub struct Sources {
     /// Ask the images' registries for newer tags and digests.
     pub registries: bool,
-    /// Read the packages in images' layers (downloads the layers).
+    /// Read the packages and libraries in images' layers (downloads them).
     pub image_contents: bool,
     /// Ask OSV.dev which advisories affect the packages found.
     pub osv: bool,

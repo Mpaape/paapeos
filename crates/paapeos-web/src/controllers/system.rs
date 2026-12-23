@@ -92,6 +92,7 @@ pub(crate) async fn tv_asset(Path(name): Path<String>) -> Response {
 
     let (file, kind) = match name.as_str() {
         "index.html" => ("index.html", "text/html; charset=utf-8"),
+        "archivo.woff2" => ("archivo.woff2", "font/woff2"),
         "night-city.png" => ("night-city.png", "image/png"),
         "tv.css" => ("tv.css", "text/css; charset=utf-8"),
         "paapeos_tv.js" => ("paapeos_tv.js", "text/javascript; charset=utf-8"),
@@ -120,7 +121,7 @@ pub(crate) async fn tv_asset(Path(name): Path<String>) -> Response {
         .headers_mut()
         .insert(CONTENT_TYPE, axum::http::HeaderValue::from_static(kind));
     response.headers_mut().insert(CONTENT_SECURITY_POLICY, axum::http::HeaderValue::from_static(
-        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
     ));
     response
 }
@@ -156,13 +157,24 @@ pub(crate) async fn manifest(State(state): State<Shared>) -> Response {
             "icons": [{ "src": "/assets/icon-192.png", "sizes": "192x192", "type": "image/png" }],
         })
     };
+    let shell = state.server.shell;
+    // The shortcuts are pages of the operator, and the manifest is the same
+    // file for everybody: with the shell on there are none.
+    let shortcuts: Vec<serde_json::Value> = if shell {
+        Vec::new()
+    } else {
+        use paapeos_core::model::Module;
+        [Module::Infra, Module::Monitoring, Module::Apps]
+            .map(shortcut)
+            .to_vec()
+    };
     let manifest = serde_json::json!({
         "id": "/",
         "name": title,
         "short_name": short,
         "description": i18n.t(lang, "app.description"),
         "lang": lang.code(),
-        "start_url": "/",
+        "start_url": if shell { "/shell" } else { "/" },
         "scope": "/",
         "display": "standalone",
         "orientation": "any",
@@ -175,11 +187,7 @@ pub(crate) async fn manifest(State(state): State<Shared>) -> Response {
             { "src": "/assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
             { "src": "/assets/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
         ],
-        "shortcuts": [
-            shortcut(paapeos_core::model::Module::Infra),
-            shortcut(paapeos_core::model::Module::Monitoring),
-            shortcut(paapeos_core::model::Module::Apps),
-        ],
+        "shortcuts": shortcuts,
     });
     (
         [

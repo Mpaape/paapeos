@@ -148,9 +148,11 @@ The rules that matter most:
   handed out waits for the machine to confirm (`cancelling`), and ends
   `cancel_uncertain` if the machine is never heard from again.
 - **Inputs are immutable.** A task's inputs are a bundle named by its
-  SHA-256 or a git commit by its full id. The agent checks them before it
-  asks to start, and refuses on a mismatch, which fails the task: the same
-  content would be fetched anywhere.
+  SHA-256 or a git commit by its full id. A bundle is read from the
+  machine's bundle directory or downloaded from the server, which serves it
+  only to a machine whose current attempt names it. The agent checks every
+  input before it asks to start, and refuses on a mismatch, which fails the
+  task: the same content would be fetched anywhere.
 - **Outputs belong to attempts.** Output is kept per attempt, bounded per
   task, and redacted of sensitive values on a best-effort basis.
 - **So do artifacts.** A task may name a directory of its scratch space

@@ -1,0 +1,98 @@
+{
+  "MediaContainer": {
+    "size": 7,
+    "Server": [
+      {
+        "name": "Living room",
+        "host": "192.0.2.40",
+        "address": "192.0.2.40",
+        "port": 32400,
+        "machineIdentifier": "tv0living0room",
+        "version": "5.90.0",
+        "protocol": "plex",
+        "product": "Plex for Samsung",
+        "deviceClass": "tv",
+        "protocolVersion": "2",
+        "protocolCapabilities": "timeline,playback,navigation,playqueues,provider-playback"
+      },
+      {
+        "name": "Bedroom",
+        "host": "192.0.2.41",
+        "address": "192.0.2.41",
+        "port": 32500,
+        "machineIdentifier": "b3f1c2d4e5a60718-com-plexapp-android",
+        "version": "10.20.0",
+        "protocol": "plex",
+        "product": "Plex for Android (TV)",
+        "deviceClass": "stb",
+        "protocolVersion": "1",
+        "protocolCapabilities": "timeline,playback,navigation,mirror,playqueues,provider-playback"
+      },
+      {
+        "name": "Telephone",
+        "host": "192.0.2.42",
+        "address": "192.0.2.42",
+        "port": 32500,
+        "machineIdentifier": "0918273645abcdef-com-plexapp-android",
+        "version": "10.20.0",
+        "protocol": "plex",
+        "product": "Plex for Android (Mobile)",
+        "deviceClass": "phone",
+        "protocolVersion": "1",
+        "protocolCapabilities": "timeline,playback,navigation,mirror,playqueues,provider-playback"
+      },
+      {
+        "name": "HTPC",
+        "host": "127.0.0.1",
+        "address": "127.0.0.1",
+        "port": 32400,
+        "machineIdentifier": "htpc0study",
+        "version": "1.50.1.4014-17b646cd",
+        "protocol": "plex",
+        "product": "Plex HTPC for Windows",
+        "deviceClass": "pc",
+        "protocolVersion": "2",
+        "protocolCapabilities": "timeline,playback,navigation,playqueues,provider-playback"
+      },
+      {
+        "name": "HTPC",
+        "host": "192.0.2.10",
+        "address": "192.0.2.10",
+        "port": 32400,
+        "machineIdentifier": "htpc0study",
+        "version": "1.50.1.4014-17b646cd",
+        "protocol": "plex",
+        "product": "Plex HTPC for Windows",
+        "deviceClass": "pc",
+        "protocolVersion": "2",
+        "protocolCapabilities": "timeline,playback,navigation,playqueues,provider-playback"
+      },
+      {
+        "name": "Kitchen",
+        "host": "192.0.2.43",
+        "address": "192.0.2.43",
+        "port": 32400,
+        "machineIdentifier": "lg0kitchen",
+        "version": "5.90.0",
+        "protocol": "plex",
+        "product": "Plex for LG",
+        "deviceClass": "tv",
+        "protocolVersion": "2",
+        "protocolCapabilities": "timeline,navigation"
+      },
+      {
+        "name": "Speakers",
+        "host": "192.0.2.44",
+        "address": "192.0.2.44",
+        "port": 32500,
+        "machineIdentifier": "amp0speakers",
+        "version": "4.12.0",
+        "protocol": "plex",
+        "product": "Plexamp",
+        "deviceClass": "pc",
+        "protocolVersion": "1",
+        "protocolCapabilities": "timeline,playback,playqueues,provider-playback"
+      }
+    ]
+  }
+}

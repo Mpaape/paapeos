@@ -7,9 +7,13 @@ use paapeos_core::async_trait;
 use paapeos_core::model::Role;
 use paapeos_core::ports::{ManualClock, ProviderError, ProviderResult, StateStore};
 use paapeos_core::updates::policy::Why;
+use paapeos_core::updates::ports::{Found, PackageQuery};
 use paapeos_core::updates::run::{RunState, Trigger};
 use paapeos_core::updates::version::ChangeClass;
-use paapeos_core::updates::{ImageRef, Installed, InstalledItem, ItemHealth, Snapshots, Traits};
+use paapeos_core::updates::{
+    Advisories, Advisory, Coverage, ImageContents, ImageRef, Installed, InstalledItem, ItemHealth,
+    Severity, Snapshots, Traits,
+};
 use paapeos_store::MemoryStore;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1070,9 +1074,13 @@ async fn an_images_contents_are_read_once_per_digest_and_forgotten_when_unused()
         "a second scan, even by a restarted server, reads nothing again"
     );
     *world.lab.current.lock().unwrap() = image("2.0.0", Some(C));
+    // What an earlier reader kept of an image is not what this one reads.
+    let old = format!("updates.contents/{C}");
+    world.store.put(&old, b"{}".to_vec()).await.unwrap();
     make().scan().await.unwrap();
+    assert_eq!(*contents.reads.lock().unwrap(), [A, C]);
     let kept = world.store.keys("updates.contents/").await.unwrap();
-    assert_eq!(kept, [format!("updates.contents/{C}")]);
+    assert_eq!(kept, [format!("updates.contents/v2/{C}")]);
 }
 
 /// The view of `ana` of a server whose updates are `updates`, where she is
@@ -1148,4 +1156,94 @@ async fn an_item_of_a_hidden_service_is_neither_shown_nor_changed() {
     let whole = seen_by_ana(&updates, "operate");
     assert_eq!(whole.updates_runs(None, None, 10).await.unwrap().len(), 1);
     assert!(whole.may_update(&operator(), "x", &site()).await.is_ok());
+}
+
+/// Images of a system with `openssl` and a library, of which the newer one
+/// has a file that was not read.
+struct PartlyRead;
+
+#[async_trait]
+impl ImageContents for PartlyRead {
+    async fn packages(
+        &self,
+        _: &ImageRef,
+        digest: &str,
+    ) -> Result<paapeos_core::updates::packages::PackageReport, Coverage> {
+        use paapeos_core::updates::packages::{Ecosystem, Package, PackageReport};
+        let newer = digest != A;
+        let package = |name: &str, ecosystem| Package {
+            name: name.into(),
+            version: if newer { "2" } else { "1" }.into(),
+            source: None,
+            ecosystem,
+        };
+        Ok(PackageReport {
+            format: "dpkg".into(),
+            packages: vec![
+                package("openssl", None),
+                package("left-pad", Some(Ecosystem::Node)),
+            ],
+            unread: newer.then(|| "1 file(s) not read".into()),
+            ..PackageReport::default()
+        })
+    }
+}
+
+/// Knows an advisory on version 1 of everything.
+struct OldIsVulnerable;
+
+#[async_trait]
+impl Advisories for OldIsVulnerable {
+    async fn affecting(&self, queries: &[PackageQuery]) -> ProviderResult<Vec<Option<Found>>> {
+        let advisory = |q: &PackageQuery| Advisory {
+            id: format!("TEST-{}", q.name),
+            package: q.name.clone(),
+            aliases: Vec::new(),
+            summary: String::new(),
+            severity: Severity::High,
+            fixed: Vec::new(),
+            url: None,
+            exploited: None,
+            epss: None,
+        };
+        Ok(queries
+            .iter()
+            .map(|q| {
+                Some(Found {
+                    advisories: (q.version == "1")
+                        .then(|| advisory(q))
+                        .into_iter()
+                        .collect(),
+                    complete: true,
+                })
+            })
+            .collect())
+    }
+}
+
+#[tokio::test]
+async fn a_file_not_read_does_not_hide_what_an_update_fixes_in_the_system() {
+    let world = World::new(&image("1.0.0", Some(A)));
+    let mut wanted = settings(false);
+    wanted.sources.image_contents = true;
+    wanted.sources.osv = true;
+    let updates = Updates::new(
+        wanted,
+        Adapters {
+            inventories: vec![("cluster".into(), world.lab.clone() as Arc<dyn Inventory>)],
+            registry: Some(world.lab.clone()),
+            contents: Some(Arc::new(PartlyRead)),
+            advisories: Some(Arc::new(OldIsVulnerable)),
+            ..Adapters::default()
+        },
+        world.store.clone(),
+        world.store.clone(),
+        world.clock.clone(),
+    );
+    updates.scan().await.unwrap();
+    let overview = updates.overview().await.unwrap();
+    let status = &overview.scan.unwrap().items[0];
+    assert_eq!(status.advisories.len(), 2);
+    // The library may still be in the file that was not read.
+    assert_eq!(status.fixes, ["TEST-openssl"]);
 }
