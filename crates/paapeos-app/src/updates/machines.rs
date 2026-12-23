@@ -20,6 +20,11 @@ fn unreachable(error: PoolError) -> ProviderError {
     ProviderError::Unreachable(format!("the pool: {error}"))
 }
 
+/// What a machine that is being emptied, and was not asked yet, runs, as far
+/// as its run goes: neither what it ran nor what it is to become, whatever a
+/// person did to it meanwhile.
+const NOT_ASKED: &str = "not asked for its security updates yet";
+
 /// What `report` still says against a run that ended: security updates
 /// pending, or nobody knows. Nothing when nothing waits.
 fn left(report: Option<&PackageReport>) -> Option<String> {
@@ -77,11 +82,13 @@ impl Updater for MachineUpdater {
 
     /// Once the machine was asked, what it is asked to become: a server that
     /// starts again then watches the run instead of taking it for undone.
+    /// Before that nothing was changed, and the run is to end.
     async fn current(&self, item: &ItemRef) -> ProviderResult<String> {
         let id = self.machine(item).await?.machine.id;
         let ask = self.pool.maintenance(id).await.map_err(unreachable)?;
-        if ask.is_some_and(|ask| ask.asked) {
-            return Ok(NOTHING_WAITS.to_string());
+        if let Some(ask) = ask {
+            let now = if ask.asked { NOTHING_WAITS } else { NOT_ASKED };
+            return Ok(now.to_string());
         }
         match self.pool.package_report(id).await {
             Some(report) => Ok(report.runs().to_string()),
