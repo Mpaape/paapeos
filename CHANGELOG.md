@@ -60,6 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The visual shell shows what was asked of it**: a new device's configuration and the code that enrols a phone are shown, with their QR code and a copy button; a button says the action's own sentence and, for one still under way, goes to its place all the same; an open window is read again by itself, so what a button or somebody else changed shows without opening it again; pausing a DNS filter or removing a record asks with what it does; a long form has its headings and chooses nothing by itself; a notification of a finished task opens the task. On the classic pages a button that leads nowhere else comes back to the page it was on. Screens no longer send you to a command for what they have a button for.
 - `paapeos tasks run --timeout` limits the task only. It was also taken for the time limit of each request, and `--timeout` given before `tasks` was taken for the task's.
 - `paapeos login --ca-cert` remembers the authority: the commands that follow no longer fail against a server with a certificate authority of its own.
 - A hot phone that misses one reading of its battery is no longer taken for a cool one: its agent reports the last temperature for three samples more ([#70](https://github.com/Mpaape/paapeos/issues/70)).

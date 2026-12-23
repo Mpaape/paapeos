@@ -951,3 +951,73 @@ async fn an_agent_sends_a_restart_again_with_its_key_and_asks_what_became_of_it(
     assert_eq!(events["result"]["isError"], false, "{events}");
     assert!(events["result"]["structuredContent"]["next"].is_u64());
 }
+
+#[tokio::test]
+async fn a_command_with_a_place_goes_there_while_it_still_runs() {
+    use paapeos_core::model::Module;
+    use paapeos_core::presentation::ui::{Command, Target};
+    let lab = lab("token");
+    let restart = Command::call("restart_workload", serde_json::from_str(RESTART).unwrap()).then(
+        Target::Module {
+            module: Module::Infra,
+        },
+    );
+    let json = serde_json::to_string(&restart).unwrap();
+    let cookie = sign_in(&lab, OPERATOR).await;
+    let csrf = csrf_in(
+        &call(&lab, "GET", "/infra", &[("cookie", &cookie)], "")
+            .await
+            .body,
+    );
+    let form = format!("csrf={csrf}&command={}", crate::routes::query_value(&json));
+    let urlencoded = ("content-type", "application/x-www-form-urlencoded");
+    let went = call(
+        &lab,
+        "POST",
+        "/actions/command",
+        &[("cookie", &cookie), urlencoded],
+        &form,
+    )
+    .await;
+    assert_eq!(went.status, StatusCode::SEE_OTHER, "{}", went.body);
+    assert_eq!(went.headers[header::LOCATION], "/infra?said=running");
+    let shown = call(
+        &lab,
+        "GET",
+        "/infra?said=running",
+        &[("cookie", &cookie)],
+        "",
+    )
+    .await;
+    assert!(
+        shown.body.contains("It is still under way."),
+        "{}",
+        shown.body
+    );
+    // Said once: the page loads itself again without the word.
+    assert!(!shown.body.contains("said=running"), "{}", shown.body);
+    let unknown = call(&lab, "GET", "/infra?said=hello", &[("cookie", &cookie)], "").await;
+    assert_eq!(unknown.status, StatusCode::OK);
+    assert!(!unknown.body.contains("banner said") && !unknown.body.contains("hello"));
+
+    let lab = self::lab("token");
+    let answer = call(
+        &lab,
+        "POST",
+        "/api/v1/commands",
+        &[
+            ("authorization", &bearer(OPERATOR)),
+            ("content-type", "application/json"),
+        ],
+        &serde_json::json!({ "command": restart }).to_string(),
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    let answer = answer.json();
+    assert_eq!(answer["outcome"], "done");
+    assert_eq!(answer["target"]["module"], "infra");
+    assert_eq!(
+        answer["message"],
+        "the cluster accepted the restart: waiting for every replica to be ready"
+    );
+}

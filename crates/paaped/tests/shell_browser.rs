@@ -1119,6 +1119,215 @@ fn walk_member(browser: &mut Browser, base: &str, size: &str, phone: bool, own: 
     browser.nothing_went_wrong(&format!("{size}: search"));
 }
 
+/// The window of `open`, asked of the shell as its icon would.
+fn open_window(browser: &mut Browser, open: &str) {
+    let open = serde_json::to_string(open).expect("a string");
+    browser.eval(&format!(
+        "window.paapeosShell.open({open}, document.querySelector('[data-open=' + JSON.stringify({open}) + ']'))"
+    ));
+}
+
+/// What the shell asks of the server itself, from the page.
+fn ask(browser: &mut Browser, method: &str, path: &str, body: &str) -> serde_json::Value {
+    browser.eval(&format!(
+        "window.paapeosShell.api('{method}', '{path}', {body}).then(r => r.body)"
+    ))
+}
+
+/// A secret with its code, a form's headings, a window kept true and a form
+/// left alone, a network action's question, a notice that leads to its task,
+/// and the page as the desktop application opens it.
+fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    ask(
+        browser,
+        "PUT",
+        "/api/v1/notifications/subscriptions",
+        "{topics: ['tasks']}",
+    );
+
+    // The code that enrols a phone: shown, with its picture and its copy.
+    open_window(browser, "place:enrolment_form");
+    browser.click("creating the code", "#wins .wb form button[type='submit']");
+    browser.wait_for(
+        "the secret's picture and its copy button",
+        "document.querySelector('#wins .wb .secret .qrc svg path') && document.querySelector('#wins .wb .secret .acts button') && document.querySelector('#wins .wb .secret pre').textContent !== ''",
+    );
+    browser.shot("blocks-secret");
+    browser.nothing_went_wrong("the secret");
+
+    // A form's groups have their headings; what is typed stays.
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    open_window(browser, "place:task_form");
+    browser.wait_for(
+        "the headings of the form",
+        "document.querySelectorAll('#wins .wb .frm fieldset legend').length > 1",
+    );
+    browser.shot("blocks-form");
+    browser.eval("document.querySelector('#wins .wb .frm input[type=text]').focus()");
+    browser.type_text("being typed");
+
+    // A window left open shows what changed behind it once it comes back.
+    open_window(browser, "module:pool");
+    browser.wait_for(
+        "the pool's machines and when they were read",
+        "document.querySelector('#wins .win.on .wb td button') && !document.querySelector('#wins .win.on .foot').hidden",
+    );
+    let buttons = "[...document.querySelectorAll('#wins .win.on .wb td button')].map(b => b.textContent).join()";
+    let before = browser.eval(buttons);
+    let machine = ask(browser, "GET", "/api/v1/pool/machines", "undefined");
+    let first = &machine["machines"][0];
+    let id = first["id"]
+        .as_u64()
+        .or_else(|| first["machine"]["id"].as_u64())
+        .unwrap_or_else(|| panic!("a machine's id: {machine}"));
+    let drain = format!("/api/v1/pool/machines/{id}/drain");
+    ask(browser, "POST", &drain, "{drain: true}");
+    // Older than the shell takes for fresh.
+    std::thread::sleep(Duration::from_secs(16));
+    browser.click("the form's icon", "#dock .di[data-key='place:task_form']");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(
+        browser.eval("[...document.querySelectorAll('#wins .win.on .frm input')].some(i => i.value === 'being typed')"),
+        true,
+        "a form being typed in was replaced"
+    );
+    browser.click("the pool's icon", "#dock .di[data-key='m:pool']");
+    browser.wait_for(
+        "the change made behind the window",
+        &format!("{buttons} !== {before}"),
+    );
+    ask(browser, "POST", &drain, "{drain: false}");
+    browser.shot("blocks-reread");
+    browser.nothing_went_wrong("a window read again");
+
+    // Pausing a filter asks with what it does.
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval("window.paapeosShell.go({kind: 'network_filter', source: 'dns-filter'}, null)");
+    browser.wait_for(
+        "the filter's buttons",
+        "document.querySelector('#wins .wb td button')",
+    );
+    browser.eval("document.querySelector('#wins .wb td button').click()");
+    browser.wait_for(
+        "the question with its consequence",
+        "document.querySelector('#wins .wb .confirm .cq').textContent.startsWith(window.paapeosShell.T.net.pause_filtering.split('{')[0])",
+    );
+    browser.nothing_went_wrong("a network action's question");
+
+    // A finished task's notice opens the task.
+    let list = ask(browser, "GET", "/api/v1/tasks", "undefined");
+    let first = list["tasks"]
+        .as_array()
+        .and_then(|tasks| tasks.last())
+        .and_then(|task| task["id"].as_u64())
+        .unwrap_or_else(|| panic!("a task: {list}"));
+    let detail = ask(
+        browser,
+        "GET",
+        &format!("/api/v1/tasks/{first}"),
+        "undefined",
+    );
+    let task = &detail["task"];
+    let request = serde_json::json!({
+        "name": "walk-notice",
+        "kind": task["kind"],
+        "profile": task["profile"],
+        "spec": task["spec"],
+        "requirements": task["requirements"],
+    });
+    let sent = ask(browser, "POST", "/api/v1/tasks", &request.to_string());
+    // Both the lab's task and this one: the bell is read once, when opened.
+    let second = sent["task"]["id"].as_u64().or_else(|| sent["id"].as_u64());
+    let second = second.unwrap_or_else(|| panic!("the task sent: {sent}"));
+    eventually("the notice of the finished task", || {
+        let told = ask(
+            browser,
+            "GET",
+            "/api/v1/notifications?limit=20",
+            "undefined",
+        );
+        told["notifications"]
+            .as_array()?
+            .iter()
+            .any(|n| n["event"]["kind"] == "task_finished" && n["event"]["task"] == second)
+            .then_some(())
+    });
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.click("the bell", "#b-bell");
+    // In the reader's language, whatever the browser's is.
+    let notice = format!(
+        "[...document.querySelectorAll('#layers button.n')].find(b => b.querySelector('.tx').textContent.startsWith(window.paapeosShell.T.task_finished.replace('{{task}}', '{second}')))"
+    );
+    browser.wait_for("a notice that leads to its task", &notice);
+    browser.shot("blocks-notices");
+    browser.eval(&format!("{notice}.click()"));
+    browser.wait_for(
+        "the task's window",
+        "document.querySelector('#wins .wb .scr') && document.querySelector('#wins .wb').textContent.includes('walk-notice')",
+    );
+    browser.nothing_went_wrong("a notice that leads somewhere");
+
+    walk_as_a_program(browser, base, token);
+}
+
+/// The page opened as the desktop application's proxy does: a bearer
+/// credential and no cookie.
+fn walk_as_a_program(browser: &mut Browser, base: &str, token: &str) {
+    browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+    browser.call(
+        "Network.setBypassServiceWorker",
+        serde_json::json!({"bypass": true}),
+    );
+    browser.call(
+        "Network.setExtraHTTPHeaders",
+        serde_json::json!({"headers": {"Authorization": format!("Bearer {token}")}}),
+    );
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.wait_for(
+        "the page of a program",
+        "document.querySelector('meta[name=\"paapeos-bearer\"]')",
+    );
+    open_window(browser, "section:home");
+    let switch = "[...document.querySelectorAll('#wins .wb td button')].find(b => (b.getAttribute('aria-label') || '').endsWith('Kitchen light'))";
+    browser.wait_for("a light's button", switch);
+    browser.eval(&format!("{switch}.click()"));
+    // It ran where the person is: a sentence, and no notice over the window.
+    browser.wait_for(
+        "what the command said",
+        "document.querySelector('#toast.on') && document.querySelector('#toast').textContent !== ''",
+    );
+    browser.wait_for(
+        "the same window",
+        "document.querySelector('#wins .wb td button') && !document.querySelector('#wins .wb .notice.t-good')",
+    );
+    browser.nothing_went_wrong("a command of a page without a cookie");
+
+    // With neither a session nor a credential, nothing is sent.
+    let sent = "performance.getEntriesByType('resource').filter(e => e.name.endsWith('/api/v1/commands')).length";
+    let before = browser.eval(sent);
+    browser.eval("window.paapeosShell.bearer = false; window.paapeosShell.csrf = ''; document.querySelector('#toast').textContent = ''");
+    browser.eval(&format!("{switch}.click()"));
+    browser.wait_for(
+        "the refusal to send",
+        "document.querySelector('#toast').textContent !== ''",
+    );
+    assert_eq!(browser.eval(sent), before, "a command was sent");
+    browser.call(
+        "Network.setExtraHTTPHeaders",
+        serde_json::json!({"headers": {}}),
+    );
+    browser.call(
+        "Network.setBypassServiceWorker",
+        serde_json::json!({"bypass": false}),
+    );
+}
+
 #[test]
 fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
@@ -1154,6 +1363,8 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
             walk(&mut browser, &lab.url, &name, phone);
         }
     }
+    browser.emulate(1440, 900, false, false);
+    walk_blocks(&mut browser, &lab.url, &lab.token);
 }
 
 /// What the tab holds of an invitation.

@@ -696,6 +696,12 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry(
         "POST",
+        "/api/v1/qr",
+        "command",
+        Tui::Gap("a terminal shows the text of a secret; it has no picture to draw"),
+    ),
+    entry(
+        "POST",
         "/api/v1/commands",
         "command",
         Tui::Gap("the terminal interface runs the restart with its own dialog; any other command of a screen runs with paapeos command"),
