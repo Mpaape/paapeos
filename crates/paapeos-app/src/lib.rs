@@ -1752,13 +1752,9 @@ impl Service {
                 let data = self.network().await;
                 let mut screen = screens::network(tx, &data);
                 // The buttons are on the rows of the filters.
-                let may_act = self.may_act_on_network(tx.caller)
-                    && data
-                        .filters
-                        .iter()
-                        .all(|filter| self.operates(&filter.id, Capability::DnsFilter));
+                let acts = |id: &str| self.may_act_on_network(tx.caller, id, Capability::DnsFilter);
                 let mut blocks =
-                    screens::network::services(tx, &data.filters, &data.access, may_act);
+                    screens::network::services_by(tx, &data.filters, &data.access, &acts);
                 let alone = blocks.is_empty();
                 blocks.extend(screens::network::firewall::blocks(
                     tx,

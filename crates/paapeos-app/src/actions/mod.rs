@@ -1033,6 +1033,7 @@ impl Service {
             .into());
         }
         let confirmed = request.confirm;
+        let decision = self.network_decision(actor, &request.action);
         let event = self
             .network_act(actor, request)
             .await
@@ -1051,10 +1052,12 @@ impl Service {
             AuditOutcome::Succeeded => ran(OperationState::Succeeded, None),
             AuditOutcome::Failed(reason) => ran(OperationState::Failed, Some(reason.clone())),
             AuditOutcome::Refused(reason) => {
-                let body = if !actor.role.may_act() {
+                let body = if decision == Decision::ByRole {
                     ErrorBody::new(ErrorKind::Forbidden, reason.clone()).needs("role operator")
                 } else if !confirmed {
                     ErrorBody::new(ErrorKind::Invalid, reason.clone()).needs("confirm")
+                } else if decision == Decision::ByRule {
+                    ErrorBody::new(ErrorKind::Forbidden, reason.clone()).needs("[access]")
                 } else {
                     ErrorBody::new(ErrorKind::Invalid, reason.clone()).needs("action")
                 };
