@@ -31,8 +31,8 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `hangar` | models (and its download queue) | required | optional, bearer | – | unknown |
 | `forgejo` | code, projects | required | optional, `Authorization: token` | `repositories`, `decision_label` | own |
 | `github` | projects | optional (`https://api.github.com`) | optional, `Authorization: Bearer` | `repositories` (required), `decision_label` | own |
-| `plex` | media | required | **required**, `X-Plex-Token` | `player_url`, `player_apps` | own |
-| `jellyfin` | media | required | **required**, `Authorization: MediaBrowser Token` (an API key) | `user`, `player_apps` | own |
+| `plex` | media | required | **required**, `X-Plex-Token` | `player_url`, `player_apps`, `public_url` | own |
+| `jellyfin` | media | required | **required**, `Authorization: MediaBrowser Token` (an API key) | `user`, `player_apps`, `public_url` | own |
 | `sonarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
 | `radarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
 | `qbittorrent` | downloads | required | optional, the password (needs `username`) | `username` | shared |
@@ -476,6 +476,7 @@ Projects on [GitHub](https://docs.github.com/en/rest), through its REST API (ver
 | `token_file` | **Required.** The Plex token, sent as `X-Plex-Token` to the server only, never in an address and never to a player |
 | `player_url` | Where **players** reach the server, which the command tells them: `http://` or `https://`, a host and a port, without a path. The service's `url` when absent; set it when that is a name only paapeOS resolves, `localhost`, or has a path |
 | `player_apps` | The application to open on a kind of device, as `"tizen=<id>,android-tv=<id>"`; the platforms are `tizen`, `android-tv`, `android`, `webos` and `desktop`. It replaces the defaults of the platforms it names |
+| `public_url` | The address **people** open the server at, `http://` or `https://`. With it, the [page of a title](../how-to/watch-on-another-device.md) has a link **Open in** the server: `<public_url>/web/index.html#!/server/<machineIdentifier>/details?key=%2Flibrary%2Fmetadata%2F<item>`, with the identifier read once from `GET /identity`. The form is the one [python-plexapi](https://github.com/pkkid/python-plexapi/blob/master/plexapi/server.py) builds (`_buildWebURL`); it has not been tried against a server. Without it there is no link: the service's `url` may be an address only paapeOS reaches |
 
 A film starts on a player with a **temporary token** the server makes for it: it has the access of the token in `token_file`, is valid for up to 48 hours and ends when the server restarts. When the server makes none, the command carries none and the player uses its own sign-in.
 
@@ -505,6 +506,7 @@ The defaults of `player_apps`, each found in two independent public sources. Nei
 | Confirms that it plays | Yes: `GET /Sessions` must show the player with the title as its `NowPlayingItem`, or an episode of the season or series asked |
 | `player_apps` | The application to open on a kind of device, as `"tizen=<id>,android-tv=<id>"`; the platforms are `tizen`, `android-tv`, `android`, `webos` and `desktop`. It replaces the defaults of the platforms it names |
 | Playing here | paapeOS does not play this server's files itself: it has the title played in Jellyfin's application |
+| `public_url` | The address **people** open the server at, `http://` or `https://`. With it, the [page of a title](../how-to/watch-on-another-device.md) has a link **Open in** the server: `<public_url>/web/index.html#/details?id=<item>&serverId=<ServerId>`, the form [jellyfin-web](https://github.com/jellyfin/jellyfin-web/blob/v10.9.11/src/components/router/appRouter.js) writes; it has not been tried in a browser against a server. Without it there is no link |
 | Versions | Jellyfin 10.9 or later: before it the catalogue's addresses were others. On 12.4 an API key counts items without naming a user |
 
 The defaults of `player_apps`, each found in two public sources:
