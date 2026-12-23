@@ -15,7 +15,8 @@ front end draws it. Why the contract exists is in
 > app sends as untrusted data; see [the app manifest and protocol](app-manifest.md).
 > Of the commands on this page an app may send one, a `call` of its own declared
 > actions, and the core writes its label and its question
-> ([buttons of an app](app-manifest.md#buttons)).
+> ([buttons of an app](app-manifest.md#buttons)). It may send a `form` for one
+> too, and the core writes its fields ([forms of an app](app-manifest.md#forms)).
 >
 > **Added after 0.9, not released yet:** the `form` and `log` blocks, the
 > `open` cell, `Card::target`, the `Target`, `Field`, `FieldKind`, `Choice`,
@@ -275,7 +276,10 @@ adapters provide the capability, the line reads
 Fields a person fills in, and a button that sends them: a `Command` whose
 arguments the fields are. The kernel only puts a form on a screen built for
 a caller who may carry the command out; the server reads the fields back,
-checks every one again and audits the command.
+checks every one again and audits the command. When the command is a `call` with
+a `confirm`, the button asks that question and the answer sends the form. A page
+sends its own `csrf` and `command` before the fields, and a request with a second
+one of either is refused.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -332,7 +336,7 @@ English (shortened):
 | Front end | Drawing |
 |---|---|
 | Web | `<section class="shelf">`, `<h2>` title, note, then `<form class="form" method="post" action="/actions/command">` with two hidden inputs, `csrf` (the session's token) and `command` (the command as JSON), and the fields. Consecutive fields with the same `group` are a `<fieldset>` with that `<legend>`. Each field has its `<label for>`; its hint and error are tied to the control with `aria-describedby`, and a field with an error has `aria-invalid="true"`. `error` is a `p.notice-inline.failed` with `role="alert"` above the fields. When the command has a `confirm`, the button opens it as a question (`<details>`) with the button that sends inside. Without a session (a token-only client) the form is a link to sign in. |
-| Text and TUI | Not drawn in this build: the CLI has its own commands for what the pool's forms do (`paapeos pool enroll`, `paapeos tasks run`). |
+| Text and TUI | A form of an app: its heading, its note and the `paapeos actions run` that asks for the same, which asks the question. Other forms are not drawn in this build: the CLI has its own commands for what the pool's do (`paapeos pool enroll`, `paapeos tasks run`). |
 
 The web sends what the person typed, field by field, as
 `application/x-www-form-urlencoded`, together with `csrf` and `command`;
@@ -680,6 +684,7 @@ never writes a route.
 | `study_review` | `deck: u64`, `card: u64?` | Reviewing: the next due card's front; with `card`, its answer and the grades. | `/study/decks/{deck}/review[?card=]` |
 | `game_library` | `search: String?`, `platform: String?`, `favourites: bool`, `playable: bool`, `offset: u64?` | The games of the libraries that match, for whom the Games section is shown to ([ADR 50](../adr/0050-playing-games.md)). | `/games/library[?search=&platform=&favourites=true&playable=true&offset=]` |
 | `converter` | `converter: String` | One video converter, for whom the Games section is shown to: what it says of itself, its consoles and, for an operator, its settings ([ADR 61](../adr/0061-consoles-through-a-converter.md)). | `/games/converters/{converter}` |
+| `game_send` | `source: String`, `game: u64?`, `app: usize?` | One game of a library or one application of a gaming computer: this device, a button for each television the reader may send it to, and what became of the last time ([ADR 50](../adr/0050-playing-games.md)). | `/games/send?source=[&game=&app=]` |
 | `file_search` | `q: String`, `source: String?` | What the reader's sources of files hold by that name, in one source when named ([ADR 36](../adr/0036-files.md)). | `/files/search[?q=&source=]` |
 | `updates` | none | The updates of the lab: what is old or vulnerable and what is planned ([ADR 34](../adr/0034-updates.md)). | `/updates` |
 | `outbox` | `state: String?` | The outbox of communications, filtered by state. | `/outbox[?state=]` |

@@ -480,6 +480,7 @@ impl Sessions {
             approved_by: new.approved_by,
             reads: new.reads,
             owner_generation: new.owner_generation,
+            television: false,
             remember: (new.remember || new.kind == SessionKind::Device) && self.persistent,
             created_at: now,
             last_used_at: now,
@@ -781,6 +782,59 @@ impl Sessions {
         Ok(visible)
     }
 
+    /// The live sessions of televisions at `now`, most recently used first,
+    /// whoever signed in there: who may send something to one is for the use
+    /// case that asks.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Store`] when the store fails.
+    pub async fn televisions(&self, now: u64) -> Result<Vec<SessionRecord>, SessionError> {
+        let mut found: Vec<SessionRecord> = self
+            .store
+            .sessions()
+            .await
+            .map_err(store_error)?
+            .into_iter()
+            .filter(|record| record.television && now < self.policy.ends_at(record))
+            .collect();
+        found.sort_by(|a, b| {
+            b.last_used_at
+                .cmp(&a.last_used_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(found)
+    }
+
+    /// Remembers that the session `id` is a television's application. Writes
+    /// once: a session that is one stays one.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Store`] when the store fails.
+    pub async fn mark_television(&self, id: &str) -> Result<(), SessionError> {
+        for _ in 0..ATTEMPTS {
+            let Some(mut record) = self.store.session(id).await.map_err(store_error)? else {
+                return Ok(());
+            };
+            if record.television {
+                return Ok(());
+            }
+            record.television = true;
+            let version = record.version;
+            if self
+                .store
+                .save(&record, Some(version))
+                .await
+                .map_err(store_error)?
+            {
+                return Ok(());
+            }
+        }
+        // Whoever wrote each time is this same device: it asks again soon.
+        Ok(())
+    }
+
     /// Revokes the session `id` for `by`, who must be allowed to see it
     /// ([`Sessions::list`]), and the sessions it approved. The request is
     /// recorded before the session is removed, then the result. Returns the
@@ -993,6 +1047,7 @@ mod tests {
             approved_by: None,
             reads: Vec::new(),
             owner_generation: None,
+            television: false,
             remember: false,
             created_at: 0,
             last_used_at,

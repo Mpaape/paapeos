@@ -85,7 +85,16 @@ pub enum Question<'a> {
     },
 }
 
-impl Question<'_> {
+impl<'a> Question<'a> {
+    /// The one paapeOS writes for `declared`, from its label.
+    #[must_use]
+    pub fn of_label(declared: &'a ActionDeclaration) -> Question<'a> {
+        Question::Label {
+            text: &declared.label,
+            translations: &declared.labels,
+        }
+    }
+
     /// The question in the reader's language.
     #[must_use]
     pub fn text(&self, tx: &Texts<'_>) -> String {
@@ -121,10 +130,7 @@ pub fn asks<'a>(declared: &'a ActionDeclaration, grants: &Grants) -> Option<Ques
         return None;
     }
     Some(if declared.confirm.is_empty() {
-        Question::Label {
-            text: &declared.label,
-            translations: &declared.labels,
-        }
+        Question::of_label(declared)
     } else {
         Question::Declared {
             text: &declared.confirm,

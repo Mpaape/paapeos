@@ -10,6 +10,7 @@ use paapeos_core::api::pool::{
     WorkRequest,
 };
 use paapeos_core::model::Role;
+use paapeos_core::pool::ArtifactStore as _;
 use paapeos_core::pool::{
     Arch, AttemptRef, AttemptState, Connectivity, Digest, EnvVar, Input, Isolation, Joined,
     LogStream, Os, Outcome, Power, Priority, ProcessSpec, Profile, RefusalKind, Registration,
@@ -1052,7 +1053,12 @@ struct Gated {
     hold_removal: std::sync::atomic::AtomicBool,
     removing: tokio::sync::Notify,
     removal: tokio::sync::Notify,
+    /// What happens once, right after the next time the tasks are read.
+    after_tasks: std::sync::Mutex<Option<Meanwhile>>,
 }
+
+/// Something that happens while a use case is at work.
+type Meanwhile = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 
 impl Gated {
     fn new(inner: Arc<MemoryStore>, sequenced: bool) -> Gated {
@@ -1064,6 +1070,7 @@ impl Gated {
             hold_removal: std::sync::atomic::AtomicBool::new(false),
             removing: tokio::sync::Notify::new(),
             removal: tokio::sync::Notify::new(),
+            after_tasks: std::sync::Mutex::default(),
         }
     }
 
@@ -1124,7 +1131,12 @@ impl TaskStore for Gated {
         self.inner.task(id).await
     }
     async fn tasks(&self, query: TaskQuery) -> ProviderResult<Vec<Task>> {
-        self.inner.tasks(query).await
+        let tasks = self.inner.tasks(query).await;
+        let meanwhile = self.after_tasks.lock().unwrap().take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile.await;
+        }
+        tasks
     }
     async fn attempts(&self, task: TaskId) -> ProviderResult<Vec<Attempt>> {
         self.inner.attempts(task).await
@@ -2138,6 +2150,66 @@ async fn package_reports_stay_out_of_the_machine_record_and_are_written_only_whe
     assert!(plain.package_report(agent.id).await.is_none());
 }
 
+#[tokio::test]
+async fn what_waits_on_a_machine_outlives_a_restart_of_its_agent() {
+    use paapeos_core::updates::packages::PendingPackage;
+    let store = Arc::new(MemoryStore::default());
+    let clock = Arc::new(ManualClock::new(T0));
+    let pool = Pool::new(store.clone(), store.clone(), clock.clone(), settings())
+        .with_package_reports(store.clone());
+    let mut with_packages = registration("nas");
+    with_packages.packages = Some(report("3.0.11-1"));
+    let mut agent = Agent::enrol_as(&pool, with_packages).await;
+    // An agent of before says that nothing waits, and did not ask.
+    let kept = pool.package_report(agent.id).await.unwrap();
+    assert!(kept.pending_unknown && kept.pending.is_empty());
+
+    let mut asked = report("3.0.11-1");
+    asked.pending = vec![PendingPackage {
+        name: "libssl3".into(),
+        installed: "3.0.11-1".into(),
+        candidate: "3.0.15-1".into(),
+        security: true,
+    }];
+    asked.lists_refreshed_at = T0 - 60;
+    asked.can_apply = true;
+    let beat = |agent: &mut Agent, packages| HeartbeatRequest {
+        incarnation: agent.incarnation,
+        sample: agent.sample(),
+        held: Vec::new(),
+        packages: Some(packages),
+        maintenance: None,
+    };
+    let first = beat(&mut agent, asked.clone());
+    pool.heartbeat(agent.id, first).await.unwrap();
+
+    // It starts again, and its administrator no longer allows them.
+    let mut registered = report("3.0.11-1");
+    registered.lists_refreshed_at = T0;
+    registered.reboot_required = true;
+    agent.registration.packages = Some(registered.clone());
+    clock.advance(60);
+    agent.session(&pool).await;
+    let kept = pool.package_report(agent.id).await.unwrap();
+    assert_eq!(kept.pending, asked.pending);
+    assert!(!kept.pending_unknown);
+    // The lists that said what waits are the ones of then.
+    assert_eq!(kept.lists_refreshed_at, asked.lists_refreshed_at);
+    assert!(kept.reboot_required && !kept.can_apply);
+
+    // Once a package changed, nobody knows until it is asked.
+    registered.packages = report("3.0.15-1").packages;
+    agent.registration.packages = Some(registered.clone());
+    agent.session(&pool).await;
+    let kept = pool.package_report(agent.id).await.unwrap();
+    assert!(kept.pending_unknown && kept.pending.is_empty());
+    assert_eq!(kept.packages, registered.packages);
+    let next = beat(&mut agent, registered);
+    pool.heartbeat(agent.id, next).await.unwrap();
+    let kept = pool.package_report(agent.id).await.unwrap();
+    assert!(!kept.pending_unknown);
+}
+
 /// A release that is signed, or one that is not.
 struct Signed(bool);
 
@@ -2544,4 +2616,71 @@ async fn an_unused_bundle_is_removed_and_one_in_use_never() {
     assert_eq!(pool.prune_bundles().await.unwrap(), 1);
     let gone = pool.delete_bundle(&operator(), &needed).await;
     assert_eq!(kind(gone), PoolRefusalKind::NotFound);
+}
+
+#[tokio::test]
+async fn a_bundle_a_task_names_while_the_old_ones_are_removed_is_kept() {
+    let bundles = Arc::new(MemoryBundles::default());
+    let inner = Arc::new(MemoryStore::default());
+    let gated = Arc::new(Gated::new(inner.clone(), false));
+    let clock = Arc::new(ManualClock::new(T0));
+    let pool_over = |store: Arc<dyn paapeos_core::ports::PoolStore>| {
+        Pool::new(store, inner.clone(), clock.clone(), settings()).with_bundles(bundles.clone())
+    };
+    let pool = pool_over(gated.clone());
+    let others = pool_over(inner.clone());
+    let named = upload(&pool, b"named late").await;
+    upload(&pool, b"never named").await;
+    clock.advance(365 * 86_400);
+    let digest = named.clone();
+    *gated.after_tasks.lock().unwrap() = Some(Box::pin(async move {
+        submit_with(&others, "late", &digest).await;
+    }));
+    assert_eq!(pool.prune_bundles().await.unwrap(), 1);
+    let kept = pool.bundles().await.unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!((&kept[0].digest, kept[0].used_unix), (&named, pool.now()));
+}
+
+// ---------------------------------------------------------- artifacts
+
+#[tokio::test]
+async fn a_piece_of_which_half_is_there_counts_once_towards_the_limit() {
+    let store = Arc::new(MemoryStore::default());
+    let clock = Arc::new(ManualClock::new(T0));
+    let files = Arc::new(paapeos_store::MemoryArtifacts::default());
+    let mut settings = settings();
+    settings.artifact_bytes = 12;
+    let pool = Pool::new(store.clone(), store, clock, settings).with_artifacts(files.clone());
+    let mut agent = Agent::enrol(&pool, "builder").await;
+    agent.beat(&pool, &[]).await;
+    let mut request = request("compile", RetryPolicy::Never, 1000);
+    request.artifacts = Some("out".into());
+    pool.submit(&operator(), request).await.unwrap();
+    pool.tick().await.unwrap();
+    let attempt = agent.fetch(&pool).await.unwrap().attempt;
+    assert!(agent.start(&pool, attempt).await.unwrap());
+    // The disk was full in the middle of the first piece.
+    let content = b"hello, world";
+    files
+        .append(attempt.key(), "a.txt", 0, &content[..4])
+        .await
+        .unwrap();
+    let piece = |offset| paapeos_core::api::pool::ArtifactPiece {
+        task: attempt.task.0,
+        generation: attempt.generation,
+        machine: attempt.machine.0,
+        incarnation: attempt.incarnation,
+        name: "a.txt".into(),
+        offset,
+        sha256: None,
+    };
+    let sent = pool.put_artifact(agent.id, &piece(0), &content[..10]).await;
+    assert_eq!(sent.unwrap().bytes, 10);
+    let sent = pool.put_artifact(agent.id, &piece(10), b"d and more").await;
+    assert!(sent.unwrap_err().to_string().contains("artifact_bytes"));
+    let sent = pool
+        .put_artifact(agent.id, &piece(10), &content[10..])
+        .await;
+    assert_eq!(sent.unwrap().bytes, 12);
 }

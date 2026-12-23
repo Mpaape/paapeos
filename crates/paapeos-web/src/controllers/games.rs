@@ -2,7 +2,7 @@
 //! video converter (ADR 61): read only. The use case
 //! decides who among the household sees them (ADR 31).
 
-use crate::auth::Caller;
+use crate::auth::{Caller, Via};
 use crate::controllers::studio::image_response;
 use crate::{lang_from, Shared};
 use axum::extract::{Path, Query, State};
@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use base64::Engine as _;
 use paapeos_app::screens::games::{games as games_screen, games_library};
-use paapeos_core::games::GameQuery;
+use paapeos_core::games::{GameQuery, SentReply};
 use paapeos_core::ports::ProviderError;
 
 /// Who is not shown the games: as for a section they do not see (ADR 22),
@@ -46,15 +46,16 @@ pub(crate) async fn games_ui(
     let lang = lang_from(&headers, state.server.default_lang);
     let asker = caller.asker();
     let texts = state.texts_as(lang, &asker);
-    let all = futures::future::join3(
+    let all = futures::future::join4(
         state.service.game_libraries_for(&asker),
         state.service.gaming_computers_for(&asker),
         state.service.converters_for(&asker),
+        state.service.sends_games(&asker, caller.session.as_deref()),
     )
     .await;
     match all {
-        (Some(view), Some(computers), Some(consoles)) => {
-            Json(games_screen(&texts, &view, &computers, &consoles)).into_response()
+        (Some(view), Some(computers), Some(consoles), sends) => {
+            Json(games_screen(&texts, &view, &computers, &consoles, sends)).into_response()
         }
         _ => not_shown(),
     }
@@ -104,11 +105,87 @@ pub(crate) async fn library_ui(
     let lang = lang_from(&headers, state.server.default_lang);
     let asker = caller.asker();
     let texts = state.texts_as(lang, &asker);
-    match state.service.browse_games_for(&asker, query.clone()).await {
-        Some(Ok(view)) => Json(games_library(&texts, &view, &query)).into_response(),
+    let (found, sends) = futures::future::join(
+        state.service.browse_games_for(&asker, query.clone()),
+        state.service.sends_games(&asker, caller.session.as_deref()),
+    )
+    .await;
+    match found {
+        Some(Ok(view)) => Json(games_library(&texts, &view, &query, sends)).into_response(),
         Some(Err(why)) => refused(why),
         None => not_shown(),
     }
+}
+
+/// `GET /api/v1/games/televisions`: where the caller may send a game.
+/// Sending one is the catalog's `games_send`, so there is no route of its own.
+pub(crate) async fn televisions(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    let from = caller.session.as_deref();
+    Json(state.service.televisions_for(&caller.asker(), from).await).into_response()
+}
+
+/// The session of the program that asks with its own credential, which is
+/// how a television is told from another; else why there is nothing for it.
+fn television(caller: &Caller) -> Result<&str, Box<Response>> {
+    caller
+        .session
+        .as_deref()
+        .filter(|_| caller.via == Via::Token)
+        .ok_or_else(|| {
+            let why = "only a television that signed in on its own is sent games";
+            let body = Json(serde_json::json!({ "error": why }));
+            Box::new((StatusCode::FORBIDDEN, body).into_response())
+        })
+}
+
+/// `GET /api/v1/games/sent`: what waits for an answer on the television that
+/// asks. Asking is also how the server learns that it is one.
+pub(crate) async fn sent(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    let session = match television(&caller) {
+        Ok(session) => session,
+        Err(refused) => return *refused,
+    };
+    match state.service.sent_to(&caller.asker(), session).await {
+        Ok(Some(view)) => Json(view).into_response(),
+        Ok(None) => not_shown(),
+        Err(why) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({ "error": why })),
+        )
+            .into_response(),
+    }
+}
+
+/// `POST /api/v1/games/sent/{id}`: what somebody at that television chose,
+/// and then whether it opened.
+pub(crate) async fn sent_answer(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    Path(id): Path<String>,
+    Json(reply): Json<SentReply>,
+) -> Response {
+    let session = match television(&caller) {
+        Ok(session) => session,
+        Err(refused) => return *refused,
+    };
+    let taken = state
+        .service
+        .sent_answered(&caller.asker(), session, &id, reply.answer)
+        .await;
+    if taken {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    (
+        StatusCode::NOT_FOUND,
+        Json(serde_json::json!({ "error": "that game no longer waits for an answer here" })),
+    )
+        .into_response()
 }
 
 /// The most covers one request answers.

@@ -31,10 +31,10 @@ call without it with `401`.
 For each widget, serve `GET /paapeos/v1/screens/{screen}` as
 `{"blocks": [...]}` in the language of `Accept-Language`. Blocks are the
 core's [screen blocks](../reference/blocks.md): `hero`, `table`, `cards`,
-`notice`, `chart`. paapeOS keeps only the types the widget declares and drops
-anything that is neither data nor a button of your own actions (other
-commands, forms, links that are not `http` or `https`), so send data, not
-markup.
+`notice`, `chart` and `form`. paapeOS keeps only the types the widget declares
+and drops anything that is neither data nor a button or a form of your own
+actions (other commands, links that are not `http` or `https`), so send data,
+not markup.
 
 ```json
 {"blocks": [
@@ -62,11 +62,18 @@ question from your manifest, and puts your app's name in front of the table's
 title, so say what the button is about in the row's other cells
 ([the rules](../reference/app-manifest.md#buttons)). In Rust,
 `button(&manifest, "mark_paid", [("bill", "power")])` builds it. See what a
-person is left with, and why a button is missing, with:
+person is left with, and why a button or a form is missing, with:
 
 ```sh
 paapeos app check http://127.0.0.1:8080 --person anyone --role operator --expect-buttons
 ```
+
+To ask for values, list `form` in the widget's `blocks` and send a form:
+`form(&manifest, "add_bill", "A new bill", [("day", "5")])` builds one, with the
+day filled in. paapeOS draws a field for each parameter the action declares, so
+give each a `label` in the manifest, and brings the form back with what is wrong
+when a value is out of its bounds
+([the rules](../reference/app-manifest.md#forms)).
 
 ## 4. Carry out actions
 

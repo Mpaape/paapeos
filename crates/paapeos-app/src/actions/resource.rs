@@ -62,6 +62,8 @@ pub(crate) fn about(id: &str) -> Option<About> {
         // It names a service, and stays an operator's all the same: public
         // authorities limit how many certificates they issue.
         CERTIFICATES_RENEW => About::Nothing,
+        // It names a television, whose own rule the use case asks (ADR 50).
+        GAMES_SEND => About::Nothing,
         // They name a converter, and are an operator's (ADR 61); a rule may
         // still take it from one, which the use case asks.
         CONSOLES_SELECT | CONSOLES_SET | CONSOLES_RESTORE => About::Nothing,

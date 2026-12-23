@@ -88,6 +88,12 @@ and `qemu-efi-aarch64` for 64-bit ARM), and its agent's account must be
 allowed to use `/dev/kvm`
 ([the details](../reference/agent.md#virtual-machines)).
 
+`--disk` is the size of `/work`, and all that is reserved. The machine also
+writes, while the task runs, the archive of its inputs, what the guest changes
+in its own system, and the archive of the files it keeps: leave free, besides
+the inputs, the virtual size of the image (`qemu-img info` shows it) and three
+times `/work`.
+
 1. Download a cloud image that has cloud-init and starts with a BIOS (UEFI on
    ARM), and check it as its project says. Alpine's `nocloud` images and
    Debian's `genericcloud` ones work.

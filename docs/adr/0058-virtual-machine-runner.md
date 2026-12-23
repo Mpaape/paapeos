@@ -47,9 +47,13 @@ and a cancel need nothing new.
   removed with the attempt. The command line shows sizes and file names.
 - **The image is never written.** What the guest changes goes to a temporary
   file in the attempt's directory.
-- **Every limit is enforced**: whole processors (rounded up), memory, the size
-  of `/work`, time, and no network card at all when the task must have no
-  network.
+- **Every limit of the guest is enforced**: whole processors (rounded up),
+  memory, the size of `/work`, time, and no network card at all when the task
+  must have no network. The disk a task asks for is the size of `/work` and is
+  what is reserved, as with the other runners. What is written beside it is
+  not: the archive of the inputs, what the guest changes in its own system, up
+  to the image's virtual size, and the volume the kept directory comes back
+  in, up to twice `/work`.
 - **Offered on Linux and macOS**, for the machine's own architecture, when
   QEMU answers and the machine has 512 MiB of memory or more. It uses the
   processor's support when it can and emulates when it cannot, which works

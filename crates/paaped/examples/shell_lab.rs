@@ -1020,6 +1020,9 @@ fn matrix(asked: &Asked) -> Option<Reply> {
 /// The bookmarks taken out of the app since the lab started.
 static REMOVED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// The bookmarks added to the app since the lab started.
+static ADDED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
 /// The app of `examples/apps/bookmarks`, as it answers with three bookmarks.
 fn bookmarks(asked: &Asked) -> Option<Reply> {
     const KEPT: [(&str, &str); 3] = [
@@ -1028,6 +1031,7 @@ fn bookmarks(asked: &Asked) -> Option<Reply> {
         ("Trains", "https://trains.example.org/"),
     ];
     let mut removed = REMOVED.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut added = ADDED.lock().unwrap_or_else(PoisonError::into_inner);
     let reply = match (asked.method.as_str(), asked.path) {
         ("GET", "/healthz") => json!({}),
         ("GET", "/.well-known/paapeos/manifest") => {
@@ -1035,8 +1039,10 @@ fn bookmarks(asked: &Asked) -> Option<Reply> {
             serde_json::to_value(Manifest::from_toml(manifest).ok()?).ok()?
         }
         ("GET", "/paapeos/v1/screens/bookmarks") => {
+            let own = added.iter().map(|(title, url)| (&**title, &**url));
             let rows: Vec<Value> = KEPT
-                .iter()
+                .into_iter()
+                .chain(own)
                 .filter(|(title, _)| !removed.iter().any(|gone| gone == title))
                 .map(|(title, url)| {
                     json!([
@@ -1052,7 +1058,17 @@ fn bookmarks(asked: &Asked) -> Option<Reply> {
                 "columns": [{ "label": "Title", "numeric": false },
                             { "label": "Address", "numeric": false },
                             { "label": "", "numeric": false }],
-                "rows": rows }] })
+                "rows": rows },
+                { "type": "form", "title": "Add a bookmark", "note": null, "fields": [],
+                  "submit": "Add a bookmark", "error": null, "command": {
+                      "action": "call", "id": "app.bookmarks.add", "arguments": {} } }] })
+        }
+        ("POST", "/paapeos/v1/actions/add") => {
+            let request: Value = serde_json::from_slice(asked.body).ok()?;
+            let title = request["params"]["title"].as_str()?;
+            let url = request["params"]["url"].as_str()?;
+            added.push((title.to_string(), url.to_string()));
+            json!({ "outcome": "succeeded", "message": format!("{title} was added") })
         }
         ("POST", "/paapeos/v1/actions/remove") => {
             let request: Value = serde_json::from_slice(asked.body).ok()?;
@@ -1078,6 +1094,15 @@ fn romm(asked: &Asked) -> Option<Reply> {
              "rom_count": 30, "fs_size_bytes": 900},
             {"id": 3, "slug": "n64", "name": "Nintendo 64", "rom_count": 0, "fs_size_bytes": 0}
         ]),
+        // The last one played, by the account of the token.
+        "/api/roms" if asked.param("last_played").is_some() => json!({
+            "items": [
+                {"id": 8, "name": "Advance Wars", "fs_name": "Advance Wars (USA).gba",
+                 "platform_display_name": "Game Boy Advance", "fs_size_bytes": 8_388_608,
+                 "rom_user": {"last_played": "2026-12-22T21:00:00Z"}}
+            ],
+            "total": 1, "limit": 10, "offset": 0
+        }),
         "/api/roms" => json!({
             "items": [
                 {"id": 7, "name": null, "fs_name": "Chrono Trigger (USA).sfc",
@@ -1090,6 +1115,7 @@ fn romm(asked: &Asked) -> Option<Reply> {
             "total": 42, "limit": 10, "offset": 0
         }),
         "/api/roms/7" => json!({ "id": 7, "path_cover_small": ROMM_COVER }),
+        "/api/roms/8" => json!({ "id": 8, "name": "Advance Wars" }),
         ROMM_COVER => {
             return Some(Reply {
                 content_type: "image/png",

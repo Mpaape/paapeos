@@ -52,6 +52,36 @@ Samsung television has nothing to open it with and says so. The covers come
 as text in groups (`GET /api/v1/games/{service}/covers`), since a television
 cannot point an image at the server ([ADR 47](0047-tizen-https.md)).
 
+**A game can be sent to a television** from a telephone, a computer or an
+assistant (`games_send`). The server keeps it for that one device, one at a
+time, for 60 seconds, and the application on the television asks for it every
+few seconds while nothing plays there. It then asks on the screen who sent
+what and whether to play it, starting at "Not now"; a yes does what choosing
+the game with the remote does. Three things follow from that:
+
+- **A question, because the screen is shared.** Whoever sends does not see
+  who is watching what, and a computer woken or an application opened over
+  somebody's film cannot be taken back.
+- **The television asks, because it cannot be called.** It has no address the
+  server knows, no certificate and nothing that listens, and it may be behind
+  another network. Its own credential also says which one it is: what is sent
+  is for that session, and another television of the same person never sees
+  it. A session becomes a television's the first time it asks.
+- **The sender reads the end, not a guess.** The operation runs until the
+  television says it opened, somebody said not now, another game took its
+  place or the time is over. A television that said yes and is not heard of
+  again leaves it uncertain, never "opened".
+
+Whoever a television is signed in as may send to it. Else a rule of
+`[access.televisions]` decides ([ADR 49](0049-access-to-services.md)), and
+without one an operator may. The name and the address of what is played are
+read by the server where the game is, never taken from the sender, and the
+television is told the sender's name and no address.
+
+**What was played last** is asked of the library, which keeps it for the
+account that owns the token, as the favourites. A library that keeps no such
+record has no row.
+
 ## Consequences
 
 Each product keeps doing what it is good at, and one that replaces another
@@ -59,7 +89,7 @@ is a new adapter. What paapeOS shows depends on what the library answers.
 
 The person has a second sign-in, in the library, and the address in the
 configuration must be one their browser reaches, or the links lead nowhere.
-Favourites are not per person until the port asks as each person.
+Favourites and what was played last are not per person until the port asks as each person.
 
 A magic packet is a broadcast of the local network: a server in a container
 or pod network does not reach the computer with it, and nothing says so. It

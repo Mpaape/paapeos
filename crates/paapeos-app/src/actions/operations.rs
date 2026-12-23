@@ -33,6 +33,9 @@ struct Book {
     operations: BTreeMap<OperationId, Operation>,
     /// `(actor, key)` to the operation and what was called.
     keys: HashMap<(String, String), (OperationId, String)>,
+    /// Which began after which: many may begin in one second.
+    order: HashMap<OperationId, u64>,
+    begun: u64,
 }
 
 /// The operations, by id.
@@ -126,6 +129,9 @@ impl Operations {
             book.keys
                 .insert((actor.to_string(), key.to_string()), (id.clone(), print));
         }
+        book.begun += 1;
+        let place = book.begun;
+        book.order.insert(id.clone(), place);
         book.operations.insert(id, operation.clone());
         Begun::New(operation)
     }
@@ -173,7 +179,7 @@ impl Operations {
             .filter(|operation| operation.actor == actor)
             .cloned()
             .collect();
-        list.sort_by(|a, b| b.created_unix.cmp(&a.created_unix).then(b.id.cmp(&a.id)));
+        list.sort_by_key(|operation| std::cmp::Reverse(book.order.get(&operation.id)));
         list.truncate(limit);
         list
     }
@@ -212,6 +218,7 @@ fn forget_old(book: &mut Book, now: u64) {
     }
     let operations = &book.operations;
     book.keys.retain(|_, (id, _)| operations.contains_key(id));
+    book.order.retain(|id, _| operations.contains_key(id));
 }
 
 #[cfg(test)]
@@ -251,6 +258,21 @@ mod tests {
             operations.begin("ops", "pool_cancel", &other, Some("k"), 13),
             Begun::New(_)
         ));
+    }
+
+    #[test]
+    fn the_newest_is_first_also_within_one_second() {
+        let operations = Operations::default();
+        let begun: Vec<OperationId> = (0..20)
+            .map(
+                |_| match operations.begin("ops", "x", &Map::new(), None, 7) {
+                    Begun::New(operation) => operation.id,
+                    other => panic!("{other:?}"),
+                },
+            )
+            .collect();
+        let read = operations.of("ops", 20).into_iter().map(|one| one.id);
+        assert!(read.eq(begun.into_iter().rev()));
     }
 
     #[test]

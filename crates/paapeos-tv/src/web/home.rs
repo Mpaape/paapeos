@@ -53,20 +53,21 @@ async fn load(shown: u32, server: &str, credential: Option<&str>) -> bool {
     }
     let offered = (follow::offered(), games::offered());
     let asked = follow::home_row(shown, server, credential).await;
-    let playing = games::home_row(server, credential).await;
+    let (played, playing) = games::home_rows(server, credential).await;
     if returning
         || asked.is_some()
+        || played.is_some()
         || playing.is_some()
         || offered != (follow::offered(), games::offered())
     {
         let mut bands = bands;
         bands.extend(playing);
-        let at = asked.map(|row| {
-            let at = catalog::after_begun(&bands);
-            bands.insert(at, row);
-            at
-        });
-        draw(shown, bands, at.filter(|_| !returning));
+        // What goes on, watched or played, then what was asked for.
+        let at = catalog::after_begun(&bands);
+        let came: Vec<Band> = played.into_iter().chain(asked).collect();
+        let rows = came.len();
+        bands.splice(at..at, came);
+        draw(shown, bands, (!returning).then_some((at, rows)));
     }
     with(|app| {
         if app.shown == shown {
@@ -123,8 +124,9 @@ async fn from_catalogue(shown: u32, server: &str, credential: Option<&str>) {
     if bands.is_empty() {
         bands.push(catalog::nothing_to_watch(refused, tr()));
     }
-    bands.extend(follow::home_row(shown, server, credential).await);
-    bands.extend(games::home_row(server, credential).await);
+    let asked = follow::home_row(shown, server, credential).await;
+    let (played, playing) = games::home_rows(server, credential).await;
+    bands.extend(played.into_iter().chain(asked).chain(playing));
     with(|app| {
         if app.shown == shown {
             // A media server that does not answer now may have some.
@@ -137,16 +139,18 @@ async fn from_catalogue(shown: u32, server: &str, credential: Option<&str>) {
     });
 }
 
-/// Draws the home, where a row may have come between those on the screen.
-fn draw(shown: u32, bands: Vec<Band>, came_at: Option<usize>) {
+/// Draws the home, where some rows may have come between those on the screen:
+/// where, and how many.
+fn draw(shown: u32, bands: Vec<Band>, came: Option<(usize, usize)>) {
     with(|app| {
         if app.shown != shown {
             return;
         }
         // Focus stays on what it was on: the bar of places is row 0.
-        if let (Some(at), Some(mut here)) = (came_at, app.focus.position()) {
+        let came = came.filter(|(_, rows)| *rows > 0);
+        if let (Some((at, rows)), Some(mut here)) = (came, app.focus.position()) {
             if here.row > at {
-                here.row += 1;
+                here.row += rows;
                 app.restore = Some(here);
             }
         }

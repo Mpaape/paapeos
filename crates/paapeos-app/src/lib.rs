@@ -39,6 +39,7 @@ pub mod domains;
 pub mod events;
 pub mod files;
 pub mod games;
+pub mod games_send;
 pub mod gaming;
 pub mod home;
 pub mod household;
@@ -441,6 +442,8 @@ pub struct Service {
     wakes: Arc<gaming::Wakes>,
     /// The video converters being changed, and what each last said (ADR 61).
     converters: Arc<consoles::Converters>,
+    /// The games sent to televisions, waiting for an answer (ADR 50).
+    sends: Arc<games_send::Sends>,
     /// The subtitles asked for lately.
     subtitle_asks: Arc<media_subtitles::Asks>,
     apps: Option<Arc<apps::Apps>>,
@@ -594,6 +597,7 @@ impl Service {
             follow: actions::Follow::default(),
             wakes: Arc::default(),
             converters: Arc::default(),
+            sends: Arc::default(),
             subtitle_asks: Arc::default(),
             apps: None,
             notifier: None,
@@ -638,6 +642,7 @@ impl Service {
         self.wakes = previous.wakes.clone();
         self.confirm = previous.confirm.clone();
         self.converters = previous.converters.clone();
+        self.sends = previous.sends.clone();
         self.subtitle_asks = previous.subtitle_asks.clone();
         self
     }
