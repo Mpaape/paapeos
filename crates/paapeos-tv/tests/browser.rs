@@ -114,6 +114,12 @@ fn following(path: &str, post: bool, told: &Told) -> Option<String> {
 /// Serves the files of `dist` and the answers about media. Any other path
 /// is `404`, which is what a server that is not paapeOS answers.
 fn serve(dist: PathBuf, media: Media) -> (u16, Posted) {
+    serve_while(dist, media, Arc::default())
+}
+
+/// The same, hanging up on every request to the API while `down` is set, as
+/// a server that was stopped.
+fn serve_while(dist: PathBuf, media: Media, down: Arc<AtomicBool>) -> (u16, Posted) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let port = listener.local_addr().expect("an address").port();
     let posted = Posted::default();
@@ -123,8 +129,8 @@ fn serve(dist: PathBuf, media: Media) -> (u16, Posted) {
         for stream in listener.incoming().flatten() {
             let dist = dist.clone();
             let kept = Arc::clone(&kept);
-            let told = Arc::clone(&told);
-            std::thread::spawn(move || answer(stream, &dist, media, &kept, &told));
+            let (told, down) = (Arc::clone(&told), Arc::clone(&down));
+            std::thread::spawn(move || answer(stream, &dist, media, &kept, (&told, &down)));
         }
     });
     (port, posted)
@@ -161,7 +167,13 @@ fn watching(path: &str, body: &str) -> Option<&'static str> {
     })
 }
 
-fn answer(mut stream: TcpStream, dist: &Path, media: Media, posted: &Posted, told: &Told) {
+fn answer(
+    mut stream: TcpStream,
+    dist: &Path,
+    media: Media,
+    posted: &Posted,
+    (told, down): (&Told, &AtomicBool),
+) {
     // The whole request is read before answering: closing a connection
     // with unread bytes resets it.
     let mut reader = BufReader::new(&stream);
@@ -184,6 +196,9 @@ fn answer(mut stream: TcpStream, dist: &Path, media: Media, posted: &Posted, tol
         return;
     }
     let sent = String::from_utf8_lossy(&sent).into_owned();
+    if down.load(Ordering::SeqCst) && line.contains(" /api/") {
+        return;
+    }
     if line.starts_with("POST ") {
         posted.lock().expect("what was posted").push(sent.clone());
     }
@@ -233,7 +248,10 @@ fn answer(mut stream: TcpStream, dist: &Path, media: Media, posted: &Posted, tol
         }
         _ => watching(path, &sent).map(str::to_owned),
     };
-    let (status, kind, body) = if let Some(body) = media {
+    let (status, kind, body) = if line.starts_with("POST /api/v1/reports ") {
+        let taken = br#"{"id":"r_1","key":"T-NET-000@home"}"#.to_vec();
+        ("201 Created", "application/json", taken)
+    } else if let Some(body) = media {
         ("200 OK", "application/json", body.into_bytes())
     } else {
         match std::fs::read(dist.join(name)) {
@@ -682,17 +700,32 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     browser.shot("tv-diagnosis.png");
 
     // A server that answers, but not with a screen: the home screen says
-    // what came back instead of showing rows.
+    // what happened instead of showing rows, and keeps what the machine
+    // said behind Details.
     browser.open(&format!("{page}?server={server}"));
     let refused = browser.wait_for("the server's answer", |document| {
+        document.contains("This is not here any more.")
+    });
+    assert!(refused.contains("Code T-MIS-404, at "), "{refused}");
+    assert!(!refused.contains("The server answered 404."), "{refused}");
+    browser.on("item-2-0");
+    browser.shot("tv-refused.png");
+    browser.go(RIGHT, "item-2-1");
+    browser.go(RIGHT, "item-2-2");
+    browser.press(ENTER);
+    browser.wait_for("what the machine said", |document| {
         document.contains("The server answered 404.")
     });
-    assert!(!refused.contains(r#"class="band row""#), "{refused}");
-    browser.shot("tv-refused.png");
+    browser.shot("tv-failure-details.png");
+    browser.press(RETURN);
+    browser.wait_for("the failure again", |document| {
+        document.contains("This is not here any more.")
+    });
+    browser.on("item-2-0");
+    browser.go(UP, "item-0-0");
 
     // A server without the shelves of a television has its flat catalogue
     // shown as before: source library, page of films, and the page after.
-    browser.on("item-0-0");
     browser.go(RIGHT, "item-0-1");
     browser.press(ENTER);
     browser.wait_for("the catalogue", |document| {
@@ -798,6 +831,197 @@ fn pictures_left_behind_are_asked_for_again() {
     eventually("every picture of the home", || {
         (pictures(&mut browser) == 12).then_some(())
     });
+}
+
+/// A server that was stopped: the home says so in the page's language, with
+/// Try again in focus, and comes back by itself. The report is shown before
+/// it is sent, kept when it cannot arrive, and offered again at the next
+/// start.
+#[test]
+fn a_server_that_is_gone_is_said_so_and_the_home_comes_back() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let down = Arc::new(AtomicBool::new(true));
+    let (port, posted) = serve_while(PathBuf::from(dist), Media::House, Arc::clone(&down));
+    let mut browser = Browser::start(&chromium, "gone");
+    browser.call("Page.enable", serde_json::json!({}));
+    browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        serde_json::json!({"source":
+            "addEventListener('DOMContentLoaded', \
+             function () { document.documentElement.lang = 'pt-BR'; });"}),
+    );
+    let page = format!("http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}");
+    browser.open(&page);
+
+    let gone = browser.wait_for("the failure", |document| {
+        document.contains("O servidor não está respondendo.")
+    });
+    for words in [
+        "Tentando de novo sozinho.",
+        "Código T-NET-000, às ",
+        "Tentar de novo</h3>",
+        "Relatar</h3>",
+        "Detalhes</h3>",
+        // The bar of places stays.
+        r#"id="item-0-0""#,
+    ] {
+        assert!(gone.contains(words), "{words}: {gone}");
+    }
+    // What the machine said is not in front.
+    assert!(!gone.contains("The server gave no answer"), "{gone}");
+    browser.on("item-2-0");
+    // The code is low in the corner, on the screen.
+    let code = browser.evaluate(
+        "String(Math.round(document.querySelector('.failing .detail')\
+         .getBoundingClientRect().top))",
+    );
+    assert_eq!(code, "964");
+    browser.shot("tv-failure.png");
+
+    browser.go(RIGHT, "item-2-1");
+    browser.go(RIGHT, "item-2-2");
+    browser.press(ENTER);
+    browser.wait_for("what the machine said", |document| {
+        document.contains("The server gave no answer")
+    });
+    browser.press(RETURN);
+    browser.wait_for("the failure again", |document| {
+        document.contains("Tentar de novo</h3>")
+    });
+    browser.on("item-2-0");
+
+    // The report shows all it holds, and nothing is sent yet.
+    browser.go(RIGHT, "item-2-1");
+    browser.press(ENTER);
+    let shown = browser.wait_for("the report", |document| {
+        document.contains("O que será enviado")
+    });
+    for words in [
+        concat!("Aplicativo: paapeOS TV ", env!("CARGO_PKG_VERSION")),
+        "Sistema: unknown",
+        "Lugar: home",
+        "Código: T-NET-000",
+        "Hora: 20",
+        "Passos: home",
+        "Enviar</h3>",
+    ] {
+        assert!(shown.contains(words), "{words}: {shown}");
+    }
+    browser.on("item-2-0");
+    browser.shot("tv-failure-report.png");
+    browser.press(ENTER);
+    browser.wait_for("that it did not arrive", |document| {
+        document.contains("Não foi enviado.")
+    });
+    browser.press(RETURN);
+    browser.wait_for("the failure after the report", |document| {
+        document.contains("Tentar de novo</h3>")
+    });
+    assert!(posted.lock().expect("what was posted").is_empty());
+
+    // The server is back: the home appears without a key.
+    down.store(false, Ordering::SeqCst);
+    let home = browser.wait_for("the home by itself", |document| {
+        document.contains("Três Luas de Vidro")
+    });
+    assert!(!home.contains("T-NET-000"), "{home}");
+    assert_eq!(
+        browser.evaluate("document.documentElement.classList.contains('failing') ? 'yes' : 'no'"),
+        "no"
+    );
+    browser.on("item-1-0");
+
+    // The next start offers the report that was kept, and sends it only
+    // when told to.
+    browser.open(&page);
+    browser.wait_for("the report kept from before", |document| {
+        document.contains("Há um relato para enviar") && document.contains("Não enviar</h3>")
+    });
+    assert!(posted.lock().expect("what was posted").is_empty());
+    browser.on("item-2-0");
+    browser.press(ENTER);
+    browser.wait_for("that the server has it", |document| {
+        document.contains("Enviado ao seu servidor.")
+    });
+    let sent = posted.lock().expect("what was posted").clone();
+    assert_eq!(sent.len(), 1);
+    let report: serde_json::Value = serde_json::from_str(&sent[0]).expect("a report");
+    let mut holds: Vec<_> = report
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    holds.sort_unstable();
+    assert_eq!(
+        holds,
+        ["at", "client", "code", "place", "steps", "system", "version"]
+    );
+    assert_eq!(report["client"], "tv");
+    assert_eq!(report["code"], "T-NET-000");
+    browser.press(RETURN);
+    browser.wait_for("the home after it", |document| {
+        document.contains("Três Luas de Vidro")
+    });
+    assert_eq!(
+        browser.evaluate("String(Object.keys(localStorage).filter(k => k.includes('report')))"),
+        ""
+    );
+}
+
+/// The places the home leads to come back by themselves too, and a search
+/// that fails leaves its letters on the screen.
+#[test]
+fn the_games_and_the_requests_come_back_and_the_search_keeps_its_letters() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    for (media, name, there) in [
+        (Media::Games, "Games", "Where to play"),
+        (Media::Following, "Requests", "1 on the way"),
+    ] {
+        let down = Arc::new(AtomicBool::new(false));
+        let (port, _) = serve_while(PathBuf::from(&dist), media, Arc::clone(&down));
+        let mut browser = Browser::start(&chromium, &format!("gone-{name}"));
+        browser.open(&format!(
+            "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
+        ));
+        browser.wait_for("the entry of the bar", |document| {
+            document.contains(&format!(r#"id="item-0-3">{name}</div>"#))
+        });
+        browser.on("item-1-0");
+        browser.go(UP, "item-0-0");
+        for column in 1..4 {
+            browser.go(RIGHT, &format!("item-0-{column}"));
+        }
+        down.store(true, Ordering::SeqCst);
+        browser.press(ENTER);
+        let gone = browser.wait_for("the failure of the place", |document| {
+            document.contains("The server is not answering.")
+        });
+        assert!(gone.contains("Code T-NET-000, at "), "{gone}");
+        down.store(false, Ordering::SeqCst);
+        let back = browser.wait_for("the place by itself", |document| document.contains(there));
+        assert!(!back.contains("T-NET-000"), "{back}");
+
+        if media == Media::Following {
+            browser.go(UP, "item-0-3");
+            browser.go(RIGHT, "item-0-4");
+            browser.press(ENTER);
+            browser.wait_for("the letters", |document| {
+                document.contains(r#"id="request-query""#)
+            });
+            down.store(true, Ordering::SeqCst);
+            browser.press(ENTER);
+            browser.press(ENTER);
+            let failed = browser.wait_for("the failure of the search", |document| {
+                document.contains("The server is not answering. (T-NET-000)")
+            });
+            assert!(failed.contains(r#"id="request-query""#), "{failed}");
+        }
+    }
 }
 
 /// A film that was begun goes on where it was left, and starts again only
@@ -1552,9 +1776,10 @@ window.tizen = { application: {
 fn to_the_first_film(browser: &mut Browser, url: &str) {
     browser.open(url);
     browser.wait_for("the server's answer", |document| {
-        document.contains("The server answered 404.")
+        document.contains("Code T-MIS-404")
     });
-    browser.on("item-0-0");
+    browser.on("item-2-0");
+    browser.go(UP, "item-0-0");
     browser.go(RIGHT, "item-0-1");
     browser.press(ENTER);
     browser.wait_for("the catalogue", |document| {

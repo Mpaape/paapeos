@@ -375,7 +375,8 @@ fn unanswered(shown: u32, server: &str, title: &str, failure: &net::Failure) {
             super::sign_out(app, server);
             return true;
         }
-        told(app, failure.words().0, title, false);
+        let said = super::failure::line(app.place_name(), failure);
+        told(app, said, title, false);
         false
     });
     if signed_out == Some(true) {

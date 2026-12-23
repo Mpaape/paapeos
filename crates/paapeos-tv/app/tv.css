@@ -200,6 +200,30 @@ h1 { font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; }
 .notice pre { font: 1.2rem/1.3 ui-monospace, monospace; background: var(--card); padding: 0.8rem; border-radius: 0.4rem; margin-top: 0.6rem; white-space: pre-wrap; }
 .notice.failed .text { color: var(--needs); }
 
+/* The screen of a failure, over the night city (src/web/failure.rs): what
+   happened, what can be done, and the code low in the corner. */
+html.failing #backdrop { display: none; }
+html.failing #ground::before { background:
+    linear-gradient(90deg, #060b14f0 0%, #060b14cc 40%, #060b142e 78%),
+    linear-gradient(180deg, #060b1433, #060b148c); }
+html.failing #ground::after { opacity: 0; }
+/* Room above is padding: a margin would move the bands, and the line of the
+   code is placed from their top. */
+html.failing[data-place] #bands > .notice { max-width: 50.5rem; margin: 0; padding: 9rem 0 0; }
+.failing .notice::before { content: ""; display: block; width: 4.2rem; height: 4.2rem; margin-bottom: 1.3rem; background: var(--coral);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7.5v5.5M12 16.5v.1'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7.5v5.5M12 16.5v.1'/%3E%3C/svg%3E") center / contain no-repeat; }
+.failing .notice h2 { font-size: 4.8rem; line-height: 5rem; margin-bottom: 1.3rem; text-wrap: balance; }
+.failing.long .notice h2 { font-size: 3.8rem; line-height: 4.2rem; }
+.failing .notice .text, .failing .notice.failed .text { max-width: 43rem; font-size: 1.7rem; line-height: 2.5rem; color: var(--ink); white-space: pre-line; overflow-wrap: anywhere; }
+.failing .notice .detail { position: absolute; left: 0; top: 43.2rem; margin: 0; font-size: 1.4rem; line-height: 1.8rem; color: var(--dim); }
+.failing .row { margin-top: 2.2rem; }
+.failing .row .track { gap: 1.3rem; }
+/* What the machine said, and the report: more words, and no sign. */
+html.failing.sheet[data-place] #bands > .notice { max-width: 66rem; padding-top: 3rem; }
+.sheet .notice::before { display: none; }
+.sheet .notice h2, .sheet.long .notice h2 { font-size: 3.3rem; line-height: 3.6rem; }
+.sheet .notice .text, .sheet .notice.failed .text { max-width: 60rem; font-size: 1.4rem; line-height: 2.05rem; }
+
 /* A title with only words, and what can be done with it. */
 #bands .synopsis { margin-top: 5rem; }
 #bands .synopsis h2 { font-size: 4.3rem; line-height: 4.5rem; }
