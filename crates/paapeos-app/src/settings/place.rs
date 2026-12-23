@@ -117,8 +117,10 @@ impl Service {
             }
             SettingsPart::History => match settings.history().await {
                 Ok(versions) => {
-                    let versions: Vec<_> =
-                        versions.into_iter().map(|v| self.cut_version(tx.asker, v)).collect();
+                    let versions: Vec<_> = versions
+                        .into_iter()
+                        .map(|v| self.cut_version(tx.asker, v))
+                        .collect();
                     (200, screens::history(tx, &basis, &versions))
                 }
                 Err(error) => (503, screens::refused(tx, &error.to_string())),

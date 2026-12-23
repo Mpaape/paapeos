@@ -350,10 +350,7 @@ impl crate::settings::Prepared for Kept {
 
 #[async_trait]
 impl crate::settings::Apply for Kept {
-    async fn prepare(
-        &self,
-        _: &toml::Table,
-    ) -> Result<Box<dyn crate::settings::Prepared>, String> {
+    async fn prepare(&self, _: &toml::Table) -> Result<Box<dyn crate::settings::Prepared>, String> {
         Ok(Box::new(Kept))
     }
     async fn probe(&self, _: &toml::Table, _: &str) -> Result<crate::settings::Probe, String> {
@@ -455,7 +452,12 @@ async fn a_private_service_that_is_gone_is_named_only_to_who_administers() {
             assert!(said.contains("services.cluster"), "{who}");
         }
         // Of what is gone, that a service changed.
-        assert_eq!(log.iter().any(|target| target.contains("services, ") || target == "services"), !all, "{log:?}");
+        assert_eq!(
+            log.iter()
+                .any(|target| target.contains("services, ") || target == "services"),
+            !all,
+            "{log:?}"
+        );
     }
 }
 
