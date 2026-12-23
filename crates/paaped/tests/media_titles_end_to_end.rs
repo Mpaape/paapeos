@@ -355,8 +355,9 @@ async fn a_house_without_a_media_server_says_so() {
 }
 
 /// Presses the button of the page's form that sends the film to the
-/// television from where it stopped; where the answer leads.
-async fn watch(lab: &Lab, cookie: &str, drawn: &str) -> String {
+/// television from where it stopped, naming `player`; where the answer
+/// leads. A page kept open may name a player that left.
+async fn watch(lab: &Lab, cookie: &str, drawn: &str, player: &str) -> String {
     let form = drawn
         .split("<form")
         .find(|form| {
@@ -364,12 +365,13 @@ async fn watch(lab: &Lab, cookie: &str, drawn: &str) -> String {
                 && form.contains("name=\"resume\" value=\"true\"")
         })
         .unwrap_or_else(|| panic!("no button for the television in {drawn}"));
-    let fields = ["csrf", "command", "player", "resume"].map(|name| {
+    let mut fields = ["csrf", "command", "player", "resume"].map(|name| {
         (
             name,
             hidden(form, name).unwrap_or_else(|| panic!("{name}: {form}")),
         )
     });
+    fields[2].1 = player.to_owned();
     let response = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -436,7 +438,14 @@ async fn a_title_is_sent_to_the_television_from_its_page_and_only_what_was_seen_
     let (_, drawn) = page(lab, path, &bo).await;
     assert!(drawn.contains("Living room"), "{drawn}");
     house.keeps_secrets(&drawn);
-    let back = watch(lab, &bo, &drawn).await;
+    // A player that left since the page was drawn is refused at once, and the
+    // answer comes back to the title, which says so.
+    let back = watch(lab, &bo, &drawn, "a-television-that-left").await;
+    assert!(back.starts_with(path), "{back}");
+    let (_, gone) = page(lab, path, &bo).await;
+    assert!(gone.contains("That device is no longer there."), "{gone}");
+    assert!(house.stand.commands.lock().unwrap().is_empty());
+    let back = watch(lab, &bo, &drawn, TELEVISION).await;
     assert_eq!(back, format!("{path}?said=running"));
     // The server is still asking the media server whether it plays.
     let (_, drawn) = page(lab, path, &bo).await;
@@ -464,6 +473,7 @@ async fn a_title_is_sent_to_the_television_from_its_page_and_only_what_was_seen_
     assert!(!drawn.contains("Playing on"), "{drawn}");
     // Once more, and now the television shows the film.
     *house.stand.playing.lock().unwrap() = true;
-    assert!(watch(lab, &bo, &drawn).await.starts_with(path));
+    let back = watch(lab, &bo, &drawn, TELEVISION).await;
+    assert!(back.starts_with(path), "{back}");
     until(lab, path, &bo, "Playing on Living room.").await;
 }

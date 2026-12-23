@@ -287,7 +287,12 @@ fn what_came_of_a_watch_is_said_and_never_more_than_that() {
         ),
     ] {
         let ended = drawn(status(state, Some(reason), sent));
-        assert_eq!(sentences(&ended), [say(Tone::Failed, text, detail)]);
+        let other = say(
+            Tone::Empty,
+            "Open Films on another device and it appears here.",
+            "",
+        );
+        assert_eq!(sentences(&ended), [say(Tone::Failed, text, detail), other]);
         assert_eq!(buttons(&ended), [again.clone()]);
     }
     // The device left: the players there now are offered again.

@@ -205,19 +205,26 @@ fn again(
         let label = tx.t("titles.watch.from_start");
         blocks.push(button(view, watching, &same.id, false, label));
     }
-    if players.len() > 1 {
+    let after = if players.len() > 1 {
         blocks.push(choose(tx, view, watching, players));
-    }
-    (blocks, None)
+        None
+    } else {
+        Some(other_device(tx, watching, "titles.watch.other_device"))
+    };
+    (blocks, after)
+}
+
+/// A sentence about what to open, naming the source's application.
+fn other_device(tx: &Texts, watching: &Watching, key: &str) -> Block {
+    note(tx.t(key).replace("{application}", &watching.source))
 }
 
 /// One player is one button; several are chosen from, since none is guessed;
 /// none is a sentence that says what to open.
 fn send(tx: &Texts, view: &TitleView, watching: &Watching, players: &[Player]) -> Sending {
-    let other = |key: &str| note(tx.t(key).replace("{application}", &watching.source));
     let [one] = players else {
         let block = if players.is_empty() {
-            other("titles.watch.no_player")
+            other_device(tx, watching, "titles.watch.no_player")
         } else {
             choose(tx, view, watching, players)
         };
@@ -236,7 +243,8 @@ fn send(tx: &Texts, view: &TitleView, watching: &Watching, players: &[Player]) -
         let label = tx.t("titles.watch.from_start");
         blocks.push(button(view, watching, &one.id, false, label));
     }
-    (blocks, Some(other("titles.watch.other_device")))
+    let after = other_device(tx, watching, "titles.watch.other_device");
+    (blocks, Some(after))
 }
 
 fn command(view: &TitleView, watching: &Watching) -> Command {
