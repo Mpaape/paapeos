@@ -2222,6 +2222,72 @@ async fn a_machine_that_does_not_upgrade_gives_up_its_place() {
     assert_eq!(stuck.beat(&lab.pool, &[]).await.upgrade, None);
 }
 
+/// A release source that is away until it is told to be back, counting how
+/// often it is asked.
+#[derive(Default)]
+struct Away {
+    asked: std::sync::atomic::AtomicUsize,
+    back: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait]
+impl paapeos_core::pool::Releases for Away {
+    async fn checked(
+        &self,
+        version: &str,
+    ) -> Result<paapeos_core::pool::CheckedRelease, paapeos_core::pool::ReleaseError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.asked.fetch_add(1, SeqCst);
+        Signed(self.back.load(SeqCst)).checked(version).await
+    }
+}
+
+#[tokio::test]
+async fn a_release_source_that_is_away_is_asked_less_and_less_often() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let store = Arc::new(MemoryStore::default());
+    let clock = Arc::new(ManualClock::new(T0));
+    let away = Arc::new(Away::default());
+    let installers = install::Installers::new(away.clone(), "1.2.0").with_clock(clock.clone());
+    let mut settings = settings();
+    settings.upgrade.mode = paapeos_core::pool::UpgradeMode::Any;
+    let pool = Pool::new(store.clone(), store, clock.clone(), settings)
+        .with_installers(Arc::new(installers));
+    let mut agent = running(&pool, "old", "1.1.0").await;
+    // How often the source was asked, `seconds` later, after a heartbeat.
+    macro_rules! asked_after {
+        ($seconds:expr) => {{
+            clock.advance($seconds);
+            agent.beat(&pool, &[]).await;
+            // The release is read in the background.
+            tokio::task::yield_now().await;
+            away.asked.load(SeqCst)
+        }};
+    }
+    assert_eq!(asked_after!(0), 1);
+    for (times, minutes) in [1, 5, 15, 60, 60, 60].into_iter().enumerate() {
+        assert_eq!(asked_after!(minutes * 60 - 1), times + 1, "{minutes}");
+        assert_eq!(asked_after!(1), times + 2, "{minutes}");
+    }
+    // It is back: it is read once more and then kept.
+    away.back.store(true, SeqCst);
+    assert_eq!(asked_after!(3600), 8);
+    assert_eq!(asked_after!(86_400), 8);
+    let view = pool.machine(agent.id).await.unwrap();
+    assert_eq!(view.wanted_agent_version.as_deref(), Some("1.2.0"));
+}
+
+#[tokio::test]
+async fn a_removed_machine_frees_its_place_among_the_upgrades() {
+    let lab = upgrading(true, paapeos_core::pool::UpgradeMode::Any).await;
+    let mut gone = running(&lab.pool, "gone", "1.1.0").await;
+    let mut waiting = running(&lab.pool, "waiting", "1.1.0").await;
+    assert!(gone.beat(&lab.pool, &[]).await.upgrade.is_some());
+    assert_eq!(waiting.beat(&lab.pool, &[]).await.upgrade, None);
+    lab.pool.remove_machine(&operator(), gone.id).await.unwrap();
+    assert!(waiting.beat(&lab.pool, &[]).await.upgrade.is_some());
+}
+
 #[tokio::test]
 async fn no_version_is_named_when_off_or_not_signed() {
     use paapeos_core::pool::UpgradeMode;

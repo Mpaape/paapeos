@@ -357,6 +357,11 @@ impl Pool {
         };
         match removed {
             Ok(attempts) => {
+                // Its place among the upgrades is free at once.
+                self.upgrades
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&id);
                 self.record(
                     &actor.name,
                     actions::REMOVE,

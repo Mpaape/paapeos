@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `paapeos tasks run --timeout` limits the task only. It was also taken for the time limit of each request, and `--timeout` given before `tasks` was taken for the task's.
 - `paapeos login --ca-cert` remembers the authority: the commands that follow no longer fail against a server with a certificate authority of its own.
 - A hot phone that misses one reading of its battery is no longer taken for a cool one: its agent reports the last temperature for three samples more ([#70](https://github.com/Mpaape/paapeos/issues/70)).
+- With `[pool.upgrade]` on, a release source that is away is asked again after 1, 5, 15 and then 60 minutes, and logged once for each, instead of once a minute. A machine removed from the pool frees its place among the upgrades at once ([#75](https://github.com/Mpaape/paapeos/issues/75)).
 
 ## [0.14.0] - 2026-12-22
 
