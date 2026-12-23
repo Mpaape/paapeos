@@ -140,6 +140,8 @@ impl Service {
                 .renewal_kept(&source.id)
                 .await
                 .unwrap_or_else(|error| Kept {
+                    // Nothing is renewed by itself then: not in order.
+                    failures: 1,
                     error: Some(error),
                     ..Kept::default()
                 });
