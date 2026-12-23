@@ -43,6 +43,8 @@ enum Media {
     SlowHouse,
     /// The same, with a film presented large and an application to watch it.
     FilmHouse,
+    /// All of the house, with its games and its gaming computers.
+    Games,
     /// A house whose server also follows requests and asks for subtitles.
     Following,
     /// The same, whose requests wait for `/release`, and which takes no
@@ -202,6 +204,7 @@ fn answer(mut stream: TcpStream, dist: &Path, media: Media, posted: &Posted, tol
         _ if media == Media::Late => {
             late(path, line.starts_with("POST "), told).or_else(|| house::answer(path))
         }
+        _ if media == Media::Games => house::games(path).or_else(|| house::answer(path)),
         "/api/v1/media/home" if media == Media::FilmHouse => Some(house::home_with_a_film()),
         _ if media == Media::FilmHouse => {
             house::answer(path).or_else(|| watching(path, &sent).map(str::to_owned))
@@ -1029,6 +1032,272 @@ fn a_house_is_walked_with_the_remote_alone() {
     browser.wait_for("the way out", |document| {
         document.contains("Press return again to leave paapeOS.")
     });
+}
+
+/// A Samsung television that can open an application on something.
+const SAMSUNG: &str = r"
+window.tizen = {
+  ApplicationControlData: function (key, value) { this.key = key; this.value = value; },
+  ApplicationControl: function (operation, uri, mime, category, data) { this.data = data; },
+  application: {
+    getAppInfo: function (id) {
+      if (location.search.indexOf('absent') >= 0) { throw new Error('NotFoundError'); }
+      return { name: 'Stream app' };
+    },
+    launch: function (id, opened) { opened(); },
+    launchAppControl: function (control, id, opened) {
+      var data = control.data[0];
+      document.documentElement.setAttribute('data-launched', id + ' ' + data.key + ' ' + data.value[0]);
+      opened();
+    }
+  }
+};
+";
+
+/// An Android television's host application.
+const ANDROID: &str = r"
+window.paapeosAndroid = {
+  exitApp: function () {},
+  isInstalled: function () { return true; },
+  launchApp: function () { return true; },
+  openUrl: function (url) { document.documentElement.setAttribute('data-opened', url); return true; },
+  openVideo: function (url) { document.documentElement.setAttribute('data-video', url); return true; }
+};
+";
+
+/// Opens the house with games on a television the script stands for.
+fn games_house(browser: &mut Browser, television: &str, url: &str) {
+    browser.call("Page.enable", serde_json::json!({}));
+    browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        serde_json::json!({ "source": television }),
+    );
+    browser.open(url);
+    browser.wait_for("the games on the home", |document| {
+        document.contains("Continue watching") && document.contains(">Games</h2>")
+    });
+}
+
+/// From the home to the games by the bar of places.
+fn to_the_games(browser: &mut Browser) {
+    browser.on("item-1-0");
+    browser.go(UP, "item-0-0");
+    for column in 1..4 {
+        browser.go(RIGHT, &format!("item-0-{column}"));
+    }
+    browser.press(ENTER);
+    browser.wait_for("the place of the games", |document| {
+        document.contains("Where to play") && document.contains("Your library")
+    });
+    browser.on("item-1-0");
+}
+
+/// What the line of hints says, once it says `words`.
+fn hint(browser: &mut Browser, words: &str) {
+    eventually(words, || {
+        browser
+            .evaluate("document.getElementById('hint').textContent")
+            .contains(words)
+            .then_some(())
+    });
+}
+
+#[test]
+fn games_and_their_computers_are_walked_with_the_remote_alone() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, posted) = serve(PathBuf::from(dist), Media::Games);
+    let mut browser = Browser::start(&chromium, "games");
+    let page = format!(
+        "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}&stream-app=org.example.stream"
+    );
+    games_house(&mut browser, SAMSUNG, &page);
+    let home = browser.document();
+    assert!(
+        home.contains(r#"id="item-0-3">Games</div>"#)
+            && home.contains("Living room computer")
+            && home.contains("Glass Castle"),
+        "{home}"
+    );
+    // The row of the home: the games that can be played, then the computers.
+    for row in 2..6 {
+        browser.go(DOWN, &format!("item-{row}-0"));
+    }
+    for column in 1..5 {
+        browser.go(RIGHT, &format!("item-5-{column}"));
+    }
+    eventually("the covers on the home", || {
+        (browser.evaluate(
+            "String(document.querySelectorAll('.cover[id^=\"item-5-\"] .art.filled').length)",
+        ) == "4")
+            .then_some(())
+    });
+    browser.shot("tv-games-home.png");
+    for row in (1..5).rev() {
+        browser.go(UP, &format!("item-{row}-0"));
+    }
+    to_the_games(&mut browser);
+    let games = browser.document();
+    for words in [
+        "<h1>Glass Castle</h1>",
+        "Favourite",
+        "It does not open on this television.",
+        "Off, wakes from here",
+        "Attic computer",
+        "Free",
+        "Favourites",
+    ] {
+        assert!(games.contains(words), "{words}: {games}");
+    }
+    // One favourite and four of the library, each with its cover.
+    eventually("the covers", || (pictures(&mut browser) == 5).then_some(()));
+    browser.shot("tv-games.png");
+
+    // A game of the library says that it does not open here.
+    browser.press(ENTER);
+    hint(
+        &mut browser,
+        "Glass Castle does not open on this television.",
+    );
+
+    // A sleeping computer: each step, then the application on it.
+    browser.go(DOWN, "item-2-0");
+    browser.press(ENTER);
+    browser.wait_for("the wake-up", |document| {
+        document.contains("<h1>Waking Living room computer…</h1>")
+    });
+    browser.shot("tv-waking.png");
+    let ready = browser.wait_for("the application opened", |document| {
+        document.contains("Stream app was opened")
+    });
+    for words in [
+        "<h1>Living room computer is ready</h1>",
+        "Living room computer woke up",
+        "Choose Living room computer and your game there.",
+        r#"data-launched="org.example.stream PAYLOAD "#,
+        "host-1",
+    ] {
+        assert!(ready.contains(words), "{words}: {ready}");
+    }
+    assert_eq!(
+        posted.lock().expect("what was posted").as_slice(),
+        [r#"{"arguments":{"computer":"tower"}}"#]
+    );
+    browser.shot("tv-ready.png");
+    browser.on("item-0-0");
+    browser.press(ENTER);
+    browser.wait_for("the games again", |document| {
+        document.contains("Where to play")
+    });
+    browser.on("item-2-0");
+
+    // One this television may not wake says why.
+    browser.go(RIGHT, "item-2-1");
+    browser.press(ENTER);
+    browser.wait_for("why it is not woken", |document| {
+        document.contains("<h1>Attic computer is off</h1>")
+            && document.contains("This television may not wake it.")
+    });
+    browser.press(RETURN);
+    browser.wait_for("the games again", |document| {
+        document.contains("Where to play")
+    });
+    browser.on("item-2-1");
+
+    // One that somebody else is waking is waited for, not opened.
+    browser.go(RIGHT, "item-2-2");
+    browser.go(RIGHT, "item-2-3");
+    browser.press(ENTER);
+    let waking = browser.wait_for("the wake-up of somebody else", |document| {
+        document.contains("<h1>Waking Cellar computer…</h1>")
+    });
+    assert!(!waking.contains("was opened"), "{waking}");
+    browser.press(RETURN);
+    browser.wait_for("the games again", |document| {
+        document.contains("Where to play")
+    });
+
+    // The application is not on the television.
+    let absent = format!("{page}&absent");
+    browser.open(&absent);
+    browser.wait_for("the games on the home", |document| {
+        document.contains("Continue watching") && document.contains(">Games</h2>")
+    });
+    to_the_games(&mut browser);
+    browser.go(DOWN, "item-2-0");
+    browser.go(RIGHT, "item-2-1");
+    browser.go(RIGHT, "item-2-2");
+    browser.press(ENTER);
+    browser.wait_for("that it is not installed", |document| {
+        document.contains("The streaming application is not installed on this television.")
+    });
+    browser.press(RETURN);
+    browser.wait_for("the games again", |document| {
+        document.contains("Where to play")
+    });
+
+    // A link to a video, among the applications.
+    browser.on("item-2-2");
+    browser.go(UP, "item-1-0");
+    browser.go(UP, "item-0-3");
+    browser.go(RIGHT, "item-0-4");
+    browser.go(RIGHT, "item-0-5");
+    browser.press(ENTER);
+    browser.wait_for("the tools", |document| {
+        document.contains(">Diagnosis</div>")
+    });
+    browser.press(ENTER);
+    browser.wait_for("the applications", |document| document.contains("A talk"));
+    browser.on("item-2-0");
+    browser.press(ENTER);
+    hint(
+        &mut browser,
+        "Links and videos are not available on this television",
+    );
+}
+
+#[test]
+fn an_android_television_opens_a_game_and_a_video_in_another_application() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, _) = serve(PathBuf::from(dist), Media::Games);
+    let mut browser = Browser::start(&chromium, "android-games");
+    let page = format!("http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}");
+    games_house(&mut browser, ANDROID, &page);
+    to_the_games(&mut browser);
+    browser.press(ENTER);
+    hint(&mut browser, "Opening https://games.example.org/rom/1");
+    // No streaming application was set in this package.
+    browser.go(DOWN, "item-2-0");
+    browser.go(RIGHT, "item-2-1");
+    browser.go(RIGHT, "item-2-2");
+    browser.press(ENTER);
+    browser.wait_for("that none is set", |document| {
+        document.contains("No streaming application is set for this television.")
+    });
+    browser.press(RETURN);
+    browser.wait_for("the games again", |document| {
+        document.contains("Where to play")
+    });
+    browser.on("item-2-2");
+    browser.go(UP, "item-1-0");
+    browser.go(UP, "item-0-3");
+    browser.go(RIGHT, "item-0-4");
+    browser.go(RIGHT, "item-0-5");
+    browser.press(ENTER);
+    browser.wait_for("the tools", |document| {
+        document.contains(">Diagnosis</div>")
+    });
+    browser.press(ENTER);
+    browser.wait_for("the applications", |document| document.contains("A talk"));
+    browser.press(ENTER);
+    hint(&mut browser, "Opening the video in Videos.");
+    assert_eq!(
+        browser.evaluate("document.documentElement.getAttribute('data-video')"),
+        "https://videos.example.org/watch/1"
+    );
 }
 
 #[test]

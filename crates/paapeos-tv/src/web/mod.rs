@@ -63,6 +63,8 @@ enum Place {
     Requests,
     /// The games of the house.
     Games,
+    /// A chosen gaming computer, on its way to being played on.
+    Play(crate::games::Computer),
     /// The page of a series, a season, a film or an episode.
     Title {
         source: String,
@@ -209,6 +211,8 @@ enum Act {
     /// Another season of the series on the screen.
     Season(String, String),
     Say(String),
+    /// An address outside paapeOS.
+    Link(String),
     Run(Probe),
     Retry,
     /// The field of the search, to be written in.
@@ -363,7 +367,7 @@ impl App {
                         places.push((tab, Place::Media(library.target())));
                     }
                 }
-                Entry::Games if !games::OFFERED => {}
+                Entry::Games if !games::offered() => {}
                 Entry::Requests if !follow::offered() => {}
                 entry => {
                     let (name, place) = offer(entry);
@@ -423,7 +427,7 @@ impl App {
         let place = self.history.current();
         if matches!(
             place,
-            Place::Media(MediaTarget::Film { .. } | MediaTarget::Here { .. })
+            Place::Play(_) | Place::Media(MediaTarget::Film { .. } | MediaTarget::Here { .. })
         ) {
             return bands;
         }
@@ -437,6 +441,8 @@ impl App {
                 | Place::Media(_)
                 | Place::Diagnosis
         ) && !self.title.is_empty()
+            // A game presented large is under the bar, which names the place.
+            && !matches!(bands.first(), Some(Band::Hero(_)))
             && !matches!(bands.first(), Some(Band::Part(Part::Row(row))) if row.title == self.title);
         if named {
             bands.insert(0, Band::Heading(self.title.clone()));
@@ -454,6 +460,7 @@ impl App {
             Place::Search => "search",
             Place::Requests => "requests",
             Place::Games => "games",
+            Place::Play(_) => "play",
             Place::Title { .. } => "title",
             Place::Details(_) => "details",
             Place::Screen(_) => "screen",
@@ -685,16 +692,11 @@ impl App {
             Leads::Media(target) => Act::Go(Place::Media(target.clone())),
             Leads::Afresh(target) => Act::Afresh(Place::Media(target.clone())),
             Leads::Playback(control) => Act::Playback(control.clone()),
-            Leads::Address(address) => {
-                if let Some(bridge) = js::android_bridge() {
-                    let _ = js::call(&bridge, "openUrl", &[address.clone().into()]);
-                    Act::Say(format!("Opening {address} in another application."))
-                } else {
-                    Act::Say(format!(
-                        "This leads to {address}, which a television does not open by itself."
-                    ))
-                }
+            Leads::Address(address) => Act::Link(address.clone()),
+            Leads::Play(crate::games::Play::Computer(computer)) => {
+                Act::Go(Place::Play(computer.clone()))
             }
+            Leads::Play(crate::games::Play::Title(title)) => Act::Say(games::open_title(title)),
             Leads::Nowhere => Act::Go(Place::Details(item.clone())),
         }
     }
@@ -737,6 +739,7 @@ fn show() {
             }
             Place::Requests => return follow::show(app),
             Place::Games => return games::show(app),
+            Place::Play(computer) => return games::computer(app, computer),
             Place::Title {
                 source,
                 item,
@@ -965,6 +968,7 @@ fn sign_out(app: &mut App, server: &str) {
     app.settings.credential = None;
     app.account = Account::default();
     follow::forget();
+    games::forget();
     app.libraries.clear();
     app.kept.clear();
     forget_credential(server);
@@ -1661,6 +1665,7 @@ fn activate(at: Position) {
         Some(Act::Say(text)) => {
             with(|app| app.say(&text));
         }
+        Some(Act::Link(address)) => games::link(address),
         Some(Act::Run(probe)) => run(probe),
         Some(Act::Playback(Control::Choose)) => {
             with(|app| {

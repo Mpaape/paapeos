@@ -147,12 +147,21 @@ async fn fetch(
 ) -> Result<Pictures, net::Failure> {
     let first = &group[0];
     let items: Vec<String> = group.iter().map(|picture| segment(&picture.item)).collect();
-    let url = format!(
-        "{server}/api/v1/media/catalog/{}/pictures?kind={}&width={}&items={}",
-        segment(&first.source),
-        first.kind,
-        first.width,
-        items.join(",")
-    );
+    let url = if first.kind == "cover" {
+        // The covers of a game library have one size.
+        format!(
+            "{server}/api/v1/games/{}/covers?ids={}",
+            segment(&first.source),
+            items.join(",")
+        )
+    } else {
+        format!(
+            "{server}/api/v1/media/catalog/{}/pictures?kind={}&width={}&items={}",
+            segment(&first.source),
+            first.kind,
+            first.width,
+            items.join(",")
+        )
+    };
     net::json("GET", &url, None, credential).await
 }

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Games on the television** ([#120](https://github.com/Mpaape/paapeos/issues/120)): **Games** in the bar and a row on the home, with the games of your library and their covers, and the computers that stream with their state. Choosing a computer that is off wakes it where the television may, says each step, and opens the streaming application named with `paapeos tv pack --stream-app`. A game of the library opens its page on Android TV; a Samsung television says it does not open there. Covers come from `GET /api/v1/games/{service}/covers`. Not yet confirmed on a real television ([how to](docs/how-to/try-the-tv-prototype.md#games)).
+- **Video links on Android TV** ([#109](https://github.com/Mpaape/paapeos/issues/109)): with a `newpipe` service on the server, a video link is handed to that application; a Samsung television says links and videos are not available there ([how to](docs/how-to/open-videos-in-an-application.md)).
 - **A request is followed to its end** ([#121](https://github.com/Mpaape/paapeos/issues/121)): `GET /api/v1/media/requests` says of each of the newest requests whether it is waiting for approval, approved, being searched for, downloading (with percent and time left), stuck and why, in the library, declined or failed, read from the request manager and the media managers' queues. An available title says which catalogue item opens it, with Plex for now. The television shows the list ([the API](docs/reference/api.md#media-requests)).
 - **Vulnerable libraries inside images** ([issue 53](https://github.com/Mpaape/paapeos/issues/53)): beside the system's packages, paapeOS now reads the Python, Node and Rust libraries in an image (Rust programs built with `cargo auditable`) and shows the advisories that affect them on the item ([what is read](docs/reference/updates.md#what-is-read-of-an-image)). Go, Java and other libraries are not read, and the screen says so. An image with a file too large to read is shown as partly checked. Every image is downloaded once more, to be read again.
 - **One search over what the house has and what can be asked for** ([#121](https://github.com/Mpaape/paapeos/issues/121)): `GET /api/v1/media/search` answers the films and series of the media server beside what the request manager finds, so a house with no request manager can search its own library too. A title the house has is listed once, and an available one says which catalogue item opens it. Plex for now, and not yet run against a real server. This is the server's half: no screen uses it yet ([the API](docs/reference/api.md#media-requests)).
@@ -55,6 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **A screen of an installed app is no longer shown to another person.** The answer an app gave one person was kept for its `refresh_seconds` and could be shown, in that time, to the next person who opened the same screen. It is now kept for whoever asked. Since 0.10.0; only apps that answer each person differently were affected.
+
+### Fixed
+
+- The Android TV application passes the media address and the application id it was packed with to its page: the diagnosis page no longer reads them as not asked.
 
 ## [0.14.0] - 2026-12-22
 
@@ -285,7 +291,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.11.0] - 2026-12-17
 
 ### Added
-
 
 - **Settings, changed from paapeOS itself** ([ADR 30](docs/adr/0030-settings.md), [how-to](docs/how-to/change-settings-from-paapeos.md)): services, the DNS servers and names, the default language and theme, the shell, and the sections' order and visibility are changed on the screens, with `paapeos settings`, through the action catalog and MCP. `config.toml` stays the declared base and is never written: what is changed is a typed, versioned overlay kept in the `[state]` store, laid over the file and checked as `paaped --check` checks it, then applied at once (the registry, its adapters and every use case over them are built again and swapped in). Every value says where it comes from (default, file, changed here), and "Back to the file's value" forgets a change. A save is checked as a whole, compared with the version the caller read (`conflict` otherwise), audited as `settings.change` with the old and the new value, and the last 100 versions are kept to go back to.
 - What the overlay may not do: authentication, the listen address, the state path, `[http]`, the pool, apps, communications and the other keys listed in the configuration reference stay in the file. Moving a service that has a credential file needs that file given again; a credential file may only be the one the file already gives that service, or one inside the new `[settings] files_dir`; a `kubernetes` service given an address needs its own token file; no secret is ever taken, stored or shown. An agent's credential reads settings and changes them only when `[settings] agents` names it. Revoking the last way an operator has in is refused.

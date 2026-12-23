@@ -230,6 +230,53 @@ in the sessions list. Never enter access tokens here. The default grants
 no viewer writes. Revoking a session also revokes its ability to request.
 Remove retired IDs from this setting when devices are replaced.
 
+## Games
+
+With games or gaming computers on the server
+([ADR 50](../adr/0050-playing-games.md)), the bar has **Games** and the home
+ends with a row of the games the library can play and of the computers. A
+server without them, or that shows this account none, has neither.
+
+The place presents a favourite large (else what was added lately), then
+where to play, the favourites and the library, with the covers the server
+holds. The library shows its first sixty games. Consoles, when the server
+lists them, are only read here, with the input of the television each is on.
+
+Name the application that plays a computer's stream when you pack
+(`pack` and `pack-android` alike), by the television's own id for it:
+
+```sh
+paapeos tv pack --module dist --out paapeos-tv.wgt \
+    --server https://paapeos.example.org --stream-app MoonLightS.MoonlightWasm
+```
+
+`MoonLightS.MoonlightWasm` is [Moonlight for Tizen](https://github.com/brightcraft/moonlight-tizen);
+on Android TV give the application's package name. Pair it with the
+computer there, once: paapeOS does not pair and does not stream.
+
+Choosing a computer says each step:
+
+- one that answers: the streaming application is opened;
+- one that is off, where this television may wake it: the wake-up is asked
+  with the television's own credential and followed until the computer
+  answers, then the application is opened;
+- one that is off, where it may not: it says so. An operator may wake it, or
+  a person `[access]` lets `operate` on it, signed in on their own
+  television;
+- no `--stream-app`, or one that is not installed: it says so.
+
+A Samsung television also gives the application the computer's id, which
+Moonlight for Tizen reads to show that computer's applications (read in its
+source, not seen on a television). Elsewhere, choose the computer there.
+
+A game of a library opens its page on Android TV, in the application the
+television has for an address, such as a browser. On a Samsung television it
+says that it does not open there. For links and videos, see
+[open videos in an application](open-videos-in-an-application.md#what-happens-on-each-device).
+
+Not yet confirmed on a real television: a controller, waking a sleeping
+computer from it, and the streaming application opening on a computer.
+
 ## Sign and install
 
 A television installs a package only when it is signed by an author
