@@ -465,6 +465,7 @@ Projects on [GitHub](https://docs.github.com/en/rest), through its REST API (ver
 | | |
 |---|---|
 | Reads | `GET /library/sections`, `GET /library/sections/{key}/all` (count only) and `GET /status/sessions` |
+| Titles and pictures | For the [catalogue a television draws](api.md#the-catalogue-a-television-draws): `GET /library/onDeck`, `GET /library/recentlyAdded`, `GET /library/sections/{key}/all`, `GET /library/metadata/{item}` and its `/children`, and `GET /photo/:/transcode` for a picture at a width. Written from public descriptions of the API and not yet run against a server |
 | Players | `GET /clients`: the Plex applications that are open now and say they are players, with their name, product and kind of device. One takes commands when its `protocolCapabilities` hold `playback`; Plexamp, which plays music only, is listed as not taking them |
 | Plays on a player | `GET /library/metadata/{item}` (the point reached), `GET /identity`, `POST /playQueues`, `POST /security/token?type=delegation&scope=all`, then `GET /player/playback/playMedia` on the server, with the player in `X-Plex-Target-Client-Identifier`. The server hands the command on; paapeOS never calls a player's own address, nor plex.tv |
 | `token_file` | **Required.** The Plex token, sent as `X-Plex-Token` to the server only, never in an address and never to a player |
@@ -536,12 +537,16 @@ Indexers of a [Prowlarr](https://prowlarr.com/) indexer manager, written from it
 
 ## bazarr
 
-Missing subtitles of a [Bazarr](https://www.bazarr.media/) subtitle manager, written from its API (`bazarr/api` in [morpheus65535/bazarr](https://github.com/morpheus65535/bazarr)). `token_file` holds the API key (Settings → General → Security), sent as `X-API-KEY`.
+Missing subtitles of a [Bazarr](https://www.bazarr.media/) subtitle manager, what one title has and a search for one, written from its API (`bazarr/api` in [morpheus65535/bazarr](https://github.com/morpheus65535/bazarr)). `token_file` holds the API key (Settings → General → Security), sent as `X-API-KEY`.
 
 | | |
 |---|---|
-| Reads | `GET /api/badges` (the providers with problems), `GET /api/episodes/wanted?start=0&length=10`, `GET /api/movies/wanted?start=0&length=10` and `GET /api/system/health` |
+| Reads | `GET /api/badges` (the providers with problems), `GET /api/episodes/wanted?start=0&length=10`, `GET /api/movies/wanted?start=0&length=10` and `GET /api/system/health`. For one title: `GET /api/movies` or `GET /api/series` (which title is which, kept for five minutes), then `GET /api/movies?radarrid[]=N` or `GET /api/episodes?seriesid[]=N` |
 | Shows | The first 10 wanted episodes and 10 wanted films with the missing languages by name, the episode as Bazarr writes it (`1x2 — Title`); how many episodes and films are missing subtitles in all; how many providers have problems; the health issues, each with its object and issue |
+| Acts | `PATCH /api/movies/subtitles` or `PATCH /api/episodes/subtitles`, only when somebody [asks for a subtitle](api.md#subtitles): Bazarr searches its providers and saves the best one. From 1.5.6 the search is a job, followed in `GET /api/system/jobs`. Its answer does not say whether one was found, so the title is read again |
+| Finds a title by | A film by its IMDb id: no version of Bazarr up to 1.6.3 lists the TMDB id, so a film known only by that one answers an error. An episode by its series' TVDB id, or IMDb id, then season and number |
+| Languages | Missing are only those of the title's languages profile (Settings → Languages): add a language there for it to be listed |
+| Not tried | Written from Bazarr's source, 1.4.5 to 1.6.3, and tested with a stand-in; not yet against a real search |
 | Healthy | No wanted item and no health issue: a good notice |
 
 ## speedtest-tracker
