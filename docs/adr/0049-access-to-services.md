@@ -190,9 +190,10 @@ going back to an older version leaves what is hidden from the program as it is
 now, and does not bring back a service that is gone and had a rule.
 
 **A service that is gone is not named.** Its rule may have gone with it, and
-nobody keeps that it was private. Whoever does not administer the server reads
-in the history of the settings, in their list and in the audit log the family
-of its key (`services`), as for a rule, and not its id.
+nobody keeps that it was private. For whoever does not administer the server
+it is as with a rule: the history of the settings and their list leave its key
+out, and the audit log says only the family of the key (`services`). Who adds
+or takes out a service still reads its key in the answer to that change.
 
 **The text of a rule is for operators who are people.** A rule names people and
 what is private to them. As with the roster (ADR 44), only an operator signed in
