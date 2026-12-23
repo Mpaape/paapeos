@@ -898,11 +898,13 @@ fn read_forms(
 ) -> (usize, Vec<Dropped>) {
     let mut kept = 0;
     let mut dropped = Vec::new();
-    for block in blocks {
+    for (nth, block) in blocks.iter().enumerate() {
         let Block::Form { title, command, .. } = block else {
             continue;
         };
-        let answer = if widget.blocks.contains(&BlockKind::Form) {
+        let answer = if nth >= BLOCKS_MAX {
+            Err((format!("a screen keeps {BLOCKS_MAX} blocks"), false))
+        } else if widget.blocks.contains(&BlockKind::Form) {
             form(manifest, command, seen, buttons)
         } else {
             Err(("\"form\" is not among the widget's blocks".into(), true))
@@ -1657,5 +1659,15 @@ audit = { verb = "quest.reset" }
             assert_eq!((dropped[0].why.as_str(), dropped[0].times), (why, 1));
             assert!(!dropped[0].mistake, "{why}");
         }
+
+        let tick = paapeos_app_sdk::form(&manifest, "tick", "Tick", [("", ""); 0]).unwrap();
+        let mut blocks = vec![table(0); 31];
+        blocks.extend([tick.clone(), tick]);
+        let mut buttons = Buttons::default();
+        let widget = &manifest.widgets[1];
+        let (left, dropped) = read_forms(&manifest, widget, &blocks, &seen, &mut buttons);
+        assert_eq!((left, dropped.len()), (1, 1));
+        assert_eq!(dropped[0].why, "a screen keeps 32 blocks");
+        assert!(!dropped[0].mistake);
     }
 }
