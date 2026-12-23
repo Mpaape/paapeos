@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The television package no longer holds covers or a private catalogue: the `tv-artwork` and `tv-libraries` blocks in the page are not read any more. Pictures come from the server.
 - Uptime Kuma, Jellyfin and the list of machines (`node_exporter`) were tried against the real products, and needed no repair ([#46](https://github.com/Mpaape/paapeos/issues/46), [#50](https://github.com/Mpaape/paapeos/issues/50)).
 - A certificate whose renewal is planned and not late no longer reads "ends soon", however short its life.
-- **Breaking (Rust API):** `Providers` has the list `renewers`, `Certificates` has `renewals`, and `SecurityPart` has `renewals`.
+- **Breaking (Rust API):** `Providers` has the list `renewers`, `Certificates` has `renewals` and `profile`, `SecurityPart` has `renewals` and `profile_signer`, and `exposure::Settings` has `profile_certificate` and `profile_key`.
 - **Breaking (Rust API):** `Wait` of `paapeos_app::media_watch` has `confirm` in the place of `settle`, `WatchReason` has `Unconfirmed` and `Playing` has `product`.
 
 ### Fixed
