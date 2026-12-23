@@ -519,8 +519,8 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .c-shelf .card{flex:none;width:138px}.mapp .c-shelf .card{width:104px}
 .c-still .card{flex:none;width:208px}.mapp .c-still .card{width:156px}
 :is(.c-shelf,.c-still) .cs,.c-poster .card[data-kind=media_title] .cs{font-size:13px}
-/* without its picture, a tile with its name */
-.c-shelf .card:not(:has(.ci)),.c-poster .card[data-kind=media_title]:not(:has(.ci)){justify-content:flex-end;aspect-ratio:2/3;padding:12px;background:var(--fill);overflow-wrap:anywhere}
+/* without its picture, a tile with its name; so is the way to more of a library */
+.c-shelf .card:not(:has(.ci)),.c-poster .card[data-kind=media_title]:not(:has(.ci)),.c-poster .card[data-kind=media_library]{justify-content:flex-end;aspect-ratio:2/3;padding:12px;background:var(--fill);overflow-wrap:anywhere}
 .c-still .card:not(:has(.ci)){justify-content:flex-end;min-height:117px;padding:12px;background:var(--fill)}
 .mapp .c-still .card:not(:has(.ci)){min-height:88px}
 /* the point reached, on the picture */
