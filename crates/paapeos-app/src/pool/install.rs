@@ -3,9 +3,9 @@
 //! each system that checks a script before it runs it.
 
 use paapeos_core::pool::{CheckedRelease, ReleaseError, Releases};
+use paapeos_core::ports::{Clock, SystemClock};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 /// The script for Linux and macOS, as kept in `deploy/install`.
 pub const UNIX_TEMPLATE: &str = include_str!("../../../../deploy/install/install.sh");
@@ -15,9 +15,19 @@ pub const WINDOWS_TEMPLATE: &str = include_str!("../../../../deploy/install/inst
 const BEGIN: &str = "# --- release: written by the server ---\n";
 const END: &str = "# --- end of release ---\n";
 
-/// How long a failure to read or check the release is kept before the
-/// next request tries again.
-const RETRY_AFTER: Duration = Duration::from_secs(60);
+/// How long, in seconds, a failure to read or check the release is kept
+/// before the next request of a person tries again.
+const RETRY_AFTER: u64 = 60;
+
+/// How long, in seconds, the upgrade of the machines waits after the first,
+/// second, third and every later failure in a row, so that a release source
+/// that is away is asked once an hour, not once a minute.
+const BACK_OFF: [u64; 4] = [60, 5 * 60, 15 * 60, 60 * 60];
+
+/// The wait after `times` failures in a row.
+fn back_off(times: usize) -> u64 {
+    BACK_OFF[times.clamp(1, BACK_OFF.len()) - 1]
+}
 
 /// One script, and the SHA-256 the line checks it against.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -286,10 +296,12 @@ pub fn line(system: System, server: &str, scripts: &Scripts, action: Action<'_>)
 }
 
 /// The scripts of one version, read once and kept: a success for as long
-/// as the server runs, a failure for a minute.
+/// as the server runs, a failure for a minute, and longer for the upgrade
+/// of the machines the more often it repeats.
 pub struct Installers {
     releases: Arc<dyn Releases>,
     version: String,
+    clock: Arc<dyn Clock>,
     kept: Mutex<Option<Kept>>,
     /// Only one request reads the release at a time.
     reading: tokio::sync::Mutex<()>,
@@ -297,7 +309,12 @@ pub struct Installers {
 
 enum Kept {
     Scripts(Arc<Scripts>),
-    Failed(ReleaseError, Instant),
+    Failed {
+        error: ReleaseError,
+        at: u64,
+        /// How many reads failed in a row, this one included.
+        times: usize,
+    },
 }
 
 impl Installers {
@@ -307,9 +324,17 @@ impl Installers {
         Installers {
             releases,
             version: version.into(),
+            clock: Arc::new(SystemClock),
             kept: Mutex::new(None),
             reading: tokio::sync::Mutex::new(()),
         }
+    }
+
+    /// The same, telling the time with `clock`.
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Installers {
+        self.clock = clock;
+        self
     }
 
     /// The version the scripts install.
@@ -325,28 +350,45 @@ impl Installers {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match kept.as_ref()? {
             Kept::Scripts(scripts) => Some(Ok(scripts.clone())),
-            Kept::Failed(error, when) if when.elapsed() < RETRY_AFTER => Some(Err(error.clone())),
-            Kept::Failed(..) => None,
+            Kept::Failed { error, at, .. }
+                if self.clock.now_unix().saturating_sub(*at) < RETRY_AFTER =>
+            {
+                Some(Err(error.clone()))
+            }
+            Kept::Failed { .. } => None,
+        }
+    }
+
+    /// How many reads failed in a row, and when the last one did.
+    fn failures(&self) -> Option<(usize, u64)> {
+        let kept = self
+            .kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match kept.as_ref()? {
+            Kept::Scripts(_) => None,
+            Kept::Failed { at, times, .. } => Some((*times, *at)),
         }
     }
 
     /// The version, once its release passed the signature check. Until then
     /// `None`, and the release is read in the background: a heartbeat never
-    /// waits for it.
+    /// waits for it. After a failure it is read again 1, 5, 15 and then
+    /// every 60 minutes later.
     #[must_use]
     pub fn checked_version(self: &Arc<Self>) -> Option<&str> {
-        match self.kept() {
-            Some(Ok(_)) => Some(&self.version),
-            Some(Err(_)) => None,
-            None => {
-                if self.reading.try_lock().is_ok() {
-                    let installers = Arc::clone(self);
-                    // The outcome is kept, and a failure is logged there.
-                    tokio::spawn(async move { installers.scripts().await.map(drop) });
-                }
-                None
-            }
+        if let Some(Ok(_)) = self.kept() {
+            return Some(&self.version);
         }
+        let waiting = self
+            .failures()
+            .is_some_and(|(times, at)| self.clock.now_unix().saturating_sub(at) < back_off(times));
+        if !waiting && self.reading.try_lock().is_ok() {
+            let installers = Arc::clone(self);
+            // The outcome is kept, and a failure is logged there.
+            tokio::spawn(async move { installers.scripts().await.map(drop) });
+        }
+        None
     }
 
     /// Both scripts, once the release is read and its signature checked.
@@ -371,8 +413,17 @@ impl Installers {
         let kept = match &answer {
             Ok(scripts) => Kept::Scripts(scripts.clone()),
             Err(error) => {
-                tracing::warn!(%error, version = %self.version, "no install script: the release was not checked");
-                Kept::Failed(error.clone(), Instant::now())
+                let times = self.failures().map_or(0, |(times, _)| times) + 1;
+                // Said once per step of the wait, not at every try.
+                if times <= BACK_OFF.len() {
+                    let minutes = back_off(times) / 60;
+                    tracing::warn!(%error, version = %self.version, "no install script: the release was not checked; upgrades try again in {minutes} min");
+                }
+                Kept::Failed {
+                    error: error.clone(),
+                    at: self.clock.now_unix(),
+                    times,
+                }
             }
         };
         *self
@@ -388,6 +439,7 @@ mod tests {
     use super::*;
     use paapeos_core::pool::FileSum;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
 
     fn release() -> CheckedRelease {
         let sum = |name: &str, digit: char| FileSum {

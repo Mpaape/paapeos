@@ -1977,6 +1977,9 @@ pub struct Providers {
     pub games: Vec<Sourced<dyn crate::games::GameLibrary>>,
     /// Computers that stream games (ADR 50).
     pub gaming: Vec<Sourced<dyn crate::gaming::GamingComputer>>,
+    /// Video converters with consoles behind them (ADR 61). A write port
+    /// too: the use case acts only for an operator, audited.
+    pub converters: Vec<Sourced<dyn crate::consoles::VideoConverter>>,
     /// Every code host that reads projects (ADR 37), by its service id.
     pub projects: Vec<Sourced<dyn crate::projects::ProjectSource>>,
     /// Every person's photo library, in configuration order (ADR 29). The

@@ -741,6 +741,9 @@ pub enum Target {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         item: Option<String>,
     },
+    /// Get the applications: the programs the server keeps for the house's
+    /// devices, the one for the reader's own first (ADR 59).
+    Programs,
     /// One service's reach in detail: what is declared, what is observed,
     /// each finding with its correction (ADR 33).
     SecurityService {
@@ -768,7 +771,9 @@ pub enum Target {
 impl Target {
     /// Who may open it (ADR 22): a module's audience; members for a
     /// person's own conversation and decks (ADR 31), whose use cases show
-    /// each person only theirs; viewers for the pool's task and forms, the
+    /// each person only theirs, for the applications, which are every
+    /// device's of the house, and for trusting a device, which is public
+    /// data; viewers for the pool's task and forms, the
     /// outbox, and a place this build does not know.
     #[must_use]
     pub fn audience(&self) -> crate::model::Audience {
@@ -779,7 +784,11 @@ impl Target {
             | Target::StudyDeck { .. }
             | Target::StudyReview { .. }
             | Target::Folder { .. }
-            | Target::File { .. } => crate::model::Audience::Member,
+            | Target::File { .. }
+            // What is for every device of the house (ADR 59), and what
+            // `/trust` tells even to who is not signed in (ADR 33).
+            | Target::Programs
+            | Target::Trust => crate::model::Audience::Member,
             // The use case shows a project to a member only through its
             // declared section (ADR 37).
             Target::Project { .. } => crate::model::Audience::Member,

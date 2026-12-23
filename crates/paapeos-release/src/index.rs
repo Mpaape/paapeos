@@ -11,6 +11,7 @@ use crate::Generated;
 use paapeos_core::apps::{Manifest, Translations, Version};
 use paapeos_core::updates::index::{Entry, EntryKind, Index, IndexFile, ServerRange};
 use paapeos_core::updates::index::{FORMAT, PROJECT};
+use paapeos_provenance::Tag;
 use sha2::{Digest, Sha256};
 
 /// What an index is written from.
@@ -18,7 +19,8 @@ use sha2::{Digest, Sha256};
 pub struct Inputs<'a> {
     /// The release's version, such as `0.14.0`.
     pub version: &'a str,
-    /// The release's tag, such as `v0.14.0`.
+    /// The release's tag: `v0.14.0`, or `android-v0.14.1` for a release of
+    /// that program alone.
     pub tag: &'a str,
     /// The repository, `owner/name`, whose releases hold the files.
     pub repository: &'a str,
@@ -26,7 +28,8 @@ pub struct Inputs<'a> {
     pub files: &'a [ReleaseFile],
     /// The manifests of the project's apps.
     pub apps: &'a [AppManifest],
-    /// The index of the release before; `None` for the first one.
+    /// The index of the release before; `None` for the first one, which is
+    /// never of one program alone.
     pub previous: Option<&'a Index>,
 }
 
@@ -190,9 +193,14 @@ const PROGRAMS: [Program; 5] = [
 /// entry of the previous index. An app whose version did not change keeps
 /// its entry too, and with it the file an earlier release published.
 ///
+/// A release of one program alone changes that program's entry and keeps
+/// every other one of the previous index, the apps included.
+///
 /// # Errors
 ///
-/// A sentence when a manifest is not valid, its `app.paapeos` is not `>=a`
+/// A sentence when the tag is not one of `version`, a release of one program
+/// has no previous index, no file of that program, or something of another
+/// program or app, a manifest is not valid, its `app.paapeos` is not `>=a`
 /// or `>=a, <b`, a manifest changed under a version already published, a
 /// version is lower than the previous one, other files would be published
 /// under the same version, or the result is not an index a server reads.
@@ -204,6 +212,24 @@ pub fn write(inputs: &Inputs<'_>) -> Result<Written, String> {
     let releases = format!("https://github.com/{}/releases", inputs.repository);
     let download = |name: &str| format!("{releases}/download/{}/{name}", inputs.tag);
     let previous = |key: &str| inputs.previous.and_then(|index| index.entry(key));
+    let tag = Tag::parse(inputs.tag)
+        .filter(|tag| tag.version() == inputs.version)
+        .ok_or_else(|| {
+            format!(
+                "the tag {:?} is not one of the version {}",
+                inputs.tag, inputs.version
+            )
+        })?;
+    // The one program released, and the index it goes into.
+    let alone = match &tag {
+        Tag::Release(_) => None,
+        Tag::Program { program, .. } => {
+            let index = inputs.previous.ok_or_else(|| {
+                format!("{tag} releases {program} alone and there is no index of a release before: make a full release first")
+            })?;
+            Some((*program, index))
+        }
+    };
 
     let mut entries = Vec::new();
     for program in &PROGRAMS {
@@ -222,6 +248,17 @@ pub fn write(inputs: &Inputs<'_>) -> Result<Written, String> {
                 })
             })
             .collect();
+        if let Some((alone, _)) = alone {
+            if program.key != alone && !files.is_empty() {
+                return Err(format!(
+                    "{tag} has files of {}, which belong to a full release",
+                    program.key
+                ));
+            }
+            if program.key == alone && files.is_empty() {
+                return Err(format!("{tag} has no file of {alone}"));
+            }
+        }
         if files.is_empty() {
             entries.extend(previous(program.key).cloned());
             continue;
@@ -279,6 +316,12 @@ pub fn write(inputs: &Inputs<'_>) -> Result<Written, String> {
             apps.push(old.clone());
             continue;
         }
+        if alone.is_some() {
+            return Err(format!(
+                "{path}: {key} {} is not in the index of the release before, and {tag} may not change it: it belongs to a full release",
+                app.version
+            ));
+        }
         apps.push(Entry {
             key,
             kind: EntryKind::App,
@@ -300,6 +343,11 @@ pub fn write(inputs: &Inputs<'_>) -> Result<Written, String> {
             name,
             text: source.text.clone(),
         });
+    }
+    if let Some((_, index)) = alone {
+        // Every app stays, whether or not its manifest was given.
+        let kept = |entry: &&Entry| PROGRAMS.iter().all(|program| program.key != entry.key);
+        apps = index.entries.iter().filter(kept).cloned().collect();
     }
     apps.sort_by(|a, b| a.key.cmp(&b.key));
     published.sort_by(|a, b| a.name.cmp(&b.name));

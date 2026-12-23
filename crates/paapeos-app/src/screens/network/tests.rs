@@ -182,6 +182,28 @@ fn mesh(online: usize, probe: Probe) -> paapeos_core::network::AccessView {
 
 use paapeos_core::network::Probe;
 
+/// A rule may let somebody act on one filter alone: only its row has one.
+#[test]
+fn a_button_only_on_the_rows_of_the_filters_one_acts_on() {
+    with(Lang::En, |tx| {
+        let rows = [view("a", Protection::On), view("b", Protection::On)];
+        let blocks = services_by(tx, &rows, &[], &|id| id == "b");
+        assert_eq!(
+            commands(&blocks),
+            vec![Command::Network {
+                act: NetworkAction::PauseFiltering {
+                    source: "b".into(),
+                    minutes: QUICK_PAUSE_MINUTES
+                }
+            }]
+        );
+        let Some(Block::Table { columns, rows, .. }) = blocks.last() else {
+            panic!("a table");
+        };
+        assert!(rows.iter().all(|row| row.len() == columns.len()));
+    });
+}
+
 #[test]
 fn with_only_a_way_in_the_main_thing_is_how_many_devices_are_in() {
     let works = Probe {

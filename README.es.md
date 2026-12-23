@@ -46,7 +46,7 @@ Paso a paso con [Docker Compose](docs/tutorials/first-deploy-compose.md) o [Kube
 
 ## Instalación
 
-Cada [release](https://github.com/Mpaape/paapeos/releases/latest) trae programas estáticos, paquetes Debian y RPM y una imagen de contenedor, todos listados en un `SHA256SUMS` firmado. Una máquina entra en el pool con una línea de la página de inscripción. En macOS y Linux, Homebrew instala desde este repositorio:
+Cada [release](https://github.com/Mpaape/paapeos/releases) trae programas estáticos, paquetes Debian y RPM y una imagen de contenedor, todos listados en un `SHA256SUMS` firmado. Una máquina entra en el pool con una línea de la página de inscripción. En macOS y Linux, Homebrew instala desde este repositorio:
 
 ```sh
 brew tap mpaape/paapeos https://github.com/Mpaape/paapeos
