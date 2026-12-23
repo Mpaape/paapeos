@@ -11,6 +11,21 @@ pub(super) fn bad(msg: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg)
 }
 
+/// Whether the worker sends this: reading and writing under the API and, to
+/// sign the television out, the end of one session. Nothing else is deleted.
+fn allowed(method: &str, path: &str) -> bool {
+    match method {
+        "GET" | "POST" => true,
+        "DELETE" => path.strip_prefix("/api/v1/sessions/").is_some_and(|id| {
+            !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        }),
+        _ => false,
+    }
+}
+
 pub(super) fn request(
     origin: &str,
     url: &str,
@@ -28,7 +43,7 @@ pub(super) fn request(
     if !path.starts_with("/api/")
         || !path.bytes().all(|b| b.is_ascii_graphic())
         || path.contains(['#', '\\'])
-        || !matches!(method, "GET" | "POST")
+        || !allowed(method, path)
     {
         return Err(bad("invalid API request"));
     }
@@ -184,6 +199,28 @@ mod tests {
         assert!(req.ends_with(
             "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 4\r\n\r\nq=é"
         ));
+    }
+
+    #[test]
+    fn one_session_is_all_that_can_be_deleted() {
+        let ask = |method, path: &str| {
+            let url = format!("{ORIGIN}{path}");
+            request(ORIGIN, &url, method, Some("token"), None, None)
+        };
+        let sent = String::from_utf8(ask("DELETE", "/api/v1/sessions/4f1c").unwrap()).unwrap();
+        assert!(sent.starts_with("DELETE /api/v1/sessions/4f1c HTTP/1.1\r\n"));
+        for path in [
+            "/api/v1/sessions",
+            "/api/v1/sessions/",
+            "/api/v1/sessions/4f1c/more",
+            "/api/v1/sessions/..",
+            "/api/v1/sessions/4f1c?all=1",
+            "/api/v1/sessions/%2e%2e",
+            "/api/v1/credentials/4f1c",
+        ] {
+            assert!(ask("DELETE", path).is_err(), "{path}");
+        }
+        assert!(ask("PUT", "/api/v1/sessions/4f1c").is_err());
     }
 
     #[test]

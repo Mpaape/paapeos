@@ -1,8 +1,8 @@
 //! What is on screen, as bands from top to bottom, and its HTML.
 //!
-//! A band is the bar of places, a menu, a title presented large, a part of a
-//! server's screen, one check of the diagnosis page or a sentence of the
-//! application's own. The HTML is
+//! A band is the bar of places, a title presented large, a row of things, a
+//! card of facts, a question, one check of the diagnosis page or a sentence
+//! of the application's own. The HTML is
 //! built as text here, so what a television will draw is tested without one;
 //! the WebAssembly half only puts it in the page and moves focus.
 
@@ -20,12 +20,21 @@ pub enum Band {
     Bar(Vec<Tab>),
     /// The name of the place, over its rows.
     Heading(String),
-    /// A menu inside a place: the names of the pages it leads to.
-    Menu(Vec<String>),
     /// A title presented large, with what can be done with it.
     Hero(Hero),
-    /// A part of a screen the server sent.
+    /// A row of things, or a sentence of the server's.
     Part(Part),
+    /// Somebody, and facts with their names. Nothing in it takes focus.
+    Facts(Facts),
+    /// A question over the place it is asked in, with its answers.
+    Question {
+        /// The question.
+        title: String,
+        /// What the answer means.
+        text: String,
+        /// The answers; focus starts at the first.
+        answers: Vec<Item>,
+    },
     /// One check of the diagnosis page.
     Check(Check),
     /// A sentence of the application's own: waiting, no server, a failure.
@@ -48,8 +57,37 @@ pub struct Tab {
     pub name: String,
     /// Whether it is where the person is.
     pub here: bool,
-    /// Whether it is the search, which has its sign beside the word.
-    pub search: bool,
+    /// How it looks.
+    pub look: Look,
+}
+
+/// How a place looks in the bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Look {
+    /// Its name.
+    #[default]
+    Name,
+    /// Its name, which gives way when the bar is full: a library's.
+    Library,
+    /// Its name beside the sign of a search.
+    Search,
+    /// A gear at the far end of the bar, with its name only while it has the
+    /// focus: this television.
+    Gear,
+}
+
+/// A card about something, as this television's.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Facts {
+    /// Who it is about; empty for nobody.
+    pub name: String,
+    /// A line under the name.
+    pub note: String,
+    /// What each fact is, and the fact.
+    pub facts: Vec<(String, String)>,
+    /// What was chosen under the card, while a question about it is open: it
+    /// stays on the screen and takes no focus.
+    pub chosen: Option<String>,
 }
 
 /// A title presented large. What the server did not send is left empty and
@@ -82,7 +120,6 @@ impl Band {
     pub fn length(&self) -> usize {
         match self {
             Band::Bar(tabs) => tabs.len(),
-            Band::Menu(names) => names.len(),
             Band::Check(_) => 1,
             _ => self.items().len(),
         }
@@ -94,6 +131,7 @@ impl Band {
         match self {
             Band::Part(Part::Row(row)) => &row.items,
             Band::Hero(hero) => &hero.actions,
+            Band::Question { answers, .. } => answers,
             _ => &[],
         }
     }
@@ -118,6 +156,18 @@ impl Band {
         };
         in_use.unwrap_or(0)
     }
+}
+
+/// Where the place at `column` of the bar of `before` is in the bar of
+/// `after`: the libraries come, and what this account may not open goes,
+/// while somebody walks along it.
+#[must_use]
+pub fn same_place(before: &[Band], after: &[Band], column: usize) -> Option<usize> {
+    let (Some(Band::Bar(before)), Some(Band::Bar(after))) = (before.first(), after.first()) else {
+        return None;
+    };
+    let name = &before.get(column)?.name;
+    after.iter().position(|tab| tab.name == *name)
 }
 
 /// The pictures a screen needs, each with the id of its element. The one
@@ -204,12 +254,17 @@ pub fn bar_html(bands: &[Band]) -> String {
     };
     for (column, tab) in tabs.iter().enumerate() {
         let here = if tab.here { " here" } else { "" };
-        let sign = if tab.search { SEARCH } else { "" };
+        let name = escaped(&tab.name);
+        let (look, words) = match tab.look {
+            Look::Name => ("", name),
+            Look::Library => (" library", name),
+            Look::Search => ("", format!("{SEARCH}{name}")),
+            Look::Gear => (" gear", format!("<span>{name}</span>{GEAR}")),
+        };
         let _ = write!(
             out,
-            r#"<div class="item place{here}" id="{}">{sign}{}</div>"#,
-            item_id(Position { row: 0, column }),
-            escaped(&tab.name)
+            r#"<div class="item place{look}{here}" id="{}">{words}</div>"#,
+            item_id(Position { row: 0, column })
         );
     }
     out
@@ -217,6 +272,8 @@ pub fn bar_html(bands: &[Band]) -> String {
 
 const SEARCH: &str =
     r#"<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>"#;
+/// A ring and the eight teeth around it.
+const GEAR: &str = r#"<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.4" stroke-width="3.6"/><circle cx="12" cy="12" r="8.8" stroke-width="3.4" stroke-linecap="butt" stroke-dasharray="3.456 3.456" stroke-dashoffset="1.728"/></svg>"#;
 const PLAY: &str = r#"<svg viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z"/></svg>"#;
 const WATCHED: &str = r#"<span class="watched"><svg viewBox="0 0 24 24"><path d="M4.5 12.5l5 5 10-11"/></svg></span>"#;
 
@@ -236,57 +293,8 @@ pub fn html(bands: &[Band]) -> String {
                 out.push_str("</header>");
             }
             Band::Hero(hero) => hero_html(&mut out, row, hero),
-            Band::Menu(names) => {
-                let _ = write!(
-                    out,
-                    r#"<nav class="band menu" id="{id}"><div class="track" id="{}">"#,
-                    track_id(row)
-                );
-                for (column, name) in names.iter().enumerate() {
-                    let _ = write!(
-                        out,
-                        r#"<div class="item tab" id="{}">{}</div>"#,
-                        item_id(Position { row, column }),
-                        escaped(name)
-                    );
-                }
-                out.push_str("</div></nav>");
-            }
-            Band::Part(Part::Headline {
-                eyebrow,
-                text,
-                health,
-                facts,
-            }) => {
-                let _ = write!(
-                    out,
-                    r#"<header class="band headline {}" id="{id}">"#,
-                    health_class(*health)
-                );
-                tag(&mut out, "p", "eyebrow", eyebrow);
-                tag(&mut out, "h1", "", text);
-                if !facts.is_empty() {
-                    out.push_str(r#"<div class="facts">"#);
-                    for (value, label) in facts {
-                        let _ = write!(
-                            out,
-                            r#"<div class="fact"><b>{}</b> {}</div>"#,
-                            escaped(value),
-                            escaped(label)
-                        );
-                    }
-                    out.push_str("</div>");
-                }
-                out.push_str("</header>");
-            }
             Band::Part(Part::Row(part)) => row_html(&mut out, row, part),
-            Band::Part(Part::Notice {
-                title,
-                tone,
-                text,
-                detail,
-                code,
-            }) => {
+            Band::Part(Part::Notice { title, tone, text }) => {
                 let _ = write!(
                     out,
                     r#"<section class="band notice {}" id="{id}">"#,
@@ -294,9 +302,28 @@ pub fn html(bands: &[Band]) -> String {
                 );
                 tag(&mut out, "h2", "", title);
                 tag(&mut out, "p", "text", text);
-                tag(&mut out, "p", "detail", detail.as_deref().unwrap_or(""));
-                tag(&mut out, "pre", "", code.as_deref().unwrap_or(""));
                 out.push_str("</section>");
+            }
+            Band::Facts(facts) => facts_html(&mut out, &id, facts),
+            Band::Question {
+                title,
+                text,
+                answers,
+            } => {
+                let _ = write!(out, r#"<section class="band ask" id="{id}">"#);
+                tag(&mut out, "h2", "", title);
+                tag(&mut out, "p", "text", text);
+                let _ = write!(out, r#"<div class="track actions" id="{}">"#, track_id(row));
+                for (column, answer) in answers.iter().enumerate() {
+                    let _ = write!(
+                        out,
+                        r#"<article class="item action" id="{}">"#,
+                        item_id(Position { row, column })
+                    );
+                    tag(&mut out, "h3", "", &answer.title);
+                    out.push_str("</article>");
+                }
+                out.push_str("</div></section>");
             }
             Band::Check(check) => {
                 let _ = write!(
@@ -329,6 +356,36 @@ pub fn html(bands: &[Band]) -> String {
         }
     }
     out
+}
+
+fn facts_html(out: &mut String, id: &str, facts: &Facts) {
+    let _ = write!(
+        out,
+        r#"<section class="band about" id="{id}"><div class="card">"#
+    );
+    if let Some(letter) = facts.name.chars().next() {
+        out.push_str(r#"<div class="who">"#);
+        tag(out, "span", "letter", &letter.to_uppercase().to_string());
+        out.push_str("<div>");
+        tag(out, "h2", "", &facts.name);
+        tag(out, "p", "", &facts.note);
+        out.push_str("</div></div>");
+    }
+    out.push_str("<dl>");
+    for (name, value) in &facts.facts {
+        out.push_str("<div>");
+        tag(out, "dt", "", name);
+        tag(out, "dd", "", value);
+        out.push_str("</div>");
+    }
+    out.push_str("</dl></div>");
+    tag(
+        out,
+        "p",
+        "chosen",
+        facts.chosen.as_deref().unwrap_or_default(),
+    );
+    out.push_str("</section>");
 }
 
 fn hero_html(out: &mut String, row: usize, hero: &Hero) {
@@ -396,7 +453,6 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
     let shape = match part.shape {
         Shape::Poster => "poster",
         Shape::Panel => "panel",
-        Shape::Alert => "alert",
         Shape::Line => "line",
         Shape::Control => "control",
         Shape::Track => "choice",
@@ -621,7 +677,11 @@ mod tests {
     #[test]
     fn every_thing_that_takes_focus_has_its_element() {
         let bands = vec![
-            Band::Menu(vec!["Apps".into(), "Diagnosis".into()]),
+            Band::Question {
+                title: "Leave?".into(),
+                text: String::new(),
+                answers: vec![item("Stay"), item("Leave")],
+            },
             Band::Message {
                 title: "Server".into(),
                 text: "No server.".into(),
@@ -660,7 +720,17 @@ mod tests {
         let hostile = "<img src=x onerror=alert(1)>\"'&";
         let bands = vec![
             Band::Heading(hostile.into()),
-            Band::Menu(vec![hostile.into()]),
+            Band::Facts(Facts {
+                name: hostile.into(),
+                note: hostile.into(),
+                facts: vec![(hostile.into(), hostile.into())],
+                chosen: Some(hostile.into()),
+            }),
+            Band::Question {
+                title: hostile.into(),
+                text: hostile.into(),
+                answers: vec![item(hostile)],
+            },
             Band::Hero(Hero {
                 eyebrow: hostile.into(),
                 title: hostile.into(),
@@ -670,12 +740,6 @@ mod tests {
                 reached: Some((40, hostile.into())),
                 actions: vec![item(hostile)],
                 ..Hero::default()
-            }),
-            Band::Part(Part::Headline {
-                eyebrow: hostile.into(),
-                text: hostile.into(),
-                health: Health::Down,
-                facts: vec![(hostile.into(), hostile.into())],
             }),
             Band::Part(Part::Row(Row {
                 title: hostile.into(),
@@ -695,8 +759,6 @@ mod tests {
                 title: hostile.into(),
                 tone: Tone::Failed,
                 text: hostile.into(),
-                detail: Some(hostile.into()),
-                code: Some(hostile.into()),
             }),
             Band::Check(Check {
                 probe: Probe::Player,
@@ -717,7 +779,7 @@ mod tests {
         assert_eq!(
             html.matches("&lt;img src=x onerror=alert(1)&gt;&quot;&#39;&amp;")
                 .count(),
-            30
+            31
         );
         let bar = [Band::Bar(vec![Tab {
             name: hostile.into(),
@@ -755,27 +817,42 @@ mod tests {
                 tab("Home"),
                 Tab {
                     here: true,
+                    look: Look::Library,
                     ..tab("Films")
                 },
                 Tab {
-                    search: true,
+                    look: Look::Search,
                     ..tab("Search")
+                },
+                Tab {
+                    look: Look::Gear,
+                    ..tab("This television")
                 },
             ]),
             Band::Heading("Films".into()),
         ];
-        assert_eq!(lengths(&bands), [3, 0]);
+        assert_eq!(lengths(&bands), [4, 0]);
         assert_eq!(bands[0].start(), 1);
         let bar = bar_html(&bands);
         assert!(bar.contains(r#"<div class="item place" id="item-0-0">Home</div>"#));
-        assert!(bar.contains(r#"<div class="item place here" id="item-0-1">Films</div>"#));
-        assert_eq!(bar.matches("<svg").count(), 1, "{bar}");
+        assert!(bar.contains(r#"<div class="item place library here" id="item-0-1">Films</div>"#));
+        assert_eq!(bar.matches("<svg").count(), 2, "{bar}");
+        assert!(bar.contains(
+            r#"<div class="item place gear" id="item-0-3"><span>This television</span><svg"#
+        ));
         // The rows keep their numbers, and the bar is not among them.
         assert_eq!(
             html(&bands),
             r#"<header class="band heading" id="band-1"><h1>Films</h1></header>"#
         );
         assert_eq!(bar_html(&bands[1..]), "");
+        // A bar that changed under somebody's focus.
+        let earlier = [Band::Bar(vec![tab("Home"), tab("Library"), tab("Search")])];
+        assert_eq!(same_place(&bands, &earlier, 2), Some(2));
+        assert_eq!(same_place(&earlier, &bands, 1), None);
+        assert_eq!(same_place(&[bands[0].clone()], &bands[1..], 0), None);
+        let without = [Band::Bar(vec![tab("Home"), tab("Search")])];
+        assert_eq!(same_place(&bands, &without, 2), Some(1));
     }
 
     #[test]

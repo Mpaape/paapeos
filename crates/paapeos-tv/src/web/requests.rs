@@ -1,12 +1,12 @@
 //! TV title search, film details and explicit acquisition confirmation.
 use super::{
-    js, message, net, tr, with, App, Ask, Band, Leads, MediaTarget, Part, Place, Position,
+    js, message, net, tr, trouble, with, App, Ask, Band, Leads, MediaTarget, Part, Place, Position,
 };
 use crate::draw;
 use crate::focus::Key;
 use crate::follow::{self as rules, Search};
 use crate::nav::Entry;
-use crate::page::{Item, Page, Row, Shape};
+use crate::page::{Item, Row, Shape};
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
@@ -38,21 +38,6 @@ fn buttons(items: Vec<Item>) -> Band {
         shape: Shape::Panel,
         items,
     }))
-}
-
-/// Keep operational queues out of the living room unless Activity was opened.
-pub(super) fn home_shelves(page: &mut Page) {
-    let mut shelves = Vec::new();
-    for part in &page.parts {
-        if let Part::Row(row) = part {
-            if row.shape == Shape::Poster {
-                shelves.push(Part::Row(row.clone()));
-            }
-        }
-    }
-    if !shelves.is_empty() {
-        page.parts = shelves;
-    }
 }
 
 pub(super) fn details(app: &mut App, item: Item) {
@@ -247,15 +232,15 @@ async fn search(shown: u32, server: String, query: String, token: Option<String>
         let bands = match reply {
             Ok(data) => rules::answers(&data, tr),
             Err(net::Failure::Status(404, _)) => vec![message(
-                "Seerr",
+                tr("Search", "Buscar"),
                 tr(
-                    "Update the server to enable requests.",
-                    "Atualize o servidor para habilitar pedidos.",
+                    "Titles cannot be asked for in this house yet.",
+                    "Ainda não dá para pedir títulos nesta casa.",
                 ),
                 None,
                 true,
             )],
-            Err(error) => vec![message("Seerr", &error.words().0, None, true)],
+            Err(error) => vec![trouble(&error)],
         };
         FOUND.set(bands);
         // While the field is written in, it is not drawn anew.
@@ -324,7 +309,7 @@ pub(super) fn submit(request: Leads) {
         app.shown += 1;
         app.put(
             vec![message(
-                "Seerr",
+                tr("Requests", "Pedidos"),
                 tr("Sending request…", "Enviando pedido…"),
                 None,
                 false,
@@ -336,8 +321,8 @@ pub(super) fn submit(request: Leads) {
     }) else {
         with(|app| {
             app.say(tr(
-                "Approve this device on HTTPS first.",
-                "Autorize o dispositivo em HTTPS para pedir.",
+                "Titles are asked for by somebody signed in, over a secure connection to the house.",
+                "Só quem entrou, com uma conexão segura com a casa, pode pedir títulos.",
             ))
         });
         return;
@@ -365,13 +350,13 @@ pub(super) fn submit(request: Leads) {
                 Some("available") => tr("Already in library", "Já está na biblioteca"),
                 Some("partial") => tr("Partially available", "Disponível em parte"),
                 _ => tr(
-                    "Request not confirmed. Check its status before retrying.",
-                    "Pedido sem confirmação. Consulte o estado antes de tentar de novo.",
+                    "It is not known whether the request arrived. Search for the title again before asking.",
+                    "Não se sabe se o pedido chegou. Busque o título de novo antes de pedir.",
                 ),
             };
             app.put(
                 vec![
-                    message("Seerr", label, None, state.is_none()),
+                    message(tr("Requests", "Pedidos"), label, None, state.is_none()),
                     buttons(vec![action(tr("Back", "Voltar"), Leads::Back)]),
                 ],
                 true,

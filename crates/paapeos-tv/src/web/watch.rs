@@ -175,7 +175,7 @@ pub(super) fn opening(app: &mut App, title: &str) {
     app.say("");
     let steps = vec![(
         Mark::Doing,
-        tr("Asking the server", "Consultando o servidor").to_owned(),
+        tr("Asking the house", "Pedindo à casa").to_owned(),
     )];
     let screen = going(tr("Opening…", "Abrindo…").to_owned(), title, steps);
     draw(app, &screen, Vec::new());
@@ -444,7 +444,7 @@ pub(super) async fn hand_over(
         if app.shown == shown {
             let steps = vec![(
                 Mark::Doing,
-                tr("Asking the server", "Consultando o servidor").to_owned(),
+                tr("Asking the house", "Pedindo à casa").to_owned(),
             )];
             draw(app, &going(heading.clone(), &title, steps), Vec::new());
         }
@@ -494,7 +494,7 @@ pub(super) async fn hand_over(
     };
     HANDED.with(|slot| *slot.borrow_mut() = Some(handed.clone()));
     let looking = LOOKING.with(Cell::get);
-    let asked = tr("The server was asked", "Pedido feito ao servidor").to_owned();
+    let asked = tr("The house was asked", "Pedido feito à casa").to_owned();
     with(|app| {
         let steps = vec![(Mark::Done, asked.clone()), (Mark::Doing, open)];
         draw(

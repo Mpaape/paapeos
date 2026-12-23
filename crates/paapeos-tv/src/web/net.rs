@@ -2,7 +2,7 @@
 
 mod playback;
 
-use super::js;
+use super::{js, tr};
 pub(super) use playback::{playback_stream, uses_tls_worker, PlaybackStream};
 use serde::de::DeserializeOwned;
 use wasm_bindgen::{JsCast, JsValue};
@@ -54,36 +54,67 @@ pub(super) enum Failure {
     /// certificate is not trusted, or the browser refused a cross-origin
     /// answer. The browser tells a page no more than this.
     NoAnswer(String),
-    /// The server answered with a status that is not a success.
-    Status(u16, String),
+    /// The server answered with a status that is not a success, and this
+    /// body, which no household is shown.
+    Status(u16, #[allow(dead_code)] String),
     /// The answer is not what this build reads.
     Unreadable(String),
 }
 
 impl Failure {
-    /// The failure as a sentence and, when there is one, a detail.
+    /// The failure as a sentence for the household and, when there is
+    /// something to do about it, a second one. What went wrong underneath is
+    /// the diagnosis page's to say.
     pub(super) fn words(&self) -> (String, Option<String>) {
-        match self {
-            Failure::NoAnswer(why) => (
-                "The server gave no answer this application may read.".to_owned(),
-                Some(format!(
-                    "It is unreachable, its certificate is not trusted here, or it does not \
-                     allow a page from another origin. The diagnosis page tells them apart. ({why})"
+        let (sentence, what_to_do) = match self {
+            Failure::NoAnswer(_) => (
+                tr(
+                    "The house is not answering.",
+                    "A casa não está respondendo.",
+                ),
+                Some(tr(
+                    "See whether this television is on the network. If paapeOS does not open \
+                     on a phone either, tell whoever looks after the house.",
+                    "Veja se esta TV está conectada à rede. Se o paapeOS também não abre no \
+                     celular, avise quem cuida da casa.",
                 )),
             ),
             Failure::Status(401, _) => (
-                "The server asks for sign-in.".to_owned(),
-                Some("Approve the code this application shows to sign in (ADR 12).".to_owned()),
+                tr(
+                    "This television is not signed in.",
+                    "Esta TV não está conectada a uma pessoa.",
+                ),
+                None,
             ),
-            Failure::Status(status, body) => (
-                format!("The server answered {status}."),
-                (!body.is_empty()).then(|| crate::diagnosis::shortened(body, 200)),
+            Failure::Status(403, _) => (
+                tr(
+                    "This is not open to you.",
+                    "Isto não está aberto para você.",
+                ),
+                Some(tr(
+                    "Whoever looks after the house can change that in Settings.",
+                    "Quem cuida da casa pode mudar isso nos Ajustes.",
+                )),
             ),
-            Failure::Unreadable(why) => (
-                "The server's answer is not a screen this build reads.".to_owned(),
-                Some(why.clone()),
+            Failure::Status(..) => (
+                tr(
+                    "The house could not do this now.",
+                    "A casa não conseguiu fazer isto agora.",
+                ),
+                Some(tr("Try again in a moment.", "Tente de novo daqui a pouco.")),
             ),
-        }
+            Failure::Unreadable(_) => (
+                tr(
+                    "This television and the house do not understand each other.",
+                    "Esta TV e a casa não estão se entendendo.",
+                ),
+                Some(tr(
+                    "paapeOS may need an update, here or in the house.",
+                    "O paapeOS pode precisar de uma atualização, aqui ou na casa.",
+                )),
+            ),
+        };
+        (sentence.to_owned(), what_to_do.map(str::to_owned))
     }
 }
 

@@ -1,17 +1,19 @@
 //! Where the person has been, the places behind the one on screen, and
-//! which places the menus offer them.
+//! which places the bar offers them.
 //!
 //! The return key goes back one place, with focus where it was left there.
 //! At the first place there is nothing behind, and the application asks to
 //! be closed.
 //!
-//! A menu offers only what the signed-in account may open ([`Account`]).
+//! The bar holds what is done on a television: watch, ask for a title, play.
+//! What else paapeOS has is on its other clients. It offers only what the
+//! signed-in account may open ([`Account`]).
 
 use crate::focus::Position;
-use paapeos_core::model::{Module, Role};
+use paapeos_core::model::Role;
 use serde::Deserialize;
 
-/// A page the menus offer.
+/// A place the bar offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entry {
     /// What the household watches.
@@ -24,81 +26,52 @@ pub enum Entry {
     Requests,
     /// Find a title and ask for it.
     Request,
-    /// The server's screen of apps.
-    Apps,
-    /// The second menu.
-    More,
-    /// The server's screen of what the media services are doing.
-    Activity,
-    /// The server's overview of the house's machinery.
-    System,
-    /// The checks of this television.
-    Diagnosis,
+    /// This television: who is signed in, the house, signing out.
+    ThisTv,
 }
 
-impl Entry {
-    /// The module whose screen of the server this page is; `None` for a page
-    /// made of other routes, or of the television's own.
-    #[must_use]
-    pub fn module(self) -> Option<Module> {
-        match self {
-            Entry::Apps => Some(Module::Apps),
-            Entry::Activity => Some(Module::Media),
-            Entry::System => Some(Module::Overview),
-            Entry::Home
-            | Entry::Library
-            | Entry::Games
-            | Entry::Requests
-            | Entry::Request
-            | Entry::More
-            | Entry::Diagnosis => None,
-        }
-    }
-
-    /// The page that is the screen of `module`, when a menu has one.
-    #[must_use]
-    pub fn of_module(module: Module) -> Option<Entry> {
-        [Entry::Apps, Entry::Activity, Entry::System]
-            .into_iter()
-            .find(|entry| entry.module() == Some(module))
-    }
-}
-
-/// The answer of `GET /api/v1/whoami`, as far as the menus need it.
-#[derive(Debug, Clone, Copy, Deserialize)]
+/// The answer of `GET /api/v1/whoami`, as far as the television needs it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Whoami {
     /// Whether somebody signed in. It is required, so that the body of a
     /// refusal is not read as an answer.
     pub signed_in: bool,
+    /// Who the credential is for: `person/device` for an approved device.
+    #[serde(default)]
+    pub name: Option<String>,
     /// Their role.
     pub role: Option<Role>,
 }
 
 /// What the signed-in account may open, as far as the server has said.
-/// Before it says anything, every page is offered.
+/// Before it says anything, every place is offered.
 ///
 /// # Examples
 ///
 /// ```
-/// use paapeos_core::model::Role;
 /// use paapeos_tv::nav::{Account, Entry};
 ///
 /// let mut account = Account::default();
-/// assert!(account.more().contains(&Entry::Apps));
-/// account.signed_in_as(Some(Role::Member));
-/// assert!(account.bar().contains(&Entry::Library));
-/// assert_eq!(account.more(), [Entry::Diagnosis]);
+/// assert!(account.bar().contains(&Entry::Games));
+/// account.refuse(Entry::Games);
+/// assert!(!account.bar().contains(&Entry::Games));
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Account {
-    role: Option<Role>,
+    who: Option<Whoami>,
     refused: Vec<Entry>,
 }
 
 impl Account {
-    /// Takes the role the server says the credential has.
-    pub fn signed_in_as(&mut self, role: Option<Role>) {
-        self.role = role;
+    /// Takes who the server says the credential is for.
+    pub fn signed_in_as(&mut self, who: Whoami) {
+        self.who = Some(who);
+    }
+
+    /// Who the server said the credential is for, once it did.
+    #[must_use]
+    pub fn who(&self) -> Option<&Whoami> {
+        self.who.as_ref()
     }
 
     /// Takes a refusal: the server does not show `entry` to this account.
@@ -108,46 +81,26 @@ impl Account {
         }
     }
 
-    /// Whether `entry` is offered. A module's screen is for its audience
-    /// (ADR 22), and a member is in that of none.
+    /// Whether `entry` is offered.
     #[must_use]
     pub fn may_open(&self, entry: Entry) -> bool {
         !self.refused.contains(&entry)
-            && entry
-                .module()
-                .is_none_or(|module| self.role.is_none_or(|role| role.reaches(module.audience())))
     }
 
     /// The bar of places, on top of every screen but a film's.
     #[must_use]
     pub fn bar(&self) -> Vec<Entry> {
-        self.offered(&[
+        [
             Entry::Home,
             Entry::Library,
             Entry::Games,
             Entry::Requests,
             Entry::Request,
-            Entry::More,
-        ])
-    }
-
-    /// The second menu, behind the last entry of the bar.
-    #[must_use]
-    pub fn more(&self) -> Vec<Entry> {
-        self.offered(&[
-            Entry::Apps,
-            Entry::Activity,
-            Entry::System,
-            Entry::Diagnosis,
-        ])
-    }
-
-    fn offered(&self, entries: &[Entry]) -> Vec<Entry> {
-        entries
-            .iter()
-            .copied()
-            .filter(|entry| self.may_open(*entry))
-            .collect()
+            Entry::ThisTv,
+        ]
+        .into_iter()
+        .filter(|entry| self.may_open(*entry))
+        .collect()
     }
 }
 
@@ -179,8 +132,8 @@ impl<P> History<P> {
     ///
     /// let mut history = History::new("home");
     /// let left_at = Position { row: 1, column: 2 };
-    /// history.open("diagnosis", left_at);
-    /// assert_eq!(*history.current(), "diagnosis");
+    /// history.open("a film", left_at);
+    /// assert_eq!(*history.current(), "a film");
     /// assert_eq!(history.back(), Back::Returned(left_at));
     /// assert_eq!(*history.current(), "home");
     /// assert_eq!(history.back(), Back::Leave);
@@ -268,59 +221,38 @@ impl<P> History<P> {
 mod tests {
     use super::*;
 
-    const BAR: [Entry; 6] = [
-        Entry::Home,
-        Entry::Library,
-        Entry::Games,
-        Entry::Requests,
-        Entry::Request,
-        Entry::More,
-    ];
-    const MORE: [Entry; 4] = [
-        Entry::Apps,
-        Entry::Activity,
-        Entry::System,
-        Entry::Diagnosis,
-    ];
-
     #[test]
-    fn a_member_is_offered_no_screen_of_the_house() {
-        let answer: Whoami =
-            serde_json::from_str(r#"{"signed_in":true,"name":"kid","role":"member"}"#).unwrap();
-        let mut account = Account::default();
-        account.signed_in_as(answer.role);
-        assert_eq!(account.bar(), BAR);
-        assert_eq!(account.more(), [Entry::Diagnosis]);
-        assert!(!account.may_open(Entry::Activity));
-    }
-
-    #[test]
-    fn viewers_operators_and_open_mode_are_offered_every_page() {
-        for role in [Some(Role::Viewer), Some(Role::Operator), None] {
+    fn the_bar_holds_what_is_done_on_a_television_and_nothing_else() {
+        for role in ["member", "viewer", "operator"] {
+            let answer = format!(r#"{{"signed_in":true,"name":"ana/tv","role":"{role}"}}"#);
             let mut account = Account::default();
-            account.signed_in_as(role);
-            assert_eq!(account.bar(), BAR, "{role:?}");
-            assert_eq!(account.more(), MORE, "{role:?}");
+            account.signed_in_as(serde_json::from_str(&answer).unwrap());
+            assert_eq!(
+                account.bar(),
+                [
+                    Entry::Home,
+                    Entry::Library,
+                    Entry::Games,
+                    Entry::Requests,
+                    Entry::Request,
+                    Entry::ThisTv,
+                ],
+                "{role}"
+            );
         }
     }
 
     #[test]
-    fn a_page_the_server_refused_is_not_offered_again() {
+    fn a_place_the_server_refused_is_not_offered_again() {
         let mut account = Account::default();
-        for entry in [Entry::of_module(Module::Media), Some(Entry::Request)]
-            .into_iter()
-            .flatten()
-        {
-            account.refuse(entry);
-        }
+        account.refuse(Entry::Request);
         // Who is signed in is asked again, and the refusal stands.
-        account.signed_in_as(Some(Role::Viewer));
+        let open: Whoami =
+            serde_json::from_str(r#"{"signed_in":false,"name":null,"role":null}"#).unwrap();
+        account.signed_in_as(open.clone());
         assert!(!account.bar().contains(&Entry::Request));
-        assert_eq!(
-            account.more(),
-            [Entry::Apps, Entry::System, Entry::Diagnosis]
-        );
-        assert_eq!(Entry::of_module(Module::Infra), None);
+        assert!(account.may_open(Entry::ThisTv));
+        assert_eq!(account.who(), Some(&open));
     }
 
     #[test]
