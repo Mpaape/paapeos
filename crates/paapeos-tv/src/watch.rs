@@ -606,7 +606,8 @@ mod tests {
 
     #[test]
     fn a_store_number_is_tried_and_opening_says_whether_it_is_there() {
-        let unknown = Some("NotFoundError: No matched application found.");
+        let no_match = "NotFoundError: No matched application found.";
+        let unknown = Some(no_match);
         assert!(may_open("AbCdE12345.Films", None));
         assert!(may_open("3201500000000", unknown));
         assert!(may_open("3201500000000", Some("NotFoundError")));
@@ -614,7 +615,7 @@ mod tests {
         assert!(!may_open("3201500000000", Some("SecurityError: no")));
         assert!(!may_open("3201500000000", Some("NotFoundErrors")));
         assert!(!may_open("", unknown));
-        assert_eq!(unopened(unknown.unwrap().into()), Why::NotInstalled);
+        assert_eq!(unopened(no_match.into()), Why::NotInstalled);
         let other = "UnknownError: busy".to_owned();
         assert_eq!(unopened(other.clone()), Why::Refused(other));
     }
