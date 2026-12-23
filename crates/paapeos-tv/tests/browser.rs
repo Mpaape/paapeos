@@ -88,7 +88,7 @@ struct Told {
 }
 
 /// The routes of a house where somebody sends games to this television.
-fn sending(path: &str, post: bool, signed_in: bool, told: &Told) -> Option<String> {
+fn sending(path: &str, body: &str, post: bool, signed_in: bool, told: &Told) -> Option<String> {
     let mut sent = told.sent.lock().expect("what was sent");
     match path {
         "/send/steam" => *sent = Some("steam"),
@@ -102,7 +102,12 @@ fn sending(path: &str, post: bool, signed_in: bool, told: &Told) -> Option<Strin
             // television says what became of it.
             *sent = None;
         }
-        _ => return house::games(path).or_else(|| house::answer(path)),
+        "/api/v1/media/home" => return Some(house::home_with_a_film()),
+        _ => {
+            return house::games(path)
+                .or_else(|| house::answer(path))
+                .or_else(|| watching(path, body).map(str::to_owned))
+        }
     }
     Some("{}".to_owned())
 }
@@ -297,7 +302,7 @@ fn answer(
         }
         _ if media == Media::Consoles => consoles(path, &sent, told),
         _ if media == Media::Sent => {
-            sending(path, line.starts_with("POST "), signed_in, told)
+            sending(path, &sent, line.starts_with("POST "), signed_in, told)
         }
         _ if media == Media::Games => house::games(path).or_else(|| house::answer(path)),
         "/api/v1/media/home" if media == Media::FilmHouse => Some(house::home_with_a_film()),
@@ -2371,6 +2376,45 @@ fn a_game_sent_from_a_telephone_is_asked_about_and_opens_only_on_a_yes() {
             ])
             .then_some(())
     });
+}
+
+/// A game sent while a film is on waits until the film is left.
+#[test]
+fn a_film_is_not_interrupted_by_a_game_sent_here() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, _) = serve(PathBuf::from(dist), Media::Sent);
+    let mut browser = Browser::start(&chromium, "sent-film");
+    browser.call("Page.enable", serde_json::json!({}));
+    browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        serde_json::json!({"source": TELEVISION}),
+    );
+    let house = format!("http://127.0.0.1:{port}");
+    let page = format!("{house}/index.html?server={house}");
+    let shelves = |document: &str| document.contains("See all");
+    browser.open(&page);
+    browser.wait_for("the shelves", shelves);
+    browser.evaluate(&format!(
+        "localStorage.setItem('paapeos-tv-credential:{house}', 'secret')"
+    ));
+    browser.open(&page);
+    browser.wait_for("the shelves, signed in", shelves);
+    browser.on("item-1-0");
+    browser.press(ENTER);
+    browser.wait_for("the film handed over", |document| {
+        document.contains("Films app opened")
+    });
+    get(port, "/send/steam").expect("a game");
+    std::thread::sleep(Duration::from_secs(7));
+    let film = browser.document();
+    assert!(
+        !film.contains("Ana sends") && film.contains(r#"data-place="film""#),
+        "{film}"
+    );
+    browser.press(RETURN);
+    asked(&mut browser, "Ana sends Steam (Living room computer).");
 }
 
 /// Goes along a row to a thing of it.

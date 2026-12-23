@@ -104,12 +104,16 @@ fn arrived(sent: Option<SentGame>) {
         if asking == sent.as_ref().map(|sent| sent.id.clone()) {
             return false;
         }
-        if asking.is_some() {
+        let replaces = asking.is_some();
+        if replaces {
             close(app);
         }
         if let Some(sent) = sent {
             let at = app.restore.take().unwrap_or_else(|| app.focus.on_place());
-            behind(app);
+            // The question that is replaced has the screen under it already.
+            if !replaces {
+                behind(app);
+            }
             app.history.open(Place::Sent(sent), at);
         }
         true
@@ -132,10 +136,6 @@ fn behind(app: &App) {
     let (Some(under), Some(bands)) = (app.element("under"), app.element("bands")) else {
         return;
     };
-    // The question that is replaced has the first screen under it already.
-    if matches!(app.history.current(), Place::Sent(_)) {
-        return;
-    }
     under.set_inner_html("");
     let Ok(copy) = bands.clone_node_with_deep(true) else {
         return;
