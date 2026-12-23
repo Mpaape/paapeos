@@ -33,6 +33,9 @@ pub(crate) struct Part {
     pub at: Instant,
     /// Whether it answered.
     pub answered: bool,
+    /// The machines the same source says are up at this reading, for a part
+    /// whose conditions are of a machine.
+    pub up: Vec<String>,
 }
 
 /// One condition a part spoke of.
@@ -47,6 +50,9 @@ pub(crate) struct Found {
     pub item: Option<Attention>,
     /// The service whose outage this is, when it is one.
     pub outage_of: Option<String>,
+    /// The machine it is in, when the same source lists one by that name:
+    /// while that one is away, silence about the condition says nothing.
+    pub machine: Option<String>,
 }
 
 /// The overview, and what telling its changes needs.
@@ -100,6 +106,14 @@ struct Origin<'a> {
     outage_of: Option<String>,
 }
 
+/// One part of one source that says how storage is.
+struct Storage<'s> {
+    part: &'s str,
+    source: &'s str,
+    /// The machines that source lists, up or down.
+    listed: Vec<&'s str>,
+}
+
 impl<'a> List<'a> {
     pub fn new(services: &'a [ServiceInfo]) -> List<'a> {
         List {
@@ -112,7 +126,12 @@ impl<'a> List<'a> {
     }
 
     fn part(&mut self, id: String, at: Instant, answered: bool) {
-        self.parts.push(Part { id, at, answered });
+        self.parts.push(Part {
+            id,
+            at,
+            answered,
+            up: Vec::new(),
+        });
     }
 
     /// Every source of `asked` as a part read at `at`.
@@ -128,6 +147,7 @@ impl<'a> List<'a> {
             part: origin.part,
             item: Some(item.clone()),
             outage_of: origin.outage_of,
+            machine: None,
         });
         self.items.push(item);
     }
@@ -140,6 +160,7 @@ impl<'a> List<'a> {
             part: origin.part,
             item: None,
             outage_of: None,
+            machine: None,
         });
     }
 
@@ -272,6 +293,7 @@ impl<'a> List<'a> {
                 part,
                 item,
                 outage_of: Some(source.to_string()),
+                machine: None,
             });
         }
     }
@@ -587,50 +609,97 @@ impl<'a> List<'a> {
         }
     }
 
-    /// Pools that are not online.
-    pub fn pools(&mut self, asked: &Asked<Vec<Pool>>, at: Instant) {
-        self.parts_of("pools", asked, at);
+    /// Pools that are not online, of the `machines` the same sources list.
+    pub fn pools(&mut self, asked: &Asked<Vec<Pool>>, machines: &Asked<Vec<Machine>>, at: Instant) {
         for (source, pools) in asked {
+            let storage = self.storage_of("pools", source, pools, machines, at);
             for pool in pools.ready().into_iter().flatten() {
-                let title = format!("{} · {}", pool.machine, pool.name);
-                self.stored("pools", source, title, pool.health(), pool.state.clone());
+                let (health, state) = (pool.health(), pool.state.clone());
+                self.stored(&storage, &pool.machine, &pool.name, health, state);
             }
         }
     }
 
-    /// Disks that are not healthy.
-    pub fn disks(&mut self, asked: &Asked<Vec<Disk>>, at: Instant) {
-        self.parts_of("disks", asked, at);
+    /// Disks that are not healthy, of the `machines` the same sources list.
+    pub fn disks(&mut self, asked: &Asked<Vec<Disk>>, machines: &Asked<Vec<Machine>>, at: Instant) {
         for (source, disks) in asked {
+            let storage = self.storage_of("disks", source, disks, machines, at);
             for disk in disks.ready().into_iter().flatten() {
-                let title = format!("{} · {}", disk.machine, disk.device);
                 let model = disk.model.clone().unwrap_or_default();
-                self.stored("disks", source, title, disk.health(), model);
+                self.stored(&storage, &disk.machine, &disk.device, disk.health(), model);
             }
         }
     }
 
-    fn stored(&mut self, part: &str, source: &str, title: String, health: Health, detail: String) {
+    /// The part of `source` that says how its storage is, read at `at`.
+    fn storage_of<'s, T>(
+        &mut self,
+        part: &'s str,
+        source: &'s str,
+        section: &Section<T>,
+        machines: &'s Asked<Vec<Machine>>,
+        at: Instant,
+    ) -> Storage<'s> {
+        let machines: Vec<&Machine> = machines
+            .iter()
+            .filter(|(of, _)| of == source)
+            .flat_map(|(_, machines)| machines.ready().into_iter().flatten())
+            .collect();
+        self.parts.push(Part {
+            id: part_id(part, source),
+            at,
+            answered: section.ready().is_some(),
+            up: machines
+                .iter()
+                .filter(|machine| machine.up)
+                .map(|machine| machine.name.clone())
+                .collect(),
+        });
+        Storage {
+            part,
+            source,
+            listed: machines.iter().map(|one| one.name.as_str()).collect(),
+        }
+    }
+
+    fn stored(
+        &mut self,
+        storage: &Storage<'_>,
+        machine: &str,
+        name: &str,
+        health: Health,
+        detail: String,
+    ) {
+        let title = format!("{machine} · {name}");
         let origin = Origin {
-            part: part_id(part, source),
-            apart: part,
+            part: part_id(storage.part, storage.source),
+            apart: storage.part,
             outage_of: None,
         };
         match health {
             Health::Up => {}
             Health::Unknown => self.cannot_tell(AttentionKind::Storage, &title, origin),
-            Health::Down | Health::Degraded => self.add(
-                Attention {
-                    kind: AttentionKind::Storage,
-                    severity: health,
-                    title,
-                    detail,
-                    module: Module::Storage,
-                    suggestion: None,
-                    source: Some(source.to_string()),
-                },
-                origin,
-            ),
+            Health::Down | Health::Degraded => {
+                self.add(
+                    Attention {
+                        kind: AttentionKind::Storage,
+                        severity: health,
+                        title,
+                        detail,
+                        module: Module::Storage,
+                        suggestion: None,
+                        source: Some(storage.source.to_string()),
+                    },
+                    origin,
+                );
+                // An exporter of disks may name them by its own address,
+                // which no machine of the list has: that one says nothing.
+                if let (true, Some(found)) =
+                    (storage.listed.contains(&machine), self.found.last_mut())
+                {
+                    found.machine = Some(machine.to_string());
+                }
+            }
         }
     }
 

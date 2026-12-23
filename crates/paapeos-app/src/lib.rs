@@ -340,6 +340,18 @@ impl Throttle {
             Admission::Over(retry_after)
         }
     }
+
+    /// Whether the window of `actor` is used up, without counting: the next
+    /// attempt is over the limit until it ends.
+    fn over(&self, actor: &str, limit: ActionLimit, now: Instant) -> bool {
+        let windows = self
+            .windows
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        windows.get(actor).is_some_and(|(start, count)| {
+            now.duration_since(*start) < limit.window && *count >= limit.burst
+        })
+    }
 }
 
 /// The audit name of a rolling restart.
@@ -1283,7 +1295,7 @@ impl Service {
             .collect();
         self.publish_changes(at, &samples).await;
         if let Some(looked) = looked {
-            self.publish_attention(&looked).await;
+            self.publish_attention(&looked, &samples).await;
         }
         let Some((history, retention)) = history else {
             return Ok(0);
@@ -1306,15 +1318,24 @@ impl Service {
     }
 
     /// Publishes what is confirmed to need attention, or to be over. The
-    /// outage of a service whose health is sampled is told as that, once.
-    async fn publish_attention(&self, looked: &attention::Looked) {
+    /// outage of a service whose health is sampled is told as that, once;
+    /// but a data source that refuses while `samples` say that its service
+    /// is up is told as the source: its health tells nobody.
+    async fn publish_attention(&self, looked: &attention::Looked, samples: &[(String, Health)]) {
         let sampled = |id: &String| {
             let service = self.services.iter().find(|service| &service.id == id);
             service.is_some_and(|service| self.is_sampled(service))
         };
+        let up = |id: &String| {
+            let mut samples = samples.iter();
+            samples.any(|(sample, health)| sample == id && *health == Health::Up)
+        };
         let mut found = looked.found.as_ref().clone();
         for one in &mut found {
-            if one.outage_of.as_ref().is_some_and(sampled) {
+            let source = |item: &Attention| item.kind == AttentionKind::Provider;
+            let refuses = one.item.as_ref().is_some_and(source);
+            let told_as_health = |id: &String| sampled(id) && !(refuses && up(id));
+            if one.outage_of.as_ref().is_some_and(told_as_health) {
                 one.item = None;
             }
         }
@@ -1468,8 +1489,8 @@ impl Service {
         list.agents(&agents, agents_at);
         list.dns(&dns, dns_at);
         list.jobs(&jobs, at);
-        list.pools(&pools, at);
-        list.disks(&disks, at);
+        list.pools(&pools, &machines, at);
+        list.disks(&disks, &machines, at);
         list.certificates(&issuers, time::now_unix(), issuers_at);
         let attention::List {
             items: mut attention,
@@ -2498,6 +2519,15 @@ mod tests {
         }
     }
 
+    struct UpProber;
+
+    #[async_trait]
+    impl AppProber for UpProber {
+        async fn probe(&self, _url: &str) -> Health {
+            Health::Up
+        }
+    }
+
     fn machine(name: &str, up: bool) -> Machine {
         Machine {
             name: name.to_string(),
@@ -3067,14 +3097,17 @@ mod tests {
         );
     }
 
-    /// Machines whose disks answer as the test says now.
+    /// Machines and their disks, which answer as the test says now.
     #[derive(Default)]
-    struct Disks(std::sync::Mutex<Option<Vec<Disk>>>);
+    struct Disks(
+        std::sync::Mutex<Option<Vec<Disk>>>,
+        std::sync::Mutex<Vec<Machine>>,
+    );
 
     #[async_trait]
     impl MachineProvider for Disks {
         async fn machines(&self) -> ProviderResult<Vec<Machine>> {
-            Ok(Vec::new())
+            Ok(self.1.lock().unwrap().clone())
         }
         async fn filesystems(&self) -> ProviderResult<Vec<Filesystem>> {
             Ok(Vec::new())
@@ -3183,6 +3216,115 @@ mod tests {
         assert_eq!(told().await.len(), 1, "one answer is no all-clear");
         sample_now(&service).await;
         assert_eq!(told().await, [of_disk(false), of_disk(true)]);
+    }
+
+    #[tokio::test]
+    async fn a_failing_disk_is_not_over_because_its_machine_went_away() {
+        let over = |told: &[EventKind]| -> Vec<bool> {
+            let storage = |kind: &EventKind| match kind {
+                EventKind::AttentionChanged {
+                    what: AttentionKind::Storage,
+                    over,
+                    ..
+                } => Some(*over),
+                _ => None,
+            };
+            told.iter().filter_map(storage).collect()
+        };
+        let well = Disk {
+            smart_passed: Some(true),
+            ..failing_disk()
+        };
+        // `listed` says whether the source lists the machine by the name the
+        // disk gives it; `down` is how the list is while it is away.
+        for (listed, down) in [
+            (true, vec![machine("nas", false)]),
+            (true, vec![machine("other", true)]),
+            (false, vec![machine("other", true)]),
+        ] {
+            let store = Arc::new(MemoryStore::default());
+            let source = Arc::new(Disks::default());
+            let build = || async {
+                let providers = Providers {
+                    machines: vec![Sourced::new("metrics", source.clone())],
+                    ..Providers::default()
+                };
+                let service = Service::new(providers, Vec::new(), Duration::from_millis(200))
+                    .with_services(vec![info("metrics", None)])
+                    .with_state(store.clone())
+                    .with_confirmation(2, true);
+                with_bus(service, &store).await
+            };
+            let answers = |disks: Vec<Disk>, machines: &[Machine]| {
+                *source.0.lock().unwrap() = Some(disks);
+                *source.1.lock().unwrap() = machines.to_vec();
+            };
+            let there = [machine(if listed { "nas" } else { "other" }, true)];
+            let mut service = build().await;
+            answers(vec![failing_disk()], &there);
+            for _ in 0..2 {
+                sample_now(&service).await;
+            }
+            assert_eq!(over(&published(&store).await), [false]);
+
+            answers(Vec::new(), &down);
+            for _ in 0..3 {
+                sample_now(&service).await;
+            }
+            // Remembered through a restart.
+            service = build().await;
+            for _ in 0..3 {
+                sample_now(&service).await;
+            }
+            let told = over(&published(&store).await);
+            if !listed {
+                assert_eq!(told, [false, true], "no machine to wait for");
+                continue;
+            }
+            assert_eq!(told, [false], "{down:?}");
+
+            answers(vec![failing_disk()], &there);
+            for _ in 0..3 {
+                sample_now(&service).await;
+            }
+            assert_eq!(over(&published(&store).await), [false], "still failing");
+            answers(vec![well.clone()], &there);
+            for _ in 0..4 {
+                sample_now(&service).await;
+            }
+            assert_eq!(over(&published(&store).await), [false, true]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_source_that_refuses_while_its_service_is_up_is_told_once() {
+        let store = Arc::new(MemoryStore::default());
+        let refused = ProviderError::Unauthorized("wrong token".into());
+        let failing = Arc::new(FixedMachines(Err(refused)));
+        let providers = Providers {
+            machines: vec![Sourced::new("metrics", failing as Arc<_>)],
+            prober: Some(Arc::new(UpProber)),
+            ..Providers::default()
+        };
+        let service = Service::new(providers, Vec::new(), Duration::from_millis(200))
+            .with_services(vec![info("metrics", Some("http://192.0.2.9:9090"))])
+            .with_state(store.clone())
+            .with_confirmation(2, true);
+        let service = with_bus(service, &store).await;
+        for _ in 0..4 {
+            sample_now(&service).await;
+        }
+        let told = published(&store).await;
+        let [EventKind::AttentionChanged {
+            what: AttentionKind::Provider,
+            source: Some(source),
+            over: false,
+            ..
+        }] = told.as_slice()
+        else {
+            panic!("{told:?}");
+        };
+        assert_eq!(source, "metrics");
     }
 
     #[tokio::test]

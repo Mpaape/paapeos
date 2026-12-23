@@ -43,14 +43,21 @@ What was told, was told badly:
    source, such as the disks of a metrics server. It is over only when that
    part answered in each of the samples and no longer spoke of it. While the
    part is away, or answers without saying (a disk with no SMART result, a
-   workload nobody diagnosed), the condition stays as it was told. A source
-   taken out of the configuration ends nothing either: its records are
-   forgotten without a word.
+   workload nobody diagnosed), the condition stays as it was told. So does a
+   disk or a pool that left the answer with its machine: while the same source
+   says that machine is down, no longer lists it or does not answer for its
+   machines, the condition is neither over nor told again. The machine is
+   remembered only when that source lists one by that name as the condition is
+   told; without one, the answer of the part decides alone. A source taken out
+   of the configuration ends nothing either: its records are forgotten without
+   a word.
 5. **One outage, one message.** A service that is down is told as its health.
    The list holds the same outage again, as an app, an agent or a data source
    that fails; those are not published when they are about a service whose
-   health is sampled. A data source that is not sampled is told once, however
-   many of its parts fail.
+   health is sampled. A data source that fails while the sampled health of its
+   service is up is the exception: a metrics server whose health page answers
+   and that refuses every query is told as that source, since its health tells
+   nobody. A data source is told once, however many of its parts fail.
 6. **What is down is louder than what came back.** The `priority` of a rule is
    the loudest its messages about `health` and `attention` get. Down takes it;
    degraded goes one step below; recovered or over is a `notice` of priority
@@ -80,7 +87,8 @@ What was told, was told badly:
   only routes alerts hears of what goes down and not of what comes back.
 - An outage shorter than two samples is never told. The history still has it.
 - A condition whose source never answers again stays told until the source is
-  taken out of the configuration.
+  taken out of the configuration. So does the one of a machine that is never
+  up again.
 - The installed apps' own health checks keep their own interval and are
   published as they change: they do not go through the confirmation yet.
 
