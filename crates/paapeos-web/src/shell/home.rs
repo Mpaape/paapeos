@@ -699,23 +699,27 @@ mod tests {
             keys,
             [
                 "s:family",
+                "sys:titles",
                 "svc:plex",
                 "svc:prom",
                 "web:album",
                 "sys:settings"
             ]
         );
+        // Films and series are theirs to open all the same (ADR 64).
+        assert_eq!(built.items[1].open, Open::Titles);
+        assert_eq!(built.items[1].section, None);
         // Media is no section of theirs: the tile goes by its category.
-        assert_eq!(built.items[1].section.as_deref(), Some("family"));
+        assert_eq!(built.items[2].section.as_deref(), Some("family"));
         assert_eq!(
-            built.items[1].open,
+            built.items[2].open,
             Open::Url("https://plex.example.org".into())
         );
         // No address to open, and the Services explorer is not theirs.
-        assert_eq!(built.items[2].open, Open::Nothing);
-        assert_eq!(built.items[2].section, None);
         assert_eq!(built.items[3].open, Open::Nothing);
-        assert_eq!(built.items[3].health, Some(Health::Up));
+        assert_eq!(built.items[3].section, None);
+        assert_eq!(built.items[4].open, Open::Nothing);
+        assert_eq!(built.items[4].health, Some(Health::Up));
     }
 
     #[test]
@@ -746,6 +750,36 @@ mod tests {
                 .find(|g| g.items.iter().any(|i| built.items[*i].key == "svc:sync"));
             assert_eq!(at.map(|g| g.id.as_str()), group, "{category}");
         }
+    }
+
+    #[test]
+    fn films_and_series_are_offered_only_to_who_has_some_to_open() {
+        let key = |home: &Home| home.items.iter().any(|item| item.key == "sys:titles");
+        assert!(!key(&home(&[], &[], &Arrangement::default())));
+        let sections = catalog();
+        let built = build(
+            &Sources {
+                lang: "pt",
+                sections: &sections,
+                services: &[],
+                apps: &[],
+                installed: &[],
+                topology_name: "Topologia do lab",
+                titles_name: Some("Filmes e séries"),
+                own_names: ("Serviços", "Ajustes"),
+                caller: Some(&Principal {
+                    name: "vi".into(),
+                    role: paapeos_core::model::Role::Viewer,
+                }),
+            },
+            &Arrangement::default(),
+        );
+        assert!(key(&built));
+        let media = built.groups.iter().find(|group| group.id == "media");
+        assert!(media.is_some_and(|group| group
+            .items
+            .iter()
+            .any(|i| built.items[*i].key == "sys:titles")));
     }
 
     #[test]

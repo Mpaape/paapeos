@@ -28,17 +28,17 @@ const FOR_MEMBERS: [(&str, &str); 105] = [
     // only through their declared section.
     ("GET", "/projects"),
     ("GET", "/projects/{service}/{owner}/{name}"),
+    // Films and series (ADR 64): their use cases read the sources of the
+    // member's view and no other.
+    ("GET", "/media/titles"),
+    ("GET", "/media/titles/{source}/{library}"),
+    ("GET", "/media/title/{source}/{item}"),
     // The places of a person's own conversation and decks, with their
     // buttons (ADR 32): their use cases show each person only theirs.
     ("GET", "/files/{source}"),
     ("GET", "/messages/{inbox}/thread"),
     ("GET", "/study/decks/{deck}"),
     ("GET", "/study/decks/{deck}/review"),
-    // Films and series (ADR 64): their use cases read the sources of the
-    // member's view and no other.
-    ("GET", "/media/titles"),
-    ("GET", "/media/titles/{source}/{library}"),
-    ("GET", "/media/title/{source}/{item}"),
     ("GET", "/sections/{id}"),
     ("POST", "/logout"),
     ("GET", "/sessions"),

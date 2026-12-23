@@ -59,9 +59,18 @@ async fn products(
     headers: HeaderMap,
 ) -> Response {
     asked.lock().unwrap().push(uri.path().to_owned());
-    assert_eq!(headers["x-plex-token"], TOKEN);
     let path = uri.path().trim_start_matches('/');
     let (_, rest) = path.split_once('/').unwrap_or((path, ""));
+    // Its health is asked at its own address, without the token.
+    if rest.is_empty() {
+        return StatusCode::OK.into_response();
+    }
+    if headers
+        .get("x-plex-token")
+        .is_none_or(|token| token != TOKEN)
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     let entries = match rest {
         "photo/:/transcode" => {
             return ([(header::CONTENT_TYPE, "image/jpeg")], "a picture").into_response()
@@ -194,9 +203,9 @@ async fn a_member_opens_the_films_they_were_given_and_no_others() {
         "Season 2, episode 2: Part 2",
         "Continue watching",
         "Just arrived",
-        "Series at home",
         "Films</h2>",
         "in Films",
+        "Series at home",
     ];
     let places: Vec<usize> = order.iter().map(|text| at(text)).collect();
     assert!(places.is_sorted(), "{places:?}: {home}");

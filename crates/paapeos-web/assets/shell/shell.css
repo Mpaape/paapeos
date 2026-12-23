@@ -504,6 +504,7 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .mapp .c-feature div.card>.ci{height:196px;margin-bottom:-52px}
 .mapp .c-feature div.card .ct{font-size:28px}
 .mapp .c-feature div.card .cmt .bar{flex:0 0 96px}
+.mapp .c-feature div.card .cl{order:1}
 .mapp .c-feature div.card .cl,.mapp .c-feature div.card .cs{grid-column:1/-1}
 /* a row that slides, from one edge of the window to the other */
 .blk:has(>:is(.c-shelf,.c-still)){position:relative;margin:20px 0 0}

@@ -654,6 +654,7 @@ fn core_catalog() -> Vec<Route> {
             "Films and series: what the caller was watching, then a row for each library (ADR 64)",
             || get(pages::media_titles),
         )
+        .with(Access::Act)
         .for_members(),
         route(
             "GET",
@@ -662,6 +663,7 @@ fn core_catalog() -> Vec<Route> {
             "The films or series of one library, a page at a time (offset=)",
             || get(pages::media_library),
         )
+        .with(Access::Act)
         .for_members(),
         route(
             "GET",
@@ -670,6 +672,7 @@ fn core_catalog() -> Vec<Route> {
             "One film, series, season or episode",
             || get(pages::media_title),
         )
+        .with(Access::Act)
         .for_members(),
         route(
             "GET",

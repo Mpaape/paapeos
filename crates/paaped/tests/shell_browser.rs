@@ -898,6 +898,18 @@ fn walk_titles(browser: &mut Browser, base: &str, size: &str) {
         "season",
         "document.querySelectorAll('#wins tbody tr').length === 8",
     );
+    // The same place on the pages, from their own navigation.
+    browser.open(&format!("{base}/sessions"));
+    browser.click("films and series", "a.nav-link[href='/media/titles']");
+    browser.wait_for(
+        "the page of films and series",
+        "document.querySelector('.feature .card-art') && document.querySelector('.posters.slide .poster')",
+    );
+    let wide = browser
+        .eval("document.documentElement.scrollWidth > document.documentElement.clientWidth + 1");
+    assert_eq!(wide, false, "{size}: the page is wider than the screen");
+    browser.shot(&format!("{size}-titles-page"));
+    browser.nothing_went_wrong(&format!("{size}: the page of films"));
 }
 
 /// What a member of the house finds: a tile for `own` and one for the media

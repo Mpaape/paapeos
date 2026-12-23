@@ -26,7 +26,8 @@ front end has a script or a page of its own for films.
 
 **Who.** Whoever browses media: viewers, operators, and members over the
 sources a rule of access grants them ([ADR 49](0049-access-to-services.md)).
-The media module's own screen stays for viewers and operators. A source that
+A house without accounts is asked to sign in, as the catalogue's routes
+already do. The media module's own screen stays for viewers and operators. A source that
 is not theirs, a library or a title of it, and its pictures answer as ones
 that do not exist. An id that is not letters, digits, `-` or `_`, at most 64,
 never reaches an address.
