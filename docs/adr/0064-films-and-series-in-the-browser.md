@@ -52,6 +52,29 @@ approved device ([ADR 48](0048-media-direct-play.md)). Watching from these
 pages is handed to a player of the house or to the media server's own page
 ([ADR 62](0062-the-house-around-the-players.md)).
 
+### Asking and following
+
+Two more places, in the same blocks and for the same people: `media_requests`
+and `media_ask`.
+
+- **Requests** follows what was asked ([ADR 62](0062-the-house-around-the-players.md))
+  in three groups: on their way, needs attention, arrived. A stopped one says
+  why and what follows, in a family's words; the manager's own sentence is for
+  who operates the lab. An arrived title opens when a catalogue has it. A
+  source that did not answer is named, and nothing is then claimed to be empty.
+- **Search** shows what the house has first, then what can be asked for. The
+  button asks through the action `media_request`
+  ([ADR 23](0023-action-catalog.md)) and is drawn only for who that action lets
+  ask, by role or by a rule of access; a device allowed by
+  `media_request_sessions` alone asks on the television, not here. It always
+  has its question, which is the confirmation the action is sent with.
+- **Ways to them.** The home of the shell and the navigation of the pages,
+  when a request manager is configured; the end of films and series; and the
+  requests listed on the media screen, which say where each one is.
+- **The look.** One more style of card, `row`: cards one under another with a
+  small picture at the side. The titles to ask for are a table with a button,
+  since a card holds no command; the shell draws it as cards.
+
 ## Consequences
 
 - A phone, a computer and the applications gain films and series at once, and

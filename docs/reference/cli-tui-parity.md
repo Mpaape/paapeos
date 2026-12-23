@@ -60,6 +60,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/media/titles` | `paapeos open` | TUI | module **media**: its libraries |
 | `GET` | `/media/titles/{source}/{library}` | `paapeos open` | TUI | Enter on a library of module **media** |
 | `GET` | `/media/title/{source}/{item}` | `paapeos open` | TUI | Enter on a title of a library |
+| `GET` | `/media/requests` | `paapeos open` | TUI | Enter on the requests at the end of module **media**'s films |
+| `GET` | `/media/ask` | `paapeos open` | TUI | Enter on the search at the end of module **media**'s films |
 | `GET` | `/updates` | `paapeos updates` | TUI | tab **updates** |
 | `GET` | `/updates/items/{*item}` | `paapeos updates show` | Gap | the tab lists the items; paapeos updates show opens one |
 | `GET` | `/monitoring` | `paapeos monitoring` | TUI | module **monitoring** |

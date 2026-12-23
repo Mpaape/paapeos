@@ -325,7 +325,8 @@ photos (`/api/v1/messages...`, `/api/v1/study...`,
 (`GET /messages/{inbox}/thread`, `GET /study/decks/{deck}` and
 `.../review`), the pages of films and series (`GET /media/titles`,
 `GET /media/titles/{source}/{library}` and `GET /media/title/{source}/{item}`,
-over the sources of their view), and the routes that press a screen's buttons
+over the sources of their view), the pages of the requests and of the one
+search (`GET /media/requests` and `GET /media/ask`), and the routes that press a screen's buttons
 (`POST /actions/command`, `POST /api/v1/actions/{id}`,
 `GET /api/v1/operations/{id}`). Whose things each shows is decided in its
 use case: a person's own, never anyone else's. And what a rule of access
@@ -377,6 +378,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/media/titles` | page | act | Films and series: what the caller was watching, then a row for each library (ADR 64) |
 | `GET` | `/media/titles/{source}/{library}` | page | act | The films or series of one library, a page at a time (offset=) |
 | `GET` | `/media/title/{source}/{item}` | page | act | One film, series, season or episode |
+| `GET` | `/media/requests` | page | act | What was asked of the request managers, each followed to where it is now, under the search (ADR 64) |
+| `GET` | `/media/ask` | page | act | One search over what the house has and what can be asked for, with the button that asks (q=) |
 | `GET` | `/projects` | page | read | Projects: one sentence, what waits for the owner, one line per project (ADR 37) |
 | `GET` | `/projects/{service}/{owner}/{name}` | page | read | One project: what waits, its roadmap, what is in progress and to do, pull requests with their checks, releases |
 | `GET` | `/updates` | page | read | Updates: one sentence, what is available, everything installed and whether it was checked |
