@@ -351,7 +351,7 @@ fn hero_html(out: &mut String, row: usize, hero: &Hero) {
     }
     let _ = write!(out, r#"<div class="track actions" id="{}">"#, track_id(row));
     for (column, action) in hero.actions.iter().enumerate() {
-        let plays = column == 0 && matches!(action.leads, Leads::Media(_));
+        let plays = column == 0 && matches!(action.leads, Leads::Media(_) | Leads::Play(_));
         let _ = write!(
             out,
             r#"<article class="item action" id="{}">{}"#,
@@ -404,11 +404,14 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         Shape::Cover => "cover",
         Shape::Episode => "episode",
         Shape::Season => "season",
+        Shape::Game => "game",
+        Shape::Computer => "computer",
     };
     let band = match part.shape {
         Shape::Control => "band row controls",
         Shape::Track => "band row choices",
         Shape::Season => "band row seasons",
+        Shape::Computer => "band row computers",
         _ => "band row",
     };
     let _ = write!(out, r#"<section class="{band}" id="{}">"#, band_id(row));
@@ -424,7 +427,9 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
             if item.here { " here" } else { "" },
             item_id(at)
         );
-        if part.shape.pictured() {
+        if part.shape == Shape::Game {
+            art_html(out, at, item);
+        } else if part.shape.pictured() {
             art_html(out, at, item);
             // The way to more titles is not a title: its name is said once.
             if !matches!(
@@ -458,6 +463,7 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
 fn sign(leads: &crate::page::Leads) -> &'static str {
     use crate::media::Control;
     match leads {
+        crate::page::Leads::Play(crate::games::Play::Computer(_)) => " machine",
         crate::page::Leads::Playback(control) => match control {
             Control::Toggle | Control::Pause | Control::Resume => " toggle",
             Control::Jump(by) if *by < 0 => " back",

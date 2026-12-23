@@ -3,6 +3,7 @@
 use super::{follow, games, message, net, tr, with};
 use crate::catalog::{self, Home};
 use crate::draw::Band;
+use crate::nav::Entry;
 
 /// Draws the home from the server's own answer. `false` when the server has
 /// no such answer, or no media: the home is then drawn as before.
@@ -42,7 +43,9 @@ pub(super) async fn load(shown: u32, server: &str, credential: Option<&str>) -> 
     }
     let asked = follow::home_row(server, credential).await;
     let playing = games::home_row(server, credential).await;
-    if returning || asked.is_some() || playing.is_some() {
+    // A server with no games for this account takes them out of the bar.
+    let hidden = with(|app| !app.account.may_open(Entry::Games)) == Some(true);
+    if returning || asked.is_some() || playing.is_some() || hidden {
         let mut bands = bands;
         bands.extend(playing);
         let at = asked.map(|row| {

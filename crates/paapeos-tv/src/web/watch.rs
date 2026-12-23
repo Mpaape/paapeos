@@ -307,7 +307,7 @@ async fn players(server: &str, token: Option<&str>) -> Result<Option<Players>, n
     }
 }
 
-fn installed(id: &str) -> bool {
+pub(super) fn installed(id: &str) -> bool {
     if let Some(application) = js::global(&["tizen", "application"]) {
         js::call(&application, "getAppInfo", &[id.into()]).is_ok()
     } else {
@@ -316,14 +316,14 @@ fn installed(id: &str) -> bool {
 }
 
 /// The application's own name, where the television says it.
-fn name(id: &str) -> Option<String> {
+pub(super) fn name(id: &str) -> Option<String> {
     let application = js::global(&["tizen", "application"])?;
     let info = js::call(&application, "getAppInfo", &[id.into()]).ok()?;
     js::text(&info, "name").filter(|name| !name.is_empty())
 }
 
 /// Opens the application by its identifier, as the diagnosis page does.
-async fn launch(id: &str) -> Result<(), String> {
+pub(super) async fn launch(id: &str) -> Result<(), String> {
     if let Some(application) = js::global(&["tizen", "application"]) {
         return js::answered(|opened, refused| {
             js::call(

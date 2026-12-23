@@ -87,6 +87,10 @@ pub enum Shape {
     Episode,
     /// A season of the series shown: words, the chosen one underlined.
     Season,
+    /// A game of a shelf: its cover, large, and no words under it.
+    Game,
+    /// A place to play: a computer, its name and its state.
+    Computer,
 }
 
 impl Shape {
@@ -190,6 +194,8 @@ pub enum Leads {
     Back,
     /// A control on the player.
     Playback(crate::media::Control),
+    /// A gaming computer or a game of a library.
+    Play(crate::games::Play),
     /// Nowhere: it is only read.
     #[default]
     Nowhere,
@@ -327,6 +333,7 @@ fn card(card: &Card) -> Item {
             .map(|status| (status.health, status.label.clone())),
         footer: card.footer.clone(),
         leads: card_leads(card),
+        picture: card.own_image().and_then(crate::games::cover),
         ..Item::default()
     }
 }

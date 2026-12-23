@@ -46,6 +46,9 @@ pub struct Pack {
     pub probe_media: Option<String>,
     /// The id of another application the diagnosis page tries to open.
     pub probe_app: Option<String>,
+    /// The id of the application this television plays a gaming
+    /// computer's stream with.
+    pub stream_app: Option<String>,
     /// The package id: ten letters or digits, the television's name for
     /// the application.
     pub package: Option<String>,
@@ -149,6 +152,7 @@ fn package_files(pack: &Pack, tizen: bool) -> Result<BTreeMap<String, Vec<u8>>, 
     )?;
     let page = filled(page, "paapeos-probe-media", pack.probe_media.clone())?;
     let page = filled(page, "paapeos-probe-app", pack.probe_app.clone())?;
+    let page = filled(page, "paapeos-stream-app", pack.stream_app.clone())?;
     files.insert(PAGE.to_owned(), page.into_bytes());
 
     let mut manifest = text(&mut files, MANIFEST)?;
@@ -224,6 +228,9 @@ pub struct AndroidPack {
     pub probe_media: Option<String>,
     /// The id of another application the diagnosis page tries to open.
     pub probe_app: Option<String>,
+    /// The id of the application this television plays a gaming
+    /// computer's stream with.
+    pub stream_app: Option<String>,
     /// The application id, such as `org.paapeos.tv`.
     pub package: Option<String>,
     /// The version written in the manifest.
@@ -248,6 +255,7 @@ pub fn android_files(pack: &AndroidPack) -> Result<BTreeMap<String, Vec<u8>>, Pa
             ca_certificate: None,
             probe_media: pack.probe_media.clone(),
             probe_app: pack.probe_app.clone(),
+            stream_app: pack.stream_app.clone(),
             package: None,
             version: pack.version.clone(),
         },
@@ -310,6 +318,12 @@ pub fn android_files(pack: &AndroidPack) -> Result<BTreeMap<String, Vec<u8>>, Pa
         "AndroidManifest.xml",
         "__PROBE_APP__",
         &attribute(pack.probe_app.as_deref().unwrap_or_default()),
+    )?;
+    let manifest = replaced(
+        manifest,
+        "AndroidManifest.xml",
+        "__STREAM_APP__",
+        &attribute(pack.stream_app.as_deref().unwrap_or_default()),
     )?;
     out.insert("AndroidManifest.xml".to_owned(), manifest.into_bytes());
     Ok(out)
@@ -1070,6 +1084,7 @@ pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
         server,
         probe_media,
         probe_app,
+        stream_app,
         package_id,
         sdk,
         keystore,
@@ -1083,6 +1098,7 @@ pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
             server: server.clone(),
             probe_media: probe_media.clone(),
             probe_app: probe_app.clone(),
+            stream_app: stream_app.clone(),
             package: package_id.clone(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
         };
@@ -1105,6 +1121,7 @@ pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
         ca_certificate,
         probe_media,
         probe_app,
+        stream_app,
         package_id,
     } = command
     else {
@@ -1117,6 +1134,7 @@ pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
         ca_certificate: ca_certificate.clone(),
         probe_media: probe_media.clone(),
         probe_app: probe_app.clone(),
+        stream_app: stream_app.clone(),
         package: package_id.clone(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
     };
@@ -1421,6 +1439,7 @@ mod tests {
             server: Some("https://paapeos.example.org:8443/".to_owned()),
             probe_media: Some("https://media.example.org/a film.mkv?x=\"1\"&y=<2>".to_owned()),
             probe_app: Some("org.example.player".to_owned()),
+            stream_app: Some("org.example.stream".to_owned()),
             package: Some("Ab3dEf6hIj".to_owned()),
             ..lab("settings")
         };
@@ -1433,6 +1452,7 @@ mod tests {
             r#"<meta name="paapeos-probe-media" content="https://media.example.org/a film.mkv?x=&quot;1&quot;&amp;y=&lt;2&gt;">"#
         ));
         assert!(page.contains(r#"<meta name="paapeos-probe-app" content="org.example.player">"#));
+        assert!(page.contains(r#"<meta name="paapeos-stream-app" content="org.example.stream">"#));
         let manifest = String::from_utf8(files[MANIFEST].clone()).expect("text");
         assert!(manifest.contains(r#" version="1.2.3""#));
         assert!(
@@ -1456,6 +1476,7 @@ mod tests {
             android: Path::new(env!("CARGO_MANIFEST_DIR")).join("../paapeos-tv/android"),
             server: Some("https://paapeos.example.org:8443/".to_owned()),
             probe_app: Some("org.example.player".to_owned()),
+            stream_app: Some("org.example.stream".to_owned()),
             ..AndroidPack {
                 app: Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("../paapeos-tv/app")
@@ -1503,6 +1524,12 @@ mod tests {
         );
         assert!(
             manifest.contains(r#"android:value="org.example.player""#),
+            "{manifest}"
+        );
+        assert!(
+            manifest.contains(
+                r#"android:name="paapeos.stream_app" android:value="org.example.stream""#
+            ),
             "{manifest}"
         );
         assert!(

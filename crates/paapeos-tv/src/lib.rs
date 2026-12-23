@@ -11,7 +11,8 @@
 //!   is: [`focus`] (the arrows), [`nav`] (the return key and what the menus
 //!   offer), [`page`] (a screen of the server as rows), [`catalog`] (what
 //!   the media servers hold, as shelves and pages), [`watch`] (handing a film
-//!   to the media server's application), [`player`] (the keys over a film
+//!   to the media server's application), [`games`] (the games of the house
+//!   and its computers), [`player`] (the keys over a film
 //!   played here) and [`diagnosis`] (what is measured);
 //! - the half that draws and measures, compiled only for
 //!   `wasm32-unknown-unknown`, with `wasm-bindgen` and the standard Rust
@@ -24,6 +25,7 @@ pub mod catalog;
 pub mod diagnosis;
 pub mod draw;
 pub mod focus;
+pub mod games;
 pub mod media;
 pub mod nav;
 pub mod page;
