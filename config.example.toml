@@ -173,6 +173,18 @@ id = "vault"
 adapter = "vaultwarden"
 url = "https://vault.example.internal"
 
+# A host with libvirt and its virtual machines, read-only. Without `url` it
+# reads this machine's own socket, and needs no options.
+# [[services]]
+# id = "vmhost"
+# adapter = "libvirt"
+# name = "Virtual machines"
+# url = "tls://vmhost.example.internal:16514"
+# [services.options]
+# ca_file = "/etc/paapeos/libvirt/ca.pem"
+# cert_file = "/etc/paapeos/libvirt/client.pem"
+# key_file = "/etc/paapeos/libvirt/client.key"
+
 # Models served by any OpenAI-compatible server (Ollama, llama.cpp, vLLM, mistral.rs...).
 # [[services]]
 # id = "ollama"

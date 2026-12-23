@@ -1,7 +1,7 @@
 # paapeos-providers
 
 The outbound adapters of paapeOS: each module talks to one real service
-(Prometheus, Alertmanager, Gatus, Uptime Kuma, a plain list of machines, Kubernetes, Proxmox VE, TrueNAS, Vaultwarden, Forgejo, Plex, Jellyfin,
+(Prometheus, Alertmanager, Gatus, Uptime Kuma, a plain list of machines, Kubernetes, Proxmox VE, libvirt, TrueNAS, Vaultwarden, Forgejo, Plex, Jellyfin,
 Sonarr, Radarr, qBittorrent, Seerr, Prowlarr, Bazarr, Speedtest Tracker, OpenAI-compatible model servers, Hugging
 Face hubs, Hangar, DNS resolvers, AdGuard Home, Pi-hole, Headscale, wg-easy, Tailscale,
 OPNsense, local folders, SMB 3 shares, Sunshine) and implements one or more ports of
@@ -33,9 +33,10 @@ pool's cluster runner (the `TaskRunner` port), configured by
 the pool's scheduler chose, and describes the cluster's nodes as machines of
 the pool.
 
-Two adapters are not HTTP: `folder` reads a local folder through a
+Three adapters are not HTTP: `libvirt` speaks libvirt's own remote protocol,
+read-only (ADR 57), `folder` reads a local folder through a
 directory handle that cannot be left, and `smb` reads an SMB 3 share in
-pure Rust. Both pass the same contract (`files_contract`), which every new
+pure Rust. The last two pass the same contract (`files_contract`), which every new
 source of files must pass too.
 
 Parsing is kept in pure functions (`prometheus::parse_vector`,

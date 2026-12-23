@@ -20,6 +20,7 @@ use crate::immich::Immich;
 use crate::jellyfin::Jellyfin;
 use crate::kavita::Kavita;
 use crate::kubernetes::{Kubernetes, KubernetesSettings};
+use crate::libvirt::Libvirt;
 use crate::matrix::Matrix;
 use crate::miniflux::Miniflux;
 use crate::models::{Hangar, Hub, OpenAiCompatible};
@@ -308,6 +309,16 @@ pub const ADAPTERS: &[Adapter] = &[
         token: TokenUse::Required,
         accounts: Accounts::Own,
         build: proxmox,
+    },
+    Adapter {
+        name: "libvirt",
+        summary: "Virtual machines of a libvirt host with their states, and the host itself, read-only (local socket, or TLS with a client certificate)",
+        capabilities: &[Capability::Machines, Capability::Cluster],
+        needs_url: false,
+        options: &["uri", "socket", "ca_file", "cert_file", "key_file"],
+        token: TokenUse::None,
+        accounts: Accounts::Shared,
+        build: libvirt,
     },
     Adapter {
         name: "vaultwarden",
@@ -915,6 +926,52 @@ fn proxmox(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn libvirt(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let option = |key: &str| entry.string(key).map_err(|e| e.to_string());
+    let uri = option("uri")?.unwrap_or_else(|| crate::libvirt::URI.to_string());
+    let socket = option("socket")?;
+    let files = (
+        option("ca_file")?,
+        option("cert_file")?,
+        option("key_file")?,
+    );
+    let host = match (&entry.url, socket, files) {
+        (Some(_), Some(_), _) => {
+            return Err("url and options.socket cannot both be set: one or the other".to_string())
+        }
+        (Some(url), None, (ca, Some(cert), Some(key))) => Libvirt::over_tls(
+            url,
+            &uri,
+            ca.map(PathBuf::from),
+            cert.into(),
+            key.into(),
+            cx.http,
+        )?,
+        (Some(_), None, _) => {
+            return Err(
+                "options.cert_file and options.key_file are required with a url: the server knows paapeOS by its certificate"
+                    .to_string(),
+            )
+        }
+        (None, socket, (None, None, None)) => {
+            let socket = socket.unwrap_or_else(|| crate::libvirt::SOCKET.to_string());
+            Libvirt::on_socket(socket.into(), &uri, cx.http)?
+        }
+        (None, _, _) => {
+            return Err(
+                "options.ca_file, cert_file and key_file go with a url (tls://host:16514)"
+                    .to_string(),
+            )
+        }
+    };
+    let host = Arc::new(host);
+    Ok(Plug {
+        machines: Some(host.clone()),
+        cluster: Some(host),
+        ..Plug::default()
+    })
+}
+
 fn vaultwarden(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
         vault: Some(Arc::new(Vaultwarden::new(cx.client.clone(), url(entry)))),
@@ -1254,7 +1311,11 @@ fn immich(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
 /// The scheme of an adapter that does not speak HTTP; `None` for one that
 /// does.
 fn adapter_scheme(adapter: &str) -> Option<&'static str> {
-    (adapter == "smb").then_some("smb")
+    match adapter {
+        "smb" => Some("smb"),
+        "libvirt" => Some("tls"),
+        _ => None,
+    }
 }
 
 /// Whether `name` can be a person's name: what a token, a credential or a
@@ -2389,6 +2450,42 @@ mod tests {
     }
 
     #[test]
+    fn libvirt_plugs_a_host_and_its_virtual_machines() {
+        let host = |rest: &str| {
+            built(&format!(
+                "[[services]]\nid = \"vms\"\nadapter = \"libvirt\"\n{rest}"
+            ))
+        };
+        let tls = "url = \"tls://192.0.2.30:16514\"\n[services.options]\n";
+        let files = "cert_file = \"/run/c.pem\"\nkey_file = \"/run/k.pem\"\n";
+        let (providers, services) = host(&format!("{tls}{files}")).expect("builds");
+        assert_eq!(providers.machines.len(), 1);
+        assert_eq!(providers.cluster.len(), 1);
+        assert!(providers.control.is_empty(), "it only reads");
+        assert_eq!(
+            services[0].capabilities,
+            vec![Capability::Machines, Capability::Cluster]
+        );
+        // Without a url it reads this machine's socket, where there is one.
+        assert_eq!(host("").is_ok(), cfg!(unix));
+        let other = "[services.options]\nsocket = \"/run/libvirt/virtqemud-sock-ro\"\nuri = \"test:///default\"\n";
+        assert_eq!(host(other).is_ok(), cfg!(unix));
+
+        let refused = |rest: &str| host(rest).err().expect(rest);
+        assert!(refused(tls).contains("cert_file"));
+        for plain in ["http://192.0.2.30", "tcp://192.0.2.30:16509"] {
+            assert!(refused(&format!("url = \"{plain}\"\n")).contains("tls://"));
+        }
+        assert!(refused(&format!("[services.options]\n{files}")).contains("url"));
+        assert!(refused(&format!("{tls}{files}socket = \"/run/s\"\n")).contains("both"));
+        assert!(refused(&format!(
+            "{tls}{files}uri = \"qemu+ssh://192.0.2.31/system\"\n"
+        ))
+        .contains("options.uri"));
+        assert!(refused("token_file = \"/run/t\"\n").contains("token"));
+    }
+
+    #[test]
     fn speed_test_sources_and_bandwidth_plug_into_networking() {
         let raw = "[[services]]\nid = \"metrics\"\nadapter = \"prometheus\"\nurl = \"http://p:9090\"\n\
                    [[services]]\nid = \"speed\"\nadapter = \"speedtest-tracker\"\nurl = \"http://s:8080\"\ntoken_file = \"/run/t\"\n";
@@ -2579,6 +2676,12 @@ mod tests {
             }
             if adapter.name == "kubernetes" {
                 raw.push_str("[services.options]\nlonghorn = true\n");
+            }
+            if adapter.name == "libvirt" {
+                raw = raw.replace("http://x", "tls://x");
+                raw.push_str(
+                    "[services.options]\ncert_file = \"/run/c.pem\"\nkey_file = \"/run/k.pem\"\n",
+                );
             }
             if adapter.name == "smb" {
                 raw = raw.replace("http://x", "smb://x/share");

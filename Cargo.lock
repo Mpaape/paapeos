@@ -2671,6 +2671,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "libvirt-xdr"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "410301fa60342b7590142efb7c2e507a017b383795cec23354c14220b0b290cb"
+dependencies = [
+ "bytes",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "line-clipping"
 version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3636,6 +3647,7 @@ dependencies = [
  "hickory-proto",
  "http",
  "instant-acme",
+ "libvirt-xdr",
  "paapeos-app",
  "paapeos-core",
  "paapeos-provenance",

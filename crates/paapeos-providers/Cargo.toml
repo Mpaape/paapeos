@@ -28,6 +28,8 @@ hickory-proto = { version = "0.26.4", default-features = false, features = ["std
 instant-acme = { version = "0.8.6", default-features = false, features = ["ring", "rcgen"] }
 bytes = "1"
 http = "1"
+# The bodies of libvirt's remote protocol (ADR 57), encoded as XDR.
+libvirt-xdr = "0.1.1"
 # The communications layer: mail bodies and SMTP authentication.
 base64 = "0.23"
 # SMTP over TLS (STARTTLS and implicit TLS), with the same crypto as the

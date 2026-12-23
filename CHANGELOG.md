@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The television package no longer holds covers or a private catalogue: the `tv-artwork` and `tv-libraries` blocks in the page are not read any more. Pictures come from the server.
 - A certificate whose renewal is planned and not late no longer reads "ends soon", however short its life.
 - **Breaking (Rust API):** `Providers` has the list `renewers`, `Certificates` has `renewals`, and `SecurityPart` has `renewals`.
+- **The virtual machines of a libvirt host** ([#50](https://github.com/Mpaape/paapeos/issues/50), [ADR 57](docs/adr/0057-libvirt-remote-protocol.md)): a `libvirt` service shows the host as a machine and a node, and its virtual machines with their states, among the workloads. It reads the local read-only socket, or another host over TLS with a client certificate, and changes nothing. It has not been run against a real libvirt yet.
 
 ## [0.14.0] - 2026-12-22
 
