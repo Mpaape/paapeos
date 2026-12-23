@@ -573,5 +573,5 @@ async fn what_needs_attention_is_told_to_who_reads_its_source() {
     notifier.set_access(AccessPolicy::default());
     bus.publish(attention(None)).await.unwrap();
     notifier.catch_up().await.unwrap();
-    assert_eq!(unread_ids(&notifier, "bo").await, [5, 4, 3, 2, 1]);
+    assert_eq!(unread_ids(&notifier, "bo").await, [5, 3]);
 }

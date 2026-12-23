@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **What needs attention reaches you without looking** ([ADR 63](docs/adr/0063-what-is-told-without-being-looked-at.md)): a failing disk, a firing alert, a machine down or anything else on the overview's list is an event (`attention_changed`) of the new topic `attention`, when it begins, gets worse and is over. Subscribe to it with `paapeos notifications subscribe attention`, or send it with a rule of `[[comms.events]]` ([how to](docs/how-to/set-up-communications.md#turn-events-into-messages)). Nobody is told until they ask. A source that stops answering is never taken for an all-clear.
+- A certificate that ended, or ends within 14 days with nothing to renew it in time, is on the overview's "needs attention" list.
+- `[events] confirm` says how many samples in a row a change needs before it is told, and `paaped --check` warns about a rule of `[[comms.events]]` whose topic nothing can publish.
 - A [guide to playing games](docs/how-to/play-games.md): hosting RomM and keeping each person's saves, registering a gaming computer, pairing and the wake-up network rule, what was tried and what a person still has to see (#108).
 - **The Android client opens videos in NewPipe and streams in Moonlight** ([#109](https://github.com/Mpaape/paapeos/issues/109), [#108](https://github.com/Mpaape/paapeos/issues/108)): where the server has the `newpipe` entry, a video link goes to NewPipe, or to the browser with a message when it is not installed ([how to](docs/how-to/open-videos-in-an-application.md)). Playing a gaming computer opens Moonlight on it, already paired there, with the app you chose, or says that Moonlight is not installed or the computer does not answer.
 - The Plex adapter lists the applications that can play (televisions, telephones, desktops) and can start a film or an episode on one of them, from where it was left ([#121](https://github.com/Mpaape/paapeos/issues/121)): it is the first adapter **Watch** works with. Not yet confirmed with a real server and player. The options `player_url` and `player_apps` say where players reach the server and which application to open ([the adapters reference](docs/reference/adapters.md#plex)).
@@ -22,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A change of health is told once it is confirmed**: two samples in a row must show it, recoveries included, so one lost probe sends nothing. With a `[state] path`, a restart neither repeats an outage nor misses one that began while the server was off.
+- **What came back is quieter than what went down**: for `health` and `attention`, the `priority` of a rule of `[[comms.events]]` is the loudest its messages get. Degraded goes one step below, and a recovery is a `notice` of priority `low`: keep a route that takes notices to hear of it.
+- Messages about events are written in the server's language (`[server] default_lang`), no longer always in English.
+- Services are also sampled in the background when a rule of `[[comms.events]]` sends `health` or `attention`; before, such a rule never sent anything without a history or the app platform. Each sample also reads what needs attention.
+- **Breaking (Rust API):** `Attention` has the field `source`, and `EventKind`, `Topic` and `AttentionKind` have new variants.
 - **The television application has a new home** ([#121](https://github.com/Mpaape/paapeos/issues/121)): the title to go on with presented large, and shelves of what was begun, what is new and each library, with the pictures of your media server. A bar on top leads to Home, each library by its own name, Search and More (Apps, Activity, System, Diagnosis). A series is one page with its seasons and episodes, what was watched of them and the episode that comes next. A server without the new answers keeps the home of before.
 - The television package no longer holds covers or a private catalogue: the `tv-artwork` and `tv-libraries` blocks in the page are not read any more. Pictures come from the server.
 - A certificate whose renewal is planned and not late no longer reads "ends soon", however short its life.

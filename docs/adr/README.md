@@ -65,6 +65,7 @@ a new status.
 | [57](0057-libvirt-remote-protocol.md) | Virtual machines of libvirt, read with a small client of our own | 2026-12-22 | Proposed |
 | [59](0059-updates-of-apps-and-programs.md) | Updates of apps and programs: an index, and items of the updates engine | 2026-12-22 | Proposed |
 | [62](0062-the-house-around-the-players.md) | The house around the players: watching in the media server's own application | 2026-12-22 | Proposed |
+| [63](0063-what-is-told-without-being-looked-at.md) | What is told without being looked at: confirmed, remembered, and as loud as it is bad | 2026-12-23 | Proposed |
 
 ## Writing a new record
 

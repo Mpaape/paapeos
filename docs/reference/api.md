@@ -1244,9 +1244,25 @@ by itself with its `Last-Event-ID`. At most 64 streams are open at once,
 and at most 8 for one caller (callers without a name, in open mode, share
 one share), so no caller can take them all.
 
+The kinds are `health_changed`, `action_ran`, `app_installed`, `app_updated`,
+`app_removed`, `app_state_changed`, `task_finished`, `attention_changed` and
+`app_event`. An `attention_changed` says that an item of the overview's
+`attention` began, got worse, or is `over`:
+
+```json
+{ "seq": 41, "at": "2026-12-23T03:12:00Z", "kind": "attention_changed",
+  "key": "storage-nas-sdb-5f0c21aa", "what": "storage", "severity": "down",
+  "title": "nas · sdb", "detail": "Disk 8TB", "module": "storage",
+  "source": "metrics", "over": false }
+```
+
+`key` stays the same until the condition is over. `source` is the service that
+reported it, absent when no one service did; an item of `/api/v1/overview`
+carries it too.
+
 **Notifications** belong to the caller (a token or a session): nobody is
 subscribed to anything until they `PUT` their topics: `health`, `actions`,
-`apps`, `tasks` or `app:<id>`. An app's events notify only while it is
+`apps`, `tasks`, `attention` or `app:<id>`. An app's events notify only while it is
 enabled, granted `notify`, and the event is declared `notify = "opt_in"`.
 
 ## Errors
