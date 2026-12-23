@@ -2,22 +2,25 @@
 //! sends an operator's message to a webhook served by this test, signed,
 //! and to the operator's own notification centre; refuses a viewer; and,
 //! killed while the webhook holds a delivery open, never sends it again by
-//! itself after the restart.
+//! itself after the restart. A service that goes down and a disk that fails
+//! are told once they are confirmed, and once each, through restarts.
 
 mod support;
 
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::Router;
 use paapeos_client::ClientError;
 use paapeos_core::api::actions::CallRequest;
 use paapeos_core::api::comms::CommsRefusalKind;
 use paapeos_core::comms::{DeliveryState, Message, MessageKind, Priority, Recipient};
+use paapeos_core::events::EventKind;
 use serde_json::json;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use support::{toml_string, Lab, LabOptions, TempDir};
@@ -469,4 +472,289 @@ async fn a_route_is_changed_from_the_page_and_undone_from_history() {
     lab.restart().await;
     assert_eq!(channels_of_an_alert(&lab, "five").await, ["hook"]);
     assert_eq!(std::fs::read_to_string(&config).unwrap(), before);
+}
+
+/// A house whose services say what the test wants: a site that answers or
+/// does not, and a metrics server that reports a disk of the NAS.
+#[derive(Default)]
+struct House {
+    site_down: AtomicBool,
+    /// How many times the site was asked how it is: once a sample.
+    asked: AtomicUsize,
+    metrics_down: AtomicBool,
+    /// The metrics server is there, and answers no query.
+    queries_fail: AtomicBool,
+    disk_failing: AtomicBool,
+}
+
+fn status(down: &AtomicBool) -> StatusCode {
+    if down.load(Ordering::SeqCst) {
+        StatusCode::SERVICE_UNAVAILABLE
+    } else {
+        StatusCode::OK
+    }
+}
+
+async fn site(State(house): State<Arc<House>>) -> StatusCode {
+    let answer = status(&house.site_down);
+    house.asked.fetch_add(1, Ordering::SeqCst);
+    answer
+}
+
+async fn metrics(State(house): State<Arc<House>>) -> StatusCode {
+    status(&house.metrics_down)
+}
+
+/// An instant query, as Prometheus answers it.
+async fn query(
+    State(house): State<Arc<House>>,
+    Query(asked): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    let healthy = match house.disk_failing.load(Ordering::SeqCst) {
+        true => "0",
+        false => "1",
+    };
+    let of_disks = asked["query"].contains("smartmon_device_smart_healthy");
+    let result = if of_disks {
+        json!([{
+            "metric": {
+                "__name__": "smartmon_device_smart_healthy",
+                "instance": "nas",
+                "disk": "/dev/sdb",
+            },
+            "value": [1_766_000_000, healthy],
+        }])
+    } else {
+        json!([])
+    };
+    let answer = json!({
+        "status": "success",
+        "data": { "resultType": "vector", "result": result },
+    });
+    let away = if house.queries_fail.load(Ordering::SeqCst) {
+        StatusCode::SERVICE_UNAVAILABLE
+    } else {
+        status(&house.metrics_down)
+    };
+    (away, axum::Json(answer))
+}
+
+impl House {
+    async fn served(self: &Arc<House>, router: Router<Arc<House>>) -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let router = router.with_state(self.clone());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        port
+    }
+
+    /// Waits until `samples` more were taken, each with the house as it is
+    /// now, and told of.
+    async fn sampled(&self, samples: usize) {
+        let wanted = self.asked.load(Ordering::SeqCst) + samples;
+        until("a sample", Duration::from_secs(90), || async {
+            self.asked.load(Ordering::SeqCst) >= wanted
+        })
+        .await;
+        // The sample is told a moment after its last answer, and the next
+        // is ten seconds away.
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+}
+
+/// What the webhook was sent, as recipient, kind, priority and subject.
+fn sent(receiver: &Receiver) -> Vec<[String; 4]> {
+    let received = receiver.received.lock().unwrap();
+    let mut sent: Vec<[String; 4]> = received
+        .iter()
+        .map(|(_, body)| {
+            let body: serde_json::Value = serde_json::from_str(body).unwrap();
+            ["recipient", "kind", "priority", "subject"]
+                .map(|key| body[key].as_str().unwrap().to_string())
+        })
+        .collect();
+    sent.sort();
+    sent
+}
+
+/// The events `client` may read: what changed, and how it is now.
+async fn changes(client: &paapeos_client::Client) -> Vec<String> {
+    let page = client.events(0, 100).await.unwrap();
+    let mut changes: Vec<String> = page
+        .events
+        .into_iter()
+        .filter_map(|event| match event.kind {
+            EventKind::HealthChanged { subject, to, .. } => {
+                Some(format!("{subject} {}", to.slug()))
+            }
+            EventKind::AttentionChanged { title, over, .. } => {
+                Some(format!("{title} {}", if over { "over" } else { "begun" }))
+            }
+            _ => None,
+        })
+        .collect();
+    changes.sort();
+    changes
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_goes_down_is_told_once_confirmed_and_through_restarts() {
+    let house = Arc::new(House::default());
+    let site_port = house.served(Router::new().route("/", get(site))).await;
+    let metrics_port = house
+        .served(
+            Router::new()
+                .route("/", get(metrics))
+                .route("/api/v1/query", get(query)),
+        )
+        .await;
+    let secrets = TempDir::new("comms-attention-secrets");
+    let (receiver, hook_port) = receiver().await;
+    let secret = secrets.path().join("webhook-hmac");
+    std::fs::write(&secret, format!("{SECRET}\n")).unwrap();
+    let extra = format!(
+        r#"
+[[services]]
+id = "site"
+adapter = "web"
+url = "http://127.0.0.1:{site_port}"
+
+[[services]]
+id = "metrics"
+adapter = "prometheus"
+url = "http://127.0.0.1:{metrics_port}"
+
+[access.services.metrics.people]
+operator = "operate"
+
+[comms]
+enabled = true
+
+[comms.channels.hook]
+adapter = "webhook"
+url = "http://127.0.0.1:{hook_port}/hook"
+secret_file = {secret}
+allow_private = true
+allow_http = true
+
+[[comms.routes]]
+channels = ["hook"]
+
+[[comms.events]]
+topics = ["health", "attention"]
+kind = "alert"
+priority = "urgent"
+to = ["operator", "viewer"]
+"#,
+        secret = toml_string(&secret.display().to_string()),
+    );
+    let options = LabOptions {
+        extra,
+        history: true,
+        ..LabOptions::default()
+    };
+    let mut lab = Lab::start_with("comms-attention", options).await;
+    // The server speaks Portuguese to who has not chosen.
+    lab.kill().await;
+    let config = lab.dir.path().join("config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let text = text.replacen("[server]\n", "[server]\ndefault_lang = \"pt\"\n", 1);
+    std::fs::write(&config, text).unwrap();
+    lab.restart().await;
+
+    // Everything is well, then the site fails one probe: nobody is told.
+    house.sampled(2).await;
+    house.site_down.store(true, Ordering::SeqCst);
+    house.sampled(1).await;
+    house.site_down.store(false, Ordering::SeqCst);
+    house.sampled(1).await;
+    assert!(changes(&lab.operator).await.is_empty());
+    assert!(sent(&receiver).is_empty(), "{}", lab.server_log());
+
+    // It stays down, and a disk starts to fail.
+    house.site_down.store(true, Ordering::SeqCst);
+    house.disk_failing.store(true, Ordering::SeqCst);
+    house.sampled(2).await;
+    let begun = ["nas · sdb begun", "site down"];
+    assert_eq!(changes(&lab.operator).await, begun);
+    // Who may not read the metrics is not told of what they report.
+    assert_eq!(changes(&lab.viewer).await, ["site down"]);
+    let line = |who: &str, kind: &str, priority: &str, subject: &str| {
+        [&format!("user:{who}"), kind, priority, subject].map(str::to_string)
+    };
+    let mut expected = vec![
+        line(
+            "operator",
+            "alert",
+            "urgent",
+            "Problema de armazenamento: nas · sdb",
+        ),
+        line("operator", "alert", "urgent", "site: Fora do ar"),
+        line("viewer", "alert", "urgent", "site: Fora do ar"),
+    ];
+    let delivered = |count: usize| {
+        let receiver = receiver.clone();
+        async move {
+            until("the messages", Duration::from_secs(20), || async {
+                sent(&receiver).len() >= count
+            })
+            .await;
+        }
+    };
+    delivered(3).await;
+    assert_eq!(sent(&receiver), expected);
+
+    // The server restarts with both still so, and the metrics answer no
+    // query: nothing is told again, and nothing is over.
+    lab.kill().await;
+    house.queries_fail.store(true, Ordering::SeqCst);
+    lab.restart().await;
+    house.sampled(2).await;
+    assert_eq!(changes(&lab.operator).await, begun);
+    house.queries_fail.store(false, Ordering::SeqCst);
+    house.sampled(2).await;
+    assert_eq!(changes(&lab.operator).await, begun);
+    assert_eq!(sent(&receiver), expected);
+
+    // Both are well again: one quiet notice each.
+    house.site_down.store(false, Ordering::SeqCst);
+    house.disk_failing.store(false, Ordering::SeqCst);
+    house.sampled(2).await;
+    expected.extend([
+        line("operator", "notice", "low", "Terminou: nas · sdb"),
+        line("operator", "notice", "low", "site: No ar"),
+        line("viewer", "notice", "low", "site: No ar"),
+    ]);
+    expected.sort();
+    delivered(6).await;
+    assert_eq!(sent(&receiver), expected);
+
+    // Both services go down while the server is off: each is told once when
+    // it is back, the metrics' as their health and not as attention too.
+    lab.kill().await;
+    house.site_down.store(true, Ordering::SeqCst);
+    house.metrics_down.store(true, Ordering::SeqCst);
+    lab.restart().await;
+    house.sampled(3).await;
+    expected.extend([
+        line("operator", "alert", "urgent", "metrics: Fora do ar"),
+        line("operator", "alert", "urgent", "site: Fora do ar"),
+        line("viewer", "alert", "urgent", "site: Fora do ar"),
+    ]);
+    expected.sort();
+    delivered(9).await;
+    assert_eq!(sent(&receiver), expected, "{}", lab.server_log());
+    assert_eq!(
+        changes(&lab.operator).await,
+        [
+            "metrics down",
+            "nas · sdb begun",
+            "nas · sdb over",
+            "site down",
+            "site down",
+            "site up"
+        ]
+    );
 }

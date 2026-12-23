@@ -17,6 +17,8 @@ async-trait.workspace = true
 futures.workspace = true
 getrandom.workspace = true
 paapeos-core.workspace = true
+# The address of a new issue, written for a browser to open (ADR 60).
+percent-encoding = "2"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

@@ -136,15 +136,16 @@ bypass_priority = "urgent"
 ```
 
 What can wait is held until 07:00; urgent messages and transactional ones
-go at once.
+go at once. A `high` message waits too: what must wake somebody has to be
+`urgent`, as in the next section.
 
 ## Turn events into messages
 
 ```toml
-[[comms.events]]
-topics = ["health"]
+[[comms.events]]                  # wakes ana when something goes down
+topics = ["health", "attention"]
 kind = "alert"
-priority = "high"
+priority = "urgent"
 to = ["ana"]
 
 [[comms.events]]
@@ -152,6 +153,37 @@ topics = ["app:finance"]          # only events the app may notify about
 kind = "notice"
 to = ["ana"]
 ```
+
+`health` is a service or an app that changed health. `attention` is the
+overview's "needs attention" list: a firing alert, a failing check or disk, a
+machine down, a degraded pool, a failed job, a certificate about to end. With
+both, a service that is down still sends one message.
+
+The rule's `priority` is the loudest its messages get:
+
+| What happened | Kind and priority | In quiet hours |
+|---|---|---|
+| down | the rule's: `alert`, `urgent` | goes at once |
+| degraded, or a problem that is not an outage | the rule's kind, one step below: `high` | waits until they end |
+| recovered, or over | `notice`, `low` | waits until they end |
+
+So keep a route that takes notices, or you hear of what goes down and never of
+what comes back:
+
+```toml
+[[comms.routes]]
+kinds = ["notice"]
+channels = ["mail"]
+```
+
+A change is told once two samples in a row show it, so one lost probe wakes
+nobody; with `[state] sample_seconds = 60` that is a minute or two. Ask for
+more samples with [`[events] confirm`](../reference/configuration.md#events).
+Give `[state]` a `path`: what was told is remembered there, so a restart does
+not repeat it, and tells what went down while the server was off.
+
+`paaped --check` warns about a rule whose topic nothing can publish, such as
+`tasks` with the pool off.
 
 An app's events give messages only while it is enabled, was granted
 `notify`, and declares the event `notify = "opt_in"`.

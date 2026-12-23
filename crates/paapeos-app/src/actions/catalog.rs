@@ -112,6 +112,8 @@ pub const UPDATES_INDEX_ADD: &str = "updates_index_add";
 pub const UPDATES_INDEX_REMOVE: &str = "updates_index_remove";
 /// Install an app an index lists.
 pub const UPDATES_INSTALL: &str = "updates_install";
+/// Mark the reports of one failure solved (ADR 60).
+pub const REPORTS_SOLVE: &str = "reports_solve";
 /// Add a service, or change one (ADR 30).
 pub const SETTINGS_SERVICE: &str = "settings_service_set";
 /// Leave a service out, or take it back.
@@ -543,6 +545,19 @@ pub fn native() -> Vec<ActionSpec> {
                 RESTART,
                 "Restart a workload",
                 "Rolling restart of a workload: every instance is replaced, one at a time. Only the scopes the owner allowed for that source; audited. The operation succeeds once every instance is ready again.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![text(
+                "key",
+                64,
+                "The failure's code and place, as GET /api/v1/reports names it: W-SVC-502@media",
+            )],
+            ..Native::operator(
+                REPORTS_SOLVE,
+                "Mark a report solved",
+                "Mark the reports of one failure solved; a later report of the same code and place opens it again. Audited.",
             )
         }
         .spec(),

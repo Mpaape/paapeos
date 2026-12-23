@@ -55,6 +55,7 @@ const FOR_MEMBERS: [(&str, &str); 113] = [
     // The buttons of the household's screens (ADR 31): the use case of
     // each action decides.
     ("POST", "/actions/command"),
+    ("POST", "/api/v1/reports"),
     ("GET", "/api/v1/whoami"),
     ("POST", "/api/v1/device/approve"),
     ("POST", "/api/v1/device/lookup"),

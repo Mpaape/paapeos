@@ -63,6 +63,71 @@
       "description": "The id of an app, such as `personal-finance`: a\n[slug](crate::sections::is_slug), unique in an installation.",
       "type": "string"
     },
+    "AttentionKind": {
+      "description": "What kind of problem an [`Attention`] item is about.",
+      "oneOf": [
+        {
+          "const": "alert",
+          "description": "A firing alert.",
+          "type": "string"
+        },
+        {
+          "const": "check",
+          "description": "A health check that is not passing.",
+          "type": "string"
+        },
+        {
+          "const": "machine",
+          "description": "A machine that is down or short of disk, memory or processor.",
+          "type": "string"
+        },
+        {
+          "const": "app",
+          "description": "An app that does not answer at its address.",
+          "type": "string"
+        },
+        {
+          "const": "agent",
+          "description": "An AI agent that does not answer.",
+          "type": "string"
+        },
+        {
+          "const": "dns",
+          "description": "DNS servers that disagree, or a name that does not resolve.",
+          "type": "string"
+        },
+        {
+          "const": "provider",
+          "description": "A provider that failed to answer.",
+          "type": "string"
+        },
+        {
+          "const": "job",
+          "description": "A scheduled job whose last run failed, or a failed run of a job.",
+          "type": "string"
+        },
+        {
+          "const": "storage",
+          "description": "A storage pool that is not online, or a disk whose SMART check failed.",
+          "type": "string"
+        },
+        {
+          "const": "workload",
+          "description": "A workload whose instances are not running well; the item points\nat what to do.",
+          "type": "string"
+        },
+        {
+          "const": "certificate",
+          "description": "A certificate of the house that ended, or ends soon.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "A kind this build does not know, sent by a newer server. The kernel\nnever uses it.",
+          "type": "string"
+        }
+      ]
+    },
     "Audience": {
       "description": "Who may see a module, a section, an app or an action (ADR 22): the\nlowest role it is shown to. A role sees what is shown to it and to every\nrole below it ([`Role::reaches`]). An audience only ever narrows what a\nrole may already do: it never lets a member act, nor a viewer carry out\nan action.\n\n# Examples\n\n```\nuse paapeos_core::model::{Audience, Role};\n\nassert!(Role::Member.reaches(Audience::Member));\nassert!(!Role::Member.reaches(Audience::Viewer));\nassert!(Role::Viewer.reaches(Audience::Viewer));\nassert!(!Role::Viewer.reaches(Audience::Operator));\nassert!(Role::Operator.reaches(Audience::Operator));\nassert!(!Role::Machine.reaches(Audience::Member));\nlet read: Audience = serde_json::from_str(\"\\\"member\\\"\").unwrap();\nassert_eq!(read, Audience::Member);\n// A word this build does not know is the narrowest audience.\nlet newer: Audience = serde_json::from_str(\"\\\"admin\\\"\").unwrap();\nassert_eq!(newer, Audience::Operator);\n```",
       "oneOf": [
@@ -1526,6 +1591,61 @@
             "kind",
             "task",
             "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Something began to need attention, got worse, or is over (ADR 63).",
+          "properties": {
+            "detail": {
+              "description": "What is wrong with it, in the provider's words.",
+              "type": "string"
+            },
+            "key": {
+              "description": "The condition: the same from when it begins until it is over.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "attention_changed",
+              "type": "string"
+            },
+            "module": {
+              "$ref": "#/$defs/Module",
+              "description": "The module where it can be looked at."
+            },
+            "over": {
+              "description": "Whether it is over.",
+              "type": "boolean"
+            },
+            "severity": {
+              "$ref": "#/$defs/Health",
+              "description": "How bad it is; when it is over, how bad it was."
+            },
+            "source": {
+              "description": "The id of the service it is about, when it is about one. Only who\nmay read that service is told.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "description": "What is affected, such as a machine or alert name.",
+              "type": "string"
+            },
+            "what": {
+              "$ref": "#/$defs/AttentionKind",
+              "description": "What kind of problem it is."
+            }
+          },
+          "required": [
+            "kind",
+            "key",
+            "what",
+            "severity",
+            "title",
+            "detail",
+            "module",
+            "over"
           ],
           "type": "object"
         },
