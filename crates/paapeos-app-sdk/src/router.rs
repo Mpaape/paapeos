@@ -153,9 +153,10 @@ pub fn router<A: App>(app: Arc<A>, secret: Secret) -> Router {
         .with_state(shared)
 }
 
-/// Serves `app` at `address` (such as `0.0.0.0:8080`) until the process
-/// is interrupted, on a runtime of its own. Prints the address it listens
-/// at on standard error.
+/// Serves `app` at `address` (such as `0.0.0.0:8080`) until it is asked to
+/// stop, with Ctrl-C or, as a container or a service is, with SIGTERM. The
+/// answers under way end first. It has a runtime of its own, and prints the
+/// address it listens at on standard error.
 ///
 /// # Errors
 ///
@@ -172,11 +173,28 @@ pub fn run<A: App>(app: A, secret: Secret, address: &str) -> std::io::Result<()>
             listener.local_addr()?
         );
         axum::serve(listener, router(Arc::new(app), secret))
-            .with_graceful_shutdown(async {
-                let _ = tokio::signal::ctrl_c().await;
-            })
+            .with_graceful_shutdown(asked_to_stop())
             .await
     })
+}
+
+/// Ends on Ctrl-C, and on SIGTERM where there is one.
+async fn asked_to_stop() {
+    let interrupt = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                () = interrupt => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
+    interrupt.await;
 }
 
 fn refusal(status: StatusCode, message: &str) -> Response {
