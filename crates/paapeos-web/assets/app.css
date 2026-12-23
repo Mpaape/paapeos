@@ -450,7 +450,7 @@ td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); 
   table.stack tr { margin-bottom: var(--sp-3); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-1); }
   table.stack tbody tr:hover { background: var(--surface); }
   table.stack tbody th { padding: var(--sp-1) 0 var(--sp-2); border: 0; font-size: var(--fs-lg); }
-  table.stack td { display: grid; grid-template-columns: minmax(96px, 38%) minmax(0, 1fr); gap: var(--sp-3); align-items: center; padding: 7px 0; border: 0; border-top: 1px solid var(--line); text-align: left; white-space: normal; }
+  table.stack td { display: grid; grid-template-columns: minmax(96px, 38%) minmax(0, 1fr); gap: var(--sp-3); align-items: center; padding: 7px 0; border: 0; border-top: 1px solid var(--line); text-align: left; white-space: normal; overflow-wrap: anywhere; }
   table.stack td::before { content: attr(data-label); color: var(--soft); font-size: var(--fs-sm); font-weight: 600; }
   /* What keeps to one line in a table wraps on a card: a reason or a list may be longer than the screen. */
   table.stack td .pill, table.stack td .tag, table.stack td .tags, table.stack td .missing { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
