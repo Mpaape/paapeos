@@ -51,6 +51,7 @@ use paapeos_core::apps::ParamKind;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, WorkloadKind, WorkloadRef};
 use paapeos_core::people::Asker;
 use paapeos_core::ports::{AuditLog, ClusterProvider};
+use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::service::Capability;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -585,7 +586,7 @@ impl Service {
 
     /// Runs the action `id` for `actor`. See the [module](self) for the
     /// steps. `key` is the caller's `Idempotency-Key`; `lang` the language
-    /// an app answers in.
+    /// an app, or an operation that follows a player, answers in.
     ///
     /// # Errors
     ///
@@ -709,7 +710,10 @@ impl Service {
                         .as_ref()
                         .and_then(|result| result["watch"].as_str())
                     {
-                        Some(watch) => self.follow_watch(&updated, watch.to_string()),
+                        Some(watch) => {
+                            let lang = Lang::parse(lang).unwrap_or(Lang::En);
+                            self.follow_watch(&updated, watch.to_string(), lang);
+                        }
                         None => self.follow_restart(&updated),
                     }
                 }
@@ -790,7 +794,7 @@ impl Service {
             }
             NETWORKING_SPEEDTEST => self.run_networking_speedtest(actor).await,
             HOME_ACT => self.run_home(asker, actor, arguments).await,
-            MEDIA_WATCH => self.run_watch(asker, arguments).await,
+            MEDIA_WATCH => self.run_watch(asker, arguments, lang).await,
             GAMING_WAKE | GAMING_WAKE_CANCEL => self.run_gaming(asker, &spec.id, arguments).await,
             id if id.starts_with("messages_") => self.run_messages(asker, id, arguments).await,
             id if id.starts_with("study_") => self.run_study(asker, id, arguments).await,
@@ -1202,23 +1206,24 @@ impl Service {
 
     /// Plays a title on a named player (ADR 62): the use case decides who
     /// may and audits every attempt. While the server looks for the player,
-    /// the operation goes on.
+    /// and for the title on it, the operation goes on. Its detail is a
+    /// sentence for a person, in `lang`.
     async fn run_watch(
         &self,
         asker: &Asker,
         arguments: Map<String, Value>,
+        lang: &str,
     ) -> Result<Ran, Refused> {
-        use crate::media_watch::outcome_of;
+        use crate::media_watch::operation_state;
         let (source, request) = read::<WatchArguments>(&arguments)?.parts();
         let answer = self
             .media_watch(asker, None, &source, request)
             .await
             .map_err(|error| self.watch_error(error))?;
-        let (state, detail) = outcome_of(answer.state, answer.reason)
-            .unwrap_or((OperationState::Running, "looking for the player"));
+        let status = answer.status();
         Ok(Ran {
-            state,
-            detail: Some(detail.to_string()),
+            state: operation_state(&status),
+            detail: Some(status.sentence(Lang::parse(lang).unwrap_or(Lang::En))),
             result: Some(json_of(&answer)),
         })
     }
