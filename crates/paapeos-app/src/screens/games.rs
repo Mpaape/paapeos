@@ -715,18 +715,20 @@ pub fn game_send(tx: &Texts, page: &crate::games_send::SendPage) -> Screen {
                 text: tx.t("games.computer.play"),
                 url: play_path(id, page.app),
             };
-            (title, here)
+            (title, Some(here))
         }
         SentWhat::Title { name, address } => {
-            let here = address.as_ref().map_or(Cell::Empty, |url| Cell::Link {
+            let here = address.as_ref().map(|url| Cell::Link {
                 text: tx.t("games.send.open_library"),
                 url: url.clone(),
             });
             (name.clone(), here)
         }
-        _ => (String::new(), Cell::Empty),
+        _ => (String::new(), None),
     };
-    let mut rows = vec![vec![Cell::text(tx.t("games.send.here")), here]];
+    // A game without a page people can open is only sent.
+    let here = here.map(|here| vec![Cell::text(tx.t("games.send.here")), here]);
+    let mut rows: Vec<_> = here.into_iter().collect();
     rows.extend(page.televisions.iter().map(|television| {
         let mut arguments = serde_json::json!({
             "source": page.source,
