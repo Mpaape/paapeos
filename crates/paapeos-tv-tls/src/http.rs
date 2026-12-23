@@ -26,6 +26,42 @@ fn allowed(method: &str, path: &str) -> bool {
     }
 }
 
+/// The origin, the host and the port `url` names, for a package made for no
+/// server: `https`, a name or an address, and nothing that could hide another.
+pub(super) fn server_of(url: &str) -> io::Result<(String, String, u16)> {
+    let refused = || bad("not the address of a server");
+    let rest = url.strip_prefix("https://").ok_or_else(refused)?;
+    let authority = rest.split('/').next().unwrap_or_default();
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(rest) => {
+            let (host, after) = rest.split_once(']').ok_or_else(refused)?;
+            let port = match after {
+                "" => None,
+                after => Some(after.strip_prefix(':').ok_or_else(refused)?),
+            };
+            (host, port)
+        }
+        None => match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        },
+    };
+    let six = authority.starts_with('[');
+    let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_');
+    if host.is_empty() || !host.bytes().all(|b| plain(b) || (six && b == b':')) {
+        return Err(refused());
+    }
+    let port = match port {
+        None => 443,
+        Some(port) => port
+            .parse()
+            .ok()
+            .filter(|port| *port > 0)
+            .ok_or_else(refused)?,
+    };
+    Ok((format!("https://{authority}"), host.to_owned(), port))
+}
+
 pub(super) fn request(
     origin: &str,
     url: &str,
@@ -41,7 +77,9 @@ pub(super) fn request(
     let path = url
         .strip_prefix(origin)
         .ok_or_else(|| bad("wrong origin"))?;
-    if !path.starts_with("/api/")
+    // Whether a server is there, before anything is known of it.
+    let alive = method == "GET" && path == "/healthz";
+    if !(alive || path.starts_with("/api/"))
         || !path.bytes().all(|b| b.is_ascii_graphic())
         || path.contains(['#', '\\'])
         || !allowed(method, path)
@@ -208,6 +246,67 @@ mod tests {
         assert!(req.ends_with(
             "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 4\r\n\r\nq=é"
         ));
+    }
+
+    #[test]
+    fn a_package_for_no_server_connects_to_the_one_the_page_names() {
+        for (url, origin, host, port) in [
+            (
+                "https://tv.example.org/api/v1/whoami",
+                "https://tv.example.org",
+                "tv.example.org",
+                443,
+            ),
+            (
+                "https://tv.example.org:8443/healthz",
+                "https://tv.example.org:8443",
+                "tv.example.org",
+                8443,
+            ),
+            (
+                "https://[2001:db8::1]:8443/healthz",
+                "https://[2001:db8::1]:8443",
+                "2001:db8::1",
+                8443,
+            ),
+        ] {
+            let named = (origin.to_owned(), host.to_owned(), port);
+            assert_eq!(server_of(url).unwrap(), named);
+            let sent = request(origin, url, "GET", None, None, None, None);
+            assert!(sent.is_ok(), "{url}");
+        }
+        for url in [
+            "http://tv.example.org/healthz",
+            "https:///healthz",
+            "https://ana@tv.example.org/healthz",
+            "https://tv.example.org:0/healthz",
+            "https://tv.example.org:https/healthz",
+            "https://tv.example.org:1:2/healthz",
+            "https://[2001:db8::1/healthz",
+            "https://[2001:db8::1]x/healthz",
+            "https://tv.example.org\\other/healthz",
+            "https://tv.example.org?x",
+        ] {
+            assert!(server_of(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn outside_the_api_only_whether_the_server_is_there_is_asked() {
+        let ask = |method, path: &str| {
+            let url = format!("{ORIGIN}{path}");
+            request(ORIGIN, &url, method, None, None, None, None)
+        };
+        assert!(ask("GET", "/healthz").is_ok());
+        for (method, path) in [
+            ("POST", "/healthz"),
+            ("GET", "/healthz/more"),
+            ("GET", "/healthz?x"),
+            ("GET", "/"),
+            ("GET", "/login"),
+        ] {
+            assert!(ask(method, path).is_err(), "{method} {path}");
+        }
     }
 
     #[test]
