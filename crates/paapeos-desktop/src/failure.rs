@@ -8,7 +8,7 @@
 //! [`paapeos_core::failure`]'s, and the sentences are in the locales.
 
 use crate::page::{button, escape};
-use paapeos_client::reports::{lines, watch, App, Shelf, Trail, Why};
+use paapeos_client::reports::{about, lines, watch, App, Shelf, Trail, Why};
 use paapeos_client::ClientError;
 use paapeos_core::failure::{code, Client, FailureKind, Remedy, Report, NOTE_MAX};
 use paapeos_core::presentation::i18n::{I18n, Lang};
@@ -126,7 +126,7 @@ pub fn page(failure: &Failure, i18n: &I18n, lang: Lang) -> String {
     let service = t("failure.a_service");
     let say = |part: &str| {
         let key = format!("failure.{}.{part}", failure.kind.slug());
-        capital(&t(&key).replace("{service}", &service))
+        about(&t(&key), &service)
     };
     let text = if failure.untrusted {
         t("desktop.untrusted").replace("{url}", &failure.url)
@@ -179,15 +179,6 @@ pub fn page(failure: &Failure, i18n: &I18n, lang: Lang) -> String {
         escape(&failure.url),
         escape(&failure.said),
     )
-}
-
-/// The text with its first letter a capital: a service's name may begin it.
-fn capital(text: &str) -> String {
-    let mut letters = text.chars();
-    match letters.next() {
-        Some(first) => first.to_uppercase().chain(letters).collect(),
-        None => String::new(),
-    }
 }
 
 /// The page of a report.

@@ -241,6 +241,33 @@ pub fn lines(report: &Report, i18n: &I18n, lang: Lang) -> Vec<(String, String)> 
     lines
 }
 
+/// A sentence of the locales about a failure, naming the `service` it is
+/// about where it says `{service}`, with a capital where that begins it.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_client::reports::about;
+///
+/// assert_eq!(about("{service} is away.", "a service"), "A service is away.");
+/// assert_eq!(about("paapeOS is not.", "a service"), "paapeOS is not.");
+/// ```
+#[must_use]
+pub fn about(sentence: &str, service: &str) -> String {
+    let mut letters = service.chars();
+    match (sentence.strip_prefix("{service}"), letters.next()) {
+        (Some(rest), Some(first)) => {
+            let first = first.to_uppercase();
+            format!(
+                "{first}{}{}",
+                letters.as_str(),
+                rest.replace("{service}", service)
+            )
+        }
+        _ => sentence.replace("{service}", service),
+    }
+}
+
 /// From now on, a panic leaves a note on `shelf` before the program ends:
 /// the application, its version and system, the file and line of the source,
 /// the last places. Never the panic's message, which may hold anything, nor

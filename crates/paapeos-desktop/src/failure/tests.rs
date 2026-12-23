@@ -50,7 +50,7 @@ fn every_kind_says_its_sentence_its_remedy_and_its_code_in_every_language() {
                 let page = page(&failure, &i18n, lang);
                 let say = |key: &str| {
                     let service = i18n.t(lang, "failure.a_service");
-                    escape(&capital(&i18n.t(lang, key).replace("{service}", service)))
+                    escape(&about(i18n.t(lang, key), service))
                 };
                 for part in ["title", "text"] {
                     let text = say(&format!("failure.{}.{part}", kind.slug()));
@@ -252,7 +252,7 @@ fn every_state_of_a_report_is_translated_and_its_buttons_are_read() {
                 state,
             };
             let pages = Lang::ALL.map(|lang| sheet(&one, &i18n(), lang));
-            assert!(pages[0] != pages[1] && pages[1] != pages[2]);
+            assert!(pages[0] != pages[1] && pages[0] != pages[2]);
             for page in pages {
                 for key in ["reports.", "failure.", "desktop."] {
                     assert!(!page.contains(key), "{key} in {page}");

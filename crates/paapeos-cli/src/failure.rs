@@ -8,7 +8,7 @@ use crate::config::Settings;
 use crate::render::{Line, Role};
 use crate::text::clean;
 use crate::{CliError, Texts};
-use paapeos_client::reports::{lines, App, Shelf, Trail, Why};
+use paapeos_client::reports::{about, lines, App, Shelf, Trail, Why};
 use paapeos_client::ClientError;
 use paapeos_core::failure::{code, Client, FailureKind};
 use paapeos_core::presentation::i18n::I18n;
@@ -89,8 +89,8 @@ pub fn told(error: &ClientError, texts: &Texts) -> Told {
         || matches!(kind, FailureKind::Refused | FailureKind::Missing)
         || (kind == FailureKind::Unreadable && status.is_some());
     let service = texts.t("failure.a_service");
-    let say = |key: String| texts.fill(&key, &[("service", &service)]);
-    let title = capital(&say(format!("failure.{}.title", kind.slug())));
+    let say = |key: String| about(&texts.t(&key), &service);
+    let title = say(format!("failure.{}.title", kind.slug()));
     let todo = match kind {
         FailureKind::Unreachable
         | FailureKind::Slow
@@ -117,15 +117,6 @@ pub fn told(error: &ClientError, texts: &Texts) -> Told {
         code: Some(code(Client::Terminal, kind, status)),
         cause,
         reportable: !refuses && kind != FailureKind::SignIn,
-    }
-}
-
-/// The text with its first letter a capital: a service's name may begin it.
-fn capital(text: &str) -> String {
-    let mut letters = text.chars();
-    match letters.next() {
-        Some(first) => first.to_uppercase().chain(letters).collect(),
-        None => String::new(),
     }
 }
 
@@ -338,9 +329,9 @@ mod tests {
                 let [line, todo, last] = &lines[..] else {
                     panic!("{lines:?}")
                 };
-                let service = texts.t("failure.a_service");
-                let title = texts.fill(&format!("failure.{slug}.title"), &[("service", &service)]);
-                assert_eq!(*line, format!("paapeos: {}", capital(&title)));
+                let title = texts.t(&format!("failure.{slug}.title"));
+                let title = about(&title, &texts.t("failure.a_service"));
+                assert_eq!(*line, format!("paapeos: {title}"));
                 assert!(todo.starts_with("  ") && todo.trim().len() > 10, "{todo}");
                 assert!(last.contains(code), "{last}");
                 assert!(last.contains("--verbose"), "{last}");
