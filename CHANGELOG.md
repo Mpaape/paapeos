@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A TrueNAS on the Infrastructure, Storage and Monitoring screens** ([#50](https://github.com/Mpaape/paapeos/issues/50)): the `truenas` adapter reads the machine, its pools, disks with their temperatures, and its alerts, with the API key of a read-only user, on TrueNAS 25.04 or newer. Only an `https://` address is accepted, because the NAS revokes a key sent without TLS. It has not been tried against a real TrueNAS.
 - **paapeOS obtains and renews a certificate itself**, for houses without a cluster ([#49](https://github.com/Mpaape/paapeos/issues/49), [ADR 55](docs/adr/0055-certificates-and-proxies-outside-a-cluster.md)): a service of the adapter `acme` proves the names with a DNS record (RFC 2136, Cloudflare or acme-dns), so nothing in the house is opened, and keeps the key and the chain in files for your proxy. It renews in time and waits longer after each failure; Settings, Certificates shows how it goes, with **Renew now** for an operator (`certificates_renew`). The proxy has to be reloaded by you ([how to](docs/how-to/trust-the-house.md#without-a-cluster-let-paapeos-obtain-it)).
 - **Tunnels outside a cluster** ([#49](https://github.com/Mpaape/paapeos/issues/49)): the adapters `cloudflared` and `frp` read, from the daemon itself, what it publishes, so that a tunnel to a service declared for the house shows on the Security page as published beyond it. Both only read ([how to](docs/how-to/keep-services-in-the-house.md#tunnels)).
+- The app SDK exports `Lang`, the type of `Caller::lang`, so an app can write a function by language without depending on another crate.
 
 ### Changed
 
@@ -49,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A member who signs in, redeems an invitation or opens the address lands on their own home instead of an error written for programs, and a page that is not theirs says so and leads home.
 - A form sent from a page that had expired says so and leads back to try again.
 - A page that holds a form no longer reloads by itself and loses what was being typed.
+
+### Security
+
+- **A screen of an installed app is no longer shown to another person.** The answer an app gave one person was kept for its `refresh_seconds` and could be shown, in that time, to the next person who opened the same screen. It is now kept for whoever asked. Since 0.10.0; only apps that answer each person differently were affected.
 
 ## [0.14.0] - 2026-12-22
 

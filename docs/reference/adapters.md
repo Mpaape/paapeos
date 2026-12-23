@@ -887,6 +887,8 @@ Not tried, and why:
 | `cloudflared` | A named tunnel needs an account at Cloudflare; its answer is read as its source writes it |
 | `opnsense` | OPNsense is a firewall on FreeBSD with no container image: it needs a virtual machine or a device of its own |
 | `libvirt` | Not run against a daemon yet; the messages follow the protocol's definition in libvirt's source |
+| `proxmox` | It needs a machine of its own, or a virtual one; the shapes of its answers come from the product's documentation |
+| `truenas` | It needs a machine of its own, or a virtual one; it is tested against a local server that speaks its protocol |
 | `sunshine` | It needs a computer with a graphics card to stream and one that sleeps to wake; its answer is read as its source writes it |
 | `plex` | A Plex server answers only once an account at plex.tv has claimed it |
 | `tailscale` | It reads the API of a commercial service, which needs an account there |
