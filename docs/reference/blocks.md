@@ -15,7 +15,8 @@ front end draws it. Why the contract exists is in
 > app sends as untrusted data; see [the app manifest and protocol](app-manifest.md).
 > Of the commands on this page an app may send one, a `call` of its own declared
 > actions, and the core writes its label and its question
-> ([buttons of an app](app-manifest.md#buttons)).
+> ([buttons of an app](app-manifest.md#buttons)). It may send a `form` for one
+> too, and the core writes its fields ([forms of an app](app-manifest.md#forms)).
 >
 > **Added after 0.9, not released yet:** the `form` and `log` blocks, the
 > `open` cell, `Card::target`, the `Target`, `Field`, `FieldKind`, `Choice`,
@@ -275,7 +276,10 @@ adapters provide the capability, the line reads
 Fields a person fills in, and a button that sends them: a `Command` whose
 arguments the fields are. The kernel only puts a form on a screen built for
 a caller who may carry the command out; the server reads the fields back,
-checks every one again and audits the command.
+checks every one again and audits the command. When the command is a `call` with
+a `confirm`, the button asks that question and the answer sends the form. A page
+sends its own `csrf` and `command` before the fields, and a request with a second
+one of either is refused.
 
 | Field | Type | Meaning |
 |---|---|---|

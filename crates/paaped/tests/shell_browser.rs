@@ -1392,9 +1392,7 @@ fn walk_app_form(browser: &mut Browser) {
         "the new row, on the screen the form was on",
         "[...document.querySelectorAll('#wins .wb tr')].some(r => r.textContent.includes('maps.example.org'))",
     );
-    // A refused command is an answer the browser writes down by itself.
-    browser.expect_refusals();
-    browser.nothing_went_wrong("an app's form");
+    browser.only_this_went_wrong("an app's form", "422");
 }
 
 /// The page opened as the desktop application's proxy does: a bearer

@@ -70,10 +70,51 @@ What an answer is kept under ([ADR 14](0014-app-protocol.md)) has one more
 part: what a rule of `[access]` says of the app for the caller. A device may be
 ruled apart from its person, and must not be shown the person's buttons.
 
-This record is where what an app's screen may hold is decided. Forms, places,
+This record is where what an app's screen may hold is decided. Places,
 charts, a secret shown once and personal events are added to it by the changes
-that bring them; until then the core drops them. A `form` block is still
-dropped.
+that bring them; until then the core drops them.
+
+### Forms
+
+**The app says which form and which values; the core writes the form, its field
+names and its question.** The app sends the contract's own `form` block. It is
+kept when its widget lists `form`, which only one in a section or with a
+screen of its own may do, and when its command holds to lines 1 to 3 above, a
+required parameter aside: the fields bring those.
+
+1. **The fields are the declared parameters**, in the declared order, without
+   the ones the command fixes. The label, the kind, the bounds and whether it
+   must be filled in come from the manifest. From the app's field of the same
+   name three things are taken, cleaned and cut: the value it is filled with,
+   when the parameter takes it; a hint; and the app's own words for a declared
+   choice. Anything else in the app's list is dropped. What the app wants fixed
+   goes in the command's arguments, where it is checked; there is never a
+   hidden field.
+2. **A field's name is the core's**: the parameter's, after `p.`. A front end
+   has names of its own (`command`, `csrf`, `dry_run`), and a field of an app
+   can be none of them. The prefix is taken off in the one place that reads a
+   sent form, and a field without it is refused.
+3. **Whose and what.** The title starts with the app's name and the button says
+   the action's declared label. The question is asked as a button's is, also
+   when the app filled in every value. One that names a value the person has
+   yet to write is replaced by the one made from the label: what they wrote is
+   above it.
+4. **No dangerous action has a form.** With `danger = true` the form is dropped:
+   a thing that cannot be taken back is asked about a row the person sees.
+5. **At most 4 a screen.** The rest are dropped.
+
+Sending one is a call like a button's, and every parameter is checked again.
+When one is refused, the core draws the form again from the declaration, with
+what was written and what is wrong beside each field. The app's `error` is
+never shown: an app does not say what paapeOS refused.
+
+This asks something of every form, the core's own too: a page takes one
+`command` and one `csrf` and refuses a request with a second one, and a form
+whose command has a question is sent by the answer to it, not by its button.
+
+What a form cannot do yet is offer a person's own things as options: `choices`
+are fixed in the manifest. An app shows those things as rows, each with a
+button, and fixes the chosen one in the command.
 
 ## Consequences
 
@@ -85,6 +126,8 @@ dropped.
   question.
 - A change of a label or a question drops the action's grant until an operator
   grants it again, so what is read on a button was always seen by one.
+- A form's hints, and its words for a choice, are the app's. The label, the
+  question and the audit log say what is really asked for.
 - An app that lies in its data still can: a row may say one thing and its
   button's argument name another. The question shows the argument when the
   manifest's `confirm` names it; an operator who installs an app should prefer
