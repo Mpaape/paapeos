@@ -425,6 +425,12 @@ pub trait MediaProvider: Send + Sync {
         None
     }
 
+    /// Whether [`MediaProvider::open_media`] can serve this source's titles.
+    /// A source that answers `false` plays them only in its own application.
+    fn plays_here(&self) -> bool {
+        true
+    }
+
     /// Libraries available for direct playback.
     ///
     /// # Errors

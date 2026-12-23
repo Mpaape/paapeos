@@ -40,9 +40,13 @@ The media catalogue requires a signed-in person or their program: a viewer
 or an operator reads every source the [access rules](configuration.md#access)
 leave them, a member only those a rule grants them to read.
 `GET /api/v1/media/catalog` lists the configured direct-play
-sources and their libraries. `GET /api/v1/media/catalog/{source}/{library}`
-returns `items` with opaque ids and titles, and `next_offset` if another
-page is available. It accepts `offset` and `limit` (at most 100).
+sources and their libraries. Each source says in `plays_here` whether
+paapeOS can play its titles itself; when `false` (a Jellyfin) they play only
+in that server's own application, `play` below refuses them, and no client
+offers to play them here. A server that does not send it plays them.
+`GET /api/v1/media/catalog/{source}/{library}` returns `items` with opaque
+ids and titles, and `next_offset` if another page is available. It accepts
+`offset` and `limit` (at most 100).
 
 To open an item, an approved device sends `POST
 /api/v1/media/catalog/{source}/play` with `{"library":"…","item":"…"}` and
@@ -204,7 +208,7 @@ the answer of `requests/search`, without the titles the house lists: the same
 kind of work with the same TMDB or TVDB id, never by name alone. In both, a
 match that is `available` or `partial` says in `open` which catalogue item
 opens it, when a catalogue you may read has one with its id; `tmdb`, `tvdb`
-and `open` are left out when unknown. Today only Plex searches and opens.
+and `open` are left out when unknown. Plex and Jellyfin search and open.
 
 `GET /api/v1/media/requests` follows the newest 50 requests of every request
 manager, newest first, for whoever may search them:
@@ -230,7 +234,7 @@ the request manager does not give that id, and also carries `reason`
 `reason` is `stalled`, `import_blocked`, `client_error`, `no_release`,
 `declined` or `manager_unreachable`. `open` is
 `{"source":"films","item":"123"}` when the title is available and a catalogue
-you may read has an item with its id; today only Plex answers that. A source
+you may read has an item with its id, which Plex and Jellyfin answer. A source
 that did not answer is listed in `errors` and the others still answer.
 
 ### Subtitles

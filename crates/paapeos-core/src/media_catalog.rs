@@ -57,6 +57,15 @@ pub struct CatalogSource {
     /// Why the source did not answer, if it failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Whether paapeOS can play this source's titles itself. When it cannot,
+    /// they play only in the source's own application, and no client offers
+    /// to play them. True when the answer does not say.
+    #[serde(default = "yes")]
+    pub plays_here: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Catalogue sources available to the reader.

@@ -192,6 +192,11 @@ impl MediaProvider for Jellyfin {
         self.catalog_id.as_deref()
     }
 
+    // As `open_media` below refuses.
+    fn plays_here(&self) -> bool {
+        false
+    }
+
     async fn catalog_libraries(&self) -> ProviderResult<Vec<CatalogLibrary>> {
         self.browsable().await
     }
