@@ -33,6 +33,7 @@ pub(super) fn request(
     token: Option<&str>,
     body: Option<&str>,
     content_type: Option<&str>,
+    language: Option<&str>,
 ) -> io::Result<Vec<u8>> {
     let host = origin
         .strip_prefix("https://")
@@ -49,6 +50,13 @@ pub(super) fn request(
     }
     let mut bytes = Vec::new();
     write!(bytes,"{method} {path} HTTP/1.1\r\nHost: {host}\r\nAccept: application/json\r\nConnection: close\r\n")?;
+    if let Some(language) = language {
+        // The three the television speaks, and nothing else.
+        if !matches!(language, "en" | "es" | "pt") {
+            return Err(bad("unexpected language"));
+        }
+        write!(bytes, "Accept-Language: {language}\r\n")?;
+    }
     if let Some(token) = token {
         if !token.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(bad("invalid device credential"));
@@ -181,10 +189,10 @@ mod tests {
             "https://example.org/api/\r\nInjected: yes",
             "http://example.org/api/",
         ] {
-            assert!(request(ORIGIN, url, "GET", Some("token"), None, None).is_err());
+            assert!(request(ORIGIN, url, "GET", Some("token"), None, None, None).is_err());
         }
         let url = "https://example.org/api/v1/device/code";
-        assert!(request(ORIGIN, url, "POST", Some("bad\nvalue"), None, None).is_err());
+        assert!(request(ORIGIN, url, "POST", Some("bad\nvalue"), None, None, None).is_err());
         let req = request(
             ORIGIN,
             url,
@@ -192,6 +200,7 @@ mod tests {
             Some("token"),
             Some("q=é"),
             Some("application/x-www-form-urlencoded"),
+            None,
         )
         .unwrap();
         let req = String::from_utf8(req).unwrap();
@@ -202,10 +211,25 @@ mod tests {
     }
 
     #[test]
+    fn the_television_says_its_language_and_no_other_header() {
+        let url = "https://example.org/api/v1/ui/home";
+        let ask = |language| request(ORIGIN, url, "GET", None, None, None, language);
+        for language in ["en", "es", "pt"] {
+            let sent = String::from_utf8(ask(Some(language)).unwrap()).unwrap();
+            assert!(sent.contains(&format!("\r\nAccept-Language: {language}\r\n")));
+        }
+        let silent = String::from_utf8(ask(None).unwrap()).unwrap();
+        assert!(!silent.contains("Accept-Language"));
+        for language in ["", "fr", "pt-BR", "pt\r\nInjected: yes"] {
+            assert!(ask(Some(language)).is_err(), "{language:?}");
+        }
+    }
+
+    #[test]
     fn one_session_is_all_that_can_be_deleted() {
         let ask = |method, path: &str| {
             let url = format!("{ORIGIN}{path}");
-            request(ORIGIN, &url, method, Some("token"), None, None)
+            request(ORIGIN, &url, method, Some("token"), None, None, None)
         };
         let sent = String::from_utf8(ask("DELETE", "/api/v1/sessions/4f1c").unwrap()).unwrap();
         assert!(sent.starts_with("DELETE /api/v1/sessions/4f1c HTTP/1.1\r\n"));
