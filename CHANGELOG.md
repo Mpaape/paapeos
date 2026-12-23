@@ -109,6 +109,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **What stops a program from reaching the house is told apart**: on the command line, the desktop and Android, a certificate for another name, one that expired, a name nobody knows or a port without `https` each have a sentence of their own, and the command line names the command that repairs it, with the server's address. Without `LANG`, as on Windows, the language is the system's. An address needs no `https://`. A program that does not fit the server says so before it asks for a code or spends an invitation.
 - **The television says when it does not recognise the house's certificate**, and what to do, instead of saying that the server is off.
 - `paapeos-agent join` takes `--ca-cert` as well as `--ca`, and says how to get and compare the authority; `status` says when the machine was taken out of the pool.
+- **Red means that something ends**: asking for a film or a subtitle, or any other action that only asks first, is confirmed with a button that says the action's own name; red and the line about the audit log are kept for what is not easily put back, and for an app's action with `danger = true` ([reference](docs/reference/blocks.md#command)).
+- **Breaking (Rust API):** `Command::Call` has the field `danger`. In `paapeos_desktop`, `Screen::SignIn` has `now`, `Answer` has `refused` in the place of `revoked`, and `signin::confirm_revoked` takes the credential asked about and gives a `Standing`.
 - **Breaking (Rust API):** `ServerSettings::trusted_proxies` is a list of `Network`. `ClientError` has the variant `Device`, given for every refusal under `/api/v1/device/`. `paapeos_desktop::config::typed_address` and `check_transport` return `Refused`, and `paapeos_app::credentials::CredentialError` has `NeedsProof`.
 
 ### Fixed
@@ -147,6 +149,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The shell's home says that this device has to sign in again when its session ended while it was open, instead of looking current.
 - `paapeos trust install` runs on a machine that does not trust the house yet, the only one it is for, and the command trusts what it installs.
 - A server that restarts, a proxy that answers 502 or a network that blinks no longer ends a sign-in that waits for approval, on the command line, the desktop and Android.
+- **The desktop and Android applications no longer stay on "Connecting" for good** when something of their own fails on the way: the page says so and offers **Try again**.
+- An application that is open when its server begins to ask for a sign-in says so and shows the code to approve, instead of failing at every press until it is closed.
+- Signing in again while the server was still being asked about the old sign-in no longer loses the new one.
+- A browser that opens paapeOS for the first time while the server is away says what happened and what to do, and comes back by itself.
+- The page a phone opens to join the pool keeps its code for 15 minutes in its tab, through a reload and another language, and changing its language or theme no longer leads elsewhere.
+- In the shell, the second tap of a double tap no longer presses the button that came under the finger after the first.
+- On Android, several links opened at once read the server's list of services once, and a gaming computer that answers without what Moonlight needs is no longer said to be off.
 
 ### Security
 
