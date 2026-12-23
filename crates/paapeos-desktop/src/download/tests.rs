@@ -41,6 +41,60 @@ fn only_the_servers_downloads_are_downloads() {
     }
 }
 
+/// The routes of the server that answer an attachment, by the controller
+/// that sets the header: how many times it does, and an address of each.
+const ATTACHMENTS: [(&str, usize, &[&str]); 5] = [
+    (
+        "files.rs",
+        1,
+        &["/api/v1/files/home/content?path=a.pdf&download=1"],
+    ),
+    ("pool.rs", 1, &["/api/v1/tasks/42/artifacts/1/report.pdf"]),
+    (
+        "security.rs",
+        2,
+        &["/trust/house.crt", "/trust/house.mobileconfig"],
+    ),
+    ("topology.rs", 1, &["/infra/topology?svg=true"]),
+    (
+        "updates.rs",
+        1,
+        &["/api/v1/updates/programs/android/files/android-arm64"],
+    ),
+];
+
+/// [`is_download`] is a list kept by hand: a route that starts to answer an
+/// attachment has to be added there, and here.
+#[test]
+fn every_route_that_answers_an_attachment_is_a_download() {
+    let controllers = Path::new(env!("CARGO_MANIFEST_DIR")).join("../paapeos-web/src/controllers");
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(controllers).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|extension| extension != "rs") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let times = source.matches("CONTENT_DISPOSITION").count();
+        if times > 0 {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            found.push((name, times));
+        }
+    }
+    found.sort();
+    let listed: Vec<(String, usize)> = ATTACHMENTS
+        .iter()
+        .map(|(file, times, _)| ((*file).to_string(), *times))
+        .collect();
+    assert_eq!(
+        found, listed,
+        "a controller answers an attachment that is not listed: add its address here and to is_download"
+    );
+    for path in ATTACHMENTS.iter().flat_map(|(_, _, paths)| *paths) {
+        assert!(is_download(path), "{path}");
+    }
+}
+
 #[test]
 fn a_name_from_the_server_becomes_a_plain_file_name() {
     for (name, cleaned) in [

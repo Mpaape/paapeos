@@ -54,6 +54,8 @@ pub struct NodeList {
     /// The time limit of a port; a page of metrics has the client's.
     limit: Duration,
     readings: Mutex<HashMap<String, Reading>>,
+    /// Why each machine gave no page, as it was last logged.
+    told: Mutex<HashMap<String, String>>,
 }
 
 impl NodeList {
@@ -96,27 +98,47 @@ impl NodeList {
             nodes,
             limit,
             readings: Mutex::new(HashMap::new()),
+            told: Mutex::new(HashMap::new()),
         })
     }
 
-    /// The page of a `node_exporter`; `None` when it does not give one.
-    async fn read(&self, url: &str) -> Option<Vec<Line>> {
+    /// The page of the `node_exporter` of the machine `name`; `None` when it
+    /// gives none, and then the log says why.
+    async fn read(&self, name: &str, url: &str) -> Option<Vec<Line>> {
+        let page = self.fetch(url).await;
+        self.log(name, page.as_ref().err().map(String::as_str));
+        page.ok()
+    }
+
+    /// The page at `url`, or why there is none; never with the address.
+    async fn fetch(&self, url: &str) -> Result<Vec<Line>, String> {
         let page = exposition::page(self.client.get(url), "node-list")
             .await
-            .ok()?;
+            .map_err(|error| error.message().to_string())?;
         let lines = exposition::parse(&page);
         // Something else answering at that address is not the machine.
-        lines
-            .iter()
-            .any(|line| line.metric.starts_with("node_"))
-            .then_some(lines)
+        if lines.iter().any(|line| line.metric.starts_with("node_")) {
+            Ok(lines)
+        } else {
+            Err("node-list: the page it answers with has no node_ line".to_string())
+        }
+    }
+
+    /// Logs why the machine `name` is shown as down, when that is news.
+    fn log(&self, name: &str, trouble: Option<&str>) {
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(reason) = news(&mut told, name, trouble) {
+            tracing::warn!(machine = name, reason, "a machine is shown as down");
+        }
     }
 
     /// The pages of every `node_exporter` that answers, read together.
     async fn pages(&self) -> Vec<(&Node, Vec<Line>)> {
         let reads = self.nodes.iter().map(|node| async move {
             match &node.address {
-                Address::Exporter(url) => self.read(url).await.map(|lines| (node, lines)),
+                Address::Exporter(url) => {
+                    self.read(&node.name, url).await.map(|lines| (node, lines))
+                }
                 Address::Port(..) => None,
             }
         });
@@ -191,6 +213,22 @@ impl NodeList {
             ..silent(node, true)
         }
     }
+}
+
+/// What to log after a reading of the machine `name` that gave `trouble`:
+/// a reason once, again when it changes, and again after the machine
+/// answered in between.
+fn news<'a>(
+    told: &mut HashMap<String, String>,
+    name: &str,
+    trouble: Option<&'a str>,
+) -> Option<&'a str> {
+    let Some(reason) = trouble else {
+        told.remove(name);
+        return None;
+    };
+    let before = told.insert(name.to_string(), reason.to_string());
+    (before.as_deref() != Some(reason)).then_some(reason)
 }
 
 /// A machine about which only whether it answers is known.
@@ -305,7 +343,7 @@ impl MachineProvider for NodeList {
     async fn machines(&self) -> ProviderResult<Vec<Machine>> {
         let reads = self.nodes.iter().map(|node| async move {
             match &node.address {
-                Address::Exporter(url) => match self.read(url).await {
+                Address::Exporter(url) => match self.read(&node.name, url).await {
                     Some(lines) => self.machine(node, &lines),
                     None => silent(node, false),
                 },
@@ -395,6 +433,20 @@ mod tests {
         assert!(list(&many).is_err());
         assert!(list(&many[..MAX_NODES]).is_ok());
         assert!(list(&["a=tcp://[2001:db8::1]:22".to_string()]).is_ok());
+    }
+
+    #[test]
+    fn why_a_machine_is_down_is_told_once_until_it_changes_or_it_answers() {
+        let mut told = HashMap::new();
+        let mut log = |name: &str, trouble: Option<&'static str>| news(&mut told, name, trouble);
+        assert_eq!(log("nas", Some("timed out")), Some("timed out"));
+        assert_eq!(log("nas", Some("timed out")), None);
+        // Another machine has its own.
+        assert_eq!(log("tower", Some("timed out")), Some("timed out"));
+        assert_eq!(log("nas", Some("HTTP 500")), Some("HTTP 500"));
+        assert_eq!(log("nas", Some("HTTP 500")), None);
+        assert_eq!(log("nas", None), None);
+        assert_eq!(log("nas", Some("HTTP 500")), Some("HTTP 500"));
     }
 
     #[tokio::test]

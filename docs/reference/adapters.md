@@ -14,11 +14,11 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `gatus` | checks | required | optional, bearer | – | none |
 | `uptime-kuma` | checks | required | **required**, the password of HTTP Basic (an API key) | `username` | shared |
 | `node-list` | machines (also pools) | – | refused | `nodes` (required) | none |
-| `kubernetes` | cluster, volumes, routes | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `discover_ingresses`, `longhorn` | own |
+| `kubernetes` | cluster, volumes, routes | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `discover_ingresses`, `longhorn` | unknown |
 | `docker` | cluster (read only) | required | optional, bearer | – | none |
 | `proxmox` | cluster (read only), machines | required | **required**, `Authorization: PVEAPIToken=` | `ca_file`, `machines` | own |
 | `libvirt` | machines, cluster (read only) | optional (`tls://host[:16514]`; without it, this machine's socket) | refused | `uri`, `socket`, `ca_file`, `cert_file`, `key_file` | shared |
-| `cert-manager` | certificates | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `authority_file`, `authority_config_map` | own |
+| `cert-manager` | certificates | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `authority_file`, `authority_config_map` | shared |
 | `certificate-files` | certificates | – | refused | `authority_file` (required), `issued_dir` | shared |
 | `acme` | certificates (obtains and renews one) | with `dns = "acme-dns"` only: that server | **required**, what writes the DNS record: the TSIG secret, the API token or the acme-dns password | `names` (required), `agree_terms` (required), `state_dir` (required), `resolver` (required), `dns` (required), `directory`, `contact`, and those of the `dns` chosen | shared |
 | `traefik` | routes | required | optional, bearer, or the password (with `username`), HTTP Basic | `addresses`, `sees_clients`, `dynamic_dir`, `username` | none |
@@ -55,7 +55,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `smb` | files | required (`smb://server[:port]/share[/folder]`) | **required**, the account's password | `user` (required), `domain`, `encryption`, `person` or `readers` | own |
 | `adguard-home` | dns_filter | required | optional, the password (needs `username`), HTTP Basic | `username` | shared |
 | `pihole` | dns_filter | required | optional, the password or an application password | – | shared |
-| `headscale` | access | required | **required**, bearer (API key) | `user`, `public_url` | own |
+| `headscale` | access | required | **required**, bearer (API key) | `user`, `public_url` | unknown |
 | `wg-easy` | access | required | **required**, the password (with `username`), HTTP Basic | `username`, `endpoint` | own |
 | `tailscale` | access (read only) | optional (`https://api.tailscale.com/api/v2`) | **required**, bearer (an API access token, or an OAuth client's secret with `oauth_client_id`) | `tailnet`, `oauth_client_id` | own |
 | `opnsense` | firewall (read only) | required | **required**, the API key and secret, HTTP Basic | `outside` | own |
@@ -65,9 +65,9 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 "Accounts" says whether the product itself tells people apart, from its own documentation and as it comes. A rule of `[access]` decides who sees the service in paapeOS; it never closes the service's own address:
 
 - `own`: the product has accounts of its own, so people can sign in separately there. In `wg-easy`, accounts created through a provider are all administrators.
-- `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers; libvirt gives the same to every certificate it accepts, unless it is set up otherwise), or one that answers who asks without a sign-in (`sunshine`, whose streaming clients are paired one by one with the computer, not with a person), or no address of its own at all (`folder`, `certificate-files`, and `newpipe`, an application on a person's device). frp's web server has one login too. paapeOS reads it with one credential, or nothing at all, and shows only what is granted.
+- `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers; libvirt gives the same to every certificate it accepts, unless it is set up otherwise), or one that answers who asks without a sign-in (`sunshine`, whose streaming clients are paired one by one with the computer, not with a person), or no address of its own at all (`folder`, `certificate-files`, `cert-manager`, and `newpipe`, an application on a person's device). frp's web server has one login too. paapeOS reads it with one credential, or nothing at all, and shows only what is granted.
 - `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus, Bazarr, Traefik's API and `node_exporter` can be told to ask for a login, and Caddy's admin API needs something in front of it that asks; ComfyUI, `gbs-control` and `cloudflared`'s metrics server have none; whoever reaches a Docker Engine controls its machine.
-- `unknown`: not known. `openai`, `hf-hub` and `web` talk to several products, which differ; for `hangar` it could not be confirmed.
+- `unknown`: not known. `openai`, `hf-hub` and `web` talk to several products, which differ; for `hangar` it could not be confirmed; [Kubernetes keeps no accounts of people](https://kubernetes.io/docs/reference/access-authn-authz/authentication/), who signs in is what the cluster was set up with; a [Headscale user](https://headscale.net/stable/ref/registration/) owns devices and signs in nowhere, but at an identity provider to add one.
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
 
@@ -111,6 +111,8 @@ The machine, pools, disks, temperatures and alerts of a TrueNAS 25.04 or newer, 
 | Alerts | Those not dismissed, `WARNING` and above (`ALERT` and `EMERGENCY` show as `critical`); the text of the alert's class with its arguments, never the HTML form |
 | Filesystems | None: datasets are not read |
 
+TrueNAS takes 20 sign-ins a minute from one address, and refuses all until the minute ends.
+
 Create a user for paapeOS with the role **Read-Only Administrator** (`READONLY_ADMIN`), which covers every reading, and an API key for it. With narrower roles a reading the user may not do fails alone: `POOL_READ` (pools), `DISK_READ` (disks), `REPORTING_READ` (temperatures; without it the disks show without them), `ALERT_LIST_READ` (alerts). The machine itself needs `READONLY_ADMIN`; without it pools and disks are named by the host of `url`.
 
 The question of whether the service answers (`health_path`) trusts `[http] extra_ca_files`, not `ca_file`: with a private CA, list it there too.
@@ -131,7 +133,7 @@ The question of whether the service answers (`health_path`) trusts `[http] extra
 
 ## uptime-kuma
 
-The monitors of an Uptime Kuma, as health checks. It has no REST API: its Prometheus page is read. It has **not** been tried against a real Uptime Kuma: it is tested with fixtures and a local server.
+The monitors of an Uptime Kuma, as health checks. It has no REST API: its Prometheus page is read. What was tried against the product is [in the table](#tried-against-live-products).
 
 | | |
 |---|---|
@@ -146,7 +148,7 @@ The address a monitor watches (`monitor_url`) is never kept nor logged: it can h
 
 ## node-list
 
-Machines from a list in the configuration, for a house with no Kubernetes and no Prometheus. It has **not** been tried against a real `node_exporter`: it is tested with fixtures and a local server.
+Machines from a list in the configuration, for a house with no Kubernetes and no Prometheus. What was tried against a real `node_exporter` is [in the table](#tried-against-live-products).
 
 ```toml
 [[services]]
@@ -165,7 +167,7 @@ nodes = ["nas=http://192.0.2.11:9100", "printer=tcp://192.0.2.20:631"]
 | Pools | `node_zfs_zpool_state`, when the exporter has the ZFS collector |
 | Versions | Tried on `node_exporter` 1.13.1 |
 
-The machines are read together. One that does not answer, or answers with something that is not a `node_exporter`'s page, is shown as down; the others are not affected. Processor use is counted between two readings, so the first one after a start has none. No history is kept, and interface throughput and disk reports are read only through `prometheus`. A machine that is also read through Prometheus shows twice.
+The machines are read together. One that does not answer, or answers with something that is not a `node_exporter`'s page, is shown as down; the others are not affected. The server's log says why, with the machine's name and not its address, once for each reason and again after the machine answered. Processor use is counted between two readings, so the first one after a start has none. No history is kept, and interface throughput and disk reports are read only through `prometheus`. A machine that is also read through Prometheus shows twice.
 
 ## kubernetes
 
@@ -291,7 +293,7 @@ A [Cloudflare tunnel](https://developers.cloudflare.com/cloudflare-one/networks/
 | `token_file` | Refused: the metrics server asks nobody to sign in |
 | `machine` | The IP address of the machine the daemon runs on: what its `localhost` means. Default: the address in `url`, when it is an IP and not `127.0.0.1`; otherwise a rule that sends to `localhost` is matched with no service by where it sends |
 
-Each host name of the rules is a route of a tunnel, published to the internet, with where its rules send (`http`, `https`, `ws`, `wss`, `tcp`, `ssh`, `rdp` and `smb` addresses; a socket or a built-in service has none). Sign-in is in front only when every rule of the name has `access.required`; otherwise it is not known, because Access can be set at Cloudflare alone, which paapeOS does not read. Rules that answer a status (`http_status:…`) are left out, and so is every rule without a host name: a tunnel started with `--url` alone, and no host name in its rules, is not listed. An answer of any other shape is an error, never an empty list.
+Each host name of the rules is a route of a tunnel, published to the internet, with where its rules send (`http`, `https`, `ws`, `wss`, `tcp`, `ssh`, `rdp` and `smb` addresses; a socket or a built-in service has none). Sign-in is in front only when every rule of the name has `access.required`; otherwise it is not known, because Access can be set at Cloudflare alone, which paapeOS does not read. Rules that answer a status (`http_status:…`) are left out. The rules without a host name, or for `*`, send every other name somewhere, as a tunnel started with `--url` does: together they are one route named `any host name`, with no host names, published to the internet, with where they send, and with a sign-in in front only when every one of them has `access.required`. Such a rule that sends to no address (a socket, `hello_world`) is left out, and with none left there is no such route. An answer of any other shape is an error, never an empty list.
 
 ## frp
 
@@ -333,7 +335,7 @@ url = "http://192.0.2.20:2375"   # a read-only socket proxy on the storage box
 
 | | |
 |---|---|
-| Reads | The Proxmox VE API under `/api2/json`: `GET /cluster/resources` (one call for nodes, guests and machines), `/version` and, for a diagnosis, `/nodes/{node}/{qemu,lxc}/{vmid}/status/current` and `/nodes/{node}/tasks?vmid=&limit=50` |
+| Reads | The Proxmox VE API under `/api2/json`: `GET /cluster/resources` (one call for nodes, guests and machines), `/version` and, for a diagnosis, `/nodes/{node}/{qemu,lxc}/{vmid}/status/current` and `/nodes/{node}/tasks?vmid=&limit=50&source=all` (the running ones too: without `source` the product answers the finished ones alone) |
 | Provides | `cluster` (its nodes, its virtual machines and containers as workloads) and their diagnosis, never a restart or any other change; `machines` (each node with its processor, memory and root disk) |
 | Needs | `url` (port 8006) and `token_file` |
 | Token | **Required**: an API token, sent as `Authorization: PVEAPIToken=` followed by what the file holds, `user@realm!name=secret` |
@@ -648,6 +650,7 @@ A smart home through the [Home Assistant REST API](https://developers.home-assis
 | Shows | Lights (with brightness), switches and `input_boolean`, fans, thermostats (measured and target temperature), covers, locks, alarm panels and scenes, by area; a battery from the entity's `battery_level` or from a battery sensor of the same device, listed by itself when the device shows nothing else (a thermometer, a motion sensor); at most 500 devices. |
 | Opens the house | A lock, an alarm panel, and a cover whose `device_class` is not `awning`, `blind`, `curtain`, `damper`, `shade` or `shutter` (a door, gate, garage, window, or none) |
 | Acts | `POST /api/services/<domain>/<service>` with `entity_id`: `turn_on`, `turn_off`, `turn_on` with `brightness_pct`, `climate.set_temperature`, `cover.open_cover` and `close_cover`, `lock.lock` and `unlock`, `alarm_control_panel.alarm_arm_away` and `alarm_disarm`, `scene.turn_on`. Only what `[home] allow` names, for an operator, audited. |
+| Codes | paapeOS sends none. An alarm panel whose `code_format` is not null or whose `code_arm_required` is true asks for one: "Arm" and "Disarm" then work only once Home Assistant has a default code for that panel, which its state does not tell. The section says so under the devices, and a `400` to such a panel says the same. |
 
 ## matrix
 
@@ -657,6 +660,7 @@ One person's inbox on a Matrix homeserver, through the [Client-Server API](https
 |---|---|
 | Reads | `GET /_matrix/client/v3/sync` with `use_state_after=true`, a `timeout` under a second that differs in each request (Synapse answers the same request with the same answer for two minutes) and an inline filter (one timeline event per room; the state `m.room.name`, `m.room.canonical_alias` and `m.room.encryption`; no presence or account data), `GET /_matrix/client/v3/account/whoami`; one conversation with `GET /_matrix/client/v3/rooms/{roomId}/messages?dir=b&limit=50` and `GET .../state/m.room.encryption` and `.../state/m.room.name` (404 means none), and for a room without a name `.../state/m.room.canonical_alias` and `GET .../joined_members` |
 | Unread | `unread_notifications`: `notification_count`, and `highlight_count` for mentions |
+| Invitations | A room you were invited to and did not accept yet is not shown: accept it in a Matrix client first. |
 | Writes | `POST /_matrix/client/v3/rooms/{roomId}/read_markers` (`m.fully_read` and `m.read`), `PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/{txnId}` (`msgtype` `m.text`) |
 | Encryption | Not implemented. A room with `m.room.encryption` is listed as encrypted; none of its messages is shown and a reply to it is refused. `m.room.encrypted` events show as "Encrypted message". |
 | Privacy | No error of the adapter quotes a message; nothing is cached, logged, published or audited with what a message says. |
@@ -687,7 +691,7 @@ A gaming computer that streams with [Sunshine](https://docs.lizardbyte.dev/proje
 
 | | |
 |---|---|
-| Reads | `GET /serverinfo`, XML without sign-in: `state` (`SUNSHINE_SERVER_FREE` or `SUNSHINE_SERVER_BUSY`), `hostname` and `uniqueid`. A computer that does not answer in 2 seconds, or refuses the connection, is **off**, which also means asleep or out of reach. Set `health_path = "/serverinfo"` so the services' health asks the same |
+| Reads | `GET /serverinfo`, XML without sign-in: `state` (`SUNSHINE_SERVER_FREE` or `SUNSHINE_SERVER_BUSY`), `hostname` and `uniqueid`. A computer that does not answer in 2 seconds, or refuses the connection, is **off**, which also means asleep or out of reach. **off** is also a name that does not resolve, since in many houses the name of a sleeping computer stops resolving: if waking never helps, check `url`. Set `health_path = "/serverinfo"` so the services' health asks the same |
 | `options.mac` | The network card's address (`aa:bb:cc:dd:ee:ff`): over plain HTTP Sunshine answers zeros, so it is configured. Without it the computer cannot be woken |
 | `options.broadcast` | Where the magic packet goes, an IPv4 address with or without a port: `255.255.255.255:9` without it |
 | `options.apps` | The apps to offer, named as in Sunshine. Its app list needs the computer's administrator password, so it is not read |
@@ -893,7 +897,7 @@ Every adapter is tested against answers written from its product's documentation
 |---|---|---|---|
 | `acme` with `rfc2136` | Pebble 2.10.3, Knot DNS of Debian 12 | 2026-12-22 | [`reach/acme`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/acme.sh): a name and its wildcard issued, the chain checked against the authority's root, not renewed before its time, a renewal asked for that changes key and chain, a wrong TSIG key that leaves both as they were. `cloudflare` and `acme-dns` were not |
 | `adguard-home` | 1.0.3 | 2026-12-22 | [`network/adguard-home`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/adguard-home.sh): a local record added, answered over DNS and removed; a name blocked, counted, allowed and taken off, with the owner's own rule kept; a pause and its end; twenty calls in a row and five at once; a wrong password |
-| `caddy` | 2.11.9 | 2026-12-22 | [`reach/caddy`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/caddy.sh): a Caddyfile with a sign-in, `forward_auth`, a wildcard site and an allow-list; a reach applied to three sites: 200 from the house's network (401 where it asks to sign in), 403 from another; widened to the VPN; undone to the same configuration; the same through a password in front of the admin API; a stale `Etag` (412) and a plan from before another change write nothing; dropped by `caddy reload`. HTTPS sites were not |
+| `caddy` | 2.11.9 | 2026-12-23 | [`reach/caddy`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/caddy.sh): a Caddyfile with a sign-in, `forward_auth`, a wildcard site, an allow-list and a site over HTTPS with a certificate of Caddy's own authority; a reach applied to four sites, the HTTPS one among them: 200 from the house's network (401 where it asks to sign in), 403 from another; widened to the VPN; undone to the same configuration; the same through a password in front of the admin API; a stale `Etag` (412) and a plan from before another change write nothing; dropped by `caddy reload`. A certificate from a public authority was not asked for |
 | `comfyui` | 0.49.3 | 2026-12-22 | [`studio/comfyui`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/comfyui.sh): built from its tag, on a processor alone; a job that saves an image, one that fails, one of another program, a workflow it refuses. No model was run |
 | `docker` | Docker Engine 29.10.2 | 2026-12-22 | [`network/docker`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/docker.sh): a healthy container and one that failed: the node, both workloads, the exit code, the events, the logs of both outputs. [`updates/compose`](https://github.com/Mpaape/paapeos/blob/main/.github/live/updates/compose.sh), with the runner's Docker Compose: a project of two files and a registry: an update that rewrites one text, a version that crashes put back with its file, one that does not exist, an image from a variable and files edited since, both refused |
 | `firefly-iii` | 6.7.23 | 2026-12-22 | [`personal/firefly-iii`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/firefly-iii.sh): 105 accounts on two pages, one closed, a balance after a payment, totals in two currencies, a wrong token |
@@ -909,7 +913,7 @@ Every adapter is tested against answers written from its product's documentation
 | `pihole` | Pi-hole 2026.12.0 (FTL 6.9.1) | 2026-12-22 | [`network/pihole`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/pihole.sh): a local record added, answered over DNS and removed; a name blocked, counted, allowed and taken off, with the owner's own rule kept; a pause and its end; twenty calls in a row and five at once; a wrong password |
 | `romm` | 5.5.2 | 2026-12-22 | [`studio/romm`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/romm.sh): two versions of a homebrew game and a file for Windows, without metadata providers; search, platform, pages, favourites and what a browser plays; an uploaded cover, a game without one |
 | `traefik` | 3.8.3 | 2026-12-22 | [`reach/traefik`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/traefik.sh): the file provider and two entry points; a reach applied to a plain router and to one with a sign-in on both entry points: 200 from the house's network, 403 from another, one route instead of two; widened to the VPN; undone to the first state, with the owner's file untouched. An API behind a sign-in, and other providers (Docker labels), were not |
-| `uptime-kuma` | 2.5.13 | 2026-12-22 | [`lab/uptime-kuma`](https://github.com/Mpaape/paapeos/blob/main/.github/live/lab/uptime-kuma.sh): a monitor that is up, one that is down and one with retries left, which stays out; a name with quotes, a comma and braces; an address with a password, which is not kept; the login refused once there is an API key |
+| `uptime-kuma` | 2.5.13 | 2026-12-22 | [`lab/uptime-kuma`](https://github.com/Mpaape/paapeos/blob/main/.github/live/lab/uptime-kuma.sh): a monitor that is up, one that is down and one with retries left, which stays out; a name with quotes, a comma and braces; an address with a password, which is not kept; the login refused once there is an API key. A monitor under maintenance was not seen |
 | `wg-easy` | 15.5.0 | 2026-12-22 | [`access/wg-easy`](https://github.com/Mpaape/paapeos/blob/main/.github/live/access/wg-easy.sh): a device brings its tunnel up with the configuration enrolling gives, the DNS line aside, is seen connected, and is taken out, after which nothing answers it; a device that is not there, a wrong password |
 | `wger` | 2.7 | 2026-12-22 | [`personal/wger`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/wger.sh): the 30 newest of 31 weighings and the 20 newest of 21 workouts, a wrong key. The same once on 2.6.0, whose workouts have a day instead of a start |
 

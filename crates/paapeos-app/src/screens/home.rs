@@ -12,7 +12,7 @@ use super::Texts;
 use paapeos_core::home::{ActionKind, Device, DeviceKind, DeviceState, HomeView};
 use paapeos_core::model::{Health, Module};
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, Column, Command, Fact, Screen, Status,
+    Block, Card, CardStyle, Cell, Column, Command, Fact, Screen, Status, Tone,
 };
 use paapeos_core::Section;
 
@@ -134,6 +134,7 @@ pub fn home_blocks(tx: &Texts, view: &HomeView) -> Vec<Block> {
         }
         Section::Failed(failure) => return vec![tx.failed(title, failure)],
     };
+    let server = title.clone();
     let devices = &state.devices;
     let attention: Vec<&Device> = devices.iter().filter(|d| needs_you(d)).collect();
     let lights_on = devices
@@ -245,6 +246,22 @@ pub fn home_blocks(tx: &Texts, view: &HomeView) -> Vec<Block> {
         ],
         rows,
     });
+    // A button of a panel that asks for a code may do nothing: say why.
+    blocks.extend(
+        devices
+            .iter()
+            .filter(|device| device.needs_code && toggle(device).is_some())
+            .map(|device| Block::Notice {
+                title: String::new(),
+                tone: Tone::Empty,
+                text: tx
+                    .t("home.needs_code")
+                    .replace("{server}", &server)
+                    .replace("{device}", &device.name),
+                detail: None,
+                code: None,
+            }),
+    );
     blocks
 }
 
@@ -283,6 +300,7 @@ mod tests {
             unit: None,
             battery,
             sensitive: kind.always_sensitive(),
+            needs_code: false,
             actions: Vec::new(),
         }
     }
@@ -356,6 +374,44 @@ mod tests {
         assert!(
             matches!(&blocks[0], Block::Notice { code: Some(code), .. } if code.contains("home-assistant"))
         );
+    }
+
+    #[test]
+    fn a_panel_that_asks_for_a_code_is_told_under_the_devices() {
+        let i18n = I18n::load().unwrap();
+        let tx = texts(&i18n);
+        let mut panel = device("Hall alarm", DeviceKind::Alarm, DeviceState::Disarmed, None);
+        panel.needs_code = true;
+        let notices = |panel: &Device| {
+            let view = HomeView {
+                name: Some("House".into()),
+                home: Section::Ready(HomeState {
+                    areas: vec!["Hall".into()],
+                    devices: vec![panel.clone()],
+                }),
+            };
+            let blocks = home_blocks(&tx, &view);
+            let table = blocks
+                .iter()
+                .position(|block| matches!(block, Block::Table { .. }))
+                .unwrap();
+            blocks[table + 1..]
+                .iter()
+                .filter_map(|block| match block {
+                    Block::Notice { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        // No button for this reader: nothing to explain.
+        assert!(notices(&panel).is_empty());
+        panel.actions = DeviceKind::Alarm.fitting().to_vec();
+        assert_eq!(
+            notices(&panel),
+            ["Hall alarm asks for a code, which paapeOS never sends: its buttons work only once House has a default code for it."]
+        );
+        panel.needs_code = false;
+        assert!(notices(&panel).is_empty());
     }
 
     #[test]

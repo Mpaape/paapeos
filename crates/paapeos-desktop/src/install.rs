@@ -221,15 +221,21 @@ pub fn plan(system: System, places: &Places, exe: &Path) -> Plan {
     }
 }
 
-/// `path` without Windows's verbatim prefix (`\\?\C:\...` is `C:\...`),
-/// which `std::fs::canonicalize` adds: Windows did not start the program
-/// from a Start menu shortcut to a verbatim path (seen on a hosted runner,
-/// "The operation was canceled by the user"). Any other form is left as it is.
+/// `path` without Windows's verbatim prefix (`\\?\C:\...` is `C:\...`,
+/// `\\?\UNC\server\share` is `\\server\share`), which
+/// `std::fs::canonicalize` adds: Windows did not start the program from a
+/// Start menu shortcut to a verbatim path (seen on a hosted runner, "The
+/// operation was canceled by the user"). Any other form is left as it is.
 fn plain(path: &Path) -> PathBuf {
-    path.to_str()
-        .and_then(|text| text.strip_prefix(r"\\?\"))
-        .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
-        .map_or_else(|| path.to_path_buf(), PathBuf::from)
+    let verbatim = path.to_str().and_then(|text| text.strip_prefix(r"\\?\"));
+    match verbatim {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        Some(rest) => rest.strip_prefix(r"UNC\").map_or_else(
+            || path.to_path_buf(),
+            |share| PathBuf::from(format!(r"\\{share}")),
+        ),
+        None => path.to_path_buf(),
+    }
 }
 
 /// The `Exec` value of a desktop entry for `exe`: quoted, with the

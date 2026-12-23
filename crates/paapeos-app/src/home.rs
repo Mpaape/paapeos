@@ -357,6 +357,7 @@ mod tests {
             unit: None,
             battery: None,
             sensitive: kind.always_sensitive(),
+            needs_code: false,
             actions: Vec::new(),
         }
     }
