@@ -692,6 +692,45 @@ fn elsewhere() -> Route {
     }
 }
 
+/// Applying is offered to whom acts on the source that publishes the
+/// service: acting on another that can apply is not enough.
+#[tokio::test]
+async fn applying_is_offered_only_to_whom_acts_on_what_publishes_the_service() {
+    use paapeos_core::access::Subject;
+    use paapeos_core::presentation::i18n::{I18n, Lang};
+    let mut lab = lab(true, elsewhere(), Arc::default(), false);
+    let edge = Arc::new(Enforcer::default());
+    with_edge(&mut lab, vec![route(Some(true), None)], Some(edge.clone()));
+    let rules = "[services.player.people]\nbo = \"operate\"\ndi = \"operate\"\n\
+         [services.cluster.people]\nbo = \"operate\"\ndi = \"read\"\n\
+         [services.edge.people]\nbo = \"read\"\ndi = \"operate\"\n";
+    let house = Arc::new(lab.service.with_access(toml::from_str(rules).unwrap()));
+    let i18n = I18n::load().unwrap();
+    for (name, applies) in [("bo", false), ("di", true)] {
+        let who = Principal {
+            name: name.into(),
+            role: Role::Viewer,
+        };
+        let view = house.viewed(&house.visible_to(&Subject::person(&who)));
+        let tx = crate::screens::Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "lab",
+            adapters: &[],
+            caller: Some(&who),
+            asker: &paapeos_core::people::Asker::person(who.clone()),
+        };
+        let screen = view.security_service_screen("player", &tx).await.unwrap();
+        let screen = serde_json::to_string(&screen).unwrap();
+        assert!(screen.contains("exposure_declare"), "{name}: {screen}");
+        assert_eq!(screen.contains("exposure_apply"), applies, "{name}");
+        view.apply_reach(&who, &apply(true)).await.unwrap();
+        let wrote = !edge.calls.lock().unwrap().is_empty();
+        assert_eq!(wrote, applies, "{name}");
+    }
+    assert!(lab.enforcer.calls.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn the_enforcer_of_the_routes_own_source_writes_and_undoes() {
     let pages = Arc::new(Pages::default());

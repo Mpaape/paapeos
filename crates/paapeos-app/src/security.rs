@@ -382,11 +382,13 @@ impl Service {
     ) -> Option<paapeos_core::presentation::ui::Screen> {
         let view = self.security().await;
         let declares = self.may_change_reach(tx.caller, id);
-        // Applying writes in what publishes the service: whoever acts on no
-        // such source, when there is one, is not offered it.
+        // Applying writes in what publishes the service: whoever a rule keeps
+        // from acting there is not offered it.
+        let whole = self.whole();
+        let routes = view.reach.service(id).map_or(&[][..], |s| &s.routes);
         let applies = declares
-            && (self.whole().providers.enforcers.is_empty()
-                || !self.providers.enforcers.is_empty());
+            && (whole.providers.enforcers.is_empty() || !self.providers.enforcers.is_empty())
+            && (whole.enforcer_of(routes).is_err() || self.enforcer_of(routes).is_ok());
         crate::screens::security::service_by(tx, &view, id, declares, applies)
     }
 
