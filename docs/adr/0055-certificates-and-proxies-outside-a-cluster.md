@@ -142,6 +142,10 @@ How it is made:
   that iOS accepts ECDSA here, so the guide recommends RSA.
 - The key is read for each signature and not kept. No error repeats what its
   file holds.
+- The signed profile is kept, since anyone may ask for it: for an hour, never
+  past the end of the certificate that signed it, and only for the authority
+  it was made for. When it could not be signed, the next try is a minute
+  later.
 - An authority's own certificate is refused as the signer: paapeOS does not
   hold the key of the house's authority (ADR 33). So is one out of date.
 - When it cannot be signed, the unsigned profile is served and the

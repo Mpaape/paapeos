@@ -1060,6 +1060,90 @@ impl ProfileSigner for Marks {
     }
 }
 
+/// Counts the signatures it makes, each a little slow.
+#[derive(Default)]
+struct Counts {
+    made: std::sync::atomic::AtomicUsize,
+    fails: AtomicBool,
+    ends: Option<u64>,
+}
+
+#[async_trait]
+impl ProfileSigner for Counts {
+    async fn sign(
+        &self,
+        profile: &[u8],
+        now: u64,
+    ) -> ProviderResult<paapeos_core::exposure::certs::SignedProfile> {
+        let count = self.made.fetch_add(1, Ordering::SeqCst) + 1;
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        let mut signed = Marks(!self.fails.load(Ordering::SeqCst))
+            .sign(profile, now)
+            .await?;
+        signed.bytes.extend(format!(":{count}").into_bytes());
+        signed.by.not_after = self.ends;
+        Ok(signed)
+    }
+}
+
+fn signs(signer: &Arc<Counts>) -> Service {
+    let mut part = SecurityPart::new(Settings::default());
+    part.profile_signer = Some(signer.clone() as Arc<dyn ProfileSigner>);
+    Service::new(Providers::default(), Vec::new(), Duration::from_millis(500)).with_security(part)
+}
+
+#[tokio::test]
+async fn the_profile_is_signed_once_an_hour_however_many_ask() {
+    let signer = Arc::new(Counts::default());
+    let service = Arc::new(signs(&signer));
+    let made = || signer.made.load(Ordering::SeqCst);
+    // At once, and through the view of whoever a rule restricts.
+    let nobody = service
+        .viewed(&service.visible_to(&paapeos_core::access::Subject::person(&who(Role::Member))));
+    let ask = |n: usize| {
+        let service = if n % 2 == 0 { &service } else { &nobody };
+        service.signed_profile_at("profile".into(), 1_000)
+    };
+    for served in futures::future::join_all((0..100).map(ask)).await {
+        assert_eq!(served, b"signed:profile:1");
+    }
+    assert_eq!(made(), 1);
+    let at = |text: &str, now| service.signed_profile_at(text.into(), now);
+    assert_eq!(at("profile", 1_000 + 3_599).await, b"signed:profile:1");
+    // Another authority is another profile; an hour later it is made again.
+    assert_eq!(at("other", 1_001).await, b"signed:other:2");
+    assert_eq!(at("other", 1_001 + 3_600).await, b"signed:other:3");
+    assert_eq!(made(), 3);
+}
+
+#[tokio::test]
+async fn a_signed_profile_is_not_served_past_its_certificate() {
+    let signer = Arc::new(Counts {
+        ends: Some(1_010),
+        ..Counts::default()
+    });
+    let service = signs(&signer);
+    let at = |now| service.signed_profile_at("profile".into(), now);
+    assert_eq!(at(1_000).await, b"signed:profile:1");
+    assert_eq!(at(1_009).await, b"signed:profile:1");
+    assert_eq!(at(1_010).await, b"signed:profile:2");
+}
+
+#[tokio::test]
+async fn a_profile_that_was_not_signed_is_tried_again_after_a_minute() {
+    let signer = Arc::new(Counts::default());
+    signer.fails.store(true, Ordering::SeqCst);
+    let service = signs(&signer);
+    let at = |now| service.signed_profile_at("profile".into(), now);
+    for now in [1_000, 1_001, 1_059] {
+        assert_eq!(at(now).await, b"profile");
+    }
+    // A line in the log for each try, and one try in the minute.
+    assert_eq!(signer.made.load(Ordering::SeqCst), 1);
+    signer.fails.store(false, Ordering::SeqCst);
+    assert_eq!(at(1_060).await, b"signed:profile:2");
+}
+
 #[tokio::test]
 async fn a_profile_that_cannot_be_signed_is_served_as_it_is_and_the_screen_says_why() {
     use crate::screens::security::{certificate_blocks, trust};
