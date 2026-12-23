@@ -130,6 +130,17 @@ impl Runtime {
         security.prober = Some(Arc::new(
             paapeos_providers::exposure::probe::HttpProbe::new(&self.http),
         ));
+        if let (Some(certificate), Some(key)) = (
+            &config.exposure.profile_certificate,
+            &config.exposure.profile_key,
+        ) {
+            security.profile_signer = Some(Arc::new(
+                paapeos_providers::exposure::profile::PemSigner::new(
+                    certificate.clone(),
+                    key.clone(),
+                ),
+            ));
+        }
         security.store = Some(self.state.clone());
         security.renewals = self.renewals.clone();
         security.own_url = settings.server.public_url.clone();

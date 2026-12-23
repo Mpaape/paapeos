@@ -40,6 +40,11 @@ webpki-roots = "1"
 # Reads certificates: an authority's name constraints, the names a service
 # presents (ADR 33). Without its `verify` feature: rustls checks.
 x509-parser = { version = "0.18", default-features = false }
+# Signs the iPhone profile (ADR 55): the structures of CMS and of the
+# certificates in it. Pinned: the stable `cms` is on an older `der` and brings
+# another `rsa`. Without its `builder`, so `rustls` makes the signature.
+cms = { version = "=0.3.0-rc.2", default-features = false }
+x509-cert = { version = "0.3.2", default-features = false }
 async-trait.workspace = true
 # Reading image layers for their package databases (updates, ADR 34).
 flate2.workspace = true

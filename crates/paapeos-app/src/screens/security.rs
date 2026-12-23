@@ -603,16 +603,20 @@ pub fn certificate_blocks(tx: &Texts<'_>, certificates: &Certificates, now: u64)
         .issued()
         .filter(|(_, i)| !matches!(i.state(now), IssuedState::Fine | IssuedState::NotKnown))
         .count() as u64;
+    let unsigned = u64::from(certificates.profile.failure().is_some());
     let risky = certificates
         .constraint
         .as_ref()
         .is_some_and(Constraint::is_risk);
     let (tone, text) = if certificates.sources.is_empty() && certificates.served.is_empty() {
         (Tone::NotConfigured, tx.t("security.certs_none"))
-    } else if warnings + ending > 0 || risky {
+    } else if warnings + ending + unsigned > 0 || risky {
         (
             Tone::Failed,
-            tx.count("security.look", warnings + ending + u64::from(risky)),
+            tx.count(
+                "security.look",
+                warnings + ending + unsigned + u64::from(risky),
+            ),
         )
     } else {
         (Tone::Good, tx.t("security.certs_fine"))
@@ -780,6 +784,7 @@ pub fn certificate_blocks(tx: &Texts<'_>, certificates: &Certificates, now: u64)
                 .collect(),
         });
     }
+    blocks.extend(profile_block(tx, certificates));
     blocks.push(Block::Table {
         title: tx.t("trust.title"),
         note: Some(tx.t("trust.lead")),
@@ -790,6 +795,35 @@ pub fn certificate_blocks(tx: &Texts<'_>, certificates: &Certificates, now: u64)
         }]],
     });
     blocks
+}
+
+/// Who signs the profile for iPhone, iPad and Mac (ADR 55), or why it is
+/// served unsigned; nothing when no certificate is configured for it.
+fn profile_block(tx: &Texts<'_>, certificates: &Certificates) -> Option<Block> {
+    if let Some(error) = certificates.profile.failure() {
+        return Some(Block::Notice {
+            title: tx.t("security.profile"),
+            tone: Tone::Failed,
+            text: tx.t("security.profile_failed"),
+            detail: Some(error.message.clone()),
+            code: None,
+        });
+    }
+    let by = certificates.profile.ready()?;
+    let row = |key: &str, value: Cell| vec![Cell::text(tx.t(key)), value];
+    Some(Block::Table {
+        title: tx.t("security.profile"),
+        note: Some(tx.t("security.profile_note")),
+        columns: vec![Column::text(String::new()), Column::text(String::new())],
+        rows: vec![
+            row("security.profile_by", Cell::code(by.subject.clone())),
+            row("security.issuer", Cell::code(by.issuer.clone())),
+            row(
+                "security.ends",
+                Cell::optional(by.not_after.map(time::rfc3339).as_deref()),
+            ),
+        ],
+    })
 }
 
 /// The certificates paapeOS renews itself (ADR 55): how that goes, and one
@@ -938,6 +972,22 @@ pub fn trust(tx: &Texts<'_>, certificates: &Certificates, system: Option<System>
                     blocks.push(tx.note(tx.t("trust.others"), Tone::Empty, "trust.others_note"));
                 }
                 blocks.push(steps(tx, each));
+                if each == System::Apple {
+                    // Why it could not be signed is for who signs in.
+                    blocks.push(Block::Notice {
+                        title: tx.t("trust.profile"),
+                        tone: Tone::Empty,
+                        text: match certificates.profile.ready() {
+                            Some(by) => tx
+                                .t("trust.profile_signed")
+                                .replace("{subject}", &by.subject)
+                                .replace("{issuer}", &by.issuer),
+                            None => tx.t("trust.profile_unsigned"),
+                        },
+                        detail: Some(tx.t("trust.profile_compare")),
+                        code: None,
+                    });
+                }
             }
         }
     }

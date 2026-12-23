@@ -27,6 +27,7 @@ mod tests;
 
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
+use std::path::PathBuf;
 
 /// A network of addresses, such as `192.0.2.0/24` or `2001:db8::/32`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -278,6 +279,13 @@ pub struct Settings {
     /// sign-in. On by default.
     #[serde(default = "yes")]
     pub probe: bool,
+    /// The certificate that signs the profile for iPhone, iPad and Mac: a
+    /// PEM file with the chain after it. With `profile_key` or not at all.
+    #[serde(default)]
+    pub profile_certificate: Option<PathBuf>,
+    /// The PEM file of that certificate's private key.
+    #[serde(default)]
+    pub profile_key: Option<PathBuf>,
 }
 
 fn yes() -> bool {
@@ -293,11 +301,26 @@ impl Default for Settings {
             allow_namespaces: Vec::new(),
             apply: false,
             probe: true,
+            profile_certificate: None,
+            profile_key: None,
         }
     }
 }
 
 impl Settings {
+    /// Checks what one key says about another.
+    ///
+    /// # Errors
+    ///
+    /// A sentence naming the key at fault.
+    pub fn validate(&self) -> Result<(), String> {
+        match (&self.profile_certificate, &self.profile_key) {
+            (Some(_), None) => Err("exposure.profile_certificate needs exposure.profile_key".into()),
+            (None, Some(_)) => Err("exposure.profile_key needs exposure.profile_certificate".into()),
+            _ => Ok(()),
+        }
+    }
+
     /// The house these settings declare.
     #[must_use]
     pub fn house(&self) -> House {
@@ -338,6 +361,10 @@ pub struct Certificates {
     /// The certificates paapeOS renews itself, and how that goes (ADR 55).
     #[serde(default)]
     pub renewals: Vec<certs::RenewalStatus>,
+    /// Who signs the profile for iPhone, iPad and Mac (ADR 55), or why it is
+    /// served unsigned.
+    #[serde(default)]
+    pub profile: crate::Section<certs::SignedBy>,
 }
 
 impl Certificates {

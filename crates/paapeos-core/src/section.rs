@@ -45,6 +45,13 @@ pub enum Section<T> {
     Failed(Failure),
 }
 
+/// Not configured, whatever `T` is.
+impl<T> Default for Section<T> {
+    fn default() -> Section<T> {
+        Section::NotConfigured
+    }
+}
+
 /// Why a section failed: what kind of failure, and the provider's words.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failure {
