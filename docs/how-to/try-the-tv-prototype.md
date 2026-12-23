@@ -107,6 +107,17 @@ It walks through a house of invented titles with the remote's keys. Set
 `PAAPEOS_TV_SHOTS` to a directory to keep a picture of each screen, to compare
 with the [visual reference](../design/reference/README.md).
 
+## When something fails
+
+A place that cannot be had shows one screen in the language of the page,
+with the bar of places still on top: what happened, what to do, and a code
+such as `T-NET-000` (the television, the kind, the status of the answer).
+Stop the server to see it: after 5, then 10, then every 30 seconds the place
+is asked again, and it comes back without a key. **Details** shows what the
+machine said. **Report** shows every line that would be sent to your server,
+and sends nothing until you press **Send**; one that does not arrive is kept
+and offered at the next start. A server that does not take reports says so.
+
 ## Pack
 
 ```sh
