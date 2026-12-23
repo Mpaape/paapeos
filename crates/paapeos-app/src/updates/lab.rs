@@ -184,10 +184,12 @@ fn cut_why(why: &mut String) {
     *why = words.collect::<Vec<_>>().join(" ");
 }
 
-/// Cuts the addresses out of what an event of updates holds, its target and
-/// why it ended as it did, for who may not act. What the log names as the
-/// project's own index's is told as it is.
+/// Cuts the addresses out of what an event of updates holds, for who may not
+/// act: its target, why it ended as it did and the reason whoever asked gave.
+/// What the log names as the project's own index's is told as it is, but for
+/// that reason, which is a person's own words.
 pub(crate) fn cut_event(event: &mut AuditEvent) {
+    event.reason.iter_mut().for_each(cut_why);
     if of_project(event) {
         return;
     }

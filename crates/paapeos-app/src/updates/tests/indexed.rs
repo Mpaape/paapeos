@@ -1254,6 +1254,21 @@ fn a_file_of_the_project_that_could_not_be_taken_is_named_to_everybody() {
         failed.clone()
     ));
     assert!(!told(actions::KEEP, "tv from the index home", failed));
+    // Who asked may have written an address in their reason.
+    let mut event = AuditEvent {
+        id: String::new(),
+        at: String::new(),
+        actor: "ana".into(),
+        action: actions::KEEP.into(),
+        target: "tv from the index paapeos".into(),
+        outcome: AuditOutcome::Succeeded,
+        operation: None,
+        via: None,
+        reason: Some("instead of https://index.lan.example.org/index.json".into()),
+    };
+    crate::updates::cut_event(&mut event);
+    let reason = event.reason.as_deref();
+    assert_eq!(reason, Some("instead of an address told to operators"));
     // A refusal may name the private index a program is kept from.
     let refused = AuditOutcome::Refused(at.into());
     assert!(!told(actions::KEEP, "tv from the index paapeos", refused));

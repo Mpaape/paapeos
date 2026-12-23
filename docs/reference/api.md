@@ -1238,7 +1238,8 @@ somebody used an app for themselves
 and that person read it. Who is not an operator reads what updates did
 (`updates.*`) without the address of an index that is not the project's, which
 may name a place inside the network: that an index was added and that a run
-failed are said, and the address reads `an address told to operators`.
+failed are said, and the address reads `an address told to operators`, in the
+`reason` too.
 
 Filters, each optional, all of them applied: `actor` (exactly, such as
 `phone/hermes`), `action` (exactly, such as `credential.create`), `target`
