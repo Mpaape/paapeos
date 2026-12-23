@@ -1,0 +1,33 @@
+{
+ "Items": [
+  {
+   "Name": "A Series",
+   "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "Id": "00000000000000000000000000000900",
+   "ProductionYear": 1980,
+   "ProviderIds": {
+    "Tvdb": "999",
+    "Tmdb": "12345"
+   },
+   "IsFolder": true,
+   "Type": "Series",
+   "LocationType": "FileSystem"
+  },
+  {
+   "Name": "Uma Série",
+   "OriginalTitle": "A Series",
+   "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "Id": "00000000000000000000000000000800",
+   "ProductionYear": 2023,
+   "ProviderIds": {
+    "Tvdb": "12345",
+    "Tmdb": "678"
+   },
+   "IsFolder": true,
+   "Type": "Series",
+   "LocationType": "FileSystem"
+  }
+ ],
+ "TotalRecordCount": 2,
+ "StartIndex": 0
+}

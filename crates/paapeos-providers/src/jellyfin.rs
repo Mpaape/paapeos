@@ -14,6 +14,7 @@
 //!   - playing on one: `POST /Sessions/{sessionId}/Playing` (`playCommand`,
 //!     `itemIds`, `startPositionTicks`);
 //!   - people: `GET /Users` (`isDisabled`);
+//!   - by name: `GET /Items` (`searchTerm`), see `search.rs`;
 //!   - the catalogue, each with `userId`: `GET /UserViews`, `GET /Items`,
 //!     `GET /Items/{itemId}`, `GET /Items/{itemId}/Ancestors`,
 //!     `GET /Items/Latest`, `GET /UserItems/Resume`, `GET /Shows/NextUp`
@@ -31,6 +32,7 @@
 //!   an API key is no person, and may ask in the name of any.
 
 mod players;
+mod search;
 #[cfg(test)]
 mod stand_in;
 mod titles;
@@ -190,6 +192,11 @@ impl MediaProvider for Jellyfin {
         self.catalog_id.as_deref()
     }
 
+    // As `open_media` below refuses.
+    fn plays_here(&self) -> bool {
+        false
+    }
+
     async fn catalog_libraries(&self) -> ProviderResult<Vec<CatalogLibrary>> {
         self.browsable().await
     }
@@ -237,6 +244,19 @@ impl MediaProvider for Jellyfin {
         width: u32,
     ) -> ProviderResult<Picture> {
         self.picture(item, kind, width).await
+    }
+
+    async fn catalog_search(&self, query: &str, limit: usize) -> ProviderResult<Vec<Title>> {
+        self.search(query, limit).await
+    }
+
+    async fn catalog_find(
+        &self,
+        title: &str,
+        tmdb: Option<u64>,
+        tvdb: Option<u64>,
+    ) -> ProviderResult<Option<String>> {
+        self.find(title, tmdb, tvdb).await
     }
 }
 
