@@ -218,7 +218,7 @@ Remove retired IDs from this setting when devices are replaced.
 With games or gaming computers on the server
 ([ADR 50](../adr/0050-playing-games.md)), the bar has **Games** and the home
 ends with a row of the games the library can play and of the computers. A
-server that shows this account no games has neither.
+server without them, or that shows this account none, has neither.
 
 The place presents a favourite large (else what was added lately), then
 where to play, the favourites and the library, with the covers the server
@@ -254,7 +254,7 @@ source, not seen on a television). Elsewhere, choose the computer there.
 A game of a library opens its page on Android TV, in the application the
 television has for an address, such as a browser. On a Samsung television it
 says that it does not open there. For links and videos, see
-[open videos in an application](open-videos-in-an-application.md#on-a-television).
+[open videos in an application](open-videos-in-an-application.md#what-happens-on-each-device).
 
 Not yet confirmed on a real television: a controller, waking a sleeping
 computer from it, and the streaming application opening on a computer.

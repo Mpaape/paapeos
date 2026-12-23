@@ -121,11 +121,11 @@ async fn load(shown: u32, server: String, credential: Option<String>) {
 }
 
 /// The row of the home screen; `None` when there is nothing to show. A
-/// server that does not show this account any games is offered no more.
+/// server without games, or that shows this account none, is asked no more.
 pub(super) async fn home_row(server: &str, credential: Option<&str>) -> Option<Band> {
     let games = match screen(server, "ui", credential).await {
-        Ok(games) => games,
-        Err(net::Failure::Status(403 | 404, _)) => {
+        Ok(games) if !rules::unset(&games) => games,
+        Ok(_) | Err(net::Failure::Status(403 | 404, _)) => {
             with(|app| app.account.refuse(Entry::Games));
             return None;
         }
@@ -199,7 +199,7 @@ async fn video_application(server: &str, credential: Option<&str>) -> Option<Str
 }
 
 /// The screen of a step, with the way back once nothing else happens.
-fn draw(app: &mut App, computer: &str, step: &Step, woke: bool) {
+fn draw(app: &mut App, computer: &Computer, step: &Step, woke: bool) {
     if let Some(element) = app.element("handover") {
         element.set_inner_html(&crate::watch::html(&rules::told(computer, step, woke, tr)));
     }
@@ -221,7 +221,7 @@ fn draw(app: &mut App, computer: &str, step: &Step, woke: bool) {
 }
 
 /// Draws a step while its screen is still the one in front.
-fn tell(shown: u32, computer: &str, step: &Step, woke: bool) -> bool {
+fn tell(shown: u32, computer: &Computer, step: &Step, woke: bool) -> bool {
     with(|app| {
         let here = app.shown == shown;
         if here {
@@ -256,7 +256,7 @@ pub(super) fn computer(app: &mut App, computer: Computer) -> Option<Ask> {
             None => Step::NoApplication,
         },
     };
-    draw(app, &computer.name, &first, false);
+    draw(app, &computer, &first, false);
     let credential = app.settings.credential.clone();
     Some(Ask::Work(Box::pin(play(
         app.shown,
@@ -285,22 +285,22 @@ async fn play(
                 None => return,
                 Some(Ok(())) => true,
                 Some(Err(why)) => {
-                    tell(shown, &computer.name, &Step::Asleep(why), false);
+                    tell(shown, &computer, &Step::Asleep(why), false);
                     return;
                 }
             }
         }
     };
     let Some(id) = application else {
-        tell(shown, &computer.name, &Step::NoApplication, woke);
+        tell(shown, &computer, &Step::NoApplication, woke);
         return;
     };
     let name = called(&id);
     if !watch::installed(&id) {
-        tell(shown, &computer.name, &Step::Absent(name), woke);
+        tell(shown, &computer, &Step::Absent(name), woke);
         return;
     }
-    if !tell(shown, &computer.name, &Step::Opening(name.clone()), woke) {
+    if !tell(shown, &computer, &Step::Opening(name.clone()), woke) {
         return;
     }
     // Only a Samsung television can be told which computer it is.
@@ -326,7 +326,7 @@ async fn play(
         Ok(()) => Step::Opened(name),
         Err(why) => Step::NotOpened(name, why),
     };
-    tell(shown, &computer.name, &step, woke);
+    tell(shown, &computer, &step, woke);
 }
 
 async fn computers(server: &str, credential: Option<&str>) -> Result<ComputersView, net::Failure> {

@@ -9,7 +9,7 @@ use crate::watch::{Mark, Screen as Told};
 use paapeos_core::api::actions::{CallAnswer, ErrorBody, Operation, OperationState};
 use paapeos_core::gaming::{ComputerStatus, ComputersView};
 use paapeos_core::model::Health;
-use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Command, Screen};
+use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Command, Screen, Tone};
 use paapeos_core::Section;
 
 /// The sentence in the viewer's language, of an English and a Portuguese one.
@@ -278,10 +278,13 @@ pub fn place(
 ) -> Vec<Band> {
     let favourites = titles(favourites);
     let added = titles(Some(games));
-    let mut library = titles(library);
-    if library.is_empty() {
-        library.clone_from(&added);
-    }
+    let library = titles(library);
+    // Without the library's own list, what was added is all that is known.
+    let shelf = if library.is_empty() {
+        (tr("Added lately", "Adicionado há pouco"), added.clone())
+    } else {
+        (tr("Your library", "Sua biblioteca"), library)
+    };
     let mut bands = Vec::new();
     if let Some(item) = favourites.first() {
         bands.push(hero(tr("Favourite", "Favorito"), item, device, tr));
@@ -319,12 +322,23 @@ pub fn place(
     };
     bands.extend(Page::from_screen(&others).parts.into_iter().map(Band::Part));
     bands.extend(row(tr("Favourites", "Favoritos"), Shape::Game, favourites));
-    bands.extend(row(
-        tr("Your library", "Sua biblioteca"),
-        Shape::Game,
-        library,
-    ));
+    bands.extend(row(shelf.0, Shape::Game, shelf.1));
     bands
+}
+
+/// Whether the server has nothing of games set up: its screen only says how
+/// to configure it, which is not for a television.
+#[must_use]
+pub fn unset(games: &Screen) -> bool {
+    games.blocks.iter().all(|block| {
+        matches!(
+            block,
+            Block::Notice {
+                tone: Tone::NotConfigured,
+                ..
+            }
+        )
+    })
 }
 
 /// The row of the home screen: the first games the library can play, then
@@ -449,9 +463,14 @@ impl Step {
 /// The screen of a step of `computer`; `woke` says whether it was woken on
 /// the way.
 #[must_use]
-pub fn told(computer: &str, step: &Step, woke: bool, tr: Tr) -> Told {
-    let named = |words: &str| words.replace("{computer}", computer);
-    let ready = named(tr("{computer} is ready", "{computer} está pronto"));
+pub fn told(computer: &Computer, step: &Step, woke: bool, tr: Tr) -> Told {
+    let named = |words: &str| words.replace("{computer}", &computer.name);
+    // Nobody saw a computer ready that the server could not read.
+    let ready = if computer.power == Power::Unknown && !woke {
+        computer.name.clone()
+    } else {
+        named(tr("{computer} is ready", "{computer} está pronto"))
+    };
     let mut steps = Vec::new();
     if woke {
         steps.push((
@@ -802,13 +821,21 @@ mod tests {
         let bands = place(&house(), None, None, Device::Android, PT);
         assert!(matches!(&bands[0], Band::Hero(hero)
             if hero.title == "Newest" && hero.eyebrow == "Adicionado há pouco"));
-        assert_eq!(rows(&bands)[1], ("Sua biblioteca", vec!["Newest"]));
+        assert_eq!(rows(&bands)[1], ("Adicionado há pouco", vec!["Newest"]));
     }
 
     #[test]
     fn nothing_the_server_did_not_send_is_drawn() {
         assert!(place(&screen(json!([])), None, None, Device::Tizen, EN).is_empty());
         assert_eq!(home_row(&screen(json!([])), None, EN), None);
+        assert!(!unset(&house()));
+        let hint = |tone: &str| {
+            screen(
+                json!([{"type": "notice", "title": "Games", "tone": tone, "text": "",
+                "detail": null, "code": null}]),
+            )
+        };
+        assert!(unset(&hint("not_configured")) && !unset(&hint("failed")));
         // Why a library is not there is said; tiles that are not games stay.
         let other = screen(json!([
             {"type": "notice", "title": "Games", "tone": "failed", "text": "It did not answer.",
@@ -883,7 +910,7 @@ mod tests {
     #[test]
     fn every_step_has_its_sentence() {
         let say = |step: &Step, woke| {
-            let told = told("Tower", step, woke, EN);
+            let told = told(&computer(Power::On, false), step, woke, EN);
             let steps: Vec<String> = told.steps.into_iter().map(|(_, words)| words).collect();
             (told.heading, told.title, steps.join(" / "))
         };
@@ -925,10 +952,15 @@ mod tests {
             say(&Step::Absent("the application".into()), false).1,
             "The application is not installed on this television."
         );
+        let unread = computer(Power::Unknown, false);
+        assert_eq!(
+            told(&unread, &Step::NoApplication, false, EN).heading,
+            "Tower"
+        );
         assert!(!Step::Waking.is_last() && !Step::Opening(String::new()).is_last());
         assert!(Step::NoApplication.is_last());
         assert_eq!(
-            told("Tower", &Step::Waking, false, PT).heading,
+            told(&computer(Power::Off, true), &Step::Waking, false, PT).heading,
             "Acordando Tower…"
         );
     }
