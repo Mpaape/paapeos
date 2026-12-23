@@ -257,10 +257,14 @@ async fn answer(method: Method, uri: Uri) -> Response {
         "qbittorrent" => qbittorrent(&asked),
         "seerr" => seerr(&asked),
         "bazarr" => Some(Reply::json(&match asked.path {
-            "/api/series" => json!({ "data": [{ "sonarrSeriesId": 1, "title": "Three Glass Moons", "tvdbId": 800 }], "total": 1 }),
-            "/api/episodes" => json!({ "data": (1..=8).map(|n| json!({ "season": 2, "episode": n, "sonarrSeriesId": 1, "sonarrEpisodeId": n,
+            "/api/series" => {
+                json!({ "data": [{ "sonarrSeriesId": 1, "title": "Three Glass Moons", "tvdbId": 800 }], "total": 1 })
+            }
+            "/api/episodes" => {
+                json!({ "data": (1..=8).map(|n| json!({ "season": 2, "episode": n, "sonarrSeriesId": 1, "sonarrEpisodeId": n,
                 "subtitles": [{ "code2": "pt", "name": "Portuguese" }, { "code2": "en", "name": "English" }],
-                "missing_subtitles": [{ "code2": "es", "name": "Spanish" }, { "code2": "fr", "name": "French" }] })).collect::<Vec<_>>() }),
+                "missing_subtitles": [{ "code2": "es", "name": "Spanish" }, { "code2": "fr", "name": "French" }] })).collect::<Vec<_>>() })
+            }
             _ => json!({ "data": [], "total": 0 }),
         })),
         "plex" => plex(&asked),
