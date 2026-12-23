@@ -696,7 +696,8 @@ fn made(action: &str, result: Option<&serde_json::Value>) -> Option<Target> {
 /// use case checks the role and audits; this only checks the session, reads
 /// the fields and answers with a page: the form again with what is wrong,
 /// what a new enrolment token is, or a redirect to what changed, or back to
-/// the page the form was on (`_back`, a path of this site).
+/// the page the form was on (`_back`, a path of this site). A second `csrf`
+/// or `command` is refused: a field may not stand in for the page's own.
 pub(crate) async fn form_command(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -704,19 +705,30 @@ pub(crate) async fn form_command(
     Form(sent): Form<Vec<(String, String)>>,
 ) -> Response {
     let mut values = Values::new();
-    let (mut csrf, mut command, mut back) = (String::new(), String::new(), String::new());
+    let (mut csrf, mut command, mut back) = (None, None, String::new());
+    // The page writes its own two names before any field: a second one came
+    // from a field, and says nothing of what the person sends.
+    let mut twice = false;
     for (name, value) in sent {
-        match name.as_str() {
-            "csrf" => csrf = value,
-            "command" => command = value,
+        let own = match name.as_str() {
+            "csrf" => &mut csrf,
+            "command" => &mut command,
             // Only a path of this site: nothing sends a person elsewhere.
-            "_back" if safe_local_path(&value) == value => back = value,
-            "_back" => {}
+            "_back" => {
+                if safe_local_path(&value) == value {
+                    back = value;
+                }
+                continue;
+            }
             _ => {
                 values.insert(name, value);
+                continue;
             }
-        }
+        };
+        twice |= own.is_some();
+        own.get_or_insert(value);
     }
+    let csrf = csrf.unwrap_or_default();
     let cx = state.ctx(&headers, &caller, Some(Module::Pool));
     let asker = caller.asker();
     let tx = state.texts_as(cx.lang, &asker);
@@ -738,7 +750,10 @@ pub(crate) async fn form_command(
             notice(&tx, Module::Pool, Tone::Failed, "action.expired", None),
         );
     };
-    let Ok(command) = serde_json::from_str::<Command>(&command) else {
+    let command = command
+        .filter(|_| !twice)
+        .and_then(|command| serde_json::from_str::<Command>(&command).ok());
+    let Some(command) = command else {
         return answer(
             StatusCode::BAD_REQUEST,
             notice(&tx, Module::Pool, Tone::Failed, "action.refused", None),

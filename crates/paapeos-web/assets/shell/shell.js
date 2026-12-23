@@ -779,18 +779,20 @@
     f.addEventListener('change', touch);
     f.addEventListener('submit', e => {
       e.preventDefault();
-      const fields = {};
-      new FormData(f).forEach((v, k) => { fields[k] = String(v); });
+      const filledIn = () => { const fields = {}; new FormData(f).forEach((v, k) => { fields[k] = String(v); }); return fields; };
       /* Enter in a field sends too: the focus leaves what was typed in */
       submit.focus({ preventScroll: true });
       // A search opens a place: what is filled in joins its target.
       if (b.command.action === 'open') {
-        const filled = Object.entries(fields).filter(([, v]) => v.trim() !== '');
+        const filled = Object.entries(filledIn()).filter(([, v]) => v.trim() !== '');
         delete f.dataset.touched;
         openPlace(Object.assign({}, b.command.target, Object.fromEntries(filled)), ctx);
         return;
       }
-      run(b.command, fields, ctx, submit);
+      const send = () => run(b.command, filledIn(), ctx, submit);
+      /* a call with a question is asked first, as a button's is */
+      if (b.command.action === 'call' && b.command.confirm) question(ask(b.command, b.submit), submit, send);
+      else send();
     });
     return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, f);
   }
@@ -905,21 +907,25 @@
     if (pick && A[pick]) return { q: A[pick][0].replace('{target}', target).replace('{task}', cmd.task), hint: A[pick][1], yes: A[pick][2], danger: pick !== 'resume' };
     return { q: label + (subject ? ' ' + subject : '') + '?', hint: '', yes: T.confirm, danger: false };
   }
+  /* the question, under what was pressed; `go` is what yes does */
+  function question(a, from, go) {
+    const host = from.closest('td,th,.blk') || from.parentElement;
+    for (const old of [...host.children]) if (old.classList.contains('confirm')) old.remove();
+    const yes = h('button', { class: 'btn ' + (a.danger ? 'danger' : 'acc'), type: 'button' }, a.yes);
+    const no = h('button', { class: 'btn', type: 'button' }, T.cancel);
+    const box = h('div', { class: 'confirm', role: 'alertdialog', 'aria-label': a.q }, h('p', { class: 'cq' }, a.q), a.hint ? h('p', { class: 'note' }, a.hint) : null, h('div', { class: 'acts' }, yes, no));
+    host.append(box);
+    no.addEventListener('click', () => { box.remove(); from.focus(); });
+    yes.addEventListener('click', () => { box.remove(); from.focus({ preventScroll: true }); go(); });
+    yes.focus();
+  }
   function command(cmd, label, ctx, subject) {
     if (!cmd || cmd.action === 'unknown') return document.createTextNode(label);
     const b = h('button', { class: 'btn sm', type: 'button', 'aria-label': subject ? `${label} ${subject}` : label }, label);
     b.addEventListener('click', () => {
       // A call of the catalog without a question is sent at once (ADR 32).
       if (cmd.action === 'call' && !cmd.confirm) { run(cmd, {}, ctx, b); return; }
-      const a = ask(cmd, label, subject);
-      const yes = h('button', { class: 'btn ' + (a.danger ? 'danger' : 'acc'), type: 'button' }, a.yes);
-      const no = h('button', { class: 'btn', type: 'button' }, T.cancel);
-      const box = h('div', { class: 'confirm', role: 'alertdialog', 'aria-label': a.q }, h('p', { class: 'cq' }, a.q), a.hint ? h('p', { class: 'note' }, a.hint) : null, h('div', { class: 'acts' }, yes, no));
-      const host = b.closest('td,th,.blk') || b.parentElement;
-      host.append(box);
-      no.addEventListener('click', () => { box.remove(); b.focus(); });
-      yes.addEventListener('click', () => { box.remove(); b.focus({ preventScroll: true }); run(cmd, {}, ctx, b); });
-      yes.focus();
+      question(ask(cmd, label, subject), b, () => run(cmd, {}, ctx, b));
     });
     return b;
   }

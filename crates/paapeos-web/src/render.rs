@@ -197,19 +197,33 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> H
                         (icon(confirm.icon)) span { (label) }
                     }
                     div class="confirm-pop" role="group" aria-label=(confirm.question) {
-                        p class="confirm-title" { (confirm.question) }
-                        p class="hint" { (confirm.hint) }
+                        (asked_first(&confirm))
                         form method="post" action=(COMMAND_PATH) {
                             input type="hidden" name="csrf" value=(csrf);
                             input type="hidden" name="command" value=(json);
                             (back(command))
-                            button type="submit" class=(if confirm.danger { "button danger" } else { "button primary" }) {
-                                (confirm.yes)
-                            }
+                            (yes(&confirm))
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+/// The question of a confirmation and what it means.
+fn asked_first(confirm: &Confirm) -> Html {
+    html! {
+        p class="confirm-title" { (confirm.question) }
+        p class="hint" { (confirm.hint) }
+    }
+}
+
+/// The button that answers it and sends the form it is in.
+fn yes(confirm: &Confirm) -> Html {
+    html! {
+        button type="submit" class=(if confirm.danger { "button danger" } else { "button primary" }) {
+            (confirm.yes)
         }
     }
 }
@@ -623,7 +637,8 @@ fn groups(fields: &[Field]) -> Vec<(Option<&str>, Vec<&Field>)> {
 
 /// A form: its fields, and a button that posts them with the command and
 /// the session's CSRF token to [`COMMAND_PATH`]. Plain HTML: the server
-/// checks every field again and draws the form back with what is wrong.
+/// checks every field again and draws the form back with what is wrong. A
+/// command with a question is asked first, as a button's is.
 fn form(
     cx: &Ctx,
     title: &str,
@@ -644,11 +659,15 @@ fn form(
             }
         };
     };
+    let confirm = confirmation(cx, None, command);
     html! {
         section class="shelf" {
             (heading(title))
             @if let Some(note) = note { p class="note" { (note) } }
             form class="form" method="post" action=(COMMAND_PATH) {
+                // Enter in a field presses a form's first button: with a
+                // question that is this one, which sends nothing.
+                @if confirm.is_some() { button type="submit" disabled hidden {} }
                 @if let Some(error) = error {
                     p class="notice-inline failed" role="alert" { (icon("alert")) span { (error) } }
                 }
@@ -657,7 +676,17 @@ fn form(
                 (back(command))
                 (field_groups(fields))
                 div class="form-actions" {
-                    button type="submit" class="button primary" { (submit) }
+                    @if let Some(confirm) = confirm {
+                        details class="confirm" {
+                            summary class="button primary" { (submit) }
+                            div class="confirm-pop" role="group" aria-label=(confirm.question) {
+                                (asked_first(&confirm))
+                                (yes(&confirm))
+                            }
+                        }
+                    } @else {
+                        button type="submit" class="button primary" { (submit) }
+                    }
                 }
             }
         }
@@ -1119,6 +1148,31 @@ mod tests {
         assert!(html.contains(hidden), "{html}");
         assert_eq!(html.matches("name=\"search\"").count(), 1, "{html}");
         assert!(html.contains("value=\"zelda\"") && !html.contains("old"));
+    }
+
+    #[test]
+    fn a_form_whose_command_has_a_question_is_sent_by_the_answer_alone() {
+        let Block::Form { fields, .. } = sample_form(None) else {
+            unreachable!()
+        };
+        let ask = Block::Form {
+            title: "Add".to_string(),
+            note: None,
+            command: Command::call("anything", serde_json::json!({})).confirmed("Add <it>?"),
+            fields,
+            submit: "Add".to_string(),
+            error: None,
+        };
+        let html = with_cx(Some("token"), |cx| block(cx, &ask)).into_string();
+        // What Enter in a field presses is the first button: it sends nothing.
+        let buttons: Vec<&str> = html.split("<button ").skip(1).collect();
+        assert_eq!(buttons.len(), 2, "{html}");
+        assert!(buttons[0].starts_with("type=\"submit\" disabled hidden>"));
+        let (open, asked) = html.split_once("<details class=\"confirm\">").unwrap();
+        assert!(open.contains("name=\"command\"") && open.contains("name=\"args\""));
+        assert!(asked.starts_with("<summary class=\"button primary\">Add</summary>"));
+        assert!(asked.contains("Add &lt;it&gt;?</p>"));
+        assert!(asked.contains("<button type=\"submit\" class=\"button danger\">"));
     }
 
     #[test]
