@@ -258,6 +258,17 @@ async fn the_sleeping_computer_is_woken_and_the_busy_one_left_alone() {
     let page = service.play_page(&ana, "rally", None, Lang::En).await;
     let page = page.unwrap();
     assert!(page.ready && !page.pairing, "{page:?}");
+    // Taken by somebody else since, the page is about the best again.
+    let attics = &store.keys("gaming/started/").await.unwrap()[0];
+    store.delete(attics).await.unwrap();
+    attic.is(ComputerStatus::Busy);
+    let page = service.play_page(&ana, "rally", None, Lang::En).await;
+    let page = page.unwrap();
+    assert_eq!(page.tile.computer.as_deref(), Some("tower"));
+    assert!(!page.ready);
+    attic.is(ComputerStatus::Free);
+    let page = service.play_page(&ana, "rally", None, Lang::En).await;
+    let page = page.unwrap();
     assert_eq!(
         (page.program.as_str(), page.app.as_str()),
         ("Client", "RALLY")

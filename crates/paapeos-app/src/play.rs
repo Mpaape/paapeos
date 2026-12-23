@@ -56,6 +56,8 @@ const RELEASE_WAIT: Duration = Duration::from_secs(25);
 const FREE_LOOKS: (u32, Duration) = (5, Duration::from_secs(1));
 /// How long what a library said of a cover is kept.
 const COVER_TTL: Duration = Duration::from_secs(60 * 60);
+/// And that one did not answer, which is not waited for at every look.
+const SILENT_TTL: Duration = Duration::from_secs(60);
 /// How many covers are looked for at once: a library is one small server.
 const COVERS_AT_ONCE: usize = 12;
 
@@ -64,7 +66,8 @@ const COVERS_AT_ONCE: usize = 12;
 pub(crate) struct Played {
     /// One change of what was started at a time.
     writes: tokio::sync::Mutex<()>,
-    /// The cover each game has in a library, by its key.
+    /// The cover each game has in a library, by its key, and until when that
+    /// is taken as known.
     covers: Mutex<HashMap<String, (Instant, Option<String>)>>,
 }
 
@@ -452,6 +455,9 @@ impl Service {
     /// The cover of a game of the same name in a library of the house: a
     /// streaming service gives none without its administrator's password.
     async fn find_covers(&self, games: &mut [GameTile]) {
+        // Of every library: what is found is kept for all readers, and each is
+        // given only what is of a library they are shown.
+        let libraries = &self.whole().providers.games;
         if self.providers.games.is_empty() {
             return;
         }
@@ -460,7 +466,7 @@ impl Service {
             let covers = covers.lock().unwrap_or_else(PoisonError::into_inner);
             covers
                 .get(key)
-                .filter(|(at, _)| at.elapsed() < COVER_TTL)
+                .filter(|(until, _)| Instant::now() < *until)
                 .map(|(_, cover)| cover.clone())
         };
         let unknown: Vec<(String, String)> = games
@@ -477,7 +483,7 @@ impl Service {
             };
             let query = query.bounded().ok()?;
             let mut answered = true;
-            for library in &self.providers.games {
+            for library in libraries {
                 let page = section(Some(library.browse(&query)), self.limit).await;
                 answered &= page.ready().is_some();
                 let found = page
@@ -486,20 +492,21 @@ impl Service {
                     .flat_map(|page| &page.games)
                     .find(|game| game.has_cover && game_key(&game.name) == key);
                 if let Some(game) = found {
-                    return Some((key, Some(cover_path(&library.source, game.id))));
+                    let path = cover_path(&library.source, game.id);
+                    return Some((key, Some(path), COVER_TTL));
                 }
             }
-            // What a library could not say is asked again.
-            answered.then_some((key, None))
+            Some((key, None, if answered { COVER_TTL } else { SILENT_TTL }))
         });
-        for (key, cover) in futures::future::join_all(asked).await.into_iter().flatten() {
+        for (key, cover, known) in futures::future::join_all(asked).await.into_iter().flatten() {
             let mut covers = self
                 .played
                 .covers
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            covers.retain(|_, (at, _)| at.elapsed() < COVER_TTL);
-            covers.insert(key, (Instant::now(), cover));
+            let now = Instant::now();
+            covers.retain(|_, (until, _)| now < *until);
+            covers.insert(key, (now + known, cover));
         }
         for game in games {
             // Another library may be shown to another reader.
@@ -817,6 +824,7 @@ impl Service {
         });
         let begun_on = begun
             .as_ref()
+            .filter(|one| one.state != OperationState::Failed)
             .and_then(|one| one.result.as_ref()?["computer"].as_str());
         let seen = self.see_computers(Some(asker)).await;
         let who = asker.principal();
@@ -830,16 +838,19 @@ impl Service {
                 .game_tile(&seen, who, game, Some(named), lang)
                 .await
                 .map_err(short)?;
-            all = GameTile {
-                computers: all.computers,
-                ..one
-            };
+            // What they began on is left once it can no longer be played there.
+            if computer.is_some() || one.reason.takes() {
+                all = GameTile {
+                    computers: all.computers,
+                    ..one
+                };
+            }
         }
         // The computer the page is about, also when it cannot be taken.
         let about = all
             .computer
             .clone()
-            .or_else(|| named.map(str::to_string))
+            .or_else(|| computer.map(str::to_string))
             .or_else(|| {
                 let same = |one: &&GameComputer| one.reason == all.reason;
                 all.computers.iter().find(same).map(|one| one.id.clone())
