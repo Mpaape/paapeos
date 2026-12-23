@@ -310,6 +310,13 @@ html:not(.failing)[data-place="search"] .heading { height: 2rem; padding: 0; vis
 #request-query:focus { background: #fff; outline-color: #fff; }
 /* The answers stand beside the letters; the script says how far down. */
 [data-place="search"] #bands > .row:not(.keys), html:not(.failing)[data-place="search"] #bands > .notice { position: absolute; left: 31rem; width: 55.4rem; top: 2rem; padding-bottom: 0; }
+/* The address of the house: as the search, with a wider field for it, and no
+   bar over it. */
+[data-place="house"] #places, [data-place="house"] #clock { display: none; }
+[data-place="house"] .keys.input .track { width: 38rem; }
+[data-place="house"] .keys .track { width: 32rem; }
+[data-place="house"] #bands > .notice { position: absolute; left: 43rem; top: 0; width: 41rem; padding: 0; }
+[data-place="house"] .notice .detail { margin-top: 2.2rem; }
 /* What the house has: three posters fill the row. */
 [data-place="search"] .cover { width: 17.2rem; height: auto; }
 [data-place="search"] .cover .art { height: 25.8rem; }

@@ -144,13 +144,13 @@ fn next_turn() -> u32 {
 }
 
 /// The first row of a shape.
-fn first(app: &App, shape: Shape) -> Option<usize> {
+pub(super) fn first(app: &App, shape: Shape) -> Option<usize> {
     app.bands
         .iter()
         .position(|band| matches!(band, Band::Part(Part::Row(row)) if row.shape == shape))
 }
 
-fn field(app: &App) -> Option<HtmlInputElement> {
+pub(super) fn field(app: &App) -> Option<HtmlInputElement> {
     app.element("request-query")?.dyn_into().ok()
 }
 
@@ -175,21 +175,27 @@ fn draw_search(app: &mut App, fresh: bool) {
         }
     }
     app.show_focus();
-    // The field is a real one, so that the television's keyboard, and a
-    // telephone's, write in it too.
+    put_field(app, "search", tr().title, tr().type_a_title, &app.query);
+}
+
+/// Puts a field to write in where the first thing of the shape is. It is a
+/// real one, so that the television's keyboard, and a telephone's, write in
+/// it too.
+pub(super) fn put_field(app: &App, kind: &str, label: &str, placeholder: &str, value: &str) {
     let host = first(app, Shape::Field)
         .and_then(|row| app.element(&draw::item_id(Position { row, column: 0 })));
     let (Some(host), Ok(input)) = (host, app.document.create_element("input")) else {
         return;
     };
     let _ = input.set_attribute("id", "request-query");
-    let _ = input.set_attribute("type", "search");
-    let _ = input.set_attribute("maxlength", "100");
-    let _ = input.set_attribute("aria-label", tr().title);
-    let _ = input.set_attribute("placeholder", tr().type_a_title);
+    let _ = input.set_attribute("type", kind);
+    let longest = if kind == "search" { "100" } else { "270" };
+    let _ = input.set_attribute("maxlength", longest);
+    let _ = input.set_attribute("aria-label", label);
+    let _ = input.set_attribute("placeholder", placeholder);
     let _ = host.append_child(&input);
     if let Ok(input) = input.dyn_into::<HtmlInputElement>() {
-        input.set_value(&app.query);
+        input.set_value(value);
     }
 }
 

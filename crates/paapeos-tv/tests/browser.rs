@@ -340,6 +340,8 @@ fn account(path: &str, media: Media, signed_in: bool, told: &Told) -> Option<&'s
         "/api/v1/whoami" if media == Media::Nothing && !signed_in => {
             r#"{"mode":"open","signed_in":false,"name":null,"role":null,"kind":null,"via":null}"#
         }
+        // The flat catalogue's server answers 404: it is not paapeOS.
+        "/healthz" if media == Media::Nothing => "ok",
         "/approve" => {
             told.approved.store(true, Ordering::SeqCst);
             "{}"
@@ -755,32 +757,15 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     let page = format!("http://127.0.0.1:{port}/index.html");
     let mut browser = Browser::start(&chromium, "plain");
 
-    // No server: the module replaces the page's first words, the home
-    // screen says there is no server, and the bar of places has focus.
+    // No server: the module replaces the page's first words with the place
+    // that asks for the address, and nothing else can be opened.
     browser.open(&page);
-    let home = browser.wait_for("the home screen", |document| {
-        document.contains(r#"id="band-1""#)
+    let place = browser.wait_for("the place of the address", |document| {
+        document.contains("Where is your house?")
     });
-    assert!(!home.contains(r#"id="boot""#), "{home}");
-    assert!(
-        home.contains(r#"<div class="item place here focus" id="item-0-0">Home</div>"#),
-        "{home}"
-    );
-    assert!(
-        home.contains("This television is not connected to a house yet."),
-        "{home}"
-    );
-    assert!(home.contains(r#"<span id="where"></span>"#), "{home}");
-    browser.homely();
-    browser.shot("tv-no-house.png");
-
-    // The bar holds what is done on a television, and at its far end this
-    // television itself.
-    let places = bar(&mut browser);
-    assert!(
-        places.starts_with("Home|Library|") && places.ends_with("Search|This television"),
-        "{places}"
-    );
+    assert!(!place.contains(r#"id="boot""#), "{place}");
+    assert!(place.contains(r#"<nav id="places"></nav>"#), "{place}");
+    assert!(place.contains(r#"<span id="where"></span>"#), "{place}");
 
     // The diagnosis page: what a browser has is measured, and what only a
     // television has is said to be absent, not failed. What answers at the
@@ -885,6 +870,128 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     browser.shot("tv-nothing.png");
 
     signing_out_of_a_house_that_does_not_answer(&mut browser, port, &server, &page);
+}
+
+/// Which row and which thing of it has the focus.
+fn focused(browser: &mut Browser) -> Option<(u32, u32)> {
+    let id = browser.evaluate("(document.querySelector('.item.focus') || {}).id || ''");
+    let (row, column) = id.strip_prefix("item-")?.split_once('-')?;
+    Some((row.parse().ok()?, column.parse().ok()?))
+}
+
+/// Walks to the key that says `name` with the arrows alone, and chooses it.
+fn choose_key(browser: &mut Browser, name: &str) {
+    let id = browser.evaluate(&format!(
+        "[...document.querySelectorAll('.keys .item')].find(k => k.textContent === '{name}').id"
+    ));
+    let (row, column) = id
+        .strip_prefix("item-")
+        .and_then(|tail| tail.split_once('-'))
+        .unwrap_or_else(|| panic!("no key {name}"));
+    let (row, column): (u32, u32) = (row.parse().expect("a row"), column.parse().expect("one"));
+    loop {
+        let at = eventually("the focus", || focused(browser));
+        let key = match at {
+            (here, _) if here < row => DOWN,
+            (here, _) if here > row => UP,
+            (_, here) if here < column => RIGHT,
+            (_, here) if here > column => LEFT,
+            _ => break,
+        };
+        browser.press(key);
+        eventually("the focus to move", || {
+            focused(browser).filter(|now| *now != at)
+        });
+    }
+    browser.press(ENTER);
+}
+
+/// Writes in the place of the address with the letters on the screen.
+fn write_address(browser: &mut Browser, text: &str) {
+    let written = "document.getElementById('request-query').value";
+    for letter in text.chars() {
+        let expected = browser.evaluate(written) + &letter.to_string();
+        choose_key(browser, &letter.to_string());
+        eventually("the letter", || {
+            (browser.evaluate(written) == expected).then_some(())
+        });
+    }
+}
+
+#[test]
+fn a_package_without_a_house_asks_for_its_address_with_the_remote_alone() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, _) = serve(PathBuf::from(dist), Media::Nothing);
+    let page = format!("http://127.0.0.1:{port}/index.html");
+    let server = format!("http://127.0.0.1:{port}");
+    let written = "document.getElementById('request-query').value";
+    let kept = "String(localStorage.getItem('paapeos-tv-house'))";
+    let mut browser = Browser::start(&chromium, "address");
+    browser.open(&page);
+    let place = browser.wait_for("the place of the address", |document| {
+        document.contains("Where is your house?")
+    });
+    assert!(place.contains("paapeos tv pack --server"), "{place}");
+    assert_eq!(browser.evaluate(written), "https://");
+    browser.on("item-1-0");
+    browser.shot("tv-address.png");
+
+    // Nothing written is no address, and is not asked of anybody.
+    choose_key(&mut browser, "Connect");
+    browser.wait_for("that it is no address", |document| {
+        document.contains("That is not an address.")
+    });
+
+    // `https://` is there; this house is at a plain address.
+    for _ in 0.."s://".len() {
+        choose_key(&mut browser, "Delete");
+    }
+    eventually("four letters less", || {
+        (browser.evaluate(written) == "http").then_some(())
+    });
+    write_address(&mut browser, "://127.0.0.1:1");
+    choose_key(&mut browser, "Connect");
+    browser.wait_for("that nobody answers there", |document| {
+        document.contains("Nothing answers at http://127.0.0.1:1.")
+    });
+    browser.shot("tv-address-wrong.png");
+    assert_eq!(browser.evaluate(kept), "null", "only what answered is kept");
+
+    choose_key(&mut browser, "Delete");
+    write_address(&mut browser, &port.to_string());
+    choose_key(&mut browser, "Connect");
+    browser.wait_for("the sign-in place", |document| {
+        document.contains(r#"data-place="sign-in""#) && document.contains("WDJB-MJHT")
+    });
+    assert_eq!(browser.evaluate(kept), server);
+    browser.homely();
+
+    // The next start goes to that house, and this television changes it.
+    browser.open(&page);
+    browser.wait_for("the home of the house", |document| {
+        document.contains("Nothing to watch here yet.")
+    });
+    to_the_gear(&mut browser);
+    browser.press(ENTER);
+    browser.wait_for("the way to change the address", |document| {
+        document.contains("Change the address of the house")
+            && document.contains(&format!("<li>{server}</li>"))
+    });
+    browser.on("item-3-0");
+    browser.go(RIGHT, "item-3-1");
+    browser.shot("tv-address-change.png");
+    browser.press(ENTER);
+    browser.wait_for("the address again", |document| {
+        document.contains("Where is your house?")
+    });
+    assert_eq!(browser.evaluate(written), server);
+    browser.press(RETURN);
+    browser.wait_for("this television again", |document| {
+        document.contains(r#"data-place="this-tv""#)
+    });
+    assert_eq!(browser.evaluate(kept), server);
 }
 
 /// Somebody searches and signs out, and somebody else signs in.

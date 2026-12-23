@@ -11,6 +11,9 @@ pub struct Settings {
     /// The paapeOS server, as `scheme://host[:port]` with no slash at the
     /// end; `None` when none was given.
     pub server: Option<String>,
+    /// Whether that address was written on this television, which may then
+    /// change it: the page keeps it in its own storage.
+    pub chosen_here: bool,
     /// Why the server's address that was given cannot be used.
     pub server_error: Option<String>,
     /// A media address the diagnosis page asks the player to open.
@@ -83,7 +86,7 @@ impl Settings {
 }
 
 /// A server's address, checked: `http` or `https`, a host, nothing after it.
-fn server(given: &str) -> Result<String, String> {
+pub(crate) fn server(given: &str) -> Result<String, String> {
     let address = given.trim_end_matches('/');
     let host = address
         .strip_prefix("https://")
