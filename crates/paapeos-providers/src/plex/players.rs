@@ -12,7 +12,7 @@ use paapeos_core::ports::{ProviderError, ProviderResult};
 use reqwest::{Method, Url};
 use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How long the server is given to bring the player's answer. It waits for
 /// the player itself, so this is longer than for its own answers.
@@ -37,6 +37,28 @@ const APPS: [(&str, &str); 4] = [
     // and github.com/klein0r/fhem-docker, FHEM/82_LGTV_WebOS.pm.
     ("webos", "cdp-30"),
 ];
+
+/// The number of the last command, one for the whole process: a service that
+/// is set up again keeps its name, and its player remembers.
+static LAST_COMMAND: AtomicU64 = AtomicU64::new(0);
+
+/// The number of the next command. A player ignores one that is not above
+/// the last it took from the same controller, before a restart of this
+/// server too, so the numbers follow the clock, in milliseconds, and only
+/// grow.
+fn next_command() -> u64 {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        });
+    let after = |last: u64| now.max(last.saturating_add(1));
+    LAST_COMMAND
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
+            Some(after(last))
+        })
+        .map_or(now, after)
+}
 
 /// Where a player reaches the media server.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,7 +94,6 @@ impl Reach {
 pub(super) struct Companion {
     reach: Option<Reach>,
     apps: Vec<PlayerApp>,
-    commands: AtomicU64,
     patience: Duration,
 }
 
@@ -87,7 +108,6 @@ impl Companion {
                     id: (*id).to_owned(),
                 })
                 .collect(),
-            commands: AtomicU64::new(0),
             patience: PATIENCE,
         }
     }
@@ -195,11 +215,10 @@ impl Plex {
         let queue = parse_queue(&json(queue, "plex").await?)?;
         let token = self.temporary_token().await?;
 
-        let number = self.companion.commands.fetch_add(1, Ordering::Relaxed) + 1;
         let port = reach.port.to_string();
         let offset = offset.to_string();
         let container = format!("/playQueues/{queue}?window=100&own=1");
-        let number = number.to_string();
+        let number = next_command().to_string();
         let mut query = vec![
             ("commandID", number.as_str()),
             ("type", "video"),
@@ -320,6 +339,18 @@ fn parse_players(body: &Value) -> ProviderResult<Vec<Player>> {
         });
     }
     Ok(players)
+}
+
+/// Whether `GET /status/sessions` has `player` on `item`, or on an episode of
+/// the season or series `item` names.
+pub(super) fn parse_plays(body: &Value, player: &str, item: &str) -> ProviderResult<bool> {
+    const KEYS: [&str; 3] = ["/ratingKey", "/parentRatingKey", "/grandparentRatingKey"];
+    Ok(list(body, "Metadata")?.iter().any(|entry| {
+        text(entry, "/Player/machineIdentifier").as_deref() == Some(player)
+            && KEYS
+                .iter()
+                .any(|key| text(entry, key).as_deref() == Some(item))
+    }))
 }
 
 /// The kind of device of an entry, from what it says of its platform and its

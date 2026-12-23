@@ -9,7 +9,10 @@
 //!   `server://{server}/{provider}/{path}`, and `/security/token?type=delegation&scope=all`:
 //!   a temporary token with the caller's own access, valid for up to 48 hours
 //!   and lost when the server restarts. Every verb is answered, `POST` is the
-//!   one preferred. `/clients` and `/player/…` are not in it.
+//!   one preferred. `GET /status/sessions`: each entry is the item that plays
+//!   (`ratingKey`, `parentRatingKey`, `grandparentRatingKey`) with its
+//!   `Player` (`machineIdentifier`, `state`). `/clients` and `/player/…` are
+//!   not in it.
 //! - <https://github.com/plexinc/plex-media-player/wiki/Remote-control-API>,
 //!   the vendor's description of the protocol: `/clients` with
 //!   `protocolCapabilities`; `playback/playMedia` with `key`, `offset`
@@ -150,6 +153,11 @@ impl MediaProvider for Plex {
 
     async fn play_on(&self, player: &str, item: &str, resume: bool) -> ProviderResult<()> {
         self.start_on(player, item, resume).await
+    }
+
+    async fn plays(&self, player: &str, item: &str) -> ProviderResult<bool> {
+        let sessions = self.get("/status/sessions", &[]).await?;
+        players::parse_plays(&sessions, player, item)
     }
 
     fn player_apps(&self) -> Vec<PlayerApp> {
