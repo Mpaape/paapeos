@@ -261,6 +261,7 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::SecurityService { service } => {
             service_id(service).then(|| format!("/security/services/{service}"))
         }
+        Target::Updates => Some("/updates".to_string()),
         Target::Trust => Some("/trust".to_string()),
         Target::Topology => Some("/infra/topology".to_string()),
         Target::Project { project } => project

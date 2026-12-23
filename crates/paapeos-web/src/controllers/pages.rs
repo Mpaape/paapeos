@@ -213,6 +213,9 @@ pub(crate) async fn place_screen(
             },
         );
     }
+    if let Target::Updates = target {
+        return Some((StatusCode::OK, state.service.updates_screen(tx).await));
+    }
     if let Target::Trust = target {
         return Some((StatusCode::OK, state.service.trust_screen(tx, None).await));
     }

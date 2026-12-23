@@ -763,6 +763,9 @@ pub enum Target {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<String>,
     },
+    /// The updates of the lab: what is old or vulnerable and what is
+    /// planned for it (ADR 34).
+    Updates,
     /// The outbox of communications (ADR 18, 32): every delivery, by state.
     Outbox {
         /// Only deliveries in this state (`pending`, `dead`...); every one

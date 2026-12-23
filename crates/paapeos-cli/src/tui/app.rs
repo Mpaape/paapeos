@@ -297,6 +297,7 @@ fn place_command(target: &Target) -> String {
         }
     };
     match target {
+        Target::Updates => "paapeos updates".to_string(),
         Target::Conversation {
             inbox,
             conversation,

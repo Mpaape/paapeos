@@ -264,8 +264,11 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
             tone: Tone::Empty,
             text: tx.t("updates.not_scanned_hint"),
             detail: None,
-            code: Some("paapeos updates scan".to_string()),
+            code: None,
         });
+        if acting {
+            blocks.push(scan_button(tx));
+        }
         blocks.extend(index_blocks(tx, overview));
         return blocks;
     }
@@ -413,9 +416,23 @@ pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> V
     }
     blocks.extend(index_blocks(tx, overview));
     if acting {
+        blocks.push(scan_button(tx));
         blocks.push(schedule_form(tx, overview));
     }
     blocks
+}
+
+/// "Look now": asks the sources at once, then shows the updates again.
+fn scan_button(tx: &Texts<'_>) -> Block {
+    Block::Table {
+        title: String::new(),
+        note: None,
+        columns: vec![Column::text(tx.t("updates.col.action"))],
+        rows: vec![vec![Cell::Command {
+            label: tx.t("updates.action.scan"),
+            command: call("updates_scan", json!({})).then(Target::Updates),
+        }]],
+    }
 }
 
 /// Who vouches for an index: its signer, or nobody, and then it says so.
@@ -1276,6 +1293,40 @@ mod tests {
             } => (headline, health),
             other => panic!("the sentence comes first: {other:?}"),
         }
+    }
+
+    #[test]
+    fn who_may_act_looks_now_and_comes_back_to_the_updates() {
+        let i18n = I18n::load().unwrap();
+        let overview = Overview {
+            enabled: true,
+            ..Overview::default()
+        };
+        let looks = |role| {
+            let caller = paapeos_core::model::Principal {
+                name: "ana".into(),
+                role,
+            };
+            let tx = Texts {
+                i18n: &i18n,
+                lang: Lang::En,
+                site: "Home lab",
+                adapters: &[],
+                caller: Some(&caller),
+                asker: &paapeos_core::people::NOBODY,
+            };
+            updates_blocks(&tx, &Ok(overview.clone()))
+                .iter()
+                .any(|block| {
+                    matches!(block, Block::Table { rows, .. } if rows.iter().flatten().any(|cell| matches!(
+                        cell,
+                        Cell::Command { command: Command::Call { action, then: Some(then), .. }, .. }
+                            if action == "updates_scan" && **then == Target::Updates
+                    )))
+                })
+        };
+        assert!(looks(paapeos_core::model::Role::Operator));
+        assert!(!looks(paapeos_core::model::Role::Viewer));
     }
 
     #[test]
