@@ -140,7 +140,7 @@ Two more settings are written into the page the same way, and `pack-android`
 takes them too:
 
 - `--lang pt` (`en`, `es` or `pt`): the language the application speaks.
-  Without it the application speaks the television's own language when it is
+  `PAAPEOS_LANG` counts too. Without either the application speaks the television's own language when it is
   one of the three, else English. In a browser, `?lang=es` does the same.
 - `--name "Living room"`: what the television is called. It asks to be
   approved under that name and is listed by it under Devices. Without it the

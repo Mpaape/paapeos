@@ -703,7 +703,8 @@ written into the package's copy of the page, and the manifest lets the
 application reach those origins and no other. `--stream-app` is the id of the
 application this television plays a gaming computer's stream with
 ([the games](../how-to/try-the-tv-prototype.md#games)). `--lang` is the language
-the application speaks (`en`, `es` or `pt`; without it, the television's own),
+the application speaks (`en`, `es` or `pt`, also taken from `PAAPEOS_LANG`;
+without either, the television's own),
 and `--name` what the television is called, such as the room it is in: it asks
 for approval under that name, else under its model. `--package-id` sets the
 television's name for it (ten letters or digits). The same files give the
