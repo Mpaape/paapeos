@@ -9,7 +9,7 @@ use crate::{
     Attention, AttentionKind, Code, Infra, MachineLearning, Media, MediaSource, ModelSource,
     Monitoring, Network, Overview, Storage, Vault,
 };
-use paapeos_core::media_requests::{Followed, Kind as RequestKind};
+use paapeos_core::media_requests::{Followed, Kind as RequestKind, Progress};
 use paapeos_core::model::{
     Agent, App, AppSource, Check, Disk, DnsOutcome, Downloads, Health, Indexers, IngressRoute,
     Jobs, LoadBalancer, Machine, ModelTransfer, ModelTransferState, Module, Pool, Principal,
@@ -686,6 +686,9 @@ fn requests_block(
         &source.data,
         tx.hint_for(Capability::Requests),
         |title, listed| {
+            // Followed are the newest of all the managers together: a manager
+            // with none among them still lists what waits.
+            let followed = followed.filter(|own| !own.is_empty() || listed.items.is_empty());
             if followed.map_or(listed.items.is_empty(), <[Followed]>::is_empty) {
                 return tx.note(title, Tone::Good, "media.no_requests");
             }
@@ -703,8 +706,13 @@ fn requests_block(
             let rows = match followed {
                 Some(followed) => {
                     columns.insert(2, Column::text(tx.t("requests.state_column")));
-                    followed
+                    // What waits for approval first: the note counts it.
+                    let (waiting, others): (Vec<_>, Vec<_>) = followed
                         .iter()
+                        .partition(|item| item.state == Progress::Asked);
+                    waiting
+                        .into_iter()
+                        .chain(others)
                         .take(REQUESTS_SHOWN)
                         .map(|item| {
                             let target = item.open.as_ref().map_or(Target::MediaRequests, |open| {
@@ -2602,6 +2610,65 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn the_requests_that_wait_for_approval_are_listed_whatever_else_is_followed() {
+        use paapeos_core::model::MediaRequest;
+        let data = Media {
+            servers: Vec::new(),
+            downloads: Vec::new(),
+            wanted: Vec::new(),
+            requests: vec![MediaSource {
+                name: "Requests".to_string(),
+                data: Section::Ready(Requests {
+                    items: vec![MediaRequest {
+                        title: "Waiting".to_string(),
+                        kind: "movie".to_string(),
+                        requested_by: None,
+                        requested_at: None,
+                    }],
+                    pending: 1,
+                }),
+            }],
+            indexers: Vec::new(),
+            subtitles: Vec::new(),
+        };
+        let one = |title: &str, state| Followed {
+            id: format!("asks/{title}"),
+            source: "asks".into(),
+            kind: RequestKind::Movie,
+            title: title.into(),
+            year: String::new(),
+            state,
+            percent: None,
+            eta_secs: None,
+            reason: None,
+            detail: None,
+            asked_by: None,
+            asked_at: None,
+            tmdb: None,
+            tvdb: None,
+            open: None,
+            picture: None,
+        };
+        // Older than a full list of others, it is still there, and first.
+        let mut followed: Vec<Followed> = (0..REQUESTS_SHOWN)
+            .map(|index| one(&format!("Arrived {index}"), Progress::Available))
+            .collect();
+        followed.push(one("Waiting", Progress::Asked));
+        // With none of its own among the newest, the manager's list is shown.
+        for followed in [followed, Vec::new()] {
+            let screen = with(Lang::En, &[], |tx| {
+                media(tx, &data, &[Some(followed.clone())])
+            });
+            let Some(Block::Table { rows, .. }) = screen.blocks.first() else {
+                panic!("{:?}", screen.blocks);
+            };
+            assert!(rows.len() <= REQUESTS_SHOWN);
+            let first = serde_json::to_string(&rows[0][0]).unwrap();
+            assert!(first.contains("\"Waiting\""), "{first}");
+        }
     }
 
     #[test]
