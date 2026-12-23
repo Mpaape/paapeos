@@ -928,7 +928,7 @@ pub fn native() -> Vec<ActionSpec> {
             ..Native::own(
                 MEDIA_REQUEST_CANCEL,
                 "Take a request back",
-                "Take back a request for a film or a series, only one that media_requests gives with can_cancel. Only who asked for it, or an operator, and only while nothing of it arrived. Nothing already downloaded is deleted, and what a download manager already started may still arrive. Audited and limited.",
+                "Take back a request for a film or a series, only one that media_requests gives with can_cancel. Only who asked for it, or an operator, and only while nothing of it arrived. Nothing already downloaded is deleted, and the title may still arrive if a media manager was already told of it. Audited and limited.",
             )
         }
         .spec(),

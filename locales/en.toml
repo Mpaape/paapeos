@@ -837,7 +837,7 @@
 "media.ask.audit_failed" = "The audit log could not be written. Look at what was asked before asking again."
 "media.ask.with_subtitle" = "A subtitle in {language} is searched for when it arrives."
 "media.ask.language" = "Nothing was asked: no subtitle is offered in this language. Choose another, or ask without one."
-"media.cancel.done" = "Request cancelled. What was already downloaded was not deleted, and a download already started may still arrive."
+"media.cancel.done" = "Request cancelled. What was already downloaded was not deleted, and the title may still arrive if a media manager was already told of it."
 "media.cancel.unconfirmed" = "Nothing was cancelled: confirm the request first (confirm: true)."
 "media.cancel.unknown" = "You have no request with this id."
 "media.cancel.finished" = "It is too late to cancel: part of it arrived already, or it was refused."

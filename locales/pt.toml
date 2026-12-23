@@ -837,7 +837,7 @@
 "media.ask.audit_failed" = "Não foi possível escrever o registro de auditoria. Veja o que foi pedido antes de pedir de novo."
 "media.ask.with_subtitle" = "Quando chegar, uma legenda em {language} será procurada."
 "media.ask.language" = "Nada foi pedido: não há legendas neste idioma. Escolha outro ou peça sem legenda."
-"media.cancel.done" = "Pedido cancelado. O que já foi baixado não foi apagado, e um download já começado ainda pode chegar."
+"media.cancel.done" = "Pedido cancelado. O que já foi baixado não foi apagado, e o título ainda pode chegar se um gerenciador de mídia já o estava procurando."
 "media.cancel.unconfirmed" = "Nada foi cancelado: confirme antes o pedido (confirm: true)."
 "media.cancel.unknown" = "Você não tem nenhum pedido com este id."
 "media.cancel.finished" = "Não dá mais para cancelar: uma parte já chegou, ou o pedido foi recusado."

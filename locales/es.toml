@@ -837,7 +837,7 @@
 "media.ask.audit_failed" = "No se pudo escribir el registro de auditoría. Mira lo pedido antes de volver a pedir."
 "media.ask.with_subtitle" = "Cuando llegue se buscará un subtítulo en {language}."
 "media.ask.language" = "No se pidió nada: no se ofrecen subtítulos en este idioma. Elige otro o pide sin subtítulo."
-"media.cancel.done" = "Pedido cancelado. Lo que ya se descargó no se borró, y una descarga ya empezada aún puede llegar."
+"media.cancel.done" = "Pedido cancelado. Lo que ya se descargó no se borró, y el título aún puede llegar si un gestor de medios ya lo estaba buscando."
 "media.cancel.unconfirmed" = "No se canceló nada: confirma antes el pedido (confirm: true)."
 "media.cancel.unknown" = "No tienes ningún pedido con este id."
 "media.cancel.finished" = "Ya no se puede cancelar: una parte ya llegó, o el pedido fue rechazado."
