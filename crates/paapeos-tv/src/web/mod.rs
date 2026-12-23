@@ -990,15 +990,16 @@ async fn load_media(shown: u32, server: String, target: MediaTarget, credential:
         watch::hand_over(shown, server, target, credential).await;
         return;
     }
-    if let MediaTarget::Here { title, .. } = &target {
+    if let MediaTarget::Here { title, begun, .. } = &target {
         let title = title.clone();
+        let goes_on = watch::goes_on(*begun);
         let answer = match media::ticket(&server, &target, credential.as_deref()).await {
             Ok(ticket) => media::start(&server, ticket, shown)
                 .await
                 .map_err(net::Failure::Unreadable),
             Err(failure) => Err(failure),
         };
-        open_film(shown, &server, &title, answer);
+        open_film(shown, &server, &title, goes_on, answer);
         return;
     }
     let answer = media::browse(&server, &target, credential.as_deref()).await;
@@ -1034,8 +1035,15 @@ async fn load_media(shown: u32, server: String, target: MediaTarget, credential:
 }
 
 /// Shows a film that began, with its controls over it, or goes back to the
-/// page it was chosen from and says there why it did not.
-fn open_film(shown: u32, server: &str, title: &str, answer: Result<Vec<Band>, net::Failure>) {
+/// page it was chosen from and says there why it did not. One that was begun
+/// goes on by `goes_on` milliseconds, to the point reached.
+fn open_film(
+    shown: u32,
+    server: &str,
+    title: &str,
+    goes_on: Option<i32>,
+    answer: Result<Vec<Band>, net::Failure>,
+) {
     enum Next {
         Nothing,
         Play,
@@ -1071,6 +1079,11 @@ fn open_film(shown: u32, server: &str, title: &str, answer: Result<Vec<Band>, ne
     });
     match next {
         Some(Next::Play) => {
+            // A player that refuses plays it from the beginning, which can be
+            // seen: nothing is said.
+            if let Some(by) = goes_on {
+                let _ = media::control(Control::Jump(by));
+            }
             media::mark_current();
             media::follow(shown);
         }

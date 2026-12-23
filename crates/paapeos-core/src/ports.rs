@@ -420,6 +420,12 @@ pub trait MediaProvider: Send + Sync {
         Vec::new()
     }
 
+    /// What that application is called on a device, by its own name and not
+    /// the one the house gave the service. `None` when it is not known.
+    fn application(&self) -> Option<String> {
+        None
+    }
+
     /// The address of the page of the title `item` in the source's own web
     /// application, for a person's browser. `None` when no address for people
     /// is known: it is never the one paapeOS reaches the source at.

@@ -118,10 +118,12 @@ players there now and the application to open on each kind of device:
 { "sources": [ { "id": "films", "name": "Films", "error": null,
   "players": [ { "id": "p1", "name": "Living room", "product": "Player for TV",
                  "platform": "tizen", "controllable": true } ],
-  "apps": [ { "platform": "tizen", "id": "<application id>" } ] } ] }
+  "apps": [ { "platform": "tizen", "id": "<application id>" } ],
+  "application": "Player" } ] }
 ```
 
-`platform` is `tizen`, `android-tv`, `android`, `webos` or `desktop`, and
+`application` is what the application is called on a device, whatever the
+house calls the source; absent when the source does not say. `platform` is `tizen`, `android-tv`, `android`, `webos` or `desktop`, and
 absent when the source does not say.
 
 `POST /api/v1/media/catalog/{source}/watch` asks for a title:
@@ -160,7 +162,7 @@ A newer request for the same device replaces one that still waits.
 asked, on the device that asked; anybody else gets `404`:
 
 ```json
-{ "state": "open", "player": null, "reason": "several", "players": [ ] }
+{ "state": "open", "player": null, "reason": "several", "players": [ ], "resume": true }
 ```
 
 | `state` | Means |
@@ -172,7 +174,7 @@ asked, on the device that asked; anybody else gets `404`:
 
 `player` is the one the title was sent to (`id`, `name` and the application's
 `product`), in every state once there is one: only `playing` says that it
-plays.
+plays. `resume` is what was asked, so that trying again asks the same.
 
 Every attempt is limited and audited as `media.watch`, with ids and no title.
 Watches are kept in memory for ten minutes, 64 at most. `422` is a request

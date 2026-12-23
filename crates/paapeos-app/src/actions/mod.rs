@@ -1306,11 +1306,12 @@ impl Service {
     ) -> Result<Ran, Refused> {
         use crate::media_watch::operation_state;
         let (source, request) = read::<WatchArguments>(&arguments)?.parts();
+        let resume = request.resume;
         let answer = self
             .media_watch(asker, None, &source, request)
             .await
             .map_err(|error| self.watch_error(error))?;
-        let status = answer.status();
+        let status = answer.status(resume);
         Ok(Ran {
             state: operation_state(&status),
             detail: Some(status.sentence(Lang::parse(lang).unwrap_or(Lang::En))),

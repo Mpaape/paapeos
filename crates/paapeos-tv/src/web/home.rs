@@ -53,7 +53,7 @@ async fn load(shown: u32, server: &str, credential: Option<&str>) -> bool {
     }
     let offered = (follow::offered(), games::offered());
     let asked = follow::home_row(shown, server, credential).await;
-    let (played, playing) = games::home_rows(server, credential).await;
+    let (played, playing) = games::home_rows(shown, server, credential).await;
     if returning
         || asked.is_some()
         || played.is_some()
@@ -125,7 +125,7 @@ async fn from_catalogue(shown: u32, server: &str, credential: Option<&str>) {
         bands.push(catalog::nothing_to_watch(refused, tr()));
     }
     let asked = follow::home_row(shown, server, credential).await;
-    let (played, playing) = games::home_rows(server, credential).await;
+    let (played, playing) = games::home_rows(shown, server, credential).await;
     bands.extend(played.into_iter().chain(asked).chain(playing));
     with(|app| {
         if app.shown == shown {

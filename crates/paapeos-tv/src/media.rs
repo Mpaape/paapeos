@@ -29,6 +29,10 @@ pub enum Target {
         item: String,
         /// Display name.
         title: String,
+        /// Whether it is an episode, which the screens about it say.
+        episode: bool,
+        /// The point reached, in seconds, of one begun and not finished.
+        begun: Option<u64>,
     },
     /// A film played by the player inside paapeOS.
     Here {
@@ -40,6 +44,8 @@ pub enum Target {
         item: String,
         /// Display name.
         title: String,
+        /// The point reached, in seconds, of one begun and not finished.
+        begun: Option<u64>,
     },
 }
 

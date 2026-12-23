@@ -182,6 +182,9 @@ pub(super) async fn browse(
                             library: library.clone(),
                             item: film.id,
                             title: film.title,
+                            // This list does not say.
+                            episode: false,
+                            begun: None,
                         }),
                     );
                     tile.eyebrow = film.year.map(|v| v.to_string());

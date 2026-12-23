@@ -58,13 +58,14 @@ pub struct TitleView {
 }
 
 /// Where the card of a library of the media screen leads: its titles, when
-/// the server has a catalogue that holds it.
+/// the server has a catalogue that holds it. It is found by its id, and by its
+/// name only when the server gives none.
 pub(super) fn library_target(server: &MediaServer, library: &Library) -> Option<Target> {
     let catalog = server.catalog.as_ref()?;
-    let found = catalog
-        .libraries
-        .iter()
-        .find(|known| known.title == library.title)?;
+    let found = catalog.libraries.iter().find(|known| match &library.id {
+        Some(id) => known.id == *id,
+        None => known.title == library.title,
+    })?;
     Some(Target::MediaLibrary {
         source: catalog.id.clone(),
         library: found.id.clone(),

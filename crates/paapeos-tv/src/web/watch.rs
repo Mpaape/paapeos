@@ -12,7 +12,7 @@ use crate::media::Target;
 use crate::nav::Back;
 use crate::page::{Item, Part, Row, Shape};
 use crate::watch::{
-    self as rules, Catalogue, Inside, Mark, Memory, Plan, Players, Screen, State, Status, Why,
+    self as rules, Catalogue, Film, Inside, Mark, Memory, Plan, Players, Screen, State, Status, Why,
 };
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::closure::Closure;
@@ -36,6 +36,12 @@ const SAID_MS: i32 = 8_000;
 enum Choice {
     /// This television is that player.
     Player(String),
+    /// It is none of the players there are.
+    NoneOfThese,
+    /// The player the film plays on is another television.
+    NotThis,
+    /// Bring the application to the front again.
+    Open,
     Here,
     Return,
 }
@@ -47,10 +53,14 @@ struct Handed {
     shown: u32,
     server: String,
     source: String,
-    title: String,
+    film: Film,
     credential: Option<String>,
     /// The application's name.
     application: String,
+    /// What it was opened by.
+    launched: String,
+    /// The person said that no player there is this television.
+    none_of_these: bool,
 }
 
 thread_local! {
@@ -136,10 +146,10 @@ fn inside(server: &str) -> Inside {
 /// Play here, where that can be, and Return; Return first where the film
 /// already plays, or did, so that the centre key does not start it twice.
 fn ways(app: &App, playing: bool) -> (String, Vec<(Choice, Item)>) {
-    let mut ways = vec![button(Choice::Return, tr().return_word)];
+    let mut ways = vec![button(Choice::Return, tr().back_to_the_title)];
     let server = app.settings.server.as_deref().unwrap_or_default();
     if inside(server) == Inside::Ready {
-        let here = button(Choice::Here, tr().play_here);
+        let here = button(Choice::Here, tr().watch_in_paapeos);
         ways.insert(0, here);
     }
     if playing {
@@ -159,6 +169,7 @@ fn going(heading: String, title: &str, steps: Vec<(Mark, String)>) -> Screen {
         title: title.to_owned(),
         steps,
         leave: leave(),
+        ..Screen::default()
     }
 }
 
@@ -177,6 +188,11 @@ fn told(app: &mut App, heading: String, title: &str, playing: bool) {
 /// beginning, or from the point reached.
 pub(super) fn chosen_afresh(afresh: bool) {
     AFRESH.with(|slot| slot.set(afresh));
+}
+
+/// How far on a film that plays inside paapeOS goes, as it was chosen.
+pub(super) fn goes_on(begun: Option<u64>) -> Option<i32> {
+    rules::goes_on(begun, AFRESH.with(Cell::get))
 }
 
 /// The first thing the place shows, before anything is known.
@@ -261,6 +277,8 @@ fn play_here(shown: u32, server: &str, reason: Option<(Why, String)>) {
             library,
             item,
             title,
+            begun,
+            ..
         }) = app.history.current().clone()
         else {
             return false;
@@ -273,6 +291,7 @@ fn play_here(shown: u32, server: &str, reason: Option<(Why, String)>) {
             library,
             item,
             title,
+            begun,
         };
         app.history.open(Place::Media(here), left_at);
         REASON.with(|slot| *slot.borrow_mut() = reason);
@@ -306,7 +325,45 @@ pub(super) fn choose(at: Position) {
                 super::show();
             }
         }
+        Choice::NoneOfThese => {
+            let handed = HANDED.with(|handed| {
+                let mut handed = handed.borrow_mut();
+                let handed = handed.as_mut()?;
+                handed.none_of_these = true;
+                Some(handed.clone())
+            });
+            if let Some(handed) = handed {
+                with(|app| did_not_start(app, &handed));
+            }
+        }
+        // Asked again, without a player to name: the server asks which.
+        Choice::NotThis => {
+            if let Some(handed) = HANDED.with(|handed| handed.borrow().clone()) {
+                forget(&handed.server, &handed.source);
+                super::show();
+            }
+        }
+        Choice::Open => {
+            if let Some(handed) = HANDED.with(|handed| handed.borrow().clone()) {
+                spawn_local(open_again(handed));
+            }
+        }
     }
+}
+
+/// Opens the application and asks nothing of the server.
+async fn open_again(handed: Handed) {
+    let said = match launch(&handed.launched).await {
+        Ok(()) => String::new(),
+        Err(_) => tr()
+            .open_it_yourself
+            .replace("{application}", &handed.application),
+    };
+    with(|app| {
+        if app.shown == handed.shown {
+            app.say(&said);
+        }
+    });
 }
 
 fn remember(server: &str, source: &str, player: &str) {
@@ -445,6 +502,8 @@ pub(super) async fn hand_over(
         source,
         item,
         title,
+        episode,
+        begun,
         ..
     } = target
     else {
@@ -494,7 +553,7 @@ pub(super) async fn hand_over(
     let Some(platform) = platform else {
         return;
     };
-    let heading = rules::words(State::Waiting, None, &application, tr());
+    let heading = rules::opening(&application, tr());
     let open = tr()
         .opening_application
         .replace("{application}", &application);
@@ -539,13 +598,19 @@ pub(super) async fn hand_over(
         shown,
         server,
         source,
-        title,
+        film: Film {
+            title,
+            episode,
+            begun,
+        },
         credential,
         application,
+        launched: id,
+        none_of_these: false,
     };
     HANDED.with(|slot| *slot.borrow_mut() = Some(handed.clone()));
     let looking = LOOKING.with(Cell::get);
-    let opened = launch(&id).await;
+    let opened = launch(&handed.launched).await;
     // The person left, or the page already came back and said more.
     if !current(shown) || LOOKING.with(Cell::get) != looking {
         return;
@@ -559,7 +624,7 @@ pub(super) async fn hand_over(
             (Mark::Done, opened_words(&handed.application)),
             (Mark::Doing, tr().starting.to_owned()),
         ];
-        let mut screen = going(heading, &handed.title, steps);
+        let mut screen = going(heading, &handed.film.title, steps);
         screen.leave = String::new();
         let ways = ways(app, false);
         draw(app, &screen, vec![ways]);
@@ -619,7 +684,7 @@ async fn what_happened(handed: Handed, looking: u32) {
             // the film was chosen from comes back.
             Err(net::Failure::Status(404, _)) => return super::back(),
             Err(failure) => {
-                return unanswered(handed.shown, &handed.server, &handed.title, &failure)
+                return unanswered(handed.shown, &handed.server, &handed.film.title, &failure)
             }
         };
         if status.state != State::Waiting || turn + 1 == LOOKS {
@@ -632,8 +697,8 @@ async fn what_happened(handed: Handed, looking: u32) {
                     (Mark::Done, opened_words(&handed.application)),
                     (Mark::Doing, tr().starting.to_owned()),
                 ];
-                let heading = rules::words(State::Waiting, None, &handed.application, tr());
-                let mut screen = going(heading, &handed.title, steps);
+                let heading = rules::opening(&handed.application, tr());
+                let mut screen = going(heading, &handed.film.title, steps);
                 screen.leave = String::new();
                 let ways = ways(app, false);
                 draw(app, &screen, vec![ways]);
@@ -647,12 +712,11 @@ async fn what_happened(handed: Handed, looking: u32) {
 }
 
 fn say_what_happened(app: &mut App, handed: &Handed, status: &Status) {
-    // A server still looking after all that time found nobody.
-    let state = match status.state {
-        State::Waiting => State::Open,
-        state => state,
-    };
-    match rules::memory(state, status.reason.as_deref()) {
+    // The server still asks which player it is; the person has answered.
+    if handed.none_of_these && status.several() {
+        return did_not_start(app, handed);
+    }
+    match rules::memory(status.state, status.reason.as_deref()) {
         Memory::Remember => {
             if let Some(player) = &status.player {
                 remember(&handed.server, &handed.source, &player.id);
@@ -661,28 +725,61 @@ fn say_what_happened(app: &mut App, handed: &Handed, status: &Status) {
         Memory::Forget => forget(&handed.server, &handed.source),
         Memory::Keep => {}
     }
-    let heading = rules::words(state, status.reason.as_deref(), &handed.application, tr());
-    if !status.several() {
-        told(app, heading, &handed.title, state == State::Playing);
-        return;
+    match status.state {
+        _ if status.several() => ask_which(app, handed, status),
+        // A server still looking after all that time found nobody.
+        State::Open | State::Waiting => did_not_start(app, handed),
+        State::Playing | State::Failed => {
+            let playing = status.state == State::Playing;
+            let (title, mut row) = ways(app, playing);
+            // Named, so that another room's television is noticed.
+            if playing && status.player.is_some() {
+                row.insert(1, button(Choice::NotThis, tr().not_this_television));
+            }
+            let screen = outcome(handed, status);
+            draw(app, &screen, vec![(title, row)]);
+        }
     }
-    let screen = Screen {
-        heading,
-        title: handed.title.clone(),
-        ..Screen::default()
-    };
-    let players = status
-        .players
-        .iter()
-        .map(|player| {
+}
+
+fn outcome(handed: &Handed, status: &Status) -> Screen {
+    rules::outcome(status, &handed.film, &handed.application, tr())
+}
+
+/// The application is open and the film did not start: what to look for
+/// there, and the way there first.
+fn did_not_start(app: &mut App, handed: &Handed) {
+    let screen = outcome(handed, &Status::unstarted());
+    let (title, mut row) = ways(app, false);
+    let open = tr()
+        .open_the_application
+        .replace("{application}", &handed.application);
+    row.insert(0, button(Choice::Open, &open));
+    draw(app, &screen, vec![(title, row)]);
+}
+
+/// Asks which player is this television, or whether the only one is.
+fn ask_which(app: &mut App, handed: &Handed, status: &Status) {
+    let screen = outcome(handed, status);
+    let rows = if let [one] = status.players.as_slice() {
+        vec![vec![
+            button(Choice::Player(one.id.clone()), tr().yes),
+            button(Choice::NoneOfThese, tr().no),
+        ]]
+    } else {
+        let players = status.players.iter().map(|player| {
             let item = Item {
                 title: player.name.clone(),
                 subtitle: player.product.clone(),
                 ..Item::default()
             };
             (Choice::Player(player.id.clone()), item)
-        })
-        .collect();
-    let ways = ways(app, false);
-    draw(app, &screen, vec![(String::new(), players), ways]);
+        });
+        vec![
+            players.collect(),
+            vec![button(Choice::NoneOfThese, tr().none_of_these)],
+        ]
+    };
+    let rows = rows.into_iter().map(|row| (String::new(), row)).collect();
+    draw(app, &screen, rows);
 }

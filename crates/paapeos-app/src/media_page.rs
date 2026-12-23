@@ -333,6 +333,7 @@ impl Service {
         Some(Watching {
             title: title.clone(),
             source: provider.name(),
+            application: provider.application(),
             players,
             latest: self.media_watch_latest(asker, source, &title.id),
         })

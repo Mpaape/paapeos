@@ -30,6 +30,7 @@ async fn players_say_their_platform_and_whether_they_take_commands() {
     for app in server.media.player_apps() {
         assert!(PLATFORMS.contains(&app.platform.as_str()));
     }
+    assert_eq!(server.media.application().as_deref(), Some("Jellyfin"));
 }
 
 #[test]
