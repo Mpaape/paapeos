@@ -125,6 +125,28 @@ async fn jellyfin() {
         .await;
     assert!(matches!(none, Err(ProviderError::NotFound(_))), "{none:?}");
 
+    // By name, films and series; by id, only the title that holds it.
+    let mut found = media.catalog_search("Paper", 20).await.expect("the search");
+    found.sort_by(|a, b| a.title.cmp(&b.title));
+    assert_eq!(names(&found), ["Paper Boat", "Paper Boats", "Paper Kites"]);
+    assert_eq!(found[0].ids.tmdb, Some(603));
+    for (title, tmdb, tvdb, expected) in [
+        ("Paper Boat", Some(603), None, Some(&film.id)),
+        ("Paper Boat", Some(604), None, None),
+        ("Paper Boats", None, Some(12345), Some(&series.title.id)),
+        ("Paper Kites", None, Some(12345), None),
+    ] {
+        let opens = media.catalog_find(title, tmdb, tvdb).await.expect("asked");
+        assert_eq!(opens.as_ref(), expected, "{title} {tmdb:?} {tvdb:?}");
+    }
+    // Who may not see the series finds none, though the key sees everything.
+    let others = entry("[services.options]\nuser = \"bo\"\n");
+    let other = &others.media[0];
+    let theirs = other.catalog_search("Paper", 20).await.expect("the search");
+    assert_eq!(names(&theirs), ["Paper Boat"]);
+    let hidden = other.catalog_find("Paper Boats", None, Some(12345)).await;
+    assert_eq!(hidden.expect("asked"), None);
+
     // The player is listed, and told; this program's own session is not one.
     let players = media.players().await.expect("the players");
     let seen: Vec<_> = players
@@ -147,6 +169,8 @@ async fn jellyfin() {
         let id = command["ItemIds"][0].as_str().unwrap().replace('-', "");
         assert_eq!(&id, item);
     }
+    // The command was taken and nothing reported it plays.
+    assert!(!media.plays(tv, &film.id).await.expect("the sessions"));
     let gone = media
         .play_on("0123456789abcdef0123456789abcdef", &film.id, false)
         .await;

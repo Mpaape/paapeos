@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Jellyfin with clips made here and no metadata provider: a film with a
-# poster, a series of two seasons, one watched and one begun, a series nobody
-# began, two people, and a player: a session with an open connection that
-# writes down what it is told to play.
+# poster and a TMDB id, a series of two seasons, one watched and one begun, a
+# series nobody began, two people, one of whom sees only the films, and a
+# player: a session with an open connection that writes down what it is told
+# to play.
 . "$(dirname "$0")/../_lib/common.sh"
 
 url=http://127.0.0.1:18097
@@ -28,6 +29,8 @@ cp "$media/poster.jpg" "$film/poster.jpg"
 mv "$media/poster.jpg" "$boats/poster.jpg"
 echo '<tvshow><title>Paper Boats</title><plot>They float.</plot><tvdbid>12345</tvdbid><uniqueid type="tvdb">12345</uniqueid></tvshow>' \
   > "$boats/tvshow.nfo"
+echo '<movie><title>Paper Boat</title><year>2026</year><tmdbid>603</tmdbid><uniqueid type="tmdb">603</uniqueid></movie>' \
+  > "$film/movie.nfo"
 chmod -R a+rX "$media"
 
 docker run -d --name jellyfin -p 127.0.0.1:18097:8096 -v "$media:/media:ro" "$image"
@@ -54,6 +57,11 @@ library() { # <name> <directory> <kind>
 }
 library Films films movies
 library Shows shows tvshows
+# The second person may not see the series.
+bo=$(call GET /Users | jq -r '.[] | select(.Name == "bo") | .Id')
+films=$(call GET /Library/VirtualFolders | jq -r '.[] | select(.Name == "Films") | .ItemId')
+call POST "/Users/$bo/Policy" \
+  "$(call GET "/Users/$bo" | jq --arg films "$films" '.Policy | .EnableAllFolders = false | .EnabledFolders = [$films]')"
 call POST /Library/Refresh
 
 items() { call GET "/Items?recursive=true&includeItemTypes=$1"; }
