@@ -1,8 +1,8 @@
 //! A button of an app's own action, as the core keeps it.
 
-use paapeos_core::apps::{app_action_id, Manifest};
+use paapeos_core::apps::{app_action_id, ActionDeclaration, Manifest};
 use paapeos_core::presentation::ui::{Cell, Command};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::fmt;
 
 /// The manifest declares no action with this id.
@@ -82,19 +82,31 @@ pub fn button<K: Into<String>, V: Into<Value>>(
     action: &str,
     arguments: impl IntoIterator<Item = (K, V)>,
 ) -> Result<Cell, UndeclaredAction> {
+    let arguments = arguments
+        .into_iter()
+        .map(|(name, value)| (name.into(), value.into()))
+        .collect();
+    let (declared, command) = call(manifest, action, arguments)?;
+    Ok(Cell::Command {
+        label: declared.label.clone(),
+        command,
+    })
+}
+
+/// The call of `action` with these arguments, and its declaration.
+pub(crate) fn call<'a>(
+    manifest: &'a Manifest,
+    action: &str,
+    arguments: Map<String, Value>,
+) -> Result<(&'a ActionDeclaration, Command), UndeclaredAction> {
     let declared = manifest
         .action(action)
         .ok_or_else(|| UndeclaredAction(action.to_string()))?;
-    Ok(Cell::Command {
-        label: declared.label.clone(),
-        command: Command::Call {
-            action: app_action_id(manifest.app.id.as_str(), declared.id.as_str()),
-            arguments: arguments
-                .into_iter()
-                .map(|(name, value)| (name.into(), value.into()))
-                .collect(),
-            confirm: None,
-            then: None,
-        },
-    })
+    let command = Command::Call {
+        action: app_action_id(manifest.app.id.as_str(), declared.id.as_str()),
+        arguments,
+        confirm: None,
+        then: None,
+    };
+    Ok((declared, command))
 }

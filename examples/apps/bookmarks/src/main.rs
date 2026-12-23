@@ -2,9 +2,10 @@
 //! `paapeos-app-sdk` alone.
 //!
 //! It keeps a list of addresses in a JSON file, shows them as a table with a
-//! button to remove each and how many were added on each of the last 30 days,
-//! adds and removes them when paapeOS asks (after it checked and audited the
-//! request), reports each addition as an event, and answers search.
+//! button to remove each, a form to add one and how many were added on each
+//! of the last 30 days, adds and removes them when paapeOS asks (after it
+//! checked and audited the request), reports each addition as an event, and
+//! answers search.
 //!
 //! Configuration, from the environment:
 //!
@@ -17,8 +18,8 @@
 use paapeos_app_sdk::serde::{Deserialize, Serialize};
 use paapeos_app_sdk::ui::{Block, Cell, ChartStyle, Column, Series, Tone};
 use paapeos_app_sdk::{
-    button, serde_json, ActionAnswer, ActionRequest, App, AppError, Caller, EventLog, EventsAnswer,
-    Manifest, ScreenAnswer, SearchAnswer, SearchResult, Secret,
+    button, form, serde_json, ActionAnswer, ActionRequest, App, AppError, Caller, EventLog,
+    EventsAnswer, Manifest, ScreenAnswer, SearchAnswer, SearchResult, Secret,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -147,8 +148,17 @@ impl App for Bookmarks {
             return Err(AppError::NotFound);
         }
         let items = self.items().clone();
+        // paapeOS writes the fields from the parameters of the action, and
+        // keeps the form only for who may add one.
+        let title = say(
+            caller,
+            "Add a bookmark",
+            "Añadir un marcador",
+            "Adicionar um favorito",
+        );
+        let add = form(&self.manifest, "add", title, [("url", "https://")])?;
         if items.is_empty() {
-            return Ok(ScreenAnswer::new(vec![Block::Notice {
+            let empty = Block::Notice {
                 title: String::new(),
                 tone: Tone::Empty,
                 text: say(
@@ -159,7 +169,8 @@ impl App for Bookmarks {
                 ),
                 detail: None,
                 code: None,
-            }]));
+            };
+            return Ok(ScreenAnswer::new(vec![empty, add]));
         }
         // A button on every row, for whoever reads: paapeOS writes its label
         // and its question from the manifest, and keeps it only for who may
@@ -174,7 +185,7 @@ impl App for Bookmarks {
                 ])
             })
             .collect::<Result<_, AppError>>()?;
-        let mut blocks = vec![Block::Table {
+        let table = Block::Table {
             title: say(caller, "Addresses", "Direcciones", "Endereços"),
             note: None,
             columns: vec![
@@ -183,7 +194,8 @@ impl App for Bookmarks {
                 Column::text(""),
             ],
             rows,
-        }];
+        };
+        let mut blocks = vec![table, add];
         blocks.extend(added_per_day(&items, now(), caller));
         Ok(ScreenAnswer::new(blocks))
     }

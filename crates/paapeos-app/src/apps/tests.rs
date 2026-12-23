@@ -15,6 +15,7 @@ use paapeos_store::MemoryStore;
 use serde_json::json;
 
 mod buttons;
+mod forms;
 mod members;
 
 const LINK: &str = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/link.toml");

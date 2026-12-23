@@ -71,7 +71,7 @@ a new status.
 | [62](0062-the-house-around-the-players.md) | The house around the players: watching in the media server's own application | 2026-12-22 | Proposed |
 | [63](0063-what-is-told-without-being-looked-at.md) | What is told without being looked at: confirmed, remembered, and as loud as it is bad | 2026-12-23 | Proposed |
 | [64](0064-films-and-series-in-the-browser.md) | Films and series in the browser and the applications | 2026-12-22 | Proposed |
-| [65](0065-what-an-apps-screen-may-hold.md) | What an app's screen may hold: its own declared actions as buttons | 2026-12-23 | Proposed |
+| [65](0065-what-an-apps-screen-may-hold.md) | What an app's screen may hold: its own declared actions as buttons and forms | 2026-12-23 | Proposed |
 | [66](0066-modules-are-neutral-apis.md) | Modules are neutral APIs, and the open program behind one is data | 2026-12-23 | Proposed |
 | [67](0067-apps-live-in-repositories-of-their-own.md) | Apps live in repositories of their own | 2026-12-23 | Proposed |
 
