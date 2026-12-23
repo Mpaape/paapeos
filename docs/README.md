@@ -40,6 +40,7 @@ crate documentation.
 - [Connect an agent over MCP](how-to/connect-an-agent-mcp.md)
 - [Build an app served over HTTP](how-to/build-an-http-app.md)
 - [Write an app from zero](how-to/write-an-app-from-zero.md): in Rust, on the app SDK, outside this repository
+- [Publish an app from your own repository](how-to/publish-an-app-from-your-own-repository.md): tag, release, the app's index and installing from it
 - [Follow events and notifications](how-to/follow-events-and-notifications.md)
 - [Install or build the native Android client](how-to/install-android-client.md)
 - [Open videos in an application](how-to/open-videos-in-an-application.md) on the person's own device
