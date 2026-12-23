@@ -31,7 +31,8 @@ pub fn answer(path: &str) -> Option<String> {
         "catalog/films/title/luas-2" => {
             json!({"title": season(2, 8, 4), "next": episodes(2)[4], "children": episodes(2)})
         }
-        "catalog/films/pictures" => pictures(query),
+        "catalog/films/pictures" => pictures(query, str::to_owned),
+        "catalog/asks/pictures" => pictures(query, manager_file),
         _ => return None,
     };
     Some(answer.to_string())
@@ -165,7 +166,8 @@ pub fn followed(arrived: bool) -> String {
         json!({"id": format!("asks/{id}"), "source": "asks", "kind": "movie", "title": title,
                "year": "2021", "state": state, "percent": null, "eta_secs": null,
                "reason": null, "detail": null, "asked_by": "ana",
-               "asked_at": "2026-12-20T18:00:00Z", "tmdb": null, "tvdb": null, "open": null})
+               "asked_at": "2026-12-20T18:00:00Z", "tmdb": null, "tvdb": null, "open": null,
+               "picture": wanted(&format!("movie-{id}"))})
     };
     let mut film = asked("1", "Quilômetro 94", "downloading");
     if arrived {
@@ -205,10 +207,32 @@ pub fn subtitles(found: bool) -> String {
     .to_string()
 }
 
+/// Where the server serves the poster of a title the house does not have.
+fn wanted(item: &str) -> String {
+    format!("/api/v1/media/requests/asks/picture/{item}?kind=poster&width=320")
+}
+
+/// The file of a title of the request manager. The best answer and the title
+/// that is stuck have theirs; of `tv-3` the manager serves none.
+fn manager_file(item: &str) -> String {
+    match item {
+        "movie-1" => "km94",
+        "movie-2" => "farol",
+        "movie-3" | "tv-1" => "nuvens",
+        "tv-2" => "luas",
+        "tv-4" => "raposa",
+        "tv-5" => "trem",
+        "tv-6" => "satelite",
+        _ => "none",
+    }
+    .to_owned()
+}
+
 /// What a search for a title answers.
 pub fn search() -> String {
     let entry = |id: u64, title: &str, state: &str| {
         json!({"id": id, "kind": "tv", "title": title, "year": "2026", "state": state,
+               "picture": wanted(&format!("tv-{id}")),
                "open": null,
                "summary": "Letters that fall from the sky, and somebody who delivers them."})
     };
@@ -227,7 +251,8 @@ pub fn search() -> String {
 }
 
 /// The pictures asked for, as the server gives them: together, as text.
-fn pictures(query: &str) -> Value {
+/// `file` names the file of an item.
+fn pictures(query: &str, file: impl Fn(&str) -> String) -> Value {
     let value = |name: &str| {
         query
             .split('&')
@@ -238,7 +263,7 @@ fn pictures(query: &str) -> Value {
     let mut found = Vec::new();
     let mut missing = Vec::new();
     for item in value("items").split(',') {
-        match std::fs::read(here.join(format!("{item}.{}.webp", value("kind")))) {
+        match std::fs::read(here.join(format!("{}.{}.webp", file(item), value("kind")))) {
             Ok(bytes) => found.push(json!({
                 "item": item,
                 "type": "image/webp",

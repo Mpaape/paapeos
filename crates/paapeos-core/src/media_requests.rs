@@ -1,15 +1,85 @@
 //! Discover titles outside the library and request their acquisition.
 
 use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::str::FromStr;
 
 /// Kind of work in a request.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     /// A single film.
     Movie,
     /// A television series.
     Tv,
+}
+
+/// A title of a request manager, as its picture is asked for: `movie-603`.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::media_requests::{Kind, Wanted};
+///
+/// let wanted = Wanted { kind: Kind::Tv, id: 1399 };
+/// assert_eq!("tv-1399".parse(), Ok(wanted));
+/// assert_eq!(
+///     wanted.address("asks"),
+///     "/api/v1/media/requests/asks/picture/tv-1399?kind=poster&width=320"
+/// );
+/// for other in ["1399", "person-7", "tv-", "tv-0", "tv-+7", "tv-007", "tv-7/../8"] {
+///     assert!(other.parse::<Wanted>().is_err(), "{other}");
+/// }
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Wanted {
+    /// Film or series.
+    pub kind: Kind,
+    /// The request manager's identifier for this kind of work.
+    pub id: u64,
+}
+
+impl Wanted {
+    /// Where paapeOS serves its poster, at the width of a tile. `source` is a
+    /// service's identifier, a slug.
+    #[must_use]
+    pub fn address(self, source: &str) -> String {
+        format!("/api/v1/media/requests/{source}/picture/{self}?kind=poster&width=320")
+    }
+}
+
+impl fmt::Display for Wanted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let kind = match self.kind {
+            Kind::Movie => "movie",
+            Kind::Tv => "tv",
+        };
+        write!(f, "{kind}-{}", self.id)
+    }
+}
+
+/// The text names no title of a request manager.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("a title is movie-<id> or tv-<id>")]
+pub struct NotWanted;
+
+impl FromStr for Wanted {
+    type Err = NotWanted;
+
+    fn from_str(text: &str) -> Result<Wanted, NotWanted> {
+        let (kind, id) = text.split_once('-').ok_or(NotWanted)?;
+        let kind = match kind {
+            "movie" => Kind::Movie,
+            "tv" => Kind::Tv,
+            _ => return Err(NotWanted),
+        };
+        let id = id.parse().ok().filter(|id| *id > 0).ok_or(NotWanted)?;
+        let wanted = Wanted { kind, id };
+        // One title has one name, so it is kept and compared once.
+        (wanted.to_string() == text)
+            .then_some(wanted)
+            .ok_or(NotWanted)
+    }
 }
 
 /// Current availability, checked again at submission.
@@ -50,6 +120,12 @@ pub struct Match {
     /// What opens it, once some of it is available and a catalogue has it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub open: Option<Open>,
+    /// Whether the manager has a poster of it, as its adapter says.
+    #[serde(skip)]
+    pub poster: bool,
+    /// Where paapeOS serves that poster ([`Wanted::address`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
 }
 
 /// A selection the caller has confirmed.
@@ -160,6 +236,8 @@ pub struct Tracked {
     pub asked_by: Option<String>,
     /// When, in RFC 3339.
     pub asked_at: Option<String>,
+    /// Whether the manager has a poster of it.
+    pub poster: bool,
 }
 
 /// What a media manager's queue says of one title.
@@ -237,6 +315,9 @@ pub struct Followed {
     pub tvdb: Option<u64>,
     /// What opens it, once it is available and a catalogue has it.
     pub open: Option<Open>,
+    /// Where paapeOS serves its poster ([`Wanted::address`]), when the
+    /// manager has one.
+    pub picture: Option<String>,
 }
 
 /// A source that could not be read.

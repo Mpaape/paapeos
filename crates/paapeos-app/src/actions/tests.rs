@@ -715,3 +715,271 @@ async fn the_end_of_a_restart_is_audited_as_the_request_that_asked_for_it() {
     assert_eq!(end.via, Some(AuditVia::Cli));
     assert_eq!(end.reason.as_deref(), Some("new certificate"));
 }
+
+/// Asking for a title and for a subtitle.
+mod media_asks {
+    use super::*;
+    use paapeos_core::access::Subject;
+    use paapeos_core::media_requests::{Availability, Kind};
+    use paapeos_core::media_subtitles::{Asked, Subtitled, Work};
+    use paapeos_core::model::{Requests, Subtitles};
+    use paapeos_core::ports::{ProviderError, RequestProvider, SubtitleProvider};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::Semaphore;
+
+    /// A request manager that takes what it is asked, and counts.
+    #[derive(Default)]
+    struct Manager(AtomicUsize);
+
+    #[async_trait]
+    impl RequestProvider for Manager {
+        fn name(&self) -> String {
+            "Requests".into()
+        }
+        fn request_id(&self) -> Option<&str> {
+            Some("asks")
+        }
+        async fn requests(&self) -> ProviderResult<Requests> {
+            Err(ProviderError::Unsupported("none".into()))
+        }
+        async fn request_title(&self, _: Kind, _: u64) -> ProviderResult<Availability> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(Availability::Requested)
+        }
+        async fn title_name(&self, _: Kind, _: u64) -> ProviderResult<String> {
+            Ok("A Film".into())
+        }
+    }
+
+    /// A subtitle manager whose search ends when the test lets it.
+    struct Finder {
+        gate: Semaphore,
+        end: Asked,
+    }
+
+    #[async_trait]
+    impl SubtitleProvider for Finder {
+        fn name(&self) -> String {
+            "Subtitles".into()
+        }
+        async fn subtitles(&self) -> ProviderResult<Subtitles> {
+            Err(ProviderError::Unsupported("none".into()))
+        }
+        fn subtitle_id(&self) -> Option<&str> {
+            Some("subs")
+        }
+        async fn subtitles_of(&self, _: &Work) -> ProviderResult<Subtitled> {
+            Ok(Subtitled::default())
+        }
+        async fn ask_subtitle(&self, _: &Work, _: &str) -> ProviderResult<Asked> {
+            self.gate.acquire().await.unwrap().forget();
+            Ok(self.end)
+        }
+    }
+
+    fn house(
+        end: Asked,
+        audited: bool,
+    ) -> (Arc<Service>, Arc<Manager>, Arc<Finder>, Arc<MemoryStore>) {
+        let manager = Arc::new(Manager::default());
+        let finder = Arc::new(Finder {
+            gate: Semaphore::new(0),
+            end,
+        });
+        let store = Arc::new(MemoryStore::default());
+        let providers = Providers {
+            requests: vec![Sourced::new(
+                "asks",
+                manager.clone() as Arc<dyn RequestProvider>,
+            )],
+            subtitles: vec![Sourced::new(
+                "subs",
+                finder.clone() as Arc<dyn SubtitleProvider>,
+            )],
+            ..Providers::default()
+        };
+        let mut service = Service::new(providers, Vec::new(), Duration::from_millis(500))
+            .with_follow(Follow {
+                interval: Duration::from_millis(5),
+                deadline: Duration::from_secs(5),
+            })
+            .with_access(
+                toml::from_str(
+                    "[services.asks]\npeople = { sam = \"operate\", kim = \"read\" }\n\
+                     [services.subs]\npeople = { sam = \"operate\", kim = \"read\" }\n",
+                )
+                .unwrap(),
+            );
+        if audited {
+            service = service.with_audit(crate::audit::stamped(store.clone()));
+        }
+        (Arc::new(service), manager, finder, store)
+    }
+
+    fn view(service: &Arc<Service>, name: &str) -> (Arc<Service>, Asker) {
+        let who = person(name, Role::Member);
+        let view = service.viewed(&service.visible_to(&Subject::person(&who)));
+        (Arc::new(view), Asker::person(who))
+    }
+
+    fn arguments(value: serde_json::Value) -> CallRequest {
+        CallRequest {
+            arguments: value.as_object().cloned().unwrap(),
+            dry_run: false,
+        }
+    }
+
+    fn film() -> serde_json::Value {
+        json!({ "source": "asks", "kind": "movie", "id": 603, "confirm": true })
+    }
+
+    fn subtitle() -> serde_json::Value {
+        json!({ "source": "subs", "kind": "film", "imdb": "tt0133093", "language": "es", "confirm": true })
+    }
+
+    async fn audit(store: &MemoryStore) -> Vec<AuditEvent> {
+        let mut events = store.recent(100).await.unwrap();
+        events.reverse();
+        events
+    }
+
+    #[tokio::test]
+    async fn a_member_with_the_grant_asks_and_is_told_in_their_language() {
+        let (service, manager, _, store) = house(Asked::Found, true);
+        let (view, sam) = view(&service, "sam");
+        for (lang, sentence) in [
+            ("en", "Asked for A Film."),
+            ("pt-BR", "Pedido feito: A Film."),
+        ] {
+            let call = view.call(&sam, MEDIA_REQUEST, arguments(film()), None, lang);
+            let answer = ran(call.await.unwrap());
+            assert_eq!(answer.operation.state, OperationState::Succeeded);
+            assert_eq!(answer.operation.detail.as_deref(), Some(sentence));
+            assert_eq!(
+                answer.operation.result,
+                Some(json!({ "id": 603, "state": "requested" }))
+            );
+        }
+        assert_eq!(manager.0.load(Ordering::SeqCst), 2);
+        // The use case's audit, once per call, and none of the catalog's.
+        let events = audit(&store).await;
+        let told: Vec<_> = events
+            .iter()
+            .map(|event| (event.action.as_str(), event.outcome.slug()))
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("media.request", "requested"),
+                ("media.request", "succeeded"),
+                ("media.request", "requested"),
+                ("media.request", "succeeded"),
+            ]
+        );
+        assert!(events.iter().all(|event| event.operation.is_some()));
+    }
+
+    #[tokio::test]
+    async fn without_the_grant_or_the_confirmation_nothing_is_asked_and_one_refusal_is_audited() {
+        for (name, request, kind, needs) in [
+            ("kim", film(), ErrorKind::Forbidden, "[access]"),
+            ("lee", film(), ErrorKind::Forbidden, "role operator"),
+            (
+                "sam",
+                json!({ "source": "asks", "kind": "movie", "id": 603 }),
+                ErrorKind::Invalid,
+                "confirm",
+            ),
+            (
+                "sam",
+                json!({ "source": "asks", "kind": "tv", "id": 1, "confirm": true }),
+                ErrorKind::Invalid,
+                "all_seasons",
+            ),
+        ] {
+            let (service, manager, _, store) = house(Asked::Found, true);
+            let (view, asker) = view(&service, name);
+            let call = view.call(&asker, MEDIA_REQUEST, arguments(request), None, "en");
+            let error = call.await.unwrap_err();
+            assert_eq!(error.body.kind, kind);
+            assert_eq!(error.body.needs.as_deref(), Some(needs));
+            assert_eq!(error.operation.unwrap().state, OperationState::Refused);
+            assert_eq!(manager.0.load(Ordering::SeqCst), 0);
+            let events = audit(&store).await;
+            assert_eq!(events.len(), 1, "{events:?}");
+            assert_eq!(events[0].outcome.slug(), "refused");
+        }
+    }
+
+    #[tokio::test]
+    async fn without_an_audit_log_nothing_is_asked_and_that_is_said() {
+        let (service, manager, _, _) = house(Asked::Found, false);
+        let (view, sam) = view(&service, "sam");
+        for (action, request) in [(MEDIA_REQUEST, film()), (MEDIA_SUBTITLE, subtitle())] {
+            let call = view.call(&sam, action, arguments(request), None, "en");
+            let error = call.await.unwrap_err();
+            assert_eq!(error.body.kind, ErrorKind::NotConfigured);
+            assert_eq!(error.body.needs.as_deref(), Some("an audit log"));
+            assert_eq!(
+                error.body.message,
+                "Nothing was asked: this server keeps no audit log."
+            );
+        }
+        assert_eq!(manager.0.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn the_operation_of_a_subtitle_ends_when_the_search_does() {
+        for (end, state, sentence) in [
+            (
+                Asked::Found,
+                OperationState::Succeeded,
+                "Found: it is there when you watch.",
+            ),
+            (
+                Asked::NotFound,
+                OperationState::Failed,
+                "None was found for now.",
+            ),
+        ] {
+            let (service, _, finder, store) = house(end, true);
+            let (view, sam) = view(&service, "sam");
+            let call = view.call(&sam, MEDIA_SUBTITLE, arguments(subtitle()), None, "en");
+            let answer = ran(call.await.unwrap());
+            assert_eq!(answer.operation.state, OperationState::Running);
+            assert_eq!(
+                answer.operation.detail.as_deref(),
+                Some("Searching for a subtitle in Spanish…")
+            );
+            assert_eq!(
+                answer.operation.result,
+                Some(json!({ "state": "searching" }))
+            );
+            finder.gate.add_permits(1);
+            let who = sam.principal().unwrap();
+            let done = settled(&view, who, &answer.operation.id).await;
+            assert_eq!(done.state, state);
+            assert_eq!(done.detail.as_deref(), Some(sentence));
+            assert_eq!(done.result, Some(json!({ "state": end })));
+            assert_eq!(audit(&store).await.len(), 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_subtitle_without_the_grant_or_the_confirmation_is_refused() {
+        let mut unconfirmed = subtitle();
+        unconfirmed["confirm"] = json!(false);
+        for (name, request, needs) in [
+            ("kim", subtitle(), "[access]"),
+            ("lee", subtitle(), "role operator"),
+            ("sam", unconfirmed, "confirm"),
+        ] {
+            let (service, _, _, store) = house(Asked::Found, true);
+            let (view, asker) = view(&service, name);
+            let call = view.call(&asker, MEDIA_SUBTITLE, arguments(request), None, "en");
+            let error = call.await.unwrap_err();
+            assert_eq!(error.body.needs.as_deref(), Some(needs));
+            assert_eq!(audit(&store).await.len(), 1);
+        }
+    }
+}

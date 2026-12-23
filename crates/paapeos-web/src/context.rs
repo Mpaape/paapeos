@@ -6,6 +6,7 @@ use crate::routes::{self, Kind};
 use paapeos_app::pool::Pool;
 use paapeos_app::Snapshot;
 use paapeos_core::config::HostEntry;
+use paapeos_core::media_requests::{Followed, Following, Progress, Reason};
 use paapeos_core::model::{DnsOutcome, Health, SpeedTestResult};
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::Lang;
@@ -196,7 +197,7 @@ fn route_list() -> String {
 }
 
 /// Every module of the snapshot, as lines of the live state.
-pub fn modules(out: &mut Live, snapshot: &Snapshot) {
+pub fn modules(out: &mut Live, snapshot: &Snapshot, following: Option<&Following>) {
     out.heading("Needs attention");
     out.line(format!("Overall: {}.", snapshot.overview.health.slug()));
     if snapshot.overview.attention.is_empty() {
@@ -712,6 +713,13 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot) {
         && media.subtitles.is_empty()
     {
         out.line("Not configured.");
+    } else {
+        out.line("Read more with the tools media_find, media_title, media_requests, media_players and media_subtitles.");
+    }
+    for item in following.iter().flat_map(|following| &following.items) {
+        if item.state == Progress::Stuck {
+            out.line(stuck(item));
+        }
     }
     for source in &media.downloads {
         match &source.data {
@@ -856,6 +864,23 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot) {
             status.version.as_deref().unwrap_or("unknown")
         ));
     });
+}
+
+/// One line for a request that does not move, and why.
+fn stuck(item: &Followed) -> String {
+    let why = match item.reason {
+        Some(Reason::Stalled) => "the download has no one to fetch from",
+        Some(Reason::ImportBlocked) => "downloaded, and not taken into the library",
+        Some(Reason::ClientError) => "the download program reports a problem",
+        Some(Reason::NoRelease) => "no release was found",
+        Some(Reason::Declined) => "declined",
+        Some(Reason::ManagerUnreachable) => "a download queue did not answer",
+        None => "the reason is not known",
+    };
+    format!(
+        "- {}: the request for \"{}\" is stuck: {why}",
+        item.source, item.title
+    )
 }
 
 /// The declared inventory as a section of the context document.

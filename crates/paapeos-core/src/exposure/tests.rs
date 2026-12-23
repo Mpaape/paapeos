@@ -547,3 +547,19 @@ fn an_allow_list_is_refused_where_the_client_address_is_lost() {
     r.client_address = Some(true);
     assert_eq!(allow_list_refusal(&[r]), None);
 }
+
+#[test]
+fn the_profile_is_signed_with_a_certificate_and_its_key_or_not_at_all() {
+    let read = |keys: &str| crate::config::Config::from_toml(&format!("[exposure]\n{keys}"));
+    let certificate = "profile_certificate = \"/etc/paapeos/profile.pem\"\n";
+    let key = "profile_key = \"/etc/paapeos/profile.key\"\n";
+    assert!(read("").unwrap().exposure.profile_key.is_none());
+    assert!(read(&format!("{certificate}{key}")).is_ok());
+    for (one, missing) in [(certificate, "profile_key"), (key, "profile_certificate")] {
+        let error = read(one).unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("needs exposure.{missing}")),
+            "{error}"
+        );
+    }
+}

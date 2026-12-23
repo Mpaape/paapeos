@@ -8,6 +8,8 @@
       "mediaType": "movie",
       "title": "A Film",
       "releaseDate": "1999-03-30",
+      "posterPath": "/aFilmsPoster.jpg",
+      "backdropPath": "/aFilmsBackdrop.jpg",
       "overview": "A house by the water.",
       "adult": false,
       "mediaInfo": { "tmdbId": 603, "tvdbId": null, "status": 5 }
@@ -17,6 +19,8 @@
       "mediaType": "tv",
       "name": "A Series",
       "firstAirDate": "2011-04-17",
+      "posterPath": "/aSeriesPoster.jpg",
+      "backdropPath": null,
       "overview": "A second house.",
       "mediaInfo": { "tmdbId": 1399, "tvdbId": 121361, "status": 4 }
     },
@@ -26,6 +30,8 @@
       "mediaType": "movie",
       "title": "A Film Returns",
       "releaseDate": "2003-05-15",
+      "posterPath": null,
+      "backdropPath": null,
       "overview": "",
       "adult": false
     }
