@@ -301,6 +301,7 @@ pub fn games(path: &str) -> Option<String> {
                 computer("tower", "Living room computer", "unknown", "Off", true),
                 computer("attic", "Attic computer", "unknown", "Off", false),
                 computer("den", "Game server", "up", "Free", false),
+                computer("cellar", "Cellar computer", "degraded", "Waking", false),
             ]},
         ]}),
         "games/library/ui" if query.starts_with("favourites=true") => {
@@ -330,6 +331,10 @@ pub fn games(path: &str) -> Option<String> {
             "id": "tower", "name": "Living room computer", "address": "192.0.2.40:47989",
             "program": "Client", "apps": [], "may_wake": true, "waking": false,
             "state": {"state": "ready", "data": {"status": "free", "client_id": "host-1"}},
+        }, {
+            "id": "cellar", "name": "Cellar computer", "address": "192.0.2.41:47989",
+            "program": "Client", "apps": [], "may_wake": false, "waking": true,
+            "state": {"state": "ready", "data": {"status": "off", "client_id": null}},
         }]}),
         "actions/gaming_wake" => json!({"operation": operation("running"), "replayed": false}),
         "operations/op-0000000000000001" => operation("succeeded"),

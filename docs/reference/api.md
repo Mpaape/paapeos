@@ -273,7 +273,7 @@ A **member** (the role below `viewer`, ADR 22) reaches only the routes the
 catalog opens to members (`"members": true` in `GET /api/v1/routes`); every
 other route answers a member `403`, whatever its access, so a new route is
 closed to members until it says otherwise. Those routes are: `POST /logout`,
-`GET /sessions`, `POST /sessions/revoke`, `GET /device`, `POST /device`,
+`GET /sessions`, `POST /sessions/revoke`, `GET /get`, `GET /device`, `POST /device`,
 `GET /credentials`, `POST /credentials`, `POST /credentials/revoke`,
 `/api/v1/credentials` (`GET`, `POST`) and `DELETE /api/v1/credentials/{id}`
 (a person's own programs, [ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)),
@@ -373,6 +373,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/login` | page | public | Sign in form (token, next, remember): sets an HttpOnly session cookie |
 | `POST` | `/logout` | page | act | Sign out form (csrf): closes the session |
 | `GET` | `/sessions` | page | act | Devices: the signed-in sessions the caller may see, to sign out or revoke |
+| `GET` | `/get` | page | read | Get the applications: the program for the reader's own device first, then every one this server keeps (ADR 59). Members too |
 | `POST` | `/sessions/revoke` | page | act | Revoke button of the Devices page (id, csrf); audited |
 | `GET` | `/credentials` | page | act | Programs: the credentials of agents, clients and other programs, to issue and revoke (operators every one, anyone else in person their own) |
 | `POST` | `/credentials` | page | act | Issue form of the Programs page (name, kind, role, expires_in_days, reads_messages, reads_photos, reads_study, reads_files, csrf): shows the token once; audited |
@@ -384,6 +385,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/login/device` | page | public | Ask for a code to be approved from a signed-in device; same site only |
 | `GET` | `/device/enrol` | page | public | The page an invitation's link opens (its ticket in the fragment): the same for every invitation, with a button; spends and reveals nothing |
 | `POST` | `/device/enrol` | page | public | Redeem a single-use invitation (form: ticket) for a remembered browser session; same site only, the same answer for an unknown, spent or expired ticket |
+| `POST` | `/device/enrol/app` | page | public | Download the kept Android application with a live invitation (form: ticket, platform), which stays good; same site only, one same page for any other ticket or when nothing is kept |
 | `GET` | `/device/invite` | page | act | Invite a person's device by QR code (`for`, operators): what it does and the form that asks for the operator's proof; makes nothing |
 | `POST` | `/device/invite` | page | act | Make a single-use invitation for a person of the roster (person, csrf, the operator's token or a fresh provider sign-in) and show its link and QR code once; audited |
 | `GET` | `/device` | page | act | Approve a device (code; `for`, an operator letting it in for a person of the roster, ADR 44): shows what asks to sign in; changes nothing |
@@ -422,7 +424,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/actions` | api | read | The action catalog: every action this server offers now (native, and those granted to apps), with its parameters, role, confirmation, whether it is destructive and can be dry run |
 | `POST` | `/api/v1/actions/{id}` | api | act | Run an action of the catalog ({arguments, dry_run?}; Idempotency-Key runs it once): answers its operation, or what a dry run would do; refusals are the error envelope |
 | `GET` | `/api/v1/operations/{id}` | api | act | Where an operation of the caller stands (requested, running, succeeded, failed, refused, uncertain) |
-| `POST` | `/api/v1/actions/restart` | api | act | Rolling restart of a workload ({source, scope, kind, name}; namespace still read for scope); operator only, in an allowed scope, audited |
+| `POST` | `/api/v1/actions/restart` | api | act | Rolling restart of a workload ({source, scope, kind, name}; namespace still read for scope); an operator, or whom a rule lets operate the source, in an allowed scope, audited |
 | `GET` | `/api/v1/workloads/{source}/{scope}/{name}` | api | read | Why a workload is or is not running: instances with phase, reason, restarts and last end, and recent events; outside text |
 | `GET` | `/api/v1/workloads/{source}/{scope}/{name}/logs` | api | act | A workload's last lines (?tail=, at most 1000), bounded in bytes and time, secrets redacted; operator only, audited; outside text |
 | `GET` | `/api/v1/overview` | api | read | Overall health and the list of what needs attention |
@@ -512,7 +514,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/api/v1/apps/installed/{id}/enable` | api | act | Enable an app; operators; audited |
 | `POST` | `/api/v1/apps/installed/{id}/disable` | api | act | Disable an app: kept, but never contacted nor shown; operators; audited |
 | `GET` | `/api/v1/apps/installed/{id}/screens/{widget}` | api | read | One widget of an app as blocks, read from the app as untrusted data |
-| `POST` | `/api/v1/apps/installed/{id}/actions/{action}` | api | act | Run an app's action it was granted (params); operators; audited |
+| `POST` | `/api/v1/apps/installed/{id}/actions/{action}` | api | act | Run an app's action it was granted (params): an operator, or whom a rule lets operate the app; audited |
 | `GET` | `/api/v1/apps/search` | api | read | Ask every app that offers search (q) |
 | `GET` | `/api/v1/apps/self/capabilities/{capability}` | api | app | An app reads back a capability it was granted, with its own secret |
 | `GET` | `/api/v1/events` | api | read | A page of the event log (after, limit) |
@@ -563,7 +565,7 @@ Only while `[server] shell = true` (off by default); otherwise every route here 
 | `GET` | `/api/v1/network/firewalls/{id}` | api | read | One firewall, read only: what is open to the outside, zones, rules, port forwards, DHCP leases and certificates |
 | `GET` | `/api/v1/network/access/{id}` | api | read | One way into the lab from outside: its devices (online, last seen) and whether it can work from outside, with why not |
 | `GET` | `/api/v1/network/filters/{id}/queries` | api | act | What each device asked the filter for (?limit=, at most 200): operator only, off unless [network] query_log = true, audited |
-| `POST` | `/api/v1/network/actions` | api | act | Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name, enrol (only with [network] remote_access; its configuration is shown once, never kept) or revoke a device; operator only, audited |
+| `POST` | `/api/v1/network/actions` | api | act | Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name, enrol (only with [network] remote_access; its configuration is shown once, never kept) or revoke a device; an operator, or whom a rule lets operate the source; audited |
 | `GET` | `/api/v1/comms/channels` | api | read | The channels of the communications layer: adapter, target (never a secret), and what their attempts did |
 | `GET` | `/api/v1/comms/outbox/ui` | api | read | The outbox as a screen of generic blocks (?state=), translated; subjects and sending again for operators |
 | `GET` | `/api/v1/comms/outbox` | api | read | The outbox, newest first (?state=, ?before=, ?limit=, at most 500); subjects only for operators |
@@ -583,7 +585,7 @@ refusal `403`; a server that failed `502`; too many attempts `429` with
 |---|---|---|---|---|
 | `GET` | `/api/v1/home` | api | read | The smart home: areas, devices, state, battery, and the actions the caller may ask for on each (ADR 26) |
 | `GET` | `/api/v1/home/ui` | api | read | The smart home as a screen of generic blocks, translated |
-| `POST` | `/api/v1/home/actions` | api | act | Act on one device ({device, action, value?, confirm?}): an operator, or a person [home] people names on what does not open the house; only what [home] allow names, confirmed for what opens the house, audited |
+| `POST` | `/api/v1/home/actions` | api | act | Act on one device ({device, action, value?, confirm?}): an operator, or a person [home] people names or a rule lets operate the home on what does not open the house; only what [home] allow names, confirmed for what opens the house, audited |
 
 ### Games
 
@@ -597,6 +599,7 @@ The game libraries, read only ([ADR 26](../adr/0026-smart-home-actions-and-priva
 | `GET` | `/api/v1/games/library/ui` | api | read | What a search of the game libraries found as a screen of generic blocks, each title a link to the game's page |
 | `GET` | `/api/v1/games/{service}/{id}/cover` | api | read | The cover the library holds of a game, through the server |
 | `GET` | `/api/v1/games/{service}/covers` | api | read | Up to 24 covers in one answer, as base64 (`?ids=1,2`), for a client that cannot point an image at the server |
+| `GET` | `/api/v1/games/consoles` | api | read | The consoles behind each video converter: the one chosen, the television's input of each, how the converter draws and whether the caller may change it ([ADR 61](../adr/0061-consoles-through-a-converter.md)) |
 | `GET` | `/api/v1/games/computers` | api | read | The gaming computers: off, free or busy, the apps declared, whether one is being woken and whether the caller may wake it (ADR 50) |
 | `GET` | `/api/v1/games/computers/ui` | api | read | The gaming computers as a screen of generic blocks, with Wake and Play |
 | `GET` | `/games/computers/{id}/play` | page | read | What to open on this device to play `?app=N` of a gaming computer: it names the program, and no address or command (ADR 50) |
@@ -604,6 +607,19 @@ The game libraries, read only ([ADR 26](../adr/0026-smart-home-actions-and-priva
 The parameters of `/api/v1/games/library` all hold together. `search` is text the library searches its names for; `platform` is a platform's short name, such as `snes`; `favourites=true` keeps the favourites of the account that owns the library's token, and `playable=true` what the library can play in a browser. A page holds 30 games unless `limit` says otherwise, and never more than 60; `next_offset` is the `offset` of the following one. A text with control characters or longer than 100 characters answers `422`, an unknown parameter `400`. Each game carries `url`, its page in the library, where it is played; `favourite` and `playable` are `null` when the library was not asked about them. When `has_cover` is true, `/api/v1/games/{service}/{id}/cover` serves the small cover the library itself holds, with `service` the library's `id` and `id` the game's: a JPEG, WebP, PNG, AVIF, JPEG XL or GIF of at most 2 MiB, `Cache-Control: private`. No game, cover or library answers `404`, and so does a reader without the games section; a file of another type or too large, `502`. paapeOS never fetches a cover from the address of a third party.
 
 A computer ([adapter `sunshine`](adapters.md#sunshine)) answers `id`, `name`, `address` (`host:port` of its streaming service), `program` (what to open on the device), `apps` (declared, in order), `state` (a section: `status` `off`, `free` or `busy`, and `hostname` and `client_id` when it answered), `may_wake` and `waking`. Waking is the action `gaming_wake` (`computer`): its operation is `running` until the streaming service answers, and `failed` when the computer's wait ends. `gaming_wake_cancel` ends the wait, and the operation fails as `cancelled`; a magic packet already sent cannot be withdrawn. Both need the role operator, or a person a rule of `[access]` lets act on the computer, and are audited (`gaming.wake`, `gaming.wake_ready`, `gaming.wake_cancel`). The number in `?app=N` is the app's place in `apps`, from 0. A magic packet does not leave a container or pod network.
+
+The consoles ([adapter `gbs-control`](adapters.md#gbs-control)) answer as:
+
+```json
+{"converters": [{"id": "converter", "name": "Converter", "reachable": true,
+  "slot": "B", "resolution": "1080p", "scanlines": false,
+  "filters": [{"id": "line_filter", "on": true}],
+  "resolutions": ["1080p", "720p"],
+  "consoles": [{"id": "console-1", "name": "Console", "slot": "B", "input": "HDMI 2", "current": true}],
+  "may_act": true, "error": null}]}
+```
+
+A converter that does not answer has `reachable` `false`, `error` in words, and nothing chosen or on. `resolution` is `null` while it draws no picture, and `custom` for the slot's own profile. A console's `id` is its place in the configuration; `current` says its slot is the one chosen. What is read is kept for ten seconds, and read again after a change. Three actions change a converter, for the role operator, audited (`consoles.select`, `consoles.set`, `consoles.restore`): `consoles_select` (`converter`, `console`) loads the console's slot, and its result carries the `console`, whose `input` is the one to choose on the television; `consoles_set` (`converter`, `setting`, `value`) takes `resolution` with one of `resolutions`, or `scanlines` or a filter's `id` with `on` or `off`; `consoles_restore` (`converter`) goes back to what the slot was saved with. When a change fails the converter is put back as it was, and the operation's `detail` says both. While one change of a converter runs, another answers `conflict`.
 
 ### Files
 
@@ -676,7 +692,7 @@ Where a person creates things with the lab's machines ([ADR 29](../adr/0029-stud
 | `GET` | `/api/v1/studio/photos/{service}/{id}/thumbnail` | api | read | A small image of one of the caller's own photos, through the server |
 | `GET` | `/api/v1/studio/images` | api | read | The image generators: their workflows, models and jobs |
 | `GET` | `/api/v1/studio/images/ui` | api | read | The image generators as a screen of generic blocks, translated |
-| `POST` | `/api/v1/studio/images` | api | act | Run a workflow ({workflow, prompt, negative?, seed?, width?, height?, steps?, model?}); operator only, audited |
+| `POST` | `/api/v1/studio/images` | api | act | Run a workflow ({workflow, prompt, negative?, seed?, width?, height?, steps?, model?}); an operator, or whom a rule lets operate the generator; audited |
 | `GET` | `/api/v1/studio/images/{service}/{job}` | api | read | One image job: where it stands, who asked, how many images it made |
 | `GET` | `/api/v1/studio/images/{service}/{job}/{index}` | api | read | One image a job made, through the server, as the job's result names it |
 | `GET` | `/api/v1/studio/videos` | api | read | Video jobs: the presets, and the newest jobs with their progress and results |
@@ -930,7 +946,7 @@ a new build.
 |---|---|
 | `id` | A word for a native action; `app.<app>.<action>` for an app's |
 | `params` | Each with `type` `string`, `integer`, `boolean`, `choice` (the types of an [app manifest](app-manifest.md)) or `object` (a structured value of a native action, with its JSON Schema in `schema`); `required`, `max_length`, `minimum`, `maximum`, `choices` |
-| `role` | The least role that may run it; the use case checks it again and audits |
+| `role` | The least role that may run it when no rule of [`[access]`](configuration.md#access) names, for the caller, the service it is about ([ADR 49](../adr/0049-access-to-services.md#what-operate-means-for-whom-the-role-does-not-act)); the use case checks both again and audits |
 | `confirm` | The question a person answers first, with `{param}` placeholders |
 | `destructive` | Whether it changes or removes something not easily put back |
 | `dry_run` | Whether it can be tried without changing anything |
@@ -941,7 +957,7 @@ The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `pool_cancel`, `pool_retry`, `pool_drain`, `app_install`, `app_update`,
 `app_remove`, `app_enable`, `app_disable`, `comms_send`, `comms_test`,
 `certificates_renew`,
-`comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `gaming_wake`, `gaming_wake_cancel`, `messages_read`, `messages_reply`,
+`comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `gaming_wake`, `gaming_wake_cancel`, `consoles_select`, `consoles_set`, `consoles_restore`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
 `studio_build`, `notifications_read` and the fourteen `updates_*` actions
@@ -973,8 +989,9 @@ the task submitted, the app installed...).
   `200`) and nothing runs again, also when both arrive at once. The same key
   for another action or other arguments is `idempotency_conflict`. A key
   whose call was refused (nothing changed) may be sent again.
-- **`dry_run`**: for an action whose spec says it can, checks the role and
-  the arguments and answers what would happen, storing and recording
+- **`dry_run`**: for an action whose spec says it can, checks who asks (their
+  role, or the rule of [`[access]`](configuration.md#access) on the service it
+  is about) and the arguments, and answers what would happen, storing and recording
   nothing: `{"action", "dry_run": true, "would_run", "reason", "plan"}`.
   `restart_workload` says whether it would be allowed and the replicas ready
   now; `pool_submit` runs the scheduler's pure plan over the machines and the
@@ -1143,7 +1160,10 @@ signed in as themselves, issues (403 otherwise). Answers `201`:
 ```
 
 Audited as `credential.create`, `requested` then the result. A browser
-session sends its CSRF token in `X-CSRF-Token`.
+session sends its CSRF token in `X-CSRF-Token`. A credential of somebody
+known only through single sign-on ends 30 days later at most, and their next
+sign-in extends it, audited as `credential.renew`
+([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md#somebody-known-only-through-single-sign-on)).
 
 ### `GET /api/v1/credentials`
 
@@ -1212,6 +1232,15 @@ spends it, sets a remembered browser cookie and redirects to `/`. That
 for nothing. A native client can instead exchange the ticket via
 the second route for a bearer. See the [exchange format](../how-to/build-a-client-app.md#use-an-invitation-on-the-first-device).
 Spent, unknown, expired and malformed tickets get the same answer, 410.
+The page's script keeps the ticket in the tab's session storage for the ten
+minutes it can last, so a reload does not lose it, and drops it when it is
+redeemed. On Android the page also offers the application: `POST
+/device/enrol/app`, with the form fields `ticket` and `platform`
+(`android-arm64` or `android-x86_64`), answers the file kept for that
+platform and leaves the invitation good. A ticket that is not live, another
+platform, a request from another site and a server that keeps no such file
+all get the same page, 410; more than ten tries a minute from one address
+get 429, whatever they show. Nothing of it is written to the audit log.
 The audit log records `device.invite` and `device.enrol` (with what
 redeemed it, a browser or a program, its rough name and address) by the
 invitation's id, never the ticket. The session is tied to the inviting

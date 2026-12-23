@@ -2,7 +2,7 @@
 //! the notice when something arrives. And the subtitles on a title's page.
 //! What is shown of the server's answers is decided in [`crate::follow`].
 use super::media::segment;
-use super::{back, js, message, net, no_house, show as show_again, sign_out, tr, with, App, Ask};
+use super::{back, js, net, no_house, show as show_again, sign_out, tr, with, App, Ask};
 use crate::draw::Band;
 use crate::follow::{self as rules, Following, Listing, Work};
 use crate::nav::Entry;
@@ -158,17 +158,15 @@ async fn watch(shown: u32, server: String, credential: Option<String>) {
                 }
                 Err(failure) => {
                     // What is on the screen stays, and the last line says how
-                    // old it is; with nothing on it, why.
-                    let wrong = |band: &Band| matches!(band, Band::Message { wrong: true, .. });
-                    if app.drawn != app.shown || app.bands.iter().any(wrong) {
-                        // The screen of a failure asks again by itself.
+                    // old it is; with nothing on it, why, and the screen of
+                    // the failure asks again by itself.
+                    if app.drawn != app.shown {
                         super::failure::screen(app, &failure);
-                        Next::Stop
-                    } else {
-                        app.recalled = true;
-                        app.stays();
-                        Next::Wait
+                        return Next::Stop;
                     }
+                    app.recalled = true;
+                    app.stays();
+                    Next::Wait
                 }
             }
         });
@@ -338,11 +336,10 @@ pub(super) fn ask_subtitle(source: String, language: String) {
         let answer = net::text("POST", &url, Some(&body), credential.as_deref(), None).await;
         let why = match answer {
             Ok((200..=299, _)) => return poll(shown).await,
-            Ok((status, body)) => {
-                super::failure::line("title", &net::Failure::Status(status, body))
-            }
-            Err(failure) => super::failure::line("title", &failure),
+            Ok((status, body)) => net::Failure::Status(status, body),
+            Err(failure) => failure,
         };
+        let why = super::failure::line("subtitles", &why);
         // Not taken: the page goes back to what it said, then to what the
         // server says now, when it does.
         let Some((server, credential, work)) = subtitling(shown, |state| {

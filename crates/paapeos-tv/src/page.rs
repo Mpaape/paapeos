@@ -4,12 +4,12 @@
 //! [`Page::from_screen`] lays out blocks of the server
 //! ([`paapeos_core::presentation::ui`]). It is here for one place alone, the
 //! games: what the games screen of the server holds beside its libraries and
-//! computers, which are why a library is not there and tiles that are no
-//! game. The television draws no other screen of the server: it shows what is
+//! computers, which are why a library is not there, tiles that are no game
+//! and the consoles of the house, a table. The television draws no other screen of the server: it shows what is
 //! done on a television, and the rest of paapeOS is on its other clients.
 
 use paapeos_core::model::Health;
-use paapeos_core::presentation::ui::{Block, Card, CardStyle, Screen, Tone};
+use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Screen, Tone};
 
 /// A screen as the television draws it.
 #[derive(Debug, Clone, PartialEq)]
@@ -240,7 +240,7 @@ pub enum Leads {
 }
 
 impl Page {
-    /// Lays out the notices and the cards of a screen. Its other blocks are
+    /// Lays out the notices, the cards and the tables of a screen. Its other blocks are
     /// not for a television and are left out.
     ///
     /// # Examples
@@ -285,6 +285,20 @@ fn part(block: &Block) -> Option<Part> {
             },
             items: cards.iter().map(card).collect(),
         })),
+        Block::Table {
+            title,
+            note,
+            columns,
+            rows,
+        } => {
+            let labels: Vec<&str> = columns.iter().map(|column| column.label.as_str()).collect();
+            Some(Part::Row(Row {
+                title: title.clone(),
+                note: note.clone(),
+                shape: Shape::Line,
+                items: rows.iter().map(|cells| line(&labels, cells)).collect(),
+            }))
+        }
         // The sentence alone: what to write in the configuration is for
         // whoever sits at a computer.
         Block::Notice {
@@ -320,6 +334,30 @@ fn card(card: &Card) -> Item {
     }
 }
 
+/// A line of a table, only to be read: the first cell names it, a state is its
+/// state, and other words are read as "heading: value".
+fn line(labels: &[&str], cells: &[Cell]) -> Item {
+    let words = |cell: &Cell| match cell {
+        Cell::Text { text } | Cell::Code { text } | Cell::Warning { text } => Some(text.clone()),
+        _ => None,
+    };
+    let mut item = Item {
+        title: cells.first().and_then(words).unwrap_or_default(),
+        ..Item::default()
+    };
+    for (index, cell) in cells.iter().enumerate().skip(1) {
+        if let (Cell::Status { health, label }, None) = (cell, &item.status) {
+            item.status = Some((*health, label.clone()));
+        } else if let Some(text) = words(cell) {
+            item.lines.push(match labels.get(index) {
+                Some(label) if !label.is_empty() => format!("{label}: {text}"),
+                _ => text,
+            });
+        }
+    }
+    item
+}
+
 /// An address is opened where a television can; a place of the server's
 /// other clients is not one of the television's.
 fn card_leads(card: &Card) -> Leads {
@@ -344,7 +382,7 @@ mod tests {
             {"type": "cards", "title": "Tiles", "style": "poster",
              "cards": [{"title": "One", "lines": [], "meters": []},
                        {"title": "Two", "lines": [], "meters": []}]},
-            {"type": "table", "title": "Platforms", "note": null, "columns": [], "rows": []},
+            {"type": "log", "title": "Output", "note": null, "lines": []},
             {"type": "notice", "title": "Library", "tone": "not_configured",
              "text": "No library.", "detail": "in the file", "code": "[[services]]"},
             {"type": "future_block", "anything": 1},
@@ -362,6 +400,29 @@ mod tests {
                 text: "No library.".into(),
             }
         );
+    }
+
+    #[test]
+    fn a_table_is_read_line_by_line_and_commands_nothing() {
+        let page = Page::from_screen(&screen(json!([
+            {"type": "table", "title": "Consoles", "note": null,
+             "columns": [{"label": "Console", "numeric": false}, {"label": "State", "numeric": false}, {"label": "Choose", "numeric": false},
+                         {"label": "Television", "numeric": false}],
+             "rows": [[{"type": "text", "text": "Dreamcast"},
+                       {"type": "status", "health": "up", "label": "Chosen"},
+                       {"type": "empty"},
+                       {"type": "text", "text": "HDMI 2"}]]},
+        ])));
+        let Part::Row(row) = &page.parts[0] else {
+            panic!("{page:?}");
+        };
+        let line = &row.items[0];
+        assert_eq!(
+            (line.title.as_str(), &line.leads),
+            ("Dreamcast", &Leads::Nowhere)
+        );
+        assert_eq!(line.status, Some((Health::Up, "Chosen".into())));
+        assert_eq!(line.lines, ["Television: HDMI 2"]);
     }
 
     #[test]

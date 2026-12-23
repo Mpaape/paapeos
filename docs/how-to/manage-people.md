@@ -43,7 +43,7 @@ The person holds no token. They get in by a device you let in for them.
 2. Type your own token again (or sign in freshly with the provider) and
    choose **Show the QR code**.
 3. They scan it with their phone's camera, or open the link on the new
-   device, and press **Sign this device in**. The browser stays signed in
+   device, and press **Sign in with the browser**. The browser stays signed in
    across restarts.
 
 The link and its code are shown once. They work once, for ten minutes, and
@@ -107,6 +107,20 @@ paapeos people access ana --service films --may read --only media
 paapeos people access ana --service films --may none         # takes it away
 paapeos people access --household --service films --may read
 ```
+
+To let somebody act on one service without making them an operator, give them
+`operate` on it:
+
+```sh
+paapeos people access ana --service house --may operate             # switches the lights
+paapeos people access ana --service films --may operate --only media  # starts a film on the television
+```
+
+They act on that service and on no other, and no other screen opens to them. On
+the smart home they switch what `[home] allow` names, never a lock, an alarm or
+a door, and a member also needs the home section
+([open the household](open-the-household-to-its-people.md)). For an operator,
+`read` takes the actions on that service away.
 
 - A service you add in Settings is yours alone until you let others in.
 - Something nobody wrote a rule for follows each person's role. The first

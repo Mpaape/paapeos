@@ -3,7 +3,7 @@
 //! which no shipped program turns on.
 
 use crate::sigstore::{Trust, BUNDLE_V03, GITHUB_ACTIONS_ISSUER};
-use crate::workflow_identity;
+use crate::{workflow_identity, Tag};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use rcgen::{
@@ -41,8 +41,14 @@ impl Signing {
     /// As the release workflow of `repository` signs `version`.
     #[must_use]
     pub fn release(repository: &str, version: &str) -> Signing {
+        Signing::tag(repository, &Tag::Release(version.into()))
+    }
+
+    /// As the release workflow of `repository` signs what `tag` releases.
+    #[must_use]
+    pub fn tag(repository: &str, tag: &Tag) -> Signing {
         Signing {
-            identity: workflow_identity(repository, version),
+            identity: workflow_identity(repository, tag),
             intermediate_years: (2029, 2031),
             leaf_years: (2030, 2031),
             signed_at: SIGNED_AT,
@@ -51,7 +57,7 @@ impl Signing {
             extensions: vec![
                 (8, GITHUB_ACTIONS_ISSUER.into()),
                 (12, format!("https://github.com/{repository}")),
-                (14, format!("refs/tags/v{version}")),
+                (14, format!("refs/tags/{tag}")),
                 (20, "push".into()),
             ],
             foreign_intermediate: false,

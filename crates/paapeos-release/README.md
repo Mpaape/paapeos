@@ -37,3 +37,7 @@ cargo run -p paapeos-release --bin paapeos-index -- --release 0.14.0 --tag v0.14
 
 `--previous` is the index of the release before, already checked against its
 signed `SHA256SUMS`; it is left out only for the first index.
+
+With `--tag android-v0.14.1` it writes the index of a release of the Android
+client alone: `--previous` is then required, and every entry but `android` is
+the previous one.

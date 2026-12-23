@@ -37,7 +37,7 @@ enum Media {
     /// The flat catalogue an older server has.
     Flat,
     /// An older server with more libraries than the bar has room for, which
-    /// follows requests too.
+    /// has games and follows requests too.
     Libraries,
     /// A server of today in a house without a media server: its home has no
     /// shelves, and its catalogue takes its time.
@@ -238,11 +238,11 @@ fn answer(
         _ if media == Media::Late => {
             late(path, line.starts_with("POST "), told).or_else(|| house::answer(path))
         }
+        _ if media == Media::Games => house::games(path).or_else(|| house::answer(path)),
         "/api/v1/media/home" if media == Media::FilmHouse => Some(house::home_with_a_film()),
         _ if media == Media::FilmHouse => {
             house::answer(path).or_else(|| watching(path, &sent).map(str::to_owned))
         }
-        _ if media == Media::Games => house::games(path).or_else(|| house::answer(path)),
         _ if matches!(media, Media::House | Media::SlowHouse) => {
             if media == Media::SlowHouse && path.contains("/pictures?") {
                 std::thread::sleep(Duration::from_secs(2));
@@ -259,6 +259,7 @@ fn answer(
             Some(r#"{"sources":[]}"#.to_owned())
         }
         _ if matches!(media, Media::Nothing | Media::Bare) => None,
+        "/api/v1/games/ui" if media == Media::Libraries => house::games(path),
         "/api/v1/media/requests" if media == Media::Libraries => {
             Some(r#"{"can_request":true,"items":[],"errors":[]}"#.to_owned())
         }
@@ -1217,6 +1218,59 @@ fn a_server_that_is_gone_is_said_so_and_the_home_comes_back() {
     );
 }
 
+/// The places the home leads to come back by themselves too, and a search
+/// that fails leaves its letters on the screen.
+#[test]
+fn the_games_and_the_requests_come_back_and_the_search_keeps_its_letters() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    for (media, name, there) in [
+        (Media::Games, "Games", "Where to play"),
+        (Media::Following, "Requests", "1 on the way"),
+    ] {
+        let down = Arc::new(AtomicBool::new(false));
+        let (port, _) = serve_while(PathBuf::from(&dist), media, Arc::clone(&down));
+        let mut browser = Browser::start(&chromium, &format!("gone-{name}"));
+        browser.open(&format!(
+            "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
+        ));
+        browser.wait_for("the entry of the bar", |document| {
+            document.contains(&format!(r#"id="item-0-3">{name}</div>"#))
+        });
+        browser.on("item-1-0");
+        browser.go(UP, "item-0-0");
+        for column in 1..4 {
+            browser.go(RIGHT, &format!("item-0-{column}"));
+        }
+        down.store(true, Ordering::SeqCst);
+        browser.press(ENTER);
+        let gone = browser.wait_for("the failure of the place", |document| {
+            document.contains("The server is not answering.")
+        });
+        assert!(gone.contains("Code T-NET-000, at "), "{gone}");
+        down.store(false, Ordering::SeqCst);
+        let back = browser.wait_for("the place by itself", |document| document.contains(there));
+        assert!(!back.contains("T-NET-000"), "{back}");
+
+        if media == Media::Following {
+            browser.go(UP, "item-0-3");
+            browser.go(RIGHT, "item-0-4");
+            browser.press(ENTER);
+            browser.wait_for("the letters", |document| {
+                document.contains(r#"id="request-query""#)
+            });
+            down.store(true, Ordering::SeqCst);
+            browser.press(ENTER);
+            browser.press(ENTER);
+            let failed = browser.wait_for("the failure of the search", |document| {
+                document.contains("The server is not answering. (T-NET-000)")
+            });
+            assert!(failed.contains(r#"id="request-query""#), "{failed}");
+        }
+    }
+}
+
 /// A film that was begun goes on where it was left, and starts again only
 /// when that is what was chosen.
 #[test]
@@ -1477,8 +1531,8 @@ fn more_libraries_than_the_bar_holds_are_behind_one_entry() {
     });
     assert_eq!(
         bar(&mut browser),
-        "Home|Films of the whole family|Documentaries and nature|Series we follow together|\
-         Library|Requests|Search|This television"
+        "Home|Films of the whole family|Documentaries and nature|Library|Games|Requests|\
+         Search|This television"
     );
     browser.on("item-1-0");
     browser.go(UP, "item-0-0");
@@ -1495,7 +1549,7 @@ fn more_libraries_than_the_bar_holds_are_behind_one_entry() {
         assert_eq!(over, "", "over the clock with the focus at {column}");
     }
     browser.shot("tv-full-bar.png");
-    for column in (4..7).rev() {
+    for column in (3..7).rev() {
         browser.go(LEFT, &format!("item-0-{column}"));
     }
     browser.press(ENTER);
@@ -1503,7 +1557,7 @@ fn more_libraries_than_the_bar_holds_are_behind_one_entry() {
         document.contains("<h1>Library</h1>") && document.contains("Concerts")
     });
     assert!(
-        all.contains(r#"here" id="item-0-4">Library</div>"#),
+        all.contains(r#"here" id="item-0-3">Library</div>"#),
         "{all}"
     );
     browser.on("item-2-0");
@@ -1975,6 +2029,7 @@ fn games_and_their_computers_are_walked_with_the_remote_alone() {
     }
     // One favourite and four of the library, each with its cover.
     eventually("the covers", || (pictures(&mut browser) == 5).then_some(()));
+    browser.homely();
     browser.shot("tv-games.png");
 
     // A game of the library says that it does not open here.
@@ -1990,6 +2045,7 @@ fn games_and_their_computers_are_walked_with_the_remote_alone() {
     browser.wait_for("the wake-up", |document| {
         document.contains("<h1>Waking Living room computer…</h1>")
     });
+    browser.homely();
     browser.shot("tv-waking.png");
     let ready = browser.wait_for("the application opened", |document| {
         document.contains("Stream app was opened")
@@ -2007,6 +2063,7 @@ fn games_and_their_computers_are_walked_with_the_remote_alone() {
         posted.lock().expect("what was posted").as_slice(),
         [r#"{"arguments":{"computer":"tower"}}"#]
     );
+    browser.homely();
     browser.shot("tv-ready.png");
     browser.on("item-0-0");
     browser.press(ENTER);
@@ -2027,6 +2084,19 @@ fn games_and_their_computers_are_walked_with_the_remote_alone() {
         document.contains("Where to play")
     });
     browser.on("item-2-1");
+
+    // One that somebody else is waking is waited for, not opened.
+    browser.go(RIGHT, "item-2-2");
+    browser.go(RIGHT, "item-2-3");
+    browser.press(ENTER);
+    let waking = browser.wait_for("the wake-up of somebody else", |document| {
+        document.contains("<h1>Waking Cellar computer…</h1>")
+    });
+    assert!(!waking.contains("was opened"), "{waking}");
+    browser.press(RETURN);
+    browser.wait_for("the games again", |document| {
+        document.contains("Where to play")
+    });
 
     // The application is not on the television.
     let absent = format!("{page}&absent");
@@ -2059,7 +2129,8 @@ fn an_android_television_opens_a_game_in_another_application() {
     games_house(&mut browser, ANDROID, &page);
     to_the_games(&mut browser);
     browser.press(ENTER);
-    hint(&mut browser, "Opening https://games.example.org/rom/1");
+    hint(&mut browser, "Opening another application.");
+    browser.homely();
     // No streaming application was set in this package.
     browser.go(DOWN, "item-2-0");
     browser.go(RIGHT, "item-2-1");
