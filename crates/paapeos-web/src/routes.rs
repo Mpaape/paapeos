@@ -1064,6 +1064,14 @@ fn core_catalog() -> Vec<Route> {
         .with(Access::Public),
         route(
             "GET",
+            "/api/v1/failures",
+            Api,
+            "What can go wrong and what to do about it, said in the caller's language",
+            || get(contract::failures),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
             "/api/v1/whoami",
             Api,
             "Who the caller is: the access mode, and the caller's name, role and kind",

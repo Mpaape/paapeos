@@ -491,7 +491,7 @@ fn announces_secret(bare: &str) -> bool {
 
 /// Whether a path of a file system begins here.
 fn is_path(word: &str) -> bool {
-    let start = word.trim_start_matches(|c: char| matches!(c, '(' | '[' | '<' | '{' | '=' | ':'));
+    let start = word.trim_start_matches(['(', '[', '<', '{', '=', ':']);
     word.contains('\\')
         || (start.starts_with('/') && start.len() > 1)
         || start.starts_with("~/")
