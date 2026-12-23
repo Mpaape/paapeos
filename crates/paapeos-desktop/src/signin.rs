@@ -119,29 +119,67 @@ pub async fn start(config: &ClientConfig, keeper: &Keeper) -> Result<Start, Clie
     }
 }
 
-/// After a request was refused with the stored credential: asks the
-/// server who this is, and forgets the credential only when the server
-/// no longer accepts it. Returns whether it was forgotten (or there was
-/// none), so the program must sign in again.
+/// How this device stands with the server after a request of the open shell
+/// was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// As before: a single refusal may be a route the device may not call.
+    /// Also when the server could not say.
+    Same,
+    /// The server no longer accepts the credential.
+    Revoked,
+    /// The server let everybody in, and now asks for a sign-in.
+    AsksNow,
+}
+
+/// After a request was refused: asks the server how a device stands whose
+/// shell was opened with `credential`, or with none on a server that let
+/// everybody in. Such a server refuses actions too, so it is asked who this
+/// is, without a credential, before anything is said.
 ///
 /// # Errors
 ///
 /// Any [`ClientError`] but [`ClientError::Unauthorized`]: the server could
-/// not say, and the credential is kept.
-pub async fn confirm_revoked(config: &ClientConfig, keeper: &Keeper) -> Result<bool, ClientError> {
-    let server = config.base().as_str();
-    let Some(credential) = keeper.load(server) else {
-        return Ok(true);
+/// not say.
+pub async fn standing(
+    config: &ClientConfig,
+    credential: Option<&str>,
+) -> Result<Standing, ClientError> {
+    let config = match credential {
+        Some(credential) => config.clone().with_token(credential.to_string()),
+        None => config.clone(),
     };
-    let client = Client::new(config.clone().with_token(credential))?;
-    match client.whoami().await {
-        Ok(me) if me.signed_in => Ok(false),
-        Ok(_) | Err(ClientError::Unauthorized(_)) => {
-            keeper.forget(server);
-            Ok(true)
-        }
-        Err(error) => Err(error),
+    match (Client::new(config)?.whoami().await, credential) {
+        (Ok(me), Some(_)) if me.signed_in => Ok(Standing::Same),
+        (Ok(me), None) if me.mode == "open" => Ok(Standing::Same),
+        (Ok(_) | Err(ClientError::Unauthorized(_)), Some(_)) => Ok(Standing::Revoked),
+        (Ok(_) | Err(ClientError::Unauthorized(_)), None) => Ok(Standing::AsksNow),
+        (Err(error), _) => Err(error),
     }
+}
+
+/// [`standing`], forgetting a credential the server no longer accepts. Only
+/// that one: when the person signed in again while the server was asked,
+/// the newer one stays, and nothing was revoked.
+///
+/// # Errors
+///
+/// Those of [`standing`]; the credential is kept.
+pub async fn confirm_revoked(
+    config: &ClientConfig,
+    credential: Option<&Credential>,
+    keeper: &Keeper,
+) -> Result<Standing, ClientError> {
+    let standing = standing(config, credential.map(Credential::expose)).await?;
+    let server = config.base().as_str();
+    if let (Standing::Revoked, Some(asked)) = (standing, credential) {
+        match keeper.load(server) {
+            Some(kept) if kept != asked.expose() => return Ok(Standing::Same),
+            Some(_) => keeper.forget(server),
+            None => {}
+        }
+    }
+    Ok(standing)
 }
 
 /// What the server was told about a device that signed out. It forgets its

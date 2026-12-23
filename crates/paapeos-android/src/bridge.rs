@@ -88,7 +88,7 @@ struct Shared {
     local: Url,
     proxy: Proxy,
     reported: AtomicBool,
-    revoked: Box<dyn Fn() + Send + Sync>,
+    refused: Box<dyn Fn() + Send + Sync>,
 }
 
 /// A loopback listener owned by a single shell session. The random host is
@@ -101,7 +101,8 @@ pub struct Bridge {
 
 impl Bridge {
     /// Starts a loopback server, with a fresh 128-bit host name for this
-    /// shell, that says with `texts` what it could not forward.
+    /// shell, that says with `texts` what it could not forward. `refused` is
+    /// told when the server refuses a request (`401`).
     ///
     /// # Errors
     /// The listener, randomness or upstream HTTP client could not be created.
@@ -110,7 +111,7 @@ impl Bridge {
         credential: Option<String>,
         ca: Option<Vec<u8>>,
         texts: Texts,
-        revoked: impl Fn() + Send + Sync + 'static,
+        refused: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, String> {
         if !matches!(server.scheme(), "http" | "https")
             || server.host_str().is_none()
@@ -140,7 +141,7 @@ impl Bridge {
             local,
             proxy,
             reported: AtomicBool::new(false),
-            revoked: Box::new(revoked),
+            refused: Box::new(refused),
         });
         let router = Router::new().fallback(forward).with_state(shared.clone());
         let task = tokio::spawn(async move {
@@ -155,8 +156,8 @@ impl Bridge {
         &self.shared.local
     }
 
-    /// Allows another revocation notice after an upstream identity check.
-    pub fn reset_revocation_notice(&self) {
+    /// Allows another notice of a refusal after an upstream identity check.
+    pub fn reset_refusal_notice(&self) {
         self.shared.reported.store(false, Ordering::SeqCst);
     }
 }
@@ -190,8 +191,8 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request<Body>) -> R
             body.to_vec(),
         )))
         .await;
-    if answer.revoked && !shared.reported.swap(true, Ordering::SeqCst) {
-        (shared.revoked)();
+    if answer.refused && !shared.reported.swap(true, Ordering::SeqCst) {
+        (shared.refused)();
     }
     let mut response = Response::new(Body::from(answer.body));
     *response.status_mut() = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::BAD_GATEWAY);

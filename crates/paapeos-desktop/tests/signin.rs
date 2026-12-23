@@ -6,7 +6,7 @@ use paapeos_app::Service;
 use paapeos_client::{Client, ClientConfig};
 use paapeos_core::config::Config;
 use paapeos_core::presentation::i18n::I18n;
-use paapeos_desktop::signin::{self, Start};
+use paapeos_desktop::signin::{self, Credential, Standing, Start};
 use paapeos_desktop::vault::{Keeper, Kept, MemoryVault, Vault};
 use paapeos_store::MemoryStore;
 use paapeos_web::auth::{hash_token, Auth, AuthSettings};
@@ -237,7 +237,13 @@ async fn a_refusal_forgets_the_credential_only_once_the_server_confirms_it() {
 
     // One refused request (a route it may not call, a moment of trouble)
     // does not cost the device its credential.
-    assert!(!signin::confirm_revoked(&config, &keeper).await.unwrap());
+    let asked = Some(&credential);
+    assert_eq!(
+        signin::confirm_revoked(&config, asked, &keeper)
+            .await
+            .unwrap(),
+        Standing::Same
+    );
     assert_eq!(
         vault.load(&server).unwrap().as_deref(),
         Some(credential.expose())
@@ -250,6 +256,48 @@ async fn a_refusal_forgets_the_credential_only_once_the_server_confirms_it() {
     };
     let device = sessions.iter().find(|s| s.name == "owner/desktop").unwrap();
     owner.revoke_session(&device.id).await.unwrap();
-    assert!(signin::confirm_revoked(&config, &keeper).await.unwrap());
+    assert_eq!(
+        signin::confirm_revoked(&config, asked, &keeper)
+            .await
+            .unwrap(),
+        Standing::Revoked
+    );
     assert_eq!(vault.load(&server).unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_newer_sign_in_is_not_forgotten_for_the_one_that_was_asked_about() {
+    let url = serve(false).await;
+    let config = config(&url);
+    let vault = Arc::new(MemoryVault::default());
+    let keeper = Keeper::new(Box::new(SharedVault(vault.clone())));
+    let server = config.base().as_str().to_string();
+    // What the window was opened with, and what the person got since.
+    let old = Credential::new("paapeos_device_old");
+    vault.store(&server, "paapeos_device_new").unwrap();
+    assert_eq!(
+        signin::confirm_revoked(&config, Some(&old), &keeper)
+            .await
+            .unwrap(),
+        Standing::Same
+    );
+    assert_eq!(
+        vault.load(&server).unwrap().as_deref(),
+        Some("paapeos_device_new")
+    );
+}
+
+#[tokio::test]
+async fn a_server_that_let_everybody_in_is_left_only_when_it_asks_for_a_sign_in() {
+    let keeper = Keeper::new(Box::new(MemoryVault::default()));
+    // It answers 401 to actions while it is open, and that says nothing.
+    for (open, standing) in [(true, Standing::Same), (false, Standing::AsksNow)] {
+        let config = config(&serve(open).await);
+        assert_eq!(
+            signin::confirm_revoked(&config, None, &keeper)
+                .await
+                .unwrap(),
+            standing
+        );
+    }
 }

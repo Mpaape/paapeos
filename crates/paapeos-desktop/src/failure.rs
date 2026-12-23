@@ -97,6 +97,23 @@ impl Failure {
         }
     }
 
+    /// The client itself failed in `place`, before the server at `url` was
+    /// done with: what was being done ended without an answer.
+    #[must_use]
+    pub fn inside(client: Client, place: &'static str, url: &str) -> Failure {
+        Failure {
+            client,
+            kind: FailureKind::Inside,
+            status: None,
+            place,
+            url: url.to_string(),
+            said: "it ended without an answer".to_string(),
+            untrusted: false,
+            trouble: None,
+            misfit: None,
+        }
+    }
+
     /// The kind of failure it is.
     #[must_use]
     pub fn kind(&self) -> FailureKind {

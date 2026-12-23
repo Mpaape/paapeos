@@ -9,6 +9,7 @@ use paapeos_client::reports;
 use paapeos_client::{Client, Url};
 use paapeos_core::failure::{self, Report};
 use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_desktop::attempt::Owed;
 use paapeos_desktop::config::{is_loopback, typed_address, Options, Settings};
 use paapeos_desktop::download::{self, Cancel, Saved};
 use paapeos_desktop::failure::{Desk, Failure};
@@ -24,7 +25,7 @@ use paapeos_desktop::profile;
 use paapeos_desktop::proxy::{
     admit, local_origin, Answer, Incoming, Proxy, Texts, SCHEME, SHELL_WEBVIEW,
 };
-use paapeos_desktop::signin::{self, Credential, SignInError, SignedOut, Start};
+use paapeos_desktop::signin::{self, Credential, SignInError, SignedOut, Standing, Start};
 use paapeos_desktop::stream::{self, Next, Places};
 use paapeos_desktop::vault::{Keeper, Kept, SystemVault};
 use std::collections::HashMap;
@@ -72,10 +73,11 @@ enum UserEvent {
     SignedInForThisRun(Credential),
     /// What the server declares, read again.
     Declared(Declared),
-    /// The server refused the credential.
-    Revoked,
-    /// The server confirmed it no longer accepts the credential.
-    SignInAgain,
+    /// The server refused a request of the shell.
+    Refused,
+    /// The shell of the attempt of this number no longer stands with the
+    /// server as it did when it opened.
+    Checked(u64, Standing),
     /// A program page's message.
     Message(Message),
     /// Load this path of the shell in the main window.
@@ -160,6 +162,12 @@ struct AppWindow {
     _webview: WebView,
 }
 
+/// The shell that is open.
+struct Session {
+    /// `None` on a server that lets everybody in.
+    credential: Option<Credential>,
+}
+
 /// The program's state, owned by the window's loop.
 struct App {
     settings: Settings,
@@ -181,6 +189,11 @@ struct App {
     services: WebContext,
     apps: HashMap<WindowId, AppWindow>,
     waiting: Option<Credential>,
+    /// `None` until the shell opens, and from when it is left for good: what
+    /// the server refuses then says nothing.
+    session: Option<Session>,
+    /// The server began to ask for a sign-in while its shell was open.
+    asks_now: bool,
     /// The house's authority on the page that asks to compare it.
     offered: Option<Authority>,
     normal: Placement,
@@ -316,6 +329,8 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
         services: WebContext::new(Some(services_profile)),
         apps: HashMap::new(),
         waiting: None,
+        session: None,
+        asks_now: false,
         offered: None,
         normal: Placement {
             x: fitted.position.map_or(0, |p| p.0),
@@ -407,7 +422,7 @@ fn main_webview(
                     status: 403,
                     headers: Vec::new(),
                     body: Vec::new(),
-                    revoked: false,
+                    refused: false,
                 }));
                 return;
             }
@@ -416,15 +431,15 @@ fn main_webview(
                     status: 503,
                     headers: Vec::new(),
                     body: Vec::new(),
-                    revoked: false,
+                    refused: false,
                 }));
                 return;
             };
             let shared = protocol.clone();
             runtime.spawn(async move {
                 let answer = proxy.forward(incoming).await;
-                if answer.revoked {
-                    shared.send(UserEvent::Revoked);
+                if answer.refused {
+                    shared.send(UserEvent::Refused);
                 }
                 responder.respond(respond(&answer));
             });
@@ -611,9 +626,19 @@ impl App {
         *write(&read(&self.shared.proxy)) = Some(proxy.clone());
         let shared = self.shared.clone();
         let keeper = self.keeper.clone();
+        self.session = None;
         self.connecting = true;
         self.attempt += 1;
         let attempt = self.attempt;
+        let now = self.asks_now;
+        // The task may panic: the attempt ends all the same.
+        let owed = {
+            let shared = shared.clone();
+            let ended = Failure::inside(failure::Client::Desktop, "connecting", server.as_str());
+            Owed::new(UserEvent::Show(Screen::Failure(ended)), move |end| {
+                shared.send(UserEvent::Reached(attempt, Box::new(end)));
+            })
+        };
         let denied = self.text("desktop.denied");
         let expired = self.text("desktop.expired");
         let shell_off = self.text("desktop.shell_off");
@@ -667,6 +692,7 @@ impl App {
                             verification_uri: pending.verification_uri.clone(),
                             qr_svg: pending.qr_svg.clone(),
                             expires_in: pending.expires_in,
+                            now,
                         });
                         shared.send(UserEvent::Reached(attempt, Box::new(page)));
                         let credential =
@@ -686,8 +712,7 @@ impl App {
                 }
             }
             .await;
-            let outcome = outcome.unwrap_or_else(UserEvent::Show);
-            shared.send(UserEvent::Reached(attempt, Box::new(outcome)));
+            owed.answer(outcome.unwrap_or_else(UserEvent::Show));
         });
     }
 
@@ -724,8 +749,12 @@ impl App {
                 self.show(Screen::Kept { run_only: true });
             }
             UserEvent::Declared(declared) => *write(&self.shared.declared) = declared,
-            UserEvent::Revoked => self.confirm_revoked(),
-            UserEvent::SignInAgain => {
+            UserEvent::Refused => self.confirm_revoked(),
+            UserEvent::Checked(attempt, standing) => {
+                if attempt != self.attempt || self.session.is_none() {
+                    return;
+                }
+                self.asks_now = standing == Standing::AsksNow;
                 if let Some(proxy) = self.shared.proxy() {
                     proxy.set_credential(None);
                 }
@@ -773,10 +802,14 @@ impl App {
         }
     }
 
-    /// A request was refused with the credential: it is forgotten only
+    /// A request of the shell was refused: a credential is forgotten only
     /// when the server confirms it no longer accepts it (a single refusal
-    /// may be a route the device may not call, or a passing fault).
+    /// may be a route the device may not call, or a passing fault), and a
+    /// server that let everybody in is left only when it no longer does.
     fn confirm_revoked(&self) {
+        let Some(session) = &self.session else {
+            return;
+        };
         if self.checking.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -789,13 +822,18 @@ impl App {
             return;
         };
         let keeper = self.keeper.clone();
-        let shared = self.shared.clone();
-        let checking = self.checking.clone();
-        self.runtime.spawn(async move {
-            if let Ok(true) = signin::confirm_revoked(&config, &keeper).await {
-                shared.send(UserEvent::SignInAgain);
+        let credential = session.credential.clone();
+        let (shared, checking, attempt) =
+            (self.shared.clone(), self.checking.clone(), self.attempt);
+        let owed = Owed::new(Standing::Same, move |standing| {
+            if standing != Standing::Same {
+                shared.send(UserEvent::Checked(attempt, standing));
             }
             checking.store(false, Ordering::SeqCst);
+        });
+        self.runtime.spawn(async move {
+            let standing = signin::confirm_revoked(&config, credential.as_ref(), &keeper).await;
+            owed.answer(standing.unwrap_or(Standing::Same));
         });
     }
 
@@ -847,6 +885,7 @@ impl App {
                         eprintln!("paapeos-desktop: {error}");
                     }
                     self.url = Some(url.clone());
+                    self.asks_now = false;
                     self.connect(url, false);
                 }
                 Err(refused) => {
@@ -911,6 +950,8 @@ impl App {
     fn change_server(&mut self) {
         // One under way would come back over the page.
         self.attempt += 1;
+        self.session = None;
+        self.asks_now = false;
         self.connecting = false;
         if let Some(proxy) = self.shared.proxy() {
             proxy.set_credential(None);
@@ -925,6 +966,7 @@ impl App {
     fn sign_out(&mut self) {
         // First, so that no request of the shell under way is refused with it
         // and asks for a new sign-in.
+        self.session = None;
         if let Some(proxy) = self.shared.proxy() {
             proxy.set_credential(None);
         }
@@ -1005,6 +1047,10 @@ impl App {
             return;
         };
         proxy.set_credential(credential.as_ref().map(|c| c.expose().to_string()));
+        self.asks_now = false;
+        self.session = Some(Session {
+            credential: credential.clone(),
+        });
         self.load_shell();
         self.read_declared(credential);
     }
@@ -1049,8 +1095,8 @@ impl App {
                         body: Vec::new(),
                     })
                     .await;
-                if answer.revoked {
-                    shared.send(UserEvent::Revoked);
+                if answer.refused {
+                    shared.send(UserEvent::Refused);
                 }
                 let next = match serde_json::from_slice(&answer.body) {
                     Ok(view) if answer.status == 200 => stream::next(&view, &computer, app),
