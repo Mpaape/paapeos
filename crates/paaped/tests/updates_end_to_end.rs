@@ -61,7 +61,7 @@ fn layer(version: &str) -> Vec<u8> {
             ),
         ),
         (
-            "usr/lib/python3/dist-packages/urllib3-2.0.0.dist-info/METADATA",
+            "usr/local/lib/python3.11/site-packages/urllib3-2.0.0.dist-info/METADATA",
             "Metadata-Version: 2.1\nName: urllib3\nVersion: 2.0.0\n".to_string(),
         ),
     ];

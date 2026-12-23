@@ -167,7 +167,7 @@ What `coverage` says about an item's vulnerabilities:
 | `partial` | checked, but not all of it, with the reason: the source had more than one scan reads (more than ten pages of one package, or 2000 advisories), a file of the image was too large to read, its system's packages could not be read or are not covered. What is listed is true, and there may be more |
 
 Only `checked` with no advisory means "none known". What an image holds
-is kept by digest (`updates.contents/<digest>` in the state store) and read
+is kept by digest (`updates.contents/v2/<digest>` in the state store) and read
 once; it is forgotten when no item runs or could become that digest.
 
 ### What is read of an image
@@ -178,7 +178,7 @@ in order and with their whiteouts:
 | What | Read from | Asked of OSV as |
 |---|---|---|
 | system packages | `etc/os-release`, `var/lib/dpkg/status`, `var/lib/dpkg/status.d/*`, `lib/apk/db/installed` | the distribution |
-| Python libraries | each `*.dist-info/METADATA` | `PyPI` |
+| Python libraries | each `*.dist-info/METADATA`, except those of Debian's own packages (`usr/lib/python3/dist-packages`), which are checked as system packages | `PyPI` |
 | Node libraries | the `package.json` of each package under `node_modules` with a name and a version; not the application's own | `npm` |
 | Rust crates | executables built with [`cargo auditable`](https://github.com/rust-secure-code/cargo-auditable): the crates of crates.io inside them | `crates.io` |
 

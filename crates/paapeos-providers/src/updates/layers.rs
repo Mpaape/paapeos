@@ -86,6 +86,12 @@ fn node_package(dir: &str) -> bool {
     }
 }
 
+/// Where Debian and those built on it put the Python libraries their own
+/// packages carry, and nothing else does. The distribution repairs them
+/// without changing their version, so its advisories answer for them, by the
+/// package, and `PyPI`'s would name what is already repaired.
+const DEBIAN_PYTHON: &str = "usr/lib/python3/dist-packages/";
+
 fn wanted(path: &str, mode: u32) -> Option<Wanted> {
     if matches!(
         path,
@@ -95,7 +101,9 @@ fn wanted(path: &str, mode: u32) -> Option<Wanted> {
         return Some(Wanted::Database);
     }
     let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
-    if name == "METADATA" && dir.ends_with(".dist-info") {
+    if path.starts_with(DEBIAN_PYTHON) {
+        None
+    } else if name == "METADATA" && dir.ends_with(".dist-info") {
         Some(Wanted::Python)
     } else if name == "package.json" && node_package(dir) {
         Some(Wanted::Node)
@@ -292,6 +300,13 @@ fn read_layer(layer: impl Read, files: &mut Files) -> Result<(), String> {
         let kind = entry.header().entry_type();
         if kind.is_dir() {
             continue;
+        }
+        // A file or a link where a directory was: what it held is gone.
+        let under = format!("{path}/");
+        let below = |(key, _): &(&String, &Content)| key.starts_with(&under);
+        let held = files.range(under.clone()..).take_while(below);
+        for key in held.map(|(key, _)| key.clone()).collect::<Vec<_>>() {
+            files.remove(&key);
         }
         let mut content = if kind.is_file() {
             read_file(&mut entry, &path)?
@@ -726,6 +741,11 @@ mod tests {
                 ("app/package.json", br#"{"name":"the-app","version":"1.0.0"}"#),
                 ("usr/local/bin/server", &program),
                 ("usr/local/bin/script", b"#!/bin/sh\n"),
+                // Debian's own, which its advisories answer for.
+                (
+                    "usr/lib/python3/dist-packages/urllib3-1.26.12.dist-info/METADATA",
+                    b"Name: urllib3\nVersion: 1.26.12\n",
+                ),
             ])[..],
             &mut files,
         )
@@ -754,12 +774,16 @@ mod tests {
                 ("a/node_modules/left-pad/package.json", package),
                 ("b/x.dist-info/METADATA", b"Name: x\nVersion: 1\n"),
                 ("opt/node_modules/left-pad/package.json", package),
+                (
+                    "srv/node_modules/right-pad/package.json",
+                    br#"{"name":"right-pad","version":"1.0.0"}"#,
+                ),
                 ("usr/bin/server", &program),
             ])[..],
             &mut files,
         )
         .unwrap();
-        assert_eq!(libraries(&files).len(), 3);
+        assert_eq!(libraries(&files).len(), 4);
         read_layer(
             &layer(&[
                 ("a/node_modules/.wh.left-pad", b""),
@@ -767,6 +791,8 @@ mod tests {
                 ("b/y.dist-info/METADATA", b"Name: y\nVersion: 2\n"),
                 ("b/.wh..wh..opq", b""),
                 ("opt/.wh.node_modules", b""),
+                // A file where a directory was.
+                ("srv/node_modules", b""),
                 // Rebuilt without the list.
                 ("usr/bin/server", b"\x7fELF and no more"),
             ])[..],
