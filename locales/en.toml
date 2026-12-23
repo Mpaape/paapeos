@@ -918,6 +918,8 @@
 "duration.hours.other" = "{count} hours"
 "duration.days.one" = "{count} day"
 "duration.days.other" = "{count} days"
+"time.ago" = "{time} ago"
+"time.in" = "in {time}"
 "sessions.title" = "Devices"
 "sessions.lead" = "Browsers and programs signed in to this server. Revoking one signs that device out at its next request; the others stay signed in."
 "sessions.persistent_terms" = "Sessions are kept in the server's state file and survive a restart. A remembered device stays signed in for up to {max}, and {idle} without use signs it out; any other session lasts {hours}."

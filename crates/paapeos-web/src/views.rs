@@ -789,7 +789,7 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
                                             (session.name) " · " (cx.t(&format!("role.{}", session.role.slug())))
                                         }
                                         td data-label=(cx.t("sessions.last_used")) { (lately(cx, &session.last_used_at)) }
-                                        td data-label=(cx.t("sessions.expires")) { (format::timestamp(&session.expires_at)) }
+                                        td data-label=(cx.t("sessions.expires")) { (shortly(cx, &session.expires_at)) }
                                         td class="act" {
                                             @if let Some(csrf) = cx.csrf() {
                                                 @if session.current {
@@ -909,7 +909,7 @@ pub(crate) fn credentials(
                 @if let Some(csrf) = cx.csrf() {
                     section class="shelf" {
                         h2 { (cx.t("credentials.new")) }
-                        form method="post" action="/credentials" class="stack" {
+                        form method="post" action="/credentials" class="login approve" {
                             input type="hidden" name="csrf" value=(csrf);
                             label { (cx.t("credentials.name")) input type="text" name="name" required maxlength="64" pattern="[A-Za-z0-9._-]{1,64}" autocomplete="off" value=[sent.map(|form| form.name.as_str())]; }
                             label { (cx.t("credentials.kind"))
@@ -1290,7 +1290,10 @@ fn enrol_offer(cx: &Ctx) -> Html {
             }
             p class="or-line" data-enrol-or="" hidden { (cx.t("device.enrol_or")) }
             (enrol_browser(cx, true))
-            p class="lead" data-enrol-missing="" { (cx.t("device.enrol_missing")) }
+            div data-enrol-missing="" {
+                p class="lead" { (cx.t("device.enrol_missing")) }
+                a class="button" href=(crate::auth::DEVICE_LOGIN_PATH) { (cx.t("device.sign_in_other")) }
+            }
         }
         div data-enrol-over="" role="status" hidden { (enrol_over(cx)) }
     }
@@ -1517,12 +1520,32 @@ fn ago(cx: &Ctx, then: u64) -> String {
     }
 }
 
-/// `at`, an RFC 3339 time: how long ago within the hour, else the time.
+/// `at`, an RFC 3339 time gone by, as how long ago it was: nobody has to
+/// know how far their clock is from UTC.
 fn lately(cx: &Ctx, at: &str) -> String {
-    match time::unix(at) {
-        Some(then) if time::now_unix().saturating_sub(then) < 3600 => ago(cx, then),
-        _ => format::timestamp(at),
+    let Some(then) = time::unix(at) else {
+        return format::timestamp(at);
+    };
+    match time::now_unix().saturating_sub(then) {
+        gone @ 3600.. => cx.t("time.ago").replace("{time}", &roughly(cx, gone)),
+        _ => ago(cx, then),
     }
+}
+
+/// `at`, an RFC 3339 time to come, as how long is left until then.
+fn shortly(cx: &Ctx, at: &str) -> String {
+    let Some(then) = time::unix(at) else {
+        return format::timestamp(at);
+    };
+    let left = then.saturating_sub(time::now_unix());
+    cx.t("time.in").replace("{time}", &roughly(cx, left))
+}
+
+/// `seconds` in hours up to two days, then in days.
+fn roughly(cx: &Ctx, seconds: u64) -> String {
+    let unit = if seconds < 2 * 86_400 { 3600 } else { 86_400 };
+    let units = ((seconds + unit / 2) / unit).max(1);
+    duration(cx, Duration::from_secs(units * unit))
 }
 
 /// The roles `approver` may grant, the lowest first.

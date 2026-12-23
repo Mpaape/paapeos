@@ -192,6 +192,11 @@ async fn whoever_was_warned_is_led_to_trust_the_house_and_back_to_sign_in() {
         let page = open(&server, "", page).await;
         assert!(page.body.contains("href=\"/trust\""), "{}", page.body);
     }
+    // An address with no invitation in it has a way on too.
+    let bare = open(&server, "", "/device/enrol").await.body;
+    let missing = bare.split("data-enrol-missing").nth(1).unwrap();
+    let missing = missing.split("</div>").next().unwrap();
+    assert!(missing.contains("href=\"/login/device\""), "{missing}");
     let agent = [("user-agent", PHONE), ("host", "lab.test")];
     let trust = call(&server, "GET", "/trust", &agent, "").await.body;
     // One button, for this device; the steps; what to compare; what is next.
@@ -471,6 +476,7 @@ async fn revoking_asks_first_and_names_the_device() {
     assert!(row.contains("Sign out Firefox · Linux, of tv?"), "{row}");
     assert!(row.contains("action=\"/sessions/revoke\""));
     assert!(page.contains("just now"));
+    assert!(page.contains("in 30 days") && !page.contains(" UTC"));
     // Letting somebody else in is said as such.
     let (server, phone, _) = house("[people.ana]\nrole = \"member\"\n").await;
     let code = ask_for_a_code(&server, "ana-phone").await;

@@ -918,6 +918,8 @@
 "duration.hours.other" = "{count} horas"
 "duration.days.one" = "{count} dia"
 "duration.days.other" = "{count} dias"
+"time.ago" = "há {time}"
+"time.in" = "em {time}"
 "sessions.title" = "Dispositivos"
 "sessions.lead" = "Navegadores e programas conectados a este servidor. Revogar um desconecta aquele dispositivo no próximo pedido; os outros continuam conectados."
 "sessions.persistent_terms" = "As sessões ficam no arquivo de estado do servidor e sobrevivem a um reinício. Um dispositivo lembrado continua conectado por até {max}, e {idle} sem uso o desconectam; qualquer outra sessão dura {hours}."
