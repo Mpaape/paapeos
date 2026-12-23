@@ -784,6 +784,7 @@ fn lab_run_options() -> RunOptions {
     RunOptions {
         grace: Duration::from_secs(2),
         engines: Vec::new(),
+        virtual_machines: false,
         load: Load::Fixed {
             cpu_free_millis: LAB_CPU_FREE_MILLIS,
             memory_free_bytes: LAB_MEMORY_FREE_BYTES,

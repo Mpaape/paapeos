@@ -262,6 +262,7 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::SecurityService { service } => {
             service_id(service).then(|| format!("/security/services/{service}"))
         }
+        Target::Updates => Some("/updates".to_string()),
         Target::Trust => Some("/trust".to_string()),
         Target::Programs => Some("/get".to_string()),
         Target::Topology => Some("/infra/topology".to_string()),
@@ -305,6 +306,41 @@ pub fn target_path(target: &Target) -> Option<String> {
         }),
         Target::File { source, path } => service_id(source)
             .then(|| format!("/files/{source}?path={}", query_value(path.as_str()))),
+        Target::GameLibrary {
+            search,
+            platform,
+            favourites,
+            playable,
+            offset,
+        } => {
+            let mut pairs = Vec::new();
+            if let Some(search) = search {
+                pairs.push(format!("search={}", query_value(search)));
+            }
+            if let Some(platform) = platform {
+                pairs.push(format!("platform={}", query_value(platform)));
+            }
+            if *favourites {
+                pairs.push("favourites=true".to_string());
+            }
+            if *playable {
+                pairs.push("playable=true".to_string());
+            }
+            if let Some(offset) = offset.filter(|offset| *offset > 0) {
+                pairs.push(format!("offset={offset}"));
+            }
+            Some(with_query("/games/library", &pairs))
+        }
+        Target::FileSearch { q, source } => {
+            let mut pairs = Vec::new();
+            if !q.is_empty() {
+                pairs.push(format!("q={}", query_value(q)));
+            }
+            if let Some(source) = source {
+                pairs.push(format!("source={}", query_value(source)));
+            }
+            Some(with_query("/files/search", &pairs))
+        }
         Target::StudyDeck { deck } => Some(format!("/study/decks/{deck}")),
         Target::StudyReview { deck, card: None } => Some(format!("/study/decks/{deck}/review")),
         Target::StudyReview {
@@ -332,6 +368,15 @@ pub fn target_path(target: &Target) -> Option<String> {
             }
         }
         _ => None,
+    }
+}
+
+/// `path`, with the pairs of a query when there are any.
+fn with_query(path: &str, pairs: &[String]) -> String {
+    if pairs.is_empty() {
+        path.to_string()
+    } else {
+        format!("{path}?{}", pairs.join("&"))
     }
 }
 
@@ -806,6 +851,15 @@ fn core_catalog() -> Vec<Route> {
         ),
         route(
             "GET",
+            "/files/search",
+            Page,
+            "What a search of the caller's folders by name found (?q=, &source= for one of them) (ADR 36)",
+            || get(pages::files_search),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
             "/files/{source}",
             Page,
             "A folder or a file of the caller's source (?path=, &offset=): its entries, or opening and downloading it (ADR 36)",
@@ -943,7 +997,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/credentials",
             Page,
-            "Issue form of the Programs page (name, kind, role, expires_in_days, reads_messages, reads_photos, reads_study, reads_files, csrf): shows the token once; audited",
+            "Issue form of the Programs page (name, kind, role, expires_in_days, reads_messages, reads_photos, reads_study, reads_files, reads_apps, csrf): shows the token once; audited",
             || post(credentials::page_issue),
         )
         .with(Access::Act)
@@ -1603,7 +1657,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/api/v1/apps/installed/{id}/actions/{action}",
             Api,
-            "Run an app's action it was granted (params): an operator, or whom a rule lets operate the app; audited",
+            "Run an app's action it was granted (params): an operator, whom a rule lets operate the app, or a viewer when the app declares it for members (a member runs it with `/api/v1/actions/{id}`); audited",
             || post(apps::action),
         )
         .with(Access::Act),
@@ -1878,6 +1932,14 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/games/library",
+            Page,
+            "What the game libraries hold that matches (?search=, &platform=, &favourites=true, &playable=true, &offset=): posters, and the way on (ADR 50)",
+            || get(pages::games_library),
+        )
+        .for_members(),
+        route(
+            "GET",
             "/games/computers/{id}/play",
             Page,
             "What to open on this device to play ?app=N of a gaming computer: it names the program, and no address or command (ADR 50)",
@@ -1930,7 +1992,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/api/v1/files/search",
             Api,
-            "Search the caller's folders by name (q=...; view=ui for a screen), within depth, entries, results and time",
+            "Search the caller's folders by name (q=...; source= for one of them; view=ui for a screen), within depth, entries, results and time",
             || get(files::search),
         )
         .with(Access::Act)

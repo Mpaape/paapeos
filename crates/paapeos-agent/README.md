@@ -46,7 +46,8 @@ paapeos-agent facts                           # what this machine announces, as 
   machine's identity.
 - **`run`** opens a session and works until it is stopped. `--grace-seconds`
   (10) is how long an attempt asked to stop has before it is killed;
-  `--container-engine auto|podman|docker|none`; `--bundles` the directory
+  `--container-engine auto|podman|docker|none`; `--virtual-machines
+  auto|none`; `--bundles` the directory
   of input bundles; `--log-buffer-bytes` the most output of one attempt
   kept while the server cannot be reached (older output is dropped first,
   and the log says how much). Only one `run` works from a directory at a
@@ -109,6 +110,13 @@ scratch directory, with its inputs checked first.
   the environment of the engine's own command, which runs on the machine
   outside the container (a task's `LD_PRELOAD` would load into it), nor its
   command line. It enforces processor, memory, time and network, not disk.
+- **Virtual machine runner** (offered on Linux and macOS when QEMU for the
+  machine's own architecture answers): each attempt is one QEMU process,
+  started from a cloud image named by its digest and never written. The
+  scratch directory goes in as a tar archive on a disk, `/work` is a disk of
+  the size the task asked for, and the output comes through a virtio port of
+  its own. Variables are only in the seed volume cloud-init reads, beside the
+  scratch directory and removed with the attempt. It enforces every limit.
 
 A task whose isolation is `required` is refused (`limit_unavailable`) when
 its runner cannot enforce every limit it asks for; it never runs

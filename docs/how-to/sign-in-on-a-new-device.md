@@ -140,7 +140,8 @@ Approve it on your phone as above, and give the program a name (`laptop`,
 log, so two programs you approve are never confused ([ADR 22](../adr/0022-credentials-and-audience.md)).
 Without a name it is `<you>/program-` and eight hexadecimal digits.
 
-A program reads none of your messages, photos, study decks or files unless
+A program reads none of your messages, photos, study decks, files or screens
+of installed apps unless
 you tick them under **What it may read of yours** as you approve it
 ([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)). It then reads
 yours, never anyone else's, until you revoke the device or your own role
@@ -148,6 +149,13 @@ changes; with **Messages** it can also reply as you, and with **Study decks**
 add, answer and remove decks and cards. The **Devices** list
 shows what each one reads. To change it, revoke the device and approve it
 again. `paapeos devices approve` grants nothing.
+
+**Open my screens of installed apps and use their buttons** lets an installed
+app know the device is you, so it shows what it keeps for you there. A device
+approved before this existed does not have it, and says so where an app is:
+"This device was approved before it could open your own apps. Approve it
+again and tick 'Open my screens of installed apps and use their buttons', or
+ask whoever looks after the house to let it in as you."
 
 A
 program that cannot show a code gets [a credential of its own](give-a-program-its-own-credential.md)

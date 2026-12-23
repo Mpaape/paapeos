@@ -4,11 +4,13 @@ use crate::args::{
     module_api_path, Cli, Command, Global, SessionsAction, ShellCommand, Target, ThemeCommand,
 };
 use crate::config::{self, remember_server, Settings, TokenSource};
+use crate::failure;
 use crate::render::{self, Line, Paint, Role, Span};
 use crate::text::{clean, clean_document};
 use crate::{CliError, Texts};
 use clap::CommandFactory;
 use paapeos_client::approval::{self, SignInError};
+use paapeos_client::reports::Shelf;
 use paapeos_client::{Client, ClientConfig, ClientError, RestartOutcome, ToolInfo};
 use paapeos_core::games::{GameQuery, PAGE};
 use paapeos_core::model::{AuditOutcome, Health, Module};
@@ -63,7 +65,8 @@ where
     I: IntoIterator<Item = T>,
     T: Into<std::ffi::OsString> + Clone,
 {
-    let cli = match Cli::read(args) {
+    let args: Vec<std::ffi::OsString> = args.into_iter().map(Into::into).collect();
+    let cli = match Cli::read(args.clone()) {
         Ok(cli) => cli,
         Err(error) => error.exit(),
     };
@@ -72,39 +75,50 @@ where
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(CliError::OutputClosed) => std::process::ExitCode::SUCCESS,
         Err(error) => {
+            let settings = Settings::for_an_error(&cli.global);
+            let texts = Texts::new(settings.lang);
+            let shelf = settings.state_dir.clone().map(Shelf::new);
+            let kept = failure::keep(&error, name_of(args), shelf.as_ref(), &texts);
             if json {
                 // The action catalog's envelope as the server sent it
                 // (docs/reference/errors.md); else the command's own words.
                 let body = match error.envelope() {
                     Some(envelope) => json!({ "error": envelope }),
                     None => {
-                        json!({ "error": { "kind": error.kind(), "message": error.to_string() } })
+                        let mut body =
+                            json!({ "kind": error.kind(), "message": error.to_string() });
+                        if let CliError::Client(why) = &error {
+                            if let Some(code) = failure::told(why, &texts).code {
+                                body["code"] = code.into();
+                            }
+                        }
+                        json!({ "error": body })
                     }
                 };
                 let _ = writeln!(out, "{}", pretty(&body));
             } else {
-                let said = match Settings::resolve_quietly(&cli.global) {
-                    Ok(settings) => {
-                        let texts = Texts::new(settings.lang);
-                        crate::explain::error(&settings, &texts, &error).await
-                    }
-                    Err(_) => None,
-                };
-                let said = said.unwrap_or_else(|| error.to_string());
-                eprintln!("paapeos: {}", clean_document(&said));
-                if let Some(envelope) = error.envelope() {
-                    eprintln!("  {}", clean(&envelope.hint));
-                    if let Some(needs) = &envelope.needs {
-                        eprintln!("  needs: {}", clean(needs));
-                    }
-                    if let Some(seconds) = envelope.retry_after {
-                        eprintln!("  retry after: {seconds} s");
-                    }
+                let explained = crate::explain::error(&settings, &texts, &error).await;
+                let verbose = cli.global.verbose;
+                for line in failure::lines_of(&error, &texts, verbose, kept, explained) {
+                    eprintln!("{line}");
                 }
             }
             std::process::ExitCode::from(error.exit_code())
         }
     }
+}
+
+/// The name of the command of a command line that was already read, as a
+/// report names it: never what it was given.
+fn name_of(args: Vec<std::ffi::OsString>) -> &'static str {
+    let read = Cli::command().try_get_matches_from(args).ok();
+    let name = read.as_ref().and_then(clap::ArgMatches::subcommand_name);
+    // The parity table is where a name is written in the program.
+    crate::parity::ROUTES
+        .iter()
+        .filter_map(|entry| entry.cli.split(' ').next())
+        .find(|known| Some(*known) == name)
+        .unwrap_or("command")
 }
 
 /// Runs one command line, writing what it prints to `out`.
@@ -182,6 +196,10 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
         Command::Trust { command } => {
             let house = unproven_house(settings, &texts)?;
             return crate::trust::run(&house, command, &mut ctx).await;
+        }
+        Command::Report { note, yes, discard } => {
+            let note = note.as_deref();
+            return failure::report(settings, note, *yes, *discard, &mut ctx).await;
         }
         _ => {}
     }
@@ -397,6 +415,7 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
                 first: module.unwrap_or(crate::tui::app::Tab::Module(Module::Overview)),
                 theme: crate::themes::current(settings).to_string(),
                 config: settings.path.clone(),
+                state: settings.state_dir.clone(),
             };
             crate::tui::run(client, texts.clone(), options).await
         }
@@ -962,11 +981,9 @@ async fn version(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
     match paapeos_client::check_compatible(&server, env!("CARGO_PKG_VERSION")) {
         Err(error) => {
             let url = client.base().as_str();
-            let said = crate::explain::sentence(ctx.texts, url, true, &error);
-            ctx.lines(&[Line::of(
-                clean(&said.unwrap_or_else(|| error.to_string())),
-                Role::Warn,
-            )])
+            let said = crate::explain::explained(ctx.texts, url, true, &error)
+                .map_or_else(|| error.to_string(), |said| said.line);
+            ctx.lines(&[Line::of(clean(&said), Role::Warn)])
         }
         Ok(()) => Ok(()),
     }

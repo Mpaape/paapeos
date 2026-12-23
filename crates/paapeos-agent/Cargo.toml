@@ -21,6 +21,7 @@ anyhow.workspace = true
 clap.workspace = true
 clap_mangen.workspace = true
 dirs.workspace = true
+fatfs.workspace = true
 flate2.workspace = true
 paapeos-client.workspace = true
 paapeos-core.workspace = true

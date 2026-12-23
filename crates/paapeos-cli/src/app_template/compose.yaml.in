@@ -1,0 +1,24 @@
+# Example values only: set your own image and address where you run it.
+services:
+  @id@:
+    image: ghcr.io/example-owner/@id@:0.1.0
+    restart: unless-stopped
+    read_only: true
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      PAAPEOS_APP_ADDRESS: "0.0.0.0:8080"
+      PAAPEOS_APP_SECRET_FILE: /run/secrets/app_secret
+    secrets:
+      - app_secret
+    volumes:
+      - data:/data
+
+secrets:
+  app_secret:
+    # The secret `paapeos app install` prints, in a file git ignores, readable
+    # by the image's user (uid 65532). Empty until then: every call is refused.
+    file: ./secret
+
+volumes:
+  data:

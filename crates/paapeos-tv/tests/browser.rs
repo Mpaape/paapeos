@@ -36,6 +36,8 @@ type Posted = Arc<Mutex<Vec<String>>>;
 enum Media {
     /// The flat catalogue an older server has.
     Flat,
+    /// The same, whose source plays only in its own application.
+    FlatElsewhere,
     /// An older server with more libraries than the bar has room for, which
     /// has games and follows requests too.
     Libraries,
@@ -111,7 +113,7 @@ fn following(path: &str, post: bool, told: &Told) -> Option<String> {
         "/api/v1/media/requests" => {
             house::followed(told.requests.fetch_add(1, Ordering::SeqCst) >= 2)
         }
-        "/api/v1/media/requests/search" => house::search(),
+        "/api/v1/media/search" => house::everywhere(),
         "/api/v1/media/catalog/films/title/luas-2-5" => house::episode(),
         "/api/v1/media/subtitles" => house::subtitles(told.asked_subtitle.load(Ordering::SeqCst)),
         "/api/v1/media/subtitles/subs" if post => {
@@ -280,6 +282,10 @@ fn answer(
                 "id": "source-a", "name": "Media source", "libraries": libraries});
             Some(serde_json::json!({ "sources": [source] }).to_string())
         }
+        "/api/v1/media/catalog" if media == Media::FlatElsewhere => Some(
+            r#"{"sources":[{"id":"source-a","name":"Media source","plays_here":false,"libraries":[{"id":"library-a","title":"Films","kind":"movie"}]}]}"#
+                .to_owned(),
+        ),
         "/api/v1/media/catalog" => Some(
             r#"{"sources":[{"id":"source-a","name":"Media source","libraries":[{"id":"library-a","title":"Films","kind":"movie"}]}]}"#
                 .to_owned(),
@@ -339,7 +345,7 @@ fn account(path: &str, media: Media, signed_in: bool, told: &Told) -> Option<&'s
             "{}"
         }
         "/api/v1/device/code" if media == Media::Nothing => {
-            r#"{"device_code":"secret","user_code":"WDJB-MJHT","verification_uri":"https://paapeos.example.org/device","verification_uri_complete":"https://paapeos.example.org/device?code=WDJB-MJHT","expires_in":600,"interval":1}"#
+            r##"{"device_code":"secret","user_code":"WDJB-MJHT","verification_uri":"https://paapeos.example.org/device","verification_uri_complete":"https://paapeos.example.org/device?code=WDJB-MJHT","expires_in":600,"interval":1,"qr_svg":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 41 41\" shape-rendering=\"crispEdges\"><rect width=\"41\" height=\"41\" fill=\"#ffffff\"/><path d=\"M4 4h7v7h-7zM30 4h7v7h-7zM4 30h7v7h-7z\" fill=\"#000000\"/></svg>"}"##
         }
         "/api/v1/device/token" if told.approved.load(Ordering::SeqCst) => {
             r#"{"access_token":"another","token_type":"Bearer","expires_in":2592000,"session":"s2","name":"Bruno/Television","role":"member"}"#
@@ -354,7 +360,7 @@ fn account(path: &str, media: Media, signed_in: bool, told: &Told) -> Option<&'s
         }
         "/api/v1/sessions/this-one" => r#"{"id":1}"#,
         "/api/v1/device/code" => {
-            r#"{"device_code":"secret","user_code":"WDJB-MJHT","verification_uri":"https://paapeos.example.org/device","verification_uri_complete":"https://paapeos.example.org/device?code=WDJB-MJHT","expires_in":600,"interval":60}"#
+            r##"{"device_code":"secret","user_code":"WDJB-MJHT","verification_uri":"https://paapeos.example.org/device","verification_uri_complete":"https://paapeos.example.org/device?code=WDJB-MJHT","expires_in":600,"interval":60,"qr_svg":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 41 41\" shape-rendering=\"crispEdges\"><rect width=\"41\" height=\"41\" fill=\"#ffffff\"/><path d=\"M4 4h7v7h-7zM30 4h7v7h-7zM4 30h7v7h-7z\" fill=\"#000000\"/></svg>"}"##
         }
         _ => return None,
     })
@@ -390,6 +396,9 @@ impl Browser {
                 "--headless",
                 "--no-sandbox",
                 "--disable-gpu",
+                // What it says is asserted in English, whatever this computer speaks.
+                "--lang=en-US",
+                "--accept-lang=en-US",
                 "--no-first-run",
                 "--window-size=1920,1080",
                 "--remote-debugging-port=0",
@@ -900,14 +909,15 @@ fn signing_out_of_a_house_that_does_not_answer(
     browser.shot("tv-nobody.png");
     let code = |document: &str| {
         document.contains("WDJB-MJHT")
-            && document.contains(
-                "On a phone where you use paapeOS, open https://paapeos.example.org/device \
-                 and type this code.",
-            )
+            && document.contains(r#"<img class="qr""#)
+            && document.contains("Or open on the phone")
+            && document.contains("https://paapeos.example.org/device")
     };
     browser.press(ENTER);
-    browser.wait_for("the code", code);
+    let opened = browser.wait_for("the code", code);
+    assert!(!opened.contains("press Return twice"), "{opened}");
     browser.homely();
+    browser.shot("tv-sign-in.png");
     browser.press(RETURN);
     browser.wait_for("this television again", |document| {
         document.contains(r#"data-place="this-tv""#)
@@ -918,7 +928,9 @@ fn signing_out_of_a_house_that_does_not_answer(
     browser.go(UP, "item-0-2");
     browser.go(LEFT, "item-0-1");
     browser.press(ENTER);
-    browser.wait_for("the code before the search", code);
+    browser.wait_for("the code before the search", |document| {
+        code(document) && document.contains("To leave, press Return twice.")
+    });
     browser.press(RETURN);
     browser.wait_for("the way out", |document| {
         code(document) && document.contains("Press return again to leave paapeOS.")
@@ -936,13 +948,19 @@ fn signing_out_of_a_house_that_does_not_answer(
     browser.on("item-3-0");
     browser.press(ENTER);
     browser.press(ENTER);
+    for row in 4..11 {
+        browser.go(DOWN, &format!("item-{row}-0"));
+    }
+    browser.press(ENTER);
     browser.wait_for("that nobody can be asked", |document| {
         document.contains("Titles cannot be asked for in this house yet.")
     });
     browser.homely();
     let written = "document.getElementById('request-query').value";
     assert_eq!(browser.evaluate(written), "aa");
-    browser.go(UP, "item-2-0");
+    for row in (2..10).rev() {
+        browser.go(UP, &format!("item-{row}-0"));
+    }
     browser.go(UP, "item-0-1");
 
     // Signing out where the server does not end the session: the television
@@ -958,7 +976,7 @@ fn signing_out_of_a_house_that_does_not_answer(
     browser.go(RIGHT, "item-3-1");
     browser.press(ENTER);
     browser.wait_for("that the house was not told", |document| {
-        code(document) && document.contains("the house could not be told")
+        code(document) && document.contains("the session ends by itself")
     });
     assert_eq!(browser.evaluate(&kept), "null");
 
@@ -1093,14 +1111,8 @@ fn a_server_that_is_gone_is_said_so_and_the_home_comes_back() {
     let down = Arc::new(AtomicBool::new(true));
     let (port, posted) = serve_while(PathBuf::from(dist), Media::House, Arc::clone(&down));
     let mut browser = Browser::start(&chromium, "gone");
-    browser.call("Page.enable", serde_json::json!({}));
-    browser.call(
-        "Page.addScriptToEvaluateOnNewDocument",
-        serde_json::json!({"source":
-            "addEventListener('DOMContentLoaded', \
-             function () { document.documentElement.lang = 'pt-BR'; });"}),
-    );
-    let page = format!("http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}");
+    let page =
+        format!("http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}&lang=pt-BR");
     browser.open(&page);
 
     let gone = browser.wait_for("the failure", |document| {
@@ -1263,6 +1275,11 @@ fn the_games_and_the_requests_come_back_and_the_search_keeps_its_letters() {
             });
             down.store(true, Ordering::SeqCst);
             browser.press(ENTER);
+            browser.press(ENTER);
+            // Down the letters to the key that searches.
+            for row in 4..11 {
+                browser.go(DOWN, &format!("item-{row}-0"));
+            }
             browser.press(ENTER);
             let failed = browser.wait_for("the failure of the search", |document| {
                 document.contains("The server is not answering. (T-NET-000)")
@@ -1613,10 +1630,13 @@ fn this_television_says_whose_it_is_and_signs_out_after_a_question() {
         })
     };
     let place = to_this_tv(&mut browser);
-    let version = format!("<dd>paapeOS {}</dd>", env!("CARGO_PKG_VERSION"));
+    let version = format!("<li>paapeOS {}</li>", env!("CARGO_PKG_VERSION"));
     for words in [
-        "Signed in on this television, and looks after the house",
-        &format!("<dd>{server}</dd>"),
+        "Who is signed in on this TV",
+        "Looks after the house",
+        "Name of this TV: Television",
+        &format!("<li>{server}</li>"),
+        "<li>English</li>",
         &version,
         r#"<div class="item place gear here""#,
     ] {
@@ -1804,24 +1824,55 @@ fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
     browser.go(RIGHT, "item-5-1");
     browser.go(RIGHT, "item-5-2");
     browser.press(ENTER);
-    browser.wait_for("the answers", |document| {
-        document.contains("The TV tells you when it arrives.")
-    });
+    // Writing does not search: the key under the letters does.
     assert_eq!(
         browser.evaluate("document.getElementById('request-query').value"),
         "co"
     );
-    for column in 3..6 {
-        browser.go(RIGHT, &format!("item-5-{column}"));
+    assert!(!browser.document().contains("In the house</h2>"));
+    for row in 6..11 {
+        browser.press(DOWN);
+        browser.on(&format!("item-{row}-0"));
     }
-    browser.go(RIGHT, "item-10-0");
-    // Five of the six have a poster, and the other its name in the tile.
+    // A search that takes its time does not take the focus from who writes on.
+    browser.evaluate(
+        "window.held = []; window.plain = window.fetch; window.fetch = (ask, how) => \
+         String(ask.url || ask).includes('/media/search') \
+         ? new Promise(go => held.push(() => go(plain.call(window, ask, how)))) \
+         : plain.call(window, ask, how); ''",
+    );
+    browser.press(ENTER);
+    eventually("the search under way", || {
+        (browser.evaluate("String(held.length)") == "1").then_some(())
+    });
+    browser.go(UP, "item-9-0");
+    browser.go(UP, "item-8-0");
+    browser.press(ENTER);
+    browser.evaluate("window.fetch = plain; held[0](); ''");
+    std::thread::sleep(Duration::from_secs(1));
+    browser.on("item-8-0");
+    assert!(!browser.document().contains("In the house</h2>"));
+    browser.go(DOWN, "item-9-0");
+    browser.go(RIGHT, "item-9-1");
+    browser.press(ENTER);
+    assert_eq!(
+        browser.evaluate("document.getElementById('request-query').value"),
+        "co"
+    );
+    browser.go(DOWN, "item-10-0");
+    browser.press(ENTER);
+    browser.wait_for("the answers", |document| {
+        document.contains("The request includes every season.")
+    });
+    // The first of them takes the focus.
+    browser.on("item-11-0");
+    // Five of the six to ask for have a poster, and the other none.
     eventually("the posters of the answers", || {
-        (pictures(&mut browser) == 5).then_some(())
+        let filled = browser.evaluate("String(document.querySelectorAll('.best .filled').length)");
+        (filled == "5").then_some(())
     });
     browser.homely();
     browser.shot("tv-search-answers.png");
-    browser.go(DOWN, "item-11-0");
     // What the house has opens on its own page.
     browser.press(ENTER);
     browser.wait_for("the page of a title found in the house", |document| {
@@ -1832,9 +1883,7 @@ fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
         document.contains(r#"data-place="search""#)
     });
     browser.on("item-11-0");
-    browser.go(UP, "item-10-0");
-    browser.go(LEFT, "item-5-5");
-    browser.go(RIGHT, "item-10-0");
+    browser.go(DOWN, "item-12-0");
     browser.press(ENTER);
     let confirm = browser.wait_for("the confirmation", |document| {
         document.contains("Request all seasons")
@@ -1846,9 +1895,9 @@ fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
     browser.shot("tv-asking.png");
     browser.press(RETURN);
     browser.wait_for("the answers again", |document| {
-        document.contains("The TV tells you when it arrives.")
+        document.contains("The request includes every season.")
     });
-    browser.on("item-10-0");
+    browser.on("item-12-0");
 }
 
 #[test]
@@ -2304,5 +2353,62 @@ fn handing_over(browser: &mut Browser, page: &str, server: &str, posted: &Posted
         )
     });
     assert!(!absent.contains("playing here"), "{absent}");
+    assert_eq!(posted.lock().expect("what was posted").len(), asked);
+}
+
+/// A server that says paapeOS cannot play a source's titles: whatever keeps
+/// the application from taking the film, "Play here" is not offered.
+#[test]
+fn a_source_that_plays_only_in_its_application_offers_no_play_here() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, posted) = serve(PathBuf::from(&dist), Media::FlatElsewhere);
+    let page = format!("http://127.0.0.1:{port}/index.html");
+    let server = format!("http://127.0.0.1:{port}");
+    let mut browser = Browser::start(&chromium, "elsewhere");
+
+    // A browser has no application.
+    to_the_first_film(&mut browser, &format!("{page}?server={server}"));
+    browser.press(ENTER);
+    // The house is at no secure address either, but that is not why.
+    let told = browser.wait_for("where the film plays", |document| {
+        document.contains(
+            "This plays only in Media source, which this television does not have. \
+             Watch it on a phone or a computer.",
+        )
+    });
+    assert!(!told.contains(INSECURE), "{told}");
+    assert!(told.contains("Play</h3>"), "on its details: {told}");
+
+    // A television: the application takes it, and comes back to Return alone.
+    browser.call("Page.enable", serde_json::json!({}));
+    browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        serde_json::json!({"source": TELEVISION}),
+    );
+    to_the_first_film(&mut browser, &format!("{page}?server={server}"));
+    browser.press(ENTER);
+    let opened = browser.wait_for("the application opened", |document| {
+        document.contains("Films app opened")
+    });
+    assert!(!opened.contains("Play here"), "{opened}");
+    browser.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+    let playing = browser.wait_for("what happened", |document| {
+        document.contains("<h1>It is playing in Films app.</h1>")
+    });
+    assert!(!playing.contains("Play here"), "{playing}");
+
+    // Not installed there: said, and nothing is asked or played.
+    let asked = posted.lock().expect("what was posted").len();
+    to_the_first_film(&mut browser, &format!("{page}?server={server}&absent=1"));
+    browser.press(ENTER);
+    let absent = browser.wait_for("why not, and where", |document| {
+        document.contains(
+            "Media source is not installed on this television. \
+             Install it from the television's store to watch.",
+        )
+    });
+    assert!(absent.contains("Play</h3>"), "on its details: {absent}");
     assert_eq!(posted.lock().expect("what was posted").len(), asked);
 }

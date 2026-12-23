@@ -368,6 +368,13 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         then: Option<Box<Target>>,
     },
+    /// Open a place; a form's fields complete it (a search, a filter).
+    /// Nothing changes on the server and nothing is audited: it is a
+    /// reading, with the reader's own rights.
+    Open {
+        /// The place, before the form's fields are added to it.
+        target: Box<Target>,
+    },
     /// An action this build does not know, sent by a newer server. A front
     /// end shows the cell's label without a button. The kernel never builds
     /// one.
@@ -465,8 +472,9 @@ impl Command {
     }
 
     /// The id of the action of the catalog this command runs (ADR 23):
-    /// every command is one, so a test checks that each has a spec.
-    /// `None` for one this build does not know.
+    /// every command that changes something is one, so a test checks that
+    /// each has a spec. `None` for one that only opens a place, and for one
+    /// this build does not know.
     #[must_use]
     pub fn action_id(&self) -> Option<&str> {
         match self {
@@ -478,7 +486,7 @@ impl Command {
             Command::DrainMachine { .. } => Some("pool_drain"),
             Command::Network { .. } | Command::NetworkForm { .. } => Some("network_act"),
             Command::Call { action, .. } => Some(action),
-            Command::Unknown => None,
+            Command::Open { .. } | Command::Unknown => None,
         }
     }
 }
@@ -733,6 +741,39 @@ pub enum Target {
         /// The file, from the source's root.
         path: crate::files::RelPath,
     },
+    /// The games of the libraries that match (ADR 50): the fields of a
+    /// [`crate::games::GameQuery`], each optional.
+    GameLibrary {
+        /// Text the libraries search their names for.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        search: Option<String>,
+        /// One platform, by its short name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        platform: Option<String>,
+        /// Only the favourites of the account a library is read with.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        favourites: bool,
+        /// Only what a library can play in a browser.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        playable: bool,
+        /// How many games to skip.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<usize>,
+    },
+    /// The files of the reader's sources whose name holds a text
+    /// (ADR 36).
+    FileSearch {
+        /// The text a name must hold, case ignored.
+        #[serde(default)]
+        q: String,
+        /// One source, by its service id; every one of the reader's when
+        /// absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
+    },
+    /// The updates of the lab: what is old or vulnerable and what is
+    /// planned for it (ADR 34).
+    Updates,
     /// The outbox of communications (ADR 18, 32): every delivery, by state.
     Outbox {
         /// Only deliveries in this state (`pending`, `dead`...); every one
@@ -813,6 +854,9 @@ impl Target {
             | Target::StudyReview { .. }
             | Target::Folder { .. }
             | Target::File { .. }
+            | Target::FileSearch { .. }
+            // The use case shows the games only to whom the section is for.
+            | Target::GameLibrary { .. }
             // What is for every device of the house (ADR 59), and what
             // `/trust` tells even to who is not signed in (ADR 33).
             | Target::Programs

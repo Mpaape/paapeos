@@ -84,7 +84,13 @@ fn roots_say_sign_in_then_what_to_add_then_not_yours_then_the_folders() {
             ],
             ..mine.clone()
         };
-        let Block::Cards { cards, .. } = &files_blocks(tx, &view)[0] else {
+        // The search comes first, over every source.
+        assert!(matches!(
+            &files_blocks(tx, &view)[0],
+            Block::Form { command: Command::Open { target }, .. }
+                if matches!(&**target, Target::FileSearch { source: None, .. })
+        ));
+        let Block::Cards { cards, .. } = &files_blocks(tx, &view)[1] else {
             panic!("cards");
         };
         assert_eq!(cards[0].eyebrow.as_deref(), Some("Yours"));
@@ -116,7 +122,13 @@ fn a_folder_draws_hostile_names_on_one_line_and_pages() {
     with(None, |tx| {
         let screen = folder(tx, &folder_view);
         assert_eq!(screen.title, "Ana / docs");
-        let Block::Table { rows, .. } = &screen.blocks[0] else {
+        // A folder searches its own source.
+        assert!(matches!(
+            &screen.blocks[0],
+            Block::Form { command: Command::Open { target }, .. }
+                if matches!(&**target, Target::FileSearch { source: Some(source), .. } if source == "ana-files")
+        ));
+        let Block::Table { rows, .. } = &screen.blocks[1] else {
             panic!("a table");
         };
         // Up, three entries, and the next page.

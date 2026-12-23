@@ -5,7 +5,7 @@
 use paapeos_cli::args::Cli;
 use paapeos_cli::commands::execute;
 use paapeos_cli::config::{Environment, Settings, UserConfig};
-use paapeos_cli::explain::sentence;
+use paapeos_cli::explain::explained;
 use paapeos_cli::{CliError, Texts};
 use paapeos_client::{Client, ClientConfig, ClientError};
 use paapeos_core::exposure::certs::fingerprint;
@@ -186,7 +186,9 @@ async fn a_person_is_told_what_to_run_in_their_language() {
     for lang in Lang::ALL {
         let texts = Texts::new(lang);
         let said = |signed, error: &ClientError| {
-            sentence(&texts, "https://paapeos.homelab.example", signed, error).unwrap()
+            let url = "https://paapeos.homelab.example";
+            let said = explained(&texts, url, signed, error).unwrap();
+            format!("{} {}", said.line, said.todo.unwrap_or_default())
         };
         let login = "paapeos login --url https://paapeos.homelab.example";
         assert!(said(true, &unknown).contains(login), "{lang:?}");

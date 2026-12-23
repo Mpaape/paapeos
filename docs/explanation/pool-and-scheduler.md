@@ -51,7 +51,7 @@ What a machine announces when its agent starts:
 
 - what it is: architecture, system, processors, memory, scratch disk, its
   GPUs each **by device id**, the runners it offers (`process`,
-  `container`) and, for each, which limits it can enforce;
+  `container`, `vm`) and, for each, which limits it can enforce;
 - what it lends to the pool (`allocatable`), at most the whole machine;
 - labels about itself, all under `self.` (`self.zone = "attic"`,
   `self.tool.cargo = "1.100"`), which a policy never trusts;

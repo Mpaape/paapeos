@@ -14,6 +14,7 @@ mod network;
 mod personal;
 mod pool;
 mod projects;
+pub mod reports;
 mod security;
 mod studio;
 mod study;

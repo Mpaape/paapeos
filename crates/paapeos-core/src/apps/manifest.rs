@@ -12,6 +12,7 @@
 //! adapters of this build) is checked by [`Manifest::check_against`].
 
 use super::{AppId, LocalId, Requirement, Version};
+use crate::model::Audience;
 use crate::sections::{check_text, IconName, SectionCatalog, SectionId, SectionRule};
 use crate::service::{AdapterInfo, Capability};
 use serde::{Deserialize, Serialize};
@@ -160,7 +161,7 @@ pub struct AppInfo {
     /// household says `member`; who is not in its audience finds it in no
     /// section, no search and no screen.
     #[serde(default)]
-    pub audience: crate::model::Audience,
+    pub audience: Audience,
 }
 
 /// `[entry]`: how the core reaches the app — the service it talks to.
@@ -391,40 +392,108 @@ pub struct AuditName {
     pub target: Option<String>,
 }
 
+/// The names of parameters the web's forms use for themselves.
+const FORM_NAMES: [&str; 3] = ["command", "csrf", "dry_run"];
+
 /// `[[actions]]`: what a person can ask the app to do.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "WrittenAction")]
 pub struct ActionDeclaration {
     /// Unique among the actions; the route is `POST /paapeos/v1/actions/{id}`.
     pub id: LocalId,
     /// The button's text in English.
     pub label: String,
     /// The label in other languages.
-    #[serde(default, skip_serializing_if = "Translations::is_empty")]
+    #[serde(skip_serializing_if = "Translations::is_empty")]
     pub labels: Translations,
-    /// The role that may ask for it: only `operator`.
+    /// The role that may ask for it: `operator`, or `member` for an action
+    /// of the household. It is a request: nothing runs that the operator did
+    /// not grant.
     pub role: String,
-    /// The question a person answers first, with `{param}` placeholders.
+    /// The question a person answers first, with `{param}` placeholders;
+    /// empty for an action that names its [`undo`](Self::undo) and asks none.
     pub confirm: String,
     /// The question in other languages.
-    #[serde(default, skip_serializing_if = "Translations::is_empty")]
+    #[serde(skip_serializing_if = "Translations::is_empty")]
     pub confirms: Translations,
     /// How it is recorded.
     pub audit: AuditName,
     /// Whether it is drawn as a destructive button.
-    #[serde(default)]
     pub danger: bool,
+    /// The action of this manifest that takes it back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undo: Option<LocalId>,
+    /// Whether it is about the caller's own data: what it was is then
+    /// written nowhere.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub personal: bool,
     /// Its parameters.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<Param>,
-    /// Who sees it (ADR 22): `operator` when absent. It only narrows: an
-    /// action is only ever carried out for an operator ([`Self::role`]), or
-    /// for whom a rule lets operate the app (ADR 49), whatever this says.
-    #[serde(default = "operators")]
-    pub audience: crate::model::Audience,
+    /// Who sees it (ADR 22): who its role is for, when absent. It only
+    /// narrows: an action is only ever carried out for whom its
+    /// [`role`](Self::role) admits, or for whom a rule lets operate the app
+    /// (ADR 49), whatever this says.
+    pub audience: Audience,
 }
 
-fn operators() -> crate::model::Audience {
-    crate::model::Audience::Operator
+impl ActionDeclaration {
+    /// Whether it is for the household: `role = "member"`.
+    #[must_use]
+    pub fn for_members(&self) -> bool {
+        self.role == "member"
+    }
+}
+
+/// An action as a manifest writes it: what an absent `audience` means
+/// depends on the role.
+#[derive(Deserialize)]
+#[serde(rename = "ActionDeclaration")]
+struct WrittenAction {
+    id: LocalId,
+    label: String,
+    #[serde(default)]
+    labels: Translations,
+    role: String,
+    #[serde(default)]
+    confirm: String,
+    #[serde(default)]
+    confirms: Translations,
+    audit: AuditName,
+    #[serde(default)]
+    danger: bool,
+    #[serde(default)]
+    undo: Option<LocalId>,
+    #[serde(default)]
+    personal: bool,
+    #[serde(default)]
+    params: Vec<Param>,
+    #[serde(default)]
+    audience: Option<Audience>,
+}
+
+impl From<WrittenAction> for ActionDeclaration {
+    fn from(written: WrittenAction) -> ActionDeclaration {
+        let follows = if written.role == "member" {
+            Audience::Member
+        } else {
+            Audience::Operator
+        };
+        ActionDeclaration {
+            id: written.id,
+            label: written.label,
+            labels: written.labels,
+            role: written.role,
+            confirm: written.confirm,
+            confirms: written.confirms,
+            audit: written.audit,
+            danger: written.danger,
+            undo: written.undo,
+            personal: written.personal,
+            params: written.params,
+            audience: written.audience.unwrap_or(follows),
+        }
+    }
 }
 
 /// How serious an event is.
@@ -607,6 +676,11 @@ pub enum ManifestRule {
     Path,
     /// A value outside the allowed set; the text says which are allowed.
     OneOf(&'static str),
+    /// A key that may be left out is missing where it may not; the text says
+    /// why.
+    Missing(&'static str),
+    /// A parameter has a name the forms of paapeOS use for themselves.
+    FormName,
     /// The level is declared but what it needs is missing; the text says
     /// what.
     LevelNeeds(&'static str),
@@ -663,6 +737,10 @@ impl fmt::Display for ManifestRule {
                 "must be a path that starts with / and has no .., //, ?, # or backslash",
             ),
             ManifestRule::OneOf(allowed) => write!(f, "must be one of {allowed}"),
+            ManifestRule::Missing(why) => write!(f, "is missing: {why}"),
+            ManifestRule::FormName => {
+                f.write_str("is a name the forms of paapeOS use for themselves: choose another")
+            }
             ManifestRule::LevelNeeds(what) => write!(f, "needs {what}"),
             ManifestRule::LevelMissing(level) => {
                 write!(f, "needs \"{}\" in app.levels", level.slug())
@@ -1235,13 +1313,27 @@ impl Manifest {
             let at = |field: &str| format!("actions[{index}].{field}");
             text_rule(&at("label"), &action.label, 1, 60)?;
             action.labels.check(&at("labels"), 1, 60)?;
-            if action.role != "operator" {
+            if !action.for_members() && action.role != "operator" {
                 return Err(ManifestError::new(
                     at("role"),
-                    ManifestRule::OneOf("\"operator\""),
+                    ManifestRule::OneOf("\"member\" or \"operator\""),
                 ));
             }
-            text_rule(&at("confirm"), &action.confirm, 1, 200)?;
+            if action.for_members() && action.audience != Audience::Member {
+                return Err(ManifestError::new(
+                    at("audience"),
+                    ManifestRule::OneOf(
+                        "\"member\": the role of the action is for the whole household",
+                    ),
+                ));
+            }
+            if action.personal && !action.for_members() {
+                return Err(ManifestError::new(
+                    at("personal"),
+                    ManifestRule::LevelNeeds("role = \"member\""),
+                ));
+            }
+            self.validate_question(&at, action)?;
             action.confirms.check(&at("confirms"), 1, 200)?;
             if !is_verb(&action.audit.verb) {
                 return Err(ManifestError::new(
@@ -1256,6 +1348,12 @@ impl Manifest {
             let names: Vec<&LocalId> = action.params.iter().map(|p| &p.name).collect();
             unique(&at("params.name"), &names)?;
             for (param_index, param) in action.params.iter().enumerate() {
+                if FORM_NAMES.contains(&param.name.as_str()) {
+                    return Err(ManifestError::new(
+                        at(&format!("params[{param_index}].name")),
+                        ManifestRule::FormName,
+                    ));
+                }
                 validate_param(&at(&format!("params[{param_index}]")), param)?;
             }
             placeholders(&at("confirm"), &action.confirm, &action.params)?;
@@ -1269,6 +1367,50 @@ impl Manifest {
             }
         }
         Ok(())
+    }
+
+    /// An action asks a question, or names the action that takes it back; a
+    /// dangerous one always asks.
+    fn validate_question(
+        &self,
+        at: &impl Fn(&str) -> String,
+        action: &ActionDeclaration,
+    ) -> Result<(), ManifestError> {
+        if let Some(undo) = &action.undo {
+            let other = self
+                .action(undo.as_str())
+                .filter(|other| other.id != action.id);
+            let Some(other) = other else {
+                return Err(ManifestError::new(
+                    at("undo"),
+                    ManifestRule::OneOf("the ids of the manifest's other [[actions]]"),
+                ));
+            };
+            if action.for_members() && !other.for_members() {
+                return Err(ManifestError::new(
+                    at("undo"),
+                    ManifestRule::OneOf(
+                        "the ids of the actions with role = \"member\": who ran it must be able to take it back",
+                    ),
+                ));
+            }
+        }
+        if action.confirm.is_empty() {
+            let why = if action.danger {
+                "an action with danger = true always asks first"
+            } else if action.undo.is_none() {
+                "write the question a person answers first, or name in undo the action that takes it back"
+            } else if action.confirms.is_empty() {
+                return Ok(());
+            } else {
+                "confirms translates it"
+            };
+            return Err(ManifestError::new(
+                at("confirm"),
+                ManifestRule::Missing(why),
+            ));
+        }
+        text_rule(&at("confirm"), &action.confirm, 1, 200)
     }
 
     fn validate_events(&self) -> Result<(), ManifestError> {

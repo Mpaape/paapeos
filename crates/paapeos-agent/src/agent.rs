@@ -40,7 +40,7 @@ use paapeos_core::api::pool::{
 };
 use paapeos_core::pool::{
     validate_packages, AttemptKey, AttemptRef, MachineId, MaintenanceReport, MaintenanceState,
-    Outcome, RefusalKind, Registration, Sample, UpgradeMode,
+    Outcome, RefusalKind, Registration, Sample, TaskSpec, UpgradeMode,
 };
 use paapeos_core::updates::packages::PackageReport;
 use std::collections::BTreeMap;
@@ -987,6 +987,7 @@ impl Session {
         }
         let _ = tokio::fs::remove_dir_all(&scratch).await;
         let _ = tokio::fs::remove_file(exec::env_file(&scratch)).await;
+        let _ = tokio::fs::remove_dir_all(exec::vm_dir(&scratch)).await;
         self.lock_held().remove(&reference.key());
         self.write_status();
     }
@@ -1062,8 +1063,17 @@ impl Session {
             Ok(resolved) => resolved,
             Err(refusal) => return refuse(refusal.kind, refusal.reason),
         };
+        let fetch = async {
+            self.agent.inputs.place(&dispatch.inputs, scratch).await?;
+            match &dispatch.spec {
+                TaskSpec::VirtualMachine(vm) => {
+                    self.agent.inputs.image(&vm.image, scratch).await.map(Some)
+                }
+                _ => Ok(None),
+            }
+        };
         let placed = tokio::select! {
-            placed = self.agent.inputs.place(&dispatch.inputs, scratch) => placed,
+            placed = fetch => placed,
             stop = exec::stopped(&mut control) => {
                 if stop == Stop::Fence {
                     tracing::warn!(attempt = %reference, "its lease ran out while its inputs were fetched: given up");
@@ -1071,9 +1081,10 @@ impl Session {
                 return Self::before_start(stop);
             }
         };
-        if let Err(refusal) = placed {
-            return refuse(refusal.kind, refusal.reason);
-        }
+        let image = match placed {
+            Ok(image) => image,
+            Err(refusal) => return refuse(refusal.kind, refusal.reason),
+        };
         // The directory the task leaves its artifacts in is there when it
         // starts, as programs that write a file expect its directory to be.
         if let Some(dir) = &dispatch.artifacts {
@@ -1089,10 +1100,18 @@ impl Session {
             requirements: dispatch.requirements.clone(),
             gpus: dispatch.gpus.clone(),
             machine_gpus: self.agent.registration.gpus.clone(),
+            image,
+            artifacts: dispatch.artifacts.clone(),
         };
-        let prepared = match executor.prepare(&job) {
-            Ok(prepared) => prepared,
-            Err(refusal) => return refuse(refusal.kind, refusal.reason),
+        // Making the disks of a virtual machine takes time.
+        let preparing = tokio::task::spawn_blocking({
+            let executor = executor.clone();
+            move || executor.prepare(&job).map(|prepared| (job, prepared))
+        });
+        let (job, prepared) = match preparing.await {
+            Ok(Ok(ready)) => ready,
+            Ok(Err(refusal)) => return refuse(refusal.kind, refusal.reason),
+            Err(error) => return refuse(RefusalKind::RunnerUnavailable, error.to_string()),
         };
         if let Some(stop) = control.borrow().stop_at(Instant::now()) {
             return Self::before_start(stop);
@@ -1145,6 +1164,13 @@ impl Session {
         if let Some(held) = self.lock_held().get_mut(&key) {
             held.pid = None;
         }
+        let finishing = tokio::task::spawn_blocking({
+            let log = log.clone();
+            move || executor.finish(&job, &prepared, ended, &log)
+        });
+        let ended = finishing
+            .await
+            .unwrap_or_else(|error| Ended::Lost(error.to_string()));
         let _ = done.send(true);
         let _ = shipper.await;
         tracing::info!(attempt = %reference, ?ended, "ended");
@@ -1168,6 +1194,13 @@ impl Session {
                     (None, None) => "exited with an error".into(),
                 },
             },
+            Ended::Broken(reason) => {
+                logs::note(&log, &reason);
+                Outcome::Failed {
+                    exit_code: None,
+                    reason,
+                }
+            }
             Ended::TimedOut(limit) => {
                 let reason = format!("ran out of time after {} s: killed", limit.as_secs());
                 logs::note(&log, &reason);

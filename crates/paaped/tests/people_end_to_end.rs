@@ -137,6 +137,25 @@ async fn a_person_is_added_let_in_given_their_things_and_removed_from_settings_a
         assert!(sections.contains("\"games\""), "{sections}");
         let (_, files) = get_as(&lab, "api/v1/files", &ana).await;
         assert!(files.contains("ana-files"), "{files}");
+        // Her folder's page searches it, and what it opens finds the file.
+        let (_, folder) = get_as(&lab, "api/v1/files/ana-files?view=ui", &ana).await;
+        assert!(folder.contains("\"kind\":\"file_search\""), "{folder}");
+        let place = json!({ "kind": "file_search", "q": "NOTES", "source": "ana-files" });
+        let (status, found) = call(
+            &lab,
+            reqwest::Method::POST,
+            "api/v1/ui/open",
+            &ana,
+            Some(place),
+        )
+        .await;
+        assert_eq!(status, 200, "{found}");
+        assert!(found.contains("notes.txt"), "{found}");
+        let (status, page) = get_as(&lab, "files/search?q=notes&source=ana-files", &ana).await;
+        assert_eq!(status, 200, "{page}");
+        assert!(page.contains("notes.txt"), "{page}");
+        let (status, _) = get_as(&lab, "files/search?q=notes&source=other", &ana).await;
+        assert_eq!(status, 404);
         // The operator's own token does not list her folder. Whoever lets a
         // device in for her holds it, and for that moment acts as her: the
         // defence is their proof, telling her and the audit log (ADR 44),

@@ -7,6 +7,7 @@
 //! as text, never as markup, and the QR code the server drew is shown as an
 //! image, so its markup never enters the page.
 
+use crate::failure::{self, Failure, Sheet};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use serde::Deserialize;
 
@@ -68,7 +69,11 @@ pub enum Screen {
         /// The authority's SHA-256 fingerprint.
         fingerprint: String,
     },
-    /// Something went wrong.
+    /// The server could not be used, and what can be done (ADR 60).
+    Failure(Failure),
+    /// The report of a failure, before and after it is sent.
+    Report(Sheet),
+    /// Something of the program's own went wrong.
     Problem {
         /// What, in a sentence.
         message: String,
@@ -130,6 +135,16 @@ pub enum Message {
     Address(String),
     /// Try again.
     Retry,
+    /// The page of a failure asks again, nobody having pressed anything.
+    KeepTrying,
+    /// See the report of the failure.
+    Report,
+    /// Send the report, with this line of the person's own.
+    ReportSend(String),
+    /// Leave the report.
+    ReportClose,
+    /// Leave the report and throw it away.
+    ReportDiscard,
     /// Show the address page.
     ChangeAddress,
     /// Go on to the shell.
@@ -157,6 +172,11 @@ pub enum Message {
 enum Wire {
     Address { value: String },
     Retry,
+    KeepTrying,
+    Report,
+    ReportSend { note: String },
+    ReportClose,
+    ReportDiscard,
     ChangeAddress,
     Continue,
     Trust,
@@ -175,6 +195,11 @@ pub fn read_message(text: &str) -> Option<Message> {
     Some(match serde_json::from_str::<Wire>(text).ok()? {
         Wire::Address { value } => Message::Address(value),
         Wire::Retry => Message::Retry,
+        Wire::KeepTrying => Message::KeepTrying,
+        Wire::Report => Message::Report,
+        Wire::ReportSend { note } => Message::ReportSend(note),
+        Wire::ReportClose => Message::ReportClose,
+        Wire::ReportDiscard => Message::ReportDiscard,
         Wire::ChangeAddress => Message::ChangeAddress,
         Wire::Continue => Message::Continue,
         Wire::Trust => Message::Trust,
@@ -368,6 +393,8 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
             t("desktop.untrusted.same"),
             t("desktop.untrusted.other"),
         ),
+        Screen::Failure(failure) => failure::page(failure, i18n, lang),
+        Screen::Report(sheet) => failure::sheet(sheet, i18n, lang),
         Screen::Problem { message } => format!(
             "<h1>{}</h1><p class=\"problem\" role=\"alert\">{}</p>\
              <button data-send=\"retry\">{}</button> \
@@ -389,7 +416,7 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
 
 /// A button that sends the message `kind`, `plain` when it is not the first
 /// thing to do.
-fn button(kind: &str, plain: bool, text: &str) -> String {
+pub(crate) fn button(kind: &str, plain: bool, text: &str) -> String {
     let class = if plain { " class=\"plain\"" } else { "" };
     format!(
         "<button{class} data-send=\"{kind}\">{}</button> ",
@@ -485,16 +512,21 @@ h1{font-size:1.5rem;margin:0 0 .75rem}p{margin:.5rem 0}.quiet{color:var(--muted)
 .problem{color:var(--bad)}.print{font:.95rem/1.6 ui-monospace,monospace;overflow-wrap:anywhere}.code{font:600 2.25rem/1.2 ui-monospace,monospace;letter-spacing:.12em;margin:1rem 0}\
 .qr{width:12rem;height:12rem;background:#fff;padding:.5rem;border-radius:.5rem;margin:1rem auto 0;display:block}\
 form{display:flex;flex-direction:column;gap:.5rem;text-align:left;margin-top:1.5rem}\
-input{font:inherit;padding:.6rem .75rem;border:1px solid var(--muted);border-radius:.5rem;background:transparent;color:inherit}\
+input,textarea{font:inherit;padding:.6rem .75rem;border:1px solid var(--muted);border-radius:.5rem;background:transparent;color:inherit}\
 button{font:inherit;padding:.6rem 1.25rem;border:0;border-radius:.5rem;background:var(--accent);color:#fff;cursor:pointer;margin-top:1rem}\
-button.plain{background:transparent;color:var(--accent)}";
+button.plain{background:transparent;color:var(--accent)}\
+.small{font-size:.875rem;margin-top:1.5rem}details{color:var(--muted);overflow-wrap:anywhere}summary{cursor:pointer}\
+dl{display:grid;grid-template-columns:auto 1fr;gap:.25rem 1rem;text-align:left}\
+dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}";
 
-/// What makes a page's form (`#address`, its field `#url`) and its
-/// `data-send` buttons post a [`Message`].
+/// What makes a page's form (`#address` with its field `#url`, or `#report`
+/// with its `#note`) and its `data-send` buttons post a [`Message`].
 pub const SCRIPT: &str = "\
 (function(){var send=function(m){window.ipc.postMessage(JSON.stringify(m));};\
 var f=document.getElementById('address');if(f){f.addEventListener('submit',function(e){e.preventDefault();\
 send({kind:'address',value:document.getElementById('url').value});});}\
+var r=document.getElementById('report');if(r){r.addEventListener('submit',function(e){e.preventDefault();\
+send({kind:'report_send',note:document.getElementById('note').value});});}\
 document.querySelectorAll('[data-send]').forEach(function(b){b.addEventListener('click',function(){\
 send({kind:b.getAttribute('data-send')});});});})();";
 

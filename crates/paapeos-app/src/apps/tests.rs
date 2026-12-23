@@ -6,12 +6,15 @@ use paapeos_core::async_trait;
 use paapeos_core::credentials::ActorKind;
 use paapeos_core::events::EventPage;
 use paapeos_core::model::Role;
+use paapeos_core::people::OwnGrant;
 use paapeos_core::ports::{EventLog, ManualClock, ProviderResult};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::presentation::ui::Cell;
 use paapeos_core::sections::SectionDeclaration;
 use paapeos_store::MemoryStore;
 use serde_json::json;
+
+mod members;
 
 const LINK: &str = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/link.toml");
 const HTTP: &str = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/http.toml");
@@ -23,6 +26,7 @@ struct Seen {
     path: String,
     secret: Option<String>,
     actor: Option<String>,
+    person: Option<String>,
     body: Option<Value>,
 }
 
@@ -73,6 +77,7 @@ impl FakeApp {
             path: path.to_string(),
             secret: call.secret.map(str::to_string),
             actor: call.actor.map(|a| a.name.clone()),
+            person: call.person.map(str::to_string),
             body: body.map(|b| serde_json::from_slice(&b).unwrap()),
         });
         lock(&self.answers)
@@ -860,8 +865,15 @@ async fn actions_need_a_grant_valid_params_and_are_audited_around_the_call() {
     let run = |action: &'static str, value: Value| {
         let apps = &w.apps;
         async move {
-            apps.run_action(&operator(), "personal-finance", action, params(value), "en")
-                .await
+            apps.run_action(
+                &Asker::nobody(),
+                &operator(),
+                "personal-finance",
+                action,
+                params(value),
+                "en",
+            )
+            .await
         }
     };
     let not_granted = refusal(
@@ -938,6 +950,7 @@ async fn actions_need_a_grant_valid_params_and_are_audited_around_the_call() {
     let as_viewer = w
         .apps
         .run_action(
+            &Asker::nobody(),
             &viewer(),
             "personal-finance",
             "archive",
@@ -1525,7 +1538,7 @@ async fn an_app_hidden_by_a_rule_is_in_no_list_search_or_action() {
         hidden.detail(id, Some(&owner)).await.unwrap_err(),
         hidden.screen(id, "budget", &as_(&owner)).await.unwrap_err(),
         hidden
-            .run_action(&owner, id, &action, Map::new(), "en")
+            .run_action(&Asker::nobody(), &owner, id, &action, Map::new(), "en")
             .await
             .unwrap_err(),
     ] {
@@ -1566,7 +1579,7 @@ async fn an_app_hidden_by_a_rule_is_in_no_list_search_or_action() {
     );
     assert!(read.operable().await.unwrap().is_empty());
     let refused = read
-        .run_action(&owner, id, &action, Map::new(), "en")
+        .run_action(&Asker::nobody(), &owner, id, &action, Map::new(), "en")
         .await
         .unwrap_err();
     assert_eq!(refusal(refused).kind, AppRefusalKind::Forbidden);
@@ -1613,6 +1626,7 @@ async fn a_rule_says_who_runs_the_actions_of_an_app() {
         let before = calls();
         let ran = apps
             .run_action(
+                &Asker::nobody(),
                 &who,
                 id,
                 "archive",
@@ -1633,6 +1647,7 @@ async fn a_rule_says_who_runs_the_actions_of_an_app() {
         // nor the app itself.
         let other = apps
             .run_action(
+                &Asker::nobody(),
                 &who,
                 "wiki",
                 "archive",
@@ -1643,6 +1658,7 @@ async fn a_rule_says_who_runs_the_actions_of_an_app() {
         assert_eq!(refusal(other.unwrap_err()).kind, forbidden, "{name}");
         let ungranted = apps
             .run_action(
+                &Asker::nobody(),
                 &who,
                 id,
                 "mark_paid",
@@ -1754,4 +1770,249 @@ async fn an_app_hidden_from_a_program_answers_as_one_that_is_not_installed() {
         let app = changed_by(kind).set_enabled(&who, "wiki", enabled).await;
         assert_eq!(app.unwrap().enabled(), enabled);
     }
+}
+
+// -------------------------------------------------------------- the person
+
+fn ana(role: Role) -> Principal {
+    Principal {
+        name: "ana".into(),
+        role,
+    }
+}
+
+/// A program a person approved from a device (`ana/phone`), granted `reads`
+/// of theirs: nothing ticked leaves no grant.
+fn device(name: &str, role: Role, reads: &[Own]) -> Asker {
+    let grant = (!reads.is_empty()).then(|| OwnGrant {
+        person: holder(name).into(),
+        reads: reads.to_vec(),
+    });
+    let principal = Principal {
+        name: name.into(),
+        role,
+    };
+    Asker::program(principal, ActorKind::Client, grant)
+}
+
+impl World {
+    fn tx_for<'a>(&'a self, asker: &'a Asker) -> Texts<'a> {
+        Texts {
+            caller: asker.principal(),
+            asker,
+            ..self.tx()
+        }
+    }
+
+    /// The keys the app was told on the calls to `prefix`, in order.
+    fn told(&self, prefix: &str) -> Vec<Option<String>> {
+        self.app
+            .seen(prefix)
+            .into_iter()
+            .map(|seen| seen.person)
+            .collect()
+    }
+
+    async fn searched_as(&self, asker: &Asker) -> Option<String> {
+        self.apps
+            .search("power", &self.tx_for(asker))
+            .await
+            .unwrap();
+        self.told("/paapeos/v1/search").pop().unwrap()
+    }
+}
+
+#[tokio::test]
+async fn an_app_is_told_the_same_person_on_every_device_of_theirs() {
+    let w = world().await;
+    w.install_http(Grants {
+        actions: vec![LocalId::new("archive").unwrap()],
+        ..Grants::default()
+    })
+    .await;
+    w.app.json("/paapeos/v1/screens/bills", bills_screen());
+    w.app.json("/paapeos/v1/search", json!({ "results": [] }));
+    w.app.json(
+        "/paapeos/v1/actions/archive",
+        json!({ "outcome": "succeeded" }),
+    );
+    // A browser's session and a token of the server's file are both the
+    // person; the phone is a program that was granted their apps.
+    let person = Asker::person(ana(Role::Operator));
+    let phone = device("ana/phone", Role::Operator, &[Own::Apps]);
+
+    for asker in [&person, &phone] {
+        w.apps
+            .screen("personal-finance", "bills", &w.tx_for(asker))
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        w.told("/paapeos/v1/screens/bills").len(),
+        1,
+        "two devices of one person cause one call"
+    );
+    let key = w.told("/paapeos/v1/screens/bills")[0].clone().unwrap();
+    assert_eq!(key.len(), 32, "{key}");
+    assert!(key.bytes().all(|b| b.is_ascii_hexdigit()), "{key}");
+    for asker in [&person, &phone] {
+        assert_eq!(w.searched_as(asker).await.as_deref(), Some(key.as_str()));
+        w.apps
+            .run_action(
+                asker,
+                asker.principal().unwrap(),
+                "personal-finance",
+                "archive",
+                params(json!({ "month": "current" })),
+                "en",
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        w.told("/paapeos/v1/actions/archive"),
+        [Some(key.clone()), Some(key.clone())]
+    );
+    assert_eq!(
+        w.app.seen("/paapeos/v1/actions")[1].actor.as_deref(),
+        Some("ana/phone"),
+        "the name stays what it was"
+    );
+    // The key is in no audit record.
+    let audit = w.store.recent(1000).await.unwrap();
+    assert!(!format!("{audit:?}").contains(&key));
+
+    // Added again under the same name, they are somebody else to the app.
+    let again = person.clone().with_generation(3);
+    assert_ne!(w.searched_as(&again).await.unwrap(), key);
+    // And nobody signed in is nobody.
+    assert_eq!(w.searched_as(&Asker::nobody()).await, None);
+}
+
+#[tokio::test]
+async fn two_apps_know_one_person_by_two_keys() {
+    let w = world().await;
+    w.install_http(Grants::default()).await;
+    w.app.json("/paapeos/v1/search", json!({ "results": [] }));
+    w.app
+        .manifest(&HTTP.replace("id = \"personal-finance\"", "id = \"goals\""));
+    w.apps
+        .install(
+            &operator(),
+            InstallRequest {
+                endpoint: Some(format!("{ENDPOINT}/")),
+                ..InstallRequest::default()
+            },
+        )
+        .await
+        .unwrap();
+    let person = Asker::person(ana(Role::Viewer));
+    w.apps.search("power", &w.tx_for(&person)).await.unwrap();
+    let told = w.told("/paapeos/v1/search");
+    assert_eq!(told.len(), 2);
+    assert!(told[0].is_some() && told[1].is_some());
+    assert_ne!(told[0], told[1]);
+}
+
+#[tokio::test]
+async fn a_program_without_the_grant_is_no_person_and_shares_no_answer() {
+    fn headline(screen: &Screen) -> &str {
+        let Block::Hero { headline, .. } = &screen.blocks[0] else {
+            panic!("a hero")
+        };
+        headline
+    }
+    let w = world().await;
+    w.install_http(Grants::default()).await;
+    let phone = device("ana/phone", Role::Viewer, &[]);
+    let laptop = device("ana/laptop", Role::Viewer, &[Own::Study]);
+    let person = Asker::person(ana(Role::Viewer));
+    for (says, asker) in [
+        ("phone's", &phone),
+        ("laptop's", &laptop),
+        ("Ana's", &person),
+    ] {
+        w.app.json(
+            "/paapeos/v1/screens/bills",
+            json!({"blocks": [{"type": "hero", "eyebrow": "", "headline": says,
+                               "health": "up", "facts": []}]}),
+        );
+        let screen = w
+            .apps
+            .screen("personal-finance", "bills", &w.tx_for(asker))
+            .await
+            .unwrap();
+        assert_eq!(headline(&screen), says);
+    }
+    for (kept, asker) in [("phone's", &phone), ("laptop's", &laptop)] {
+        let screen = w
+            .apps
+            .screen("personal-finance", "bills", &w.tx_for(asker))
+            .await
+            .unwrap();
+        assert_eq!(headline(&screen), kept);
+    }
+    let told = w.told("/paapeos/v1/screens/bills");
+    assert_eq!(told.len(), 3);
+    assert_eq!(told[..2], [None, None]);
+    assert!(told[2].is_some());
+}
+
+#[tokio::test]
+async fn a_device_approved_without_apps_is_told_to_be_approved_again() {
+    let w = world().await;
+    w.install_http(Grants::default()).await;
+    w.app
+        .json("/paapeos/v1/screens/budget", json!({ "blocks": [] }));
+    let notice = w.tx().t("apps.approve_again");
+    let told = |screen: &Screen| {
+        let said = screen
+            .blocks
+            .iter()
+            .any(|block| matches!(block, Block::Notice { text, .. } if *text == notice));
+        let linked = screen.blocks.iter().any(|block| {
+            matches!(block, Block::Table { rows, .. }
+                if matches!(rows.first().map(Vec::as_slice),
+                    Some([Cell::Link { url, .. }]) if url == "/device"))
+        });
+        assert_eq!(said, linked, "the notice and its link go together");
+        said
+    };
+    // A credential issued before the change: its record has no `apps`.
+    let old: OwnGrant =
+        serde_json::from_value(json!({ "person": "ana", "reads": ["messages"] })).unwrap();
+    let old = Asker {
+        grant: Some(old),
+        ..device("ana/phone", Role::Viewer, &[])
+    };
+    for asker in [&old, &device("ana/phone", Role::Viewer, &[])] {
+        let screen = w
+            .apps
+            .section_screen("finance", &w.tx_for(asker))
+            .await
+            .unwrap();
+        assert!(told(&screen), "{screen:?}");
+        assert_eq!(cards_of(&screen).len(), 1, "the section still opens");
+    }
+    // Not a person, a granted device, or a credential issued to a program
+    // that is no device.
+    for asker in [
+        Asker::person(ana(Role::Viewer)),
+        device("ana/phone", Role::Viewer, &[Own::Apps]),
+        device("wall-panel", Role::Viewer, &[]),
+    ] {
+        let screen = w
+            .apps
+            .section_screen("finance", &w.tx_for(&asker))
+            .await
+            .unwrap();
+        assert!(!told(&screen), "{:?}", asker.principal());
+    }
+    // A section with no app served over HTTP has nothing to say it of.
+    let empty = w
+        .apps
+        .section_screen("media", &w.tx_for(&old))
+        .await
+        .unwrap();
+    assert!(!told(&empty));
 }

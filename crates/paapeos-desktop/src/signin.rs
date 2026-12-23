@@ -241,22 +241,6 @@ pub async fn wait(client: &Client, pending: &Pending) -> Result<Credential, Sign
     .map(|credential| Credential::new(credential.access_token))
 }
 
-/// What to tell a person about `error`, met while reaching the server at
-/// `url`: the cause in their language, then what the libraries said.
-#[must_use]
-pub fn told(i18n: &I18n, lang: Lang, url: &str, error: &ClientError) -> String {
-    match error.trouble() {
-        Some(trouble) => format!(
-            "{} ({error})",
-            i18n.t(lang, trouble.key()).replace("{url}", url)
-        ),
-        None => i18n
-            .t(lang, "android.problem.server")
-            .replace("{url}", url)
-            .replace("{reason}", &error.to_string()),
-    }
-}
-
 /// Keeps the credential collected for the server `config` names.
 #[must_use]
 pub fn finish(config: &ClientConfig, keeper: &Keeper, credential: &Credential) -> Kept {

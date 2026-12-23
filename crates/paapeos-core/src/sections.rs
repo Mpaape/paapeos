@@ -284,6 +284,11 @@ pub struct SectionDeclaration {
     pub readers: Option<Readers>,
 }
 
+/// The sections the server adds by itself when what they show is configured
+/// and no section of that id is declared: the updates of the lab (ADR 34) and
+/// the projects (ADR 37). Their names are built in.
+pub const IMPLICIT: [&str; 2] = ["updates", "projects"];
+
 /// The household's shared sections (ADR 31): the smart home, the game
 /// libraries and the projects (ADR 37). Their readers say who among the
 /// household sees them.
@@ -535,6 +540,47 @@ impl SectionCatalog {
         })
     }
 
+    /// Adds the section `id` of [`IMPLICIT`], for viewers and after every
+    /// other one, so that what it shows has a way in from the navigation. A
+    /// section with that id that is already there, such as a declared one,
+    /// wins; an id that is not implicit adds nothing.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::sections::SectionCatalog;
+    ///
+    /// let catalog = SectionCatalog::default().with_implicit("updates");
+    /// assert_eq!(catalog.all().last().map(|s| s.id.as_str()), Some("updates"));
+    /// ```
+    #[must_use]
+    pub fn with_implicit(mut self, id: &str) -> SectionCatalog {
+        let [en, es, pt] = match id {
+            "updates" => ["Updates", "Actualizaciones", "Atualizações"],
+            "projects" => ["Projects", "Proyectos", "Projetos"],
+            _ => return self,
+        };
+        if self.get(id).is_some() {
+            return self;
+        }
+        let last = self.sections.iter().map(|section| section.order).max();
+        self.sections.push(SectionDeclaration {
+            id: SectionId(id.to_string()),
+            names: Names {
+                en: en.to_string(),
+                es: es.to_string(),
+                pt: pt.to_string(),
+            },
+            icon: IconName(id.to_string()),
+            order: last.unwrap_or(0).saturating_add(10),
+            module: None,
+            audience: Audience::Viewer,
+            shows: None,
+            readers: None,
+        });
+        self
+    }
+
     /// The same sections laid out as `[interface]` says (ADR 30): each
     /// given order replaces the declared one, and hidden sections are left
     /// out of [`SectionCatalog::shown_to`]. [`SectionCatalog::get`] still
@@ -627,6 +673,36 @@ mod tests {
         assert_eq!(ids, slugs);
         assert!(sections.iter().all(|s| s.validate().is_ok()));
         assert!(sections.windows(2).all(|w| w[0].order < w[1].order));
+    }
+
+    #[test]
+    fn an_implicit_section_is_for_viewers_and_a_declared_one_wins() {
+        let catalog = SectionCatalog::default()
+            .with_implicit("updates")
+            .with_implicit("projects")
+            .with_implicit("finance");
+        let last: Vec<&str> = catalog
+            .all()
+            .iter()
+            .rev()
+            .take(2)
+            .map(|s| s.id.as_str())
+            .collect();
+        assert_eq!(last, ["projects", "updates"]);
+        assert_eq!(catalog.all().len(), builtin().len() + 2);
+        let updates = catalog.get("updates").unwrap();
+        let person = |role| Principal {
+            name: "ana".into(),
+            role,
+        };
+        assert!(updates.shown_to(Some(&person(crate::model::Role::Viewer))));
+        assert!(!updates.shown_to(Some(&person(crate::model::Role::Member))));
+        let mine = "id = \"updates\"\nicon = \"updates\"\norder = 15\naudience = \"operator\"\nnames = { en = \"Mine\", es = \"Mia\", pt = \"Minha\" }";
+        let catalog = SectionCatalog::new(vec![declared(mine)])
+            .unwrap()
+            .with_implicit("updates");
+        assert_eq!(catalog.get("updates").unwrap().names.en, "Mine");
+        assert_eq!(catalog.all().len(), builtin().len() + 1);
     }
 
     #[test]

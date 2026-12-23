@@ -400,7 +400,7 @@ kinds = ["greeting"]
                 title: String::new(),
                 tone: Tone::Good,
                 text: format!("Hello, {}.", caller.actor.as_deref().unwrap_or("someone")),
-                detail: None,
+                detail: caller.person.clone(),
                 code: None,
             }]))
         }
@@ -458,7 +458,8 @@ kinds = ["greeting"]
         let mut request = Request::builder()
             .method(method)
             .uri(uri)
-            .header("x-paapeos-actor", "ana");
+            .header("x-paapeos-actor", "ana")
+            .header("x-paapeos-person", "4f1c");
         if let Some(secret) = secret {
             request = request.header("authorization", format!("Bearer {secret}"));
         }
@@ -519,6 +520,7 @@ kinds = ["greeting"]
         let (status, screen) = call(&router, "GET", "/paapeos/v1/screens/hello", secret, "").await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(screen["blocks"][0]["text"], "Hello, ana.");
+        assert_eq!(screen["blocks"][0]["detail"], "4f1c", "the person's key");
         let (status, _) = call(&router, "GET", "/paapeos/v1/screens/nope", secret, "").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
 

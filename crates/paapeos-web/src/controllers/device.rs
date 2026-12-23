@@ -1282,6 +1282,8 @@ pub(crate) struct Ticked {
     reads_study: Option<String>,
     #[serde(default)]
     reads_files: Option<String>,
+    #[serde(default)]
+    reads_apps: Option<String>,
 }
 
 impl Ticked {
@@ -1294,6 +1296,7 @@ impl Ticked {
                     Own::Photos => &self.reads_photos,
                     Own::Study => &self.reads_study,
                     Own::Files => &self.reads_files,
+                    Own::Apps => &self.reads_apps,
                     Own::Unknown => &None,
                 }
                 .is_some()

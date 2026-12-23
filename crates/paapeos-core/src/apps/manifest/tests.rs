@@ -394,11 +394,11 @@ fn widgets_are_bounded_and_unique() {
 }
 
 #[test]
-fn actions_are_operator_only_audited_and_their_placeholders_exist() {
+fn actions_have_a_role_are_audited_and_their_placeholders_exist() {
     assert_refused(
         &edit(HTTP, "role = \"operator\"", "role = \"viewer\""),
         "actions[0].role",
-        &ManifestRule::OneOf("\"operator\""),
+        &ManifestRule::OneOf("\"member\" or \"operator\""),
     );
     assert_refused(
         &edit(
@@ -644,8 +644,7 @@ fn grants_never_exceed_the_manifest() {
     ))
     .unwrap();
     assert!(!all.kept_for(&manifest, &more).notify);
-    // An action whose terms changed needs to be granted again; one whose
-    // labels changed does not.
+    // An action whose terms changed needs to be granted again.
     let hidden = Manifest::from_toml(&edit(
         HTTP,
         "max_length = 64",
@@ -654,9 +653,6 @@ fn grants_never_exceed_the_manifest() {
     .unwrap();
     let kept = all.kept_for(&manifest, &hidden);
     assert!(!kept.may_run("mark_paid") && kept.may_run("archive"));
-    let relabelled =
-        Manifest::from_toml(&edit(HTTP, "label = \"Mark as paid\"", "label = \"Paid\"")).unwrap();
-    assert!(all.kept_for(&manifest, &relabelled).may_run("mark_paid"));
     let dangerous = Manifest::from_toml(&edit(
         HTTP,
         "audit = { verb = \"bill.mark_paid\"",
@@ -664,6 +660,254 @@ fn grants_never_exceed_the_manifest() {
     ))
     .unwrap();
     assert!(!all.kept_for(&manifest, &dangerous).may_run("mark_paid"));
+}
+
+/// An action of the household beside the fixture's own two: one a person
+/// does for themselves, and the one that takes it back.
+const HOUSEHOLD: &str = r#"
+[[actions]]
+id = "tick"
+label = "Done"
+labels = { es = "Hecho" }
+role = "member"
+undo = "untick"
+personal = true
+audit = { verb = "quest.tick", target = "{quest}" }
+
+[[actions.params]]
+name = "quest"
+type = "string"
+
+[[actions]]
+id = "untick"
+label = "Undo"
+role = "member"
+undo = "tick"
+personal = true
+audit = { verb = "quest.untick" }
+"#;
+
+/// The fixture for the household, with [`HOUSEHOLD`]'s actions.
+fn household() -> String {
+    let text = edit(
+        HTTP,
+        "section = \"finance\"",
+        "section = \"finance\"\naudience = \"member\"",
+    );
+    format!("{text}{HOUSEHOLD}")
+}
+
+#[test]
+fn an_action_of_the_household_is_for_members_unless_it_says_less() {
+    let manifest = Manifest::from_toml(&household()).unwrap();
+    let tick = manifest.action("tick").unwrap();
+    assert!(tick.for_members() && tick.personal && tick.confirm.is_empty());
+    assert_eq!(tick.audience, Audience::Member);
+    assert_eq!(tick.undo.as_ref().map(LocalId::as_str), Some("untick"));
+    // One for operators is shown to operators, as before.
+    let archive = manifest.action("archive").unwrap();
+    assert!(!archive.for_members() && !archive.personal);
+    assert_eq!(archive.audience, Audience::Operator);
+    // What the server sends reads back the same.
+    let json = serde_json::to_vec(&manifest).unwrap();
+    assert_eq!(Manifest::from_json(&json).unwrap(), manifest);
+
+    for narrower in ["viewer", "operator"] {
+        let text = edit(
+            &household(),
+            "undo = \"untick\"",
+            &format!("undo = \"untick\"\naudience = \"{narrower}\""),
+        );
+        assert_eq!(refused(&text).field, "actions[2].audience", "{narrower}");
+    }
+    let operators = edit(&household(), "danger = true", "personal = true");
+    assert_refused(
+        &operators,
+        "actions[1].personal",
+        &ManifestRule::LevelNeeds("role = \"member\""),
+    );
+}
+
+#[test]
+fn an_action_asks_a_question_or_names_what_takes_it_back() {
+    let missing = |text: &str, field: &str| {
+        let error = refused(text);
+        assert_eq!(error.field, field, "{error}");
+        assert!(matches!(error.rule, ManifestRule::Missing(_)), "{error}");
+    };
+    // Neither.
+    missing(
+        &edit(&household(), "undo = \"untick\"\n", ""),
+        "actions[2].confirm",
+    );
+    missing(
+        &edit(HTTP, "confirm = \"Archive {month}?\"\n", ""),
+        "actions[1].confirm",
+    );
+    // A dangerous one always asks, undo or not.
+    missing(
+        &edit(
+            &household(),
+            "undo = \"untick\"",
+            "undo = \"untick\"\ndanger = true",
+        ),
+        "actions[2].confirm",
+    );
+    // A translated question is of a question.
+    missing(
+        &edit(
+            &household(),
+            "undo = \"untick\"",
+            "undo = \"untick\"\nconfirms = { es = \"¿Seguro?\" }",
+        ),
+        "actions[2].confirm",
+    );
+    // An operator's action may leave the question out too.
+    let archive = edit(
+        &edit(
+            &household(),
+            "confirm = \"Archive {month}?\"",
+            "undo = \"mark_paid\"",
+        ),
+        "danger = true\n",
+        "",
+    );
+    Manifest::from_toml(&archive).unwrap();
+    // The undo is another action of the manifest, and one a member may run
+    // when the action is theirs.
+    for (undo, says) in [
+        ("tick", "other"),
+        ("gone", "other"),
+        ("archive", "role = \"member\""),
+    ] {
+        let text = edit(
+            &household(),
+            "undo = \"untick\"",
+            &format!("undo = \"{undo}\""),
+        );
+        let error = refused(&text);
+        assert_eq!(error.field, "actions[2].undo", "{undo}");
+        assert!(error.to_string().contains(says), "{error}");
+    }
+}
+
+#[test]
+fn a_parameter_has_no_name_the_forms_use() {
+    for name in ["command", "csrf", "dry_run"] {
+        assert_refused(
+            &edit(HTTP, "name = \"note\"", &format!("name = \"{name}\"")),
+            "actions[1].params[1].name",
+            &ManifestRule::FormName,
+        );
+    }
+}
+
+/// An update cannot change what a grant means: each term, changed alone,
+/// takes the grant of that action and of no other.
+#[test]
+fn a_grant_falls_with_any_term_of_its_action() {
+    use crate::apps::Grants;
+    let text = household();
+    let manifest = Manifest::from_toml(&text).unwrap();
+    let all = Grants::all(&manifest);
+    let same = Manifest::from_toml(&edit(&text, "version = \"1.2.0\"", "version = \"1.3.0\""));
+    assert_eq!(all.kept_for(&manifest, &same.unwrap()), all);
+    for (term, action, from, to) in [
+        (
+            "confirm",
+            "archive",
+            "confirm = \"Archive {month}?\"",
+            "confirm = \"Details of {month}?\"",
+        ),
+        (
+            "confirms",
+            "mark_paid",
+            "es = \"¿Marcar {bill} como pagada?\"",
+            "es = \"¿Ver {bill}?\"",
+        ),
+        (
+            "undo",
+            "archive",
+            "confirm = \"Archive {month}?\"",
+            "confirm = \"Archive {month}?\"\nundo = \"mark_paid\"",
+        ),
+        (
+            "personal",
+            "untick",
+            "undo = \"tick\"\npersonal = true",
+            "undo = \"tick\"",
+        ),
+        (
+            "audience",
+            "archive",
+            "danger = true",
+            "danger = true\naudience = \"viewer\"",
+        ),
+        (
+            "label",
+            "archive",
+            "label = \"Archive the month\"",
+            "label = \"Details\"",
+        ),
+        (
+            "labels",
+            "tick",
+            "labels = { es = \"Hecho\" }",
+            "labels = { es = \"Detalles\" }",
+        ),
+    ] {
+        let after = Manifest::from_toml(&edit(&text, from, to)).unwrap();
+        let kept = all.kept_for(&manifest, &after);
+        for granted in &all.actions {
+            assert_eq!(
+                kept.may_run(granted.as_str()),
+                granted.as_str() != action,
+                "{term}: {granted}"
+            );
+        }
+        assert!(kept.notify && kept.may_read(Capability::Machines), "{term}");
+    }
+    // The app's own audience is a term of every action.
+    for wider in [("member", "viewer"), ("member", "operator")] {
+        let after = edit(
+            &text,
+            &format!("audience = \"{}\"", wider.0),
+            &format!("audience = \"{}\"", wider.1),
+        );
+        let kept = all.kept_for(&manifest, &Manifest::from_toml(&after).unwrap());
+        assert!(kept.actions.is_empty(), "{}", wider.1);
+        assert!(kept.notify && kept.may_read(Capability::Machines));
+    }
+}
+
+/// The schema for editors knows the same keys of an action as the core.
+#[test]
+fn the_schema_has_every_key_of_an_action() {
+    let schema: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../schema/app-manifest.schema.json"
+    ))
+    .unwrap();
+    let action = &schema["properties"]["actions"]["items"];
+    let known = action["properties"].as_object().unwrap();
+    let text = edit(
+        &household(),
+        "undo = \"untick\"",
+        "undo = \"untick\"\nconfirm = \"Done?\"\nconfirms = { es = \"¿Hecho?\" }",
+    );
+    let written = serde_json::to_value(Manifest::from_toml(&text).unwrap()).unwrap();
+    let written = written["actions"][2].as_object().unwrap();
+    let of = |map: &serde_json::Map<String, serde_json::Value>| {
+        map.keys()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(of(known), of(written));
+    assert_eq!(
+        known["role"]["enum"],
+        serde_json::json!(["member", "operator"])
+    );
+    let name = &known["params"]["items"]["properties"]["name"];
+    assert_eq!(name["not"]["enum"], serde_json::json!(FORM_NAMES));
 }
 
 #[test]

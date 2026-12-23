@@ -551,6 +551,11 @@ impl AppStore for RedbStore {
         self.pool(move |tables| platform::manifests(tables, &id))
             .await
     }
+
+    async fn person_salt(&self, new: [u8; 32]) -> ProviderResult<[u8; 32]> {
+        self.pool_write(move |tables| platform::person_salt(tables, new))
+            .await
+    }
 }
 
 #[async_trait]
@@ -1013,6 +1018,10 @@ mod tests {
     async fn keeps_installed_apps_and_their_manifests() {
         let file = TempFile::new("apps");
         crate::platform::contract::apps(&RedbStore::open(&file.0).unwrap()).await;
+        // And over a restart: every key stays.
+        use paapeos_core::ports::AppStore;
+        let store = RedbStore::open(&file.0).unwrap();
+        assert_eq!(store.person_salt([3; 32]).await.unwrap(), [1; 32]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

@@ -5,8 +5,8 @@
 //! television opens, what each state is called and what the hand-over screen
 //! says. The half that asks and opens is `web/watch.rs`.
 
-use crate::catalog::Tr;
 use crate::draw::escaped;
+use crate::words::Tr;
 use serde::Deserialize;
 
 /// The answer of `GET /api/v1/media/players`, as far as the television reads.
@@ -35,6 +35,41 @@ pub struct App {
     pub platform: String,
     /// What the device opens the application by.
     pub id: String,
+}
+
+/// The answer of `GET /api/v1/media/catalog`, as far as handing over reads.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Catalogue {
+    /// One for each media source the account sees.
+    pub sources: Vec<Catalogued>,
+}
+
+/// A media source of the catalogue.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Catalogued {
+    /// The source.
+    pub id: String,
+    /// What the household calls it.
+    pub name: String,
+    /// Whether paapeOS can play its titles itself. A server that does not say
+    /// is one that does.
+    #[serde(default = "yes")]
+    pub plays_here: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// The name of `source` when its titles play only in its own application, so
+/// that "Play here" is not offered for them.
+#[must_use]
+pub fn only_in_its_application(catalogue: &Catalogue, source: &str) -> Option<String> {
+    catalogue
+        .sources
+        .iter()
+        .find(|listed| listed.id == source && !listed.plays_here)
+        .map(|listed| listed.name.clone())
 }
 
 /// Where a request to watch stands.
@@ -200,6 +235,9 @@ pub enum Inside {
     NoPlayer,
     /// The house is not at a secure address, and hands no film out.
     Insecure,
+    /// paapeOS cannot play this source's titles: they play only in its own
+    /// application ([`only_in_its_application`]).
+    Elsewhere,
 }
 
 /// Says it for the house at `server`: `player` is the television's own, and
@@ -295,77 +333,43 @@ pub fn player_key(server: &str, source: &str) -> String {
     format!("paapeos-tv-player:{server}|{source}")
 }
 
-/// A sentence in English and in Portuguese.
-pub type Words = (String, String);
-
-fn words_of(en: &str, pt: &str, application: &str) -> Words {
-    (
-        en.replace("{application}", application),
-        pt.replace("{application}", application),
-    )
+/// A sentence with the application's name in it.
+fn of(sentence: &str, application: &str) -> String {
+    sentence.replace("{application}", application)
 }
 
 /// What the screen says of a state the server answered.
 #[must_use]
-pub fn words(state: State, reason: Option<&str>, application: &str) -> Words {
-    let (en, pt) = match (state, reason) {
-        (State::Waiting, _) => (
-            "Opening {application} on this television…",
-            "Abrindo o {application} nesta televisão…",
-        ),
-        (State::Playing, _) => (
-            "It is playing in {application}.",
-            "Está passando no {application}.",
-        ),
-        (State::Open, Some("several")) => (
-            "Which of these is this television?",
-            "Qual destes é esta televisão?",
-        ),
+pub fn words(state: State, reason: Option<&str>, application: &str, tr: Tr) -> String {
+    let sentence = match (state, reason) {
+        (State::Waiting, _) => tr.watch_waiting,
+        (State::Playing, _) => tr.watch_playing,
+        (State::Open, Some("several")) => tr.watch_which,
         // `no_player`, `unconfirmed`, and a reason this build does not know.
-        (State::Open, _) => (
-            "{application} is open: choose the title there.",
-            "O {application} está aberto: escolha o título nele.",
-        ),
-        (State::Failed, Some("refused")) => (
-            "{application} refused the title: choose it there.",
-            "O {application} recusou o título: escolha-o nele.",
-        ),
-        (State::Failed, _) => (
-            "The media server could not be asked: choose the title in {application}.",
-            "Não foi possível pedir ao servidor de mídia: escolha o título no {application}.",
-        ),
+        (State::Open, _) => tr.watch_open,
+        (State::Failed, Some("refused")) => tr.watch_refused,
+        (State::Failed, _) => tr.watch_unreachable,
     };
-    words_of(en, pt, application)
+    of(sentence, application)
 }
 
 /// What the screen says of a request that was refused at once: the
 /// application was not opened.
 #[must_use]
-pub fn refused_words(reason: Option<&str>, application: &str) -> Words {
-    let (en, pt) = if reason == Some("refused") {
-        (
-            "{application} refused the title.",
-            "O {application} recusou o título.",
-        )
+pub fn refused_words(reason: Option<&str>, application: &str, tr: Tr) -> String {
+    let sentence = if reason == Some("refused") {
+        tr.refused_at_once
     } else {
-        (
-            "The media server could not be asked for {application}.",
-            "Não foi possível pedir o {application} ao servidor de mídia.",
-        )
+        tr.refused_unreachable
     };
-    words_of(en, pt, application)
+    of(sentence, application)
 }
 
 /// What somebody whose house is not at a secure address reads, where that is
 /// needed.
 #[must_use]
 pub fn insecure(tr: Tr) -> &'static str {
-    tr(
-        "This television was set up without the house's secure address. Whoever looks after the \
-         house has to install paapeOS here again.",
-        "Esta TV foi preparada sem o endereço seguro da casa. Quem cuida da casa precisa \
-         instalar o paapeOS aqui de novo.",
-    )
+    tr.insecure_house
 }
 
 /// Why a film does not play on this television at all, and what to do: not
@@ -374,29 +378,13 @@ pub fn insecure(tr: Tr) -> &'static str {
 #[must_use]
 pub fn nowhere(why: Option<&Why>, inside: Inside, application: &str, tr: Tr) -> Option<String> {
     let words = match (why, inside) {
-        (Some(Why::NotInstalled), _) => tr(
-            "{application} is not installed on this television. Install it from the \
-             television's store to watch.",
-            "O {application} não está instalado nesta TV. Instale pela loja da TV para \
-             assistir.",
-        ),
-        (Some(Why::Refused), _) => tr(
-            "{application} did not open. Open it from the television's own menu and choose the \
-             title there.",
-            "O {application} não abriu. Abra pelo menu da própria TV e escolha o título nele.",
-        ),
+        (Some(Why::NotInstalled), _) => tr.install_to_watch,
+        (Some(Why::Refused), _) => tr.open_it_yourself,
         (_, Inside::Ready) => return None,
         (_, Inside::Insecure) => insecure(tr),
-        (Some(Why::NotOffered), Inside::NoPlayer) => tr(
-            "This house cannot open films on this television yet. Whoever looks after the \
-             house can update paapeOS.",
-            "Esta casa ainda não consegue abrir filmes nesta TV. Quem cuida da casa pode \
-             atualizar o paapeOS.",
-        ),
-        (_, Inside::NoPlayer) => tr(
-            "This does not play on this television yet. Watch it on a phone or a computer.",
-            "Isto ainda não passa nesta TV. Assista em um celular ou computador.",
-        ),
+        (Some(Why::NotOffered), Inside::NoPlayer | Inside::Elsewhere) => tr.house_cannot_open_films,
+        (_, Inside::Elsewhere) => tr.plays_only_there,
+        (_, Inside::NoPlayer) => tr.does_not_play_here_yet,
     };
     Some(words.replace("{application}", application))
 }
@@ -404,26 +392,14 @@ pub fn nowhere(why: Option<&Why>, inside: Inside, application: &str, tr: Tr) -> 
 /// Why the film plays here, as the screen says it over the film: only once
 /// it does.
 #[must_use]
-pub fn why_words(why: &Why, application: &str) -> Words {
-    let (en, pt) = match why {
-        Why::NotOffered => (
-            "This house cannot hand a film to another application yet: playing here.",
-            "Esta casa ainda não passa filmes a outro aplicativo: reproduzindo aqui.",
-        ),
-        Why::NoApplication => (
-            "There is no application for this television: playing here.",
-            "Não há aplicativo para esta televisão: reproduzindo aqui.",
-        ),
-        Why::NotInstalled => (
-            "{application} is not installed on this television: playing here.",
-            "O {application} não está instalado nesta televisão: reproduzindo aqui.",
-        ),
-        Why::Refused => (
-            "{application} did not open on this television: playing here.",
-            "O {application} não abriu nesta televisão: reproduzindo aqui.",
-        ),
+pub fn why_words(why: &Why, application: &str, tr: Tr) -> String {
+    let sentence = match why {
+        Why::NotOffered => tr.here_not_offered,
+        Why::NoApplication => tr.here_no_application,
+        Why::NotInstalled => tr.here_not_installed,
+        Why::Refused => tr.here_not_opened,
     };
-    words_of(en, pt, application)
+    of(sentence, application)
 }
 
 /// How far one step of the hand-over is.
@@ -486,6 +462,11 @@ pub fn html(screen: &Screen) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::words::words as of_language;
+    use paapeos_core::presentation::i18n::Lang;
+
+    const EN: Tr = of_language(Lang::En);
+    const PT: Tr = of_language(Lang::Pt);
 
     /// The answer as the server's route writes it.
     const PLAYERS: &str = r#"{"sources":[{"id":"films","name":"Films","players":[
@@ -604,7 +585,8 @@ mod tests {
             ),
         ] {
             let status = status(json);
-            let (en, pt) = words(status.state, status.reason.as_deref(), "Films");
+            let reason = status.reason.as_deref();
+            let [en, pt] = [EN, PT].map(|tr| words(status.state, reason, "Films", tr));
             assert_eq!(en, sentence);
             assert!(!pt.is_empty() && pt != en && !pt.contains('{'), "{pt}");
             assert_eq!(status.several(), sentence.starts_with("Which"));
@@ -645,7 +627,7 @@ mod tests {
                 "The media server could not be asked for Films.",
             ),
         ] {
-            let (en, pt) = refused_words(reason, "Films");
+            let [en, pt] = [EN, PT].map(|tr| refused_words(reason, "Films", tr));
             assert_eq!(en, sentence);
             assert!(!en.contains("choose") && pt != en && pt.contains("Films"));
         }
@@ -686,10 +668,41 @@ mod tests {
                 "Films did not open on this television: playing here.",
             ),
         ] {
-            let (en, pt) = why_words(&why, "Films");
+            let [en, pt] = [EN, PT].map(|tr| why_words(&why, "Films", tr));
             assert_eq!(en, sentence);
             assert!(pt.contains("reproduzindo aqui"), "{pt}");
         }
+    }
+
+    #[test]
+    fn a_source_that_plays_only_in_its_application_is_named_and_never_plays_here() {
+        let catalogue: Catalogue = serde_json::from_str(
+            r#"{"sources":[
+                {"id":"films","name":"Films","libraries":[],"plays_here":true},
+                {"id":"older","name":"Older","libraries":[]},
+                {"id":"house","name":"House","libraries":[],"plays_here":false}]}"#,
+        )
+        .unwrap();
+        for (source, name) in [
+            ("films", None),
+            ("older", None),
+            ("house", Some("House")),
+            ("gone", None),
+        ] {
+            let found = only_in_its_application(&catalogue, source);
+            assert_eq!(found.as_deref(), name, "{source}");
+        }
+        let words = |why| nowhere(why, Inside::Elsewhere, "House", EN).expect("a sentence");
+        for why in [None, Some(&Why::NoApplication)] {
+            assert_eq!(
+                words(why),
+                "This plays only in House, which this television does not have. Watch it on a \
+                 phone or a computer."
+            );
+        }
+        assert!(words(Some(&Why::NotInstalled)).starts_with("House is not installed"));
+        assert!(words(Some(&Why::Refused)).starts_with("House did not open"));
+        assert!(words(Some(&Why::NotOffered)).starts_with("This house cannot open films"));
     }
 
     #[test]
@@ -705,9 +718,6 @@ mod tests {
 
     #[test]
     fn a_film_that_plays_nowhere_has_one_sentence_with_what_to_do() {
-        fn en(en: &'static str, _: &'static str) -> &'static str {
-            en
-        }
         let every = [
             Why::NotOffered,
             Why::NoApplication,
@@ -716,13 +726,13 @@ mod tests {
         ];
         for why in &every {
             for inside in [Inside::NoPlayer, Inside::Insecure] {
-                let words = nowhere(Some(why), inside, "Films", en).expect("a sentence");
+                let words = nowhere(Some(why), inside, "Films", EN).expect("a sentence");
                 assert!(!words.contains("playing here"), "{words}");
                 assert!(!words.contains('{'), "{words}");
             }
         }
         assert_eq!(
-            nowhere(Some(&Why::NotInstalled), Inside::NoPlayer, "Films", en).as_deref(),
+            nowhere(Some(&Why::NotInstalled), Inside::NoPlayer, "Films", EN).as_deref(),
             Some(
                 "Films is not installed on this television. Install it from the television's \
                  store to watch."
@@ -737,7 +747,7 @@ mod tests {
             (Some(&Why::NotInstalled), true),
             (Some(&Why::Refused), true),
         ] {
-            let words = nowhere(why, Inside::Ready, "Films", en);
+            let words = nowhere(why, Inside::Ready, "Films", EN);
             assert_eq!(words.is_some(), said, "{why:?}");
         }
     }

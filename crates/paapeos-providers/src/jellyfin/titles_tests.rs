@@ -244,4 +244,25 @@ async fn a_file_is_not_played_by_paapeos_and_the_refusal_says_where() {
     let server = stand_in(Some("ana"), 204).await;
     let error = server.media.open_media(FILMS, FILM).await.err().unwrap();
     assert!(error.message().contains("application"), "{error:?}");
+    // And says so beforehand, so that no screen offers it.
+    assert!(!server.media.plays_here());
+}
+
+#[tokio::test]
+async fn the_page_of_a_title_is_at_the_address_people_open_and_only_there() {
+    let mut server = stand_in(Some("ana"), 204).await;
+    server.media.catalog_title(FILM).await.unwrap();
+    assert_eq!(server.media.title_page(FILM), None);
+    server.media = server
+        .media
+        .with_public_url(Some("https://films.example.org/"));
+    server.media.catalog_title(FILM).await.unwrap();
+    assert_eq!(
+        server.media.title_page(FILM),
+        Some(format!(
+            "https://films.example.org/web/index.html#/details?id={FILM}&serverId={}",
+            "5e".repeat(16)
+        ))
+    );
+    assert_eq!(server.media.title_page("../Users"), None);
 }

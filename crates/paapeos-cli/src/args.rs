@@ -7,7 +7,7 @@ use clap_complete::Shell;
 use paapeos_core::credentials::ActorKind;
 use paapeos_core::model::Role as CoreRole;
 use paapeos_core::model::{Module, WorkloadKind, WorkloadRef};
-use paapeos_core::pool::{Arch, Input, MachineId, Os, TaskId};
+use paapeos_core::pool::{Arch, Digest, Input, MachineId, Os, TaskId};
 use paapeos_core::presentation::i18n::Lang;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -141,6 +141,13 @@ pub struct Global {
     /// output is not a terminal.
     #[arg(long, global = true)]
     pub no_color: bool,
+    /// When a command fails, also say what the machine said about it.
+    #[arg(long, global = true)]
+    pub verbose: bool,
+    /// Where reports of failures wait to be sent [default: paapeos/ in the
+    /// user's state directory].
+    #[arg(long, global = true, env = "PAAPEOS_STATE_DIR", value_name = "PATH")]
+    pub state_dir: Option<PathBuf>,
 }
 
 fn parse_lang(text: &str) -> Result<Lang, String> {
@@ -517,6 +524,20 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<NotificationsCommand>,
     },
+    /// Reports of failures that wait on this computer: see what each one
+    /// holds and send it to your own server. Nothing is sent before you say
+    /// so.
+    Report {
+        /// A line of your own to go with it.
+        #[arg(long, value_name = "TEXT")]
+        note: Option<String>,
+        /// Send without asking.
+        #[arg(long)]
+        yes: bool,
+        /// Throw away what waits instead of sending it.
+        #[arg(long, conflicts_with_all = ["yes", "note"])]
+        discard: bool,
+    },
     /// The interactive terminal interface.
     Tui {
         /// Seconds between refreshes of the open module [default: 15].
@@ -596,6 +617,14 @@ pub enum TvCommand {
         /// computer's stream with.
         #[arg(long, value_name = "ID")]
         stream_app: Option<String>,
+        /// The language the application speaks (`en`, `es` or `pt`, also
+        /// from `PAAPEOS_LANG`); the television's own when not given.
+        #[arg(long = "lang", value_parser = parse_lang, value_name = "LANGUAGE")]
+        lang: Option<Lang>,
+        /// What the television is called, such as the room it is in: it asks
+        /// for approval under this name, else under its model.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
         /// The package id, ten letters or digits; the manifest's own when
         /// not given.
         #[arg(long, value_name = "ID")]
@@ -677,6 +706,14 @@ pub enum TvCommand {
         /// computer's stream with.
         #[arg(long, value_name = "ID")]
         stream_app: Option<String>,
+        /// The language the application speaks (`en`, `es` or `pt`, also
+        /// from `PAAPEOS_LANG`); the television's own when not given.
+        #[arg(long = "lang", value_parser = parse_lang, value_name = "LANGUAGE")]
+        lang: Option<Lang>,
+        /// What the television is called, such as the room it is in: it asks
+        /// for approval under this name, else under its model.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
         /// The application id, such as `org.paapeos.tv`.
         #[arg(long, value_name = "ID")]
         package_id: Option<String>,
@@ -795,8 +832,8 @@ pub enum AgentsCommand {
         /// How many days it works; forever when absent.
         #[arg(long, value_name = "DAYS")]
         expires_in_days: Option<u64>,
-        /// What it may read of your own things: messages, photos, study
-        /// (comma separated). Nothing when absent.
+        /// What it may read of your own things: messages, photos, study,
+        /// files, apps (comma separated). Nothing when absent.
         #[arg(long, value_delimiter = ',', value_parser = parse_own)]
         reads: Vec<paapeos_core::people::Own>,
         /// Why, for the audit log.
@@ -826,7 +863,7 @@ fn parse_kind(text: &str) -> Result<ActorKind, String> {
 
 fn parse_own(text: &str) -> Result<paapeos_core::people::Own, String> {
     paapeos_core::people::Own::parse(text.trim())
-        .ok_or_else(|| format!("{text:?} is not one of messages, photos, study"))
+        .ok_or_else(|| format!("{text:?} is not one of messages, photos, study, files, apps"))
 }
 
 fn parse_level(text: &str) -> Result<paapeos_core::access::Level, String> {
@@ -970,11 +1007,11 @@ pub enum PoolCommand {
 /// What `paapeos pool bundles` does.
 #[derive(Debug, Clone, Subcommand)]
 pub enum BundleCommand {
-    /// Send a tar archive to the server, which keeps it under the SHA-256
-    /// of its content; run it again to go on after an interruption
-    /// (operator; audited).
+    /// Send a tar archive, or the image of a virtual machine, to the
+    /// server, which keeps it under the SHA-256 of its content; run it again
+    /// to go on after an interruption (operator; audited).
     Add {
-        /// The tar archive.
+        /// The tar archive, or the image.
         file: PathBuf,
     },
     /// Remove a bundle that no unfinished task names. Asks first
@@ -992,8 +1029,9 @@ pub enum BundleCommand {
 /// What `paapeos app` does.
 #[derive(Debug, Clone, Subcommand)]
 pub enum AppCommand {
-    /// Start a new app in a directory: its manifest, a Cargo project on
-    /// the app SDK, a screen. No server needed.
+    /// Start a new app in a directory, as a repository of its own: the
+    /// program on the app SDK and its manifest, checks, a release with the
+    /// app's index and a container file. No server needed.
     New {
         /// The directory to create; it must not exist or be empty.
         dir: PathBuf,
@@ -1004,6 +1042,21 @@ pub enum AppCommand {
         /// from git.
         #[arg(long, value_name = "PATH")]
         sdk_path: Option<PathBuf>,
+        /// Write the program alone: `Cargo.toml`, the manifest,
+        /// `src/main.rs` and `.gitignore`.
+        #[arg(long)]
+        bare: bool,
+        /// The repository's licence; `none` writes no licence and names
+        /// none.
+        #[arg(
+            long,
+            value_name = "ID",
+            default_value = "Apache-2.0",
+            value_parser = ["Apache-2.0", "none"],
+            ignore_case = true,
+            conflicts_with = "bare"
+        )]
+        license: String,
     },
     /// Check an app's manifest without a server: a directory with
     /// `paapeos-app.toml`, or the file.
@@ -1023,6 +1076,29 @@ pub enum AppCommand {
         /// Seconds each call may take.
         #[arg(long, default_value_t = 10, value_name = "SECONDS")]
         timeout: u64,
+    },
+    /// Write the index of your own app, to publish beside its manifest
+    /// (ADR 59): `index.json` and `app-<id>-<version>.toml`. No server
+    /// needed.
+    Index {
+        /// The app's directory or its manifest file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The index's own id, such as `home`.
+        #[arg(long, value_name = "ID")]
+        id: String,
+        /// The index's name, in English.
+        #[arg(long, value_name = "NAME")]
+        name: String,
+        /// The `https` address the files will be served from.
+        #[arg(long, value_name = "URL")]
+        base: String,
+        /// The directory the two files are written into.
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+        /// The index published before, whose other entries are kept.
+        #[arg(long, value_name = "FILE")]
+        previous: Option<PathBuf>,
     },
     /// Every installed app: version, state, section, health.
     #[command(visible_alias = "ls")]
@@ -2339,7 +2415,7 @@ pub struct RunArgs {
     /// tie-break; repeatable.
     #[arg(long = "prefer", value_parser = parse::key_value, value_name = "KEY=VALUE")]
     pub preferred: Vec<(String, String)>,
-    /// A runner it accepts: process, container or cluster; repeatable
+    /// A runner it accepts: process, container, cluster or vm; repeatable
     /// [default: any that can run it].
     #[arg(long = "runner", value_enum)]
     pub runners: Vec<RunnerArg>,
@@ -2354,6 +2430,10 @@ pub struct RunArgs {
     /// `--` is then the program and its arguments, instead of the image's.
     #[arg(long)]
     pub image: Option<String>,
+    /// Run what follows `--` in a virtual machine started from this image, a
+    /// file named by its content, sha256:HEX.
+    #[arg(long, value_name = "DIGEST", conflicts_with = "image")]
+    pub vm_image: Option<Digest>,
     /// An environment variable, NAME=VALUE; repeatable.
     #[arg(long = "env", value_parser = parse::key_value, value_name = "NAME=VALUE")]
     pub env: Vec<(String, String)>,
@@ -2408,6 +2488,8 @@ pub enum RunnerArg {
     Container,
     /// A container on a node of a cluster.
     Cluster,
+    /// A virtual machine of its own, on the machine.
+    Vm,
 }
 
 /// Whether a task may run again on its own.
@@ -2589,6 +2671,32 @@ mod tests {
         assert_eq!(cli.global.url.as_deref(), Some("https://x.example"));
         assert!(matches!(cli.command, Command::Infra));
         assert!(Cli::try_parse_from(["paapeos", "infra", "--lang", "de"]).is_err());
+    }
+
+    /// Its `--lang` is every command's too: both have to read one value.
+    #[test]
+    fn a_television_package_takes_a_language_and_a_name() {
+        for pack in ["pack", "pack-android"] {
+            let cli = parse(&[
+                "tv",
+                pack,
+                "--module",
+                "dist",
+                "--lang",
+                "pt-BR",
+                "--name",
+                "Living room",
+            ]);
+            let Command::Tv {
+                command:
+                    TvCommand::Pack { lang, name, .. } | TvCommand::PackAndroid { lang, name, .. },
+            } = cli.command
+            else {
+                panic!("not tv {pack}");
+            };
+            assert_eq!((lang, cli.global.lang), (Some(Lang::Pt), Some(Lang::Pt)));
+            assert_eq!(name.as_deref(), Some("Living room"));
+        }
     }
 
     #[test]

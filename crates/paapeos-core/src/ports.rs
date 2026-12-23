@@ -420,9 +420,22 @@ pub trait MediaProvider: Send + Sync {
         Vec::new()
     }
 
+    /// The address of the page of the title `item` in the source's own web
+    /// application, for a person's browser. `None` when no address for people
+    /// is known: it is never the one paapeOS reaches the source at.
+    fn title_page(&self, _item: &str) -> Option<String> {
+        None
+    }
+
     /// Source id if the provider supports direct playback.
     fn catalog_id(&self) -> Option<&str> {
         None
+    }
+
+    /// Whether [`MediaProvider::open_media`] can serve this source's titles.
+    /// A source that answers `false` plays them only in its own application.
+    fn plays_here(&self) -> bool {
+        true
     }
 
     /// Libraries available for direct playback.
@@ -1690,6 +1703,16 @@ pub trait AppStore: Send + Sync {
     ///
     /// When the store cannot be read.
     async fn manifests(&self, id: &AppId) -> ProviderResult<Vec<ManifestRevision>>;
+
+    /// The random value the keys apps know people by are made with
+    /// ([`person_key`](crate::people::person_key)): the one already kept, or
+    /// else `new`, which is kept from then on. A copy of the store keeps it,
+    /// and with it every key.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read or written.
+    async fn person_salt(&self, new: [u8; 32]) -> ProviderResult<[u8; 32]>;
 }
 
 /// The notification centre's records: what each person subscribed to, and
@@ -1791,6 +1814,10 @@ pub struct AppCall<'a> {
     pub lang: &'a str,
     /// The person the call is made for, for the app's own records only.
     pub actor: Option<&'a crate::model::Principal>,
+    /// An opaque key of the person this call is made for, for this app;
+    /// never a name ([`person_key`](crate::people::person_key)). `None` for
+    /// a caller who is no person and was not granted one's apps.
+    pub person: Option<&'a str>,
     /// A unique id for the call; the same on a retry of an action.
     pub request_id: &'a str,
 }
@@ -1802,6 +1829,7 @@ impl std::fmt::Debug for AppCall<'_> {
             .field("secret", &self.secret.map(|_| "<redacted>"))
             .field("lang", &self.lang)
             .field("actor", &self.actor)
+            .field("person", &self.person.map(|_| "<redacted>"))
             .field("request_id", &self.request_id)
             .finish()
     }

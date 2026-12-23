@@ -22,16 +22,3 @@ fn a_credential_never_shows_in_debug_output() {
     assert!(!shown.contains("secret"), "{shown}");
     assert!(shown.contains("owner/desktop"), "{shown}");
 }
-
-#[test]
-fn what_went_wrong_is_said_in_the_persons_language() {
-    let i18n = I18n::load().unwrap();
-    let url = "https://paapeos.homelab.example/";
-    let error = ClientError::Unreachable(
-        "connection failed: invalid peer certificate: NotValidForName".into(),
-    );
-    let said = told(&i18n, Lang::Pt, url, &error);
-    assert!(said.contains("é para outro nome"), "{said}");
-    assert!(said.contains("NotValidForName"), "{said}");
-    assert!(!said.contains("não respondeu"), "{said}");
-}

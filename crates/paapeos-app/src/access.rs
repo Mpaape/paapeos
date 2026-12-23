@@ -771,7 +771,9 @@ impl Service {
     /// text that names services and apps, so who has any of them hidden
     /// reads only what they did themselves; an operator who administers
     /// the server reads the whole log. The text of a change of settings is
-    /// told as [`tells_setting`](Self::tells_setting) says.
+    /// told as [`tells_setting`](Self::tells_setting) says. That somebody ran
+    /// a personal action of an app is read by such an operator and by them,
+    /// and by nobody else.
     pub async fn audit_for(
         &self,
         asker: &Asker,
@@ -780,12 +782,27 @@ impl Service {
     ) -> Section<Vec<AuditEvent>> {
         let service = self.administered_by(asker);
         let told = |event| service.told_event(asker, event);
+        let personal = |event: &AuditEvent| {
+            crate::apps::is_personal(event)
+                && asker.principal().is_none_or(|who| who.name != event.actor)
+        };
         let hides = service
             .view
             .as_ref()
             .is_some_and(|view| view.visible.hides());
-        if !hides {
+        if !hides && administers(asker) {
             return service.audit_query(filter, limit, told).await;
+        }
+        if !hides {
+            // Cut before it is counted, or fewer than `limit` would tell.
+            let mut read = service
+                .audit_query(filter, crate::audit::SCAN_MAX, told)
+                .await;
+            if let Section::Ready(events) = &mut read {
+                events.retain(|event| !personal(event));
+                events.truncate(limit);
+            }
+            return read;
         }
         let asked = filter.actor.as_deref().filter(|actor| !actor.is_empty());
         let own = asker.principal().map(|who| who.name.as_str());

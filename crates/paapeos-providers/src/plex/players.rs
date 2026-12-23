@@ -349,7 +349,7 @@ fn parse_offset(body: &Value, item: &str) -> ProviderResult<u64> {
     Ok(entry.get("viewOffset").and_then(Value::as_u64).unwrap_or(0))
 }
 
-fn parse_identity(body: &Value) -> ProviderResult<String> {
+pub(super) fn parse_identity(body: &Value) -> ProviderResult<String> {
     text(body, "/MediaContainer/machineIdentifier")
         .filter(|id| plain(id))
         .ok_or_else(|| ProviderError::Invalid("plex: the server did not say its identifier".into()))

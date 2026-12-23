@@ -860,6 +860,16 @@ fn spec_lines(texts: &Texts, spec: &TaskSpec) -> Vec<String> {
             ));
             &container.env
         }
+        TaskSpec::VirtualMachine(vm) => {
+            let line = words(
+                std::iter::once(vm.command.as_str()).chain(vm.args.iter().map(String::as_str)),
+            );
+            lines.push(texts.fill(
+                "cli.pool.runs_vm",
+                &[("image", &vm.image.to_string()), ("command", &line)],
+            ));
+            &vm.env
+        }
         _ => {
             lines.push(texts.t("cli.pool.spec_unknown"));
             return lines;

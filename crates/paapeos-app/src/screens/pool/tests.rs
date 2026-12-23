@@ -571,10 +571,48 @@ fn page_with(logs: Vec<TaskLogChunk>, truncated: bool) -> TaskPage {
             why: Vec::new(),
         },
         logs: Section::Ready(logs),
+        files: Section::Ready(Vec::new()),
         truncated,
         machines: BTreeMap::new(),
         now: T0,
     }
+}
+
+#[test]
+fn the_files_a_task_kept_are_listed_and_download_once_whole() {
+    let mut page = page_with(Vec::new(), false);
+    let none = with(Lang::En, None, |tx| task(tx, &page));
+    assert!(!none
+        .blocks
+        .iter()
+        .any(|block| matches!(block, Block::Table { title, .. } if title == "Files it kept")));
+    let file = |name: &str, sha256: Option<&str>| paapeos_core::pool::ArtifactInfo {
+        generation: 2,
+        name: name.into(),
+        bytes: 1_500_000,
+        sha256: sha256.map(str::to_string),
+    };
+    page.files = Section::Ready(vec![
+        file("out/film #1.mp4", Some("ab")),
+        file("partial.log", None),
+    ]);
+    let screen = with(Lang::En, None, |tx| task(tx, &page));
+    let rows = screen
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            Block::Table { title, rows, .. } if title == "Files it kept" => Some(rows),
+            _ => None,
+        })
+        .expect("the files");
+    assert_eq!(
+        rows[0][0],
+        Cell::Link {
+            text: "out/film #1.mp4".into(),
+            url: "/api/v1/tasks/1/artifacts/2/out/film%20%231.mp4".into(),
+        }
+    );
+    assert_eq!(rows[1][0], Cell::text("partial.log"));
 }
 
 #[test]

@@ -2,6 +2,7 @@
 
 use paapeos_core::api::apps::AppRefusal;
 use paapeos_core::api::pool::{PoolRefusal, PoolRefusalKind};
+use paapeos_core::failure::FailureKind;
 
 /// An error from [`Client`](crate::Client).
 ///
@@ -154,6 +155,65 @@ impl ClientError {
             if reason.ends_with("invalid peer certificate: UnknownIssuer"))
     }
 
+    /// What went wrong in the words of ADR 60, the same for the desktop, the
+    /// phone and the terminal: the kind, and the HTTP status when it is
+    /// known. `None` when nothing was asked, because the client could not be
+    /// made.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_client::ClientError;
+    /// use paapeos_core::failure::FailureKind;
+    ///
+    /// let away = ClientError::Unreachable("connection refused".into());
+    /// assert_eq!(away.failure(), Some((FailureKind::Unreachable, None)));
+    /// let no = ClientError::Forbidden("operators only".into());
+    /// assert_eq!(no.failure(), Some((FailureKind::Refused, Some(403))));
+    /// ```
+    #[must_use]
+    pub fn failure(&self) -> Option<(FailureKind, Option<u16>)> {
+        let of = |status: u16| (FailureKind::from_status(status), Some(status));
+        Some(match self {
+            ClientError::Config(_) => return None,
+            ClientError::Unreachable(_) => (FailureKind::Unreachable, None),
+            ClientError::Timeout(_) => (FailureKind::Slow, None),
+            ClientError::Unauthorized(_) => of(401),
+            ClientError::Forbidden(_) => of(403),
+            ClientError::NotFound(_) => of(404),
+            ClientError::Status { status, .. }
+            | ClientError::Refused { status, .. }
+            | ClientError::AppRefused { status, .. }
+            | ClientError::CommsRefused { status, .. }
+            | ClientError::Device { status, .. }
+            | ClientError::Action { status, .. } => of(*status),
+            ClientError::Decode { .. }
+            | ClientError::Incompatible { .. }
+            | ClientError::Mcp { .. } => (FailureKind::Unreadable, None),
+        })
+    }
+
+    /// The server's own sentence about why, when it sent one.
+    #[must_use]
+    pub fn said(&self) -> Option<&str> {
+        match self {
+            ClientError::Unauthorized(said)
+            | ClientError::Forbidden(said)
+            | ClientError::NotFound(said)
+            | ClientError::Status { message: said, .. } => {
+                // Without one, the path that was asked is in its place.
+                said.contains(char::is_whitespace).then_some(said)
+            }
+            ClientError::Refused { refusal, .. } => Some(&refusal.message),
+            ClientError::AppRefused { refusal, .. } => Some(&refusal.message),
+            ClientError::CommsRefused { refusal, .. } => Some(&refusal.message),
+            ClientError::Device { message, .. } => Some(message),
+            ClientError::Action { body, .. } => Some(&body.message),
+            ClientError::Mcp { message, .. } => Some(message),
+            _ => None,
+        }
+    }
+
     /// The action catalog's error envelope, when the call was one of its.
     #[must_use]
     pub fn envelope(&self) -> Option<&paapeos_core::api::actions::ErrorBody> {
@@ -287,6 +347,29 @@ mod tests {
         assert_eq!(error, ClientError::NotFound("/api/v1/history/x".into()));
         let error = ClientError::from_status(500, "/x", "oops");
         assert_eq!(error.kind(), "status");
+    }
+
+    #[test]
+    fn a_failure_has_the_kind_of_its_status_and_the_servers_sentence() {
+        let failed = |status, body: &str| ClientError::from_status(status, "api/v1/x", body);
+        for status in [400, 401, 403, 404, 409, 422, 429, 500, 502, 503] {
+            let error = failed(status, r#"{"error":"it is off"}"#);
+            let kind = FailureKind::from_status(status);
+            assert_eq!(error.failure(), Some((kind, Some(status))));
+            assert_eq!(error.said(), Some("it is off"));
+            assert_eq!(failed(status, "<html>").said(), None);
+        }
+        assert_eq!(failed(504, "").failure(), Some((FailureKind::Slow, None)));
+        let refused = failed(409, r#"{"kind":"state","message":"off"}"#);
+        assert_eq!(refused.said(), Some("off"));
+        assert_eq!(refused.failure().unwrap().1, Some(409));
+        assert_eq!(ClientError::Config("x".into()).failure(), None);
+        let odd = ClientError::Decode {
+            path: "api/v1/x".into(),
+            message: "not json at all".into(),
+        };
+        assert_eq!(odd.failure(), Some((FailureKind::Unreadable, None)));
+        assert_eq!(odd.said(), None);
     }
 
     // The words themselves are held to a real TLS server in

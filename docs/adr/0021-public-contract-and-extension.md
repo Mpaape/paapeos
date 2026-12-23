@@ -1,6 +1,8 @@
 # 21. A public contract that does not break silently, and extension by a separate process
 
-Date: 2026-12-17. Status: proposed.
+Date: 2026-12-17. Status: proposed, amended by
+[ADR 67](0067-apps-live-in-repositories-of-their-own.md): an app lives in a
+repository of its own, which `paapeos app new` starts whole.
 
 ## Context
 

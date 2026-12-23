@@ -35,6 +35,9 @@ pub enum Band {
         /// The answers; focus starts at the first.
         answers: Vec<Item>,
     },
+    /// The code this television waits to have approved. Nothing in it takes
+    /// focus: the television goes on by itself.
+    Pairing(Box<crate::signin::Pairing>),
     /// One check of the diagnosis page.
     Check(Check),
     /// A sentence of the application's own: waiting, no server, a failure.
@@ -90,12 +93,16 @@ pub enum Look {
 /// A card about something, as this television's.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Facts {
+    /// Over the name, what it names.
+    pub lead: String,
     /// Who it is about; empty for nobody.
     pub name: String,
     /// A line under the name, or in its place when it is about nobody.
     pub note: String,
-    /// What each fact is, and the fact.
-    pub facts: Vec<(String, String)>,
+    /// What the thing it is about is called; empty when not known.
+    pub called: String,
+    /// What is only looked up, in one quiet line low on the screen.
+    pub quiet: Vec<String>,
     /// What was chosen under the card, while a question about it is open: it
     /// stays on the screen and takes no focus.
     pub chosen: Option<String>,
@@ -312,6 +319,7 @@ pub fn html(bands: &[Band]) -> String {
                 out.push_str("</header>");
             }
             Band::Hero(hero) => hero_html(&mut out, row, hero),
+            Band::Pairing(pairing) => pairing_html(&mut out, &id, pairing),
             Band::Part(Part::Row(part)) => row_html(&mut out, row, part),
             Band::Part(Part::Notice { title, tone, text }) => {
                 let _ = write!(
@@ -388,30 +396,21 @@ pub fn html(bands: &[Band]) -> String {
 }
 
 fn facts_html(out: &mut String, id: &str, facts: &Facts) {
-    let _ = write!(
-        out,
-        r#"<section class="band about" id="{id}"><div class="card">"#
-    );
-    if let Some(letter) = facts.name.chars().next() {
-        out.push_str(r#"<div class="who">"#);
-        tag(out, "span", "letter", &letter.to_uppercase().to_string());
-        out.push_str("<div>");
-        tag(out, "h2", "", &facts.name);
-        tag(out, "p", "", &facts.note);
-        out.push_str("</div></div>");
-    } else if !facts.note.is_empty() {
-        out.push_str(r#"<div class="who">"#);
+    let nobody = if facts.name.is_empty() { " nobody" } else { "" };
+    let _ = write!(out, r#"<section class="band about{nobody}" id="{id}">"#);
+    tag(out, "p", "lead", &facts.lead);
+    if facts.name.is_empty() {
         tag(out, "h2", "", &facts.note);
-        out.push_str("</div>");
+    } else {
+        tag(out, "h2", "", &facts.name);
+        tag(out, "p", "role", &facts.note);
     }
-    out.push_str("<dl>");
-    for (name, value) in &facts.facts {
-        out.push_str("<div>");
-        tag(out, "dt", "", name);
-        tag(out, "dd", "", value);
-        out.push_str("</div>");
+    tag(out, "p", "called", &facts.called);
+    out.push_str(r#"<ul class="quiet">"#);
+    for fact in &facts.quiet {
+        tag(out, "li", "", fact);
     }
-    out.push_str("</dl></div>");
+    out.push_str("</ul>");
     tag(
         out,
         "p",
@@ -499,7 +498,6 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         Shape::Letters => "letter",
         Shape::Words => "letter wide",
         Shape::Best => "best",
-        Shape::Similar => "similar",
         Shape::Game => "game",
         Shape::Computer => "computer",
     };
@@ -514,7 +512,6 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         Shape::Field => "band row keys input",
         Shape::Letters | Shape::Words => "band row keys",
         Shape::Best => "band row found",
-        Shape::Similar => "band row alike",
         Shape::Computer => "band row computers",
         _ => "band row",
     };
@@ -536,7 +533,7 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
             },
             item_id(at)
         );
-        if matches!(part.shape, Shape::Request | Shape::Best | Shape::Similar) {
+        if matches!(part.shape, Shape::Request | Shape::Best) {
             card_html(out, at, part.shape, item);
         } else if part.shape == Shape::Game {
             art_html(out, at, item);
@@ -576,11 +573,6 @@ fn card_html(out: &mut String, at: Position, shape: Shape, item: &Item) {
     let empty = Standing::default();
     let standing = item.standing.as_deref().unwrap_or(&empty);
     let subtitle = item.subtitle.as_deref().unwrap_or("");
-    if shape == Shape::Similar {
-        art_html(out, at, item);
-        tag(out, "p", "subtitle", subtitle);
-        return;
-    }
     if shape == Shape::Request || item.picture.is_some() {
         art_html(out, at, item);
     }
@@ -634,6 +626,40 @@ fn card_html(out: &mut String, at: Position, shape: Shape, item: &Item) {
         out.push_str("</ol>");
     }
     out.push_str("</div>");
+}
+
+/// The sign-in place: the picture at the left, the other way beside it.
+fn pairing_html(out: &mut String, id: &str, pairing: &crate::signin::Pairing) {
+    let alone = if pairing.picture.is_some() {
+        ""
+    } else {
+        " alone"
+    };
+    let _ = write!(out, r#"<section class="band pairing{alone}" id="{id}">"#);
+    if let Some(picture) = &pairing.picture {
+        // In rem, of which a screen 1920 pixels wide has 96.
+        let side = f64::from(picture.side) / 20.0;
+        let _ = write!(
+            out,
+            r#"<img class="qr" alt="" src="{}" style="width:{side}rem;height:{side}rem">"#,
+            escaped(&picture.src)
+        );
+    }
+    out.push_str(r#"<div class="ways">"#);
+    tag(out, "h1", "", &pairing.title);
+    tag(out, "p", "point", &pairing.point);
+    tag(out, "p", "over", &pairing.open);
+    tag(out, "p", "address", &pairing.address);
+    tag(out, "p", "over", &pairing.then);
+    tag(out, "p", "code", &pairing.code);
+    out.push_str("</div>");
+    let _ = write!(
+        out,
+        r#"<p class="lasts" id="lasts">{}</p>"#,
+        escaped(&pairing.lasts)
+    );
+    tag(out, "p", "leave", &pairing.leave);
+    out.push_str("</section>");
 }
 
 /// The class that gives a control over a film its picture.
@@ -760,9 +786,11 @@ mod tests {
         let bands = vec![
             Band::Heading(hostile.into()),
             Band::Facts(Facts {
+                lead: hostile.into(),
                 name: hostile.into(),
                 note: hostile.into(),
-                facts: vec![(hostile.into(), hostile.into())],
+                called: hostile.into(),
+                quiet: vec![hostile.into()],
                 chosen: Some(hostile.into()),
             }),
             Band::Question {
@@ -818,7 +846,7 @@ mod tests {
         assert_eq!(
             html.matches("&lt;img src=x onerror=alert(1)&gt;&quot;&#39;&amp;")
                 .count(),
-            31
+            32
         );
         let bar = [Band::Bar(vec![Tab {
             name: hostile.into(),

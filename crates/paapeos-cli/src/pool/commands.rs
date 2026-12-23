@@ -19,7 +19,7 @@ use paapeos_core::model::time::now_unix;
 use paapeos_core::pool::{
     BundleInfo, ContainerSpec, Digest, EnvVar, GpuRequest, Input, Isolation, MachineId,
     NetworkAccess, Priority, ProcessSpec, RetryPolicy, RunnerKind, Task, TaskId, TaskRequest,
-    TaskSpec, TaskState, BUNDLE_PIECE_MAX_BYTES,
+    TaskSpec, TaskState, VmSpec, BUNDLE_PIECE_MAX_BYTES,
 };
 use paapeos_core::presentation::format;
 use serde_json::{json, Value};
@@ -650,6 +650,7 @@ fn runner_kind(runner: RunnerArg) -> RunnerKind {
         RunnerArg::Process => RunnerKind::Process,
         RunnerArg::Container => RunnerKind::Container,
         RunnerArg::Cluster => RunnerKind::Cluster,
+        RunnerArg::Vm => RunnerKind::VirtualMachine,
     }
 }
 
@@ -679,8 +680,23 @@ pub(crate) fn request(
     for (name, secret) in &args.secrets {
         vars.push(EnvVar::secret(name, secret));
     }
-    let (spec, program) = match &args.image {
-        Some(image) => {
+    let nothing = "nothing to run: the program and its arguments come after --, such as \
+                   paapeos tasks run --profile builds -- make all";
+    let (spec, program) = match (&args.image, &args.vm_image) {
+        (_, Some(image)) => {
+            if args.workdir.is_some() {
+                return Err(
+                    "--workdir is for a process; in a virtual machine a program starts in /work"
+                        .into(),
+                );
+            }
+            let (program, rest) = args.command.split_first().ok_or(nothing)?;
+            let mut vm = VmSpec::new(image.clone(), program);
+            vm.args = rest.to_vec();
+            vm.env = vars;
+            (TaskSpec::VirtualMachine(vm), program.clone())
+        }
+        (Some(image), None) => {
             if args.workdir.is_some() {
                 return Err(
                     "--workdir is for a process; a container starts where its image says".into(),
@@ -693,14 +709,8 @@ pub(crate) fn request(
             container.env = vars;
             (TaskSpec::Container(container), image.clone())
         }
-        None => {
-            let Some((program, rest)) = args.command.split_first() else {
-                return Err(
-                    "nothing to run: the program and its arguments come after --, such as \
-                     paapeos tasks run --profile builds -- make all"
-                        .into(),
-                );
-            };
+        (None, None) => {
+            let (program, rest) = args.command.split_first().ok_or(nothing)?;
             let mut process = ProcessSpec::new(program);
             process.args = rest.to_vec();
             process.env = vars;
@@ -1099,6 +1109,32 @@ mod tests {
         assert_eq!(container.command.as_deref(), Some("serve"));
         assert_eq!(container.args, ["--port", "8080"]);
         assert_eq!(request.requirements.gpu_count(), 1);
+
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let args = run_args(&[
+            "--profile",
+            "builds",
+            "--vm-image",
+            &digest,
+            "--runner",
+            "vm",
+            "--",
+            "/bin/make",
+            "all",
+        ]);
+        let request = super::request(&args, |_| None).unwrap();
+        assert_eq!(request.name, "make");
+        assert_eq!(request.requirements.runners, [RunnerKind::VirtualMachine]);
+        let TaskSpec::VirtualMachine(vm) = &request.spec else {
+            panic!("a virtual machine");
+        };
+        assert_eq!(vm.image.to_string(), digest);
+        assert_eq!(
+            (vm.command.as_str(), &vm.args[..]),
+            ("/bin/make", &["all".to_string()][..])
+        );
+        let empty = run_args(&["--profile", "builds", "--vm-image", &digest]);
+        assert!(super::request(&empty, |_| None).is_err());
 
         let nothing = run_args(&["--profile", "builds"]);
         assert!(super::request(&nothing, |_| None)

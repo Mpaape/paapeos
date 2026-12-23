@@ -87,9 +87,8 @@ one this system is set to.
 
 ## When it does not work
 
-What went wrong is said in your language, with the command that repairs it; the
-technical reason is on the line below. With `--json` it stays as the server and
-the libraries wrote it.
+What went wrong is said in your language, with the command that repairs it and a
+code to quote; `--verbose` adds what the connection or the server said.
 
 | It says | What to do |
 |---|---|

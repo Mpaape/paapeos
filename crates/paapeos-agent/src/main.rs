@@ -297,6 +297,15 @@ enum EngineChoice {
     None,
 }
 
+/// Whether virtual machines are offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum VmChoice {
+    /// When QEMU answers and the machine has room for one.
+    Auto,
+    /// Never.
+    None,
+}
+
 impl EngineChoice {
     fn kinds(self) -> &'static [EngineKind] {
         match self {
@@ -318,6 +327,10 @@ struct RunArgs {
     /// The container engine to offer tasks.
     #[arg(long, value_enum, default_value_t = EngineChoice::Auto)]
     container_engine: EngineChoice,
+    /// Whether to offer virtual machines: when QEMU is found and answers,
+    /// or never.
+    #[arg(long, value_enum, default_value_t = VmChoice::Auto)]
+    virtual_machines: VmChoice,
     /// Where input bundles are looked up (`sha256-<digest>.tar`); `bundles`
     /// in the agent's directory when not given. A bundle that is not there
     /// is downloaded from the server.
@@ -1058,6 +1071,7 @@ async fn run(paths: &AgentPaths, args: RunArgs, stop_source: Stop) -> anyhow::Re
     let options = RunOptions {
         grace: Duration::from_secs(args.grace_seconds),
         engines: args.container_engine.kinds().to_vec(),
+        virtual_machines: args.virtual_machines == VmChoice::Auto,
         bundles: args.bundles,
         log_buffer_bytes: args.log_buffer_bytes,
         upgrades: installed_limit(paths),
@@ -1274,7 +1288,8 @@ async fn registration_for_facts(paths: &AgentPaths) -> Registration {
             phone: false,
         },
     };
-    let executors = setup::executors(EngineChoice::Auto.kinds(), Duration::from_secs(10)).await;
+    let executors =
+        setup::executors(EngineChoice::Auto.kinds(), true, Duration::from_secs(10)).await;
     facts::registration(&announce, executors.runners(), &paths.work_dir())
 }
 

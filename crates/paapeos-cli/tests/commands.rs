@@ -161,7 +161,8 @@ async fn serve_with_sessions(persistent: bool) -> String {
             restart_namespaces: vec!["web".into()],
             ..Actions::default()
         })
-        .with_audit(audit.clone());
+        .with_audit(audit.clone())
+        .with_state(store.clone());
     let app = router(AppState {
         service: Arc::new(service),
         adapters: Vec::new(),
@@ -770,6 +771,59 @@ async fn module_commands_draw_screens_and_json_is_the_api_answer() {
             .unwrap_or_else(|e| panic!("{command} --json: {e}"));
         serde_json::from_str::<Value>(&json).unwrap_or_else(|e| panic!("{command}: {e}"));
     }
+}
+
+#[tokio::test]
+async fn a_report_that_waits_is_sent_to_the_server_once_the_person_says_so() {
+    use paapeos_client::reports::{Shelf, Trail};
+    use paapeos_client::{Client, ClientConfig};
+    let url = serve().await;
+    let home = scratch("report");
+    let config = home.join("config.toml");
+    let shelf = Shelf::new(home.join("state"));
+    let trail = Trail::default();
+    trail.visit("media");
+    let app = paapeos_cli::failure::this_app();
+    let mut report = app.report("media", "C-APP-000".into(), &trail);
+    report.ended = Some("paapeos-cli/src/tui/app.rs:7".into());
+    shelf.keep(&report).unwrap();
+
+    let state = home.join("state").display().to_string();
+    let args = [
+        "--url",
+        &url,
+        "--token",
+        VIEWER,
+        "--state-dir",
+        &state,
+        "report",
+    ];
+    let note = [
+        "--yes",
+        "--note",
+        "it closed, see https://media.example.org",
+    ];
+    let said = run(&[&args[..], &note].concat(), &config).await.unwrap();
+    for line in [
+        "Ended at: paapeos-cli/src/tui/app.rs:7",
+        "Note: it closed, see [removed]",
+        "● Sent to your server. Thank you. C-APP-000@media",
+    ] {
+        assert!(said.contains(line), "{line} in {said}");
+    }
+    let said = run(&args, &config).await.unwrap();
+    assert!(said.contains("No report is waiting"), "{said}");
+
+    let operator = ClientConfig::new(&url).unwrap().with_token(OPERATOR);
+    let client = Client::new(operator).unwrap();
+    let groups = client.get_json("api/v1/reports").await.unwrap();
+    assert_eq!(groups["groups"][0]["key"], "C-APP-000@media");
+    assert_eq!(groups["groups"][0]["client"], "terminal");
+    assert_eq!(
+        groups["groups"][0]["ended"][0],
+        "paapeos-cli/src/tui/app.rs:7"
+    );
+    std::fs::remove_dir_all(home).unwrap();
 }
 
 #[tokio::test]
