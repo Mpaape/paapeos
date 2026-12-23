@@ -272,6 +272,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/assets/{file}` | — | Gap | the web interface's files |
 | `GET` | `/api/v1/media/requests/search` | — | Gap | the television request screen |
 | `GET` | `/api/v1/media/requests` | — | Gap | the television request screen |
+| `GET` | `/api/v1/media/search` | — | Gap | the television search screen |
 | `POST` | `/api/v1/media/requests/{source}` | — | Gap | the television request screen |
 | `GET` | `/api/v1/media/catalog` | — | Gap | the television catalogue and native media decoder |
 | `GET` | `/api/v1/media/home` | — | Gap | the television catalogue and native media decoder |
