@@ -1,8 +1,7 @@
 # How to connect an agent over MCP
 
 Give an AI agent (Claude Code, an IDE assistant, any client of the Model
-Context Protocol) read access to the homelab, and optionally the restart
-action.
+Context Protocol) read access to the homelab, and optionally its actions.
 
 1. **Create a token for the agent.** In token mode every client needs one;
    in open mode reading needs none, but a token still names the agent in the
@@ -12,8 +11,12 @@ action.
    paaped token new --name coding-agent --role viewer     # reads only
    ```
 
-   Use `--role operator` only if the agent may restart workloads (in the
-   scopes of `[actions.allowed_scopes]`) or read their logs. See
+   Use `--role operator` only if the agent may act. An operator's token is
+   not only for restarting workloads: it runs every action of the
+   [catalog](../reference/api.md#action-catalog) the server offers (the
+   pool's, the apps', people and settings, the smart home, updates, asking for
+   a film), each checked by its own rules and audited, and it reads workload
+   logs. Restarts stay inside the scopes of `[actions.allowed_scopes]`. See
    [token sign-in](enable-token-login.md).
 
 2. **Give the client the endpoint.** paapeOS speaks MCP over plain HTTP at
@@ -38,13 +41,21 @@ action.
 
 4. **Check it.** Ask the agent what tools it has: it should list
    `lab_context`, one tool per module, `services`, `inventory`, `adapters`,
-   `routes` and `restart_workload`. Or from a shell:
+   `routes`, the reads about films (`media_find`, `media_requests` and the
+   others) and one tool per action, such as `restart_workload` and
+   `media_request`. A viewer's token lists the actions too, and each refuses
+   what its role may not do. Or from a shell:
 
    ```sh
    curl -s https://paapeos.homelab.example/mcp \
      -H "Authorization: Bearer $PAAPEOS_TOKEN" -H 'content-type: application/json' \
      -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
    ```
+
+5. **Ask for a film.** With a request manager registered and an operator's
+   token, ask the agent to get a film by its name. It searches with
+   `media_find`, asks you whether that is the one, calls `media_request` with
+   `confirm: true`, and later reads how far it got with `media_requests`.
 
 ## Agents that cannot speak MCP
 
@@ -61,9 +72,9 @@ An agent can also read `GET /api/v1/context` (Markdown) and any
 ## What the agent can and cannot do
 
 - Read tools change nothing and read no secrets.
-- `restart_workload` is annotated destructive. It needs an operator's bearer
-  token (a browser session is not accepted), a namespace you allowed and a
-  role that grants `patch`; every call is audited.
+- `restart_workload` is annotated destructive, like every action. It needs an
+  operator's bearer token (a browser session is not accepted), a namespace you
+  allowed and a role that grants `patch`; every call is audited.
 - Every action of the [catalog](../reference/api.md#action-catalog) is a
   tool too (the pool's, the apps', the messages', and those you granted to
   apps), with the same rule: a person's bearer token, the role checked and
