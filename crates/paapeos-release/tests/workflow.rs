@@ -164,6 +164,9 @@ fn the_job_with_the_android_key_builds_nothing() {
             "actions/cache",
             "id-token",
             "packaging/android/build.sh",
+            "packaging/android-tv/",
+            "packaging/tv/",
+            "wasm-bindgen",
         ] {
             assert!(
                 !body.contains(forbidden),
@@ -181,10 +184,18 @@ fn an_unsigned_android_package_is_never_published() {
         code(body)
     };
     // `publish` downloads `release-*` and nothing else.
-    let artifact = "name: android-unsigned";
-    assert!(job("android").contains(artifact));
-    assert!(!job("android").contains("name: release-"));
-    assert!(job("android-sign").contains(artifact));
+    for (building, artifact) in [
+        ("android", "name: android-unsigned"),
+        ("android-tv", "name: android-tv-unsigned"),
+    ] {
+        let uploads = steps(&job(building))
+            .into_iter()
+            .filter(|step| step.contains("actions/upload-artifact"))
+            .collect::<Vec<_>>();
+        assert_eq!(uploads.len(), 1, "{building}");
+        assert!(uploads[0].contains(artifact), "{building}");
+        assert!(job("android-sign").contains(artifact), "{artifact}");
+    }
     let publish = job("publish");
     assert!(publish.contains("pattern: release-*"));
     assert!(!publish.contains("unsigned"));
@@ -325,7 +336,7 @@ fn a_tag_of_the_android_client_builds_the_client_and_nothing_else() {
         }
     }
     // A job whose needs were skipped is skipped too, unless it says so.
-    for id in ["manifests", "publish"] {
+    for id in ["android-sign", "manifests", "publish"] {
         let line = "    if: ${{ !cancelled() && !failure() }}";
         assert!(job(id).lines().any(|found| found == line), "{id}");
     }
@@ -391,6 +402,54 @@ fn the_android_client_alone_is_published_signed_or_not_at_all() {
     );
     // Servers read the index of the latest release.
     assert!(release.contains("make_latest: \"true\""));
+}
+
+#[test]
+fn the_television_s_packages_come_from_one_module_file_and_only_with_everything() {
+    // Built once, and published as it is.
+    let module = job("tv-module");
+    assert!(module.lines().any(|line| line == WHOLE_ONLY));
+    assert!(module.contains("packaging/tv/build.sh"));
+    assert!(module.contains("name: release-tv-module"));
+    // The Android one is made of that file, with no server and no key.
+    let android = job("android-tv");
+    assert!(android.lines().any(|line| line == WHOLE_ONLY));
+    assert!(android.contains("name: release-tv-module"));
+    assert!(android.contains("packaging/android-tv/build.sh"));
+    assert!(!android.contains("secrets.") && !android.contains("--server"));
+    // Signed only where there is one to sign.
+    let taken = steps(&job("android-sign"))
+        .into_iter()
+        .find(|step| step.contains("name: android-tv-unsigned"))
+        .expect("the job that signs takes it");
+    assert!(taken.contains("if: needs.meta.outputs.program == 'all'"));
+    // Published when signed, and else the notes say why there is none.
+    let publish = job("publish");
+    let (_, signed) = publish
+        .split_once("if [ \"$SIGNED\" = true ]; then")
+        .unwrap();
+    let (signed, unsigned) = signed.split_once("else").unwrap();
+    assert!(signed.contains("dist/paapeos-android-tv-$VERSION.apk"));
+    assert!(unsigned.contains("no key to sign it with"));
+    for id in ["manifests", "publish"] {
+        assert!(job(id).contains(" tv-module,"), "{id}");
+    }
+}
+
+#[test]
+fn a_pull_request_makes_the_television_s_packages_as_a_release_does() {
+    const CI: &str = include_str!("../../../.github/workflows/ci.yml");
+    const LIVE: &str = include_str!("../../../.github/live/tv/packages.sh");
+    assert!(code(CI).contains("bash .github/live/tv/packages.sh"));
+    for script in [
+        "packaging/tv/build.sh",
+        "packaging/android-tv/build.sh",
+        "packaging/android/sign.sh",
+    ] {
+        assert!(LIVE.contains(script), "{script}");
+        assert!(WORKFLOW.contains(script), "{script}");
+    }
+    assert!(!LIVE.contains("secrets."));
 }
 
 #[test]

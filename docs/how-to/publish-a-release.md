@@ -121,6 +121,12 @@ the CI checks, then:
   that builds nothing (`packaging/android/sign.sh`), with
   [the project's key](#the-key-of-the-android-packages); without that key the
   release has no Android package, and its notes say so;
+- builds the television's module once, as `paapeos-tv-module-X.Y.Z.zip`
+  (`packaging/tv/build.sh`: the modules, the page, the pictures and the Android
+  host; the same tree gives the same bytes), and from that file the Android TV
+  application with no server in it (`packaging/android-tv/build.sh`), signed in
+  the same job as the phone's, `paapeos-android-tv-X.Y.Z.apk`. The package of a
+  Samsung television is made by its owner, from the module file;
 - pushes the multi-architecture image `ghcr.io/<owner>/paapeos:X.Y.Z` (and
   `latest`) with an SBOM and build provenance (`mode=max`), and signs it with
   cosign, keyless;
@@ -299,4 +305,5 @@ lives.
 Pull requests run the same two scripts with a key made up for the run (the
 job `release package for Android` of `ci.yml`), so they need no secret.
 `gh workflow run live.yml --ref <branch> -f only=android/release` does it for
-a branch.
+a branch. The Android TV package has the same: the job `television packages`,
+and `only=tv/packages`.

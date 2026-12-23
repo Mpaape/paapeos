@@ -41,3 +41,12 @@ signed `SHA256SUMS`; it is left out only for the first index.
 With `--tag android-v0.14.1` it writes the index of a release of the Android
 client alone: `--previous` is then required, and every entry but `android` is
 the previous one.
+
+## The television's module file
+
+A third program, `paapeos-tv-module`, writes `paapeos-tv-module-<version>.zip`,
+which `paapeos tv pack` and `pack-android` make packages from: the page, the
+host of Android TV and the licences of this repository, both modules as
+`wasm-bindgen` wrote them, and the pictures, rendered from
+`crates/paapeos-tv/art`. The same files give the same bytes.
+`packaging/tv/build.sh` builds the modules and runs it.

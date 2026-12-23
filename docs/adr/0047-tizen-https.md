@@ -28,7 +28,18 @@ stream named by the server. Only the worker sees the upstream playback
 cookie from [ADR 48](0048-media-direct-play.md) on the player side. Dropping
 the playback handle terminates the worker.
 
+A package may be made for no server: the television then asks for the address
+when it starts. The worker of such a package takes the origin from the page,
+for each request, and trusts the public WebPKI roots alone: a root of the
+operator's is always bound to one server in the package. The page keeps a
+credential apart for each origin and sends it to no other. Before the address
+is kept, `GET /healthz` says whether a server is there; it is the only path
+outside `/api/` the worker sends.
+
 ## Consequences
+
+A television whose house signs its own certificates needs a package made for
+that house: the page says so where the address is written.
 
 The optional module requires Tizen worker sockets, DNS and a secure random
 source. Repack the application when changing the root or origin. Browser
