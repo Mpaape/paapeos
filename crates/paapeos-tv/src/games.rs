@@ -7,9 +7,9 @@ use crate::draw::{Band, Hero};
 use crate::page::{Item, Leads, Page, Part, PictureRef, Row, Shape};
 use crate::watch::{Mark, Screen as Told};
 use crate::words::Tr;
-use paapeos_core::api::actions::{CallAnswer, Operation, OperationState};
+use paapeos_core::api::actions::{CallAnswer, ErrorBody, Operation, OperationState};
 use paapeos_core::consoles::ConvertersView;
-use paapeos_core::gaming::{ComputerStatus, ComputersView};
+use paapeos_core::gaming::{ComputerStatus, ComputersView, GameComputer, GameTile, Reason};
 use paapeos_core::model::Health;
 use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Command, Screen, Target, Tone};
 use paapeos_core::Section;
@@ -33,6 +33,12 @@ pub const AHEAD: usize = 12;
 /// The action of the server's catalogue that wakes a computer (ADR 50).
 pub const WAKE: &str = "gaming_wake";
 
+/// The action that plays a game on the computer it chooses, waking it.
+pub const PLAY: &str = "gaming_play";
+
+/// The action that ends what a computer streams.
+pub const RELEASE: &str = "gaming_release";
+
 /// The action that stops waiting for one: its button says one is waking.
 const STOP: &str = "gaming_wake_cancel";
 
@@ -55,10 +61,23 @@ pub enum Device {
 pub enum Play {
     /// A gaming computer.
     Computer(Computer),
+    /// A game of the gaming computers, whichever of them has it.
+    Game(Game),
+    /// Give this computer back: what it streams is ended.
+    GiveBack(Computer),
     /// A game of a library.
     Title(Title),
     /// A console on a video converter.
     Console(crate::consoles::Console),
+}
+
+/// A game of the gaming computers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Game {
+    /// What the server knows it by.
+    pub id: String,
+    /// Its name.
+    pub name: String,
 }
 
 /// A gaming computer, as the server's screen has it.
@@ -72,6 +91,8 @@ pub struct Computer {
     pub power: Power,
     /// Whether the screen offers this caller its wake-up.
     pub may_wake: bool,
+    /// The game chosen, when one was and not the computer alone.
+    pub game: Option<String>,
 }
 
 /// What a computer is doing.
@@ -185,6 +206,7 @@ pub fn computers(screen: &Screen) -> Vec<(Computer, String)> {
                     name: name.clone(),
                     power,
                     may_wake,
+                    game: None,
                 },
                 state,
             ));
@@ -211,6 +233,37 @@ fn computer_item((computer, state): (Computer, String), tr: Tr) -> Item {
         leads: Leads::Play(Play::Computer(computer)),
         ..Item::default()
     }
+}
+
+/// The game of the gaming computers a card leads to.
+fn to_play(card: &Card) -> Option<Game> {
+    match &card.target {
+        Some(Target::GamePlay { game, .. }) => Some(Game {
+            id: game.clone(),
+            name: card.title.clone(),
+        }),
+        _ => None,
+    }
+}
+
+/// The games of the gaming computers, as the server's games screen has them,
+/// each with where it would be played now.
+#[must_use]
+pub fn on_computers(games: &Screen) -> Vec<Item> {
+    let cards = games.blocks.iter().filter_map(|block| match block {
+        Block::Cards { cards, .. } => Some(cards),
+        _ => None,
+    });
+    cards
+        .flatten()
+        .filter_map(|card| {
+            Some(Item {
+                leads: Leads::Play(Play::Game(to_play(card)?)),
+                subtitle: card.subtitle.clone(),
+                ..title_item(card)
+            })
+        })
+        .collect()
 }
 
 fn title_item(card: &Card) -> Item {
@@ -240,6 +293,7 @@ pub fn titles<'a>(screens: impl IntoIterator<Item = &'a Screen>) -> Vec<Item> {
             _ => None,
         })
         .flatten()
+        .filter(|card| to_play(card).is_none())
         .map(title_item)
         .collect()
 }
@@ -426,6 +480,11 @@ pub fn place(
         bands.push(hero(tr.added_lately, item, device, tr));
     }
     bands.extend(row(tr.continue_playing, Shape::Game, played));
+    bands.extend(row(
+        tr.on_your_gaming_computers,
+        Shape::Game,
+        on_computers(games),
+    ));
     let places = computers(games)
         .into_iter()
         .map(|computer| computer_item(computer, tr))
@@ -525,11 +584,12 @@ pub fn unset(games: &Screen) -> bool {
     })
 }
 
-/// The row of the home screen: the first games the library can play, then
-/// the computers; `None` when the server has neither.
+/// The row of the home screen: the games of the computers and the first the
+/// library can play, then the computers; `None` when the server has neither.
 #[must_use]
 pub fn home_row(games: &Screen, playable: Option<&Screen>, tr: Tr) -> Option<Band> {
-    let mut items = titles(playable);
+    let mut items = on_computers(games);
+    items.extend(titles(playable));
     items.truncate(ON_HOME);
     items.extend(
         computers(games)
@@ -568,6 +628,107 @@ pub fn link_opened(opened: bool, video: Option<&str>, tr: Tr) -> String {
         (true, None) => tr.opening_another_application.to_owned(),
         (false, _) => tr.no_application_on_this_television_opens.to_owned(),
     }
+}
+
+/// What choosing a game of the gaming computers does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Chosen {
+    /// One computer has it, and it can be played there: go on at once.
+    Go(Computer),
+    /// There is something to choose, or something to read first.
+    Page(Vec<Band>),
+}
+
+/// The computer `one`, to play `game` on.
+fn played_there(one: &GameComputer, game: &str) -> Computer {
+    Computer {
+        id: one.id.clone(),
+        name: one.name.clone(),
+        power: match one.reason {
+            Reason::Waking => Power::Waking,
+            Reason::Off | Reason::MayNotWake | Reason::CannotWake => Power::Off,
+            Reason::Unread => Power::Unknown,
+            _ => Power::On,
+        },
+        may_wake: one.reason == Reason::Off,
+        game: Some(game.to_owned()),
+    }
+}
+
+/// What choosing `tile` does: the server chose the computer, and says why.
+/// With one computer that can be played on there is nothing to ask; else the
+/// page has the best one first, the others under it, and giving back what
+/// this account left running.
+#[must_use]
+pub fn chosen(tile: &GameTile, tr: Tr) -> Chosen {
+    let best = tile
+        .computers
+        .iter()
+        .find(|one| Some(&one.id) == tile.computer.as_ref());
+    if let (Some(best), [_], Reason::Free | Reason::Off | Reason::Waking) =
+        (best, tile.computers.as_slice(), tile.reason)
+    {
+        return Chosen::Go(played_there(best, &tile.id));
+    }
+    let mut actions = Vec::new();
+    if let Some(best) = best {
+        actions.push(Item {
+            title: if tile.reason == Reason::Yours {
+                tr.continue_word
+            } else {
+                tr.play
+            }
+            .to_owned(),
+            leads: Leads::Play(Play::Computer(played_there(best, &tile.id))),
+            ..Item::default()
+        });
+    }
+    let left = |one: &&GameComputer| {
+        one.may_release && matches!(one.reason, Reason::Yours | Reason::OtherGame)
+    };
+    actions.extend(tile.computers.iter().filter(left).map(|one| Item {
+        title: tr.give_computer_back.replace("{computer}", &one.name),
+        leads: Leads::Play(Play::GiveBack(played_there(one, &tile.id))),
+        ..Item::default()
+    }));
+    if actions.is_empty() {
+        actions.push(Item {
+            title: tr.return_word.to_owned(),
+            leads: Leads::Back,
+            ..Item::default()
+        });
+    }
+    let mut bands = vec![Band::Hero(Hero {
+        page: true,
+        eyebrow: tr.on_your_gaming_computers.to_owned(),
+        title: tile.name.clone(),
+        line: tile.text.clone(),
+        actions,
+        ..Hero::default()
+    })];
+    // The only computer that has it is no change.
+    let several = tile.computers.len() > 1;
+    let others = tile
+        .computers
+        .iter()
+        .filter(|one| several && Some(&one.id) != tile.computer.as_ref())
+        .map(|one| Item {
+            title: one.name.clone(),
+            status: Some((
+                match one.reason {
+                    Reason::Yours | Reason::Free => Health::Up,
+                    Reason::Waking | Reason::Busy | Reason::OtherGame => Health::Degraded,
+                    Reason::Unread => Health::Down,
+                    _ => Health::Unknown,
+                },
+                one.text.clone(),
+            )),
+            leads: Leads::Play(Play::Computer(played_there(one, &tile.id))),
+            ..Item::default()
+        })
+        .collect();
+    bands.extend(row(tr.change_computer, Shape::Computer, others));
+    Chosen::Page(bands)
 }
 
 /// What choosing a computer does first.
@@ -625,10 +786,14 @@ pub enum Step {
     /// The wake-up ended without it answering, and why; empty when nothing
     /// is known that a household can use.
     Asleep(String),
+    /// The game is not played there now, and the server says why.
+    Refused(String),
     /// The streaming application is being opened.
     Opening(String),
     /// It was opened.
     Opened(String),
+    /// It was opened a while ago, and the computer still streams nothing.
+    Unused(String),
     /// The package names no streaming application.
     NoApplication,
     /// The one it names is not on this television.
@@ -677,6 +842,7 @@ pub fn told(computer: &Computer, step: &Step, woke: bool, tr: Tr) -> Told {
                 why.clone()
             },
         ),
+        Step::Refused(why) => (why.clone(), String::new()),
         Step::Opening(app) => {
             steps.push((Mark::Doing, tr.opening_app.replace("{app}", app)));
             (ready, String::new())
@@ -684,6 +850,10 @@ pub fn told(computer: &Computer, step: &Step, woke: bool, tr: Tr) -> Told {
         Step::Opened(app) => {
             steps.push((Mark::Done, tr.app_was_opened.replace("{app}", app)));
             (ready, named(tr.choose_computer_and_your_game_there))
+        }
+        Step::Unused(app) => {
+            steps.push((Mark::Done, tr.app_was_opened.replace("{app}", app)));
+            (ready, tr.pair_this_television_once.to_owned())
         }
         Step::NoApplication => (ready, tr.no_streaming_application_is_set_for.to_owned()),
         // These begin with the application's name, which may be "the
@@ -741,6 +911,22 @@ pub fn asked(body: &str) -> Wake {
     serde_json::from_str::<CallAnswer>(body).map_or_else(
         |_| Wake::Failed(String::new()),
         |answer| of(&answer.operation),
+    )
+}
+
+/// Why the server refused an action, in its own sentence, which is in the
+/// language this application speaks; empty when it said nothing.
+#[must_use]
+pub fn refused(body: &str) -> String {
+    serde_json::from_str::<ErrorBody>(body).map_or_else(|_| String::new(), |error| error.message)
+}
+
+/// Whether the computer `id` answers and streams nothing.
+#[must_use]
+pub fn is_free(view: &ComputersView, id: &str) -> bool {
+    let computer = view.computers.iter().find(|one| one.id == id);
+    computer.is_some_and(
+        |one| matches!(&one.state, Section::Ready(state) if state.status == ComputerStatus::Free),
     )
 }
 
@@ -870,6 +1056,7 @@ mod tests {
             name: "Tower".into(),
             power,
             may_wake,
+            game: None,
         }
     }
 
@@ -1290,5 +1477,99 @@ mod tests {
         };
         assert_eq!(now(&view("off", true), other.clone()), other);
         assert_eq!(payload("abc"), r#"{"values":"{\"serverUid\":\"abc\"}"}"#);
+    }
+
+    /// A game on `computers`, played on `computer` for `reason`.
+    fn tile(computers: serde_json::Value, computer: Option<&str>, reason: &str) -> GameTile {
+        serde_json::from_value(json!({
+            "id": "rally", "name": "Rally", "computers": computers, "computer": computer,
+            "reason": reason, "text": "The server's sentence"
+        }))
+        .expect("a tile")
+    }
+
+    fn on(id: &str, reason: &str, may_release: bool) -> serde_json::Value {
+        json!({"id": id, "name": id, "app": 0, "reason": reason, "text": format!("{id}: {reason}"),
+               "may_release": may_release})
+    }
+
+    #[test]
+    fn a_game_goes_on_at_once_only_when_there_is_nothing_to_choose() {
+        for reason in ["free", "off", "waking"] {
+            let alone = tile(json!([on("tower", reason, false)]), Some("tower"), reason);
+            let Chosen::Go(computer) = chosen(&alone, EN) else {
+                panic!("{reason}: nothing to choose");
+            };
+            assert_eq!(computer.game.as_deref(), Some("rally"));
+            assert_eq!(computer.may_wake, reason == "off");
+        }
+        let read = |tile: GameTile| {
+            let Chosen::Page(bands) = chosen(&tile, EN) else {
+                panic!("a page: {tile:?}");
+            };
+            let titles = |band: &Band| -> Vec<String> {
+                band.items().iter().map(|item| item.title.clone()).collect()
+            };
+            bands.iter().map(titles).collect::<Vec<_>>()
+        };
+        // The best is under the focus, the others can be changed to.
+        let two = json!([on("tower", "busy", false), on("attic", "off", false)]);
+        assert_eq!(
+            read(tile(two, Some("attic"), "off")),
+            [vec!["Play"], vec!["tower"]]
+        );
+        // What this account left running goes on, or is given back.
+        let mine = json!([on("tower", "yours", true)]);
+        assert_eq!(
+            read(tile(mine, Some("tower"), "yours")),
+            [vec!["Continue", "Give tower back"]]
+        );
+        // None can be taken: only the way back, and why.
+        let none = json!([on("tower", "busy", true)]);
+        assert_eq!(read(tile(none, None, "busy")), [vec!["Return"]]);
+    }
+
+    #[test]
+    fn the_games_of_the_computers_have_a_row_before_the_computers() {
+        let card = json!({"title": "Rally", "lines": [], "meters": [],
+            "subtitle": "On Tower, which is free",
+            "target": {"kind": "game_play", "game": "rally"}});
+        let games = screen(json!([
+            {"type": "cards", "title": "On your gaming computers", "style": "poster",
+             "cards": [card]},
+            {"type": "table", "title": "Gaming computers", "columns": [],
+             "rows": [[text("Tower"), play("tower")]]},
+        ]));
+        assert!(titles([&games]).is_empty(), "it is no game of a library");
+        let bands = place(&games, None, &[], None, Device::Tizen, EN);
+        let rows: Vec<_> = bands
+            .iter()
+            .map(|band| {
+                band.items()
+                    .iter()
+                    .map(|item| item.title.as_str())
+                    .collect()
+            })
+            .collect::<Vec<Vec<_>>>();
+        assert_eq!(rows, [["Rally"], ["Tower"]]);
+        let home = home_row(&games, None, EN).expect("a row");
+        assert_eq!(home.items()[0].title, "Rally");
+        assert!(matches!(
+            &home.items()[0].leads,
+            Leads::Play(Play::Game(Game { id, .. })) if id == "rally"
+        ));
+    }
+
+    #[test]
+    fn a_refusal_is_the_servers_sentence_and_an_unused_computer_speaks_of_pairing() {
+        let body = json!({"kind": "conflict", "message": "Tower is in use"}).to_string();
+        assert_eq!(refused(&body), "Tower is in use");
+        assert_eq!(refused("nothing"), "");
+        let tower = computer(Power::On, false);
+        let said = told(&tower, &Step::Refused("Tower is in use".into()), false, EN);
+        assert_eq!(said.heading, "Tower is in use");
+        let said = told(&tower, &Step::Unused("Stream app".into()), false, EN);
+        assert!(said.title.contains("PIN"), "{}", said.title);
+        assert!(Step::Unused(String::new()).is_last() && Step::Refused(String::new()).is_last());
     }
 }

@@ -5,13 +5,13 @@ use super::{
     consoles, js, message, net, no_house, probe, sent, sign_out, tr, watch, with, App, Ask,
 };
 use crate::draw::Band;
-use crate::games::{self as rules, Begin, Computer, Device, Step, Title, Wake};
+use crate::games::{self as rules, Begin, Chosen, Computer, Device, Game, Step, Title, Wake};
 use crate::nav::Entry;
 use crate::page::{Item, Leads, Part, Row, Shape};
 use crate::watch::Screen as Told;
 use js_sys::{Array, Function, Reflect};
 use paapeos_core::api::actions::Operation;
-use paapeos_core::gaming::ComputersView;
+use paapeos_core::gaming::{ComputersView, GamesToPlay};
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::service::{Capability, ServiceStatus};
 use std::cell::Cell;
@@ -28,6 +28,14 @@ thread_local! {
 
 /// Milliseconds between two looks at a wake-up.
 const LOOK_MS: i32 = 2_000;
+
+/// How long after the application was opened the computer is looked at, to
+/// say how to pair when it still streams nothing.
+const UNUSED_MS: i32 = 60_000;
+
+/// How long the server may take to end what a computer streams: the game is
+/// asked to close, and waited for.
+const RELEASE_MS: i32 = 40_000;
 
 /// Looks in a row the server may leave unanswered before the wait is over.
 const UNANSWERED: u32 = 5;
@@ -391,6 +399,107 @@ fn called(id: &str) -> String {
     watch::name(id).unwrap_or_else(|| tr().the_streaming_application.to_owned())
 }
 
+/// The place of a chosen game: the server says which computer it is played on
+/// and why. With nothing to choose it goes on at once.
+pub(super) fn game(app: &mut App, game: &Game) -> Option<Ask> {
+    app.title.clone_from(&game.name);
+    let Some(server) = app.settings.server.clone() else {
+        app.put(vec![no_house()], true, true);
+        return None;
+    };
+    app.wait(tr().opening);
+    let credential = app.settings.credential.clone();
+    let application = app.settings.stream_app.clone();
+    let id = game.id.clone();
+    let shown = app.shown;
+    Some(Ask::Work(Box::pin(async move {
+        let url = format!("{server}/api/v1/games/play");
+        let token = credential.as_deref();
+        let view = net::json::<GamesToPlay>("GET", &url, None, token).await;
+        if !current(shown) {
+            return;
+        }
+        let tile = match view {
+            Ok(view) => view.games.into_iter().find(|tile| tile.id == id),
+            Err(failure) => {
+                with(|app| super::failure::screen(app, &failure));
+                return;
+            }
+        };
+        let bands = match tile.map(|tile| rules::chosen(&tile, tr())) {
+            Some(Chosen::Go(computer)) => {
+                with(|app| {
+                    app.waiting = false;
+                    app.mark("busy", false);
+                    app.say("");
+                    let first = first_step(&computer, application.as_deref());
+                    let told = rules::told(&computer, &first, false, tr());
+                    draw(app, &told, first.is_last());
+                });
+                play(shown, server, credential, computer, application).await;
+                return;
+            }
+            Some(Chosen::Page(bands)) => bands,
+            None => vec![message("", tr().game_is_no_longer_there, None, false)],
+        };
+        with(|app| {
+            app.say("");
+            app.landed(bands);
+        });
+    })))
+}
+
+/// Ends what `computer` streams for this account, and goes back to the games
+/// once it is free.
+pub(super) fn give_back(computer: Computer) {
+    let words = |words: &str| words.replace("{computer}", &computer.name);
+    let asked = with(|app| {
+        app.say(&words(tr().giving_computer_back));
+        let server = app.settings.server.clone()?;
+        Some((app.shown, server, app.settings.credential.clone()))
+    });
+    let Some((shown, server, credential)) = asked.flatten() else {
+        return;
+    };
+    let (done, not_done) = (
+        words(tr().computer_was_given_back),
+        words(tr().computer_was_not_given_back),
+    );
+    spawn_local(async move {
+        let url = format!("{server}/api/v1/actions/{}", rules::RELEASE);
+        let body = serde_json::json!({ "arguments": { "computer": computer.id } }).to_string();
+        let token = credential.as_deref();
+        let answer = net::patient("POST", &url, Some(&body), token, None, RELEASE_MS).await;
+        let freed = matches!(&answer, Ok((_, body)) if rules::asked(body) == Wake::Woken);
+        let said = match answer {
+            _ if freed => done,
+            Ok((_, body)) => Some(rules::refused(&body))
+                .filter(|why| !why.is_empty())
+                .unwrap_or(not_done),
+            Err(failure) => super::failure::line("play", &failure),
+        };
+        if !current(shown) {
+            return;
+        }
+        if freed {
+            super::back();
+        }
+        with(|app| app.say(&said));
+    });
+}
+
+/// What is said of a chosen computer before the server is asked again.
+fn first_step(computer: &Computer, application: Option<&str>) -> Step {
+    match rules::begin(computer) {
+        Begin::Wake | Begin::Follow => Step::Waking,
+        Begin::NotAllowed => Step::NotAllowed,
+        Begin::Open => match application {
+            Some(id) => Step::Opening(called(id)),
+            None => Step::NoApplication,
+        },
+    }
+}
+
 /// The place of a chosen computer: each step said, until the streaming
 /// application is open or it is said why not.
 pub(super) fn computer(app: &mut App, computer: Computer) -> Option<Ask> {
@@ -401,14 +510,7 @@ pub(super) fn computer(app: &mut App, computer: Computer) -> Option<Ask> {
         return None;
     };
     let application = app.settings.stream_app.clone();
-    let first = match rules::begin(&computer) {
-        Begin::Wake | Begin::Follow => Step::Waking,
-        Begin::NotAllowed => Step::NotAllowed,
-        Begin::Open => match &application {
-            Some(id) => Step::Opening(called(id)),
-            None => Step::NoApplication,
-        },
-    };
+    let first = first_step(&computer, application.as_deref());
     let told = rules::told(&computer, &first, false, tr());
     draw(app, &told, first.is_last());
     let credential = app.settings.credential.clone();
@@ -430,13 +532,22 @@ async fn play(
 ) {
     let token = credential.as_deref();
     let mut view = None;
-    if rules::begin(&computer) == Begin::Open {
+    // The server chooses for a game, and says why when it cannot.
+    if computer.game.is_none() && rules::begin(&computer) == Begin::Open {
         view = computers(&server, token).await.ok();
         if let Some(view) = &view {
             computer = rules::now(view, computer);
         }
     }
     let woke = match rules::begin(&computer) {
+        _ if computer.game.is_some() => match begun(shown, &server, token, &computer).await {
+            None => return,
+            Some(Ok(woke)) => woke,
+            Some(Err(step)) => {
+                tell(shown, &computer, &step, false);
+                return;
+            }
+        },
         Begin::NotAllowed => {
             tell(shown, &computer, &Step::NotAllowed, false);
             return;
@@ -492,10 +603,67 @@ async fn play(
         None => watch::launch(&id).await,
     };
     let step = match opened {
-        Ok(()) => Step::Opened(name),
-        Err(_) => Step::NotOpened(name),
+        Ok(()) => Step::Opened(name.clone()),
+        Err(_) => Step::NotOpened(name.clone()),
     };
-    tell(shown, &computer, &step, woke);
+    if !tell(shown, &computer, &step, woke) || !matches!(step, Step::Opened(_)) {
+        return;
+    }
+    // Whether this television is paired nobody can tell: a computer that
+    // still streams nothing is all there is to go by.
+    js::sleep(UNUSED_MS).await;
+    if !current(shown) {
+        return;
+    }
+    let view = computers(&server, token).await;
+    if view.is_ok_and(|view| rules::is_free(&view, &computer.id)) {
+        with(|app| {
+            if app.shown == shown {
+                draw(
+                    app,
+                    &rules::told(&computer, &Step::Unused(name), woke, tr()),
+                    true,
+                );
+            }
+        });
+    }
+}
+
+/// Has the server make the computer ready for the game chosen: whether it
+/// was waited for, or the step that says why not. `None` when the person left
+/// meanwhile.
+async fn begun(
+    shown: u32,
+    server: &str,
+    credential: Option<&str>,
+    computer: &Computer,
+) -> Option<Result<bool, Step>> {
+    let url = format!("{server}/api/v1/actions/{}", rules::PLAY);
+    let arguments = serde_json::json!({ "game": computer.game, "computer": computer.id });
+    let body = serde_json::json!({ "arguments": arguments }).to_string();
+    let answer = net::text("POST", &url, Some(&body), credential, None).await;
+    if !current(shown) {
+        return None;
+    }
+    let (body, asked) = match answer {
+        Ok((_, body)) => (rules::refused(&body), rules::asked(&body)),
+        Err(failure) => {
+            let why = super::failure::line("play", &failure);
+            return Some(Err(Step::Asleep(why)));
+        }
+    };
+    match asked {
+        Wake::Woken => Some(Ok(false)),
+        Wake::Failed(_) if !body.is_empty() => Some(Err(Step::Refused(body))),
+        Wake::Failed(why) => Some(Err(Step::Asleep(why))),
+        Wake::Following(operation) => {
+            if !tell(shown, computer, &Step::Waking, false) {
+                return None;
+            }
+            let ended = follow(shown, server, credential, &computer.id, Some(operation)).await?;
+            Some(ended.map(|()| true).map_err(Step::Asleep))
+        }
+    }
 }
 
 pub(super) async fn computers(
@@ -541,6 +709,18 @@ async fn woken(
             }
         }
     }
+    follow(shown, server, credential, id, operation).await
+}
+
+/// Follows the wake-up of the computer `id` to its end, by the `operation`
+/// that asked for it when this television did.
+async fn follow(
+    shown: u32,
+    server: &str,
+    credential: Option<&str>,
+    id: &str,
+    operation: Option<String>,
+) -> Option<Result<(), String>> {
     let mut unanswered = 0;
     loop {
         js::sleep(LOOK_MS).await;

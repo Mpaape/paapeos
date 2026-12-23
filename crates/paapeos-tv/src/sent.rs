@@ -25,6 +25,7 @@ pub fn play(sent: &SentGame) -> Option<Play> {
             name: name.clone(),
             power: Power::Unknown,
             may_wake: false,
+            game: None,
         })),
         SentWhat::Title { name, address } => Some(Play::Title(Title {
             name: name.clone(),
