@@ -480,6 +480,7 @@ fn search_command(target: &Target) -> String {
     match target {
         Target::GameLibrary { .. } => "paapeos games --search TEXT".to_string(),
         Target::FileSearch { .. } => "paapeos files find TEXT".to_string(),
+        Target::MediaAsk { .. } => r#"paapeos open '{"kind":"media_ask","q":"TEXT"}'"#.to_string(),
         _ => format!(
             "paapeos open '{}'",
             clean(&serde_json::to_string(target).unwrap_or_default())
@@ -680,6 +681,21 @@ mod tests {
     fn a_trend_is_a_line_of_blocks() {
         assert_eq!(spark(&[Some(0.0), Some(1.0), None, Some(0.5)]), "▁█ ▅");
         assert_eq!(spark(&vec![Some(1.0); 40]).chars().count(), 24);
+    }
+
+    #[test]
+    fn the_search_of_titles_says_where_the_text_goes() {
+        let said = search_command(&Target::MediaAsk { q: None });
+        let place = said
+            .strip_prefix("paapeos open '")
+            .and_then(|rest| rest.strip_suffix('\''))
+            .unwrap_or_else(|| panic!("{said}"));
+        assert_eq!(
+            serde_json::from_str::<Target>(place).unwrap(),
+            Target::MediaAsk {
+                q: Some("TEXT".into())
+            }
+        );
     }
 
     fn sample() -> Screen {
