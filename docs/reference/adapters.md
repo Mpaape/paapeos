@@ -468,6 +468,7 @@ Projects on [GitHub](https://docs.github.com/en/rest), through its REST API (ver
 |---|---|
 | Reads | `GET /library/sections`, `GET /library/sections/{key}/all` (count only) and `GET /status/sessions` |
 | Titles and pictures | For the [catalogue a television draws](api.md#the-catalogue-a-television-draws): `GET /library/onDeck`, `GET /library/recentlyAdded`, `GET /library/sections/{key}/all`, `GET /library/metadata/{item}` and its `/children`, and `GET /photo/:/transcode` for a picture at a width. Written from public descriptions of the API and not yet run against a server |
+| Search | For the [one search](api.md#media-requests): `GET /library/sections/{key}/all` of each film and series library with a `title` filter (contains) and `includeGuids`, at most 20 titles in all, the libraries taking turns. A comma would mean "or" there, so the longest part of the text without one is asked. Not yet run against a server. No other adapter searches a catalogue yet |
 | Players | `GET /clients`: the Plex applications that are open now and say they are players, with their name, product and kind of device. One takes commands when its `protocolCapabilities` hold `playback`; Plexamp, which plays music only, is listed as not taking them |
 | Plays on a player | `GET /library/metadata/{item}` (the point reached), `GET /identity`, `POST /playQueues`, `POST /security/token?type=delegation&scope=all`, then `GET /player/playback/playMedia` on the server, with the player in `X-Plex-Target-Client-Identifier`. The server hands the command on; paapeOS never calls a player's own address, nor plex.tv |
 | Confirms that it plays | Yes: `GET /status/sessions` must show the player (`Player.machineIdentifier`) on the item, or on an episode of the season or series asked. [Jellyfin](#jellyfin) confirms too; an adapter that cannot would leave the player's own answer |
@@ -886,6 +887,8 @@ Not tried, and why:
 | `cloudflared` | A named tunnel needs an account at Cloudflare; its answer is read as its source writes it |
 | `opnsense` | OPNsense is a firewall on FreeBSD with no container image: it needs a virtual machine or a device of its own |
 | `libvirt` | Not run against a daemon yet; the messages follow the protocol's definition in libvirt's source |
+| `proxmox` | It needs a machine of its own, or a virtual one; the shapes of its answers come from the product's documentation |
+| `truenas` | It needs a machine of its own, or a virtual one; it is tested against a local server that speaks its protocol |
 | `sunshine` | It needs a computer with a graphics card to stream and one that sleeps to wake; its answer is read as its source writes it |
 | `plex` | A Plex server answers only once an account at plex.tv has claimed it |
 | `tailscale` | It reads the API of a commercial service, which needs an account there |

@@ -1,0 +1,33 @@
+{
+  "page": 1,
+  "totalPages": 1,
+  "totalResults": 4,
+  "results": [
+    {
+      "id": 603,
+      "mediaType": "movie",
+      "title": "A Film",
+      "releaseDate": "1999-03-30",
+      "overview": "A house by the water.",
+      "adult": false,
+      "mediaInfo": { "tmdbId": 603, "tvdbId": null, "status": 5 }
+    },
+    {
+      "id": 1399,
+      "mediaType": "tv",
+      "name": "A Series",
+      "firstAirDate": "2011-04-17",
+      "overview": "A second house.",
+      "mediaInfo": { "tmdbId": 1399, "tvdbId": 121361, "status": 4 }
+    },
+    { "id": 7, "mediaType": "person", "name": "Some Body" },
+    {
+      "id": 604,
+      "mediaType": "movie",
+      "title": "A Film Returns",
+      "releaseDate": "2003-05-15",
+      "overview": "",
+      "adult": false
+    }
+  ]
+}

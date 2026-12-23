@@ -297,6 +297,14 @@ impl MediaProvider for Plex {
     ) -> ProviderResult<paapeos_core::media_catalog::Picture> {
         self.picture(item, kind, width).await
     }
+
+    async fn catalog_search(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> ProviderResult<Vec<paapeos_core::media_catalog::Title>> {
+        self.search(query, limit).await
+    }
 }
 
 mod find;
@@ -488,6 +496,7 @@ pub fn parse_sessions(body: &Value) -> ProviderResult<Vec<Playback>> {
         .collect())
 }
 
+mod search;
 mod titles;
 
 #[cfg(test)]

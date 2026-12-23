@@ -182,6 +182,30 @@ selected `id` and `kind` with `confirm: true`. For a series, explicitly
 confirm all seasons with `all_seasons: true`. Submission is audited and
 rate limited. A new device session needs its own authorization.
 
+`GET /api/v1/media/search?q=…` is one search over what the house has and what
+can be asked for, for whoever signed in (a member in their view), with the same
+text rules (`400` otherwise):
+
+```json
+{"house":[{"source":"films","name":"Films",
+   "items":[{"id":"123","kind":"film","title":"A Film","ids":{"tmdb":603},"pictures":["poster"]}],
+   "error":null}],
+ "ask":{"sources":[{"id":"asks","name":"Requests","url":null,"error":null,
+   "items":[{"id":550,"kind":"movie","title":"Another Film","year":"1999","summary":"",
+     "state":"available","tmdb":550,"open":{"source":"films","item":"200"}}]}],
+   "can_request":true}}
+```
+
+`house` has one entry for each catalogue source that searches: at most 20
+films and series, each a [title](#the-catalogue-a-television-draws), opened
+with its `source` and `id`; never loose episodes. A source that fails keeps its
+entry with `error`, and one whose adapter does not search has none. `ask` is
+the answer of `requests/search`, without the titles the house lists: the same
+kind of work with the same TMDB or TVDB id, never by name alone. In both, a
+match that is `available` or `partial` says in `open` which catalogue item
+opens it, when a catalogue you may read has one with its id; `tmdb`, `tvdb`
+and `open` are left out when unknown. Today only Plex searches and opens.
+
 `GET /api/v1/media/requests` follows the newest 50 requests of every request
 manager, newest first, for whoever may search them:
 
@@ -284,7 +308,8 @@ players (`GET /api/v1/media/players`,
 `POST /api/v1/media/catalog/{source}/watch` and
 `GET /api/v1/media/watch/{id}`), the media requests
 (`GET /api/v1/media/requests`, `GET /api/v1/media/requests/search` and
-`POST /api/v1/media/requests/{source}`) and the subtitles
+`POST /api/v1/media/requests/{source}`), the one
+[search](#media-requests) (`GET /api/v1/media/search`) and the subtitles
 (`GET /api/v1/media/subtitles` and
 `POST /api/v1/media/subtitles/{source}`): a member is answered from a
 [view](../adr/0049-access-to-services.md) that holds nothing else, so without
@@ -382,6 +407,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/schema` | api | public | JSON Schema (draft 2020-12) of the public JSON types: screens, events, sections, the error envelope |
 | `GET` | `/api/v1/docs` | api | public | Every reference page compiled into this server: `{"pages": [{"slug", "title"}]}` |
 | `GET` | `/api/v1/docs/{slug}` | api | public | One reference page, as Markdown; 404 with the error envelope for a page it does not have |
+| `GET` | `/api/v1/failures` | api | public | What can go wrong and what to do about it, in the caller's language ([ADR 60](../adr/0060-failures-and-reports.md)): `kinds` (`kind`, `letters`, `remedies` with the one in front first, `recovers`, `title`, `text`, where `{service}` is the service's name), `statuses` (the kind of an HTTP status, by itself or by class such as `4xx`), `clients` (the letter each code begins with), the labels in `do`, `empty`, `slow`, `code`, and `reports`: whether this server takes reports |
 | `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the caller's name, role and kind |
 | `POST` | `/api/v1/device/invite` | api | act | Create a single-use device invitation with a personal operator token: of one's own ({name, role}), or of a person of the roster ({person}, ADR 44) |
 | `POST` | `/api/v1/device/enrol` | api | public | Redeem a single-use invitation for a native device credential |
@@ -409,6 +435,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/media` | api | read | Media servers: libraries and current playback |
 | `GET` | `/api/v1/media/requests/search` | api | act | Find films and series that may be requested |
 | `GET` | `/api/v1/media/requests` | api | act | The newest media requests, each followed to where it is now |
+| `GET` | `/api/v1/media/search` | api | act | Find films and series in the house's catalogues and among those that may be requested |
 | `POST` | `/api/v1/media/requests/{source}` | api | act | Submit one confirmed media request |
 | `GET` | `/api/v1/media/catalog` | api | act | Libraries available for direct playback |
 | `GET` | `/api/v1/media/home` | api | act | The home screen of the media sources: continue watching, recently added and a shelf for each library |

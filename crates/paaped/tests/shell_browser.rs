@@ -135,6 +135,8 @@ struct Browser {
     requests: Vec<String>,
     /// The port of the server that answers in the place of [`PUBLIC`].
     behind: u16,
+    /// What every other request that is held is answered with.
+    held: (u16, &'static str),
 }
 
 impl Drop for Browser {
@@ -173,6 +175,7 @@ impl Browser {
             problems: Vec::new(),
             requests: Vec::new(),
             behind: 0,
+            held: (502, ""),
         };
         let port: u16 = eventually("the DevTools port", || {
             std::fs::read_to_string(browser.profile.join("DevToolsActivePort"))
@@ -276,7 +279,16 @@ impl Browser {
             }
             Some("Fetch.requestPaused") => {
                 let asked = params["request"]["url"].as_str().unwrap_or_default();
-                let path = asked.strip_prefix(PUBLIC).expect("only this is held");
+                let Some(path) = asked.strip_prefix(PUBLIC) else {
+                    let (status, body) = self.held;
+                    let answer = serde_json::json!({
+                        "requestId": params["requestId"],
+                        "responseCode": status,
+                        "body": base64::engine::general_purpose::STANDARD.encode(body),
+                    });
+                    self.send("Fetch.fulfillRequest", &answer);
+                    return;
+                };
                 let path = path.split('#').next().unwrap_or_default();
                 let (headers, body) = fetch(self.behind, path).expect("the lab answers");
                 let headers: Vec<_> = headers
@@ -469,6 +481,24 @@ impl Browser {
         let dir = Path::new(&dir);
         std::fs::create_dir_all(dir).expect("the directory of the pictures");
         std::fs::write(dir.join(format!("{name}.png")), bytes).expect("the picture is kept");
+    }
+
+    /// Forgets what went wrong on purpose since the last look: every
+    /// problem must be the one that was caused, named by `cause`.
+    fn only_this_went_wrong(&mut self, step: &str, cause: &str) {
+        self.eval("1");
+        let problems = std::mem::take(&mut self.problems);
+        assert!(!problems.is_empty(), "{step}: nothing failed");
+        let others: Vec<_> = problems.iter().filter(|p| !p.contains(cause)).collect();
+        assert!(others.is_empty(), "{step}: {others:?}");
+    }
+
+    /// Cuts the page from the network, or gives it back.
+    fn offline(&mut self, offline: bool) {
+        self.call(
+            "Network.emulateNetworkConditions",
+            serde_json::json!({"offline": offline, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1}),
+        );
     }
 
     /// Fails with everything that went wrong since the last look.
@@ -830,6 +860,113 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     browser.nothing_went_wrong(&format!("{size}: edit mode"));
 }
 
+/// What a window shows when something goes wrong (ADR 60): a service that
+/// does not answer, then the whole server gone and back.
+fn walk_failures(browser: &mut Browser, base: &str, size: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.wait_for(
+        "the words for failures kept",
+        "localStorage.getItem('paapeos.shell.failures')",
+    );
+    browser.nothing_went_wrong(&format!("{size}: before anything fails"));
+
+    browser.held = (502, "no answer from the service");
+    browser.call(
+        "Fetch.enable",
+        serde_json::json!({"patterns": [{"urlPattern": "*/api/v1/ui/media*"}]}),
+    );
+    browser.eval("window.paapeosShell.open('module:media', null, null)");
+    browser.wait_for(
+        "the service's sentence",
+        "document.querySelector('#wins .fail[data-kind=\"service\"]')",
+    );
+    // The words are the server's own, with the window's name in them.
+    let told = browser.eval(
+        "(() => { const S = window.paapeosShell, k = S.failures().kinds.find(k => k.kind === 'service'); \
+         const name = document.querySelector('#wins [role=\"dialog\"]').getAttribute('aria-label'); \
+         return document.querySelector('#wins .fail h2').textContent === k.title.replaceAll('{service}', name); })()",
+    );
+    assert_eq!(told, true, "{size}: the title of the failure");
+    let code = "document.querySelector('#wins .fail .fcode code').textContent";
+    assert_eq!(browser.eval(code), "W-SVC-502", "{size}");
+    // The first action is in front, and the arrows reach the others.
+    let focused = "document.activeElement.dataset.do";
+    assert_eq!(browser.eval(focused), "status", "{size}");
+    browser.key("ArrowRight", 39, 0);
+    assert_eq!(browser.eval(focused), "retry", "{size}");
+    // What the machine said waits behind Details.
+    let said = "(p => p.hidden ? '' : p.textContent)(document.querySelector('#wins .fail .said'))";
+    assert_eq!(browser.eval(said), "", "{size}");
+    browser.shot(&format!("{size}-17-service-failed"));
+    browser.click("Details", "#wins .fail [data-do='details']");
+    assert_eq!(
+        browser.eval(said),
+        "HTTP 502\nno answer from the service",
+        "{size}"
+    );
+    let report = browser.eval("!!document.querySelector('#wins .fail [data-do=\"report\"]')");
+    assert_eq!(report, false, "{size}: reports are not taken yet");
+    browser.call("Fetch.disable", serde_json::json!({}));
+    browser.click("Try again", "#wins .fail [data-do='retry']");
+    browser.wait_for("the screen", "document.querySelector('#wins .wb .scr')");
+    browser.only_this_went_wrong(&format!("{size}: a service"), "502");
+
+    // The server gone: said from what was kept, and over by itself.
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.nothing_went_wrong(&format!("{size}: before the server goes"));
+    browser.offline(true);
+    browser.eval("window.paapeosShell.open('module:network', null, null)");
+    browser.wait_for(
+        "that the server does not answer",
+        "document.querySelector('#wins .fail[data-kind=\"unreachable\"]') && !document.querySelector('#offline').hidden",
+    );
+    assert_eq!(browser.eval(code), "W-NET-000", "{size}");
+    assert_eq!(browser.eval(focused), "retry", "{size}");
+    browser.shot(&format!("{size}-18-server-gone"));
+    // On a desktop the person goes on in another window meanwhile.
+    let elsewhere =
+        browser.eval("(S => !S.phone() && S.open('services', null, null))(window.paapeosShell)");
+    browser.offline(false);
+    browser.wait_for(
+        "the window back by itself",
+        "document.querySelector('#wins .wb .scr') && !document.querySelector('#wins .fail') && document.querySelector('#offline').hidden",
+    );
+    browser.only_this_went_wrong(
+        &format!("{size}: the server gone"),
+        "ERR_INTERNET_DISCONNECTED",
+    );
+    if elsewhere == true {
+        let stayed = browser.eval(
+            "(w => w.classList.contains('on') && w.contains(document.activeElement))(window.paapeosShell.window.W.get('sys:services').el)",
+        );
+        assert_eq!(
+            stayed, true,
+            "{size}: the window that came back took the focus"
+        );
+    }
+
+    // Nothing there, and still coming: quiet lines, not failures.
+    let empty = browser.eval(
+        "(() => { const S = window.paapeosShell, el = S.window.screen({title: 'x', blocks: []}, null); \
+         return el.querySelector('p.note').textContent === S.failures().empty && !el.querySelector('.fail'); })()",
+    );
+    assert_eq!(empty, true, "{size}: an empty place");
+    browser.eval(
+        "window.fetch = () => new Promise(() => {}); window.paapeosShell.open('module:infra', null, null)",
+    );
+    browser.wait_for(
+        "that it is still coming",
+        "[...document.querySelectorAll('#wins .wb > p.note')].some(p => p.textContent === window.paapeosShell.failures().slow)",
+    );
+    assert_eq!(
+        browser.eval("!!document.querySelector('#wins .fail')"),
+        false,
+        "{size}: a slow place"
+    );
+}
+
 /// Signs in with `token` as a person does, whoever was signed in before, and
 /// goes to the shell: the overview at `/` is not for members.
 fn sign_in(browser: &mut Browser, base: &str, token: &str) {
@@ -999,6 +1136,8 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     // Then the operator, everywhere.
     sign_in(&mut browser, &lab.url, &lab.token);
     for (size, width, height, phone) in sizes {
+        browser.emulate(width, height, phone, false);
+        walk_failures(&mut browser, &lab.url, size);
         for dark in [false, true] {
             browser.emulate(width, height, phone, dark);
             let name = format!("{size}-{}", if dark { "dark" } else { "light" });
