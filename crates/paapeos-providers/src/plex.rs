@@ -1,4 +1,30 @@
-//! Libraries and current playback of a Plex server.
+//! Libraries and current playback of a Plex server, and the applications
+//! that can be told to play from it.
+//!
+//! What the calls to players (`players.rs`) rest on, read in public documents:
+//!
+//! - <https://developer.plex.tv/pms/>, the server's own reference:
+//!   `GET /identity` (`machineIdentifier`), `POST /playQueues` (`type`, `uri`,
+//!   `continuous`; answers `playQueueID`), addresses of items as
+//!   `server://{server}/{provider}/{path}`, and `/security/token?type=delegation&scope=all`:
+//!   a temporary token with the caller's own access, valid for up to 48 hours
+//!   and lost when the server restarts. Every verb is answered, `POST` is the
+//!   one preferred. `/clients` and `/player/…` are not in it.
+//! - <https://github.com/plexinc/plex-media-player/wiki/Remote-control-API>,
+//!   the vendor's description of the protocol: `/clients` with
+//!   `protocolCapabilities`; `playback/playMedia` with `key`, `offset`
+//!   (milliseconds), `machineIdentifier`, `address`, `port`, `protocol`,
+//!   `token` and `containerKey`; the headers `X-Plex-Client-Identifier` (who
+//!   commands) and `X-Plex-Target-Client-Identifier` (which player; 404 when
+//!   it is not that one). The token must be a temporary one of the server.
+//! - <https://github.com/pushingkarmaorg/python-plexapi>, `client.py`,
+//!   `playqueue.py` and `server.py`: the same command sent through the server,
+//!   the play queue made before it, and the players whose answer is not valid
+//!   XML.
+//! - <https://forums.plex.tv/t/http-api-lists-htpc-client-twice/859139>: real
+//!   entries of `/clients`, and one player listed twice.
+
+mod players;
 
 use crate::http::{base, capped_body, json, secret, status_error, text};
 use async_trait::async_trait;
@@ -6,10 +32,11 @@ use futures::future::join_all;
 use paapeos_core::media_catalog::{
     CatalogItem, CatalogLibrary, CatalogPage, MediaContent, MediaReader, MEDIA_CHUNK_MAX,
 };
+use paapeos_core::media_players::{Player, PlayerApp};
 use paapeos_core::model::{Library, Playback};
 use paapeos_core::ports::ProviderError;
 use paapeos_core::ports::{MediaProvider, ProviderResult};
-use reqwest::Client;
+use reqwest::{Client, Method, RequestBuilder};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,6 +50,7 @@ pub struct Plex {
     name: String,
     token_file: PathBuf,
     catalog_id: Option<String>,
+    companion: players::Companion,
 }
 
 impl Plex {
@@ -36,6 +64,7 @@ impl Plex {
             name: name.unwrap_or("Plex").to_string(),
             token_file,
             catalog_id: None,
+            companion: players::Companion::new(url),
         }
     }
 
@@ -46,15 +75,41 @@ impl Plex {
         self
     }
 
+    /// Set where players reach the server (`player_url`, the server's own
+    /// address when `None`) and the application to open on a kind of device
+    /// (`player_apps`, as `tizen=<id>,android-tv=<id>`).
+    ///
+    /// # Errors
+    ///
+    /// A sentence that names the option that cannot be read.
+    pub fn with_players(
+        mut self,
+        player_url: Option<&str>,
+        player_apps: Option<&str>,
+    ) -> Result<Self, String> {
+        self.companion.configure(player_url, player_apps)?;
+        Ok(self)
+    }
+
     async fn get(&self, path: &str, query: &[(&str, &str)]) -> ProviderResult<Value> {
+        json(self.request(Method::GET, path, query).await?, "plex").await
+    }
+
+    /// A request to the server. The token goes in its header, never in the
+    /// address.
+    async fn request(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> ProviderResult<RequestBuilder> {
         let token = secret(&self.token_file, "Plex token").await?;
-        let request = self
+        Ok(self
             .client
-            .get(format!("{}{path}", self.url))
+            .request(method, format!("{}{path}", self.url))
             .query(query)
             .header("X-Plex-Token", token)
-            .header("Accept", "application/json");
-        json(request, "plex").await
+            .header("Accept", "application/json"))
     }
 }
 
@@ -89,6 +144,18 @@ impl MediaProvider for Plex {
 
     async fn playing(&self) -> ProviderResult<Vec<Playback>> {
         parse_sessions(&self.get("/status/sessions", &[]).await?)
+    }
+
+    async fn players(&self) -> ProviderResult<Vec<Player>> {
+        self.list_players().await
+    }
+
+    async fn play_on(&self, player: &str, item: &str, resume: bool) -> ProviderResult<()> {
+        self.start_on(player, item, resume).await
+    }
+
+    fn player_apps(&self) -> Vec<PlayerApp> {
+        self.companion.apps()
     }
 
     fn catalog_id(&self) -> Option<&str> {

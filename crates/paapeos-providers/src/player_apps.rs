@@ -32,12 +32,20 @@ pub(crate) fn player_apps(
         }
         apps.push(app(platform, id));
     }
-    for (platform, id) in known {
-        if !apps.iter().any(|app| app.platform == *platform) {
-            apps.push(app(platform, id));
+    for app in self::known(known) {
+        if !apps.iter().any(|told| told.platform == app.platform) {
+            apps.push(app);
         }
     }
     Ok(apps)
+}
+
+/// The applications an adapter knows, when nothing is told.
+pub(crate) fn known(known: &[(&str, &str)]) -> Vec<PlayerApp> {
+    known
+        .iter()
+        .map(|(platform, id)| app(platform, id))
+        .collect()
 }
 
 fn app(platform: &str, id: &str) -> PlayerApp {
@@ -47,8 +55,8 @@ fn app(platform: &str, id: &str) -> PlayerApp {
     }
 }
 
-/// An identifier a platform may open an application by.
-fn plain(id: &str) -> bool {
+/// An identifier that can go in a header or an address as it is.
+pub(crate) fn plain(id: &str) -> bool {
     (1..=128).contains(&id.len())
         && id
             .bytes()

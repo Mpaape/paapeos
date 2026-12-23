@@ -29,7 +29,11 @@ does not open, and the screen says so.
 **The port.** A media source may list its *players* (the devices whose
 application takes commands now), start an item on one, and say which
 application to open on each kind of device. All three are optional: a source
-without players answers so, and the core names no product.
+without players answers so, and the core names no product. The identifiers of
+those applications live in the source's adapter, with where each was read, and
+its options replace them; this takes the place of the sentence of
+[ADR 38](0038-television-client-on-tizen.md) that none is written in this
+repository.
 
 **The server waits.** The device asks the server first and opens the
 application next. The server compares the players there before the request
@@ -65,7 +69,13 @@ the application is open all the same.
 **Credentials.** The media server's credential never leaves its adapter. What
 an adapter hands the media server's own application so that it reaches that
 server is the adapter's business, and each adapter's document says what it is;
-it is never the configured credential.
+it is never the configured credential. The Plex adapter asks the server for a
+temporary token and puts it in the command, which the server hands to its own
+application. The vendor says that this token has the access of the configured
+one, is valid for up to 48 hours and ends when the server restarts. It travels
+in the query of a request to the configured server, so over plain HTTP it can
+be read on that network. A server that makes none gets a command without one,
+and the player uses its own sign-in.
 
 The Jellyfin adapter hands nothing over. It asks the server which sessions are
 open and take commands, then tells it to start the title's id on one, at the

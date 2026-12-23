@@ -639,6 +639,8 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 | `hf-hub` | `author` | string | none | Only this user's or organization's models. Required without `url`. |
 | `jellyfin` | `user` | string | the server's only enabled user | Whose catalogue is shown, by name or id: what was watched, the point reached and what comes next. Needed when the server has several users. |
 | `jellyfin` | `player_apps` | string | [the known ones](adapters.md#jellyfin) | The application to open on a kind of device, as `"tizen=<id>,android-tv=<id>"`; replaces the default of each platform it names. |
+| `plex` | `player_url` | URL | the service's `url` | Where televisions and other players reach the media server: scheme, host and port, no path. |
+| `plex` | `player_apps` | string | [the known ones](adapters.md#plex) | The application to open on a kind of device, as `"tizen=<id>,android-tv=<id>"`; replaces the default of each platform it names. |
 | `qbittorrent` | `username` | string | none | Log in with this user; `token_file` holds the password. |
 | `sunshine` | `mac` | string | none | The computer's hardware address, `aa:bb:cc:dd:ee:ff`; without it the computer cannot be woken. |
 | `sunshine` | `broadcast` | string | `255.255.255.255:9` | Where the magic packet goes: an IPv4 address, with or without a port. It does not leave a container or pod network ([adapter](adapters.md#sunshine)). |

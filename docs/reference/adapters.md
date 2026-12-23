@@ -23,7 +23,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `hangar` | models (and its download queue) | required | optional, bearer | – | unknown |
 | `forgejo` | code, projects | required | optional, `Authorization: token` | `repositories`, `decision_label` | own |
 | `github` | projects | optional (`https://api.github.com`) | optional, `Authorization: Bearer` | `repositories` (required), `decision_label` | own |
-| `plex` | media | required | **required**, `X-Plex-Token` | – | own |
+| `plex` | media | required | **required**, `X-Plex-Token` | `player_url`, `player_apps` | own |
 | `jellyfin` | media | required | **required**, `Authorization: MediaBrowser Token` (an API key) | `user`, `player_apps` | own |
 | `sonarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
 | `radarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
@@ -280,7 +280,24 @@ Projects on [GitHub](https://docs.github.com/en/rest), through its REST API (ver
 | | |
 |---|---|
 | Reads | `GET /library/sections`, `GET /library/sections/{key}/all` (count only) and `GET /status/sessions` |
-| `token_file` | **Required.** The Plex token, sent as `X-Plex-Token` |
+| Players | `GET /clients`: the Plex applications that are open now and say they are players, with their name, product and kind of device. One takes commands when its `protocolCapabilities` hold `playback`; Plexamp, which plays music only, is listed as not taking them |
+| Plays on a player | `GET /library/metadata/{item}` (the point reached), `GET /identity`, `POST /playQueues`, `POST /security/token?type=delegation&scope=all`, then `GET /player/playback/playMedia` on the server, with the player in `X-Plex-Target-Client-Identifier`. The server hands the command on; paapeOS never calls a player's own address, nor plex.tv |
+| `token_file` | **Required.** The Plex token, sent as `X-Plex-Token` to the server only, never in an address and never to a player |
+| `player_url` | Where **players** reach the server, which the command tells them: `http://` or `https://`, a host and a port, without a path. The service's `url` when absent; set it when that is a name only paapeOS resolves, `localhost`, or has a path |
+| `player_apps` | The application to open on a kind of device, as `"tizen=<id>,android-tv=<id>"`; the platforms are `tizen`, `android-tv`, `android`, `webos` and `desktop`. It replaces the defaults of the platforms it names |
+
+A film starts on a player with a **temporary token** the server makes for it: it has the access of the token in `token_file`, is valid for up to 48 hours and ends when the server restarts. When the server makes none, the command carries none and the player uses its own sign-in.
+
+The defaults of `player_apps`, each found in two independent public sources. Neither Samsung, LG nor Plex publishes the first two, so a television may want another: say it in the option.
+
+| Platform | Default | Read in |
+|---|---|---|
+| `tizen` | `kIciSQlYEM.plex` | [ha-samsungtv-smart](https://github.com/TheFab21/ha-samsungtv-smart/blob/master/docs/App_list.md), [homebridge-samsung-tizen-applications](https://github.com/blog-razrabotchika/homebridge-samsung-tizen-applications) |
+| `webos` | `cdp-30` | [Simple Control's forum](https://forum.simplecontrol.com/t/lg-webos-3-0-application-launch-parameters/2235), [the FHEM module for webOS](https://github.com/klein0r/fhem-docker/blob/master/fhem/core/FHEM/82_LGTV_WebOS.pm) |
+| `android-tv`, `android` | `com.plexapp.android` | [Google Play](https://play.google.com/store/apps/details?id=com.plexapp.android), [python-androidtv](https://github.com/JeffLIrion/python-androidtv/blob/master/androidtv/constants.py) |
+| `desktop` | none | Only with the option |
+
+**No player listed?** An application is there only while it is open, on a network the server sees, and while its own setting **Advertise as Player** is on (in the application's settings, under *Remote Control* or *Sharing* where it has those pages; Plex [describes it for one of them](https://support.plex.tv/articles/settings-plex-for-apple-tv/)). Not every version shows the setting. An empty list is a normal answer.
 
 ## jellyfin
 
@@ -650,6 +667,7 @@ Every adapter is tested against answers written from its product's documentation
 | `headscale` | 0.29.9 | 2026-12-22 | [`access/headscale`](https://github.com/Mpaape/paapeos/blob/main/.github/live/access/headscale.sh): a Tailscale client joins with the command enrolling gives, is seen online, then offline, and is taken out; its used key lets nobody in again; a user that is not there, a wrong key |
 | `home-assistant` | 2026.12.3 | 2026-12-22 | [`house/home-assistant`](https://github.com/Mpaape/paapeos/blob/main/.github/live/house/home-assistant.sh): the `demo` integration; areas, devices and a battery; a light switched, dimmed and read back, a thermostat set, a scene run; a person who is not an administrator, a wrong token |
 | `immich` | 4.0.1 | 2026-12-22 | [`studio/immich`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/immich.sh): two photos, an album, a partner's newer photo and shared album that stay out, a thumbnail, and the search by file name with machine learning off. Smart search and videos were not |
+| `jellyfin` | 12.4 and 10.9.11 | 2026-12-22 | [`media/jellyfin`](https://github.com/Mpaape/paapeos/blob/main/.github/live/media/jellyfin.sh): a film, a series of two seasons, one watched and one begun, and a series nobody began, as one of two people sees them; a poster; the refusal without `user`; a session with an open connection told to start an episode where it was left and a film from the beginning, and one that is not there. A real television's application was not |
 | `kavita` | 0.9.2 | 2026-12-22 | [`personal/kavita`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/kavita.sh): a library scanned from one comic archive, two of its five pages read, wrong keys |
 | `matrix` | Synapse 1.167.1 | 2026-12-22 | [`house/matrix`](https://github.com/Mpaape/paapeos/blob/main/.github/live/house/matrix.sh): two people and three rooms; unread and mentions, a thread, a reply the other person receives, mark read, a renamed room; a reply to an encrypted room refused, a wrong token |
 | `miniflux` | 2.3.6 | 2026-12-22 | [`personal/miniflux`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/miniflux.sh): two feeds, three unread entries, a feed that fails to refresh, a wrong key |
@@ -664,7 +682,6 @@ Not tried, and why:
 | Adapter | Why |
 |---|---|
 | `opnsense` | OPNsense is a firewall on FreeBSD with no container image: it needs a virtual machine or a device of its own |
-| `jellyfin` | Not run against a server yet; the parsers follow the API description of 12.4.0 |
 | `sunshine` | It needs a computer with a graphics card to stream and one that sleeps to wake; its answer is read as its source writes it |
 | `plex` | A Plex server answers only once an account at plex.tv has claimed it |
 | `tailscale` | It reads the API of a commercial service, which needs an account there |
