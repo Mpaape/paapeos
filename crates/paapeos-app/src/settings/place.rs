@@ -131,7 +131,8 @@ impl Service {
         match self.reports(tx).await {
             Ok(groups) => (200, screens::reports(tx, Some(&groups))),
             Err(ReportError::Forbidden) => (403, screens::refused(tx, "settings.forbidden")),
-            Err(_) => (200, screens::reports(tx, None)),
+            Err(_) if self.state_store.is_none() => (200, screens::reports(tx, None)),
+            Err(error) => (503, screens::refused(tx, &error.to_string())),
         }
     }
 

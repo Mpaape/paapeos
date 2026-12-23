@@ -413,6 +413,7 @@
       case 'app_updated': return `${e.app} ${e.from} → ${e.to}`;
       case 'app_removed': case 'app_state_changed': return `${e.app} · ${e.actor}`;
       case 'task_finished': return `#${e.task} · ${e.state}`;
+      case 'attention_changed': return [e.title, e.detail].filter(Boolean).join(': ') + (e.over ? ` · ${T.over}` : '');
       case 'app_event': return `${e.app}: ${e.text || e.event}`;
       case 'message': return e.subject || e.text || '';
       case 'device_admitted': return e.text || e.subject || '';

@@ -293,7 +293,9 @@ for the people `[home] people` names), their own messages, study decks and
 photos (`/api/v1/messages...`, `/api/v1/study...`,
 `/api/v1/studio/photos...`), the places of a conversation and a deck
 (`GET /messages/{inbox}/thread`, `GET /study/decks/{deck}` and
-`.../review`), and the routes that press a screen's buttons
+`.../review`), the pages of films and series (`GET /media/titles`,
+`GET /media/titles/{source}/{library}` and `GET /media/title/{source}/{item}`,
+over the sources of their view), and the routes that press a screen's buttons
 (`POST /actions/command`, `POST /api/v1/actions/{id}`,
 `GET /api/v1/operations/{id}`). Whose things each shows is decided in its
 use case: a person's own, never anyone else's. And what a rule of access
@@ -341,6 +343,9 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/trust/house.crt` | page | public | The house's authority certificate (PEM); 404 when none is known |
 | `GET` | `/trust/house.mobileconfig` | page | public | A configuration profile with the house's authority, for iPhone, iPad and Mac |
 | `GET` | `/network/filters/{id}` | page | read | One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators |
+| `GET` | `/media/titles` | page | act | Films and series: what the caller was watching, then a row for each library (ADR 64) |
+| `GET` | `/media/titles/{source}/{library}` | page | act | The films or series of one library, a page at a time (offset=) |
+| `GET` | `/media/title/{source}/{item}` | page | act | One film, series, season or episode |
 | `GET` | `/projects` | page | read | Projects: one sentence, what waits for the owner, one line per project (ADR 37) |
 | `GET` | `/projects/{service}/{owner}/{name}` | page | read | One project: what waits, its roadmap, what is in progress and to do, pull requests with their checks, releases |
 | `GET` | `/updates` | page | read | Updates: one sentence, what is available, everything installed and whether it was checked |
@@ -1424,9 +1429,25 @@ by itself with its `Last-Event-ID`. At most 64 streams are open at once,
 and at most 8 for one caller (callers without a name, in open mode, share
 one share), so no caller can take them all.
 
+The kinds are `health_changed`, `action_ran`, `app_installed`, `app_updated`,
+`app_removed`, `app_state_changed`, `task_finished`, `attention_changed` and
+`app_event`. An `attention_changed` says that an item of the overview's
+`attention` began, got worse, or is `over`:
+
+```json
+{ "seq": 41, "at": "2026-12-23T03:12:00Z", "kind": "attention_changed",
+  "key": "storage-nas-sdb-5f0c21aa", "what": "storage", "severity": "down",
+  "title": "nas · sdb", "detail": "Disk 8TB", "module": "storage",
+  "source": "metrics", "over": false }
+```
+
+`key` stays the same until the condition is over. `source` is the service that
+reported it, absent when no one service did; an item of `/api/v1/overview`
+carries it too.
+
 **Notifications** belong to the caller (a token or a session): nobody is
 subscribed to anything until they `PUT` their topics: `health`, `actions`,
-`apps`, `tasks` or `app:<id>`. An app's events notify only while it is
+`apps`, `tasks`, `attention` or `app:<id>`. An app's events notify only while it is
 enabled, granted `notify`, and the event is declared `notify = "opt_in"`.
 
 ## Errors

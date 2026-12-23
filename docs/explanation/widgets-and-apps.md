@@ -86,7 +86,7 @@ adapter gives, and what an installed app gives since 0.10
 | **Overview card** | A card on the overview. | Only the kinds the core already watches. | Declared and served (`placement = "overview"`, one block); drawn on the overview by the visual shell, which comes next. |
 | **Own screen in blocks** | Blocks in a section, or a screen of its own. | Inside an existing module, through a capability. | Widgets served by the app as blocks, read as untrusted data: in the section's page and at `/api/v1/apps/installed/{id}/screens/{widget}`. |
 | **Audited actions** | Something that changes, confirmed and audited. | `restart_workload`. | Declared actions with typed parameters, run by an operator when granted, audited before and after the app is asked. |
-| **Notifications** | A message when something changes. | Built-in events: health, actions, apps, tasks. | Declared events, read from the app; notify only those who subscribed, when the app was granted `notify`. |
+| **Notifications** | A message when something changes. | Built-in events: health, what needs attention, actions, apps, tasks. | Declared events, read from the app; notify only those who subscribed, when the app was granted `notify`. |
 | **Search** | Results for a query. | None. | Declared kinds; `paapeos app search` and `/api/v1/apps/search`. |
 | **Agents (MCP)** | An agent reads the widget's data. | The module's MCP tool and the context document. | `installed_apps`, `events` and the apps' management tools. |
 

@@ -1011,6 +1011,81 @@ fn sign_in(browser: &mut Browser, base: &str, token: &str) {
     browser.wait_for("signing in", "location.pathname === '/shell'");
 }
 
+/// Films and series from the shell: what was being watched, large, and rows
+/// that slide inside the window; then a series, a season, an episode and back.
+fn walk_titles(browser: &mut Browser, base: &str, size: &str) {
+    let step = |browser: &mut Browser, name: &str, condition: &str| {
+        browser.wait_for(name, condition);
+        browser.wait_for(
+            "its pictures",
+            "[...document.querySelectorAll('#wins .ci')].filter(i => { const r = i.getBoundingClientRect(); return r.top < innerHeight && r.left < innerWidth; }).every(i => i.complete && i.naturalWidth > 0)",
+        );
+        // Neither the page nor the window grows wider than what it is in.
+        let wide = browser.eval(
+            "[document.documentElement, document.querySelector('#wins .wb')].some(e => e.scrollWidth > e.clientWidth + 1)",
+        );
+        assert_eq!(wide, false, "{size}: {name} is wider than its window");
+        browser.shot(&format!("{size}-titles-{name}"));
+        browser.nothing_went_wrong(&format!("{size}: {name}"));
+    };
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.click("All apps", "#dock [data-sys='launcher']");
+    browser.click("films and series", "#layers .gi[data-key='sys:titles']");
+    step(
+        browser,
+        "home",
+        "document.querySelector('#wins .c-feature .card .ci') && document.querySelectorAll('#wins .c-shelf').length >= 2 && document.querySelector('#wins .c-still')",
+    );
+    // A poster with its picture is named, though not in sight.
+    let named = browser.eval(
+        "[...document.querySelectorAll('#wins .c-shelf .card')].every(c => c.textContent.trim() !== '')",
+    );
+    assert_eq!(named, true, "{size}: a poster has no name");
+    browser.click(
+        "all of a library",
+        "#wins .c-shelf .card[data-kind='media_library']",
+    );
+    step(
+        browser,
+        "library",
+        "document.querySelector('#wins .c-poster .ci')",
+    );
+    browser.click("a film", "#wins .c-poster .card");
+    step(
+        browser,
+        "film",
+        "document.querySelector('#wins .c-feature div.card')",
+    );
+    for _ in 0..2 {
+        browser.click("back", "#wins .wc.bk");
+    }
+    browser.click("what was being watched", "#wins .c-feature button.card");
+    step(
+        browser,
+        "episode",
+        "document.querySelector('#wins .c-feature div.card .bar') && document.querySelectorAll('#wins .c-still .card').length === 7",
+    );
+    browser.click("its season", "#wins .c-still .card:last-child");
+    step(
+        browser,
+        "season",
+        "document.querySelectorAll('#wins tbody tr').length === 8",
+    );
+    // The same place on the pages, from their own navigation.
+    browser.open(&format!("{base}/sessions"));
+    browser.click("films and series", "a.nav-link[href='/media/titles']");
+    browser.wait_for(
+        "the page of films and series",
+        "document.querySelector('.feature .card-art') && document.querySelector('.posters.slide .poster')",
+    );
+    let wide = browser
+        .eval("document.documentElement.scrollWidth > document.documentElement.clientWidth + 1");
+    assert_eq!(wide, false, "{size}: the page is wider than the screen");
+    browser.shot(&format!("{size}-titles-page"));
+    browser.nothing_went_wrong(&format!("{size}: the page of films"));
+}
+
 /// What a member of the house finds: a tile for `own` and one for the media
 /// server, in sight in All apps and in search, and nothing of `other`.
 fn walk_member(browser: &mut Browser, base: &str, size: &str, phone: bool, own: &str, other: &str) {
@@ -1083,6 +1158,9 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
             let size = format!("{size}-{name}");
             let (own, other) = (apps[who], apps[1 - who]);
             walk_member(&mut browser, &lab.url, &size, phone, own, other);
+            if who == 0 {
+                walk_titles(&mut browser, &lab.url, &size);
+            }
         }
     }
 

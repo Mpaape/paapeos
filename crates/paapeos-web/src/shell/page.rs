@@ -86,6 +86,7 @@ fn href(open: &Open) -> (String, bool) {
         Open::Service(_) | Open::Services => ("/services".to_string(), false),
         Open::Settings => ("/shell#settings".to_string(), false),
         Open::Topology => ("/infra/topology".to_string(), false),
+        Open::Titles => ("/media/titles".to_string(), false),
         Open::Nothing => ("/shell".to_string(), false),
     }
 }
@@ -99,6 +100,7 @@ fn opens(open: &Open) -> String {
         Open::Services => "services".to_string(),
         Open::Settings => "settings".to_string(),
         Open::Topology => "place:topology".to_string(),
+        Open::Titles => "place:media_home".to_string(),
         Open::Nothing => "none".to_string(),
     }
 }
@@ -230,6 +232,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("suggested", "shell.suggested"),
         ("no_data_since", "shell.no_data_since"),
         ("nothing_new", "shell.nothing_new"),
+        ("over", "shell.over"),
         ("show_more", "shell.show_more"),
         ("no_centre", "shell.no_centre"),
         ("close", "shell.close"),

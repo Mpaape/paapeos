@@ -11,6 +11,7 @@ use crate::controllers::{
 use crate::shell;
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
+use paapeos_core::media_catalog::valid_id;
 use paapeos_core::model::Module;
 use paapeos_core::presentation::ui::Target;
 use serde_json::{json, Value};
@@ -268,6 +269,20 @@ pub fn target_path(target: &Target) -> Option<String> {
             .parse::<paapeos_core::projects::ProjectRef>()
             .ok()
             .map(|project| format!("/projects/{project}")),
+        Target::MediaHome => Some("/media/titles".to_string()),
+        Target::MediaLibrary {
+            source,
+            library,
+            offset,
+        } => (service_id(source) && valid_id(library)).then(|| {
+            let page = offset
+                .filter(|offset| *offset > 0)
+                .map_or_else(String::new, |offset| format!("?offset={offset}"));
+            format!("/media/titles/{source}/{library}{page}")
+        }),
+        Target::MediaTitle { source, item } => {
+            (service_id(source) && valid_id(item)).then(|| format!("/media/title/{source}/{item}"))
+        }
         Target::Conversation {
             inbox,
             conversation,
@@ -632,6 +647,33 @@ fn core_catalog() -> Vec<Route> {
             "One project: what waits, its roadmap, what is in progress and to do, pull requests with their checks, releases",
             || get(pages::project),
         )
+        .for_members(),
+        route(
+            "GET",
+            "/media/titles",
+            Page,
+            "Films and series: what the caller was watching, then a row for each library (ADR 64)",
+            || get(pages::media_titles),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/media/titles/{source}/{library}",
+            Page,
+            "The films or series of one library, a page at a time (offset=)",
+            || get(pages::media_library),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/media/title/{source}/{item}",
+            Page,
+            "One film, series, season or episode",
+            || get(pages::media_title),
+        )
+        .with(Access::Act)
         .for_members(),
         route(
             "GET",

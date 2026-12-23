@@ -461,6 +461,85 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .c-poster .ci{max-height:none;aspect-ratio:3/4}
 .c-poster:has(.ci){grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
 .ct{font-size:15px}.cs,.cl,.cf{color:var(--ink2s);font-size:13.5px}
+/* ---------- films and series (ADR 64): one thing large, and rows that slide.
+   Chosen by the style of the cards and the place each leads to. ---------- */
+.wb{--side:32px;--lap:56px}.mapp .wb{--side:20px;--lap:8px}
+/* the place's name stands in the window's bar already */
+.mapp .tt{font-size:17px}
+.mapp .scr>.h1,.scr:has(>.blk>.c-feature)>.h1,.c-shelf .card:has(.ci) .ct,.c-poster .card[data-kind=media_title]:has(.ci) .ct,.c-still .card:has(.ci) .cmt span:not(.bar){position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.win:has(.c-feature){background:rgb(var(--surf)/.97)}
+.win:has(.c-feature) .tb{position:absolute;inset:0 0 auto;z-index:2;background:linear-gradient(rgb(var(--surf)/.86),rgb(var(--surf)/.5) 60%,transparent)}
+.win .wb:has(.c-feature){padding-top:var(--lap);scroll-padding-top:var(--lap)}
+.scr>.blk:has(>.c-feature){margin-top:0}
+.c-feature{display:block}
+.c-feature .card,.c-feature button.card:hover{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 16px;padding:0;border-radius:0;background:none}
+.c-feature .card>*{grid-column:1;position:relative}
+.c-feature .card>.ci{grid-column:1/-1;width:calc(100% + 2*var(--side));max-width:none;height:292px;max-height:none;margin:calc(-1*var(--lap)) calc(-1*var(--side)) -84px;border-radius:0;background:none;-webkit-mask-image:linear-gradient(#000 45%,transparent);mask-image:linear-gradient(#000 45%,transparent)}
+.c-feature .eb{color:var(--ink);font-size:15px;margin:0}
+.c-feature .ct{font-size:38px;font-weight:750;letter-spacing:-.02em;line-height:1.12;overflow-wrap:anywhere}
+.c-feature .cs{color:var(--ink);font-size:15.5px}
+.c-feature .cl{font-size:15.5px;line-height:1.5;max-width:38em}
+.c-feature .cmt{flex-direction:row-reverse;justify-content:flex-end;gap:14px;margin-top:6px;font-size:14px}
+.c-feature .cmt .bar{flex:0 1 260px;height:4px}
+/* the words of the button: the whole card opens the title */
+.c-feature .card>.cf{grid-column:2;grid-row:2/span 3;align-self:end;display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:0 22px;border-radius:calc(22px*var(--r,1));background:var(--acc);color:var(--on-acc);font-size:16px;font-weight:700}
+.c-feature .card:not(:has(.ci))>.cf{grid-row:1/span 3}
+.c-feature .card:has(.cmt)>.cf::before{content:"";border-left:13px solid;border-block:8px solid transparent;margin-right:14px}
+.c-feature button.card:hover>.cf{filter:brightness(1.08)}
+/* a title's own page: on a computer its picture stands at the right */
+.win .c-feature div.card:has(.ci){min-height:236px;align-content:start;padding-top:14px}
+.win .c-feature div.card>.ci{position:absolute;top:0;right:calc(-1*var(--side));width:min(560px,80%);height:330px;margin:calc(-1*var(--lap)) 0 0;
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 45%),linear-gradient(#000 55%,transparent);mask-image:linear-gradient(90deg,transparent,#000 45%),linear-gradient(#000 55%,transparent);-webkit-mask-composite:source-in;mask-composite:intersect}
+.win .c-feature div.card:has(.ci)>:is(.ct,.cs,.cl,.cmt){max-width:380px}
+.c-feature div.card .cmt{color:var(--ink);font-weight:650}
+.c-feature div.card .cmt .bar{flex-basis:130px}
+.mapp .c-feature .card>.ci{height:232px;margin-bottom:-62px}
+.mapp .c-feature .ct{font-size:26px}
+.mapp .c-feature .cs{font-size:14.5px}
+.mapp .c-feature .cl{font-size:15px;line-height:1.4}
+.mapp .c-feature .cmt{grid-column:1/-1}
+.mapp .c-feature .cmt .bar{flex:1}
+.mapp .c-feature .card:has(.cmt)>.cf{grid-row:2/span 2}
+.mapp .c-feature .card>.cf{min-height:48px;padding:0 18px}
+.mapp .c-feature div.card>.ci{height:196px;margin-bottom:-52px}
+.mapp .c-feature div.card .ct{font-size:28px}
+.mapp .c-feature div.card .cmt .bar{flex:0 0 96px}
+.mapp .c-feature div.card .cl{order:1}
+.mapp .c-feature div.card .cl,.mapp .c-feature div.card .cs{grid-column:1/-1}
+/* a row that slides, from one edge of the window to the other */
+.blk:has(>:is(.c-shelf,.c-still)){position:relative;margin:20px 0 0}
+.blk:has(>:is(.c-shelf,.c-still))>.bh{font-size:17px;padding-right:96px;margin-bottom:2px}
+.c-shelf,.c-still{display:flex;align-items:flex-start;gap:16px;overflow-x:auto;overscroll-behavior-x:contain;margin:0 calc(-1*var(--side));padding:6px var(--side) 8px;scroll-padding:0 var(--side);scrollbar-width:thin;scrollbar-color:var(--fill2) transparent}
+.mapp :is(.c-shelf,.c-still){gap:10px;scrollbar-width:none}
+:is(.c-shelf,.c-still) .card,.c-poster .card[data-kind=media_title]{position:relative;padding:0;border-radius:calc(15px*var(--r,1));background:none}
+:is(.c-shelf,.c-still) button.card:hover .ci,.c-poster .card[data-kind=media_title]:hover .ci{filter:brightness(1.12)}
+:is(.c-shelf,.c-still) .ci,.c-poster .card[data-kind=media_title] .ci{max-height:none;margin-bottom:4px;border-radius:calc(15px*var(--r,1))}
+.c-shelf .ci,.c-poster .card[data-kind=media_title] .ci{aspect-ratio:2/3}
+.c-still .ci{aspect-ratio:16/9}
+.c-shelf .card{flex:none;width:138px}.mapp .c-shelf .card{width:104px}
+.c-still .card{flex:none;width:208px}.mapp .c-still .card{width:156px}
+:is(.c-shelf,.c-still) .cs,.c-poster .card[data-kind=media_title] .cs{font-size:13px}
+/* without its picture, a tile with its name; so is the way to more of a library */
+.c-shelf .card:not(:has(.ci)),.c-poster .card[data-kind=media_title]:not(:has(.ci)),.c-poster .card[data-kind=media_library]{justify-content:flex-end;aspect-ratio:2/3;padding:12px;background:var(--fill);overflow-wrap:anywhere}
+.c-still .card:not(:has(.ci)){justify-content:flex-end;min-height:117px;padding:12px;background:var(--fill)}
+.mapp .c-still .card:not(:has(.ci)){min-height:88px}
+/* the point reached, on the picture */
+.c-still .cmt .bar{height:4px}
+.c-still .card:has(.ci) .cmt{position:absolute;top:105px;left:8px;width:calc(100% - 16px)}
+.mapp .c-still .card:has(.ci) .cmt{top:78px}
+/* all of the library, or of the season: at the end of the heading */
+.c-shelf .card[data-kind=media_library],.c-still .card:last-child:has(>.ct:only-child){position:absolute;top:-11px;right:0;width:auto;min-height:44px;flex-direction:row;align-items:center;justify-content:flex-end;gap:8px;padding:0;aspect-ratio:auto;background:none;color:var(--link)}
+.c-shelf .card[data-kind=media_library] .cs{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.c-shelf .card[data-kind=media_library]::after,.c-still .card:last-child:has(>.ct:only-child)::after{content:"";width:8px;height:8px;border:solid;border-width:2px 2px 0 0;transform:rotate(45deg);margin-right:3px}
+/* under a title, a phone lists the episodes one below the other */
+.mapp .scr:has(>.blk>.c-feature>div.card) .c-still{flex-direction:column;align-items:stretch;overflow:visible}
+.mapp .scr:has(>.blk>.c-feature>div.card) .c-still .card:has(.cs){display:grid;grid-template-columns:minmax(0,1fr) 12px;align-content:center;gap:2px 14px;width:100%;min-height:63px}
+.mapp .scr:has(>.blk>.c-feature>div.card) .c-still .card:has(.cs):has(.ci){grid-template-columns:112px minmax(0,1fr) 12px}
+.mapp .scr:has(>.blk>.c-feature>div.card) .c-still .ci{grid-row:1/span 2;height:63px;margin:0;border-radius:calc(10px*var(--r,1))}
+.mapp .scr:has(>.blk>.c-feature>div.card) .c-still .card:has(.ci) .ct{align-self:end}
+.mapp .scr:has(>.blk>.c-feature>div.card) .c-still .card:has(.ci) .cs{grid-column:2}
+.mapp .scr:has(>.blk>.c-feature>div.card) .c-still .card:has(.ci) .cmt{top:53px;left:6px;width:100px}
+.mapp .scr:has(>.blk>.c-feature>div.card) .c-still .card:has(.cs)::after{content:"";grid-column:-2;grid-row:1/span 2;align-self:center;width:8px;height:8px;border:solid var(--link);border-width:2px 2px 0 0;transform:rotate(45deg)}
 .cmt{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink2s);width:100%}.cmt .bar{flex:1;width:auto;min-width:0}
 .cw{display:flex;flex-direction:column;gap:4px}
 .notice p{max-width:40em}
