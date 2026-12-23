@@ -382,6 +382,12 @@ pub const ROUTES: &[Entry] = &[
         "docs",
         Tui::Gap("a reference, not a state; paapeos docs reads the copy compiled in"),
     ),
+    entry(
+        "GET",
+        "/api/v1/failures",
+        "--",
+        Tui::Gap("the words a graphical client shows for a failure; the terminal keeps its own messages"),
+    ),
     entry("GET", "/api/v1/whoami", "whoami", Tui::Header),
     entry(
         "POST",
