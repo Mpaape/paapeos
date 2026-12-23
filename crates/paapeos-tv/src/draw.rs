@@ -158,6 +158,18 @@ impl Band {
     }
 }
 
+/// Where the place at `column` of the bar of `before` is in the bar of
+/// `after`: the libraries come, and what this account may not open goes,
+/// while somebody walks along it.
+#[must_use]
+pub fn same_place(before: &[Band], after: &[Band], column: usize) -> Option<usize> {
+    let (Some(Band::Bar(before)), Some(Band::Bar(after))) = (before.first(), after.first()) else {
+        return None;
+    };
+    let name = &before.get(column)?.name;
+    after.iter().position(|tab| tab.name == *name)
+}
+
 /// The pictures a screen needs, each with the id of its element. The one
 /// behind the screen comes first, then from top to bottom.
 #[must_use]
@@ -746,6 +758,13 @@ mod tests {
             r#"<header class="band heading" id="band-1"><h1>Films</h1></header>"#
         );
         assert_eq!(bar_html(&bands[1..]), "");
+        // A bar that changed under somebody's focus.
+        let earlier = [Band::Bar(vec![tab("Home"), tab("Library"), tab("Search")])];
+        assert_eq!(same_place(&bands, &earlier, 2), Some(2));
+        assert_eq!(same_place(&earlier, &bands, 1), None);
+        assert_eq!(same_place(&[bands[0].clone()], &bands[1..], 0), None);
+        let without = [Band::Bar(vec![tab("Home"), tab("Search")])];
+        assert_eq!(same_place(&bands, &without, 2), Some(1));
     }
 
     #[test]

@@ -618,7 +618,11 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
 
     // The bar holds what is done on a television, and at its far end this
     // television itself.
-    assert_eq!(bar(&mut browser), "Home|Library|Search|This television");
+    let places = bar(&mut browser);
+    assert!(
+        places.starts_with("Home|Library|") && places.ends_with("Search|This television"),
+        "{places}"
+    );
 
     // The diagnosis page: what a browser has is measured, and what only a
     // television has is said to be absent, not failed. What answers at the
@@ -751,6 +755,19 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
 /// The names in the bar of places, in order.
 fn bar(browser: &mut Browser) -> String {
     browser.evaluate("[...document.querySelectorAll('.place')].map(e => e.textContent).join('|')")
+}
+
+/// From the first row to the last place of the bar, which is this television.
+fn to_the_gear(browser: &mut Browser) {
+    browser.go(UP, "item-0-0");
+    for _ in 0..10 {
+        let there = "String(!!document.querySelector('.gear.focus'))";
+        if browser.evaluate(there) == "true" {
+            return;
+        }
+        browser.press(RIGHT);
+    }
+    panic!("no gear in the bar: {}", bar(browser));
 }
 
 /// How many pictures of the server are on the page, and that none of them
@@ -1103,10 +1120,7 @@ fn this_television_says_whose_it_is_and_signs_out_after_a_question() {
     browser.wait_for("the shelves", shelves);
 
     // Without a credential there is nothing to sign out of.
-    browser.go(UP, "item-0-0");
-    for column in 1..5 {
-        browser.go(RIGHT, &format!("item-0-{column}"));
-    }
+    to_the_gear(&mut browser);
     browser.shot("tv-gear.png");
     let named = browser.evaluate("document.querySelector('.gear').innerText");
     assert_eq!(named, "This television", "its name comes with the focus");
@@ -1122,23 +1136,20 @@ fn this_television_says_whose_it_is_and_signs_out_after_a_question() {
     browser.wait_for("the shelves", shelves);
     browser.on("item-1-0");
     browser.go(RIGHT, "item-1-1");
-    let to_the_gear = |browser: &mut Browser| {
-        browser.go(UP, "item-0-0");
-        for column in 1..5 {
-            browser.go(RIGHT, &format!("item-0-{column}"));
-        }
+    let to_this_tv = |browser: &mut Browser| {
+        to_the_gear(browser);
         browser.press(ENTER);
         browser.wait_for("this television", |document| {
             document.contains(r#"data-place="this-tv""#) && document.contains("<h2>Ana</h2>")
         })
     };
-    let place = to_the_gear(&mut browser);
+    let place = to_this_tv(&mut browser);
     let version = format!("<dd>paapeOS {}</dd>", env!("CARGO_PKG_VERSION"));
     for words in [
         "Signed in on this television, and looks after the house",
         &format!("<dd>{server}</dd>"),
         &version,
-        r#"gear here" id="item-0-4""#,
+        r#"<div class="item place gear here""#,
     ] {
         assert!(place.contains(words), "{words}: {place}");
     }
@@ -1150,7 +1161,7 @@ fn this_television_says_whose_it_is_and_signs_out_after_a_question() {
     browser.on("item-1-1");
 
     // The question starts at staying, by either way out of it.
-    to_the_gear(&mut browser);
+    to_this_tv(&mut browser);
     browser.on("item-3-0");
     for stay in [ENTER, RETURN] {
         browser.press(ENTER);

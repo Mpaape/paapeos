@@ -464,6 +464,8 @@ impl App {
     fn put(&mut self, bands: Vec<Band>, fresh: bool, arrived: bool) {
         let bands = self.framed(bands);
         let lengths = draw::lengths(&bands);
+        let in_bar = self.focus.position().filter(|_| self.focus.in_bar());
+        let same = in_bar.and_then(|at| draw::same_place(&self.bands, &bands, at.column));
         self.bands = bands;
         self.drawn = self.shown;
         self.waiting = false;
@@ -480,7 +482,12 @@ impl App {
             }
             focus
         } else {
-            self.focus.resized(&lengths)
+            let mut focus = self.focus.resized(&lengths);
+            // Focus stays on the place it was on, wherever that went.
+            if let Some(column) = same.filter(|_| focus.in_bar()) {
+                focus.go(Position { row: 0, column });
+            }
+            focus
         };
         if arrived {
             if let Some(position) = self.restore.take() {
