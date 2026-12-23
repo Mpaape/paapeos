@@ -50,6 +50,7 @@ pub mod people;
 pub mod personal;
 pub mod pool;
 pub mod projects;
+pub mod reports;
 pub mod screens;
 pub mod security;
 pub mod sessions;
@@ -382,6 +383,8 @@ pub struct Service {
     subtitle_asks: Arc<media_subtitles::Asks>,
     apps: Option<Arc<apps::Apps>>,
     notifier: Option<Arc<events::Notifier>>,
+    /// One change of the reports at a time (ADR 60), shared with the views.
+    report_writes: Arc<Mutex<()>>,
     events: Option<Arc<dyn EventSink>>,
     shell: Option<Arc<shell::Shell>>,
     /// Each service's health at the last sample, to publish changes.
@@ -540,6 +543,7 @@ impl Service {
             subtitle_asks: Arc::default(),
             apps: None,
             notifier: None,
+            report_writes: Arc::default(),
             events: None,
             shell: None,
             last_health: std::sync::Mutex::new(HashMap::new()),

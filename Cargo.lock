@@ -3470,6 +3470,7 @@ dependencies = [
  "p384",
  "paapeos-core",
  "paapeos-store",
+ "percent-encoding",
  "rsa",
  "serde",
  "serde_json",
