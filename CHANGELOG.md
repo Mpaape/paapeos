@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Choose the seasons, ask for the subtitle with the title, and take a request back** ([#121](https://github.com/Mpaape/paapeos/issues/121), [ADR 64](docs/adr/0064-films-and-series-in-the-browser.md#asking-and-following)): on the television, in the shell and on the pages, a series shows the seasons that are missing, and only those chosen are asked for; other seasons of a series the house has in part can be asked for too. A subtitle in a language of the house can be asked for in the same request: it is searched for once, when the title arrives, unless it came with it. Whoever asked can cancel until something arrived, and so can an operator; nothing downloaded is deleted. A request says its seasons, its subtitle, and the day of the release or of the next episode when the request manager gives one. For programs: `seasons` and `subtitle` in `media_request`, the action `media_request_cancel`, the tool `media_wanted` and [two routes](docs/reference/api.md#media-requests). For front ends: the place `media_wanted`, a field of kind `many`, and a command on a card. Not yet tried with a real request manager.
 - **Correct the television a film started on** ([#121](https://github.com/Mpaape/paapeos/issues/121), [how to](docs/how-to/try-the-tv-prototype.md#watch-a-title)): the screen of a film that plays names the television it plays on, and **It is not this television** forgets it and asks again. Among the televisions to choose from there is **None of these**, and a film that did not start has a button that opens the media server's application again.
+- `paapeos app install --grant-all` works for an app served over HTTP: what it asks for is listed, each action with its label, and after a yes exactly that is granted. Until then the app is installed disabled and granted nothing, and a no removes it. `--yes` skips the question.
+- The app that `paapeos app new` writes shows which person asks, and has a button with the one that takes it back.
 
 ### Changed
 
@@ -29,6 +31,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A source that refuses every question is told, though its health page answers** ([ADR 63](docs/adr/0063-what-is-told-without-being-looked-at.md)): a metrics server with a wrong token was told to nobody, and what had been told of its disks and machines stayed as it was. It is now one message about the source; one that is down is still told as its health alone.
 - **A failing disk is not "over" because its machine went down**: its disks and pools left the answer with it, and two samples later people read that the problem had ended. The condition now stays as it was told until the machine is back and says how it is.
 - The live test of the desktop client's installer checks its winget manifests with `winget validate`, and the guide has the same command for whoever sends them.
+- **A refused reach says why, and what to do next**, in your language, in the shell, the classic pages, the command line and to agents. All but two of the fifteen refusals were a word such as `client_address_not_preserved`. Programs read that word in the answer's `plan`, or `result`, as before; `reason` and `message` are now sentences.
+- **Show the change** on a service's Security page shows each object as it is and as it would be, and who loses access. It said that the action was carried out, and showed nothing.
+- On the classic pages a button that failed answers with the reason, instead of "That did not work."
+- A certificate renewal asked for just as the automatic one began was lost, and recorded as the server's own. It is now of whoever asked.
+- In the terminal interface, pressing Enter twice on a button sent it twice: a card was graded twice and came back too late. Nothing is sent again until the first answered.
+- In the terminal interface, a long message, or the front or the answer of a card, is read whole: it goes on in the rows below, also after the terminal is resized.
+- `paapeos app index` refuses to write over an `index.json` when `--previous` was not given. The other apps it listed were lost in silence.
+- `paapeos app check` no longer warns of an undo without a button, which an app rightly offers only after a change: it says so.
+- A repository written by `paapeos app new` keeps the versions before it in its index when it is private, and its `deploy/compose.yaml` runs the image that its release pushes: both are named by the app's id. Repositories already written need the same two changes in `release.yml`.
+- What `messages` and `study` let a program do besides reading is said where they are chosen on the Programs page, and in the guides. An app refused for its section is told that a section takes apps once it is declared, `updates` and `projects` too. A device that may not open your own apps says that it was not allowed to, which is true also when whoever approved it left that unticked.
 
 ### Security
 
@@ -37,6 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An app that was removed is told only to operators**, unless a rule of `[access]` still names it ([ADR 49](docs/adr/0049-access-to-services.md)): the events of an app only operators saw, its removal included, could be read by every viewer from the moment it was gone.
 - **A private service that is gone is not named**: once it and its rule were removed, its name came back in the history of the settings, their list and the audit log for whoever could not see it. Only who administers the server reads it there now: for anybody else the history and the list leave it out, and the audit log says that a service changed.
 - **The keys that sign a release are out of a branch's reach** ([how to](docs/how-to/publish-a-release.md#once-where-the-keys-that-sign-are-kept)): the release workflow reads them from GitHub environments that only the tags of a release reach. Whoever publishes from a copy of this repository makes the two environments and moves the secrets there; until then a release signs as before.
+- **A reach is applied only when every way in was read** ([ADR 55](docs/adr/0055-certificates-and-proxies-outside-a-cluster.md)): with two proxies of which one did not answer, or one that a rule hides from whoever asks, paapeOS wrote the narrower reach in the other and said it was applied, while the service could stay open. It now refuses, and does not name what the person may not see.
+- The house's profile for iPhone, iPad and Mac is signed once an hour instead of at every request of its public address, and a failure is tried, and logged, once a minute at most.
 
 ## [0.15.0] - 2026-12-23
 
@@ -134,8 +148,6 @@ signing in were gone through from end to end, on every device.
 - `[server] trusted_proxies` takes networks (`198.51.100.0/24`) besides addresses, for a proxy whose address changes, as in a cluster; the log says when a proxy that is not listed forwards for others.
 - **An app's actions for everybody of the house** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/app-manifest.md#actions-of-the-household)): an app may declare an action with `role = "member"`, and a member runs it once an operator granted it. An action names what takes it back with `undo`, and one about the person's own data says `personal = true`: with both, it runs at one tap, and up to 60 times a minute. Every other action is asked first.
 - `paapeos-agent join` and `install` take `--virtual-machines none`, kept in the state file for the installed service: a computer with QEMU can join a server of 0.14.0 or older, which refuses a machine that offers virtual machines.
-- `paapeos app install --grant-all` works for an app served over HTTP: what it asks for is listed, each action with its label, and after a yes exactly that is granted. Until then the app is installed disabled and granted nothing, and a no removes it. `--yes` skips the question.
-- The app that `paapeos app new` writes shows which person asks, and has a button with the one that takes it back.
 
 ### Changed
 
@@ -221,16 +233,6 @@ signing in were gone through from end to end, on every device.
 - The shell's home says that this device has to sign in again when its session ended while it was open, instead of looking current.
 - `paapeos trust install` runs on a machine that does not trust the house yet, the only one it is for, and the command trusts what it installs.
 - A server that restarts, a proxy that answers 502 or a network that blinks no longer ends a sign-in that waits for approval, on the command line, the desktop and Android.
-- **A refused reach says why, and what to do next**, in your language, in the shell, the classic pages, the command line and to agents. All but two of the fifteen refusals were a word such as `client_address_not_preserved`. Programs read that word in the answer's `plan`, or `result`, as before; `reason` and `message` are now sentences.
-- **Show the change** on a service's Security page shows each object as it is and as it would be, and who loses access. It said that the action was carried out, and showed nothing.
-- On the classic pages a button that failed answers with the reason, instead of "That did not work."
-- A certificate renewal asked for just as the automatic one began was lost, and recorded as the server's own. It is now of whoever asked.
-- In the terminal interface, pressing Enter twice on a button sent it twice: a card was graded twice and came back too late. Nothing is sent again until the first answered.
-- In the terminal interface, a long message, or the front or the answer of a card, is read whole: it goes on in the rows below, also after the terminal is resized.
-- `paapeos app index` refuses to write over an `index.json` when `--previous` was not given. The other apps it listed were lost in silence.
-- `paapeos app check` no longer warns of an undo without a button, which an app rightly offers only after a change: it says so.
-- A repository written by `paapeos app new` keeps the versions before it in its index when it is private, and its `deploy/compose.yaml` runs the image that its release pushes: both are named by the app's id. Repositories already written need the same two changes in `release.yml`.
-- What `messages` and `study` let a program do besides reading is said where they are chosen on the Programs page, and in the guides. An app refused for its section is told that a section takes apps once it is declared, `updates` and `projects` too. A device that may not open your own apps says that it was not allowed to, which is true also when whoever approved it left that unticked.
 
 ### Security
 
@@ -251,8 +253,6 @@ signing in were gone through from end to end, on every device.
 - **What a person did for themselves in an app stays theirs** ([#130](https://github.com/Mpaape/paapeos/issues/130)): the audit log says only that they used the app, to them and to operators, never which personal action, with what, nor what the app answered; nothing of it is an event. A program given a role to read runs none of the household's actions.
 - **An update of an app no longer changes quietly what you granted** ([#130](https://github.com/Mpaape/paapeos/issues/130)): the grant of an action also falls when its label, question or audience changes, or the app's audience, and the audit entry of the update names the actions to grant again. Until now an update could give a granted action another label or question.
 - The address of an index of apps, and of its files, is told to operators only, and to nobody with its query, where a key may be; the project's own is still shown to all. `GET /api/v1/updates`, its runs, `GET /api/v1/apps/installed`, their MCP tools and the updates screen told it to every reader. The audit log still names an index that was added.
-- **A reach is applied only when every way in was read** ([ADR 55](docs/adr/0055-certificates-and-proxies-outside-a-cluster.md)): with two proxies of which one did not answer, or one that a rule hides from whoever asks, paapeOS wrote the narrower reach in the other and said it was applied, while the service could stay open. It now refuses, and does not name what the person may not see.
-- The house's profile for iPhone, iPad and Mac is signed once an hour instead of at every request of its public address, and a failure is tried, and logged, once a minute at most.
 
 ## [0.14.0] - 2026-12-22
 
