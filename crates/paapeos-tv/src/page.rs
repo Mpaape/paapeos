@@ -96,6 +96,8 @@ pub enum Shape {
     Language,
     /// A subtitle that is there.
     Ready,
+    /// The field of the search.
+    Field,
     /// Letters of the search's keyboard.
     Letters,
     /// Its keys with a word.

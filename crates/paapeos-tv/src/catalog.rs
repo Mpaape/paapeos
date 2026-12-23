@@ -761,10 +761,15 @@ pub fn series(series: &Detail, source: &str, chosen: Option<&str>, tr: Tr) -> Ve
             next.leads(source, tr),
         )
     });
+    // The episode's own page is where its subtitles are asked for.
+    let subtitles = series
+        .next
+        .iter()
+        .map(|next| step(tr("Subtitles", "Legendas"), next.page(source)));
     let mut bands = vec![Band::Hero(Hero {
         page: true,
         facts: facts.join(", "),
-        actions: actions.collect(),
+        actions: actions.chain(subtitles).collect(),
         backdrop: title.picture(source, "backdrop", 1280),
         ..presented(title, tr)
     })];
@@ -911,7 +916,7 @@ mod tests {
         assert_eq!(hero.title, "A Series");
         assert_eq!(hero.line, "Season 2, episode 3: The Second One");
         assert_eq!(hero.reached, Some((21, "19 min left".into())));
-        assert_eq!(names(&hero.actions), ["Continue", "Episodes"]);
+        assert_eq!(names(&hero.actions), ["Continue", "Episodes", "Details"]);
         assert_eq!(hero.backdrop, None, "the night city is the home's ground");
         assert_eq!(hero.summary, "", "what was begun needs no introduction");
         assert_eq!(
@@ -1126,7 +1131,7 @@ mod tests {
         let hero = large(&bands[0]);
         assert!(hero.page);
         assert_eq!(hero.facts, "2024, 2 seasons here");
-        assert_eq!(names(&hero.actions), ["Continue S2 E3"]);
+        assert_eq!(names(&hero.actions), ["Continue S2 E3", "Subtitles"]);
         assert_eq!(
             hero.backdrop.as_ref().map(PictureRef::key).as_deref(),
             Some("films|800|backdrop|1280")

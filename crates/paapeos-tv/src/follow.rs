@@ -5,8 +5,8 @@
 //! is not drawn.
 
 use crate::catalog::{Kind, Title, Tr};
-use crate::page::{Item, Leads, Part, PictureRef, Row, Shape, Standing};
 use crate::draw::Band;
+use crate::page::{Item, Leads, Part, PictureRef, Row, Shape, Standing};
 use serde::{Deserialize, Serialize};
 
 /// How many of what arrived the place shows.
@@ -603,19 +603,17 @@ fn mine(code: &str, viewer: &str) -> bool {
 /// A language by the name the manager sent, or in Portuguese for the few a
 /// house here is likely to see.
 fn named(language: &Language, viewer: &str) -> String {
-    let own = (viewer == "pt")
-        .then(|| match language.code.as_str() {
-            "pt" => Some("Português"),
-            "pb" => Some("Português (Brasil)"),
-            "en" => Some("Inglês"),
-            "es" => Some("Espanhol"),
-            "fr" => Some("Francês"),
-            "de" => Some("Alemão"),
-            "it" => Some("Italiano"),
-            "ja" => Some("Japonês"),
-            _ => None,
-        })
-        .flatten();
+    let own = match (viewer, language.code.as_str()) {
+        ("pt", "pt") => Some("Português"),
+        ("pt", "pb") => Some("Português (Brasil)"),
+        ("pt", "en") => Some("Inglês"),
+        ("pt", "es") => Some("Espanhol"),
+        ("pt", "fr") => Some("Francês"),
+        ("pt", "de") => Some("Alemão"),
+        ("pt", "it") => Some("Italiano"),
+        ("pt", "ja") => Some("Japonês"),
+        _ => None,
+    };
     own.map_or_else(|| language.name.clone(), str::to_owned)
 }
 
@@ -669,12 +667,12 @@ pub fn subtitles(listing: &Listing, viewer: &str, tr: Tr) -> Vec<Band> {
             _ if has => (Shape::Ready, tr("Ready", "Pronta")),
             Some("not_found") => (
                 Shape::Language,
-                tr("None was found for now.", "Nenhuma encontrada por enquanto."),
+                tr(
+                    "None was found for now.",
+                    "Nenhuma encontrada por enquanto.",
+                ),
             ),
-            Some("failed") => (
-                Shape::Language,
-                tr("The search failed.", "A busca falhou."),
-            ),
+            Some("failed") => (Shape::Language, tr("The search failed.", "A busca falhou.")),
             _ => (Shape::Language, tr("Not there", "Não tem")),
         };
         let button = match asked {
@@ -698,6 +696,204 @@ pub fn subtitles(listing: &Listing, viewer: &str, tr: Tr) -> Vec<Band> {
         bands.push(row(name, Some(note.to_owned()), shape, items));
     }
     bands
+}
+
+/// The answer of `GET /api/v1/media/requests/search`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Search {
+    /// Whether this account may ask.
+    pub can_request: bool,
+    /// What each request manager found.
+    pub sources: Vec<Source>,
+}
+
+/// What one request manager found.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Source {
+    /// Its identifier.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// Why it did not answer.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// The titles.
+    #[serde(default)]
+    pub items: Vec<Found>,
+}
+
+/// One title of a search.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Found {
+    /// The request manager's identifier of it.
+    pub id: u64,
+    /// `movie` or `tv`.
+    pub kind: String,
+    /// Name to show.
+    pub title: String,
+    /// Release year, empty if unknown.
+    #[serde(default)]
+    pub year: String,
+    /// What it is about.
+    #[serde(default)]
+    pub summary: String,
+    /// `available`, `requested`, `partial`, `missing` or `unknown`.
+    pub state: String,
+}
+
+/// How many answers stand under the best one: what the row has room for.
+const ALIKE: usize = 6;
+
+fn found(source: &str, entry: &Found, can_request: bool, tr: Tr) -> Item {
+    let can = can_request && entry.state == "missing" && matches!(&*entry.kind, "movie" | "tv");
+    let status = match entry.state.as_str() {
+        "available" => tr("In the house", "Na casa"),
+        "requested" => tr("On its way", "A caminho"),
+        "partial" => tr("Partly in the house", "Em parte na casa"),
+        "missing" if can => tr("Can be asked for", "Dá para pedir"),
+        "missing" => tr("Permission required", "Sem permissão para pedir"),
+        _ => tr("Unavailable", "Indisponível"),
+    };
+    let kind = if entry.kind == "tv" {
+        tr("Series", "Série")
+    } else {
+        tr("Film", "Filme")
+    };
+    let meta: Vec<&str> = [kind, &entry.year, status]
+        .into_iter()
+        .filter(|word| !word.is_empty())
+        .collect();
+    Item {
+        title: entry.title.clone(),
+        eyebrow: Some(entry.year.clone()).filter(|year| !year.is_empty()),
+        subtitle: Some(format!("{kind} · {status}")),
+        lines: Some(entry.summary.clone())
+            .filter(|summary| !summary.is_empty())
+            .into_iter()
+            .collect(),
+        leads: if can {
+            Leads::Request {
+                source: source.to_owned(),
+                id: entry.id,
+                kind: entry.kind.clone(),
+            }
+        } else {
+            Leads::Nowhere
+        },
+        standing: Some(Box::new(Standing {
+            meta: meta.join(" · "),
+            button: can.then(|| tr("Request", "Pedir").to_owned()),
+            time: can.then(|| {
+                tr(
+                    "The TV tells you when it arrives.",
+                    "A TV avisa quando chegar.",
+                )
+                .to_owned()
+            }),
+            ..Standing::default()
+        })),
+        ..Item::default()
+    }
+}
+
+/// What a search found: the first answer large, the next ones under it, and
+/// the managers that did not answer.
+#[must_use]
+pub fn answers(search: &Search, tr: Tr) -> Vec<Band> {
+    let mut items = Vec::new();
+    let mut failures = Vec::new();
+    for source in &search.sources {
+        match &source.error {
+            Some(error) => failures.push(Band::Message {
+                title: source.name.clone(),
+                text: error.clone(),
+                detail: None,
+                wrong: true,
+            }),
+            None => items.extend(
+                source
+                    .items
+                    .iter()
+                    .map(|entry| found(&source.id, entry, search.can_request, tr)),
+            ),
+        }
+    }
+    let mut items = items.into_iter();
+    let mut bands = Vec::new();
+    if let Some(best) = items.next() {
+        bands.push(row(String::new(), None, Shape::Best, vec![best]));
+        let alike: Vec<Item> = items.take(ALIKE).collect();
+        if !alike.is_empty() {
+            let title = tr("Similar", "Parecidos").to_owned();
+            bands.push(row(title, None, Shape::Similar, alike));
+        }
+    } else if failures.is_empty() {
+        bands.push(Band::Message {
+            title: tr("No results", "Sem resultados").to_owned(),
+            text: tr(
+                "Check the title or the request service.",
+                "Confira o nome ou o serviço de pedidos.",
+            )
+            .to_owned(),
+            detail: None,
+            wrong: false,
+        });
+    }
+    bands.extend(failures);
+    bands
+}
+
+/// The letters of the search, six to a row.
+const LETTERS: [&str; 6] = ["abcdef", "ghijkl", "mnopqr", "stuvwx", "yz0123", "456789"];
+
+/// The longest a search gets, in characters.
+const LONGEST: usize = 100;
+
+/// The field of the search, and the letters under it. What was written is
+/// in the field itself, which the drawing half makes.
+#[must_use]
+pub fn keyboard(tr: Tr) -> Vec<Band> {
+    let key = |title: &str, leads| Item {
+        title: title.to_owned(),
+        leads,
+        ..Item::default()
+    };
+    let field = key("", Leads::Search);
+    let mut bands = vec![row(String::new(), None, Shape::Field, vec![field])];
+    for letters in LETTERS {
+        let keys = letters
+            .chars()
+            .map(|letter| key(&letter.to_string(), Leads::Type(letter)))
+            .collect();
+        bands.push(row(String::new(), None, Shape::Letters, keys));
+    }
+    let words = vec![
+        key(tr("Space", "Espaço"), Leads::Type(' ')),
+        key(tr("Delete", "Apagar"), Leads::Erase),
+        key(tr("Clear", "Limpar"), Leads::Clear),
+    ];
+    bands.push(row(String::new(), None, Shape::Words, words));
+    bands
+}
+
+/// What the search holds after a key of its own; `None` for anything else.
+#[must_use]
+pub fn typed(query: &str, key: &Leads) -> Option<String> {
+    let mut query = query.to_owned();
+    match key {
+        Leads::Type(' ') if query.is_empty() || query.ends_with(' ') => {}
+        Leads::Type(letter) => {
+            if query.chars().count() < LONGEST {
+                query.push(*letter);
+            }
+        }
+        Leads::Erase => {
+            query.pop();
+        }
+        Leads::Clear => query.clear(),
+        _ => return None,
+    }
+    Some(query)
 }
 
 #[cfg(test)]
@@ -881,10 +1077,7 @@ mod tests {
         assert_eq!(row.items()[3].leads, Leads::Nowhere);
         assert_eq!(
             row.items()[3].lines,
-            [
-                "No peers.",
-                "You can wait, or ask the house's operator."
-            ]
+            ["No peers.", "You can wait, or ask the house's operator."]
         );
         let many: Vec<_> = (0..12)
             .map(|n| request(&n.to_string(), "asked", json!({})))
@@ -900,12 +1093,14 @@ mod tests {
     }
 
     fn subtitled() -> Listing {
-        listing(json!({"sources":[{"id":"subs","name":"Subtitles","known":true,
+        listing(
+            json!({"sources":[{"id":"subs","name":"Subtitles","known":true,
             "has":[{"code":"en","name":"English","forced":false,"hi":false},
                    {"code":"fr","name":"French","forced":true,"hi":false}],
             "missing":[{"code":"es","name":"Spanish","forced":false,"hi":false},
                        {"code":"pt","name":"Portuguese","forced":false,"hi":false}],
-            "asks":[],"can_ask":true,"error":null}]}))
+            "asks":[],"can_ask":true,"error":null}]}),
+        )
     }
 
     fn said(bands: &[Band]) -> Vec<(String, String, Vec<String>)> {
@@ -972,6 +1167,75 @@ mod tests {
         listing.sources[0].known = false;
         assert!(subtitles(&listing, "en", en).is_empty());
         assert!(subtitles(&Listing::default(), "en", en).is_empty());
+    }
+
+    #[test]
+    fn a_search_shows_the_best_answer_large_and_where_each_one_stands() {
+        let entry = |id: u64, state: &str| {
+            json!({"id": id, "kind": "movie", "title": format!("T{id}"), "year": "2024",
+                   "summary": "About it.", "state": state})
+        };
+        let search: Search = serde_json::from_value(json!({"can_request": true, "sources": [
+            {"id": "asks", "name": "Requests", "url": null, "error": null, "items": [
+                entry(1, "missing"), entry(2, "available"), entry(3, "requested"),
+                entry(4, "partial"), entry(5, "unknown"), entry(6, "missing"),
+                entry(7, "missing"), entry(8, "missing")]},
+            {"id": "other", "name": "Another", "error": "timed out", "items": []}]}))
+        .expect("the server's answer");
+        let bands = answers(&search, en);
+        let best = &bands[0].items()[0];
+        assert_eq!(
+            best.leads,
+            Leads::Request {
+                source: "asks".into(),
+                id: 1,
+                kind: "movie".into()
+            }
+        );
+        let standing = best.standing.as_ref().expect("a card");
+        assert_eq!(standing.meta, "Film · 2024 · Can be asked for");
+        assert_eq!(standing.button.as_deref(), Some("Request"));
+        let alike: Vec<_> = bands[1]
+            .items()
+            .iter()
+            .filter_map(|item| item.subtitle.as_deref())
+            .collect();
+        assert_eq!(
+            alike,
+            [
+                "Film · In the house",
+                "Film · On its way",
+                "Film · Partly in the house",
+                "Film · Unavailable",
+                "Film · Can be asked for",
+                "Film · Can be asked for",
+            ]
+        );
+        assert!(matches!(&bands[2], Band::Message { wrong: true, .. }));
+        let nothing: Search = serde_json::from_value(json!({"can_request": false, "sources": []}))
+            .expect("the server's answer");
+        assert!(matches!(
+            &answers(&nothing, en)[..],
+            [Band::Message { wrong: false, .. }]
+        ));
+    }
+
+    #[test]
+    fn the_letters_write_the_search() {
+        let bands = keyboard(en);
+        assert_eq!(bands.len(), 8);
+        assert_eq!(bands[0].items()[0].leads, Leads::Search);
+        assert_eq!(bands[1].items()[0].leads, Leads::Type('a'));
+        assert_eq!(bands[6].items()[5].leads, Leads::Type('9'));
+        assert_eq!(bands[7].items().len(), 3);
+        assert_eq!(typed("ab", &Leads::Type('c')).as_deref(), Some("abc"));
+        assert_eq!(typed("ab", &Leads::Type(' ')).as_deref(), Some("ab "));
+        assert_eq!(typed("ab ", &Leads::Type(' ')).as_deref(), Some("ab "));
+        assert_eq!(typed("ab", &Leads::Erase).as_deref(), Some("a"));
+        assert_eq!(typed("ab", &Leads::Clear).as_deref(), Some(""));
+        assert_eq!(typed("ab", &Leads::Back), None);
+        let long = "a".repeat(100);
+        assert_eq!(typed(&long, &Leads::Type('b')), Some(long));
     }
 
     #[test]
