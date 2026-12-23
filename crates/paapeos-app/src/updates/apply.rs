@@ -13,17 +13,31 @@ use std::sync::Arc;
 
 impl Updates {
     /// Writes `run` to the journal (before the step it names is taken) and
-    /// audits the step.
+    /// audits the step. An end is audited first: whoever reads that a run
+    /// ended finds how in the audit log, and a server that stops in between
+    /// tells the end twice, once it goes on with the run, rather than never.
     async fn journal(&self, run: &mut Run, state: RunState) -> Result<(), Refusal> {
         run.state = state;
         run.updated = self.clock.now_unix();
+        let told = if state.ended() {
+            self.audit_step(run).await
+        } else {
+            Ok(())
+        };
         self.write(&format!("{RUN_PREFIX}{}", run.id), run).await?;
         *self
             .running
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) =
             (!state.ended()).then(|| run.clone());
-        let outcome = match state {
+        if !state.ended() {
+            self.audit_step(run).await?;
+        }
+        told
+    }
+
+    async fn audit_step(&self, run: &Run) -> Result<(), Refusal> {
+        let outcome = match run.state {
             RunState::Succeeded | RunState::Proposed => AuditOutcome::Succeeded,
             RunState::Failed | RunState::Restored | RunState::Broken => {
                 AuditOutcome::Failed(run.detail.clone().unwrap_or_default())
@@ -38,7 +52,7 @@ impl Updates {
         let target = format!("{} {} → {}", run.item, run.from, run.to);
         self.record(
             actor,
-            &format!("{}.{}", actions::RUN, state.as_str()),
+            &format!("{}.{}", actions::RUN, run.state.as_str()),
             &target,
             outcome,
         )
