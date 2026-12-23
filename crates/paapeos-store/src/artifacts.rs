@@ -6,6 +6,7 @@
 //! is complete, under `.../sums/<name>`. Names reach this module only after
 //! [`valid_artifact_name`] passed, and are checked again here.
 
+use crate::bundles::missing_part;
 use paapeos_core::pool::{
     valid_artifact_name, valid_sha256, ArtifactError, ArtifactInfo, ArtifactStore, AttemptKey,
     TaskId,
@@ -15,7 +16,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 fn store(error: impl std::fmt::Display) -> ArtifactError {
     ArtifactError::Store(error.to_string())
@@ -45,13 +46,19 @@ fn hex(digest: &[u8]) -> String {
 #[derive(Debug, Clone)]
 pub struct DirArtifacts {
     root: PathBuf,
+    /// One piece is checked against the file's size and written at a time,
+    /// and none while a file is checked against its sum.
+    writing: Arc<Mutex<()>>,
 }
 
 impl DirArtifacts {
     /// Artifacts under `root`, created when first written.
     #[must_use]
     pub fn new(root: PathBuf) -> DirArtifacts {
-        DirArtifacts { root }
+        DirArtifacts {
+            root,
+            writing: Arc::default(),
+        }
     }
 
     fn attempt(&self, key: AttemptKey) -> PathBuf {
@@ -76,6 +83,7 @@ impl DirArtifacts {
         bytes: &[u8],
     ) -> Result<u64, ArtifactError> {
         checked(name)?;
+        let _writing = self.writing.lock().map_err(store)?;
         if self.sum(key, name).exists() {
             return Err(ArtifactError::Complete);
         }
@@ -93,7 +101,7 @@ impl DirArtifacts {
             // A piece sent again after its answer was lost.
             return Ok(have);
         }
-        if offset != have {
+        if offset > have {
             return Err(ArtifactError::Gap { offset, have });
         }
         let mut file = std::fs::OpenOptions::new()
@@ -101,7 +109,10 @@ impl DirArtifacts {
             .append(true)
             .open(&path)
             .map_err(store)?;
-        file.write_all(bytes).map_err(store)?;
+        // A write cut short (a full disk, a crash) leaves part of a piece:
+        // the piece sent again goes on from there.
+        file.write_all(missing_part(offset, have, bytes))
+            .map_err(store)?;
         Ok(end)
     }
 
@@ -115,6 +126,7 @@ impl DirArtifacts {
         if !valid_sha256(sha256) {
             return Err(ArtifactError::Mismatch);
         }
+        let _writing = self.writing.lock().map_err(store)?;
         let path = self.file(key, name);
         let sum = self.sum(key, name);
         if let Ok(kept) = std::fs::read_to_string(&sum) {
@@ -335,10 +347,10 @@ impl ArtifactStore for MemoryArtifacts {
         if end <= have {
             return Ok(have);
         }
-        if offset != have {
+        if offset > have {
             return Err(ArtifactError::Gap { offset, have });
         }
-        data.extend_from_slice(bytes);
+        data.extend_from_slice(missing_part(offset, have, bytes));
         Ok(end)
     }
 
@@ -450,6 +462,15 @@ mod tests {
                 .unwrap(),
             12
         );
+        // A piece the store has only the beginning of (a write cut short)
+        // goes on from there.
+        let cut = "out/cut.txt";
+        store.append(key(1), cut, 0, &content[..3]).await.unwrap();
+        let whole = store.append(key(1), cut, 0, &content[..7]).await;
+        assert_eq!(whole.unwrap(), 7);
+        let next = store.append(key(1), cut, 7, &content[7..]).await;
+        assert_eq!(next.unwrap(), 12);
+        assert_eq!(store.finish(key(1), cut, &sum).await.unwrap().bytes, 12);
         let info = store.finish(key(1), "out/a.txt", &sum).await.unwrap();
         assert_eq!((info.bytes, info.complete()), (12, true));
         assert_eq!(store.finish(key(1), "out/a.txt", &sum).await.unwrap(), info);
@@ -483,7 +504,7 @@ mod tests {
             .iter()
             .map(|a| (a.generation, a.name.as_str()))
             .collect();
-        assert_eq!(names, [(1, "out/a.txt"), (2, "empty")]);
+        assert_eq!(names, [(1, "out/a.txt"), (1, "out/cut.txt"), (2, "empty")]);
         assert!(store.list(TaskId(8)).await.unwrap().is_empty());
         for bad in ["../x", "/etc/passwd", ".x"] {
             assert!(store.append(key(1), bad, 0, b"x").await.is_err());
@@ -502,7 +523,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         contract(&DirArtifacts::new(root.clone())).await;
         let again = DirArtifacts::new(root.clone());
-        assert_eq!(again.list(TaskId(7)).await.unwrap().len(), 2);
+        assert_eq!(again.list(TaskId(7)).await.unwrap().len(), 3);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -264,6 +264,38 @@ fn link_request() -> InstallRequest {
 }
 
 #[tokio::test]
+async fn where_an_apps_index_is_read_from_is_for_operators() {
+    let w = world().await;
+    let request = IndexedInstall {
+        manifest: Manifest::from_toml(LINK).unwrap(),
+        origin: Origin {
+            index: "home".into(),
+            address: "https://index.lan.example.org/index.json?token=k3y".into(),
+            digest: "ab".repeat(32),
+        },
+        endpoint: None,
+        service: None,
+        disabled: false,
+    };
+    w.apps.install_indexed(&operator(), request).await.unwrap();
+    for (caller, told) in [
+        (None, ""),
+        (Some(viewer()), ""),
+        (Some(operator()), "https://index.lan.example.org/index.json"),
+    ] {
+        let list = w.apps.list(caller.as_ref()).await.unwrap();
+        let detail = w.apps.detail("wiki", caller.as_ref()).await.unwrap();
+        for app in [&list[0], &detail.app] {
+            assert_eq!(app.origin.as_ref().unwrap().address, told, "{caller:?}");
+        }
+    }
+    // What is kept is the whole address, which is compared.
+    let kept = w.apps.every().await.unwrap();
+    let kept = &kept[0].origin.as_ref().unwrap().address;
+    assert!(kept.ends_with("?token=k3y"));
+}
+
+#[tokio::test]
 async fn an_operator_installs_a_link_app_audited_and_published() {
     let w = world().await;
     let installed = w.apps.install(&operator(), link_request()).await.unwrap();

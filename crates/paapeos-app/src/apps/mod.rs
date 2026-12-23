@@ -36,6 +36,7 @@ pub use sanitize::{
 use crate::access::Visible;
 use crate::pool::hash_secret;
 use crate::screens::Texts;
+use crate::updates::told_app;
 use crate::{ActionLimit, Admission, Throttle};
 use paapeos_core::access::Level as Reach;
 use paapeos_core::api::apps::{
@@ -597,11 +598,12 @@ impl Apps {
     ///
     /// [`AppError::Unavailable`] when the store cannot be read.
     pub async fn list(&self, caller: Option<&Principal>) -> Result<Vec<InstalledApp>, AppError> {
+        let acts = caller.is_some_and(|caller| caller.role.may_act());
         Ok(self
             .records(caller)
             .await?
             .into_iter()
-            .map(|record| record.app)
+            .map(|record| told_app(record.app, acts))
             .collect())
     }
 
@@ -710,8 +712,9 @@ impl Apps {
             .manifests(record.app.id())
             .await
             .map_err(unavailable)?;
+        let acts = caller.is_some_and(|caller| caller.role.may_act());
         Ok(AppDetail {
-            app: record.app,
+            app: told_app(record.app, acts),
             manifests,
         })
     }

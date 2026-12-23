@@ -99,14 +99,20 @@ impl Pool {
             .iter()
             .filter(|info| info.generation == reference.generation)
             .collect();
-        let known = mine.iter().any(|info| info.name == piece.name);
-        if !known && mine.len() >= ARTIFACTS_MAX {
+        let have = mine
+            .iter()
+            .find(|info| info.name == piece.name)
+            .map(|info| info.bytes);
+        if have.is_none() && mine.len() >= ARTIFACTS_MAX {
             return Err(invalid(format!(
                 "an attempt keeps at most {ARTIFACTS_MAX} artifacts"
             )));
         }
+        // What is there of a piece sent again counts once.
+        let have = have.unwrap_or(0);
         let total: u64 = kept.iter().map(|info| info.bytes).sum();
-        if total.saturating_add(bytes.len() as u64) > self.settings.artifact_bytes {
+        let end = piece.offset.saturating_add(bytes.len() as u64);
+        if (total - have).saturating_add(end.max(have)) > self.settings.artifact_bytes {
             return Err(invalid(format!(
                 "a task keeps at most {} bytes of artifacts ([pool] artifact_bytes)",
                 self.settings.artifact_bytes
@@ -114,9 +120,7 @@ impl Pool {
         }
         let key = reference.key();
         let size = if bytes.is_empty() {
-            mine.iter()
-                .find(|info| info.name == piece.name)
-                .map_or(0, |info| info.bytes)
+            have
         } else {
             store
                 .append(key, &piece.name, piece.offset, bytes)
