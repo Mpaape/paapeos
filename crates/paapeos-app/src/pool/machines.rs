@@ -234,7 +234,7 @@ impl Pool {
 
     /// Writes what `change` makes of machine `id`, audited as `action` by
     /// `actor`, reading again on a conflict.
-    async fn change_machine<F>(
+    pub(super) async fn change_machine<F>(
         &self,
         actor: &Principal,
         action: &str,
@@ -750,6 +750,11 @@ impl Pool {
             paapeos_core::pool::validate_packages(report)
                 .map_err(|error| refused(PoolRefusalKind::Invalid, error.to_string()))?;
         }
+        if let Some(report) = &request.maintenance {
+            report
+                .validate()
+                .map_err(|error| refused(PoolRefusalKind::Invalid, error.to_string()))?;
+        }
         let most = limits::TASKS_PER_MACHINE_MAX as usize;
         let interfaces = &request.sample.interfaces;
         if interfaces.len() > paapeos_core::pool::InterfaceAddress::LIMIT
@@ -835,7 +840,12 @@ impl Pool {
                 // fit now. An identical heartbeat does not run the scheduler.
                 self.wants_schedule();
             }
-            self.keep_packages(caller, request.packages.take()).await;
+            let packages = request.packages.take();
+            let reported = packages.is_some();
+            self.keep_packages(caller, packages).await;
+            let maintenance = self
+                .hear_maintenance(caller, request.maintenance.take(), reported)
+                .await;
             return Ok(HeartbeatResponse {
                 renewed: beat
                     .renewed
@@ -848,6 +858,7 @@ impl Pool {
                 timing: self.agent_timing(),
                 upgrade: self.ask_upgrade(&beat.machine, now),
                 wants_packages: self.packages.is_some(),
+                maintenance,
             });
         }
         Err(conflict())

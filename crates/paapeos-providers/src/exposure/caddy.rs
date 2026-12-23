@@ -154,7 +154,7 @@ impl Site {
 /// `dial` as `host:port`; `None` for a socket, a range of ports or a
 /// placeholder. The proxy's own machine is written with its address, when
 /// it is known.
-fn backend(dial: &str, machine: Option<IpAddr>) -> Option<String> {
+pub(super) fn backend(dial: &str, machine: Option<IpAddr>) -> Option<String> {
     let address = match dial.split_once('/') {
         Some((network, rest)) if network.starts_with("tcp") => rest,
         Some(_) => return None,

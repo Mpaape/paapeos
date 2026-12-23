@@ -48,6 +48,7 @@ crate documentation.
 - [Try the television prototype](how-to/try-the-tv-prototype.md): build, open in a browser, pack, sign and install on a Samsung television
 - [Set up personal sections](how-to/set-up-personal-sections.md): finance, health, library and news, with who may see them
 - [Open the household to its people](how-to/open-the-household-to-its-people.md): each member's own messages, photos and decks, the house and the games, with buttons
+- [Play games](how-to/play-games.md): a RomM library with each person's saves, gaming computers woken and streamed with Sunshine and Moonlight, and what is still to be proved
 - [Set up e-mail, push and webhooks](how-to/set-up-communications.md): routes, quiet hours, digests, dead and uncertain deliveries
 - [Set up files](how-to/set-up-files.md): each person's folders and the shared ones, from a folder of the machine or an SMB 3 share, read only
 - [Follow your projects](how-to/follow-your-projects.md): roadmaps, tasks, pull requests and releases read from GitHub, Forgejo or Gitea, with what waits for you on top

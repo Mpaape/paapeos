@@ -29,6 +29,8 @@ read only:
 - the routers of a Traefik outside a cluster (the
   [`traefik`](../reference/adapters.md#traefik) adapter), and the sites of a
   Caddy (the [`caddy`](../reference/adapters.md#caddy) adapter), below;
+- the daemons of [tunnels](#tunnels) outside a cluster, `cloudflared` and
+  frp's client, below;
 - node ports and load balancers of the cluster;
 - a firewall's port forwards and rules ([ADR 28](../adr/0028-network-services.md)).
   A forward to a reverse proxy counts for every service behind it;
@@ -106,6 +108,59 @@ the Caddyfile and publish the port on the machine's loopback only
 (`-p 127.0.0.1:2019:2019`). Every container on the same Docker network can
 then reach the API, so give Caddy's only containers you trust with it, or
 use the site above.
+
+### Tunnels
+
+A tunnel needs no port forward: its daemon calls out, and someone else's
+server takes the visitors in. So a firewall shows nothing, and the daemon
+is what to ask. paapeOS reads it and changes nothing: what a tunnel
+publishes is taken off in the tunnel.
+
+For [`cloudflared`](../reference/adapters.md#cloudflared), give it a
+metrics address paapeOS can reach (`--metrics 192.0.2.30:20241`):
+
+```toml
+[[services]]
+id = "cloudflare-tunnel"
+adapter = "cloudflared"
+url = "http://192.0.2.30:20241"
+```
+
+That server asks nobody to sign in and tells every host name and address
+behind the tunnel: let only paapeOS's machine reach it, and never publish
+it through the tunnel itself.
+
+For [frp](../reference/adapters.md#frp), turn on the web server of the
+client, with a password, in `frpc.toml`:
+
+```toml
+webServer.addr = "192.0.2.30"
+webServer.port = 7400
+webServer.user = "paapeos"
+webServer.password = "a long one"
+```
+
+```toml
+[[services]]
+id = "frp-client"
+adapter = "frp"
+url = "http://192.0.2.30:7400"
+token_file = "/etc/paapeos/frpc-password"
+
+[services.options]
+username = "paapeos"
+```
+
+That web server can rewrite the client's configuration and stop it, and
+sends the password as it is without `webServer.tls`: keep it on a closed
+network.
+
+A tunnel is matched with a service by the host name it answers for, or by
+where it sends: the same address and port as the service's `url`. A daemon
+writes its own machine as `localhost`. paapeOS knows which machine that is
+when `url` has its IP; with the daemon on paapeOS's own machine, or behind
+a name, say it with `machine = "192.0.2.30"` under `[services.options]`.
+In a container, `localhost` is the container's own, not the machine's.
 
 ## 3. Read the Security page
 

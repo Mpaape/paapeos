@@ -479,6 +479,15 @@ fn issued_certificates_say_how_they_stand() {
         issued(Some(NOW + 60 * 86_400), None, Some(true)).state(NOW),
         IssuedState::Fine
     );
+    // One that lasts days, with its renewal still ahead.
+    assert_eq!(
+        issued(Some(NOW + 3 * 86_400), Some(NOW + 86_400), None).state(NOW),
+        IssuedState::Fine
+    );
+    assert_eq!(
+        issued(Some(NOW + 86_400), Some(NOW - 7_200), None).state(NOW),
+        IssuedState::RenewalLate
+    );
     assert_eq!(issued(None, None, None).state(NOW), IssuedState::NotKnown);
 }
 

@@ -24,7 +24,10 @@ trust yet.
 certificates every device already trusts. The challenge is a DNS record,
 so nothing in the house is opened to the internet to obtain them. Their
 names are published in certificate transparency logs, which is a cost
-some owners do not accept for internal names.
+some owners do not accept for internal names. A cluster's certificate
+controller does it; without a cluster paapeOS can, with the adapter `acme`
+([ADR 55](../adr/0055-certificates-and-proxies-outside-a-cluster.md)). It
+then holds the key of that certificate, in files, but of no authority.
 
 **An internal authority** needs nothing public, and needs every device to
 trust it once. That trust is wide: a device that trusts an authority
