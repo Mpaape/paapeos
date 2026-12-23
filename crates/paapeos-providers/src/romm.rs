@@ -17,6 +17,13 @@
 //! `<page>` is the address people open: `url` may be one only this server
 //! reaches, so a link is given only for an address said to be for people.
 //!
+//! What was played last is the same list with `last_played=true`,
+//! `order_by=last_played` and `order_dir=desc`: each game's `rom_user` is
+//! the token's account, and its `last_played` the time. The order is known
+//! since `RomM` 3.10 and the filter since 4.6; an older one ignores a
+//! parameter it does not know, so a page in which no game has a time is
+//! read as "it cannot say", never as an answer.
+//!
 //! A cover is the file `path_cover_small` of `GET /api/roms/{id}` names,
 //! under `/assets/romm/resources/`, where `RomM`'s web server keeps what it
 //! downloaded, as `small.png`. It hands those files to anyone, token or not.
@@ -159,10 +166,33 @@ pub fn parse_roms(page: Option<&str>, body: &Value) -> ProviderResult<(Vec<Game>
                     .map(|page| format!("{}/rom/{id}", base(page)))
                     .filter(|url| is_web_url(url)),
                 has_cover: cover_file(item).is_some(),
+                last_played: item
+                    .get("rom_user")
+                    .and_then(|account| text(account, "last_played")),
             })
         })
         .collect();
     Ok((games, number(body, "total")))
+}
+
+/// Reads the page of the games played last: those with a time, the last one
+/// first.
+///
+/// # Errors
+///
+/// [`ProviderError::Invalid`] when the body has no `items`;
+/// [`ProviderError::Unsupported`] when it has games and none has a time,
+/// which only a server that does not know the filter answers.
+pub fn parse_played(page: Option<&str>, body: &Value) -> ProviderResult<Vec<Game>> {
+    let (mut games, _) = parse_roms(page, body)?;
+    let some = !games.is_empty();
+    games.retain(|game| game.last_played.is_some());
+    if some && games.is_empty() {
+        return Err(ProviderError::Unsupported(format!(
+            "{PROVIDER}: this version does not list what was played last"
+        )));
+    }
+    Ok(games)
 }
 
 #[async_trait]
@@ -260,6 +290,35 @@ impl GameLibrary for Romm {
             total,
             offset: query.offset,
             next_offset: (sent > 0 && (next as u64) < total).then_some(next),
+        })
+    }
+
+    async fn recently_played(&self, limit: usize) -> ProviderResult<Vec<Game>> {
+        let token = secret(&self.token_file, "client API token").await?;
+        let roms = self
+            .client
+            .get(format!(
+                "{}/api/roms?last_played=true&order_by=last_played&order_dir=desc&limit={limit}&offset=0&with_char_index=false&with_provider_metadata=false",
+                self.url
+            ))
+            .bearer_auth(&token);
+        let body = json_capped(roms, PROVIDER, MAX_BODY).await?;
+        let mut games = parse_played(self.page.as_deref(), &body)?;
+        games.truncate(limit);
+        Ok(games)
+    }
+
+    async fn game(&self, id: u64) -> ProviderResult<Game> {
+        let token = secret(&self.token_file, "client API token").await?;
+        let game = self
+            .client
+            .get(format!("{}/api/roms/{id}", self.url))
+            .bearer_auth(&token);
+        let game = json_capped(game, PROVIDER, MAX_BODY).await?;
+        let page = serde_json::json!({ "items": [game] });
+        let (mut games, _) = parse_roms(self.page.as_deref(), &page)?;
+        games.pop().filter(|game| game.id == id).ok_or_else(|| {
+            ProviderError::Invalid(format!("{PROVIDER}: unexpected response, no game"))
         })
     }
 
@@ -421,6 +480,58 @@ mod tests {
             (0, 0, None)
         );
         assert_eq!(fake.seen().len(), 3);
+    }
+
+    #[test]
+    fn what_was_played_last_has_a_time_or_the_server_cannot_say() {
+        let game = |id: u64, at: Value| {
+            json!({"id": id, "name": format!("Game {id}"),
+                   "rom_user": {"id": 1, "user_id": 1, "rom_id": id, "last_played": at}})
+        };
+        let page = |items: Vec<Value>| json!({"total": items.len(), "items": items});
+        // Before the filter came, those never played follow the played.
+        let played = parse_played(
+            None,
+            &page(vec![
+                game(2, json!("2026-12-22T21:00:00Z")),
+                game(1, json!("2026-12-20T21:00:00Z")),
+                game(3, Value::Null),
+            ]),
+        )
+        .unwrap();
+        let read: Vec<_> = played
+            .iter()
+            .map(|game| (game.id, game.last_played.as_deref().unwrap()))
+            .collect();
+        assert_eq!(
+            read,
+            [(2, "2026-12-22T21:00:00Z"), (1, "2026-12-20T21:00:00Z")]
+        );
+        assert_eq!(parse_played(None, &page(Vec::new())).unwrap(), []);
+        // A server that knows neither the order nor the field.
+        for unknown in [game(1, Value::Null), json!({"id": 1, "name": "Game 1"})] {
+            assert!(matches!(
+                parse_played(None, &page(vec![unknown])),
+                Err(ProviderError::Unsupported(_))
+            ));
+        }
+        assert!(parse_played(None, &json!([])).is_err());
+    }
+
+    #[tokio::test]
+    async fn one_game_is_asked_by_its_number() {
+        let game = r#"{"id": 9, "name": "Metroid Fusion", "platform_slug": "gba"}"#;
+        let fake = crate::fake::Fake::start(vec![
+            ("GET /api/roms/9", crate::fake::Reply::json(game)),
+            ("GET /api/roms/8", crate::fake::Reply::json(game)),
+        ])
+        .await;
+        let romm = Romm::new(crate::fake::client(), &fake.url, None, fake.token("rmm_x"))
+            .with_page(Some("https://games.example.org"));
+        let game = romm.game(9).await.unwrap();
+        assert_eq!(game.name, "Metroid Fusion");
+        assert_eq!(game.url.as_deref(), Some("https://games.example.org/rom/9"));
+        assert!(matches!(romm.game(8).await, Err(ProviderError::Invalid(_))));
     }
 
     #[tokio::test]

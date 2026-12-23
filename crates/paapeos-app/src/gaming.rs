@@ -303,8 +303,8 @@ impl Service {
                 "no audit log is configured, so no action is carried out".to_string(),
             ));
         };
-        let known = self.computer(id).is_some()
-            || self.providers.games.iter().any(|one| one.source == id);
+        let known =
+            self.computer(id).is_some() || self.providers.games.iter().any(|one| one.source == id);
         let target = if known {
             id.to_string()
         } else {

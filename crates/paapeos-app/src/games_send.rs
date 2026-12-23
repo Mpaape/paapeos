@@ -53,6 +53,28 @@ pub struct SendRequest {
     pub television: String,
 }
 
+/// How many of the caller's last operations are looked through for one.
+const LATEST_AMONG: usize = 50;
+/// For how long the page of a game tells what became of sending it.
+const TOLD_SECONDS: u64 = 600;
+
+/// One thing to play, and where it may be sent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SendPage {
+    /// The thing.
+    pub what: SentWhat,
+    /// The service id of its library or computer.
+    pub source: String,
+    /// The game's id in the library.
+    pub game: Option<u64>,
+    /// The application's place in the computer's list.
+    pub app: Option<usize>,
+    /// The televisions the reader may send it to.
+    pub televisions: Vec<Television>,
+    /// Where the reader's last sending of it stands, with its sentence.
+    pub latest: Option<(OperationState, String)>,
+}
+
 /// The games waiting for an answer, by the session of their television: one
 /// at a time each. Shared by every view of the service.
 #[derive(Default)]
@@ -240,6 +262,56 @@ impl Service {
                 })
                 .collect(),
         }
+    }
+
+    /// Whether there is a television `asker` may send a game to.
+    pub async fn sends_games(&self, asker: &Asker, from: Option<&str>) -> bool {
+        !self
+            .televisions_for(asker, from)
+            .await
+            .televisions
+            .is_empty()
+    }
+
+    /// What the page of one thing to play shows `asker`, or why there is
+    /// none.
+    ///
+    /// # Errors
+    ///
+    /// The kind of refusal and a sentence.
+    pub async fn game_send_page(
+        &self,
+        asker: &Asker,
+        source: &str,
+        game: Option<u64>,
+        app: Option<usize>,
+    ) -> Result<SendPage, (ErrorKind, String)> {
+        let what = self
+            .sendable(asker, source, game, app)
+            .await
+            .map_err(|(kind, _, why)| (kind, why))?;
+        let televisions = self.televisions_for(asker, None).await.televisions;
+        let now = time::now_unix();
+        let latest = asker.principal().and_then(|who| {
+            self.operations_of(who, LATEST_AMONG)
+                .into_iter()
+                .filter(|one| one.action == crate::actions::catalog::GAMES_SEND)
+                .filter(|one| now.saturating_sub(one.updated_unix) < TOLD_SECONDS)
+                .find(|one| {
+                    let sent = one.result.clone().map(serde_json::from_value);
+                    matches!(sent, Some(Ok(SendRequest { source: of, game: g, app: a, .. }))
+                        if of == source && g == game && a == app)
+                })
+                .and_then(|one| Some((one.state, one.detail?)))
+        });
+        Ok(SendPage {
+            what,
+            source: source.to_string(),
+            game,
+            app,
+            televisions,
+            latest,
+        })
     }
 
     /// What `request` names, read where it is: its name and its address are
@@ -468,7 +540,11 @@ impl Service {
             return Ok(Some(SentView::default()));
         };
         let shown = self.computer(&held.source).is_some()
-            || self.providers.games.iter().any(|one| one.source == held.source);
+            || self
+                .providers
+                .games
+                .iter()
+                .any(|one| one.source == held.source);
         if shown {
             return Ok(Some(SentView {
                 sent: Some(held.game),
