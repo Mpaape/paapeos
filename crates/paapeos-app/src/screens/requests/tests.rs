@@ -152,7 +152,9 @@ impl RequestProvider for Manager {
     }
 }
 
-struct Queue;
+struct Queue {
+    down: bool,
+}
 
 #[async_trait]
 impl DownloadProvider for Queue {
@@ -163,6 +165,9 @@ impl DownloadProvider for Queue {
         Err(ProviderError::Unsupported("none".into()))
     }
     async fn fetching(&self) -> ProviderResult<Vec<Fetching>> {
+        if self.down {
+            return Err(ProviderError::Unreachable("down".into()));
+        }
         let entry = |tmdb: u64, percent, stuck: Option<&str>| Fetching {
             tmdb: Some(tmdb),
             percent: Some(percent),
@@ -178,6 +183,10 @@ impl DownloadProvider for Queue {
 }
 
 fn house(down: bool) -> Arc<Service> {
+    house_with(down, false)
+}
+
+fn house_with(down: bool, queue_down: bool) -> Arc<Service> {
     let providers = Providers {
         media: vec![Sourced::new(
             "cinema",
@@ -189,7 +198,7 @@ fn house(down: bool) -> Arc<Service> {
         )],
         downloads: vec![Sourced::new(
             "films",
-            Arc::new(Queue) as Arc<dyn DownloadProvider>,
+            Arc::new(Queue { down: queue_down }) as Arc<dyn DownloadProvider>,
         )],
         ..Providers::default()
     };
@@ -342,6 +351,37 @@ async fn a_manager_that_did_not_answer_is_named_and_nothing_is_claimed() {
     let (_, screen) = view.media_ask_screen(&tx, Some("film")).await;
     assert_eq!(said(&screen), ["The request search did not answer."]);
     assert_eq!(group(&screen, "In the house").len(), 1);
+}
+
+#[tokio::test]
+async fn a_queue_that_did_not_answer_is_named_and_what_it_holds_stays_unknown() {
+    let i18n = I18n::load().unwrap();
+    let lab = house_with(false, true);
+    let (view, asker) = seen(&lab, "vi", Role::Viewer);
+    let (_, screen) = view.media_requests_screen(&texts(&i18n, &asker)).await;
+    // By its name, not the id it has in the configuration.
+    assert_eq!(said(&screen), ["Films queue did not answer."]);
+    let coming = titled(group(&screen, "On their way"), "Coming");
+    assert_eq!(coming.subtitle.as_deref(), Some("Approved"));
+    assert_eq!(coming.lines[0], "The download program did not answer.");
+}
+
+#[tokio::test]
+async fn without_a_request_manager_whoever_keeps_the_lab_reads_what_to_add() {
+    let i18n = I18n::load().unwrap();
+    let lab = Arc::new(Service::new(
+        Providers::default(),
+        Vec::new(),
+        Duration::from_secs(5),
+    ));
+    for (role, told) in [(Role::Operator, true), (Role::Member, false)] {
+        let (view, asker) = seen(&lab, "vi", role);
+        let (_, screen) = view.media_requests_screen(&texts(&i18n, &asker)).await;
+        let Some(Block::Notice { tone, .. }) = screen.blocks.last() else {
+            panic!("{screen:?}");
+        };
+        assert_eq!(*tone == Tone::NotConfigured, told, "{role:?}: {screen:?}");
+    }
 }
 
 /// The last cell of each title of the table of what can be asked for.
