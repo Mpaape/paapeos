@@ -110,7 +110,7 @@ fn following(path: &str, post: bool, told: &Told) -> Option<String> {
         "/api/v1/media/requests" => {
             house::followed(told.requests.fetch_add(1, Ordering::SeqCst) >= 2)
         }
-        "/api/v1/media/requests/search" => house::search(),
+        "/api/v1/media/search" => house::everywhere(),
         "/api/v1/media/catalog/films/title/luas-2-5" => house::episode(),
         "/api/v1/media/subtitles" => house::subtitles(told.asked_subtitle.load(Ordering::SeqCst)),
         "/api/v1/media/subtitles/subs" if post => {
@@ -937,13 +937,19 @@ fn signing_out_of_a_house_that_does_not_answer(
     browser.on("item-3-0");
     browser.press(ENTER);
     browser.press(ENTER);
+    for row in 4..11 {
+        browser.go(DOWN, &format!("item-{row}-0"));
+    }
+    browser.press(ENTER);
     browser.wait_for("that nobody can be asked", |document| {
         document.contains("Titles cannot be asked for in this house yet.")
     });
     browser.homely();
     let written = "document.getElementById('request-query').value";
     assert_eq!(browser.evaluate(written), "aa");
-    browser.go(UP, "item-2-0");
+    for row in (2..10).rev() {
+        browser.go(UP, &format!("item-{row}-0"));
+    }
     browser.go(UP, "item-0-1");
 
     // Signing out where the server does not end the session: the television
@@ -1742,20 +1748,24 @@ fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
     browser.go(RIGHT, "item-5-1");
     browser.go(RIGHT, "item-5-2");
     browser.press(ENTER);
-    browser.wait_for("the answers", |document| {
-        document.contains("The TV tells you when it arrives.")
-    });
+    // Writing does not search: the key under the letters does.
     assert_eq!(
         browser.evaluate("document.getElementById('request-query').value"),
         "co"
     );
-    for column in 3..6 {
-        browser.go(RIGHT, &format!("item-5-{column}"));
+    assert!(!browser.document().contains("In the house</h2>"));
+    for row in 6..11 {
+        browser.press(DOWN);
+        browser.on(&format!("item-{row}-0"));
     }
-    browser.go(RIGHT, "item-10-0");
+    browser.press(ENTER);
+    browser.wait_for("the answers", |document| {
+        document.contains("The request includes every season.")
+    });
+    // The first of them takes the focus.
+    browser.on("item-11-0");
     browser.homely();
     browser.shot("tv-search-answers.png");
-    browser.go(DOWN, "item-11-0");
     // What the house has opens on its own page.
     browser.press(ENTER);
     browser.wait_for("the page of a title found in the house", |document| {
@@ -1766,9 +1776,7 @@ fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
         document.contains(r#"data-place="search""#)
     });
     browser.on("item-11-0");
-    browser.go(UP, "item-10-0");
-    browser.go(LEFT, "item-5-5");
-    browser.go(RIGHT, "item-10-0");
+    browser.go(DOWN, "item-12-0");
     browser.press(ENTER);
     let confirm = browser.wait_for("the confirmation", |document| {
         document.contains("Request all seasons")
@@ -1776,9 +1784,9 @@ fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
     assert!(confirm.contains("Cancel</h3>"), "{confirm}");
     browser.press(RETURN);
     browser.wait_for("the answers again", |document| {
-        document.contains("The TV tells you when it arrives.")
+        document.contains("The request includes every season.")
     });
-    browser.on("item-10-0");
+    browser.on("item-12-0");
 }
 
 #[test]

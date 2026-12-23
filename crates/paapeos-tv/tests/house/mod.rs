@@ -205,7 +205,16 @@ pub fn subtitles(found: bool) -> String {
     .to_string()
 }
 
-/// What a search for a title answers.
+/// What one search over the whole house answers: what it has, and what can
+/// be asked for.
+pub fn everywhere() -> String {
+    let ask: Value = serde_json::from_str(&search()).expect("what can be asked for");
+    json!({"house": [{"source": "films", "name": "Films", "items": series(), "error": null}],
+           "ask": ask})
+    .to_string()
+}
+
+/// What a search for a title to ask for answers.
 pub fn search() -> String {
     let entry = |id: u64, title: &str, state: &str| {
         json!({"id": id, "kind": "tv", "title": title, "year": "2026", "state": state,

@@ -475,7 +475,6 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         Shape::Letters => "letter",
         Shape::Words => "letter wide",
         Shape::Best => "best",
-        Shape::Similar => "similar",
         Shape::Game => "game",
         Shape::Computer => "computer",
     };
@@ -490,7 +489,6 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         Shape::Field => "band row keys input",
         Shape::Letters | Shape::Words => "band row keys",
         Shape::Best => "band row found",
-        Shape::Similar => "band row alike",
         Shape::Computer => "band row computers",
         _ => "band row",
     };
@@ -512,7 +510,7 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
             },
             item_id(at)
         );
-        if matches!(part.shape, Shape::Request | Shape::Best | Shape::Similar) {
+        if matches!(part.shape, Shape::Request | Shape::Best) {
             card_html(out, at, part.shape, item);
         } else if part.shape == Shape::Game {
             art_html(out, at, item);
@@ -552,11 +550,6 @@ fn card_html(out: &mut String, at: Position, shape: Shape, item: &Item) {
     let empty = Standing::default();
     let standing = item.standing.as_deref().unwrap_or(&empty);
     let subtitle = item.subtitle.as_deref().unwrap_or("");
-    if shape == Shape::Similar {
-        art_html(out, at, item);
-        tag(out, "p", "subtitle", subtitle);
-        return;
-    }
     if shape == Shape::Request {
         art_html(out, at, item);
     }

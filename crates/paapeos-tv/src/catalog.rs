@@ -436,7 +436,7 @@ impl Title {
     }
 
     /// A tile with its poster: a film's year, what is left of a series.
-    fn cover(&self, source: &str, tr: Tr) -> Item {
+    pub(crate) fn cover(&self, source: &str, tr: Tr) -> Item {
         let year = self.year.map(|year| year.to_string());
         let left = self
             .unwatched

@@ -228,6 +228,8 @@ enum Act {
     Retry,
     /// The field of the search, to be written in.
     Search,
+    /// Search for what is written.
+    Results,
     /// A letter of the search, or what takes some away.
     Write(Leads),
     /// A subtitle to ask of a manager, in a language.
@@ -689,7 +691,7 @@ impl App {
                 bottom,
                 view.client_height(),
                 view.client_width() / 20,
-                bands.offset_height(),
+                bands.offset_height().max(bottom),
             )
         };
         let _ = bands
@@ -742,6 +744,7 @@ impl App {
             }),
             Leads::Season { source, item } => Act::Season(source.clone(), item.clone()),
             Leads::Search => Act::Search,
+            Leads::Results => Act::Results,
             write @ (Leads::Type(_) | Leads::Erase | Leads::Clear) => Act::Write(write.clone()),
             Leads::Subtitle { source, language } => Act::Subtitle(source.clone(), language.clone()),
             Leads::Back => Act::Back,
@@ -1572,6 +1575,7 @@ fn activate(at: Position) {
         }
         Some(Act::Back) => back(),
         Some(Act::Search) => requests::edit(),
+        Some(Act::Results) => requests::see_results(),
         Some(Act::Write(key)) => requests::write(&key),
         Some(Act::Subtitle(source, language)) => follow::ask_subtitle(source, language),
         Some(Act::Request(request)) => requests::submit(request),

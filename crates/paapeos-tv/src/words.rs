@@ -107,9 +107,6 @@ table! {
     permission_required: "Permission required", "Hace falta permiso", "Sem permissão para pedir";
     unavailable: "Unavailable", "No disponible", "Indisponível";
     request: "Request", "Pedir", "Pedir";
-    the_tv_tells_you_when_it: "The TV tells you when it arrives.", "La TV te avisa cuando llegue.", "A TV avisa quando chegar.";
-    similar: "Similar", "Parecidos", "Parecidos";
-    no_results: "No results", "Sin resultados", "Sem resultados";
     check_the_title_or_the_request: "Check the title or the request service.", "Revisa el título o el servicio de pedidos.", "Confira o nome ou o serviço de pedidos.";
     space: "Space", "Espacio", "Espaço";
     delete: "Delete", "Borrar", "Apagar";
@@ -311,6 +308,14 @@ table! {
     open_address_and_type: "On a phone where you use paapeOS, open {address} and type this code.", "En un teléfono donde uses paapeOS, abre {address} y escribe este código.", "Em um celular em que você usa o paapeOS, abra {address} e digite este código.";
     code_lasts_minutes: "The code lasts {n} min.", "El código vale {n} min.", "O código vale por {n} min.";
     sign_in_to_ask: "Titles are asked for by somebody signed in: see This television.", "Solo quien entró puede pedir títulos: mira en Esta TV.", "Só quem entrou pode pedir títulos: veja em Esta TV.";
+    to_ask_for: "To ask for", "Para pedir", "Para pedir";
+    see_the_results: "See the results", "Ver resultados", "Ver resultados";
+    every_season_is_asked: "The request includes every season. Follow it in Requests.", "El pedido incluye todas las temporadas. Síguelo en Pedidos.", "O pedido inclui todas as temporadas. Acompanhe em Pedidos.";
+    follow_it_in_requests: "Follow it in Requests.", "Síguelo en Pedidos.", "Acompanhe em Pedidos.";
+    you_cannot_ask_here: "You cannot ask for titles here. Speak to whoever looks after the house.", "Aquí no puedes pedir títulos. Habla con quien cuida la casa.", "Você não pode pedir títulos aqui. Fale com quem cuida da casa.";
+    you_may_not_ask: "You are not allowed to ask for titles here.", "No tienes permiso para pedir títulos aquí.", "Você não tem permissão para pedir títulos aqui.";
+    wait_and_ask_again: "Wait a moment and ask again.", "Espera un momento y pide de nuevo.", "Espere um momento e peça de novo.";
+    nothing_with_that_name: "We found nothing with that name.", "No encontramos nada con ese nombre.", "Não achamos nada com esse nome.";
 }
 
 /// The sentences of a language.
