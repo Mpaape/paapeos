@@ -260,7 +260,10 @@ fn attributes(digest: Vec<u8>, now: u64) -> der::Result<Attributes> {
     SetOfVec::try_from(vec![
         one(CONTENT_TYPE, Any::encode_from(&DATA)?)?,
         one(SIGNING_TIME, Any::encode_from(&at)?)?,
-        one(MESSAGE_DIGEST, Any::encode_from(&OctetString::new(digest)?)?)?,
+        one(
+            MESSAGE_DIGEST,
+            Any::encode_from(&OctetString::new(digest)?)?,
+        )?,
     ])
 }
 

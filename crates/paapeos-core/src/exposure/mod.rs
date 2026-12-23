@@ -315,8 +315,12 @@ impl Settings {
     /// A sentence naming the key at fault.
     pub fn validate(&self) -> Result<(), String> {
         match (&self.profile_certificate, &self.profile_key) {
-            (Some(_), None) => Err("exposure.profile_certificate needs exposure.profile_key".into()),
-            (None, Some(_)) => Err("exposure.profile_key needs exposure.profile_certificate".into()),
+            (Some(_), None) => {
+                Err("exposure.profile_certificate needs exposure.profile_key".into())
+            }
+            (None, Some(_)) => {
+                Err("exposure.profile_key needs exposure.profile_certificate".into())
+            }
             _ => Ok(()),
         }
     }

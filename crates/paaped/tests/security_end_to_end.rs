@@ -573,3 +573,92 @@ async fn a_proxy_whose_allow_list_paapeos_cannot_write_is_refused() {
     assert_eq!(refused_with(&house).await, "proxy_not_supported");
     assert!(house.cluster.writes.lock().unwrap().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_profile_is_served_signed_and_unsigned_when_it_cannot_be() {
+    let (house, der) = authority();
+    let files = TempDir::new("security-profile");
+    let path = |name: &str| files.path().join(name);
+    // A certificate for the signature, from an authority of its own.
+    let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+    params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    let key = rcgen::KeyPair::generate().unwrap();
+    let issuer = rcgen::CertifiedIssuer::self_signed(params, key).unwrap();
+    let key = rcgen::KeyPair::generate().unwrap();
+    let mut params = rcgen::CertificateParams::new(vec!["home.example.org".into()]).unwrap();
+    params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "Who signs");
+    let signer = params.signed_by(&key, &issuer).unwrap();
+    let secret = key.serialize_pem();
+    std::fs::write(path("house.pem"), house).unwrap();
+    std::fs::write(path("signer.pem"), signer.pem()).unwrap();
+    std::fs::write(path("signer.key"), &secret).unwrap();
+    let file = |name: &str| toml_string(&path(name).display().to_string());
+    let lab = Lab::start_with(
+        "security-profile",
+        LabOptions {
+            extra: format!(
+                r#"
+[[services]]
+id = "house-ca"
+adapter = "certificate-files"
+[services.options]
+authority_file = {}
+
+[exposure]
+profile_certificate = {}
+profile_key = {}
+"#,
+                file("house.pem"),
+                file("signer.pem"),
+                file("signer.key")
+            ),
+            ..LabOptions::default()
+        },
+    )
+    .await;
+
+    let web = reqwest::Client::new();
+    let get = async |path: &str| {
+        let answer = web
+            .get(format!("{}{path}", lab.url()))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), 200);
+        assert!(
+            path != "/trust/house.mobileconfig"
+                || answer.headers()["content-type"] == "application/x-apple-aspen-config"
+        );
+        answer.bytes().await.unwrap().to_vec()
+    };
+    let holds = |bytes: &[u8], part: &[u8]| bytes.windows(part.len()).any(|w| w == part);
+
+    // Signed: DER with the whole profile inside and the signer's
+    // certificate beside it.
+    let signed = get("/trust/house.mobileconfig").await;
+    assert_eq!(signed[0], 0x30);
+    let print = fingerprint(&der);
+    assert!(holds(&signed, b"com.apple.security.root"));
+    assert!(holds(&signed, print.as_bytes()));
+    assert!(holds(&signed, signer.der()));
+    let page = String::from_utf8(get("/trust").await).unwrap();
+    assert!(page.contains("Who signs") && page.contains(&print));
+    let view = lab.viewer.security().await.unwrap();
+    let by = view.certificates.profile.ready().unwrap();
+    assert!(by.subject.contains("Who signs"));
+    let said = serde_json::to_string(&view).unwrap();
+
+    // The key is another one's from now on: the profile alone, which is what
+    // was inside, and the key nowhere.
+    let other = rcgen::KeyPair::generate().unwrap().serialize_pem();
+    std::fs::write(path("signer.key"), &other).unwrap();
+    let plain = get("/trust/house.mobileconfig").await;
+    assert!(plain.starts_with(b"<?xml"));
+    assert!(holds(&signed, &plain));
+    for key in [&secret, &other] {
+        let line = key.lines().nth(1).unwrap();
+        assert!(!page.contains(line) && !said.contains(line));
+    }
+}

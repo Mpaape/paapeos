@@ -3639,6 +3639,7 @@ dependencies = [
  "rcgen",
  "reqwest",
  "roxmltree",
+ "rsa",
  "rustls",
  "rustls-pki-types",
  "serde",
@@ -4511,6 +4512,7 @@ dependencies = [
  "rand_core",
  "sha2",
  "signature",
+ "spki",
  "zeroize",
 ]
 

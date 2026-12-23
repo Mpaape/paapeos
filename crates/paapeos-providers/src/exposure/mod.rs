@@ -15,4 +15,4 @@ pub mod traefik;
 pub mod x509;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
