@@ -545,6 +545,7 @@ Overseerr, Jellyseerr or Seerr. `token_file` holds the API key (Settings → Gen
 |---|---|
 | Reads | `GET /api/v1/request/count` (how many are pending) and `GET /api/v1/request?take=20&filter=pending&sort=added` |
 | Titles | A request names its media by TMDB id; each title is asked once (`GET /api/v1/movie/{id}` or `/api/v1/tv/{id}`) and kept in memory |
+| Pictures | A poster or a backdrop of a title that was found or asked for, read from the server's own image proxy (`GET /imageproxy/t/p/{size}/{file}`, or `/imageproxy/tmdb/t/p/{size}/{file}`) and never from the site it comes from. Overseerr has it since 1.31.0 and Jellyseerr since 1.3.0. Since Seerr 3.5.2 it works only with **Enable Image Caching** on (Settings → General). Without it a title is shown without a picture |
 | People | Only the display name or user name of who asked is kept; e-mail addresses are not |
 
 ## prowlarr

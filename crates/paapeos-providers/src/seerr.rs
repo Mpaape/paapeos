@@ -4,10 +4,19 @@
 //!
 //! A request names its media by TMDB id only, so each title is asked once
 //! (`GET /api/v1/movie/{id}` or `/api/v1/tv/{id}`) and kept in memory.
+//!
+//! The picture of a title comes from the server's own image proxy, never from
+//! the site the server takes it from: `/imageproxy/t/p/{size}/{file}` since
+//! Overseerr 1.31.0 and Jellyseerr 1.3.0, `/imageproxy/tmdb/t/p/{size}/{file}`
+//! since Jellyseerr 2.6.0 and in every Seerr. Since Seerr 3.5.2 the proxy
+//! answers `404` until "Enable Image Caching" is on in its settings.
 
-use crate::http::{base, expect, json, secret, text};
+use crate::http::{answer, base, capped_body, expect, json, secret, status_error, text};
 use async_trait::async_trait;
 use futures::future::join_all;
+use paapeos_core::media_catalog::{
+    picture_type, Picture, PictureKind, PICTURE_MAX, PICTURE_WIDTHS,
+};
 use paapeos_core::media_requests::{Availability, Kind, Match, Progress, Tracked};
 use paapeos_core::model::{MediaRequest, Requests};
 use paapeos_core::ports::{ProviderError, ProviderResult, RequestProvider};
@@ -15,6 +24,8 @@ use reqwest::Client;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
 /// Requests read.
@@ -23,6 +34,21 @@ const TAKE: &str = "20";
 const FOLLOWED: &str = "50";
 /// Titles kept in memory before the cache starts over.
 const TITLE_CACHE: usize = 1000;
+/// How long a title without a poster is taken as having none: one that is
+/// not out yet gets it later.
+const NO_POSTER: Duration = Duration::from_secs(3600);
+
+/// What is kept of a title.
+#[derive(Clone)]
+struct Known {
+    title: String,
+    /// Release year, empty if unknown.
+    year: String,
+    /// The files of its pictures, as the server names them.
+    poster: Option<String>,
+    backdrop: Option<String>,
+    read: Instant,
+}
 
 /// A request server.
 pub struct Seerr {
@@ -32,8 +58,10 @@ pub struct Seerr {
     key_file: PathBuf,
     request_id: Option<String>,
     submission: Mutex<()>,
-    /// Name and release year.
-    titles: Mutex<HashMap<(String, u64), (String, String)>>,
+    titles: Mutex<HashMap<(Kind, u64), Known>>,
+    /// Whether the image proxy names the site before the file, as it last
+    /// answered.
+    names_site: AtomicBool,
 }
 
 impl Seerr {
@@ -47,6 +75,7 @@ impl Seerr {
             request_id: None,
             submission: Mutex::new(()),
             titles: Mutex::new(HashMap::new()),
+            names_site: AtomicBool::new(false),
         }
     }
 
@@ -64,31 +93,121 @@ impl Seerr {
         json(request, "seerr").await
     }
 
-    /// The title and release year of a film or series, asked once.
-    async fn title(&self, key: &str, kind: &str, id: u64) -> Option<(String, String)> {
-        // The kind comes from the server and ends up in a path: only these two.
-        if !matches!(kind, "movie" | "tv") {
-            return None;
+    /// What the server says of a film or series, asked once.
+    async fn title(&self, key: &str, kind: Kind, id: u64) -> ProviderResult<Known> {
+        if let Some(known) = self.titles.lock().await.get(&(kind, id)) {
+            if known.poster.is_some() || known.read.elapsed() < NO_POSTER {
+                return Ok(known.clone());
+            }
         }
-        if let Some(title) = self.titles.lock().await.get(&(kind.to_string(), id)) {
-            return Some(title.clone());
-        }
-        let body = self
-            .get(key, &format!("/api/v1/{kind}/{id}"), &[])
-            .await
-            .ok()?;
-        let date = if kind == "movie" {
-            "releaseDate"
-        } else {
-            "firstAirDate"
-        };
-        let title = (parse_title(&body)?, year(&body[date]));
+        let path = format!("/api/v1/{}/{id}", path_of(kind));
+        let known = known(kind, &self.get(key, &path, &[]).await?)
+            .ok_or_else(|| ProviderError::Invalid("seerr: a title without a name".into()))?;
+        self.keep(kind, id, known.clone()).await;
+        Ok(known)
+    }
+
+    async fn keep(&self, kind: Kind, id: u64, known: Known) {
         let mut titles = self.titles.lock().await;
         if titles.len() >= TITLE_CACHE {
             titles.clear();
         }
-        titles.insert((kind.to_string(), id), title.clone());
-        Some(title)
+        titles.insert((kind, id), known);
+    }
+
+    /// The file of a picture, from the server's image proxy. It takes no key,
+    /// so none is sent.
+    async fn proxied(&self, size: &str, file: &str) -> ProviderResult<Picture> {
+        let first = self.names_site.load(Ordering::Relaxed);
+        for names_site in [first, !first] {
+            let site = if names_site { "/tmdb" } else { "" };
+            let url = format!("{}/imageproxy{site}/t/p/{size}{file}", self.url);
+            let response = answer(self.client.get(url), "seerr").await?;
+            let status = response.status();
+            if status.is_server_error() || matches!(status.as_u16(), 408 | 429) {
+                return Err(status_error("seerr", status.as_u16()));
+            }
+            let content_type = response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|header| header.to_str().ok())
+                .and_then(proxied_type);
+            // The other name, or no proxy at all, which may also answer the
+            // page of the application.
+            let Some(content_type) = content_type.filter(|_| status.is_success()) else {
+                continue;
+            };
+            self.names_site.store(names_site, Ordering::Relaxed);
+            return Ok(Picture {
+                content_type: content_type.to_owned(),
+                bytes: capped_body(response, "seerr", PICTURE_MAX).await?,
+            });
+        }
+        Err(ProviderError::Unsupported(
+            "seerr: its image proxy serves no pictures".into(),
+        ))
+    }
+}
+
+/// How a kind is written in a path.
+fn path_of(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Movie => "movie",
+        Kind::Tv => "tv",
+    }
+}
+
+/// What a search result or the details of a title say of it.
+fn known(kind: Kind, body: &Value) -> Option<Known> {
+    let date = match kind {
+        Kind::Movie => "releaseDate",
+        Kind::Tv => "firstAirDate",
+    };
+    let file = |pointer| text(body, pointer).filter(|file| safe_picture(file));
+    Some(Known {
+        title: parse_title(body)?,
+        year: year(&body[date]),
+        poster: file("/posterPath"),
+        backdrop: file("/backdropPath"),
+        read: Instant::now(),
+    })
+}
+
+/// One file name under `/` and nothing else: no other place, no query, no
+/// escape, no climbing.
+fn safe_picture(file: &str) -> bool {
+    file.strip_prefix('/').is_some_and(|name| {
+        name.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && !name.contains("..")
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    })
+}
+
+/// The media type of a proxied picture. The proxy makes it of the file's
+/// extension, so a JPEG may be `image/jpg`.
+fn proxied_type(content_type: &str) -> Option<&'static str> {
+    if content_type.eq_ignore_ascii_case("image/jpg") {
+        return Some("image/jpeg");
+    }
+    picture_type(content_type)
+}
+
+/// The smallest size the proxied site offers that fills `width`, or its
+/// largest one below the original.
+fn size_of(picture: PictureKind, width: u32) -> Option<&'static str> {
+    if !PICTURE_WIDTHS.contains(&width) {
+        return None;
+    }
+    match (picture, width) {
+        (PictureKind::Poster, ..=185) => Some("w185"),
+        (PictureKind::Poster, ..=342) => Some("w342"),
+        (PictureKind::Poster, ..=500) => Some("w500"),
+        (PictureKind::Poster, _) | (PictureKind::Backdrop, 301..=780) => Some("w780"),
+        (PictureKind::Backdrop, ..=300) => Some("w300"),
+        (PictureKind::Backdrop, _) => Some("w1280"),
+        (PictureKind::Still, _) => None,
     }
 }
 
@@ -120,7 +239,40 @@ impl RequestProvider for Seerr {
         let results = found["results"]
             .as_array()
             .ok_or_else(|| ProviderError::Invalid("invalid search results".into()))?;
-        Ok(results.iter().filter_map(search_item).take(20).collect())
+        let mut matches = Vec::new();
+        for item in results {
+            let Some(found) = search_item(item) else {
+                continue;
+            };
+            // Its picture is then known without asking for the title.
+            if let Some(known) = known(found.kind, item) {
+                self.keep(found.kind, found.id, known).await;
+            }
+            matches.push(found);
+            if matches.len() == 20 {
+                break;
+            }
+        }
+        Ok(matches)
+    }
+
+    async fn wanted_picture(
+        &self,
+        kind: Kind,
+        id: u64,
+        picture: PictureKind,
+        width: u32,
+    ) -> ProviderResult<Picture> {
+        let missing = || ProviderError::NotFound("seerr: no such picture".into());
+        let size = size_of(picture, width).ok_or_else(missing)?;
+        let key = secret(&self.key_file, "API key").await?;
+        let known = self.title(&key, kind, id).await?;
+        let file = match picture {
+            PictureKind::Poster => known.poster,
+            PictureKind::Backdrop => known.backdrop,
+            PictureKind::Still => None,
+        };
+        self.proxied(size, &file.ok_or_else(missing)?).await
     }
 
     async fn request_title(&self, kind: Kind, id: u64) -> ProviderResult<Availability> {
@@ -128,11 +280,8 @@ impl RequestProvider for Seerr {
         // cannot both observe the title missing before the first POST.
         let _guard = self.submission.lock().await;
         let key = secret(&self.key_file, "API key").await?;
-        let path = match kind {
-            Kind::Movie => "movie",
-            Kind::Tv => "tv",
-        };
-        let details = self.get(&key, &format!("/api/v1/{path}/{id}"), &[]).await?;
+        let path = format!("/api/v1/{}/{id}", path_of(kind));
+        let details = self.get(&key, &path, &[]).await?;
         if details["id"].as_u64() != Some(id) || parse_title(&details).is_none() {
             return Err(ProviderError::Invalid("unrecognised title".into()));
         }
@@ -157,14 +306,7 @@ impl RequestProvider for Seerr {
 
     async fn title_name(&self, kind: Kind, id: u64) -> ProviderResult<String> {
         let key = secret(&self.key_file, "API key").await?;
-        let kind = match kind {
-            Kind::Movie => "movie",
-            Kind::Tv => "tv",
-        };
-        self.title(&key, kind, id)
-            .await
-            .map(|(title, _)| title)
-            .ok_or_else(|| ProviderError::Invalid("unrecognised title".into()))
+        Ok(self.title(&key, kind, id).await?.title)
     }
 
     async fn requests(&self) -> ProviderResult<Requests> {
@@ -186,12 +328,17 @@ impl RequestProvider for Seerr {
         let found = parse_requests(&list)?;
         let key = key.as_str();
         let items = join_all(found.into_iter().map(|found| async move {
-            let title = match found.tmdb_id {
-                Some(id) => self.title(key, &found.request.kind, id).await,
-                None => None,
+            let kind = match found.request.kind.as_str() {
+                "movie" => Some(Kind::Movie),
+                "tv" => Some(Kind::Tv),
+                _ => None,
+            };
+            let title = match (kind, found.tmdb_id) {
+                (Some(kind), Some(id)) => self.title(key, kind, id).await.ok(),
+                _ => None,
             };
             MediaRequest {
-                title: title.map_or(found.request.title, |(title, _)| title),
+                title: title.map_or(found.request.title, |known| known.title),
                 ..found.request
             }
         }))
@@ -213,13 +360,10 @@ impl RequestProvider for Seerr {
         let key = key.as_str();
         Ok(
             join_all(parse_tracked(&list)?.into_iter().map(|mut found| async {
-                let kind = match found.kind {
-                    Kind::Movie => "movie",
-                    Kind::Tv => "tv",
-                };
                 if let Some(id) = found.tmdb {
-                    if let Some((title, year)) = self.title(key, kind, id).await {
-                        (found.title, found.year) = (title, year);
+                    if let Ok(known) = self.title(key, found.kind, id).await {
+                        found.poster = known.poster.is_some();
+                        (found.title, found.year) = (known.title, known.year);
                     }
                 }
                 found
@@ -266,12 +410,12 @@ fn availability(item: &Value) -> Option<Availability> {
 }
 
 fn search_item(item: &Value) -> Option<Match> {
-    let (kind, date) = match item["mediaType"].as_str()? {
-        "movie" => (Kind::Movie, "releaseDate"),
-        "tv" => (Kind::Tv, "firstAirDate"),
+    let kind = match item["mediaType"].as_str()? {
+        "movie" => Kind::Movie,
+        "tv" => Kind::Tv,
         _ => return None,
     };
-    let year = year(&item[date]);
+    let known = known(kind, item)?;
     let id = item["id"].as_u64().filter(|id| *id > 0)?;
     // A result's id is its id on TMDB; only a series has one on TVDB, and
     // only once the manager has taken it in.
@@ -281,8 +425,8 @@ fn search_item(item: &Value) -> Option<Match> {
     Some(Match {
         id,
         kind,
-        title: parse_title(item)?,
-        year,
+        title: known.title,
+        year: known.year,
         summary: item["overview"]
             .as_str()
             .unwrap_or_default()
@@ -293,6 +437,8 @@ fn search_item(item: &Value) -> Option<Match> {
         tmdb: Some(id),
         tvdb,
         open: None,
+        poster: known.poster.is_some(),
+        picture: None,
     })
 }
 
@@ -396,6 +542,7 @@ pub fn parse_tracked(body: &Value) -> ProviderResult<Vec<Tracked>> {
                     .or_else(|| text(item, "/requestedBy/username"))
                     .filter(|name| !name.is_empty() && !name.contains('@')),
                 asked_at: text(item, "/createdAt"),
+                poster: false,
             })
         })
         .collect())
@@ -406,6 +553,10 @@ pub fn parse_tracked(body: &Value) -> ProviderResult<Vec<Tracked>> {
 pub fn parse_title(body: &Value) -> Option<String> {
     text(body, "/title").or_else(|| text(body, "/name"))
 }
+
+#[cfg(test)]
+#[path = "seerr/pictures_tests.rs"]
+mod pictures_tests;
 
 #[cfg(test)]
 mod tests {
@@ -477,6 +628,10 @@ mod tests {
             ]
         );
         assert!(found.iter().all(|one| one.open.is_none()));
+        // The last one has none, and the address is the application's to give.
+        let posters: Vec<_> = found.iter().map(|one| one.poster).collect();
+        assert_eq!(posters, [true, true, false]);
+        assert!(found.iter().all(|one| one.picture.is_none()));
     }
 
     #[test]
@@ -579,6 +734,7 @@ mod tests {
         assert_eq!(found[0].year, "2011");
         assert_eq!(found[1].title, "A Requested Film");
         assert_eq!(found[1].year, "1999");
+        assert!(found[1].poster && !found[2].poster);
         // A title the server does not answer for keeps its number.
         assert_eq!(
             (found[2].title.as_str(), found[2].year.as_str()),

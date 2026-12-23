@@ -483,6 +483,7 @@ impl Service {
         Service {
             providers: visible.providers(&root.providers),
             pictures: root.pictures.clone(),
+            wanted: root.wanted.clone(),
             services: visible.registry(&root.services),
             declared_apps: open,
             declared_agents,

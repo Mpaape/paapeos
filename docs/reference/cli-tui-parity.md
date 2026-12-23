@@ -288,6 +288,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/media/requests` | `paapeos call media_requests` | Gap | the television and the shell have their own screens; a command follows the requests |
 | `GET` | `/api/v1/media/search` | `paapeos call media_find` | Gap | the television and the shell have their own screens; a command finds what the house has and what can be asked for |
 | `POST` | `/api/v1/media/requests/{source}` | `paapeos actions run media_request` | Gap | the television and the shell have their own screens; a command asks for a title |
+| `GET` | `/api/v1/media/requests/{source}/picture/{item}` | — | Gap | the television request screen |
 | `GET` | `/api/v1/media/catalog` | — | Gap | the television catalogue and native media decoder |
 | `GET` | `/api/v1/media/home` | `paapeos call media_title` | Gap | the television and the shell have their own screens; a command reads the shelves |
 | `GET` | `/api/v1/media/catalog/{source}/titles/{library}` | — | Gap | the television catalogue and native media decoder |
