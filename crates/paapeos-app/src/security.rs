@@ -865,7 +865,7 @@ impl Service {
                     actor,
                     APPLY_ACTION,
                     &target_text,
-                    AuditOutcome::Refused(refusal.slug().to_string()),
+                    AuditOutcome::Refused(crate::actions::refused_reach(refusal, "en")),
                 ),
                 "the refusal",
             )

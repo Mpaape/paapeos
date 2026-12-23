@@ -722,6 +722,11 @@ async fn a_proxy_that_does_not_answer_refuses_an_apply_and_a_firewall_does_not()
         assert_eq!(answer.outcome, routes_not_known());
         assert!(answer.plan.changes.is_empty(), "no plan was asked for");
     }
+    let audited = actions(&proxies.store).await;
+    assert!(
+        audited.len() == 2 && audited[0].contains("Not every way into this service is known"),
+        "{audited:?}"
+    );
     assert!(proxies.enforcer.calls.lock().unwrap().is_empty());
 
     let mut firewall = lab(true, route(Some(true), None), Arc::default(), false);

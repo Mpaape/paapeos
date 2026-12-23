@@ -39,6 +39,7 @@ mod updates;
 
 pub use operations::{Begun, Operations};
 pub use security_calls::confirmed;
+pub(crate) use security_calls::refused_reach;
 pub(crate) use tagging::current as operation_now;
 pub use tagging::{tagged, within};
 

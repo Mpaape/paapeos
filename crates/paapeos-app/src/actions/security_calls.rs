@@ -71,9 +71,9 @@ fn days(value: Option<&Value>) -> Result<Option<u64>, ErrorBody> {
     }
 }
 
-/// Why a reach is refused, in the language of the tag `lang`. A name in it
-/// may be one a proxy gave.
-fn why(refusal: &Refusal, lang: &str) -> String {
+/// Why a reach is refused, in the language of the tag `lang`; the audit log
+/// is in English. A name in it may be one a proxy gave.
+pub(crate) fn refused_reach(refusal: &Refusal, lang: &str) -> String {
     let lang = Lang::parse(lang).unwrap_or(Lang::En);
     TEXTS.as_ref().map_or_else(
         || refusal.slug().to_string(),
@@ -170,7 +170,7 @@ impl Service {
                         succeeded(Some(would_write(&answer.plan, lang)), result)
                     }
                     ApplyOutcome::Refused { refusal } => Err(Refused {
-                        body: ErrorBody::new(ErrorKind::Invalid, why(refusal, lang))
+                        body: ErrorBody::new(ErrorKind::Invalid, refused_reach(refusal, lang))
                             .needs("service"),
                         result,
                     }),
@@ -230,7 +230,7 @@ impl Service {
         let (would_run, reason) = match &answer.outcome {
             ApplyOutcome::Planned => (true, would_write(&answer.plan, lang)),
             ApplyOutcome::Nothing => (false, say(lang, "security.would_change_nothing", &[])),
-            ApplyOutcome::Refused { refusal } => (false, why(refusal, lang)),
+            ApplyOutcome::Refused { refusal } => (false, refused_reach(refusal, lang)),
             _ => (false, String::new()),
         };
         Ok(DryRun {
@@ -248,7 +248,7 @@ impl Service {
 fn apply_error(error: ExposureError, service: &Service, lang: &str) -> ErrorBody {
     let mut body = exposure_error(error, service);
     if body.kind == ErrorKind::Disabled {
-        body.message = why(&Refusal::Off, lang);
+        body.message = refused_reach(&Refusal::Off, lang);
     }
     body
 }
