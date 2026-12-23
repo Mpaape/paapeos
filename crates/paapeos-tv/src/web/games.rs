@@ -108,8 +108,8 @@ async fn load(shown: u32, server: String, credential: Option<String>) {
                 } else if app.stays() {
                     return false;
                 }
-                let (text, detail) = failure.words();
-                vec![message(title, &text, detail, true)]
+                super::failure::screen(app, &failure);
+                return false;
             }
         };
         app.landed(bands);
@@ -340,7 +340,7 @@ async fn wake(server: &str, credential: Option<&str>, id: &str) -> Wake {
     let body = serde_json::json!({ "arguments": { "computer": id } }).to_string();
     match net::text("POST", &url, Some(&body), credential, None).await {
         Ok((status, body)) => rules::asked(status, &body),
-        Err(failure) => Wake::Failed(failure.words().0),
+        Err(failure) => Wake::Failed(super::failure::line("games", &failure)),
     }
 }
 
@@ -396,7 +396,7 @@ async fn woken(
             Err(failure) => {
                 unanswered += 1;
                 if unanswered >= UNANSWERED {
-                    return Some(Err(failure.words().0));
+                    return Some(Err(super::failure::line("games", &failure)));
                 }
             }
         }

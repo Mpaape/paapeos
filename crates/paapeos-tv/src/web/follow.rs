@@ -162,15 +162,14 @@ async fn watch(shown: u32, server: String, credential: Option<String>) {
                     // old it is; with nothing on it, why.
                     let wrong = |band: &Band| matches!(band, Band::Message { wrong: true, .. });
                     if app.drawn != app.shown || app.bands.iter().any(wrong) {
-                        let (text, detail) = failure.words();
-                        let title = app.title.clone();
-                        app.arrived(vec![message(&title, &text, detail, true)]);
-                        app.say("");
+                        // The screen of a failure asks again by itself.
+                        super::failure::screen(app, &failure);
+                        Next::Stop
                     } else {
                         app.recalled = true;
                         app.stays();
+                        Next::Wait
                     }
-                    Next::Wait
                 }
             }
         });
@@ -340,8 +339,10 @@ pub(super) fn ask_subtitle(source: String, language: String) {
         let answer = net::text("POST", &url, Some(&body), credential.as_deref(), None).await;
         let why = match answer {
             Ok((200..=299, _)) => return poll(shown).await,
-            Ok((status, body)) => net::Failure::Status(status, body).words().0,
-            Err(failure) => failure.words().0,
+            Ok((status, body)) => {
+                super::failure::line("title", &net::Failure::Status(status, body))
+            }
+            Err(failure) => super::failure::line("title", &failure),
         };
         // Not taken: the page goes back to what it said, then to what the
         // server says now, when it does.

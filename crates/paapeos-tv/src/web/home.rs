@@ -1,6 +1,6 @@
 //! The home screen: the title to go on with, presented large, and the
 //! shelves of what the media servers hold.
-use super::{follow, games, media, net, sign_out, this_tv, tr, trouble, with};
+use super::{follow, games, media, net, sign_out, this_tv, tr, with};
 use crate::catalog::{self, Home};
 use crate::draw::Band;
 use crate::nav::Entry;
@@ -26,8 +26,7 @@ async fn load(shown: u32, server: &str, credential: Option<&str>) -> bool {
         Err(failure @ net::Failure::NoAnswer(_)) => {
             with(|app| {
                 if app.shown == shown && !app.stays() {
-                    app.arrived(vec![trouble(&failure)]);
-                    app.say("");
+                    super::failure::screen(app, &failure);
                 }
             });
             return true;
@@ -98,8 +97,7 @@ async fn from_catalogue(shown: u32, server: &str, credential: Option<&str>) {
                     return true;
                 }
                 if !app.stays() {
-                    app.arrived(vec![trouble(&failure)]);
-                    app.say("");
+                    super::failure::screen(app, &failure);
                 }
                 false
             });
