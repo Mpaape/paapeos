@@ -68,6 +68,15 @@ pub enum Decision {
     Hidden,
 }
 
+/// Why somebody a rule grants less than `operate` on the service `id` does
+/// not act on it.
+pub(crate) fn only_shown(id: &str) -> String {
+    format!(
+        "you are granted to see \"{}\", not to act on it",
+        id.escape_default()
+    )
+}
+
 /// What one caller is granted of this server's services and links, holding
 /// only what differs from "everything": equal for callers who see the same.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]

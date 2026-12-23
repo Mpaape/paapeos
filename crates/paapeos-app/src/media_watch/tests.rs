@@ -538,6 +538,52 @@ async fn a_member_reaches_only_a_source_in_their_view() {
     assert!(service.media_players(&nobody).await.is_err());
 }
 
+/// The catalogue's action, tried: what a rule grants on one source is that
+/// source's alone, and nothing is played.
+#[tokio::test]
+async fn trying_the_action_asks_the_rule_of_the_source() {
+    use crate::actions::catalog::MEDIA_WATCH;
+    use crate::actions::Called;
+    let (service, cinema, store) = service(with(&[tv("a")]));
+    let rules = "[services.films]\npeople = { ana = \"read\", bo = \"operate\", op = \"read\" }\n";
+    let service = Arc::new(service.with_access(toml::from_str(rules).unwrap()));
+    for (name, role, source, player, answer) in [
+        ("bo", Role::Member, "films", "a", Ok("is there now")),
+        ("bo", Role::Member, "films", "z", Ok("is not there now")),
+        ("bo", Role::Member, "shelf", "a", Err("role operator")),
+        ("bo", Role::Member, "nowhere", "a", Err("role operator")),
+        ("ana", Role::Member, "films", "a", Err("[access]")),
+        ("op", Role::Operator, "films", "a", Err("[access]")),
+        ("op", Role::Operator, "nowhere", "a", Err("source")),
+        ("di", Role::Operator, "shelf", "a", Err("source")),
+    ] {
+        let asker = who(name, role);
+        let subject = Subject::person(asker.principal().unwrap());
+        let view = service.viewed(&service.visible_to(&subject));
+        let arguments = json!({ "source": source, "item": "7", "player": player });
+        let request = paapeos_core::api::actions::CallRequest {
+            arguments: arguments.as_object().unwrap().clone(),
+            dry_run: true,
+        };
+        let tried = view.call(&asker, MEDIA_WATCH, request, None, "en").await;
+        match (tried, answer) {
+            (Ok(Called::DryRun(tried)), Ok(says)) => {
+                assert!(tried.would_run && tried.reason.contains(says), "{tried:?}");
+            }
+            (Err(refused), Err(needs)) => {
+                assert_eq!(
+                    refused.body.needs.as_deref(),
+                    Some(needs),
+                    "{name} {source}"
+                );
+            }
+            (tried, _) => panic!("{name} {source}: {tried:?}"),
+        }
+    }
+    assert!(cinema.played.lock().unwrap().is_empty());
+    assert!(store.recent(50).await.unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn the_players_of_each_source_are_listed() {
     let (service, cinema, _) = service(with(&[tv("a")]));

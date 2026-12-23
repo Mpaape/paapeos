@@ -837,6 +837,7 @@ pub fn native() -> Vec<ActionSpec> {
         }
         .spec(),
         Native {
+            dry_run: true,
             follows: true,
             params: vec![
                 text("source", 64, "The media source's id, as the media catalogue lists it"),
@@ -847,7 +848,7 @@ pub fn native() -> Vec<ActionSpec> {
             ..Native::operator(
                 MEDIA_WATCH,
                 "Watch on a player",
-                "Tell the media server's own application on a television or another device to play a title. If the player is not there yet, the server looks for it for a short while, and the operation ends when it plays or the time is over. It interrupts what that device shows: use it only when the person asked. Audited without the title's name, and limited.",
+                "Tell the media server's own application on a television or another device to play a title. If the player is not there yet, the server looks for it for a short while, and the operation ends when it plays or the time is over. It interrupts what that device shows: use it only when the person asked. A rule of access may grant it on one source to who is not an operator. Audited without the title's name, and limited.",
             )
         }
         .spec(),
@@ -857,7 +858,7 @@ pub fn native() -> Vec<ActionSpec> {
             ..Native::operator(
                 GAMING_WAKE,
                 "Wake a gaming computer",
-                "Send the wake-up packet to a gaming computer and wait for its streaming service. The operation succeeds when it answers and fails when the computer's wait ends. It starts no game and no stream. One wait per computer. Audited and limited.",
+                "Send the wake-up packet to a gaming computer and wait for its streaming service. The operation succeeds when it answers and fails when the computer's wait ends. It starts no game and no stream. One wait per computer. A rule of access may grant it on one computer to a person who is not an operator. Audited and limited.",
             )
         }
         .spec(),
@@ -866,7 +867,7 @@ pub fn native() -> Vec<ActionSpec> {
             ..Native::operator(
                 GAMING_WAKE_CANCEL,
                 "Stop waiting for a computer",
-                "End the wait of a wake-up: its operation fails as cancelled. A wake-up packet already sent cannot be withdrawn, so the computer may still start. Audited.",
+                "End the wait of a wake-up: its operation fails as cancelled. A wake-up packet already sent cannot be withdrawn, so the computer may still start. A rule of access may grant it, as waking. Audited.",
             )
         }
         .spec(),
