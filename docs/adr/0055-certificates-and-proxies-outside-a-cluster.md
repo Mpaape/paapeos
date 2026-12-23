@@ -127,6 +127,24 @@ authority from this very profile. Without a signer it is served unsigned,
 as today. The signature says who made the profile; it does not replace
 comparing the fingerprint (ADR 33, 6).
 
+How it is made:
+
+- The profile goes inside a CMS `SignedData` (RFC 5652) with the
+  certificate and its intermediates, without the root. The structures come
+  from the crate `cms`, pinned to a release candidate because the stable one
+  needs older versions of crates the project already has. The signature
+  comes from `rustls`, so there is no new cryptography.
+- RSA and ECDSA (P-256, P-384) keys are taken. No source we found confirms
+  that iOS accepts ECDSA here, so the guide recommends RSA.
+- The key is read for each signature and not kept. No error repeats what its
+  file holds.
+- An authority's own certificate is refused as the signer: paapeOS does not
+  hold the key of the house's authority (ADR 33). So is one out of date.
+- When it cannot be signed, the unsigned profile is served and the
+  Certificates screen says why. A device that could not install anything
+  would be worse off than one that is told the profile is not verified. The
+  public page says only that it is not signed.
+
 ## Consequences
 
 - A house without a cluster gets the same answers: what is published, by

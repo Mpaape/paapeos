@@ -52,6 +52,16 @@ body { font: 1.4rem/1.35 "Archivo", "SamsungOne", system-ui, "Noto Sans", Arial,
   overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .place.here { color: var(--ink); font-weight: 750; box-shadow: inset 0 -0.25rem var(--coral); }
 .place svg { width: 1.4rem; height: 1.4rem; margin-right: 0.6rem; vertical-align: -0.24rem; }
+/* Four libraries by long names give way, and nothing else does; the one
+   in focus is read whole. */
+.place.library { flex: 0 1 auto; min-width: 4rem; }
+.place.library.focus { flex-shrink: 0; }
+/* This television, at the far end: its name comes with the focus. */
+.gear { max-width: none; margin-left: auto; }
+.gear span { display: none; }
+.gear.focus span { display: inline; }
+.gear svg { width: 1.6rem; height: 1.6rem; margin: 0; vertical-align: -0.36rem; }
+.gear.focus span { margin-right: 0.7rem; }
 .item.place.focus { color: #fff; border-radius: 0.3rem; outline-offset: 0.45rem; }
 #title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #where { display: none; font-size: 1.2rem; color: var(--dim); max-width: 24rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -95,10 +105,10 @@ h1 { font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; }
 .hero.page h1 { max-width: 60rem; font-size: 4.3rem; line-height: 4.5rem; }
 .hero.page .summary { max-width: 42rem; -webkit-line-clamp: 3; }
 .hero.page .actions { margin-top: 0.7rem; }
-.action, .tab, .panel { display: flex; align-items: center; gap: 0.8rem; min-height: 3.9rem; padding: 0 1.8rem; border-radius: 0.6rem; background: var(--glass); }
+.action, .panel { display: flex; align-items: center; gap: 0.8rem; min-height: 3.9rem; padding: 0 1.8rem; border-radius: 0.6rem; background: var(--glass); }
 .action h3 { font-size: 1.45rem; line-height: 1; white-space: nowrap; }
 .action svg { width: 1.3rem; height: 1.3rem; fill: currentColor; stroke: none; }
-.item.action.focus, .item.tab.focus, .item.panel.focus { background: #fff; color: #0a1220; }
+.item.action.focus, .item.panel.focus { background: #fff; color: #0a1220; }
 .item.panel.focus p { color: #33415a; }
 
 /* How much was watched. */
@@ -169,13 +179,9 @@ h1 { font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; }
 .season.here h3 { font-weight: 750; }
 .item.season.focus { color: #fff; border-radius: 0.3rem; outline-offset: 0.5rem; }
 
-/* What the server's own screens are made of. */
-.panel, .alert, .line, .poster { width: 22rem; min-height: 9rem; padding: 1rem 1.3rem; border-radius: 0.6rem; background: var(--card); overflow: hidden; overflow-wrap: anywhere; }
+/* Things with words and no picture. */
+.panel, .line, .poster { width: 22rem; min-height: 9rem; padding: 1rem 1.3rem; border-radius: 0.6rem; background: var(--card); overflow: hidden; overflow-wrap: anywhere; }
 .panel, .poster { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 0.2rem; }
-.alert { border-left: 0.35rem solid var(--needs); }
-.menu .track { gap: 1.3rem; }
-.menu { padding: 0.8rem 0 2rem; }
-.tab { font-size: 1.45rem; font-weight: 650; }
 .poster { justify-content: flex-end; }
 .poster h3 { font-size: 1.7rem; line-height: 2rem; }
 .line:not(.focus) h3, .poster:not(.focus) h3 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -183,21 +189,15 @@ h1 { font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; }
 .degraded, .item p.degraded { color: var(--degraded); }
 .down, .item p.down { color: var(--down); }
 .unknown, .item p.unknown { color: var(--unknown); }
-.headline { padding: 1rem 0 1.5rem; }
-.headline h1 { font-size: 2.4rem; line-height: 2.8rem; color: var(--ink); }
-.headline .eyebrow { color: var(--dim); }
-.headline .facts { display: flex; gap: 2.4rem; margin-top: 0.6rem; color: var(--ink); }
-.headline .fact b { font-size: 2rem; }
 /* The first row of a home without a title presented large leaves the city in
    sight. */
 [data-place="home"] #bands > .row:first-child { padding-top: 20rem; }
-[data-place="home"] #bands > .notice:first-child, [data-place="sign-in"] #bands > .notice:first-child { margin-top: 9rem; }
+[data-place="home"] #bands > .notice:first-child, [data-place="sign-in"] #bands > .notice:first-child { max-width: 50rem; margin-top: 9rem; }
 
 .notice { max-width: 74rem; padding: 1rem 0 1.5rem; }
 .notice h2 { font-size: 2.6rem; line-height: 3rem; font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; margin-bottom: 0.6rem; }
 .notice .text { font-size: 1.55rem; line-height: 2.05rem; }
 .notice .detail { font-size: 1.25rem; line-height: 1.7rem; color: var(--dim); margin-top: 0.6rem; overflow-wrap: anywhere; }
-.notice pre { font: 1.2rem/1.3 ui-monospace, monospace; background: var(--card); padding: 0.8rem; border-radius: 0.4rem; margin-top: 0.6rem; white-space: pre-wrap; }
 .notice.failed .text { color: var(--needs); }
 
 /* The screen of a failure, over the night city (src/web/failure.rs): what
@@ -225,7 +225,9 @@ html.failing.sheet[data-place] #bands > .notice { max-width: 66rem; padding-top:
 .sheet .notice .text, .sheet .notice.failed .text { max-width: 60rem; font-size: 1.4rem; line-height: 2.05rem; }
 
 /* A title with only words, and what can be done with it. */
-#bands .synopsis { margin-top: 5rem; }
+#bands .synopsis { margin-top: 5rem; max-width: 62rem; }
+.portrait { position: absolute; right: 0; top: 1.5rem; width: 20rem; }
+.portrait .art { height: 30rem; margin: 0; }
 #bands .synopsis h2 { font-size: 4.3rem; line-height: 4.5rem; }
 #bands .synopsis .text { font-size: 1.35rem; color: var(--dim); }
 #bands .synopsis .detail { font-size: 1.45rem; line-height: 2.05rem; color: var(--ink); max-width: 50rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 7; overflow: hidden; }
@@ -311,6 +313,8 @@ html.beside #bands > .subtitles, html.beside #bands > .tongue { grid-column: 2; 
 [data-place="search"] .found ~ .notice { top: 42rem; }
 .found .track { width: auto; }
 .best { display: flex; flex-direction: column; justify-content: center; width: 100%; min-height: 18.5rem; padding: 1.5rem 2rem; border-radius: 0.8rem; background: var(--card); }
+.best .art { position: absolute; left: 0; top: 0; bottom: 0; width: 12.4rem; margin: 0; border-radius: 0.8rem 0 0 0.8rem; }
+.best .art + .words { margin-left: 12rem; }
 .best .words { display: flex; flex-direction: column; align-items: flex-start; gap: 0.7rem; }
 .best h3 { font-size: 2.8rem; line-height: 3.1rem; font-weight: 800; font-stretch: 112%; }
 .best h3, .best .summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
@@ -338,6 +342,26 @@ html.beside #bands > .subtitles, html.beside #bands > .tongue { grid-column: 2; 
 .result.failed .state { color: var(--down); }
 .result.running .state, .result.waiting .state { color: var(--degraded); }
 .result.absent .state, .result.not-asked .state { color: var(--unknown); }
+
+/* This television: a card, and the question of signing out beside it. */
+.about { width: 45rem; padding-bottom: 2rem; }
+.card { border-radius: 0.8rem; background: var(--card); }
+.card .who { display: flex; align-items: center; gap: 1.4rem; min-height: 8.8rem; padding: 1rem 1.6rem; }
+.card .letter { flex: none; width: 5rem; height: 5rem; border-radius: 50%; background: #2b4169; text-align: center; font-size: 2.6rem; line-height: 5rem; font-weight: 750; }
+.card h2 { font-size: 2.1rem; line-height: 2.5rem; font-weight: 750; overflow-wrap: anywhere; }
+.card p { font-size: 1.35rem; line-height: 1.75rem; color: var(--dim); }
+.card dl > div { display: flex; align-items: center; min-height: 4.6rem; padding: 0.8rem 1.6rem; font-size: 1.45rem; line-height: 1.9rem; }
+.card .who + dl > div, .card dl > div + div { box-shadow: inset 0 0.05rem rgba(188, 202, 219, 0.16); }
+.card dt { flex: none; width: 13.5rem; padding-right: 1rem; color: var(--dim); }
+.card dd { min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
+.about .chosen { width: max-content; margin-top: 2rem; padding: 0 1.8rem; border-radius: 0.6rem; background: var(--glass); font-size: 1.45rem; line-height: 3.9rem; font-weight: 650; }
+.ask { position: absolute; left: 48.4rem; top: 7.1rem; width: 38rem; padding: 2.6rem 2.6rem 2.8rem; border-radius: 1rem; background: #1b2c4a; box-shadow: 0 1.5rem 4rem rgba(0, 0, 0, 0.55); }
+.ask h2 { font-size: 3.1rem; line-height: 3.4rem; font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; text-wrap: balance; }
+.ask .text { font-size: 1.55rem; line-height: 2.2rem; margin-top: 1.1rem; }
+.ask .actions { gap: 1.3rem; margin-top: 2.2rem; }
+.about + .row .panel { width: auto; min-height: 3.9rem; padding: 0 1.8rem; background: var(--glass); }
+.about + .row .panel h3 { font-size: 1.45rem; line-height: 1; white-space: nowrap; }
+.about + .row .item.panel.focus { background: #fff; }
 
 /* A film has the whole screen, in its own shape. What is said over it comes
    with a key and goes by itself (src/player.rs). The page behind it is clear,

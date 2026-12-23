@@ -397,7 +397,8 @@ fn short(error: &ClientError, texts: &Texts) -> String {
     failure::told(error, texts).short()
 }
 
-/// What a call's answer says: nothing when it was done, the sentence of
+/// What a call's answer says: the action's own sentence when it was done
+/// and leads somewhere, the sentence of
 /// the screen the server answered with otherwise, an error when it was
 /// refused.
 fn said(ran: &paapeos_client::Ran) -> Result<Option<String>, String> {
@@ -413,7 +414,7 @@ fn said(ran: &paapeos_client::Ran) -> Result<Option<String>, String> {
         })
     };
     match &ran.answer {
-        CommandAnswer::Done { .. } => Ok(None),
+        CommandAnswer::Done { message, .. } => Ok(message.clone()),
         CommandAnswer::Screen { screen } if ran.status < 300 => Ok(sentence(screen)),
         CommandAnswer::Screen { screen } => {
             Err(sentence(screen).unwrap_or_else(|| screen.title.clone()))

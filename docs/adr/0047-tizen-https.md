@@ -14,7 +14,9 @@ When the operator supplies the worker files and an HTTPS server, the packer
 binds that origin to a dedicated Rust WebAssembly worker. Its TLS client uses
 the public WebPKI roots by default or the single CA certificate the operator
 explicitly chooses. Hostname and certificate verification are mandatory.
-The API accepts only paths on that origin and follows no redirects.
+The API accepts only paths on that origin and follows no redirects. It
+sends `GET` and `POST`, and `DELETE` for one path alone,
+`/api/v1/sessions/{id}`, so that signing the television out ends its session.
 
 The native player receives a random, per-playback cookie for a TCP listener
 bound to an ephemeral port on 127.0.0.1. The listener accepts only GET and

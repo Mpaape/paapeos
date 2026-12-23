@@ -67,7 +67,10 @@ pub fn is_download(path: &str) -> bool {
 
 /// `text` without its percent-encoding.
 fn decoded(text: &str) -> String {
-    let query = text.replace('+', "%2B").replace('&', "%26");
+    let query = text
+        .replace('+', "%2B")
+        .replace('&', "%26")
+        .replace('#', "%23");
     Url::parse(&format!("http://localhost/?={query}"))
         .ok()
         .and_then(|url| Some(url.query_pairs().next()?.1.into_owned()))

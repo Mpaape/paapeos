@@ -64,6 +64,18 @@ impl Service {
             .ok_or_else(|| ProviderError::NotFound("media source unavailable".into()))
     }
 
+    /// The id of the service behind the media source `source`, when `asker`
+    /// has its media here. Asks nothing of the service.
+    #[must_use]
+    pub fn media_service(&self, asker: &Asker, source: &str) -> Option<&str> {
+        self.allowed(asker).ok()?;
+        self.providers
+            .media
+            .iter()
+            .find(|provider| provider.catalog_id() == Some(source))
+            .map(|provider| provider.source.as_str())
+    }
+
     /// Read one bounded catalogue page.
     ///
     /// # Errors

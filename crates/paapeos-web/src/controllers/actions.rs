@@ -3,13 +3,14 @@
 //! the caller proved who they are, and turn the audit event into a response.
 
 use crate::auth::{Caller, Via};
-use crate::{page, render, same_origin, Shared};
+use crate::views::{Asked, Said, ASKED};
+use crate::{page, render, safe_local_path, same_origin, Shared};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
-use paapeos_app::actions::catalog::RESTART;
+use paapeos_app::actions::catalog::{RESTART, STUDY_NEW_DECK};
 use paapeos_app::actions::{CallError, Called};
 use paapeos_app::pool::PoolError;
 use paapeos_app::screens::pool::{self as screens, FormState, PoolOverview};
@@ -296,10 +297,32 @@ async fn restart_notice(
 
 /// What running a screen's command gave, before it is a page or JSON.
 pub(crate) enum Ran {
-    /// Done: show this place.
-    Done(Target),
+    /// Done: show this place, with what the action said of it, if anything.
+    Done {
+        target: Target,
+        message: Option<String>,
+        /// How it went, when it was a call of the catalog.
+        said: Option<Said>,
+    },
+    /// A call that ran and names no place: the API shows the notice, a
+    /// form goes back to the page it was sent from.
+    Stayed {
+        status: StatusCode,
+        screen: Screen,
+        said: Said,
+    },
     /// Show this screen, with this status.
     Screen(StatusCode, Screen),
+}
+
+impl Ran {
+    fn at(target: Target) -> Self {
+        Ran::Done {
+            target,
+            message: None,
+            said: None,
+        }
+    }
 }
 
 /// Runs a screen's [`Command`] for `principal`, with a form's `values`:
@@ -344,12 +367,8 @@ pub(crate) async fn run_command(
         ..
     } = command
     {
-        let ran = call_from_screen(state, tx, &action, arguments, values).await;
-        return match (ran, then) {
-            // Done: where the screen said to go next.
-            (Ran::Screen(status, _), Some(then)) if status == StatusCode::OK => Ran::Done(*then),
-            (ran, _) => ran,
-        };
+        let then = then.map(|then| *then);
+        return call_from_screen(state, tx, &action, arguments, values, then).await;
     }
     if matches!(command, Command::Unknown) {
         return Ran::Screen(
@@ -363,7 +382,7 @@ pub(crate) async fn run_command(
             screens::overview(tx, &PoolOverview::off(time::now_unix())),
         );
     };
-    let task_page = |task| Ran::Done(Target::Task { task });
+    let task_page = |task| Ran::at(Target::Task { task });
     match command {
         Command::CreateEnrolment => {
             let default_ttl = pool.settings().enrolment_ttl_seconds;
@@ -440,7 +459,7 @@ pub(crate) async fn run_command(
         },
         Command::DrainMachine { machine, drain } => {
             match pool.drain(principal, machine, DrainRequest { drain }).await {
-                Ok(_) => Ran::Done(Target::Module {
+                Ok(_) => Ran::at(Target::Module {
                     module: Module::Pool,
                 }),
                 Err(error) => Ran::Screen(status_of_error(&error), pool_refused(tx, &error)),
@@ -490,7 +509,7 @@ async fn network(
             StatusCode::OK,
             paapeos_app::screens::network::access::enrolled(tx, &enrolment),
         ),
-        Ok(answer) if answer.event.outcome == AuditOutcome::Succeeded => Ran::Done(back),
+        Ok(answer) if answer.event.outcome == AuditOutcome::Succeeded => Ran::at(back),
         Ok(answer) => {
             let (tone, key, reason) = describe(&answer.event);
             Ran::Screen(
@@ -524,6 +543,7 @@ async fn call_from_screen(
     action: &str,
     arguments: serde_json::Map<String, serde_json::Value>,
     values: Values,
+    then: Option<Target>,
 ) -> Ran {
     use paapeos_core::api::actions::{CallRequest, OperationState};
     use paapeos_core::apps::ParamKind;
@@ -585,18 +605,52 @@ async fn call_from_screen(
     {
         Ok(Called::Ran(answer)) => {
             let operation = answer.operation;
-            let (status, tone, key) = match operation.state {
-                OperationState::Succeeded => (StatusCode::OK, Tone::Good, "action.call_succeeded"),
-                OperationState::Requested | OperationState::Running => {
-                    (StatusCode::ACCEPTED, Tone::Good, "action.call_running")
-                }
-                _ => (StatusCode::BAD_GATEWAY, Tone::Failed, "action.call_failed"),
+            let (status, tone, key, said) = match operation.state {
+                OperationState::Succeeded => (
+                    StatusCode::OK,
+                    Tone::Good,
+                    "action.call_succeeded",
+                    Said::Done,
+                ),
+                OperationState::Requested | OperationState::Running => (
+                    StatusCode::ACCEPTED,
+                    Tone::Good,
+                    "action.call_running",
+                    Said::Running,
+                ),
+                _ => (
+                    StatusCode::BAD_GATEWAY,
+                    Tone::Failed,
+                    "action.call_failed",
+                    Said::Failed,
+                ),
             };
+            let stays = then.is_none();
+            // Done or under way: where the screen said to go next, or to
+            // what the action made.
+            if said != Said::Failed {
+                if let Some(target) = then.or_else(|| made(action, operation.result.as_ref())) {
+                    return Ran::Done {
+                        target,
+                        message: operation.detail,
+                        said: Some(said),
+                    };
+                }
+            }
             let detail = match &operation.detail {
                 Some(detail) => format!("{} · {detail}", operation.id),
                 None => operation.id.to_string(),
             };
-            Ran::Screen(status, notice(tx, module, tone, key, Some(detail)))
+            let screen = notice(tx, module, tone, key, Some(detail));
+            if stays {
+                Ran::Stayed {
+                    status,
+                    screen,
+                    said,
+                }
+            } else {
+                Ran::Screen(status, screen)
+            }
         }
         Ok(Called::DryRun(tried)) => Ran::Screen(
             StatusCode::OK,
@@ -624,12 +678,23 @@ async fn call_from_screen(
     }
 }
 
+/// The place of what a call made, when its answer names it and no screen
+/// could: the new deck.
+fn made(action: &str, result: Option<&serde_json::Value>) -> Option<Target> {
+    if action != STUDY_NEW_DECK {
+        return None;
+    }
+    let deck = result?.get("id")?.as_u64()?;
+    Some(Target::StudyDeck { deck })
+}
+
 /// `POST /actions/command`: any command or form of a screen, sent by a
 /// browser session. The form carries the session's CSRF token (`csrf`), the
 /// [`Command`] as JSON (`command`) and, for a form, its fields by name. The
 /// use case checks the role and audits; this only checks the session, reads
 /// the fields and answers with a page: the form again with what is wrong,
-/// what a new enrolment token is, or a redirect to what changed.
+/// what a new enrolment token is, or a redirect to what changed, or back to
+/// the page the form was on (`_back`, a path of this site).
 pub(crate) async fn form_command(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -637,11 +702,14 @@ pub(crate) async fn form_command(
     Form(sent): Form<Vec<(String, String)>>,
 ) -> Response {
     let mut values = Values::new();
-    let (mut csrf, mut command) = (String::new(), String::new());
+    let (mut csrf, mut command, mut back) = (String::new(), String::new(), String::new());
     for (name, value) in sent {
         match name.as_str() {
             "csrf" => csrf = value,
             "command" => command = value,
+            // Only a path of this site: nothing sends a person elsewhere.
+            "_back" if safe_local_path(&value) == value => back = value,
+            "_back" => {}
             _ => {
                 values.insert(name, value);
             }
@@ -650,9 +718,15 @@ pub(crate) async fn form_command(
     let cx = state.ctx(&headers, &caller, Some(Module::Pool));
     let asker = caller.asker();
     let tx = state.texts_as(cx.lang, &asker);
+    // A screen drawn here keeps the page it was sent from, not this route.
+    let from = Asked {
+        path: back.clone(),
+        said: None,
+    };
     let answer = |status: StatusCode, screen: Screen| {
         let cx = state.ctx(&headers, &caller, Some(screen.module));
-        (status, page(render::still_screen(&cx, &screen))).into_response()
+        let html = ASKED.sync_scope(from.clone(), || render::still_screen(&cx, &screen));
+        (status, page(html)).into_response()
     };
     let session_ok =
         caller.via == Via::Session && same_origin(&headers) && caller.csrf_matches(&csrf);
@@ -679,9 +753,13 @@ pub(crate) async fn form_command(
     )
     .await
     {
-        Ran::Done(target) => see(&crate::routes::target_path(&target)
-            .unwrap_or_else(|| crate::routes::page_path(Module::Overview).to_string())),
-        Ran::Screen(status, screen) => answer(status, screen),
+        Ran::Done { target, said, .. } => {
+            let path = crate::routes::target_path(&target)
+                .unwrap_or_else(|| crate::routes::page_path(Module::Overview).to_string());
+            see(&said.map_or_else(|| path.clone(), |said| said.on(&path)))
+        }
+        Ran::Stayed { said, .. } if !back.is_empty() => see(&said.on(&back)),
+        Ran::Stayed { status, screen, .. } | Ran::Screen(status, screen) => answer(status, screen),
     }
 }
 
@@ -723,8 +801,19 @@ pub(crate) async fn api_command(
     )
     .await;
     match ran {
-        Ran::Done(target) => (StatusCode::OK, Json(CommandAnswer::Done { target })).into_response(),
-        Ran::Screen(status, screen) => {
+        Ran::Done {
+            target,
+            message,
+            said,
+        } => {
+            let status = if said == Some(Said::Running) {
+                StatusCode::ACCEPTED
+            } else {
+                StatusCode::OK
+            };
+            (status, Json(CommandAnswer::Done { target, message })).into_response()
+        }
+        Ran::Stayed { status, screen, .. } | Ran::Screen(status, screen) => {
             (status, Json(CommandAnswer::Screen { screen })).into_response()
         }
     }

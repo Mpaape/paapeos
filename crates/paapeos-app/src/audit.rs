@@ -97,7 +97,8 @@ impl AuditLog for Stamped {
 }
 
 /// The newest `limit` events of `log` that `filter` lets through, newest
-/// first, among the [`SCAN_MAX`] newest.
+/// first, among the [`SCAN_MAX`] newest, each as `told` tells it: the filter
+/// finds nothing the reader is not told.
 ///
 /// # Errors
 ///
@@ -106,14 +107,14 @@ pub async fn query(
     log: &dyn AuditLog,
     filter: &AuditFilter,
     limit: usize,
+    told: impl Fn(AuditEvent) -> AuditEvent,
 ) -> ProviderResult<Vec<AuditEvent>> {
-    if filter.is_empty() {
-        return log.recent(limit).await;
-    }
+    let newest = if filter.is_empty() { limit } else { SCAN_MAX };
     Ok(log
-        .recent(SCAN_MAX)
+        .recent(newest)
         .await?
         .into_iter()
+        .map(told)
         .filter(|event| filter.matches(event))
         .take(limit)
         .collect())
@@ -166,9 +167,12 @@ mod tests {
             actor: Some("a".into()),
             ..AuditFilter::default()
         };
-        let found = query(store.as_ref(), &filter, 10).await.unwrap();
+        let found = query(store.as_ref(), &filter, 10, |event| event)
+            .await
+            .unwrap();
         assert_eq!(found.len(), 2);
         assert!(found.iter().all(|event| event.actor == "a"));
-        assert_eq!(query(store.as_ref(), &filter, 1).await.unwrap().len(), 1);
+        let one = query(store.as_ref(), &filter, 1, |event| event).await;
+        assert_eq!(one.unwrap().len(), 1);
     }
 }
