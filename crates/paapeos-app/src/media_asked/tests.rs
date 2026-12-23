@@ -209,7 +209,8 @@ fn house_of(manager: Manager, there: bool, end: ProviderResult<Asked>) -> House 
         )],
         ..Providers::default()
     };
-    let rules = "[services.asks]\npeople = { ana = \"operate\", rui = \"operate\" }\n\
+    let rules =
+        "[services.asks]\npeople = { ana = \"operate\", rui = \"operate\", op = \"operate\" }\n\
                  [services.subs]\npeople = { ana = \"operate\" }\n";
     let service = Service::new(providers, Vec::new(), Duration::from_millis(500))
         .with_audit(stamped(store.clone()))

@@ -415,6 +415,7 @@ impl Service {
         // The same answer, and the same silence, for a request of somebody
         // else and for one that does not exist.
         let Some(provider) = provider
+            .filter(|provider| provider.withdraws())
             .filter(|provider| theirs || self.may_cancel_any(who, &provider.source))
             .filter(|_| valid_request(request))
         else {

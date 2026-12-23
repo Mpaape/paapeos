@@ -939,7 +939,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_languages_are_those_of_the_house() {
-        let (bazarr, ..) = manager(Search::Waits { finds: false }).await;
+        let (bazarr, _manager, _files) = manager(Search::Waits { finds: false }).await;
         let languages = bazarr.languages().await.unwrap();
         let codes: Vec<&str> = languages.iter().map(|one| one.code.as_str()).collect();
         assert_eq!(codes, ["en", "pt"]);
