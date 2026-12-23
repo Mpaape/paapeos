@@ -741,6 +741,9 @@ impl AppStore for Unreadable {
     async fn manifests(&self, _: &AppId) -> ProviderResult<Vec<ManifestRevision>> {
         Err(ProviderError::Unreachable("the disk is gone".into()))
     }
+    async fn person_salt(&self, _: [u8; 32]) -> ProviderResult<[u8; 32]> {
+        Err(ProviderError::Unreachable("the disk is gone".into()))
+    }
 }
 
 #[tokio::test]
@@ -990,16 +993,17 @@ async fn a_member_runs_an_apps_action_for_members_over_http() {
 async fn a_program_issued_to_read_runs_no_action_of_the_household() {
     let lab = lab().await;
     lab.install_quests(&[]).await;
-    let (status, issued) = lab
-        .call(
-            "POST",
-            "/api/v1/credentials",
-            Some(OPERATOR),
-            Some(json!({ "name": "reader", "kind": "agent", "role": "viewer" })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CREATED, "{issued}");
-    let reader = issued["token"].as_str().unwrap();
+    // Two programs of the same person: one let to open their apps.
+    let mut tokens = Vec::new();
+    for (name, reads) in [("reader", json!([])), ("tablet", json!(["apps"]))] {
+        let request = json!({ "name": name, "kind": "agent", "role": "viewer", "reads": reads });
+        let (status, issued) = lab
+            .call("POST", "/api/v1/credentials", Some(VIEWER), Some(request))
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{issued}");
+        tokens.push(issued["token"].as_str().unwrap().to_string());
+    }
+    let (reader, tablet) = (tokens[0].as_str(), tokens[1].as_str());
     for (action, arguments) in [("tick", json!({ "quest": "river" })), ("plan", json!({}))] {
         let (status, body) = lab.run(reader, action, arguments.clone()).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{action} {body}");
@@ -1009,8 +1013,10 @@ async fn a_program_issued_to_read_runs_no_action_of_the_household() {
         let (status, body) = lab.call("POST", &path, Some(reader), Some(body)).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{action} {body}");
     }
-    // Nor is it offered one; a person with the same role is.
-    for (token, offered) in [(reader, 1), (VIEWER, 4)] {
+    let (status, body) = lab.run(tablet, "tick", json!({ "quest": "river" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // Nor is it offered one; its person and their other program are.
+    for (token, offered) in [(reader, 1), (tablet, 4), (VIEWER, 4)] {
         let (_, list) = lab.call("GET", "/api/v1/actions", Some(token), None).await;
         let of_the_app = list["actions"]
             .as_array()

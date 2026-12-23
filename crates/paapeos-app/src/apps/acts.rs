@@ -10,7 +10,7 @@ use paapeos_core::api::actions::ActionSpec;
 use paapeos_core::api::apps::{AppRefusal, AppRefusalKind};
 use paapeos_core::apps::{ActionDeclaration, AppRecord, Grants, Translations};
 use paapeos_core::model::{AuditEvent, AuditOutcome, Principal};
-use paapeos_core::people::Asker;
+use paapeos_core::people::{Asker, Own};
 use std::time::Instant;
 
 /// What takes the place of the verb of a personal action.
@@ -63,11 +63,7 @@ pub(super) fn unsaid(
 /// program was granted (ADR 52). A program that was granted none acts for
 /// nobody, whatever its role.
 fn acts_for(asker: &Asker) -> Option<&str> {
-    // MERGE(O-app-person): this line becomes `asker.owner(Own::Apps)`.
-    asker
-        .principal()
-        .filter(|_| asker.is_person())
-        .map(|person| person.name.as_str())
+    asker.owner(Own::Apps)
 }
 
 /// What a person answers before an action runs.

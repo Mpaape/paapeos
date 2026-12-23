@@ -884,6 +884,7 @@
 "own.photos" = "Fotos"
 "own.study" = "Baralhos de estudo"
 "own.files" = "Arquivos"
+"own.apps" = "Abrir as minhas telas dos aplicativos instalados e usar os botões delas"
 "auth.or" = "ou"
 "auth.sso_lead" = "Entre para usar esta instalação. Ao entrar, este navegador guarda uma sessão."
 "auth.sso_sign_in" = "Entrar com {provider}"
@@ -1585,6 +1586,7 @@
 "action.confirm_call_hint" = "Fica registrado no log de auditoria."
 "action.confirm_call_yes" = "Sim, continuar"
 "apps.installed" = "Aplicativos instalados"
+"apps.approve_again" = "Este aparelho foi aprovado antes de poder abrir os seus próprios aplicativos. Aprove-o de novo e marque 'Abrir as minhas telas dos aplicativos instalados e usar os botões delas', ou peça a quem cuida da casa que o deixe entrar como você."
 "apps.section_empty" = "Nenhum aplicativo está instalado nesta seção."
 "apps.section_failed" = "Não foi possível ler os aplicativos desta seção."
 "apps.ask_label" = 'Executar "{label}"?'

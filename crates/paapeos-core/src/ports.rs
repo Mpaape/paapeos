@@ -1690,6 +1690,16 @@ pub trait AppStore: Send + Sync {
     ///
     /// When the store cannot be read.
     async fn manifests(&self, id: &AppId) -> ProviderResult<Vec<ManifestRevision>>;
+
+    /// The random value the keys apps know people by are made with
+    /// ([`person_key`](crate::people::person_key)): the one already kept, or
+    /// else `new`, which is kept from then on. A copy of the store keeps it,
+    /// and with it every key.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read or written.
+    async fn person_salt(&self, new: [u8; 32]) -> ProviderResult<[u8; 32]>;
 }
 
 /// The notification centre's records: what each person subscribed to, and
@@ -1791,6 +1801,10 @@ pub struct AppCall<'a> {
     pub lang: &'a str,
     /// The person the call is made for, for the app's own records only.
     pub actor: Option<&'a crate::model::Principal>,
+    /// An opaque key of the person this call is made for, for this app;
+    /// never a name ([`person_key`](crate::people::person_key)). `None` for
+    /// a caller who is no person and was not granted one's apps.
+    pub person: Option<&'a str>,
     /// A unique id for the call; the same on a retry of an action.
     pub request_id: &'a str,
 }
@@ -1802,6 +1816,7 @@ impl std::fmt::Debug for AppCall<'_> {
             .field("secret", &self.secret.map(|_| "<redacted>"))
             .field("lang", &self.lang)
             .field("actor", &self.actor)
+            .field("person", &self.person.map(|_| "<redacted>"))
             .field("request_id", &self.request_id)
             .finish()
     }

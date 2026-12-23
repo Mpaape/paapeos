@@ -414,7 +414,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/get` | page | read | Get the applications: the program for the reader's own device first, then every one this server keeps (ADR 59). Members too |
 | `POST` | `/sessions/revoke` | page | act | Revoke button of the Devices page (id, csrf); audited |
 | `GET` | `/credentials` | page | act | Programs: the credentials of agents, clients and other programs, to issue and revoke (operators every one, anyone else in person their own) |
-| `POST` | `/credentials` | page | act | Issue form of the Programs page (name, kind, role, expires_in_days, reads_messages, reads_photos, reads_study, reads_files, csrf): shows the token once; audited |
+| `POST` | `/credentials` | page | act | Issue form of the Programs page (name, kind, role, expires_in_days, reads_messages, reads_photos, reads_study, reads_files, reads_apps, csrf): shows the token once; audited |
 | `POST` | `/credentials/revoke` | page | act | Revoke button of the Programs page (id, csrf); audited |
 | `POST` | `/login/sso` | page | public | Sign in with the identity provider (next, remember, fresh: ask the provider for the password again): a page that moves on there by itself (a `Refresh` header and a link, not a redirect), with PKCE, state and nonce; same site only |
 | `GET` | `/login/sso/callback` | page | public | Where the identity provider sends the browser back (state, code, iss, error): checks the ID token and opens a session |
@@ -427,7 +427,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/device/invite` | page | act | Invite a person's device by QR code (`for`, operators): what it does and the form that asks for the operator's proof; makes nothing |
 | `POST` | `/device/invite` | page | act | Make a single-use invitation for a person of the roster (person, csrf, the operator's token or a fresh provider sign-in) and show its link and QR code once; audited |
 | `GET` | `/device` | page | act | Approve a device (code; `for`, an operator letting it in for a person of the roster, ADR 44): shows what asks to sign in; changes nothing |
-| `POST` | `/device` | page | act | Approve or deny a device (code, role, decision, csrf; token to grant operator, remember for a browser, name for a program and reads_messages, reads_photos, reads_study, reads_files for what it reads of one's own; person to let it in for someone else, with their role); audited |
+| `POST` | `/device` | page | act | Approve or deny a device (code, role, decision, csrf; token to grant operator, remember for a browser, name for a program and reads_messages, reads_photos, reads_study, reads_files, reads_apps for what it reads of one's own; person to let it in for someone else, with their role); audited |
 | `POST` | `/actions/restart` | page | act | Restart button of the Infra page (source, scope, kind, name, csrf); audited |
 | `POST` | `/actions/command` | page | act | Any command or form of a screen (csrf, command as JSON, the form's fields); the use case checks the role and audits |
 
@@ -1196,7 +1196,7 @@ role is never raised by issuing a credential (403). Who is no operator
 issues only an `agent` or a `client` (403), and keeps at most 8 (409; revoke
 one first). `expires_in_days`: 1 to
 3650; never when absent. `reads`: what the program may read of the
-issuer's own things, `messages`, `photos`, `study` and `files` (ADR 31); nothing when
+issuer's own things, `messages`, `photos`, `study`, `files` and `apps` (ADR 31); nothing when
 absent. Only a person signed in as themselves grants it (403 for a program
 issuing for another), never for a machine's credential (400), and always
 the issuer's own: the grant reads for `owner`. An operator, or a person
@@ -1314,7 +1314,8 @@ A successful response is `{"approved":true}`. See [client sign-in](../how-to/bui
 for options. A missing, expired or already decided code returns 404.
 
 For a program, `"reads": ["messages"]` lets it read those of your own things:
-`messages`, `photos`, `study` or `files`, nothing when absent
+`messages`, `photos`, `study`, `files` or `apps` (your screens of installed apps
+and their buttons), nothing when absent
 ([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)). The grant reads
 for the token's holder, never for a name in the request, and is audited with
 the approval. With `messages` the program may also mark read and reply, and

@@ -290,7 +290,29 @@ scheme, host and port.
 | `Accept-Language` | `en`, `es` or `pt`. |
 | `X-Paapeos-Version` | The core's version. |
 | `X-Paapeos-Request` | A unique id; the same on a retry of an action. |
-| `X-Paapeos-Actor`, `X-Paapeos-Role` | For a call made for a person: their name and role, for the app's records only. The core already decided what is allowed. |
+| `X-Paapeos-Actor`, `X-Paapeos-Role` | For a call made for a caller who signed in: the name they sign in with (`ana`, or `ana/phone` for a program of hers) and their role, for the app's records only. The core already decided what is allowed. |
+| `X-Paapeos-Person` | For a screen, an action or a search asked by a person: an opaque key of them, 32 hexadecimal digits. See [one person's data](#one-persons-data). |
+
+### One person's data
+
+Key what belongs to a person by `X-Paapeos-Person`, never by
+`X-Paapeos-Actor`, which names a browser and a telephone of one person
+differently.
+
+- The key is the same on every device of theirs, and in every call made for
+  them: screens, actions and searches.
+- It is this app's alone: another app knows the same person by another key,
+  and no app can guess the key of somebody who never opened it.
+- Removed from the house and added again, even under the same name, they
+  have another key: what was kept under the old one is not theirs.
+- Without the header, show nothing personal. It is absent for a program that
+  was not granted its person's apps
+  ([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)), when nobody is
+  signed in, and on calls made for no one, such as events.
+- It is no name: do not show it, and do not write it in an event.
+
+A screen is kept for `refresh_seconds` for whoever it was asked for: the
+devices of one person share it, and nobody else does.
 
 ### Routes
 

@@ -177,6 +177,12 @@ impl HttpAppClient {
                 .unwrap_or_default();
             headers.insert("x-paapeos-role", value(&role)?);
         }
+        if let Some(person) = call.person {
+            if let Ok(mut person) = HeaderValue::from_str(person) {
+                person.set_sensitive(true);
+                headers.insert("x-paapeos-person", person);
+            }
+        }
         Ok(headers)
     }
 

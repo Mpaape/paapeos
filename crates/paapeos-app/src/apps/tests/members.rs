@@ -181,6 +181,27 @@ async fn a_program_runs_no_action_of_the_household_by_its_role_alone() {
         );
         assert_eq!(w.last().await.outcome.slug(), "refused");
     }
+    // The same person's own device does, once they let it open their apps;
+    // the window of their personal actions is theirs, not the device's.
+    let phone = |reads: &[Own]| device("kid/phone", Role::Member, reads);
+    let tick = || json!({ "quest": "run" });
+    for reads in [&[][..], &[Own::Study]] {
+        assert_eq!(
+            refused(&w.apps, &phone(reads), "water", json!({})).await,
+            AppRefusalKind::Forbidden
+        );
+    }
+    let phone = phone(&[Own::Apps]);
+    let done = run(&w.apps, &phone, "water", json!({})).await.unwrap();
+    assert_eq!(done.event.actor, "kid/phone");
+    for turn in 0..60 {
+        let asker = [&phone, &Asker::person(member())][turn % 2].clone();
+        run(&w.apps, &asker, "tick", tick()).await.unwrap();
+    }
+    assert_eq!(
+        refused(&w.apps, &phone, "tick", tick()).await,
+        AppRefusalKind::TooMany
+    );
     // An operator's program runs what an operator runs, as before.
     run(&w.apps, &agent(Role::Operator), "water", json!({}))
         .await
