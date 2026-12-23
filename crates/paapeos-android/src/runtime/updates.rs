@@ -33,8 +33,13 @@ impl Source {
     /// The server the client remembers, when no shell is open.
     fn remembered(vault: &AndroidVault) -> Option<Source> {
         let server = crate::place::load(vault.directory())?.to_string();
+        Some(Source::of(vault, server))
+    }
+
+    /// `server`, with the credential this device keeps for it.
+    pub(super) fn of(vault: &AndroidVault, server: String) -> Source {
         let credential = vault.load(&server).ok().flatten();
-        Some(Source { server, credential })
+        Source { server, credential }
     }
 
     pub(super) fn client(&self) -> Result<Client, ClientError> {

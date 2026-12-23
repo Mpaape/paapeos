@@ -463,6 +463,7 @@ pub fn report(
         at: at.to_owned(),
         steps: steps.list(),
         note: None,
+        ended: None,
     }
     .cleaned()
 }

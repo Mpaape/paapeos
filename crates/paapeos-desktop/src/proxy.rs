@@ -508,6 +508,11 @@ impl Answer {
     }
 }
 
+/// The header of an answer the program made because the server gave none
+/// (`away`, or `slow`): the shell then says so, as it does in a browser,
+/// instead of taking the `502` for a service behind paapeOS (ADR 60).
+pub const SERVER_HEADER: &str = "x-paapeos-server";
+
 /// Forwards the page's requests to the server.
 pub struct Proxy {
     http: reqwest::Client,
@@ -669,12 +674,17 @@ impl Proxy {
         let mut response = match request.send().await {
             Ok(response) => response,
             Err(error) => {
+                let error = error.without_url();
+                let reason = error.to_string();
                 let text = self
                     .texts()
                     .unreachable
                     .replace("{url}", &crate::links::shown(&self.server))
-                    .replace("{reason}", &error.without_url().to_string());
-                return Answer::plain(502, &text);
+                    .replace("{reason}", &reason);
+                let mut answer = Answer::plain(502, &text);
+                let how = if error.is_timeout() { "slow" } else { "away" };
+                answer.headers.push((SERVER_HEADER.into(), how.into()));
+                return answer;
             }
         };
         let status = response.status().as_u16();
