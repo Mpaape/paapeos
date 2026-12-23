@@ -42,6 +42,8 @@ impl Jellyfin {
                     ("searchTerm", query),
                     ("recursive", "true"),
                     ("includeItemTypes", types),
+                    // Or a server that groups films shows their collection.
+                    ("collapseBoxSetItems", "false"),
                     ("limit", &limit.to_string()),
                     ("fields", FIELDS),
                     ("enableTotalRecordCount", "false"),

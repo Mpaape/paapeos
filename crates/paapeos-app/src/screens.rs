@@ -40,6 +40,7 @@ pub mod security;
 pub mod settings;
 pub mod studio;
 pub mod study;
+pub mod titles;
 pub mod topology;
 pub mod updates;
 pub mod workload;
@@ -510,6 +511,7 @@ pub fn media(tx: &Texts, data: &Media) -> Screen {
                                 Some(items) => tx.count("media.items", items),
                                 None => tx.t("common.no_data"),
                             }),
+                            target: titles::library_target(server, library),
                             ..Card::default()
                         })
                         .collect(),
@@ -2633,6 +2635,17 @@ mod tests {
                     player: None,
                     state: Some("paused".to_string()),
                 }]),
+                catalog: Some(paapeos_core::media_catalog::CatalogSource {
+                    id: "films".to_string(),
+                    name: "Films".to_string(),
+                    libraries: vec![paapeos_core::media_catalog::CatalogLibrary {
+                        id: "7".to_string(),
+                        title: "B".to_string(),
+                        kind: "show".to_string(),
+                    }],
+                    error: None,
+                    plays_here: true,
+                }),
             }],
             downloads: Vec::new(),
             wanted: Vec::new(),
@@ -2649,6 +2662,19 @@ mod tests {
         assert!(json.contains("\"Séries\""), "{json}");
         assert!(json.contains("\"audiobook\""), "an unknown kind is kept");
         assert!(json.contains("\"Pausado\""), "{json}");
+        // The one whose titles can be listed leads to them.
+        let Block::Cards { cards, .. } = &screen.blocks[1] else {
+            panic!("the libraries");
+        };
+        assert_eq!(cards[0].target, None);
+        assert_eq!(
+            cards[1].target,
+            Some(Target::MediaLibrary {
+                source: "films".to_string(),
+                library: "7".to_string(),
+                offset: None,
+            })
+        );
     }
 
     #[test]

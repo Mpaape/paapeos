@@ -25,6 +25,7 @@ async fn films_and_series_are_searched_by_name_as_the_person_sees_them() {
     assert_eq!(asked["searchTerm"], "A");
     assert_eq!(asked["includeItemTypes"], "Movie,Series");
     assert_eq!(asked["recursive"], "true");
+    assert_eq!(asked["collapseBoxSetItems"], "false");
     assert_eq!(asked["limit"], "20");
 
     let one = server.media.catalog_search("A", 1).await.unwrap();

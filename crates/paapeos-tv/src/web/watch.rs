@@ -12,7 +12,8 @@ use crate::media::Target;
 use crate::nav::Back;
 use crate::page::{Item, Part, Row, Shape};
 use crate::watch::{
-    self as rules, Catalogue, Mark, Memory, Plan, Players, Screen, State, Status, Why, Words,
+    self as rules, Catalogue, Inside, Mark, Memory, Plan, Players, Screen, State, Status, Why,
+    Words,
 };
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::closure::Closure;
@@ -66,7 +67,7 @@ thread_local! {
     /// the next request names it. It is remembered only once it plays.
     static CHOSEN: RefCell<Option<(String, String, String)>> = const { RefCell::new(None) };
     /// Why the film about to play here does.
-    static REASON: RefCell<Option<String>> = const { RefCell::new(None) };
+    static REASON: RefCell<Option<(Why, String)>> = const { RefCell::new(None) };
     /// The name of the source of the film being handed over, when its titles
     /// play only in its application: "Play here" is then not offered.
     static ONLY_THERE: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -102,6 +103,7 @@ fn draw(app: &mut App, screen: &Screen, rows: Vec<(String, Vec<(Choice, Item)>)>
         element.set_inner_html(&rules::html(screen));
     }
     app.mark("handover", true);
+    app.mark("busy", false);
     let mut choices = Vec::new();
     let bands = rows
         .into_iter()
@@ -128,19 +130,29 @@ fn button(choice: Choice, label: &str) -> (Choice, Item) {
     (choice, item)
 }
 
-/// Play here and Return; Return first where the film already plays, or did,
-/// so that the centre key does not start it twice. Return alone where the
-/// film cannot play here.
-fn ways(playing: bool) -> (String, Vec<(Choice, Item)>) {
-    let mut ways = vec![
-        button(Choice::Here, tr("Play here", "Reproduzir aqui")),
-        button(Choice::Return, tr("Return", "Voltar")),
-    ];
+/// Whether the film being handed over can play inside paapeOS here.
+fn inside(server: &str) -> Inside {
+    if ONLY_THERE.with(|only| only.borrow().is_some()) {
+        return Inside::Elsewhere;
+    }
+    rules::inside(
+        server,
+        media::avplay().is_ok(),
+        js::android_bridge().is_some(),
+    )
+}
+
+/// Play here, where that can be, and Return; Return first where the film
+/// already plays, or did, so that the centre key does not start it twice.
+fn ways(app: &App, playing: bool) -> (String, Vec<(Choice, Item)>) {
+    let mut ways = vec![button(Choice::Return, tr("Return", "Voltar"))];
+    let server = app.settings.server.as_deref().unwrap_or_default();
+    if inside(server) == Inside::Ready {
+        let here = button(Choice::Here, tr("Play here", "Reproduzir aqui"));
+        ways.insert(0, here);
+    }
     if playing {
         ways.reverse();
-    }
-    if ONLY_THERE.with(|only| only.borrow().is_some()) {
-        ways.retain(|(choice, _)| !matches!(choice, Choice::Here));
     }
     (String::new(), ways)
 }
@@ -170,7 +182,8 @@ fn told(app: &mut App, heading: String, title: &str, playing: bool) {
         title: title.to_owned(),
         ..Screen::default()
     };
-    draw(app, &screen, vec![ways(playing)]);
+    let ways = ways(app, playing);
+    draw(app, &screen, vec![ways]);
 }
 
 /// Says how the film that is about to be watched was chosen: from its
@@ -184,20 +197,15 @@ pub(super) fn opening(app: &mut App, title: &str) {
     REASON.with(|reason| reason.borrow_mut().take());
     HANDED.with(|handed| handed.borrow_mut().take());
     app.say("");
-    let steps = vec![(
-        Mark::Doing,
-        tr("Asking the server", "Consultando o servidor").to_owned(),
-    )];
-    let screen = going(tr("Opening…", "Abrindo…").to_owned(), title, steps);
+    let screen = going(tr("Opening…", "Abrindo…").to_owned(), title, Vec::new());
     draw(app, &screen, Vec::new());
+    app.mark("busy", true);
 }
 
 /// What is on the screen while the player inside paapeOS gets the film
-/// ready: why it is this one, when nobody chose it.
+/// ready. That it plays here, and why, is said once it does.
 pub(super) fn preparing(app: &mut App, title: &str) {
-    let heading = REASON
-        .with(|reason| reason.borrow().clone())
-        .unwrap_or_else(|| tr("Getting the film ready…", "Preparando o filme…").to_owned());
+    let heading = tr("Getting the film ready…", "Preparando o filme…").to_owned();
     app.say("");
     let screen = Screen {
         heading,
@@ -212,10 +220,10 @@ pub(super) fn preparing(app: &mut App, title: &str) {
 
 /// Says over the film why it plays here, for a while.
 pub(super) fn said_over_the_film(app: &mut App) {
-    let Some(reason) = REASON.with(|reason| reason.borrow_mut().take()) else {
+    let Some((why, application)) = REASON.with(|reason| reason.borrow_mut().take()) else {
         return;
     };
-    app.say(&reason);
+    app.say(&said(rules::why_words(&why, &application)));
     let shown = app.shown;
     spawn_local(async move {
         js::sleep(SAID_MS).await;
@@ -227,38 +235,34 @@ pub(super) fn said_over_the_film(app: &mut App) {
     });
 }
 
-/// Why the film did not play here either, after why it was tried here.
-pub(super) fn with_reason(why: String) -> String {
-    match REASON.with(|reason| reason.borrow_mut().take()) {
-        Some(reason) => format!("{reason} {why}"),
-        None => why,
-    }
-}
-
-/// The film was not handed over: it plays here, or, where it cannot, the
-/// screen says so. `application` is empty when nothing named it.
-fn instead(shown: u32, title: &str, why: &Why, application: &str) {
-    let Some(source) = ONLY_THERE.with(|only| only.borrow().clone()) else {
-        return play_here(shown, Some(said(rules::why_words(why, application))));
-    };
-    let application = if application.is_empty() {
-        &source
-    } else {
-        application
-    };
-    let heading = said(rules::elsewhere_words(why, application));
-    // Nothing was handed over: coming back to the front says nothing more.
-    HANDED.with(|handed| handed.borrow_mut().take());
-    with(|app| {
-        if app.shown == shown {
-            told(app, heading, title, false);
-        }
-    });
+/// What to say of a film that did not play here: what to do about its
+/// application when that is why it was tried here, else the `failure`.
+pub(super) fn failed_here(failure: String) -> String {
+    REASON
+        .with(|reason| reason.borrow_mut().take())
+        .and_then(|(why, application)| rules::nowhere(Some(&why), Inside::Ready, &application, tr))
+        .unwrap_or(failure)
 }
 
 /// Takes the place of watching for the one of playing here, so that return
-/// leads to where the film was chosen.
-fn play_here(shown: u32, reason: Option<String>) {
+/// leads to where the film was chosen. Where nothing plays here, it goes
+/// back there at once and says what to do.
+fn play_here(shown: u32, server: &str, reason: Option<(Why, String)>) {
+    let inside = inside(server);
+    if inside != Inside::Ready {
+        let (why, application) = reason.unzip();
+        // Nothing named it: by the name of its source.
+        let application = application
+            .filter(|name| !name.is_empty())
+            .or_else(|| ONLY_THERE.with(|only| only.borrow().clone()))
+            .unwrap_or_default();
+        let words = rules::nowhere(why.as_ref(), inside, &application, tr);
+        if current(shown) {
+            super::back();
+            with(|app| app.say(&words.unwrap_or_default()));
+        }
+        return;
+    }
     let go = with(|app| {
         if app.shown != shown {
             return false;
@@ -299,8 +303,9 @@ pub(super) fn choose(at: Position) {
     match choice {
         Choice::Return => super::back(),
         Choice::Here => {
-            if let Some(shown) = with(|app| app.shown) {
-                play_here(shown, None);
+            let here = with(|app| (app.shown, app.settings.server.clone().unwrap_or_default()));
+            if let Some((shown, server)) = here {
+                play_here(shown, &server, None);
             }
         }
         // Watched again with it, and remembered once it plays there.
@@ -493,7 +498,9 @@ pub(super) async fn hand_over(
             let application = name(&id).unwrap_or(named);
             (id, application)
         }
-        Plan::Here { why, source } => return instead(shown, &title, &why, &source),
+        Plan::Here { why, source } => {
+            return play_here(shown, &server, Some((why, source)));
+        }
     };
     let Some(platform) = platform else {
         return;
@@ -503,10 +510,7 @@ pub(super) async fn hand_over(
         .replace("{application}", &application);
     with(|app| {
         if app.shown == shown {
-            let steps = vec![(
-                Mark::Doing,
-                tr("Asking the server", "Consultando o servidor").to_owned(),
-            )];
+            let steps = vec![(Mark::Doing, open)];
             draw(app, &going(heading.clone(), &title, steps), Vec::new());
         }
     });
@@ -537,7 +541,7 @@ pub(super) async fn hand_over(
             return unanswered(shown, &server, &title, &failure);
         }
         Err(net::Failure::Status(404 | 422, _)) => {
-            return instead(shown, &title, &Why::NotOffered, &application);
+            return play_here(shown, &server, Some((Why::NotOffered, application)));
         }
         Err(failure) => return unanswered(shown, &server, &title, &failure),
     };
@@ -554,33 +558,24 @@ pub(super) async fn hand_over(
     };
     HANDED.with(|slot| *slot.borrow_mut() = Some(handed.clone()));
     let looking = LOOKING.with(Cell::get);
-    let asked = tr("The server was asked", "Pedido feito ao servidor").to_owned();
-    with(|app| {
-        let steps = vec![(Mark::Done, asked.clone()), (Mark::Doing, open)];
-        draw(
-            app,
-            &going(heading.clone(), &handed.title, steps),
-            Vec::new(),
-        );
-    });
     let opened = launch(&id).await;
     // The person left, or the page already came back and said more.
     if !current(shown) || LOOKING.with(Cell::get) != looking {
         return;
     }
     if let Err(why) = opened {
-        let why = rules::unopened(why);
-        return instead(shown, &handed.title, &why, &handed.application);
+        let why = rules::unopened(&why);
+        return play_here(shown, &handed.server, Some((why, handed.application)));
     }
     with(|app| {
         let steps = vec![
-            (Mark::Done, asked),
             (Mark::Done, opened_words(&handed.application)),
             (Mark::Doing, tr("Starting", "Começando").to_owned()),
         ];
         let mut screen = going(heading, &handed.title, steps);
         screen.leave = String::new();
-        draw(app, &screen, vec![ways(false)]);
+        let ways = ways(app, false);
+        draw(app, &screen, vec![ways]);
     });
 }
 
@@ -632,12 +627,9 @@ async fn what_happened(handed: Handed, looking: u32) {
         let status = match answer {
             Ok(status) => status,
             // Back after the film: the server kept the request for a while
-            // only. That is no failure, and Return comes first.
-            Err(net::Failure::Status(404, _)) => {
-                let heading = said(rules::forgotten_words(&handed.application));
-                with(|app| told(app, heading, &handed.title, true));
-                return;
-            }
+            // only. That is no failure, and nobody has to be told: the page
+            // the film was chosen from comes back.
+            Err(net::Failure::Status(404, _)) => return super::back(),
             Err(failure) => {
                 return unanswered(handed.shown, &handed.server, &handed.title, &failure)
             }
@@ -655,7 +647,8 @@ async fn what_happened(handed: Handed, looking: u32) {
                 let heading = said(rules::words(State::Waiting, None, &handed.application));
                 let mut screen = going(heading, &handed.title, steps);
                 screen.leave = String::new();
-                draw(app, &screen, vec![ways(false)]);
+                let ways = ways(app, false);
+                draw(app, &screen, vec![ways]);
             });
         }
         js::sleep(1_000).await;
@@ -706,5 +699,6 @@ fn say_what_happened(app: &mut App, handed: &Handed, status: &Status) {
             (Choice::Player(player.id.clone()), item)
         })
         .collect();
-    draw(app, &screen, vec![(String::new(), players), ways(false)]);
+    let ways = ways(app, false);
+    draw(app, &screen, vec![(String::new(), players), ways]);
 }

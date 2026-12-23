@@ -155,6 +155,63 @@ pub enum PictureKind {
     Still,
 }
 
+impl PictureKind {
+    /// Its word in JSON and in an address.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            PictureKind::Poster => "poster",
+            PictureKind::Backdrop => "backdrop",
+            PictureKind::Still => "still",
+        }
+    }
+}
+
+/// Whether `id` can be the id of a library or of a title: letters, digits,
+/// `-` and `_`, at most 64. Anything else is refused before it reaches an
+/// address.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::media_catalog::valid_id;
+///
+/// assert!(valid_id("812"));
+/// assert!(!valid_id("../812"));
+/// assert!(!valid_id(""));
+/// ```
+#[must_use]
+pub fn valid_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+}
+
+/// Where paapeOS serves a picture of the title `item` of `source`, at one of
+/// [`PICTURE_WIDTHS`]; `None` for ids that cannot be ones.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::media_catalog::{picture_path, PictureKind};
+///
+/// assert_eq!(
+///     picture_path("films", "812", PictureKind::Poster, 320).as_deref(),
+///     Some("/api/v1/media/catalog/films/picture/812?kind=poster&width=320")
+/// );
+/// assert_eq!(picture_path("films", "8/12", PictureKind::Poster, 320), None);
+/// ```
+#[must_use]
+pub fn picture_path(source: &str, item: &str, kind: PictureKind, width: u32) -> Option<String> {
+    (valid_id(source) && valid_id(item)).then(|| {
+        format!(
+            "/api/v1/media/catalog/{source}/picture/{item}?kind={}&width={width}",
+            kind.slug()
+        )
+    })
+}
+
 /// The shelves a media source composes by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
