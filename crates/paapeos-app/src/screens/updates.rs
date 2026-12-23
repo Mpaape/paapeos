@@ -476,7 +476,6 @@ fn index_blocks(tx: &Texts<'_>, overview: &Overview) -> Vec<Block> {
     } else {
         let mut columns = vec![
             Column::text(tx.t("updates.indexes.col.index")),
-            Column::text(tx.t("updates.indexes.col.address")),
             Column::text(tx.t("updates.indexes.col.signed")),
             Column::text(tx.t("updates.indexes.col.looked")),
             Column::text(tx.t("updates.indexes.col.look")),
@@ -487,10 +486,11 @@ fn index_blocks(tx: &Texts<'_>, overview: &Overview) -> Vec<Block> {
         let row = |index: &IndexView| {
             let mut row = vec![
                 Cell::text(format!("{} ({})", index.name, index.id)),
-                Cell::code(index.address.clone()),
                 signed_by(tx, index),
                 Cell::text(index.looked_at.map_or_else(
+        // Where one is read from is told to who may act alone.
                     || tx.t("updates.indexes.never"),
+            columns.insert(1, Column::text(tx.t("updates.indexes.col.address")));
                     |at| {
                         let (day, at) = day_and_time(at);
                         tx.t("updates.when.at")
@@ -516,6 +516,7 @@ fn index_blocks(tx: &Texts<'_>, overview: &Overview) -> Vec<Block> {
                                     .replace("{index}", &index.name),
                             ),
                     }
+                row.insert(1, Cell::code(index.address.clone()));
                 } else {
                     Cell::Empty
                 });

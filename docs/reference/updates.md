@@ -122,7 +122,10 @@ before its time, and the last good read stays. So does it when the index says
 it is another one, lowers a version or changes the files of one; the reason
 names the entry. Each index is a source of the scan, `index:<id>`. Why it
 could not be read may name an address inside the network, so only operators
-see it.
+see it. Neither is anybody else told where an index other than the project's
+is read from: its address, and those of its files, are empty for them, here
+and in what `GET /api/v1/apps/installed` says of an app's `origin`. Operators
+see them without their query, where a key may be.
 
 ## Apps from an index
 

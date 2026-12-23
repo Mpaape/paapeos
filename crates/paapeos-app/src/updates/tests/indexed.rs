@@ -141,13 +141,17 @@ impl Shelf {
     }
 
     fn program(&self, version: &str) {
+        self.program_of(version, HOME);
+    }
+
+    fn program_of(&self, version: &str, address: &str) {
         self.put(
             "program:programs/home/player",
             Installed::Program {
                 version: version.into(),
                 exact: exact("player", version),
                 index: "home".into(),
-                address: HOME.into(),
+                address: address.into(),
             },
         );
     }
@@ -573,6 +577,83 @@ async fn a_read_that_lowers_a_version_or_fails_keeps_the_last_good_one() {
         let text = serde_json::to_string(&overview).unwrap();
         assert_eq!(text.contains("git.example.org"), told, "{caller:?}");
     }
+}
+
+#[tokio::test]
+async fn where_an_index_is_read_from_is_for_operators_and_its_query_for_nobody() {
+    let at = "https://index.lan.example.org/index.json?token=k3y";
+    let mut house = House::new();
+    house.settings.sources.index = true;
+    house.settings.indexes[0].address = at.into();
+    house.shelf.app("1.0.0", Some(at));
+    house.shelf.program_of("2.0.0", at);
+    let mut listed = index(
+        "home",
+        &["notes app 1.2.0 0.13.0 -", "player program 2.1.0 0.13.0 -"],
+    );
+    for entry in &mut listed.entries {
+        entry.files[0].url = "https://index.lan.example.org/file?token=k3y".into();
+        entry.page = Some("https://index.lan.example.org/notes".into());
+    }
+    house.hosts.answer(at, Ok(listed));
+    let project = &["server program 0.14.0 0.14.0 -"];
+    house.hosts.serve("project", project);
+    let updates = house.at("0.13.0");
+    let service = crate::Service::new(
+        crate::Providers::default(),
+        Vec::new(),
+        Duration::from_secs(1),
+    )
+    .with_updates(updates.clone())
+    .with_apps(installed_apps("viewer").await);
+    updates.scan().await.unwrap();
+    let viewer = Principal {
+        name: "bia".into(),
+        role: Role::Viewer,
+    };
+    let i18n = I18n::load().unwrap();
+    for (caller, told) in [
+        (None, false),
+        (Some(viewer), false),
+        (Some(operator()), true),
+    ] {
+        let overview = service.updates_overview(caller.as_ref()).await.unwrap();
+        let home = overview.indexes.iter().find(|i| i.id == "home").unwrap();
+        // The whole address was compared: both are items of the index.
+        let of_it = |scan: &Scan, item| of(scan, item).candidate.is_some();
+        let scan = overview.scan.as_ref().unwrap();
+        assert!(of_it(scan, APP) && of_it(scan, "program:programs/home/player"));
+        assert_eq!(home.entries.len(), 2);
+        let project = overview.indexes.iter().find(|i| i.id == "paapeos").unwrap();
+        assert_eq!(project.address, "https://example.org/latest/index.json");
+        assert_eq!(
+            project.entries[0].entry.files[0].url,
+            "https://example.org/file"
+        );
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "Home lab",
+            adapters: &[],
+            caller: caller.as_ref(),
+            asker: &paapeos_core::people::NOBODY,
+        };
+        let shown = service.updates_screen(&tx).await;
+        for text in [
+            serde_json::to_string(&overview).unwrap(),
+            serde_json::to_string(&shown).unwrap(),
+        ] {
+            assert_eq!(text.contains("index.lan"), told, "{caller:?}: {text}");
+            assert!(!text.contains("k3y"), "{caller:?}: {text}");
+        }
+    }
+    // Neither does the audit log keep a query.
+    let other = "https://other.example.org/index.json?token=k3y";
+    let down = IndexFailure::Unreachable("it is down".into());
+    house.hosts.answer(other, Err(down));
+    assert!(updates.index_add(&operator(), other).await.is_err());
+    let audit = format!("{:?}", house.store.recent(1000).await.unwrap());
+    assert!(audit.contains("other.example.org") && !audit.contains("k3y"));
 }
 
 #[tokio::test]

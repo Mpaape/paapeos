@@ -122,6 +122,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pages fit a phone's screen: the one a device trusts the house's certificate from was twice as wide, with its steps squeezed into half a column. On the pages of media, infrastructure and services a long reason or label made the screen slide sideways, and so did a long address in a table and a command on the project's site.
 - **Saving a setting no longer stops every film that is playing** ([#111](https://github.com/Mpaape/paapeos/issues/111)): a film ends only when the change concerns its media server, the person who watches, or a rule of access that names either.
 
+- A file a task keeps is no longer lost when the server's write of it was cut short, by a full disk or a crash: what the agent sends again goes on from what is there.
+- An input sent for a task is no longer removed as an old one while that very task is being submitted.
+- **Updates waiting on a machine are no longer forgotten when its agent starts again**: until the package manager is asked, its page shows what was last known, or says that it is not known, instead of "no security updates waiting". A package manager that was busy is asked again after an hour, not a day, and a page whose package lists are more than a day old says so.
+- A machine whose security updates somebody installed by hand while the server was down, in the middle of emptying it, takes work again at once, and does not stop every other update an hour later.
+- The installed agent recognises itself where `/usr/local` is a symbolic link: upgrades and security updates are no longer refused there as "not the agent `install` put" in its place.
+- The table of an item's flaws says what was read to find them, and what could not be.
+- A Python or Node library that Alpine's own packages installed, or a Python one that `rpm` installed, is no longer compared with PyPI's and npm's advisories, which kept a flaw open that the distribution had repaired ([what counts](docs/reference/updates.md#what-is-read-of-an-image)).
 ### Security
 
 - **A program no longer opens a person's apps unless they let it** ([#130](https://github.com/Mpaape/paapeos/issues/130), [ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)): a device or a program approved for somebody reaches an installed app as nobody in particular. **Approve your devices again**, ticking **Open my screens of installed apps and use their buttons**, to open your own apps on them; a section with an app says so on a device approved before.
@@ -133,6 +140,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **What a person did for themselves in an app stays theirs** ([#130](https://github.com/Mpaape/paapeos/issues/130)): the audit log says only that they used the app, to them and to operators, never which personal action, with what, nor what the app answered; nothing of it is an event. A program given a role to read runs none of the household's actions.
 - **An update of an app no longer changes quietly what you granted** ([#130](https://github.com/Mpaape/paapeos/issues/130)): the grant of an action also falls when its label, question or audience changes, or the app's audience, and the audit entry of the update names the actions to grant again. Until now an update could give a granted action another label or question.
 
+- The address of an index of apps, and of its files, is told to operators only, and to nobody with its query, where a key may be; the project's own is still shown to all. `GET /api/v1/updates`, `GET /api/v1/apps/installed`, their MCP tools and the updates screen told it to every reader.
 ## [0.14.0] - 2026-12-22
 
 ### Added

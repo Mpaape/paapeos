@@ -8,10 +8,11 @@ use crate::actions::resource::service_of;
 use crate::apps::Apps;
 use paapeos_core::access::Level;
 use paapeos_core::apps::InstalledApp;
+use paapeos_core::exposure::reach::host_of;
 use paapeos_core::model::{AuditOutcome, Principal};
 use paapeos_core::ports::{ProviderResult, Providers};
 use paapeos_core::service::Capability;
-use paapeos_core::updates::index::BY_HAND;
+use paapeos_core::updates::index::{BY_HAND, PROJECT};
 use paapeos_core::updates::run::Run;
 use paapeos_core::updates::view::{Overview, Refusal, RefusalKind, Scan};
 use paapeos_core::updates::{Installed, InstalledItem, Inventory, ItemKind, ItemRef};
@@ -112,6 +113,60 @@ impl Audiences {
     }
 }
 
+/// What is told of `address`, which the index `index` was read from or
+/// names: never its query, where a key may be, and nothing at all to who may
+/// not act (`acts`), unless the index is the project's own. It is a place
+/// inside the network, as a rule. What is stored and compared stays whole.
+pub(crate) fn told_address(index: &str, address: &str, acts: bool) -> String {
+    if !acts && index != PROJECT {
+        return String::new();
+    }
+    let told = address.split(['?', '#']).next();
+    told.unwrap_or_default().to_string()
+}
+
+/// `app` with what is told of the address of its index to a reader who
+/// `acts`, or does not.
+#[must_use]
+pub fn told_app(mut app: InstalledApp, acts: bool) -> InstalledApp {
+    if let Some(origin) = &mut app.origin {
+        origin.address = told_address(&origin.index, &origin.address, acts);
+    }
+    app
+}
+
+/// Cuts every address of an index in `overview` to what is told of it.
+fn cut_addresses(overview: &mut Overview, acts: bool) {
+    let items = overview.scan.iter_mut().flat_map(|scan| &mut scan.items);
+    for status in items {
+        match &mut status.installed.installed {
+            Installed::App {
+                index: Some(index),
+                address: Some(address),
+                ..
+            }
+            | Installed::Program { index, address, .. } => {
+                *address = told_address(index, address, acts);
+            }
+            _ => {}
+        }
+    }
+    for index in &mut overview.indexes {
+        let host = host_of(&index.address);
+        for view in &mut index.entries {
+            for file in &mut view.entry.files {
+                file.url = told_address(&index.id, &file.url, acts);
+            }
+            // A page about a version may be on the same host.
+            let same = |page: &mut String| host_of(page) == host;
+            if !acts && index.id != PROJECT {
+                view.entry.page.take_if(same);
+            }
+        }
+        index.address = told_address(&index.id, &index.address, acts);
+    }
+}
+
 /// Takes the items `shown` refuses off the entries they came from.
 fn cut_entries(overview: &mut Overview, shown: impl Fn(&ItemRef) -> bool) {
     for entry in overview.indexes.iter_mut().flat_map(|i| &mut i.entries) {
@@ -192,7 +247,8 @@ impl crate::Service {
         scan
     }
 
-    /// `overview`, cut the same way.
+    /// `overview`, cut the same way, and without the query of any index's
+    /// address.
     pub(crate) fn cut_overview(&self, mut overview: Overview) -> Overview {
         overview.scan = overview.scan.map(|scan| self.cut_scan(scan));
         overview.running = overview
@@ -202,12 +258,13 @@ impl crate::Service {
         overview.stopped = overview
             .stopped
             .map(|reason| cut_reason(reason, |item| self.grants_item(item, Level::Read)));
+        cut_addresses(&mut overview, true);
         overview
     }
 
-    /// Where updates stand; off when `[updates]` is. Why an index could not
-    /// be read may name an address inside the network, so only a `caller`
-    /// who may act is told.
+    /// Where updates stand; off when `[updates]` is. The address of an index
+    /// that is not the project's, and why one could not be read, may name a
+    /// place inside the network: only a `caller` who may act is told.
     ///
     /// # Errors
     ///
@@ -219,6 +276,7 @@ impl crate::Service {
         let overview = self.cut_overview(updates.overview().await?);
         let mut overview = self.cut_audiences(overview, &self.audiences(caller).await);
         if !caller.is_some_and(|caller| caller.role.may_act()) {
+            cut_addresses(&mut overview, false);
             let sources = overview.scan.iter_mut().flat_map(|scan| &mut scan.sources);
             let reasons = sources
                 .filter(|source| source.name.starts_with("index:"))
