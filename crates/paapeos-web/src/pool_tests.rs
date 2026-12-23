@@ -494,7 +494,7 @@ async fn a_browser_session_must_send_its_csrf_token() {
             .get_all(header::SET_COOKIE)
             .iter()
             .filter_map(|value| value.to_str().ok())
-            .find(|value| value.starts_with("paapeos_session="))
+            .find(|value| value.starts_with("__Host-paapeos_session="))
             .map(|value| value.split(';').next().unwrap_or_default().to_string())
     };
     // A machine's credential never opens a browser session.

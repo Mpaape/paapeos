@@ -17,7 +17,7 @@ use crate::auth::{
     device_hint, device_label, Caller, Collected, DeviceCode, DeviceLoginError, ProviderSession,
     SessionCookie, Via, DEVICE_LOGIN_COOKIE,
 };
-use crate::views::{self, ApproveView, DeviceProblem, EnrolView, InviteView};
+use crate::views::{self, ApproveView, DeviceProblem, EnrolView, InviteView, Refused};
 use crate::{cookie_value, page, qr, same_origin, Shared};
 use axum::extract::{ConnectInfo, FromRequest, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -81,7 +81,9 @@ fn origin_of(state: &Shared, request: &Request) -> (String, String) {
 }
 
 /// [`origin_of`], from the parts a handler already has: the headers and the
-/// peer's address, when the server knows it.
+/// peer's address, when the server knows it. Behind a proxy whose client
+/// cannot be told, it says so: never the proxy's own address alone, which
+/// is one of the house.
 pub(crate) fn place_of(
     state: &Shared,
     headers: &HeaderMap,
@@ -91,30 +93,69 @@ pub(crate) fn place_of(
         return (String::new(), String::new());
     };
     let proxies = &state.server.trusted_proxies;
-    if !proxies.contains(&peer) {
-        return (peer.to_string(), peer.to_string());
+    if !proxies.iter().any(|proxy| proxy.contains(peer)) {
+        if headers.contains_key("x-forwarded-for") {
+            unlisted_proxy(peer);
+        }
+        return (peer.to_string(), counted(peer));
     }
     match forwarded_client(headers, proxies) {
-        Some(client) => (format!("{client} (via {peer})"), client.to_string()),
-        None => (peer.to_string(), peer.to_string()),
+        Forwarded::For(client) => (format!("{client} (via {peer})"), counted(client)),
+        Forwarded::Unreadable => (format!("unknown, through {peer}"), counted(peer)),
+        Forwarded::Nobody => (peer.to_string(), counted(peer)),
     }
 }
 
-/// The client a chain of trusted reverse proxies names in
-/// `X-Forwarded-For`: the rightmost address that is not one of `proxies`.
-/// `None` when there is none, or when an entry is not an address.
-fn forwarded_client(headers: &HeaderMap, proxies: &[IpAddr]) -> Option<IpAddr> {
-    let mut chain = Vec::new();
-    for value in headers.get_all("x-forwarded-for") {
-        let value = value.to_str().ok()?;
-        for entry in value.split(',') {
-            chain.push(entry.trim().parse::<IpAddr>().ok()?.to_canonical());
+/// What the limits count `address` as: itself, or the /64 network of an
+/// IPv6 address, the least one client is given to choose addresses from.
+fn counted(address: IpAddr) -> String {
+    match address {
+        IpAddr::V4(_) => address.to_string(),
+        IpAddr::V6(_) => paapeos_core::exposure::Network::parse(&format!("{address}/64"))
+            .map_or_else(|| address.to_string(), |network| network.to_string()),
+    }
+}
+
+/// Says once in the log that `peer` forwards for others and is not listed:
+/// everybody behind it counts as one place and is shown with its address.
+fn unlisted_proxy(peer: IpAddr) {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| {
+        eprintln!(
+            "paapeos-web: {peer} sends X-Forwarded-For and is not in [server] trusted_proxies: whoever comes through it is shown, and counted, as {peer}. List it there if it is your reverse proxy"
+        );
+    });
+}
+
+/// Whom a chain of trusted reverse proxies names in `X-Forwarded-For`.
+#[derive(Debug, PartialEq, Eq)]
+enum Forwarded {
+    /// The rightmost entry that is not one of the proxies: what the first of
+    /// them saw. What is further left was written by the client itself.
+    For(IpAddr),
+    /// That entry is not an address.
+    Unreadable,
+    /// The proxies name nobody but themselves.
+    Nobody,
+}
+
+fn forwarded_client(headers: &HeaderMap, proxies: &[paapeos_core::exposure::Network]) -> Forwarded {
+    let values: Vec<_> = headers.get_all("x-forwarded-for").iter().collect();
+    for value in values.into_iter().rev() {
+        let Ok(value) = value.to_str() else {
+            return Forwarded::Unreadable;
+        };
+        for entry in value.rsplit(',') {
+            let Ok(address) = entry.trim().parse::<IpAddr>() else {
+                return Forwarded::Unreadable;
+            };
+            let address = address.to_canonical();
+            if !proxies.iter().any(|proxy| proxy.contains(address)) {
+                return Forwarded::For(address);
+            }
         }
     }
-    chain
-        .into_iter()
-        .rev()
-        .find(|address| !proxies.contains(address))
+    Forwarded::Nobody
 }
 
 fn user_agent(headers: &HeaderMap) -> &str {
@@ -376,7 +417,10 @@ fn roster_person(state: &Shared, name: &str) -> Option<Principal> {
 }
 
 /// The approver's provider session, when theirs is a browser's one.
-async fn provider_of(state: &Shared, caller: &Caller) -> Option<(String, ProviderSession)> {
+pub(super) async fn provider_of(
+    state: &Shared,
+    caller: &Caller,
+) -> Option<(String, ProviderSession)> {
     match (&caller.session, state.auth.sso_name()) {
         (Some(id), Some(name)) if caller.via == Via::Session => state
             .auth
@@ -483,6 +527,7 @@ pub(crate) async fn invite_make(
                 person: &person.name,
                 link: format!("{base}{ENROL_PATH}#{ticket}"),
                 expires_at: time::now_unix().saturating_add(lifetime),
+                trust: own_authority(&state).await.then(|| format!("{base}/trust")),
             },
         ),
         Err(DeviceLoginError::Refused(DeviceError::NotAllowed(_))) => invite_view(
@@ -564,7 +609,20 @@ pub(crate) async fn enrol(
     if caller.principal.is_some() {
         return enrol_page(&state, &cx, StatusCode::CONFLICT, &signed_in(&headers));
     }
-    enrol_page(&state, &cx, StatusCode::OK, &EnrolView::Offer)
+    enrol_page_of(
+        &state,
+        &cx,
+        StatusCode::OK,
+        &EnrolView::Offer,
+        own_authority(&state).await,
+    )
+}
+
+/// Whether the house has a certificate authority of its own: a device that
+/// does not know it warns before every page (ADR 33). Public already, on
+/// `/trust`.
+pub(crate) async fn own_authority(state: &Shared) -> bool {
+    state.service.house_authority().await.is_some()
 }
 
 /// The view of a browser that is signed in already.
@@ -580,9 +638,23 @@ fn enrol_page(
     status: StatusCode,
     view: &EnrolView,
 ) -> Response {
+    enrol_page_of(state, cx, status, view, false)
+}
+
+fn enrol_page_of(
+    state: &Shared,
+    cx: &views::Ctx<'_>,
+    status: StatusCode,
+    view: &EnrolView,
+    own_authority: bool,
+) -> Response {
     // The picture is a wallpaper of the shell, served only with it.
     let picture = state.server.shell;
-    (status, page(views::device_enrol(cx, view, picture))).into_response()
+    (
+        status,
+        page(views::device_enrol(cx, view, picture, own_authority)),
+    )
+        .into_response()
 }
 
 /// Whether a browser's request comes from a page of this site: its
@@ -624,7 +696,7 @@ pub(crate) async fn enrol_redeem(
         .await
     {
         Ok(Collected::Cookie(cookie)) => {
-            let to = home_of_cookie(&state, &cookie).await;
+            let to = landing_of(&state, &cookie, "/").await;
             with_cookie(Redirect::to(&to).into_response(), &cookie.header())
         }
         Err(DeviceLoginError::Refused(DeviceError::NotFound)) | Ok(_) => {
@@ -686,11 +758,12 @@ pub(crate) async fn enrol_app(
     }
 }
 
-/// The home of whoever a browser session just opened belongs to.
-async fn home_of_cookie(state: &Shared, cookie: &SessionCookie) -> String {
+/// Where whoever a browser session just opened belongs to goes: `next`, or
+/// their home.
+async fn landing_of(state: &Shared, cookie: &SessionCookie, next: &str) -> String {
     match state.auth.resume(&cookie.value, time::now_unix()).await {
-        Some(session) => crate::landing(state, session.principal, "/"),
-        None => "/".to_string(),
+        Some(session) => crate::landing(state, session.principal, next),
+        None => next.to_string(),
     }
 }
 
@@ -921,20 +994,52 @@ pub(crate) async fn api_token(
 
 // ------------------------------------------ the new device, in a browser
 
-/// The waiting page's cookie: the device code and the user code, which the
-/// page shows again on every look.
-fn waiting_cookie(code: &DeviceCode) -> String {
-    format!("{}.{}", code.device_code, code.user_code.replace('-', ""))
+/// What the waiting page's cookie holds: the device code, the user code,
+/// which the page shows again on every look, and the page to go to once
+/// approved.
+#[derive(Debug, PartialEq, Eq)]
+struct WaitingCookie {
+    device_code: String,
+    /// In two groups.
+    user_code: String,
+    /// A page of this site.
+    next: String,
 }
 
-/// The device code and the user code (in two groups) of a waiting cookie.
-fn read_waiting_cookie(value: &str) -> Option<(&str, String)> {
-    let (device_code, user_code) = value.rsplit_once('.')?;
-    let user_code = paapeos_app::device_login::normalize_user_code(user_code)?;
-    Some((
-        device_code,
-        paapeos_app::device_login::format_user_code(&user_code),
-    ))
+/// The longest address kept in the cookie; a longer one is the home.
+const NEXT_LIMIT: usize = 1024;
+
+impl WaitingCookie {
+    fn write(code: &DeviceCode, next: &str) -> String {
+        let mut next = crate::percent_encode(next);
+        if next.len() > NEXT_LIMIT {
+            next = "/".to_string();
+        }
+        format!(
+            "{}.{}.{next}",
+            code.device_code,
+            code.user_code.replace('-', "")
+        )
+    }
+
+    fn read(value: &str) -> Option<WaitingCookie> {
+        // `<id>.<secret>.<user code>.<next>`, and `next` may hold dots.
+        let mut parts = value.splitn(4, '.');
+        let (id, secret) = (parts.next()?, parts.next()?);
+        let user_code = paapeos_app::device_login::normalize_user_code(parts.next()?)?;
+        let next = percent_encoding::percent_decode_str(parts.next()?)
+            .decode_utf8()
+            .ok()?;
+        Some(WaitingCookie {
+            device_code: format!("{id}.{secret}"),
+            user_code: paapeos_app::device_login::format_user_code(&user_code),
+            next: crate::safe_local_path(&next),
+        })
+    }
+
+    fn of(headers: &HeaderMap) -> Option<WaitingCookie> {
+        cookie_value(headers, DEVICE_LOGIN_COOKIE).and_then(WaitingCookie::read)
+    }
 }
 
 fn with_cookie(mut response: Response, cookie: &str) -> Response {
@@ -953,19 +1058,29 @@ pub(crate) async fn waiting_page(
     headers: HeaderMap,
 ) -> Response {
     let cx = state.ctx(&headers, &caller, None);
-    let Some((device_code, user_code)) =
-        cookie_value(&headers, DEVICE_LOGIN_COOKIE).and_then(read_waiting_cookie)
+    let own = own_authority(&state).await;
+    let Some(WaitingCookie {
+        device_code,
+        user_code,
+        next,
+    }) = WaitingCookie::of(&headers)
     else {
-        return page(views::device_start(&cx, &state.auth, DeviceProblem::None));
+        return page(views::device_start(
+            &cx,
+            &state.auth,
+            DeviceProblem::None,
+            "/",
+            own,
+        ));
     };
     let now = time::now_unix();
     let collected = state
         .auth
-        .collect_device(device_code, SessionKind::Browser, now)
+        .collect_device(&device_code, SessionKind::Browser, now)
         .await;
     let ended = |problem| {
         with_cookie(
-            page(views::device_start(&cx, &state.auth, problem)),
+            page(views::device_start(&cx, &state.auth, problem, &next, own)),
             &SessionCookie::clear_device_login(),
         )
     };
@@ -976,7 +1091,7 @@ pub(crate) async fn waiting_page(
             if let (Via::Session, Some(old)) = (caller.via, &caller.session) {
                 state.auth.end_session(old).await;
             }
-            let to = home_of_cookie(&state, &session).await;
+            let to = landing_of(&state, &session, &next).await;
             let response = with_cookie(Redirect::to(&to).into_response(), &session.header());
             with_cookie(response, &SessionCookie::clear_device_login())
         }
@@ -1021,7 +1136,6 @@ fn waiting(
         &views::Waiting {
             user_code,
             uri: &uri,
-            complete: &complete,
             qr: qr.as_deref(),
             expires_at,
             refresh,
@@ -1029,7 +1143,20 @@ fn waiting(
     ))
 }
 
-/// `POST /login/device`: a browser asks for a code. Only from this site.
+/// What the button that asks for a code sends, and the one that gives it up.
+#[derive(Default, Deserialize)]
+pub(crate) struct StartForm {
+    /// The page to go to once approved.
+    #[serde(default)]
+    next: String,
+    /// Present on the waiting page's "Cancel".
+    #[serde(default)]
+    cancel: Option<String>,
+}
+
+/// `POST /login/device`: a browser asks for a code, or gives up the one it
+/// has. One that waits already is shown its code again: pressing the button
+/// twice leaves nothing behind. Only from this site.
 pub(crate) async fn start(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -1040,6 +1167,35 @@ pub(crate) async fn start(
         return (StatusCode::FORBIDDEN, "cross-origin request refused").into_response();
     }
     let (from, place) = origin_of(&state, &request);
+    let form = match Form::<StartForm>::from_request(request, &state).await {
+        Ok(Form(form)) => form,
+        Err(_) => StartForm::default(),
+    };
+    if let Some(waiting) = WaitingCookie::of(&headers) {
+        if form.cancel.is_some() {
+            if state
+                .auth
+                .withdraw_device(&waiting.device_code)
+                .await
+                .is_err()
+            {
+                // It ends by itself in some minutes; this browser is done.
+                eprintln!("paapeos-web: a device sign-in given up could not be recorded");
+            }
+            let to = format!("/login?next={}", crate::percent_encode(&waiting.next));
+            return with_cookie(
+                Redirect::to(&to).into_response(),
+                &SessionCookie::clear_device_login(),
+            );
+        }
+        if state.auth.device_waits(&waiting.device_code).await {
+            return Redirect::to(crate::auth::DEVICE_LOGIN_PATH).into_response();
+        }
+    }
+    if form.cancel.is_some() {
+        return Redirect::to("/login").into_response();
+    }
+    let next = crate::safe_local_path(&form.next);
     let device = device_label(user_agent(&headers));
     let now = time::now_unix();
     match state
@@ -1048,7 +1204,8 @@ pub(crate) async fn start(
         .await
     {
         Ok(code) => {
-            let cookie = SessionCookie::device_login(&waiting_cookie(&code), code.expires_in);
+            let value = WaitingCookie::write(&code, &next);
+            let cookie = SessionCookie::device_login(&value, code.expires_in);
             with_cookie(
                 Redirect::to(crate::auth::DEVICE_LOGIN_PATH).into_response(),
                 &cookie,
@@ -1056,13 +1213,15 @@ pub(crate) async fn start(
         }
         Err(error) => {
             let (status, problem) = match error {
-                DeviceLoginError::Refused(DeviceError::TooMany { .. } | DeviceError::Full) => {
+                DeviceLoginError::Refused(DeviceError::TooMany { .. }) => {
                     (StatusCode::TOO_MANY_REQUESTS, DeviceProblem::TooMany)
                 }
                 _ => (StatusCode::SERVICE_UNAVAILABLE, DeviceProblem::Unavailable),
             };
             let cx = state.ctx(&headers, &caller, None);
-            (status, page(views::device_start(&cx, &state.auth, problem))).into_response()
+            let own = own_authority(&state).await;
+            let markup = views::device_start(&cx, &state.auth, problem, &next, own);
+            (status, page(markup)).into_response()
         }
     }
 }
@@ -1091,6 +1250,9 @@ pub(crate) struct DecideForm {
     /// The approver's token, typed again: needed to grant operator.
     #[serde(default)]
     token: String,
+    /// Present when an approval just given is taken back.
+    #[serde(default)]
+    undo: Option<String>,
     /// Present when "Remember that device" is ticked (browsers only).
     #[serde(default)]
     remember: Option<String>,
@@ -1140,6 +1302,108 @@ impl Ticked {
     }
 }
 
+/// The approval page's address with a code in it, and the person the
+/// device is let in for: what a refusal, a provider's sign-in or an ended
+/// session comes back to. Neither is ever forgotten on the way: without
+/// its person, the next approval would let the device in as the approver.
+pub(crate) fn approve_path(code: &str, person: Option<&str>) -> String {
+    let mut path = format!("{APPROVE_PATH}?code={}", crate::percent_encode(code.trim()));
+    if let Some(person) = person {
+        path.push_str("&for=");
+        path.push_str(&crate::percent_encode(person));
+    }
+    path
+}
+
+/// Whom a device is let in for, when it is not the approver: nobody when
+/// none is named, and the text that says why not for a name that is
+/// nobody's or an approver who is no operator.
+fn admitted(
+    state: &Shared,
+    approver: &Principal,
+    name: Option<&str>,
+) -> Result<Option<Principal>, (StatusCode, &'static str)> {
+    let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) else {
+        return Ok(None);
+    };
+    if !approver.role.may_act() {
+        return Err((StatusCode::FORBIDDEN, "device.person_operator_only"));
+    }
+    roster_person(state, name)
+        .map(Some)
+        .ok_or((StatusCode::NOT_FOUND, "device.invite_no_person"))
+}
+
+/// The page that shows what asks with `code`, and the form to decide it:
+/// drawn again with what was `refused`, when something was.
+async fn confirm(
+    state: &Shared,
+    caller: &Caller,
+    headers: &HeaderMap,
+    approver: Principal,
+    code: &str,
+    person: Option<Principal>,
+    refused: Option<Refused>,
+) -> Response {
+    let cx = state.ctx(headers, caller, None);
+    let name = person.as_ref().map(|person| person.name.clone());
+    let found = match &refused {
+        Some(_) => state.auth.refused_device(code).await,
+        None => state.auth.lookup_device(&approver, code).await,
+    };
+    let (status, view) = match found {
+        Ok(Some(waiting)) => (
+            if refused.is_some() {
+                StatusCode::FORBIDDEN
+            } else {
+                StatusCode::OK
+            },
+            ApproveView::Confirm {
+                waiting,
+                house: state
+                    .service
+                    .house_authority()
+                    .await
+                    .map(|authority| authority.fingerprint),
+                approver,
+                person,
+                may_decide: caller.via == Via::Session,
+                remembers: state.auth.remembers(),
+                provider: provider_of(state, caller).await,
+                refused,
+            },
+        ),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            ApproveView::NotFound {
+                code,
+                person: name.as_deref(),
+            },
+        ),
+        Err(error) => approval_problem(&error, code, name.as_deref()),
+    };
+    (status, page(views::device_approve(&cx, &view))).into_response()
+}
+
+/// What the approval page says when a code could not be looked up or
+/// decided, with the way back to the same request.
+fn approval_problem<'a>(
+    error: &DeviceLoginError,
+    code: &str,
+    person: Option<&str>,
+) -> (StatusCode, ApproveView<'a>) {
+    let (status, key) = match error {
+        DeviceLoginError::Refused(DeviceError::TooMany { .. }) => {
+            (StatusCode::TOO_MANY_REQUESTS, "device.lookup_too_many")
+        }
+        _ => (StatusCode::SERVICE_UNAVAILABLE, "device.unavailable"),
+    };
+    (
+        status,
+        ApproveView::Problem(key, approve_path(code, person)),
+    )
+}
+
 /// `GET /device`: the approval page. Shows what asks with the code given,
 /// and the form to approve or deny it; changes nothing.
 pub(crate) async fn approve_page(
@@ -1153,22 +1417,15 @@ pub(crate) async fn approve_page(
     let Some(principal) = caller.principal.clone() else {
         return Redirect::to("/login?next=/device").into_response();
     };
-    // For someone else: an operator, and a person of the roster.
-    let person = query
-        .person
-        .as_deref()
-        .map(str::trim)
-        .filter(|name| !name.is_empty() && principal.role.may_act())
-        .and_then(|name| {
-            state
-                .auth
-                .roster()
-                .role(name)
-                .map(|role| paapeos_core::model::Principal {
-                    name: name.to_string(),
-                    role,
-                })
-        });
+    let person = match admitted(&state, &principal, query.person.as_deref()) {
+        Ok(person) => person,
+        // Never as if nobody had been named: the device would be let in as
+        // the approver.
+        Err((status, key)) => {
+            let view = ApproveView::Problem(key, APPROVE_PATH.to_string());
+            return (status, page(views::device_approve(&cx, &view))).into_response();
+        }
+    };
     if code.trim().is_empty() {
         return page(views::device_approve(
             &cx,
@@ -1178,35 +1435,7 @@ pub(crate) async fn approve_page(
             },
         ));
     }
-    let provider = provider_of(&state, &caller).await;
-    let (status, view) = match state.auth.lookup_device(&principal, &code).await {
-        Ok(Some(waiting)) => (
-            StatusCode::OK,
-            ApproveView::Confirm {
-                waiting,
-                house: state
-                    .service
-                    .house_authority()
-                    .await
-                    .map(|authority| authority.fingerprint),
-                approver: principal,
-                person,
-                may_decide: caller.via == Via::Session,
-                remembers: state.auth.remembers(),
-                provider,
-            },
-        ),
-        Ok(None) => (StatusCode::NOT_FOUND, ApproveView::NotFound { code: &code }),
-        Err(DeviceLoginError::Refused(DeviceError::TooMany { .. })) => (
-            StatusCode::TOO_MANY_REQUESTS,
-            ApproveView::Problem("device.lookup_too_many"),
-        ),
-        Err(_) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            ApproveView::Problem("device.unavailable"),
-        ),
-    };
-    (status, page(views::device_approve(&cx, &view))).into_response()
+    confirm(&state, &caller, &headers, principal, &code, person, None).await
 }
 
 /// `POST /device`: approves or denies, for a browser session that sends its
@@ -1219,13 +1448,13 @@ pub(crate) async fn decide(
 ) -> Response {
     let session_ok =
         caller.via == Via::Session && same_origin(&headers) && caller.csrf_matches(&form.csrf);
-    let (Some(principal), Some(session)) = (caller.principal.clone(), caller.session.clone())
+    let for_person = Some(form.person.trim()).filter(|name| !name.is_empty());
+    let back = approve_path(&form.code, for_person);
+    let (Some(principal), Some(session), true) =
+        (caller.principal.clone(), caller.session.clone(), session_ok)
     else {
-        return crate::controllers::pages::expired(&state, &caller, &headers, "/device");
+        return crate::controllers::pages::expired(&state, &caller, &headers, &back);
     };
-    if !session_ok {
-        return crate::controllers::pages::expired(&state, &caller, &headers, "/device");
-    }
     let remember = form.remember.is_some();
     let decision = match (form.decision.as_str(), form.role.as_str()) {
         ("deny", _) => Decision::Deny,
@@ -1252,7 +1481,11 @@ pub(crate) async fn decide(
                 .into_response()
         }
     };
-    let approving = matches!(decision, Decision::Approve { .. });
+    let sent = match &decision {
+        Decision::Approve { role, reads, .. } => (*role, reads.clone()),
+        Decision::Deny => (Role::Viewer, Vec::new()),
+    };
+    let approved = matches!(decision, Decision::Approve { .. }).then_some(form.code.as_str());
     let notice = admission_notice(&state);
     let decided = state
         .auth
@@ -1278,39 +1511,56 @@ pub(crate) async fn decide(
         }
     }
     let (status, view) = match decided {
-        Ok(_) => (
-            StatusCode::OK,
-            ApproveView::Done {
-                approved: approving,
-            },
-        ),
+        Ok(_) => (StatusCode::OK, ApproveView::Done { approved }),
+        // It signed in meanwhile: there it is revoked.
+        Err(DeviceLoginError::Refused(DeviceError::NotFound)) if form.undo.is_some() => {
+            return Redirect::to("/sessions").into_response();
+        }
         Err(DeviceLoginError::Refused(DeviceError::NotFound)) => (
             StatusCode::NOT_FOUND,
-            ApproveView::NotFound { code: &form.code },
+            ApproveView::NotFound {
+                code: &form.code,
+                person: for_person,
+            },
         ),
         Err(DeviceLoginError::Refused(DeviceError::NotAllowed(_))) => {
-            let from_provider = state
-                .auth
-                .provider_session(&session, time::now_unix())
-                .await
-                .is_some();
-            (
-                StatusCode::FORBIDDEN,
-                ApproveView::Problem(if from_provider {
-                    "device.not_allowed_sso"
-                } else {
-                    "device.not_allowed"
-                }),
+            // The request still waits: the same form again, with what was
+            // chosen and why it was refused.
+            let person = match admitted(&state, &principal, for_person) {
+                Ok(person) => person,
+                Err((_, key)) => {
+                    let view = ApproveView::Problem(key, APPROVE_PATH.to_string());
+                    let cx = state.ctx(&headers, &caller, None);
+                    let markup = views::device_approve(&cx, &view);
+                    return (StatusCode::FORBIDDEN, page(markup)).into_response();
+                }
+            };
+            let from_provider = provider_of(&state, &caller).await.is_some();
+            let why = match (&person, sent.0) {
+                (Some(_), _) => "device.person_proof",
+                (None, Role::Operator) if from_provider => "device.not_allowed_sso",
+                (None, Role::Operator) if principal.role.may_act() => "device.proof_operator",
+                _ => "device.not_allowed",
+            };
+            let refused = Refused {
+                why,
+                role: sent.0,
+                name: form.name.clone(),
+                remember,
+                reads: sent.1,
+            };
+            return confirm(
+                &state,
+                &caller,
+                &headers,
+                principal,
+                &form.code,
+                person,
+                Some(refused),
             )
+            .await;
         }
-        Err(DeviceLoginError::Refused(DeviceError::TooMany { .. })) => (
-            StatusCode::TOO_MANY_REQUESTS,
-            ApproveView::Problem("device.lookup_too_many"),
-        ),
-        Err(_) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            ApproveView::Problem("device.unavailable"),
-        ),
+        Err(error) => approval_problem(&error, &form.code, for_person),
     };
     let cx = state.ctx(&headers, &caller, None);
     (status, page(views::device_approve(&cx, &view))).into_response()
@@ -1340,13 +1590,23 @@ mod tests {
             expires_in: 600,
             interval: 5,
         };
-        let cookie = waiting_cookie(&code);
-        assert!(!cookie.contains('-'), "{cookie}");
-        let (device_code, user_code) = read_waiting_cookie(&cookie).unwrap();
-        assert_eq!(device_code, code.device_code);
-        assert_eq!(user_code, "BCDF-GHJK");
-        assert!(read_waiting_cookie("nothing").is_none());
-        assert!(read_waiting_cookie("a.b.AEIOUAEI").is_none());
+        let next = "/sections/games?tab=a.b&q=á;x";
+        let cookie = WaitingCookie::write(&code, next);
+        assert!(!cookie.contains([';', ',', ' ', '"', 'á']), "{cookie}");
+        assert_eq!(
+            WaitingCookie::read(&cookie),
+            Some(WaitingCookie {
+                device_code: code.device_code.clone(),
+                user_code: "BCDF-GHJK".to_string(),
+                next: next.to_string(),
+            })
+        );
+        let elsewhere = WaitingCookie::write(&code, "//elsewhere.example.org");
+        assert_eq!(WaitingCookie::read(&elsewhere).unwrap().next, "/");
+        let long = WaitingCookie::write(&code, &format!("/{}", "a".repeat(5000)));
+        assert_eq!(WaitingCookie::read(&long).unwrap().next, "/");
+        assert!(WaitingCookie::read("nothing").is_none());
+        assert!(WaitingCookie::read("a.b.AEIOUAEI./").is_none());
     }
 
     #[test]
@@ -1411,7 +1671,8 @@ mod tests {
 
     #[test]
     fn only_trusted_proxies_say_where_a_client_is() {
-        let proxy: IpAddr = "192.0.2.1".parse().unwrap();
+        let proxy = paapeos_core::exposure::Network::parse("192.0.2.0/29").unwrap();
+        let client = |text: &str| Forwarded::For(text.parse().unwrap());
         let headers = |values: &[&str]| {
             let mut headers = HeaderMap::new();
             for value in values {
@@ -1423,20 +1684,38 @@ mod tests {
         // one it saw: the rightmost that is not a proxy is the client.
         assert_eq!(
             forwarded_client(&headers(&["192.0.2.50, 198.51.100.7"]), &[proxy]),
-            "198.51.100.7".parse().ok()
+            client("198.51.100.7")
         );
         assert_eq!(
-            forwarded_client(&headers(&["198.51.100.7", "192.0.2.1"]), &[proxy]),
-            "198.51.100.7".parse().ok(),
+            forwarded_client(
+                &headers(&["198.51.100.7", "192.0.2.1, 192.0.2.2"]),
+                &[proxy]
+            ),
+            client("198.51.100.7"),
             "proxies in the chain are skipped"
         );
-        assert_eq!(forwarded_client(&headers(&["192.0.2.1"]), &[proxy]), None);
+        assert_eq!(
+            forwarded_client(&headers(&["192.0.2.1"]), &[proxy]),
+            Forwarded::Nobody
+        );
+        // A word of the client's own does not hide the address the proxy saw.
         assert_eq!(
             forwarded_client(&headers(&["unknown, 198.51.100.7"]), &[proxy]),
-            None,
-            "a chain that is not all addresses is not trusted"
+            client("198.51.100.7")
         );
-        assert_eq!(forwarded_client(&headers(&[]), &[proxy]), None);
+        assert_eq!(
+            forwarded_client(&headers(&["198.51.100.7, unknown"]), &[proxy]),
+            Forwarded::Unreadable
+        );
+        assert_eq!(forwarded_client(&headers(&[]), &[proxy]), Forwarded::Nobody);
+    }
+
+    #[test]
+    fn an_ipv6_client_is_counted_by_its_network() {
+        let one = counted("2001:db8:0:1::1".parse().unwrap());
+        assert_eq!(one, counted("2001:db8:0:1:ffff::9".parse().unwrap()));
+        assert_ne!(one, counted("2001:db8:0:2::1".parse().unwrap()));
+        assert_eq!(counted("192.0.2.7".parse().unwrap()), "192.0.2.7");
     }
 
     #[test]

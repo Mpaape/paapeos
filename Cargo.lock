@@ -3813,6 +3813,7 @@ dependencies = [
  "paapeos-docs",
  "paapeos-providers",
  "paapeos-store",
+ "percent-encoding",
  "qrcodegen",
  "reqwest",
  "serde",

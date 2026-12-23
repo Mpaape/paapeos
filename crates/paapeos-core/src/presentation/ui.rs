@@ -784,7 +784,7 @@ pub enum Target {
         /// The title's id in it.
         item: String,
     },
-    /// Trust this device: the house's authority and the one right step for
+    /// Trust this house: the house's authority and the one right step for
     /// the reader's system (ADR 33).
     Trust,
     /// The lab's topology: its links and devices, the textual equivalent

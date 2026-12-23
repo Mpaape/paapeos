@@ -19,7 +19,7 @@ mod shell;
 pub mod sso;
 mod views;
 
-use auth::{Auth, AuthMode, Caller, Via, SESSION_COOKIE};
+use auth::{Auth, AuthMode, Caller, Via, OLD_SESSION_COOKIE, SESSION_COOKIE};
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -478,6 +478,8 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 _ => None,
             };
             let Some(machine) = machine else {
+                let place = place_of_request(&state, &request);
+                state.auth.refused_sign_in(&place).await;
                 return unauthorized("invalid_token", "the bearer token is not valid");
             };
             Caller {
@@ -497,7 +499,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
             }
         }
     } else {
-        if let Some(cookie) = cookie_value(request.headers(), SESSION_COOKIE) {
+        if let Some(cookie) = session_cookie(request.headers()) {
             session = state.auth.resume(cookie, arrived).await;
         }
         match &session {
@@ -521,6 +523,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
         }
     };
     let context = audit_context(&request, &caller);
+    let renamed = cookie_value(request.headers(), OLD_SESSION_COOKIE).is_some();
     request.extensions_mut().insert(caller);
     let mut response = paapeos_app::audit::within(context, next.run(request)).await;
     if let Some(session) = session {
@@ -534,7 +537,22 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
             }
         }
     }
+    if renamed && sets_a_session(&response) {
+        // The browser holds the cookie under its new name, or none at all.
+        if let Ok(value) = HeaderValue::from_str(&auth::SessionCookie::clear_old()) {
+            response.headers_mut().append(header::SET_COOKIE, value);
+        }
+    }
     response
+}
+
+/// Where a request came from, as the limits count it.
+fn place_of_request(state: &Shared, request: &Request) -> String {
+    let peer = request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|info| info.0);
+    controllers::device::place_of(state, request.headers(), peer).1
 }
 
 /// The header a client names itself with in the audit log: `cli` is the
@@ -595,12 +613,27 @@ fn may_carry_a_session(response: &Response) -> bool {
         .get(header::CACHE_CONTROL)
         .and_then(|value| value.to_str().ok())
         .is_none_or(|value| value.trim().eq_ignore_ascii_case("no-store"));
-    let sets_session = headers
+    uncached && !sets_a_session(response)
+}
+
+/// Whether `response` sets the session cookie, or takes it off.
+fn sets_a_session(response: &Response) -> bool {
+    response
+        .headers()
         .get_all(header::SET_COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
-        .any(|value| value.starts_with(&format!("{SESSION_COOKIE}=")));
-    uncached && !sets_session
+        .any(|value| value.starts_with(&format!("{SESSION_COOKIE}=")))
+}
+
+/// The session cookie of a request. The name of before is read while there
+/// is none of the new one, and only when it comes once: another host may
+/// have planted a second.
+pub(crate) fn session_cookie(headers: &HeaderMap) -> Option<&str> {
+    cookie_value(headers, SESSION_COOKIE).or_else(|| {
+        let mut old = cookie_values(headers, OLD_SESSION_COOKIE);
+        old.next().filter(|_| old.next().is_none())
+    })
 }
 
 /// Where a person's home is: the visual shell when it is on; else the
@@ -711,16 +744,21 @@ async fn guard(
         return next.run(request).await;
     }
     if kind == Kind::Page {
-        let back = if request.method() == Method::GET {
-            request
+        // A form that was sent comes back to the page that held it, and is
+        // told that nothing of it was saved; a browser that brought a
+        // session is told that it ended.
+        let (back, why) = if request.method() == Method::GET {
+            let asked = request
                 .uri()
                 .path_and_query()
-                .map_or("/", |path| path.as_str())
-                .to_string()
+                .map_or("/", |path| path.as_str());
+            let ended = session_cookie(request.headers()).is_some();
+            (asked.to_string(), if ended { "&why=ended" } else { "" })
         } else {
-            "/".to_string()
+            (page_that_sent(request.headers()), "&why=unsaved")
         };
-        return Redirect::to(&format!("/login?next={}", percent_encode(&back))).into_response();
+        return Redirect::to(&format!("/login?next={}{why}", percent_encode(&back)))
+            .into_response();
     }
     if caller.is_some_and(|caller| caller.principal.is_some()) {
         let message = if access == Access::Machine {
@@ -738,6 +776,28 @@ async fn guard(
         "invalid_request",
         "sign in: send an API token as Authorization: Bearer",
     )
+}
+
+/// The page of this site a form was sent from, as its `Referer` says; `/`
+/// for any other.
+fn page_that_sent(headers: &HeaderMap) -> String {
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    headers
+        .get(header::REFERER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<axum::http::Uri>().ok())
+        .filter(|from| {
+            from.authority()
+                .is_some_and(|from| from.as_str().eq_ignore_ascii_case(host))
+        })
+        .and_then(|from| {
+            from.path_and_query()
+                .map(|path| safe_local_path(path.as_str()))
+        })
+        .unwrap_or_else(|| "/".to_string())
 }
 
 fn unauthorized(code: &str, message: &str) -> Response {
@@ -782,13 +842,18 @@ pub(crate) fn safe_local_path(path: &str) -> String {
 }
 
 /// The value of one cookie.
-pub(crate) fn cookie_value<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
+pub(crate) fn cookie_value<'h>(headers: &'h HeaderMap, name: &'h str) -> Option<&'h str> {
+    cookie_values(headers, name).next()
+}
+
+/// The values of every cookie called `name`.
+fn cookie_values<'h>(headers: &'h HeaderMap, name: &'h str) -> impl Iterator<Item = &'h str> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
-        .find_map(|pair| {
+        .filter_map(move |pair| {
             let (key, value) = pair.trim().split_once('=')?;
             (key == name).then_some(value)
         })

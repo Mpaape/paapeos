@@ -1452,7 +1452,7 @@ async fn revoking_one_device_keeps_the_others_signed_in() {
     )
     .await;
     assert_eq!(out.status, StatusCode::SEE_OTHER);
-    assert_eq!(out.location(), "/login");
+    assert_eq!(out.location(), "/login?why=out");
     assert!(out
         .cookie(auth::SESSION_COOKIE)
         .unwrap()
@@ -1816,14 +1816,14 @@ async fn a_browser_signs_in_from_another_device_and_is_remembered() {
     assert_eq!(asked.status, StatusCode::SEE_OTHER);
     assert_eq!(asked.location(), "/login/device");
     let (waiting, header) = asked
-        .cookie("paapeos_device_login")
+        .cookie(auth::DEVICE_LOGIN_COOKIE)
         .expect("the device code's cookie");
     for attribute in [
         "HttpOnly",
         "Secure",
         "SameSite=Strict",
-        "Path=/login/device",
-        "Max-Age=600",
+        "Path=/;",
+        "Max-Age=1500",
     ] {
         assert!(header.contains(attribute), "{header}");
     }
@@ -1873,7 +1873,7 @@ async fn a_browser_signs_in_from_another_device_and_is_remembered() {
     let (session, header) = done.cookie(auth::SESSION_COOKIE).expect("signed in");
     assert_eq!(max_age(&header), 30 * DAY, "remembered");
     assert!(done
-        .cookie("paapeos_device_login")
+        .cookie(auth::DEVICE_LOGIN_COOKIE)
         .unwrap()
         .1
         .contains("Max-Age=0"));
@@ -2094,7 +2094,7 @@ async fn signing_in_again_ends_the_session_the_browser_had() {
         "",
     )
     .await;
-    let (waiting, _) = asked.cookie("paapeos_device_login").unwrap();
+    let (waiting, _) = asked.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap();
     let both = format!("{waiting}; {second}");
     let page = call(&server, "GET", "/login/device", &[("cookie", &both)], "").await;
     let user_code = user_code_in(&page.body);
@@ -2121,7 +2121,7 @@ async fn a_browser_approved_without_remembering_keeps_its_cookie_only_while_open
     let store = Arc::new(MemoryStore::default());
     let server = server(&store, true, &both_tokens());
     let asked = call(&server, "POST", "/login/device", &[("user-agent", TV)], "").await;
-    let (waiting, _) = asked.cookie("paapeos_device_login").unwrap();
+    let (waiting, _) = asked.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap();
     let page = call(&server, "GET", "/login/device", &[("cookie", &waiting)], "").await;
     let user_code = user_code_in(&page.body);
     let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
@@ -2194,11 +2194,16 @@ async fn where_a_request_came_from_is_not_taken_from_its_own_headers() {
         "an address the request wrote itself is not shown"
     );
     // A new address in the header is not a new place either.
-    for address in ["198.51.100.8", "198.51.100.9"] {
+    for address in ["198.51.100.8", "198.51.100.9", "198.51.100.10"] {
         assert_eq!(ask(address).await.status, StatusCode::OK);
     }
+    // The place holds three: its fourth took the place of its first.
+    let first = format!("/device?code={user_code}");
+    let gone = call(&server, "GET", &first, &[("cookie", &phone)], "").await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    assert_eq!(ask("198.51.100.11").await.status, StatusCode::OK);
     assert_eq!(
-        ask("198.51.100.10").await.status,
+        ask("198.51.100.12").await.status,
         StatusCode::TOO_MANY_REQUESTS
     );
 }
@@ -2306,7 +2311,7 @@ fn no_new_secret_rides_on_what_the_app_or_a_cache_keeps() {
     assert!(!may_carry_a_session(&answer(Some("no-cache"), None)));
     assert!(!may_carry_a_session(&answer(
         None,
-        Some("paapeos_session=; Max-Age=0")
+        Some("__Host-paapeos_session=; Max-Age=0")
     )));
 }
 
@@ -3134,3 +3139,6 @@ async fn a_member_let_in_grants_their_own_program_their_messages() {
     let reader = approve_a_program(&router, &ana, "member", "&reads_messages=on").await;
     assert_eq!(inboxes_of(&router, &reader).await, 1);
 }
+
+#[path = "connecting_tests.rs"]
+mod connecting_tests;

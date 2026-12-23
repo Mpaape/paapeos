@@ -346,11 +346,11 @@ tbody tr:nth-last-child(-n+2):not(:first-child) .confirm-pop { top: auto; bottom
 .enrolment .button .icon { width: 20px; height: 20px; stroke-width: 2.5; }
 .enrolment button:disabled { opacity: .45; cursor: default; }
 .enrolment [data-enrol-apple] > p, .enrolment h1 ~ p:not(.lead, [role="alert"]) { margin-top: 18px; }
-.enrolment .steps { list-style: none; margin: 20px 0 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
-.enrolment .steps li { display: flex; gap: 12px; }
-.enrolment .steps li > div { flex: 1 1 0; min-width: 0; }
-.enrolment .steps p { padding-top: 1px; }
-.enrolment .step { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 12px; background: var(--fill-strong); font-size: 13px; font-weight: 700; }
+:is(.enrolment, .bare-card) .steps { list-style: none; margin: 20px 0 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+:is(.enrolment, .bare-card) .steps li { display: flex; gap: 12px; }
+:is(.enrolment, .bare-card) .steps li > div { flex: 1 1 0; min-width: 0; }
+:is(.enrolment, .bare-card) .steps p { padding-top: 1px; }
+:is(.enrolment, .bare-card) .step { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 12px; background: var(--fill-strong); font-size: 13px; font-weight: 700; }
 .enrolment .other { min-height: 44px; padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-size: 14px; font-weight: 650; text-align: left; cursor: pointer; }
 .enrolment .or-line { margin-top: 20px; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, .1); color: var(--soft); font-size: 14px; line-height: 20px; }
 .enrolment [data-enrol-missing] { margin-top: 16px; }
@@ -362,6 +362,11 @@ main.bare { min-height: 100vh; display: flex; flex-direction: column; align-item
 .bare-card h1 { font-size: var(--fs-2xl); font-weight: 800; letter-spacing: -.025em; line-height: var(--lh-tight); }
 .bare-card .lead { color: var(--soft); }
 .bare .page-foot { padding: 0; }
+/* The address of a house may be longer than a phone is wide. */
+.bare-card p, .bare-card a { overflow-wrap: anywhere; }
+.trust-system h2, .trust-after h2 { font-size: var(--fs-lg); font-weight: 800; }
+.trust-system .steps .button { white-space: normal; min-height: 52px; }
+.trust-after { display: flex; flex-direction: column; gap: var(--sp-3); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
 .bare .prefs { flex-direction: row; flex-wrap: wrap; justify-content: center; gap: var(--sp-4); }
 .state-icon.big { align-self: flex-start; padding: 14px; background: var(--surface-2); }
 .state-icon.big .icon { width: 32px; height: 32px; }
@@ -385,9 +390,25 @@ main.bare { min-height: 100vh; display: flex; flex-direction: column; align-item
 .user-code.small { font-size: var(--fs-lg); letter-spacing: .08em; }
 .qr-link { display: block; align-self: center; width: min(240px, 70vw); }
 .qr { display: block; width: 100%; height: auto; border-radius: var(--r-md); }
-.approve-facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-2) var(--sp-4); max-width: 40rem; }
+.approve-facts { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: var(--sp-2) var(--sp-4); max-width: 40rem; }
 .approve-facts dt { color: var(--soft); }
-.approve-facts dd { font-weight: 600; }
+.approve-facts dd { font-weight: 600; overflow-wrap: anywhere; }
+.approve-facts .user-code { white-space: nowrap; }
+/* The proof is asked for to grant operator: it shows when that is chosen. A browser without :has always shows it. */
+.proof-operator { display: flex; flex-direction: column; gap: var(--sp-2); }
+@supports selector(:has(a)) { form:not(:has([name="role"] option[value="operator"]:checked)) > .proof-operator { display: none; } }
+/* What most people do not need, folded under a line that says what it is. */
+.fold { max-width: 40rem; border-top: 1px solid var(--line); }
+.fold summary { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--touch); font-weight: 700; cursor: pointer; }
+.fold summary::before { content: "+"; width: 1em; color: var(--soft); font-family: var(--mono); }
+.fold[open] summary::before { content: "\2212"; }
+.fold > :not(summary) + * { margin-top: var(--sp-3); }
+.fold[open] { padding-bottom: var(--sp-3); }
+.fingerprint { display: block; padding: var(--sp-3); border-radius: var(--r-md); background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+/* On a page of the application, what is not in a shelf keeps its margin too. */
+#main > .lead, #main > .note, #main > .login, #main > p:not(.banner) { margin-inline: var(--gutter); }
+#main > .login, #main > p:not(.banner) { margin-top: var(--sp-4); }
+#main > .lead { margin-top: 0; max-width: 60ch; }
 .decide { display: flex; gap: var(--sp-3); flex-wrap: wrap; }
 td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); font-weight: 400; }
 

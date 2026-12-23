@@ -1,6 +1,6 @@
 //! The Security screens (ADR 33): one sentence, the list, then one
 //! service in detail with the correction next to each finding; the house's
-//! certificates; and "Trust this device".
+//! certificates; and "Trust this house".
 
 use super::Texts;
 use crate::actions::catalog::{CERTIFICATES_RENEW, EXPOSURE_APPLY, EXPOSURE_DECLARE};
@@ -602,7 +602,7 @@ fn authority_block(
 
 /// The blocks the Certificates part of the settings adds (ADR 33): the
 /// state, the authority, what was issued, what each address serves, and
-/// "Trust this device".
+/// "Trust this house".
 #[must_use]
 pub fn certificate_blocks(tx: &Texts<'_>, certificates: &Certificates, now: u64) -> Vec<Block> {
     let mut blocks = Vec::new();
@@ -900,55 +900,168 @@ fn challenge_slug(challenge: paapeos_core::exposure::certs::Challenge) -> &'stat
     }
 }
 
-fn steps(tx: &Texts<'_>, system: System) -> Block {
+/// One thing to do on a device for it to trust the house's authority.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// Download the file at `url`.
+    Download {
+        /// What to press.
+        label: String,
+        /// A path of this server.
+        url: &'static str,
+    },
+    /// Do what it says.
+    Do(String),
+    /// Run this command.
+    Run(String),
+}
+
+/// What to do on one system.
+#[derive(Debug, Clone)]
+pub struct Guide {
+    /// The system.
+    pub system: System,
+    /// Its name, for people.
+    pub name: String,
+    /// The steps, in order.
+    pub steps: Vec<Step>,
+}
+
+/// The page a device trusts the house from, for a front end to draw.
+#[derive(Debug, Clone)]
+pub struct TrustGuide {
+    /// The SHA-256 fingerprint to compare, or why there is nothing to
+    /// install.
+    pub fingerprint: Result<String, String>,
+    /// Whether the profile of iPhone, iPad and Mac is signed, and by whom.
+    pub profile: String,
+    /// The reader's system first, when it is known.
+    pub guides: Vec<Guide>,
+}
+
+/// The steps of `system`; `house` is the address the command line is given.
+fn guide(tx: &Texts<'_>, system: System, house: Option<&str>) -> Guide {
     let slug = system.slug();
-    let mut rows: Vec<Vec<Cell>> = Vec::new();
     let download = match system {
-        System::Apple => Some((PROFILE_PATH, "trust.download_profile")),
-        System::Android | System::Windows => Some((CERTIFICATE_PATH, "trust.download_certificate")),
-        System::Linux => None,
+        System::Apple => Step::Download {
+            label: tx.t("trust.download_profile"),
+            url: PROFILE_PATH,
+        },
+        _ => Step::Download {
+            label: tx.t("trust.download_certificate"),
+            url: CERTIFICATE_PATH,
+        },
     };
-    if let Some((url, key)) = download {
-        rows.push(vec![
-            Cell::text("1".to_string()),
-            Cell::Link {
-                text: tx.t(key),
-                url: url.to_string(),
-            },
-        ]);
-    }
+    let at = house.map_or_else(String::new, |house| format!(" --url {house}"));
+    let mut steps = Vec::new();
     for n in 1..=4 {
         let key = format!("trust.{slug}.{n}");
         if !tx.i18n.has(tx.lang, &key) {
             break;
         }
-        let at = rows.len() + 1;
-        let text = tx.t(&key);
-        rows.push(vec![
-            Cell::text(at.to_string()),
-            if text.starts_with("paapeos ") || text.starts_with("sudo ") {
-                Cell::code(text)
-            } else {
-                Cell::text(text)
-            },
-        ]);
+        let text = tx.t(&key).replace("{at}", &at);
+        steps.push(if text.starts_with("sudo ") {
+            Step::Run(text)
+        } else {
+            Step::Do(text)
+        });
     }
+    // On Linux the command does it all; the file is for who has not got it.
+    if system == System::Linux {
+        steps.push(download);
+    } else {
+        steps.insert(0, download);
+    }
+    Guide {
+        system,
+        name: tx.t(&format!("trust.system.{slug}")),
+        steps,
+    }
+}
+
+/// What the page `/trust` holds, for a reader on `system`.
+#[must_use]
+pub fn trust_guide(
+    tx: &Texts<'_>,
+    certificates: &Certificates,
+    system: Option<System>,
+    house: Option<&str>,
+) -> TrustGuide {
+    TrustGuide {
+        fingerprint: match &certificates.authority {
+            Some(authority) => Ok(authority.fingerprint.clone()),
+            None => Err(tx.t(if from_public(certificates) {
+                "trust.public"
+            } else {
+                "trust.no_authority"
+            })),
+        },
+        profile: profile_signed(tx, certificates),
+        guides: in_order(system)
+            .map(|system| guide(tx, system, house))
+            .collect(),
+    }
+}
+
+/// Every system, the reader's first.
+fn in_order(system: Option<System>) -> impl Iterator<Item = System> {
+    system
+        .into_iter()
+        .chain(System::ALL.into_iter().filter(move |s| Some(*s) != system))
+}
+
+/// Whether the certificates come from a public authority.
+fn from_public(certificates: &Certificates) -> bool {
+    certificates
+        .issuers()
+        .any(|(_, i)| i.kind == IssuerKind::Acme && i.acme.as_ref().is_some_and(|a| !a.staging))
+}
+
+/// Whether the profile is signed. Why it could not be is for who signs in.
+fn profile_signed(tx: &Texts<'_>, certificates: &Certificates) -> String {
+    match certificates.profile.ready() {
+        Some(by) => tx
+            .t("trust.profile_signed")
+            .replace("{subject}", &by.subject)
+            .replace("{issuer}", &by.issuer),
+        None => tx.t("trust.profile_unsigned"),
+    }
+}
+
+fn steps(tx: &Texts<'_>, system: System) -> Block {
+    let guide = guide(tx, system, None);
+    let rows = guide
+        .steps
+        .into_iter()
+        .enumerate()
+        .map(|(at, step)| {
+            vec![
+                Cell::text((at + 1).to_string()),
+                match step {
+                    Step::Download { label, url } => Cell::Link {
+                        text: label,
+                        url: url.to_string(),
+                    },
+                    Step::Do(text) => Cell::text(text),
+                    Step::Run(command) => Cell::code(command),
+                },
+            ]
+        })
+        .collect();
     Block::Table {
-        title: tx.t(&format!("trust.system.{slug}")),
+        title: guide.name,
         note: None,
         columns: vec![Column::text(String::new()), Column::text(String::new())],
         rows,
     }
 }
 
-/// Trust this device: the house's authority, its fingerprint to compare
-/// through another channel, and the one right step for `system` first.
+/// Trust this house: its authority, its fingerprint to compare through
+/// another channel, and the one right step for `system` first.
 #[must_use]
 pub fn trust(tx: &Texts<'_>, certificates: &Certificates, system: Option<System>) -> Screen {
     let mut blocks = Vec::new();
-    let acme = certificates
-        .issuers()
-        .any(|(_, i)| i.kind == IssuerKind::Acme && i.acme.as_ref().is_some_and(|a| !a.staging));
+    let acme = from_public(certificates);
     match &certificates.authority {
         None => {
             blocks.push(Block::Notice {
@@ -975,27 +1088,16 @@ pub fn trust(tx: &Texts<'_>, certificates: &Certificates, system: Option<System>
                 detail: Some(tx.t("trust.compare_detail")),
                 code: Some(authority.fingerprint.clone()),
             });
-            let order: Vec<System> = system
-                .into_iter()
-                .chain(System::ALL.into_iter().filter(|s| Some(*s) != system))
-                .collect();
-            for (index, each) in order.into_iter().enumerate() {
+            for (index, each) in in_order(system).enumerate() {
                 if index == 1 && system.is_some() {
                     blocks.push(tx.note(tx.t("trust.others"), Tone::Empty, "trust.others_note"));
                 }
                 blocks.push(steps(tx, each));
                 if each == System::Apple {
-                    // Why it could not be signed is for who signs in.
                     blocks.push(Block::Notice {
                         title: tx.t("trust.profile"),
                         tone: Tone::Empty,
-                        text: match certificates.profile.ready() {
-                            Some(by) => tx
-                                .t("trust.profile_signed")
-                                .replace("{subject}", &by.subject)
-                                .replace("{issuer}", &by.issuer),
-                            None => tx.t("trust.profile_unsigned"),
-                        },
+                        text: profile_signed(tx, certificates),
                         detail: Some(tx.t("trust.profile_compare")),
                         code: None,
                     });
