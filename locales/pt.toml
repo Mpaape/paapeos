@@ -382,7 +382,7 @@
 "adapter.forgejo" = "Repositórios de um servidor Forgejo ou Gitea, e os projetos dos que options.repositories indica"
 "adapter.plex" = "Bibliotecas e reprodução atual de um servidor Plex"
 "adapter.newpipe" = "Os links de vídeo abrem no NewPipe num aparelho Android: nada é lido e não é preciso endereço"
-"adapter.jellyfin" = "Bibliotecas e reprodução atual de um servidor Jellyfin"
+"adapter.jellyfin" = "Bibliotecas, catálogo e reprodução atual de um servidor Jellyfin, e os aplicativos que podem reproduzir a partir dele"
 "adapter.web" = "Qualquer serviço com endereço: é mapeado e verificado, nada é lido dele"
 "infra.actions" = "Ações"
 "action.restart" = "Reiniciar"
