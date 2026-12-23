@@ -41,17 +41,15 @@ pub struct Whoami {
     pub name: Option<String>,
     /// Their role.
     pub role: Option<Role>,
-    /// How the server lets people in: `open` is a house where nobody signs
-    /// in.
-    #[serde(default)]
-    pub mode: Option<String>,
 }
 
 impl Whoami {
-    /// Whether nobody is signed in where somebody has to be.
+    /// Whether nobody is signed in. Every server asks for it to watch, to
+    /// search and to ask for a title, an `open` one too: that one only lets
+    /// anybody read its other pages.
     #[must_use]
     pub fn nobody(&self) -> bool {
-        !self.signed_in && self.mode.as_deref() != Some("open")
+        !self.signed_in
     }
 }
 
@@ -317,12 +315,13 @@ mod tests {
     }
 
     #[test]
-    fn nobody_is_missing_where_nobody_signs_in() {
+    fn somebody_has_to_sign_in_however_the_server_lets_people_in() {
         let who = |json: &str| serde_json::from_str::<Whoami>(json).unwrap();
-        assert!(who(r#"{"mode":"token","signed_in":false}"#).nobody());
-        assert!(who(r#"{"signed_in":false}"#).nobody());
-        assert!(!who(r#"{"mode":"open","signed_in":false}"#).nobody());
-        assert!(!who(r#"{"mode":"token","signed_in":true}"#).nobody());
+        for mode in ["open", "token", "oidc"] {
+            let answer = |signed_in| format!(r#"{{"mode":"{mode}","signed_in":{signed_in}}}"#);
+            assert!(who(&answer(false)).nobody(), "{mode}");
+            assert!(!who(&answer(true)).nobody(), "{mode}");
+        }
     }
 
     #[test]

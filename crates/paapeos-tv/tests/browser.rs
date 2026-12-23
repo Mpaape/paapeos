@@ -43,7 +43,8 @@ enum Media {
     /// shelves, and its catalogue takes its time.
     Bare,
     /// An older server too, of a house without media or with none for this
-    /// person. Nobody is signed in there without a credential, and `/approve`
+    /// person. Nobody is signed in there without a credential, though anybody
+    /// may read its other pages (`open`, how a server starts), and `/approve`
     /// approves a television.
     Nothing,
     /// All of a [`house`], with its shelves and its pictures.
@@ -331,7 +332,7 @@ fn account(path: &str, media: Media, signed_in: bool, told: &Told) -> Option<&'s
     Some(match path {
         path if path.starts_with("/api/v1/sessions") && media == Media::Nothing => return None,
         "/api/v1/whoami" if media == Media::Nothing && !signed_in => {
-            r#"{"mode":"token","signed_in":false,"name":null,"role":null,"kind":null,"via":null}"#
+            r#"{"mode":"open","signed_in":false,"name":null,"role":null,"kind":null,"via":null}"#
         }
         "/approve" => {
             told.approved.store(true, Ordering::SeqCst);
