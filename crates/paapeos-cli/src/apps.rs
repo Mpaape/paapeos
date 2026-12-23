@@ -524,6 +524,19 @@ fn event_line(event: &Event) -> Line {
             ),
             if *resolved { Role::Good } else { Role::Warn },
         ),
+        EventKind::RequestChanged {
+            source,
+            title,
+            state,
+            ..
+        } => (
+            format!("{} · {} · {source}", clean(title), clean(state)),
+            match state.as_str() {
+                "available" | "partial" => Role::Good,
+                "stuck" | "declined" | "failed" => Role::Warn,
+                _ => Role::Plain,
+            },
+        ),
         EventKind::Message {
             subject,
             source,

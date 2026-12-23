@@ -522,6 +522,7 @@ impl Service {
             declared_apps: open,
             declared_agents,
             actions,
+            language: root.language,
             access: root.access.clone(),
             audit_log: root.audit_log.clone(),
             media_request_sessions: root.media_request_sessions.clone(),

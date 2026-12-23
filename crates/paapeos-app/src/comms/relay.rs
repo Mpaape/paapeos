@@ -210,6 +210,17 @@ pub fn describe(event: &Event, i18n: &I18n, lang: Lang) -> Option<(String, Strin
             }
             (subject, text)
         }
+        EventKind::RequestChanged { title, state, .. } => {
+            let state = match state.as_str() {
+                "asked" | "partial" | "stuck" | "available" | "declined" | "failed" => state,
+                // A step this build does not tell.
+                _ => return None,
+            };
+            say(
+                &format!("request.{state}"),
+                &[("title", &clean(title, 150))],
+            )
+        }
         EventKind::Message { .. } | EventKind::DeviceAdmitted { .. } | EventKind::Unknown => {
             return None
         }
@@ -325,7 +336,10 @@ impl EventRelay {
                     Recipient::User(name) => Some(name),
                     Recipient::Address(_) => None,
                 });
-                if !self.readers.tells(&reader, &event.kind).await? {
+                let told = matches!(&recipient, Recipient::User(name) if self
+                    .readers
+                    .knows_already(&self.readers.centre_of(name), &event.kind));
+                if told || !self.readers.tells(&reader, &event.kind).await? {
                     continue;
                 }
                 let message = Message {

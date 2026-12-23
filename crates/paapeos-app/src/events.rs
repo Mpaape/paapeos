@@ -407,6 +407,25 @@ impl Notifier {
             .await
     }
 
+    /// Writes `notice` directly into the notification centre `owner`, a
+    /// person's [`state_key`](paapeos_core::roster::state_key), whatever they
+    /// subscribed to.
+    ///
+    /// # Errors
+    ///
+    /// When the notification cannot be saved.
+    pub(crate) async fn tell_one(
+        &self,
+        owner: &str,
+        notice: EventKind,
+        now: u64,
+    ) -> ProviderResult<()> {
+        self.store
+            .notify_one(owner, notice, now, NOTIFICATIONS_KEPT)
+            .await
+            .map(|_| ())
+    }
+
     /// Writes `notice` directly into the centre of every operator of the
     /// roster, whatever they subscribed to. Operators known only to an
     /// identity provider are in no roster and are not told.
@@ -445,6 +464,7 @@ impl Notifier {
         let mut users = Vec::new();
         for (user, topics) in self.store.subscribers().await? {
             if topics.contains(&topic)
+                && !self.readers.knows_already(&user, &event.kind)
                 && self
                     .readers
                     .tells(&self.readers.subscriber(&user), &event.kind)
@@ -526,7 +546,7 @@ impl Notifier {
         }
         if let Some(unknown) = topics.iter().find(|t| matches!(t, Topic::Unknown(_))) {
             return Err(SubscriptionError::Invalid(format!(
-                "\"{unknown}\" is not a topic: health, actions, apps, tasks, attention or app:<app id>"
+                "\"{unknown}\" is not a topic: health, actions, apps, tasks, attention, media or app:<app id>"
             )));
         }
         if let Some(repeated) = topics

@@ -45,10 +45,12 @@ use paapeos_core::api::comms::{
 use paapeos_core::comms::{
     fixed_address, AddressKind, CommsSettings, Delivery, DeliveryId, DeliveryState, Message,
     MessageKind, NewDelivery, NewMessage, OutboxQuery, Outcome, Priority, Reason, Recipient, Route,
+    DEDUP_KEY_MAX,
 };
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
 use paapeos_core::ports::{AuditLog, Channel, Clock, OutboxStore, ProviderError};
 use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_core::presentation::ui::Target;
 use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
@@ -111,6 +113,25 @@ fn unavailable(error: ProviderError) -> CommsError {
     CommsError::Unavailable(format!("the outbox cannot be used: {error}"))
 }
 
+/// `key` as the communications layer takes one: a character it refuses, such
+/// as the space between an item and an advisory, becomes `_`, and of a key
+/// that is too long the end is kept: it is what tells two apart.
+pub(crate) fn dedup_key(key: &str) -> String {
+    let extra = key.chars().count().saturating_sub(DEDUP_KEY_MAX);
+    key.chars()
+        .skip(extra)
+        .map(|c| match c {
+            '.' | '-' | ':' | '/' | '@' => c,
+            c if c.is_ascii_alphanumeric() => c,
+            _ => '_',
+        })
+        .collect()
+}
+
+/// The address of a place inside paapeOS, for whoever reads a message outside
+/// it; `None` for a place that has none.
+pub type Addresses = Arc<dyn Fn(&Target) -> Option<String> + Send + Sync>;
+
 /// The communications layer.
 pub struct Comms {
     store: Arc<dyn OutboxStore>,
@@ -122,6 +143,9 @@ pub struct Comms {
     /// The texts of the messages paapeOS writes itself, and their language.
     texts: I18n,
     language: RwLock<Lang>,
+    /// Where a place is reached from outside, when the server knows its own
+    /// address.
+    addresses: RwLock<Option<Addresses>>,
     wake: Notify,
     /// Every operator action is audited, refusals included, so each
     /// caller's attempts are limited as restarts are: a flood cannot fill
@@ -163,6 +187,7 @@ impl Comms {
             channels,
             texts: I18n::load().map_err(|error| error.to_string())?,
             language: RwLock::new(Lang::En),
+            addresses: RwLock::new(None),
             wake: Notify::new(),
             throttle: crate::Throttle::default(),
             limit: crate::ActionLimit::default(),
@@ -197,6 +222,47 @@ impl Comms {
             .language
             .write()
             .unwrap_or_else(PoisonError::into_inner) = language;
+    }
+
+    /// How a message says where its place is, from now on: the server's
+    /// address (`[server] public_url`) with the page of the place. `None`
+    /// while the server does not know its own address.
+    pub fn set_addresses(&self, addresses: Option<Addresses>) {
+        *self
+            .addresses
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = addresses;
+    }
+
+    /// `message` as a channel that only carries text sends it: the address of
+    /// its place, when it has one, on a line of its own under the text.
+    fn with_address(&self, mut message: Message) -> Message {
+        let addresses = self
+            .addresses
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let address = message
+            .place
+            .as_ref()
+            .and_then(|place| addresses.and_then(|address| address(place)));
+        if let Some(address) = address {
+            message.text = format!("{}\n\n{address}", message.text.trim_end())
+                .trim_start()
+                .to_string();
+        }
+        message
+    }
+
+    /// Whether the routes list a message of `kind` and `priority` in the
+    /// notification centre of the person it is for, by itself.
+    pub(crate) fn lists(&self, kind: MessageKind, priority: Priority) -> bool {
+        self.settings()
+            .route(kind, priority)
+            .iter()
+            .filter(|routed| !routed.digest)
+            .filter_map(|routed| self.channels.get(&routed.channel))
+            .any(|channel| channel.address_kind() == AddressKind::User)
     }
 
     /// The texts, and the language messages are written in.
