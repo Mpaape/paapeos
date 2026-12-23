@@ -40,6 +40,7 @@ enough.
 | `--max-tasks` | | one per processor | The most attempts it runs at once (1 to 1024). |
 | `--storage-group` | | none | The group of machines whose scratch space is the same storage, so its free space is counted once. |
 | `--phone` | | no; yes on Android | The machine is a phone: `[pool.power]` rules it, and only tasks of a profile whose `phones` allows it run there. It is kept in the state file. |
+| `--virtual-machines` | | `auto` | `auto` offers the `vm` runner where QEMU answers and the machine has room; `none` never does. A server older than 0.14 does not know that runner and refuses a machine that offers it: join it with `none`. It is kept in the state file (`virtual_machines = false`). |
 | `--ca` | | none | A certificate authority (PEM file) to trust for the server, besides the usual ones. It is kept in the state file. |
 | `--identity` | | the system's | The machine's physical identity, any text (hashed), for systems whose own id is not unique, such as cloned virtual machines. |
 | `--gpu SPEC` | | none | A GPU the agent cannot detect (on Windows and macOS, or not NVIDIA's on Linux), repeatable: `id=0,name=TEXT,vendor=TEXT,memory=24GiB`; only `id` is required. It is kept in the state file and replaces a detected GPU of the same id. |
@@ -87,7 +88,7 @@ profile whose `phones` allows it run there.
 |---|---|---|
 | `--grace-seconds` | `10` | How long an attempt asked to stop (cancelled, or the agent stopping) has before it is killed. |
 | `--container-engine` | `auto` | `auto` (Podman if it answers, else Docker), `podman`, `docker` or `none`. |
-| `--virtual-machines` | `auto` | `auto` offers the `vm` runner where QEMU answers and the machine has room; `none` never does. |
+| `--virtual-machines` | as `join` was told | `auto` offers the `vm` runner where QEMU answers and the machine has room; `none` never does. |
 | `--bundles` | `bundles` in its directory | Where input bundles are looked up, as `sha256-<digest>.tar`, before the server is asked for them. |
 | `--log-buffer-bytes` | `4194304` | The most output of one attempt kept while the server cannot be reached; the oldest is dropped first, and the output says how much. |
 
@@ -123,7 +124,7 @@ upgrades the agent and restarts it.
 |---|---|---|
 | `--url` | | The server's address. Needed to join; an agent that joined needs neither it nor a token to upgrade. |
 | `--token` | `PAAPEOS_ENROLMENT_TOKEN` | The enrolment token. Prefer the variable. It is handed to the join through its environment only: never an argument, a unit or a file, and never printed. Given again on an agent that joined, it joins again. |
-| `--name`, `--label`, `--max-tasks`, `--storage-group`, `--ca`, `--identity`, `--gpu`, `--phone` | | As for `join`. `--ca` must be readable by the agent's account. |
+| `--name`, `--label`, `--max-tasks`, `--storage-group`, `--ca`, `--identity`, `--gpu`, `--phone`, `--virtual-machines` | | As for `join`. `--ca` must be readable by the agent's account. |
 | `--upgrades` | | How far the agent may upgrade itself when the server asks for it: `off`, `patch` (newer patches of the minor version it runs), `minor` (anything newer of its major version) or `any`. `off` on a first install; when not given, the choice stays as it was. Linux with systemd only ([Upgrades](#upgrades)). |
 | `--upgrades-from` | | With `--upgrades`: where upgrades are downloaded from, one directory per version (`URL/v1.2.3/`), such as a mirror for machines without internet access. It must serve the project's own signed files. The project's releases when not given. |
 | `--security-updates` | | Let the server ask for this system's security updates, which a helper of root installs: `on` (also with no value) or `off`. Off on a first install; when not given, the choice stays as it was. Linux with systemd only ([Security updates](#security-updates)). |

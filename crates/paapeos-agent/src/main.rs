@@ -242,6 +242,11 @@ struct Describe {
     /// allows phones run on it. On Android it is one without saying so.
     #[arg(long)]
     phone: bool,
+    /// Whether to offer virtual machines: when QEMU is found and answers,
+    /// or never. A server older than 0.14 lets no machine join that offers
+    /// them: `none` is the way in. It is kept for every `run`.
+    #[arg(long, value_enum, default_value_t = VmChoice::Auto)]
+    virtual_machines: VmChoice,
 }
 
 impl Describe {
@@ -279,6 +284,10 @@ impl Describe {
         }
         if self.phone {
             args.push("--phone".to_string());
+        }
+        if self.virtual_machines == VmChoice::None {
+            args.push("--virtual-machines".to_string());
+            args.push("none".to_string());
         }
         Ok(args)
     }
@@ -328,9 +337,9 @@ struct RunArgs {
     #[arg(long, value_enum, default_value_t = EngineChoice::Auto)]
     container_engine: EngineChoice,
     /// Whether to offer virtual machines: when QEMU is found and answers,
-    /// or never.
-    #[arg(long, value_enum, default_value_t = VmChoice::Auto)]
-    virtual_machines: VmChoice,
+    /// or never. As `join` was told when not given.
+    #[arg(long, value_enum)]
+    virtual_machines: Option<VmChoice>,
     /// Where input bundles are looked up (`sha256-<digest>.tar`); `bundles`
     /// in the agent's directory when not given. A bundle that is not there
     /// is downloaded from the server.
@@ -556,7 +565,7 @@ fn as_helper(command: &str) -> Result<paapeos_service::Layout, i32> {
         );
         return Err(EXIT_REFUSED);
     }
-    if !facts.unit_exists || facts.current_exe != layout.binary {
+    if !facts.unit_exists || facts.current_exe != facts.installed_exe {
         return Err(refuse(format!(
             "this program is not the agent `paapeos-agent install` put at {} (a package's agent \
              is upgraded from the package's repository)",
@@ -1029,6 +1038,7 @@ async fn join_pool(paths: &AgentPaths, args: JoinArgs) -> anyhow::Result<State> 
             identity: describe.identity,
             gpus: describe.gpus,
             phone: describe.phone,
+            virtual_machines: describe.virtual_machines == VmChoice::Auto,
         },
     )
     .await
@@ -1071,7 +1081,9 @@ async fn run(paths: &AgentPaths, args: RunArgs, stop_source: Stop) -> anyhow::Re
     let options = RunOptions {
         grace: Duration::from_secs(args.grace_seconds),
         engines: args.container_engine.kinds().to_vec(),
-        virtual_machines: args.virtual_machines == VmChoice::Auto,
+        virtual_machines: args
+            .virtual_machines
+            .map_or(state.virtual_machines, |choice| choice == VmChoice::Auto),
         bundles: args.bundles,
         log_buffer_bytes: args.log_buffer_bytes,
         upgrades: installed_limit(paths),
@@ -1282,8 +1294,13 @@ async fn registration_for_facts(paths: &AgentPaths) -> Registration {
             phone: false,
         },
     };
-    let executors =
-        setup::executors(EngineChoice::Auto.kinds(), true, Duration::from_secs(10)).await;
+    let virtual_machines = state.as_ref().is_none_or(|state| state.virtual_machines);
+    let executors = setup::executors(
+        EngineChoice::Auto.kinds(),
+        virtual_machines,
+        Duration::from_secs(10),
+    )
+    .await;
     facts::registration(&announce, executors.runners(), &paths.work_dir())
 }
 
@@ -1339,6 +1356,8 @@ mod tests {
             "--max-tasks",
             "2",
             "--phone",
+            "--virtual-machines",
+            "none",
             "--dry-run",
         ])
         .unwrap();
@@ -1349,7 +1368,15 @@ mod tests {
         assert_eq!(args.url.as_deref(), Some("https://paapeos.example.org"));
         assert_eq!(
             args.describe.to_args().unwrap(),
-            ["--label", "zone=attic", "--max-tasks", "2", "--phone"]
+            [
+                "--label",
+                "zone=attic",
+                "--max-tasks",
+                "2",
+                "--phone",
+                "--virtual-machines",
+                "none"
+            ]
         );
         // The token never becomes an argument of the join.
         let cli =
@@ -1388,6 +1415,7 @@ mod tests {
             ca_pem: None,
             gpus: Vec::new(),
             phone: true,
+            virtual_machines: true,
         }
     }
 
@@ -1547,6 +1575,7 @@ mod tests {
             let facts = Facts {
                 admin: true,
                 current_exe: PathBuf::from("/tmp/paapeos-agent"),
+                installed_exe: layout.binary.clone(),
                 account_exists: true,
                 account_tool: None,
                 nologin: PathBuf::from("/usr/sbin/nologin"),
