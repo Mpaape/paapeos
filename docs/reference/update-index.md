@@ -225,7 +225,9 @@ app served over HTTP is given at install.
 
 ## What a reader checks
 
-In this order; the first mistake refuses the whole index, naming the field
+In this order; the first mistake refuses the whole index. What cannot be read
+as JSON of that shape (up to step 3) is told with the parser's line and
+column; only the rules after it name the field
 (`entries[3].files[0].sha256`):
 
 1. the file is at most 1 MiB;

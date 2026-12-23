@@ -62,6 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The desktop, the phone and the terminal say what went wrong** ([#119](https://github.com/Mpaape/paapeos/issues/119), [ADR 60](docs/adr/0060-failures-and-reports.md)): in your language, with what to do and a short code to quote. The two applications ask a server that is away again by themselves and open the shell when it is back. A command that fails says the cause with `--verbose`, and `paapeos tui` shows it with Enter. When one of them ends by itself, the next start says so and offers a report for your own server; `paapeos report` shows and sends the terminal's. Nothing is sent before you see it and say so ([how to](docs/how-to/read-reports.md)).
 - The app SDK exports `Lang`, the type of `Caller::lang`, so an app can write a function by language without depending on another crate.
 - **An app's actions for everybody of the house** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/app-manifest.md#actions-of-the-household)): an app may declare an action with `role = "member"`, and a member runs it once an operator granted it. An action names what takes it back with `undo`, and one about the person's own data says `personal = true`: with both, it runs at one tap, and up to 60 times a minute. Every other action is asked first.
+- `paapeos-agent join` and `install` take `--virtual-machines none`, kept in the state file for the installed service: a computer with QEMU can join a server older than 0.14, which refuses a machine that offers virtual machines.
 
 ### Changed
 
@@ -121,7 +122,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Android TV application passes the media address and the application id it was packed with to its page: the diagnosis page no longer reads them as not asked.
 - Pages fit a phone's screen: the one a device trusts the house's certificate from was twice as wide, with its steps squeezed into half a column. On the pages of media, infrastructure and services a long reason or label made the screen slide sideways, and so did a long address in a table and a command on the project's site.
 - **Saving a setting no longer stops every film that is playing** ([#111](https://github.com/Mpaape/paapeos/issues/111)): a film ends only when the change concerns its media server, the person who watches, or a rule of access that names either.
-
 - A file a task keeps is no longer lost when the server's write of it was cut short, by a full disk or a crash: what the agent sends again goes on from what is there.
 - An input sent for a task is no longer removed as an old one while that very task is being submitted.
 - **Updates waiting on a machine are no longer forgotten when its agent starts again**: until the package manager is asked, its page shows what was last known, or says that it is not known, instead of "no security updates waiting". A package manager that was busy is asked again after an hour, not a day, and a page whose package lists are more than a day old says so.
@@ -129,6 +129,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The installed agent recognises itself where `/usr/local` is a symbolic link: upgrades and security updates are no longer refused there as "not the agent `install` put" in its place.
 - The table of an item's flaws says what was read to find them, and what could not be.
 - A Python or Node library that Alpine's own packages installed, or a Python one that `rpm` installed, is no longer compared with PyPI's and npm's advisories, which kept a flaw open that the distribution had repaired ([what counts](docs/reference/updates.md#what-is-read-of-an-image)).
+
 ### Security
 
 - **A program no longer opens a person's apps unless they let it** ([#130](https://github.com/Mpaape/paapeos/issues/130), [ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)): a device or a program approved for somebody reaches an installed app as nobody in particular. **Approve your devices again**, ticking **Open my screens of installed apps and use their buttons**, to open your own apps on them; a section with an app says so on a device approved before.
@@ -139,8 +140,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A screen of an installed app is no longer shown to another person.** The answer an app gave one person was kept for its `refresh_seconds` and could be shown, in that time, to the next person who opened the same screen. It is now kept for whoever asked. Since 0.10.0; only apps that answer each person differently were affected.
 - **What a person did for themselves in an app stays theirs** ([#130](https://github.com/Mpaape/paapeos/issues/130)): the audit log says only that they used the app, to them and to operators, never which personal action, with what, nor what the app answered; nothing of it is an event. A program given a role to read runs none of the household's actions.
 - **An update of an app no longer changes quietly what you granted** ([#130](https://github.com/Mpaape/paapeos/issues/130)): the grant of an action also falls when its label, question or audience changes, or the app's audience, and the audit entry of the update names the actions to grant again. Until now an update could give a granted action another label or question.
-
 - The address of an index of apps, and of its files, is told to operators only, and to nobody with its query, where a key may be; the project's own is still shown to all. `GET /api/v1/updates`, `GET /api/v1/apps/installed`, their MCP tools and the updates screen told it to every reader.
+
 ## [0.14.0] - 2026-12-22
 
 ### Added
