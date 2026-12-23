@@ -188,7 +188,7 @@ seconds until it gets its credential.
 | Not approved yet | Granting operator, or letting in somebody else's device, needs the token you signed in with, typed again, or a fresh sign-in at the identity provider. The code and what you chose are still in the form. |
 | There is no person of this house by that name | The link named somebody who is not under **Settings → People**. Nothing was approved. |
 | You cannot grant a role above your own | A viewer can grant member or viewer, a member only member. |
-| Too many codes were looked up | More than 10 codes in a minute. Wait a minute. |
+| Too many attempts in a short time | More than 10 codes looked up or tokens mistyped in a minute. Wait as long as it says: until then the right token is refused too, so that nobody can guess it with a copied cookie. |
 
 A restart of the server cancels the codes that are waiting: ask again.
 

@@ -1224,7 +1224,8 @@ credential (409). `kind`: `agent`, `client`, `machine` or `app`. `role`:
 role is never raised by issuing a credential (403). From a browser's
 session `operator` also needs the holder's own proof, which only the page
 `/credentials` asks for, unless they signed in at the identity provider in the
-last five minutes (403). Who is no operator
+last five minutes (403; 429 with `Retry-After` after ten failed proofs in a
+minute, until it is over). Who is no operator
 issues only an `agent` or a `client` (403), and keeps at most 8 (409; revoke
 one first). `expires_in_days`: 1 to
 3650; never when absent. `reads`: what the program may read of the
