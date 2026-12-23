@@ -1,6 +1,6 @@
 //! TV title search, film details and explicit acquisition confirmation.
 use super::{
-    message, net, no_house, show as show_again, sign_out, tr, with, App, Ask, Band, Leads,
+    games, message, net, no_house, show as show_again, sign_out, tr, with, App, Ask, Band, Leads,
     MediaTarget, Part, Place, Position,
 };
 use crate::draw;
@@ -156,7 +156,9 @@ fn field(app: &App) -> Option<HtmlInputElement> {
 
 /// The first row of the answers, beside the letters.
 fn beside(app: &App) -> Option<usize> {
-    first(app, Shape::Cover).or_else(|| first(app, Shape::Best))
+    [Shape::Cover, Shape::Game, Shape::Best]
+        .into_iter()
+        .find_map(|shape| first(app, shape))
 }
 
 fn draw_search(app: &mut App, fresh: bool) {
@@ -280,11 +282,13 @@ async fn search(
                 ask,
             });
     }
+    let games = games::find(&server, &encoded, token.as_deref()).await;
     let sign_in = with(|app| {
         if app.shown != shown || TURN.get() != turn {
             return false;
         }
-        if matches!(reply, Err(net::Failure::Status(403, _))) {
+        // Whoever may only look for games still finds them.
+        if matches!(reply, Err(net::Failure::Status(403, _))) && !games::offered() {
             app.account.refuse(Entry::Request);
         }
         if matches!(reply, Err(net::Failure::Status(401, _))) {
@@ -292,12 +296,17 @@ async fn search(
             return true;
         }
         let bands = match reply {
-            Ok(data) => rules::answers(&data, tr()),
+            Ok(data) => rules::answers(&data, games, tr()),
+            Err(net::Failure::Status(403 | 404, _)) if !games.is_empty() => {
+                rules::of_games(games, tr()).into_iter().collect()
+            }
             Err(net::Failure::Status(404, _)) => vec![rules::no_asking(tr())],
             // Beside the letters, which stay to be written with.
             Err(error) => {
                 let said = super::failure::line("search", &error);
-                vec![message("", &said, None, true)]
+                let mut bands: Vec<Band> = rules::of_games(games, tr()).into_iter().collect();
+                bands.push(message("", &said, None, true));
+                bands
             }
         };
         FOUND.set(bands);

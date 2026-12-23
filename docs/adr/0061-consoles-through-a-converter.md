@@ -52,6 +52,12 @@ has gone, and one converter has one change at a time; another is refused.
 actions (`consoles_select`, `consoles_set`, `consoles_restore`) are an
 operator's, limited and audited as the smart home's are.
 
+**Where.** A console is chosen beside the other games, on the television too,
+with the same action and the same rights. The settings are on a page of the
+converter, `/games/converters/{id}`: it offers only what the converter would do
+now, says why when that is not the case, and asks before each change, since the
+picture changes for whoever is watching.
+
 **The television's input is named, not switched.** The owner writes which
 input the converter is on, and the answer of choosing a console says it.
 

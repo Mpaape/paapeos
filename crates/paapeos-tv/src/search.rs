@@ -215,10 +215,11 @@ fn card(source: &str, entry: &Found, can_request: bool, tr: Tr) -> Item {
     }
 }
 
-/// What a search found: what the house has in one row of posters, then a
-/// card for each title to ask for, and the sources that did not answer.
+/// What a search found: what the house has in one row of posters, then the
+/// `games` of its libraries, a card for each title to ask for, and the
+/// sources that did not answer.
 #[must_use]
-pub fn answers(found: &Everywhere, tr: Tr) -> Vec<Band> {
+pub fn answers(found: &Everywhere, games: Vec<Item>, tr: Tr) -> Vec<Band> {
     let mut bands = Vec::new();
     let mut failures = Vec::new();
     let failed = |name: &str| message(name.to_owned(), tr.it_is_not_answering_now, true);
@@ -238,6 +239,7 @@ pub fn answers(found: &Everywhere, tr: Tr) -> Vec<Band> {
     if !posters.is_empty() {
         bands.push(row(tr.in_the_house, None, Shape::Cover, posters));
     }
+    bands.extend(of_games(games, tr));
     let mut cards = Vec::new();
     for source in &found.ask.sources {
         if source.error.is_some() {
@@ -276,6 +278,12 @@ pub fn answers(found: &Everywhere, tr: Tr) -> Vec<Band> {
     bands
 }
 
+/// The row of the games found; none without one.
+#[must_use]
+pub fn of_games(games: Vec<Item>, tr: Tr) -> Option<Band> {
+    (!games.is_empty()).then(|| row(tr.games, None, Shape::Game, games))
+}
+
 /// Where each band of the answers starts, in rem from the top of the place:
 /// they stand beside the letters, one under another.
 #[must_use]
@@ -287,6 +295,7 @@ pub fn tops(answers: &[Band]) -> Vec<f32> {
             let top = next;
             next += match band {
                 Band::Part(Part::Row(row)) if row.shape == Shape::Cover => 34.0,
+                Band::Part(Part::Row(row)) if row.shape == Shape::Game => 26.0,
                 Band::Part(Part::Row(row)) if !row.title.is_empty() => {
                     11.2 + if row.note.is_some() { 2.0 } else { 0.0 }
                 }
@@ -365,7 +374,7 @@ mod tests {
         let answer = serde_json::from_value(json!({"house": house,
             "ask": {"can_request": can_request, "sources": sources}}))
         .expect("the server's answer");
-        answers(&answer, en)
+        answers(&answer, Vec::new(), en)
     }
 
     fn entry(id: u64, kind: &str, state: &str, open: Value) -> Value {
@@ -390,6 +399,27 @@ mod tests {
 
     fn card_of(band: &Band) -> &Item {
         &band.items()[0]
+    }
+
+    #[test]
+    fn games_stand_between_what_is_here_and_what_to_ask_for() {
+        let games = vec![Item {
+            title: "Orbit".into(),
+            ..Item::default()
+        }];
+        let answer = |house: Value| -> Everywhere {
+            let missing = asks(vec![entry(7, "tv", "missing", Value::Null)]);
+            serde_json::from_value(json!({"house": house,
+                "ask": {"can_request": true, "sources": missing}}))
+            .expect("the server's answer")
+        };
+        let series = films(json!([{"id": "1", "kind": "series", "title": "A Series"}]));
+        let bands = answers(&answer(series), games.clone(), en);
+        let headings: Vec<_> = bands.iter().map(|band| heading(band).0).collect();
+        assert_eq!(headings, ["In the house", "Games", "To ask for"]);
+        assert_eq!(tops(&bands), [2.0, 36.0, 62.0]);
+        // Only games: nothing says that nothing has the name.
+        assert_eq!(answers(&Everywhere::default(), games, en).len(), 1);
     }
 
     #[test]

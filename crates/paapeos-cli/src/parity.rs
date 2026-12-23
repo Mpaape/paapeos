@@ -177,6 +177,7 @@ pub const ROUTES: &[Entry] = &[
         "games computers",
         Tui::Gap("the page says what to open on the device that shows it"),
     ),
+    entry("GET", "/games/converters/{id}", "games", Tui::Opened),
     entry("GET", "/projects", "projects", Tui::Module("projects")),
     entry(
         "GET",

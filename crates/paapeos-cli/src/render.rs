@@ -101,6 +101,7 @@ pub fn opens(target: &Target) -> bool {
             | Target::StudyDeck { .. }
             | Target::StudyReview { .. }
             | Target::GameLibrary { .. }
+            | Target::Converter { .. }
             | Target::MediaHome
             | Target::MediaLibrary { .. }
             | Target::MediaTitle { .. }
