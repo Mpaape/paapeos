@@ -733,6 +733,36 @@ pub enum Target {
         /// The file, from the source's root.
         path: crate::files::RelPath,
     },
+    /// The games of the libraries that match (ADR 50): the fields of a
+    /// [`crate::games::GameQuery`], each optional.
+    GameLibrary {
+        /// Text the libraries search their names for.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        search: Option<String>,
+        /// One platform, by its short name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        platform: Option<String>,
+        /// Only the favourites of the account a library is read with.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        favourites: bool,
+        /// Only what a library can play in a browser.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        playable: bool,
+        /// How many games to skip.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<usize>,
+    },
+    /// The files of the reader's sources whose name holds a text
+    /// (ADR 36).
+    FileSearch {
+        /// The text a name must hold, case ignored.
+        #[serde(default)]
+        q: String,
+        /// One source, by its service id; every one of the reader's when
+        /// absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
+    },
     /// The outbox of communications (ADR 18, 32): every delivery, by state.
     Outbox {
         /// Only deliveries in this state (`pending`, `dead`...); every one
@@ -787,7 +817,10 @@ impl Target {
             | Target::StudyDeck { .. }
             | Target::StudyReview { .. }
             | Target::Folder { .. }
-            | Target::File { .. } => crate::model::Audience::Member,
+            | Target::File { .. }
+            | Target::FileSearch { .. }
+            // The use case shows the games only to whom the section is for.
+            | Target::GameLibrary { .. } => crate::model::Audience::Member,
             // The use case shows a project to a member only through its
             // declared section (ADR 37).
             Target::Project { .. } => crate::model::Audience::Member,

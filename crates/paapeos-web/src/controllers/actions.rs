@@ -351,7 +351,8 @@ pub(crate) async fn run_command(
             (ran, _) => ran,
         };
     }
-    if matches!(command, Command::Unknown) {
+    // A place to open is not run: a front end opens it itself.
+    if matches!(command, Command::Unknown | Command::Open { .. }) {
         return Ran::Screen(
             StatusCode::BAD_REQUEST,
             notice(tx, Module::Pool, Tone::Failed, "action.refused", None),

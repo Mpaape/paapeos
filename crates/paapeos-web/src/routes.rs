@@ -289,6 +289,41 @@ pub fn target_path(target: &Target) -> Option<String> {
         }),
         Target::File { source, path } => service_id(source)
             .then(|| format!("/files/{source}?path={}", query_value(path.as_str()))),
+        Target::GameLibrary {
+            search,
+            platform,
+            favourites,
+            playable,
+            offset,
+        } => {
+            let mut pairs = Vec::new();
+            if let Some(search) = search {
+                pairs.push(format!("search={}", query_value(search)));
+            }
+            if let Some(platform) = platform {
+                pairs.push(format!("platform={}", query_value(platform)));
+            }
+            if *favourites {
+                pairs.push("favourites=true".to_string());
+            }
+            if *playable {
+                pairs.push("playable=true".to_string());
+            }
+            if let Some(offset) = offset.filter(|offset| *offset > 0) {
+                pairs.push(format!("offset={offset}"));
+            }
+            Some(with_query("/games/library", &pairs))
+        }
+        Target::FileSearch { q, source } => {
+            let mut pairs = Vec::new();
+            if !q.is_empty() {
+                pairs.push(format!("q={}", query_value(q)));
+            }
+            if let Some(source) = source {
+                pairs.push(format!("source={}", query_value(source)));
+            }
+            Some(with_query("/files/search", &pairs))
+        }
         Target::StudyDeck { deck } => Some(format!("/study/decks/{deck}")),
         Target::StudyReview { deck, card: None } => Some(format!("/study/decks/{deck}/review")),
         Target::StudyReview {
@@ -316,6 +351,47 @@ pub fn target_path(target: &Target) -> Option<String> {
             }
         }
         _ => None,
+    }
+}
+
+/// The pairs of a query built with [`query_value`], decoded: what a `GET`
+/// form sends as hidden fields, since it drops the query of its action.
+pub(crate) fn query_pairs(query: &str) -> Vec<(String, String)> {
+    let decode = |text: &str| {
+        let mut bytes = Vec::with_capacity(text.len());
+        let mut rest = text.as_bytes();
+        while let Some((&byte, after)) = rest.split_first() {
+            let hex = |two: &[u8]| {
+                std::str::from_utf8(two)
+                    .ok()
+                    .and_then(|two| u8::from_str_radix(two, 16).ok())
+            };
+            match after.get(..2).filter(|_| byte == b'%').and_then(hex) {
+                Some(decoded) => {
+                    bytes.push(decoded);
+                    rest = &after[2..];
+                }
+                None => {
+                    bytes.push(byte);
+                    rest = after;
+                }
+            }
+        }
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(name, value)| (decode(name), decode(value)))
+        .collect()
+}
+
+/// `path`, with the pairs of a query when there are any.
+fn with_query(path: &str, pairs: &[String]) -> String {
+    if pairs.is_empty() {
+        path.to_string()
+    } else {
+        format!("{path}?{}", pairs.join("&"))
     }
 }
 
@@ -1762,6 +1838,14 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "The gaming computers as a screen of generic blocks, with Wake and Play",
             || get(gaming::computers_ui),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/games/library",
+            Page,
+            "What the game libraries hold that matches (?search=, &platform=, &favourites=true, &playable=true, &offset=): posters, and the way on (ADR 50)",
+            || get(pages::games_library),
         )
         .for_members(),
         route(

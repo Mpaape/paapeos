@@ -11,6 +11,7 @@ use axum::Extension;
 use paapeos_app::pool::install::{line, sh_quote, Action, System};
 use paapeos_app::screens::pool::{self as screens, FormState, PoolOverview, TaskPage};
 use paapeos_core::api::pool::PoolRefusalKind;
+use paapeos_core::games::GameQuery;
 use paapeos_core::model::{time, Module};
 use paapeos_core::pool::TaskId;
 use paapeos_core::presentation::forms;
@@ -396,6 +397,42 @@ async fn household_place(
                 refused_screen(tx.t("study.title"), refused.message),
             ),
         },
+        Target::GameLibrary {
+            search,
+            platform,
+            favourites,
+            playable,
+            offset,
+        } => {
+            let query = GameQuery {
+                search: search.clone(),
+                platform: platform.clone(),
+                favourites: *favourites,
+                playable: *playable,
+                offset: offset.unwrap_or(0),
+                limit: None,
+            };
+            let title = tx.t("games.library");
+            match state
+                .service
+                .browse_games_for(tx.asker, query.clone())
+                .await
+            {
+                Some(Ok(view)) => (
+                    StatusCode::OK,
+                    paapeos_app::screens::games::games_library(tx, &view, &query),
+                ),
+                Some(Err(why)) => (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    refused_screen(title, why.to_string()),
+                ),
+                // As for a section they do not see (ADR 22).
+                None => (
+                    StatusCode::NOT_FOUND,
+                    refused_screen(title, tx.t("games.not_shown")),
+                ),
+            }
+        }
         Target::Outbox { state: filter } => {
             match state.service.outbox_screen(tx, filter.as_deref()).await {
                 Ok(screen) => (StatusCode::OK, screen),
@@ -521,6 +558,24 @@ pub(crate) async fn outbox(
 ) -> Response {
     let cx = state.ctx(&headers, &caller, Some(Module::Services));
     let target = Target::Outbox { state: query.state };
+    place_page(&state, &caller, &cx, &target, false).await
+}
+
+/// `GET /games/library`: what a search of the game libraries found (ADR 50).
+pub(crate) async fn games_library(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<GameQuery>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Apps));
+    let target = Target::GameLibrary {
+        search: query.search,
+        platform: query.platform,
+        favourites: query.favourites,
+        playable: query.playable,
+        offset: (query.offset > 0).then_some(query.offset),
+    };
     place_page(&state, &caller, &cx, &target, false).await
 }
 

@@ -5,7 +5,9 @@
 //! computers (ADR 50): off, free or busy, with a button that wakes one and a
 //! link to the page that says what to open to play; and the consoles behind
 //! a video converter (ADR 61), each with a button that chooses it and the
-//! input to choose on the television.
+//! input to choose on the television. The games are searched by name and
+//! narrowed by platform, favourites and what a browser plays, each a form or
+//! a link to the library's screen.
 
 use super::Texts;
 use paapeos_core::consoles::ConvertersView;
@@ -14,7 +16,7 @@ use paapeos_core::gaming::{ComputerEntry, ComputerStatus, ComputersView};
 use paapeos_core::model::{Health, Module};
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, Column, Command, Fact, Screen, Tone,
+    Block, Card, CardStyle, Cell, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
 };
 use paapeos_core::Section;
 
@@ -32,6 +34,69 @@ fn poster(service: &str, game: &Game, subtitle: Option<String>) -> Card {
         image: (game.has_cover && !service.is_empty()).then(|| cover_path(service, game.id)),
         ..Card::default()
     }
+}
+
+/// The library's place that answers `query`, from the game `offset` on.
+fn library_target(query: &GameQuery, offset: Option<usize>) -> Target {
+    let filled = |text: &Option<String>| text.clone().filter(|text| !text.trim().is_empty());
+    Target::GameLibrary {
+        search: filled(&query.search),
+        platform: filled(&query.platform),
+        favourites: query.favourites,
+        playable: query.playable,
+        offset,
+    }
+}
+
+/// The search over the libraries, and favourites and what a browser plays
+/// as two links: each keeps the rest of `query` and starts at the first page.
+fn search_blocks(tx: &Texts, query: &GameQuery) -> Vec<Block> {
+    let mut search = Field::new("search", tx.t("games.search_label"), FieldKind::Text);
+    search.value = query.search.clone().unwrap_or_default();
+    let without_search = GameQuery {
+        search: None,
+        ..query.clone()
+    };
+    let link = |on: bool, only: &str, all: &str, narrowed: GameQuery| Cell::Open {
+        text: tx.t(if on { all } else { only }),
+        target: library_target(&narrowed, None),
+    };
+    let favourites = link(
+        query.favourites,
+        "games.only_favourites",
+        "games.all_favourites",
+        GameQuery {
+            favourites: !query.favourites,
+            ..query.clone()
+        },
+    );
+    let playable = link(
+        query.playable,
+        "games.only_playable",
+        "games.all_playable",
+        GameQuery {
+            playable: !query.playable,
+            ..query.clone()
+        },
+    );
+    vec![
+        Block::Form {
+            title: String::new(),
+            note: None,
+            command: Command::Open {
+                target: Box::new(library_target(&without_search, None)),
+            },
+            fields: vec![search],
+            submit: tx.t("games.search"),
+            error: None,
+        },
+        Block::Table {
+            title: String::new(),
+            note: None,
+            columns: vec![Column::text(String::new()), Column::text(String::new())],
+            rows: vec![vec![favourites, playable]],
+        },
+    ]
 }
 
 /// The libraries' blocks, without the screen around them.
@@ -82,8 +147,20 @@ pub fn games_blocks(tx: &Texts, view: &GamesView) -> Vec<Block> {
                 .platforms
                 .iter()
                 .map(|platform| {
+                    let its_games = GameQuery {
+                        platform: Some(platform.slug.clone()),
+                        ..GameQuery::default()
+                    };
+                    let name = if platform.slug.is_empty() {
+                        Cell::text(platform.name.clone())
+                    } else {
+                        Cell::Open {
+                            text: platform.name.clone(),
+                            target: library_target(&its_games, None),
+                        }
+                    };
                     vec![
-                        Cell::text(platform.name.clone()),
+                        name,
                         Cell::text(platform.games.to_string()),
                         Cell::text(format::bytes(tx.lang, platform.bytes)),
                     ]
@@ -301,6 +378,10 @@ pub fn section_blocks(
     } else {
         games_blocks(tx, view)
     };
+    // Without a library there is nothing to search.
+    if !view.libraries.is_empty() {
+        blocks.splice(0..0, search_blocks(tx, &GameQuery::default()));
+    }
     blocks.extend(computers_blocks(tx, computers));
     blocks.extend(consoles_blocks(tx, consoles));
     blocks
@@ -374,7 +455,15 @@ pub fn games_library(tx: &Texts, view: &GameBrowse, query: &GameQuery) -> Screen
     let mut blocks = Vec::new();
     if view.libraries.is_empty() {
         blocks.push(tx.not_configured(title.clone(), GAMES_HINT.to_string()));
+    } else {
+        blocks = search_blocks(tx, query);
     }
+    // One offset asks every library, so one link goes on for all of them.
+    let next = view
+        .libraries
+        .iter()
+        .filter_map(|library| library.page.ready()?.next_offset)
+        .min();
     for library in &view.libraries {
         let page = match &library.page {
             Section::Ready(page) => page,
@@ -385,9 +474,6 @@ pub fn games_library(tx: &Texts, view: &GameBrowse, query: &GameQuery) -> Screen
             }
         };
         let mut note = vec![tx.count("games.found", page.total)];
-        if let Some(next) = page.next_offset {
-            note.push(tx.t("games.more").replace("{offset}", &next.to_string()));
-        }
         // The library is read with one token, so its favourites are too.
         if query.favourites {
             note.push(tx.t("games.favourites_note"));
@@ -412,6 +498,17 @@ pub fn games_library(tx: &Texts, view: &GameBrowse, query: &GameQuery) -> Screen
                     poster(&library.id, game, Some(size))
                 })
                 .collect(),
+        });
+    }
+    if let Some(next) = next {
+        blocks.push(Block::Table {
+            title: String::new(),
+            note: None,
+            columns: vec![Column::text(String::new())],
+            rows: vec![vec![Cell::Open {
+                text: tx.t("games.next"),
+                target: library_target(query, Some(next)),
+            }]],
         });
     }
     Screen {
@@ -462,6 +559,15 @@ mod tests {
         let blocks = games_blocks(&tx, &view);
         assert!(matches!(&blocks[0], Block::Hero { headline, .. } if headline == "3 games"));
         assert_eq!(blocks.len(), 2);
+        // A platform leads to its games.
+        let Block::Table { rows, .. } = &blocks[1] else {
+            panic!("the platforms: {blocks:?}");
+        };
+        assert!(matches!(
+            &rows[0][0],
+            Cell::Open { target: Target::GameLibrary { platform: Some(slug), .. }, .. }
+                if slug == "gb"
+        ));
     }
 
     #[test]
@@ -503,14 +609,55 @@ mod tests {
             ..GameQuery::default()
         };
         let screen = games_library(&tx, &view, &query);
-        let [Block::Hero { headline: note, .. }, Block::Cards { style, cards, .. }] =
+        let [Block::Form {
+            command, fields, ..
+        }, Block::Table { rows: links, .. }, Block::Hero { headline: note, .. }, Block::Cards { style, cards, .. }, Block::Table { rows: more, .. }] =
             screen.blocks.as_slice()
         else {
-            panic!("a count and its posters: {screen:?}");
+            panic!("a search, its links, a count, its posters and more: {screen:?}");
         };
         assert!(note.contains("2 games found"), "{note}");
-        assert!(note.contains("offset 1"), "{note}");
         assert!(note.contains("account that owns"), "{note}");
+        // The form keeps what narrows the page; what is typed joins it.
+        assert!(matches!(
+            command,
+            Command::Open { target }
+                if matches!(&**target, Target::GameLibrary { favourites: true, search: None, .. })
+        ));
+        assert_eq!(fields[0].name, "search");
+        // Each link turns one narrowing over, and "more" goes on from there.
+        assert!(matches!(
+            &links[0][0],
+            Cell::Open {
+                target: Target::GameLibrary {
+                    favourites: false,
+                    ..
+                },
+                ..
+            }
+        ));
+        assert!(matches!(
+            &links[0][1],
+            Cell::Open {
+                target: Target::GameLibrary {
+                    playable: true,
+                    favourites: true,
+                    ..
+                },
+                ..
+            }
+        ));
+        assert!(matches!(
+            &more[0][0],
+            Cell::Open {
+                target: Target::GameLibrary {
+                    offset: Some(1),
+                    favourites: true,
+                    ..
+                },
+                ..
+            }
+        ));
         assert_eq!(*style, CardStyle::Poster);
         assert_eq!(
             cards[0].url.as_deref(),

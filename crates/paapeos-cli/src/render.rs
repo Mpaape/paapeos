@@ -94,7 +94,10 @@ pub enum LineAction {
 pub fn opens(target: &Target) -> bool {
     matches!(
         target,
-        Target::Conversation { .. } | Target::StudyDeck { .. } | Target::StudyReview { .. }
+        Target::Conversation { .. }
+            | Target::StudyDeck { .. }
+            | Target::StudyReview { .. }
+            | Target::GameLibrary { .. }
     )
 }
 
@@ -466,6 +469,18 @@ fn card(card: &Card, style: CardStyle, out: &mut Vec<Line>) {
     }
 }
 
+/// The command that does what a search form on `target` does.
+fn search_command(target: &Target) -> String {
+    match target {
+        Target::GameLibrary { .. } => "paapeos games --search TEXT".to_string(),
+        Target::FileSearch { .. } => "paapeos files find TEXT".to_string(),
+        _ => format!(
+            "paapeos open '{}'",
+            clean(&serde_json::to_string(target).unwrap_or_default())
+        ),
+    }
+}
+
 /// The lines of some blocks, with a blank line between blocks.
 #[must_use]
 pub fn blocks(blocks: &[Block]) -> Vec<Line> {
@@ -550,6 +565,23 @@ pub fn blocks(blocks: &[Block]) -> Vec<Line> {
                         out.push(Line::of(format!("    {}", clean(line)), Role::Code));
                     }
                 }
+            }
+            // A search: the terminal does not fill it in, so it says which
+            // command does.
+            Block::Form {
+                title,
+                command: Command::Open { target },
+                submit,
+                ..
+            } => {
+                heading(title, &mut out);
+                out.push(Line {
+                    spans: vec![
+                        Span::new(format!("{}: ", clean(submit)), Role::Muted),
+                        Span::new(search_command(target), Role::Code),
+                    ],
+                    action: None,
+                });
             }
             Block::Secret {
                 title, note, text, ..
