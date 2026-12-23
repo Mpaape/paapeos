@@ -2322,7 +2322,7 @@ fn a_game_sent_from_a_telephone_is_asked_about_and_opens_only_on_a_yes() {
         !document.contains("Ana sends")
     });
     browser.on("item-3-0");
-    assert_eq!(answers().len(), 2, "leaving it is telling nobody waits");
+    assert_eq!(answers().len(), 1, "nobody here chose anything");
 
     // A newer one takes its place; a yes opens the player on that computer.
     get(port, "/send/castle").expect("a game");

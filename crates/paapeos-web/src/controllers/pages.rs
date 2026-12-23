@@ -728,6 +728,7 @@ pub(crate) async fn games_library(
 /// What to play, of `?source=`.
 #[derive(serde::Deserialize)]
 pub(crate) struct SendQuery {
+    #[serde(default)]
     source: String,
     #[serde(default)]
     game: Option<u64>,

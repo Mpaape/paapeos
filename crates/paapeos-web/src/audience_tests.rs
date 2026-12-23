@@ -123,18 +123,18 @@ const FOR_MEMBERS: [(&str, &str); 122] = [
     ("GET", "/api/v1/games/{service}/{id}/cover"),
     ("GET", "/api/v1/games/{service}/covers"),
     ("GET", "/api/v1/games/consoles"),
+    // Sending a game to a television (ADR 50): the use case lists only
+    // those the caller may send to, and a television reads and answers only
+    // what was sent to its own session.
+    ("GET", "/api/v1/games/televisions"),
+    ("GET", "/api/v1/games/sent"),
+    ("POST", "/api/v1/games/sent/{id}"),
     ("GET", "/api/v1/games/computers"),
     ("GET", "/api/v1/games/computers/ui"),
     ("GET", "/games/library"),
     ("GET", "/games/computers/{id}/play"),
-    ("GET", "/games/converters/{id}"),
-    // Sending a game to a television (ADR 50): the use case lists only
-    // those the caller may send to, and a television reads and answers only
-    // what was sent to its own session.
     ("GET", "/games/send"),
-    ("GET", "/api/v1/games/televisions"),
-    ("GET", "/api/v1/games/sent"),
-    ("POST", "/api/v1/games/sent/{id}"),
+    ("GET", "/games/converters/{id}"),
     // The projects through their declared section (ADR 37).
     ("GET", "/api/v1/projects"),
     ("GET", "/api/v1/projects/ui"),
