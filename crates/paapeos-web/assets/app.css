@@ -247,6 +247,17 @@ td.wide { min-width: 180px; }
 .spark.degraded polyline { stroke: var(--warn); } .spark.degraded circle { fill: var(--warn); }
 .spark.down polyline { stroke: var(--bad); } .spark.down circle { fill: var(--bad); }
 .spark .baseline { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.chart { margin: 0; display: flex; flex-direction: column; gap: var(--sp-1); color: var(--soft); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.plot { display: block; width: 100%; height: 160px; overflow: visible; border-bottom: 1px solid var(--line); }
+.plot path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.plot.bars path { fill: currentColor; stroke: none; }
+.plot:not(.bars) path.ser1 { stroke-dasharray: 8 5; } .plot:not(.bars) path.ser2 { stroke-dasharray: 2 4; } .plot:not(.bars) path.ser3 { stroke-dasharray: 10 4 2 4; }
+.chart .ser0 { color: var(--accent); } .chart .ser1 { color: var(--warn); } .chart .ser2 { color: var(--ok); } .chart .ser3 { color: var(--ink); }
+.chart-key { display: flex; flex-wrap: wrap; gap: var(--sp-4); margin: 0; padding: 0; list-style: none; }
+.chart-key li::before { content: ""; display: inline-block; width: 18px; margin-right: var(--sp-2); vertical-align: middle; border-top: 3px solid currentColor; }
+.chart-key li.ser1::before { border-top-style: dashed; } .chart-key li.ser2::before { border-top-style: dotted; } .chart-key li.ser3::before { border-top-style: double; }
+.chart-key span { color: var(--ink); }
+.chart-times { display: flex; justify-content: space-between; gap: var(--sp-3); }
 
 /* ---- States: empty, not configured, failed, loading, lost ------------- */
 .state { display: flex; gap: var(--sp-4); align-items: flex-start; padding: var(--sp-5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); color: var(--soft); }
@@ -439,7 +450,7 @@ td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); 
   table.stack tr { margin-bottom: var(--sp-3); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-1); }
   table.stack tbody tr:hover { background: var(--surface); }
   table.stack tbody th { padding: var(--sp-1) 0 var(--sp-2); border: 0; font-size: var(--fs-lg); }
-  table.stack td { display: grid; grid-template-columns: minmax(96px, 38%) minmax(0, 1fr); gap: var(--sp-3); align-items: center; padding: 7px 0; border: 0; border-top: 1px solid var(--line); text-align: left; white-space: normal; }
+  table.stack td { display: grid; grid-template-columns: minmax(96px, 38%) minmax(0, 1fr); gap: var(--sp-3); align-items: center; padding: 7px 0; border: 0; border-top: 1px solid var(--line); text-align: left; white-space: normal; overflow-wrap: anywhere; }
   table.stack td::before { content: attr(data-label); color: var(--soft); font-size: var(--fs-sm); font-weight: 600; }
   /* What keeps to one line in a table wraps on a card: a reason or a list may be longer than the screen. */
   table.stack td .pill, table.stack td .tag, table.stack td .tags, table.stack td .missing { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }

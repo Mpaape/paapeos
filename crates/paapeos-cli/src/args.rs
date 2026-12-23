@@ -617,6 +617,14 @@ pub enum TvCommand {
         /// computer's stream with.
         #[arg(long, value_name = "ID")]
         stream_app: Option<String>,
+        /// The language the application speaks (`en`, `es` or `pt`, also
+        /// from `PAAPEOS_LANG`); the television's own when not given.
+        #[arg(long = "lang", value_parser = parse_lang, value_name = "LANGUAGE")]
+        lang: Option<Lang>,
+        /// What the television is called, such as the room it is in: it asks
+        /// for approval under this name, else under its model.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
         /// The package id, ten letters or digits; the manifest's own when
         /// not given.
         #[arg(long, value_name = "ID")]
@@ -698,6 +706,14 @@ pub enum TvCommand {
         /// computer's stream with.
         #[arg(long, value_name = "ID")]
         stream_app: Option<String>,
+        /// The language the application speaks (`en`, `es` or `pt`, also
+        /// from `PAAPEOS_LANG`); the television's own when not given.
+        #[arg(long = "lang", value_parser = parse_lang, value_name = "LANGUAGE")]
+        lang: Option<Lang>,
+        /// What the television is called, such as the room it is in: it asks
+        /// for approval under this name, else under its model.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
         /// The application id, such as `org.paapeos.tv`.
         #[arg(long, value_name = "ID")]
         package_id: Option<String>,
@@ -860,6 +876,14 @@ fn parse_on_off(text: &str) -> Result<bool, String> {
         "on" => Ok(true),
         "off" => Ok(false),
         _ => Err(format!("{text:?} is not on or off")),
+    }
+}
+
+fn parse_person_key(text: &str) -> Result<String, String> {
+    if (1..=128).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_graphic()) {
+        Ok(text.to_string())
+    } else {
+        Err("a key has 1 to 128 visible ASCII characters".into())
     }
 }
 
@@ -1060,6 +1084,19 @@ pub enum AppCommand {
         /// Seconds each call may take.
         #[arg(long, default_value_t = 10, value_name = "SECONDS")]
         timeout: u64,
+        /// Read the screens as this person: any key of yours, sent as
+        /// paapeOS sends the opaque key of whoever asks. A member unless
+        /// `--role` says otherwise.
+        #[arg(long, value_name = "KEY", value_parser = parse_person_key)]
+        person: Option<String>,
+        /// Read the screens as somebody with this role: `viewer`, `member`
+        /// or `operator`. Without `--person`, as a program that was not
+        /// allowed to open its person's apps.
+        #[arg(long, value_name = "ROLE", value_parser = parse_person_role)]
+        role: Option<CoreRole>,
+        /// Fail when no button of the app is left on any screen.
+        #[arg(long)]
+        expect_buttons: bool,
     },
     /// Write the index of your own app, to publish beside its manifest
     /// (ADR 59): `index.json` and `app-<id>-<version>.toml`. No server
@@ -2655,6 +2692,32 @@ mod tests {
         assert_eq!(cli.global.url.as_deref(), Some("https://x.example"));
         assert!(matches!(cli.command, Command::Infra));
         assert!(Cli::try_parse_from(["paapeos", "infra", "--lang", "de"]).is_err());
+    }
+
+    /// Its `--lang` is every command's too: both have to read one value.
+    #[test]
+    fn a_television_package_takes_a_language_and_a_name() {
+        for pack in ["pack", "pack-android"] {
+            let cli = parse(&[
+                "tv",
+                pack,
+                "--module",
+                "dist",
+                "--lang",
+                "pt-BR",
+                "--name",
+                "Living room",
+            ]);
+            let Command::Tv {
+                command:
+                    TvCommand::Pack { lang, name, .. } | TvCommand::PackAndroid { lang, name, .. },
+            } = cli.command
+            else {
+                panic!("not tv {pack}");
+            };
+            assert_eq!((lang, cli.global.lang), (Some(Lang::Pt), Some(Lang::Pt)));
+            assert_eq!(name.as_deref(), Some("Living room"));
+        }
     }
 
     #[test]

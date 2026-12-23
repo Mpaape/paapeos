@@ -98,7 +98,7 @@ línguas, um nome de `icon` e, se for embutida, seu `module`.
 ## 5. Desenhe uma tela
 
 Uma tela é um título e blocos: `hero`, `table`, `cards`, `notice`, `form`,
-`log`. Células de tabela são `text`, `code`, `link`, `status`, `meter`,
+`log`, `chart`. Células de tabela são `text`, `code`, `link`, `status`, `meter`,
 `tags`, `warning`, `command`, `open`, `trend` ou `empty`.
 
 - **Desconhecido é normal.** Todo enum que o servidor envia tem uma

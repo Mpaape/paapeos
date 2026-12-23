@@ -155,6 +155,8 @@ struct Request<'a> {
     token: Option<String>,
     body: Option<String>,
     content_type: Option<&'a str>,
+    #[serde(default)]
+    language: Option<&'a str>,
 }
 
 /// Serve the signed origin only. Rejected redirects are returned as statuses.
@@ -177,6 +179,7 @@ pub fn exchange(settings: &str, args: &str) -> Result<String, JsError> {
         ask.token.as_deref(),
         ask.body.as_deref(),
         ask.content_type,
+        ask.language,
     )?;
     let mut conn = server.connect()?;
     conn.write_all(&bytes)?;

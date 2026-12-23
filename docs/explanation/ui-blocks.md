@@ -40,6 +40,7 @@ A **screen** is `{ module, title, blocks }`. A **block** is one of:
 | `notice` | A message: not configured (with the configuration that would fill it), failed (with the reason), or empty. |
 | `form` | Fields to fill in, and the command its submit runs. |
 | `log` | Lines of program output. |
+| `chart` | Values over time, as lines or bars on one scale, always with the same content in words. |
 
 A table **cell** is one of `text`, `code` (fixed-width), `link`, `status` (a
 health with its label), `meter` (how full, drawn as a bar), `tags`,
@@ -59,7 +60,7 @@ Health is always one of `up`, `degraded`, `down` or `unknown`, next to a label
 in the reader's language, so colour is never the only sign.
 
 In JSON, blocks and cells carry their kind in a `type` field. `Block`,
-`Cell`, `Command`, `CardStyle` and `Tone` are `#[non_exhaustive]`, and each
+`Cell`, `Command`, `CardStyle`, `ChartStyle` and `Tone` are `#[non_exhaustive]`, and each
 reads a kind it does not know into its `Unknown` variant instead of failing
 the whole screen. A front end draws an unknown block as nothing, an unknown
 cell as a dash and an unknown tone as plain text, and keeps working when the

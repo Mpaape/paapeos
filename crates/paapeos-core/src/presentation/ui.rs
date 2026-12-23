@@ -17,8 +17,8 @@
 //! kind of link, so the kernel never writes a route.
 //!
 //! [`Block`], [`Cell`], [`Command`], [`Target`], [`FieldKind`],
-//! [`Stream`], [`CardStyle`] and [`Tone`] are `#[non_exhaustive]`, and each
-//! has an `Unknown` variant that a kind this build does not know is read
+//! [`Stream`], [`CardStyle`], [`ChartStyle`] and [`Tone`] are
+//! `#[non_exhaustive]`, and each has an `Unknown` variant that a kind this build does not know is read
 //! into (`#[serde(other)]`). A client built
 //! against an older core therefore still reads a screen from a newer server:
 //! the unknown block or cell is dropped to `Unknown`, which a front end draws
@@ -162,11 +162,59 @@ pub enum Block {
         /// Whether a phone may read it as a QR code.
         qr: bool,
     },
+    /// Values over time, drawn as lines or bars, with the same content in
+    /// words. Built by [`super::chart::Chart::block`], which cleans it; a
+    /// front end draws all series on one scale
+    /// ([`super::chart::scale`]) and always shows the summary.
+    Chart {
+        /// The heading of the chart.
+        title: String,
+        /// A sentence that explains how to read it.
+        note: Option<String>,
+        /// What the values are counted in, such as `Mbit/s`; empty for a
+        /// plain count.
+        unit: String,
+        /// How it is drawn.
+        style: ChartStyle,
+        /// When the first point was measured, seconds since 1970, UTC.
+        start: u64,
+        /// Seconds between two points, at least 1.
+        step: u32,
+        /// From 1 to 4 series of the same times.
+        series: Vec<Series>,
+        /// The same content in words: newest, average, peak.
+        summary: String,
+    },
     /// A kind of block this build does not know, sent by a newer server.
     /// Its fields are dropped when it is read; a front end draws it as
     /// nothing. The kernel never builds one.
     #[serde(other)]
     Unknown,
+}
+
+/// How a [`Block::Chart`] is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ChartStyle {
+    /// A line for each series.
+    Line,
+    /// Bars side by side for each time.
+    Bars,
+    /// A style this build does not know, sent by a newer server; drawn as
+    /// [`ChartStyle::Line`]. The kernel never uses it.
+    #[serde(other)]
+    Unknown,
+}
+
+/// One series of a [`Block::Chart`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Series {
+    /// What it measures, already translated.
+    pub label: String,
+    /// The values, oldest first, each a finite number; `None` where nothing
+    /// is known.
+    pub points: Vec<Option<f64>>,
 }
 
 /// A number and what it counts, as in "3 machines".
@@ -1038,6 +1086,8 @@ mod tests {
                 {"type": "notice", "title": "", "tone": "future_tone", "text": "x",
                  "detail": null, "code": null},
                 {"type": "cards", "title": "", "style": "future_style", "cards": []},
+                {"type": "chart", "title": "", "note": null, "unit": "", "style": "future_style",
+                 "start": 0, "step": 1, "series": [], "summary": "x"},
                 {"type": "table", "title": "T", "note": null,
                  "columns": [{"label": "A", "numeric": false}],
                  "rows": [[
@@ -1063,7 +1113,14 @@ mod tests {
                 ..
             }
         ));
-        let Block::Table { rows, .. } = &screen.blocks[3] else {
+        assert!(matches!(
+            screen.blocks[3],
+            Block::Chart {
+                style: ChartStyle::Unknown,
+                ..
+            }
+        ));
+        let Block::Table { rows, .. } = &screen.blocks[4] else {
             panic!("a table");
         };
         assert_eq!(rows[0][0], Cell::Unknown);

@@ -16,7 +16,7 @@ pub const MIN_HEIGHT: u16 = 15;
 /// From this width on, modules are a sidebar; below it, tabs.
 pub const WIDE_WIDTH: u16 = 96;
 /// The width of the sidebar.
-const SIDEBAR_WIDTH: u16 = 24;
+pub(crate) const SIDEBAR_WIDTH: u16 = 24;
 
 /// The keys of the footer, as (key, text key).
 pub const FOOTER_KEYS: &[(&str, &str)] = &[

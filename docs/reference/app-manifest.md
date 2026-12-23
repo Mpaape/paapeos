@@ -160,7 +160,7 @@ At most 16.
 | `id` | yes | Local id. |
 | `placement` | yes | `overview` (one block, `cards` or `notice`), `section` (after the section's own blocks) or `screen` (a screen of its own). |
 | `title`, `titles` | yes, no | 1 to 120 characters. |
-| `blocks` | yes | The block types it may send: `hero`, `table`, `cards`, `notice`. Not empty, no repeats. Any other block is dropped. |
+| `blocks` | yes | The block types it may send: `hero`, `table`, `cards`, `notice`, `chart` ([cleaned and limited](blocks.md#chart) as the core's own). Not empty, no repeats. Any other block is dropped. |
 | `screen` | yes | The local id the app serves at `GET /paapeos/v1/screens/{screen}`. |
 | `refresh_seconds` | no | 10 to 86 400; 30 by default. How long the core reuses the answer, for the person it was given to: another person, or the same one with another role, makes the core ask again. |
 
@@ -289,7 +289,7 @@ scheme, host and port.
 | `Authorization` | `Bearer <secret>`: the app's secret, made by the core at install and shown once to the operator. Not sent for the manifest. The app refuses any other call without it (`401`). |
 | `Accept-Language` | `en`, `es` or `pt`. |
 | `X-Paapeos-Version` | The core's version. |
-| `X-Paapeos-Request` | A unique id; the same on a retry of an action. |
+| `X-Paapeos-Request` | A unique id of the call. |
 | `X-Paapeos-Actor`, `X-Paapeos-Role` | For a call made for a caller who signed in: the name they sign in with (`ana`, or `ana/phone` for a program of hers) and their role, for the app's records only. The core already decided what is allowed. |
 | `X-Paapeos-Person` | For a screen, an action or a search asked by a person: an opaque key of them, 32 hexadecimal digits. See [one person's data](#one-persons-data). |
 
@@ -321,7 +321,7 @@ devices of one person share it, and nobody else does.
 | `GET /.well-known/paapeos/manifest` | always | The manifest as JSON: the same keys as the TOML file. |
 | `GET <health.path>` | `health` | A status in `expect_status`; the body is not read. |
 | `GET /paapeos/v1/screens/{screen}` | `overview`, `screen` | `{"blocks": [...]}`: [screen blocks](blocks.md). Anything else in the object (`module`, `title`) is ignored. |
-| `POST /paapeos/v1/actions/{id}` | `actions` | Body `{"request_id", "params"}`; answer `{"outcome": "succeeded" \| "failed", "message"}`. Carry out one `request_id` at most once. |
+| `POST /paapeos/v1/actions/{id}` | `actions` | Body `{"request_id", "params"}`; answer `{"outcome": "succeeded" \| "failed", "message"}`. Carry out one `request_id` at most once; [two presses have two](#buttons). |
 | `GET /paapeos/v1/events?after={cursor}` | `notifications` | `{"events": [{"id", "key", "text", "url"?, "resolved"?}], "next": "<cursor>"}`. Honour `after`: what was sent before it is not sent again. `next` is printable text of at most 512 bytes and, with events, differs from `after`: a page of events without such a cursor is not published. |
 | `GET /paapeos/v1/search?q={query}&limit={n}` | `search` | `{"results": [{"kind", "title", "subtitle"?, "url"?, "screen"?}]}`. |
 
@@ -333,10 +333,12 @@ Everything is untrusted data:
   becomes a notice. Only the widget's declared block types are kept, at most
   32 blocks, 200 rows and 16 columns per table (cells cut or padded to the
   columns), 64 cards per block, 16 facts, lines, meters or tags, 64 trend
-  points, 2 KiB per text, control characters removed. A link, a card's
-  address or a card's action is kept only when `http` or `https`. Commands,
-  forms, logs, internal targets (`open` cells, `target`) and module links
-  are dropped. An overview widget keeps one block.
+  points, 4 series of 360 points per chart (and 32 bytes of its unit), 2 KiB
+  per text, control characters removed. A link, a card's
+  address or a card's action is kept only when `http` or `https`. Of the
+  commands only [the app's own buttons](#buttons) are kept. Forms, logs,
+  internal targets (`open` cells, `target`) and module links are dropped. An
+  overview widget keeps one block.
 - **Actions.** The core checks the grant, who asks and every parameter
   against its declaration (no unknown name, every required one, its type and
   bounds), writes `requested` to the audit log, calls the app, and writes the
@@ -349,6 +351,51 @@ Everything is untrusted data:
   cursor is kept before the events are published.
 - **Search.** Only declared kinds, at most `max_results`; an address only
   when `http` or `https`; a screen only when the app declares it.
+
+### Buttons
+
+A cell of a table may be a button for one of the app's own actions: a
+[`command` cell](blocks.md#cell) with a `call`
+([ADR 65](../adr/0065-what-an-apps-screen-may-hold.md)).
+
+```json
+{"type": "command", "label": "Remove", "command": {
+  "action": "call", "id": "app.bookmarks.remove",
+  "arguments": {"title": "Docs"}}}
+```
+
+It is kept when all of this holds, and is an empty cell otherwise:
+
+- `id` is `app.<this app's id>.<an action of its manifest>`;
+- the person the screen is built for
+  [may run the action](#actions-of-the-household), and an operator granted it.
+  When nobody is signed in there is no button;
+- every argument is a declared parameter, of its type and within its bounds,
+  without characters that cannot be seen, and no required one is missing;
+- it is one of the first 64 kept on the screen.
+
+What a person reads is the core's, whatever the app sent as `label`, `confirm`
+or `then`:
+
+- the label is the action's declared `label`. What the button is about belongs
+  in the row's other cells;
+- the question starts with the app's name: "Bookmarks: Remove Docs?". It is
+  the declared `confirm`, with its placeholders filled, or one made from the
+  label. An action that [runs at one tap](#actions-of-the-household) has none;
+- the title of its table starts with the app's name: "Bookmarks: Addresses".
+
+After a press the person reads the `message` of the answer (500 characters)
+and the screen is asked for again. The classic pages say only whether it was
+done, and show the screen again.
+
+Every press is a call of its own with its own `request_id`: somebody who
+presses twice sends two ids, so a new `request_id` is not proof that the person
+asked for a second one. What must happen once needs a token of the app's own
+among the arguments, which the app takes only once.
+
+`paapeos app check --person KEY --role member` says which buttons that person
+would be left with, and why each other one is dropped
+([the command](cli.md)).
 
 ### Reading back
 

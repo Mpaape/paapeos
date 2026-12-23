@@ -63,6 +63,12 @@ public final class MainActivity extends Activity {
 
     /** What the page calls, by the name `paapeosAndroid`. */
     public final class Bridge {
+        /** What this television is, for the name it asks approval under. */
+        @JavascriptInterface
+        public String model() {
+            return android.os.Build.MODEL;
+        }
+
         @JavascriptInterface
         public void exitApp() {
             runOnUiThread(new Runnable() {
@@ -160,7 +166,7 @@ public final class MainActivity extends Activity {
      *  names the module reads from its page, so a value in the package and
      *  a value in the address mean the same thing. */
     private String query() {
-        String[] names = {"server", "probe-media", "probe-app", "stream-app"};
+        String[] names = {"server", "probe-media", "probe-app", "stream-app", "lang", "name"};
         ArrayList<String> parts = new ArrayList<String>();
         for (String name : names) {
             // A manifest's names are written with '_'.

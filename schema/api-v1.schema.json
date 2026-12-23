@@ -499,6 +499,68 @@
           "type": "object"
         },
         {
+          "description": "Values over time, drawn as lines or bars, with the same content in\nwords. Built by [`super::chart::Chart::block`], which cleans it; a\nfront end draws all series on one scale\n([`super::chart::scale`]) and always shows the summary.",
+          "properties": {
+            "note": {
+              "description": "A sentence that explains how to read it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "series": {
+              "description": "From 1 to 4 series of the same times.",
+              "items": {
+                "$ref": "#/$defs/Series"
+              },
+              "type": "array"
+            },
+            "start": {
+              "description": "When the first point was measured, seconds since 1970, UTC.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "step": {
+              "description": "Seconds between two points, at least 1.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "style": {
+              "$ref": "#/$defs/ChartStyle",
+              "description": "How it is drawn."
+            },
+            "summary": {
+              "description": "The same content in words: newest, average, peak.",
+              "type": "string"
+            },
+            "title": {
+              "description": "The heading of the chart.",
+              "type": "string"
+            },
+            "type": {
+              "const": "chart",
+              "type": "string"
+            },
+            "unit": {
+              "description": "What the values are counted in, such as `Mbit/s`; empty for a\nplain count.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "unit",
+            "style",
+            "start",
+            "step",
+            "series",
+            "summary"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A kind of block this build does not know, sent by a newer server.\nIts fields are dropped when it is read; a front end draws it as\nnothing. The kernel never builds one.",
           "properties": {
             "type": {
@@ -1102,6 +1164,26 @@
             "type"
           ],
           "type": "object"
+        }
+      ]
+    },
+    "ChartStyle": {
+      "description": "How a [`Block::Chart`] is drawn.",
+      "oneOf": [
+        {
+          "const": "line",
+          "description": "A line for each series.",
+          "type": "string"
+        },
+        {
+          "const": "bars",
+          "description": "Bars side by side for each time.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A style this build does not know, sent by a newer server; drawn as\n[`ChartStyle::Line`]. The kernel never uses it.",
+          "type": "string"
         }
       ]
     },
@@ -2654,6 +2736,31 @@
     "SectionId": {
       "description": "The id of a section, such as `media` or `finance`. Always a\n[slug](is_slug).",
       "type": "string"
+    },
+    "Series": {
+      "description": "One series of a [`Block::Chart`].",
+      "properties": {
+        "label": {
+          "description": "What it measures, already translated.",
+          "type": "string"
+        },
+        "points": {
+          "description": "The values, oldest first, each a finite number; `None` where nothing\nis known.",
+          "items": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "label",
+        "points"
+      ],
+      "type": "object"
     },
     "SettingsPart": {
       "description": "One part of the settings screens.",

@@ -13,7 +13,10 @@
 use crate::text::{clean, pad, truncate, width};
 use paapeos_core::model::{Health, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{MachineId, TaskId};
-use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Command, Screen, Target, Tone};
+use paapeos_core::presentation::chart::{height, scale};
+use paapeos_core::presentation::ui::{
+    Block, Card, CardStyle, Cell, ChartStyle, Command, Screen, Series, Target, Tone,
+};
 
 /// What a piece of text is, which decides how it looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,9 +257,14 @@ pub fn meter(percent: Option<f64>) -> (String, Role) {
 /// Values from 0 to 1 as a line of block characters, a space where nothing
 /// is known; at most the last 24 values.
 fn spark(points: &[Option<f64>]) -> String {
+    levels(&points[points.len().saturating_sub(24)..])
+}
+
+/// Every value from 0 to 1 as a block character, a space where nothing is
+/// known.
+fn levels(points: &[Option<f64>]) -> String {
     const LEVELS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-    let start = points.len().saturating_sub(24);
-    points[start..]
+    points
         .iter()
         .map(|point| match point {
             Some(value) if value.is_finite() => {
@@ -475,6 +483,84 @@ fn card(card: &Card, style: CardStyle, out: &mut Vec<Line>) {
     }
 }
 
+/// The most characters of a chart's line.
+const CHART_MAX: usize = 60;
+/// The widest terminal a chart uses all of. In a wider one the full-screen
+/// interface has its sidebar beside the panel, which would cut the newest
+/// values.
+const CHART_COLUMNS: usize = 72;
+
+/// `points`, padded to `times`, as at most `room` values from 0 to 1 on the
+/// chart's scale: each the mean of the values it stands for, unknown when
+/// none of them is known.
+fn fit(points: &[Option<f64>], times: usize, room: usize, range: (f64, f64)) -> Vec<Option<f64>> {
+    let shown = times.min(room);
+    (0..shown)
+        .map(|at| {
+            let span = (at * times / shown)..((at + 1) * times / shown);
+            let known: Vec<f64> = span
+                .filter_map(|i| points.get(i).copied().flatten())
+                .filter(|value| value.is_finite())
+                .map(|value| height(value, range))
+                .collect();
+            // At most 360 values, each from 0 to 1.
+            #[allow(clippy::cast_precision_loss)]
+            (!known.is_empty()).then(|| known.iter().sum::<f64>() / known.len() as f64)
+        })
+        .collect()
+}
+
+/// A chart in a terminal `columns` wide: its numbers in words, then a line
+/// for each series, all on one scale.
+fn chart(
+    title: &str,
+    note: Option<&str>,
+    style: ChartStyle,
+    series: &[Series],
+    summary: &str,
+    columns: usize,
+    out: &mut Vec<Line>,
+) {
+    heading(title, out);
+    if let Some(note) = note {
+        out.push(Line::of(clean(note), Role::Muted));
+    }
+    // Never a picture without its numbers in words.
+    if summary.is_empty() {
+        return;
+    }
+    out.push(Line::of(clean(summary), Role::Plain));
+    let Some(range) = scale(series, style) else {
+        return;
+    };
+    let times = series.iter().map(|s| s.points.len()).max().unwrap_or(0);
+    let columns = columns.min(CHART_COLUMNS);
+    let labels: Vec<String> = series
+        .iter()
+        .map(|s| truncate(&clean(&s.label), columns / 3))
+        .collect();
+    let label_width = labels.iter().map(|l| width(l)).max().unwrap_or(0);
+    // The indent, the gap, and the border and marker of the full screen.
+    let room = columns.saturating_sub(label_width + 8).clamp(8, CHART_MAX);
+    for (label, one) in labels.iter().zip(series) {
+        out.push(Line {
+            spans: vec![
+                Span::new(
+                    format!("  {}  ", pad(label, label_width, false)),
+                    Role::Muted,
+                ),
+                Span::new(levels(&fit(&one.points, times, room, range)), Role::Accent),
+            ],
+            action: None,
+        });
+    }
+}
+
+/// The width of the terminal, or 80 when there is none.
+fn terminal_columns() -> usize {
+    crossterm::terminal::size().map_or(80, |(columns, _)| usize::from(columns))
+}
+
 /// The command that does what a search form on `target` does.
 fn search_command(target: &Target) -> String {
     match target {
@@ -491,6 +577,13 @@ fn search_command(target: &Target) -> String {
 /// The lines of some blocks, with a blank line between blocks.
 #[must_use]
 pub fn blocks(blocks: &[Block]) -> Vec<Line> {
+    blocks_in(blocks, terminal_columns())
+}
+
+/// As [`blocks`], for a terminal `columns` wide, which a chart's lines are
+/// scaled to.
+#[must_use]
+pub fn blocks_in(blocks: &[Block], columns: usize) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
     for block in blocks {
         let separated = !out.is_empty();
@@ -573,6 +666,22 @@ pub fn blocks(blocks: &[Block]) -> Vec<Line> {
                     }
                 }
             }
+            Block::Chart {
+                title,
+                note,
+                style,
+                series,
+                summary,
+                ..
+            } => chart(
+                title,
+                note.as_deref(),
+                *style,
+                series,
+                summary,
+                columns,
+                &mut out,
+            ),
             // A search: the terminal does not fill it in, so it says which
             // command does.
             Block::Form {
@@ -695,6 +804,88 @@ mod tests {
             Target::MediaAsk {
                 q: Some("TEXT".into())
             }
+        );
+    }
+
+    #[test]
+    fn a_chart_is_its_numbers_and_a_line_a_series_on_one_scale() {
+        let day = [Some(0.0), Some(10.0), None, Some(5.0)];
+        let chart = Block::Chart {
+            title: "Traffic".into(),
+            note: None,
+            unit: "Mbit/s".into(),
+            style: ChartStyle::Line,
+            start: 0,
+            step: 60,
+            series: vec![
+                Series {
+                    label: "Down".into(),
+                    points: day.iter().copied().cycle().take(96).collect(),
+                },
+                Series {
+                    label: "Up".into(),
+                    points: vec![Some(5.0); 96],
+                },
+            ],
+            summary: "Down: Now 5 Mbit/s. Up: Now 5 Mbit/s.".into(),
+        };
+        let at = |columns| {
+            let lines = blocks_in(std::slice::from_ref(&chart), columns);
+            Paint { color: false }.lines(&lines)
+        };
+        assert_eq!(
+            at(80),
+            "Traffic\n\
+             Down: Now 5 Mbit/s. Up: Now 5 Mbit/s.\n\
+             \x20 Down  ▁█▅▅▅▁█▅▅▅▁█▅▅▅▁█▅▅▅▁█▅▅▅▁█▅▅▅▁█▅▅▅▁█▅▅▅▁█▅▅▅▁█▅▅▅▁█▅▅▅▁█▅▅▅\n\
+             \x20 Up    ▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅\n"
+        );
+        assert_eq!(
+            at(40),
+            "Traffic\n\
+             Down: Now 5 Mbit/s. Up: Now 5 Mbit/s.\n\
+             \x20 Down  ▅▅▅▃▅▆▅▅▅▅▃▅▆▅▅▅▅▃▅▆▅▅▅▅▃▅▆▅\n\
+             \x20 Up    ▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅\n"
+        );
+        // A long label leaves less room, so that the line still fits the
+        // panel beside the sidebar at its narrowest, borders and marker out.
+        let long = Block::Chart {
+            title: String::new(),
+            note: None,
+            unit: String::new(),
+            style: ChartStyle::Line,
+            start: 0,
+            step: 60,
+            series: vec![Series {
+                label: "A series with a long label".into(),
+                points: vec![Some(5.0); 96],
+            }],
+            summary: "Now 5.".into(),
+        };
+        let panel = crate::tui::view::WIDE_WIDTH - crate::tui::view::SIDEBAR_WIDTH - 4;
+        for columns in [96, 100, 200] {
+            let text =
+                Paint { color: false }.lines(&blocks_in(std::slice::from_ref(&long), columns));
+            let drawn = text.lines().last().unwrap();
+            assert!(width(drawn) <= usize::from(panel), "{columns}: {drawn}");
+        }
+        // Fewer points than columns: one character each, a space in a hole.
+        let few = Block::Chart {
+            title: String::new(),
+            note: Some("A note".into()),
+            unit: String::new(),
+            style: ChartStyle::Bars,
+            start: 0,
+            step: 60,
+            series: vec![Series {
+                label: String::new(),
+                points: day.to_vec(),
+            }],
+            summary: "Now 5.".into(),
+        };
+        assert_eq!(
+            Paint { color: false }.lines(&blocks_in(&[few], 80)),
+            "A note\nNow 5.\n    ▁█ ▅\n"
         );
     }
 

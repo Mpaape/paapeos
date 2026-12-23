@@ -17,6 +17,8 @@
 //! (on by default), a [`router`](router()) that serves all of it for a type
 //! that implements [`App`], and [`run`] to serve it.
 //!
+//! A table's row may hold a [`button()`] of one of the app's own actions.
+//!
 //! An app built on it depends on this crate alone: the screen blocks, the
 //! manifest, `serde` and `serde_json` are re-exported.
 //!
@@ -50,12 +52,14 @@
 //! }
 //! ```
 
+mod button;
 mod events;
 mod protocol;
 #[cfg(feature = "router")]
 mod router;
 mod secret;
 
+pub use button::{button, UndeclaredAction};
 pub use events::{EventLog, EVENTS_PER_PAGE};
 pub use protocol::{
     paths, ActionAnswer, ActionRequest, AppError, AppEvent, Caller, EventsAnswer, Outcome,

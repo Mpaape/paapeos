@@ -55,13 +55,13 @@ fn current(shown: u32) -> bool {
 
 /// Draws the place.
 pub(super) fn show(app: &mut App) -> Option<Ask> {
-    app.title = tr("Games", "Jogos").to_owned();
+    app.title = tr().games.to_owned();
     let Some(server) = app.settings.server.clone() else {
         app.put(vec![no_house()], true, true);
         return None;
     };
     if !app.recall() {
-        app.wait(tr("Opening…", "Abrindo…"));
+        app.wait(tr().opening);
     }
     let credential = app.settings.credential.clone();
     Some(Ask::Work(Box::pin(load(app.shown, server, credential))))
@@ -91,16 +91,18 @@ async fn load(shown: u32, server: String, credential: Option<String>) {
         if app.shown != shown {
             return false;
         }
-        let title = tr("Games", "Jogos");
+        let title = tr().games;
         let bands = match games {
             Ok(games) => {
-                let bands =
-                    rules::place(&games, favourites.as_ref(), library.as_ref(), device(), tr);
+                let bands = rules::place(
+                    &games,
+                    favourites.as_ref(),
+                    library.as_ref(),
+                    device(),
+                    tr(),
+                );
                 if bands.is_empty() {
-                    let words = tr(
-                        "There are no games and no computers here yet.",
-                        "Ainda não há jogos nem computadores aqui.",
-                    );
+                    let words = tr().no_games_here_yet;
                     vec![message(title, words, None, false)]
                 } else {
                     bands
@@ -150,17 +152,17 @@ pub(super) async fn home_row(server: &str, credential: Option<&str>) -> Option<B
     let games = look(server, credential).await?;
     let playable = format!("library/ui?playable=true&limit={}", rules::ON_HOME);
     let playable = screen(server, &playable, credential).await.ok();
-    rules::home_row(&games, playable.as_ref(), tr)
+    rules::home_row(&games, playable.as_ref(), tr())
 }
 
 /// Opens a game of a library where this television can, and says what came
 /// of it.
 pub(super) fn open_title(title: &Title) -> String {
-    match rules::open_title(title, device(), tr) {
+    match rules::open_title(title, device(), tr()) {
         Ok(address) => {
             let opened = js::android_bridge()
                 .is_some_and(|bridge| probe::bridge_bool(&bridge, "openUrl", address));
-            rules::link_opened(opened, None, tr)
+            rules::link_opened(opened, None, tr())
         }
         Err(why) => why,
     }
@@ -171,7 +173,7 @@ pub(super) fn open_title(title: &Title) -> String {
 /// elsewhere it says that it cannot.
 pub(super) fn link(address: String) {
     let Some(bridge) = js::android_bridge() else {
-        with(|app| app.say(rules::link_refused(tr)));
+        with(|app| app.say(rules::link_refused(tr())));
         return;
     };
     let Some((shown, server, credential)) = with(|app| {
@@ -190,11 +192,11 @@ pub(super) fn link(address: String) {
         };
         let said = match video {
             Some(name) if probe::bridge_bool(&bridge, "openVideo", &address) => {
-                rules::link_opened(true, Some(&name), tr)
+                rules::link_opened(true, Some(&name), tr())
             }
             _ => {
                 let opened = probe::bridge_bool(&bridge, "openUrl", &address);
-                rules::link_opened(opened, None, tr)
+                rules::link_opened(opened, None, tr())
             }
         };
         with(|app| {
@@ -218,7 +220,12 @@ async fn video_application(server: &str, credential: Option<&str>) -> Option<Str
 /// The screen of a step, with the way back once nothing else happens.
 fn draw(app: &mut App, computer: &Computer, step: &Step, woke: bool) {
     if let Some(element) = app.element("handover") {
-        element.set_inner_html(&crate::watch::html(&rules::told(computer, step, woke, tr)));
+        element.set_inner_html(&crate::watch::html(&rules::told(
+            computer,
+            step,
+            woke,
+            tr(),
+        )));
     }
     app.mark("handover", true);
     let mut bands = Vec::new();
@@ -228,7 +235,7 @@ fn draw(app: &mut App, computer: &Computer, step: &Step, woke: bool) {
             note: None,
             shape: Shape::Panel,
             items: vec![Item {
-                title: tr("Return", "Voltar").to_owned(),
+                title: tr().return_word.to_owned(),
                 leads: Leads::Back,
                 ..Item::default()
             }],
@@ -251,8 +258,7 @@ fn tell(shown: u32, computer: &Computer, step: &Step, woke: bool) -> bool {
 
 /// The name people read of the streaming application.
 fn called(id: &str) -> String {
-    watch::name(id)
-        .unwrap_or_else(|| tr("the streaming application", "o aplicativo de streaming").to_owned())
+    watch::name(id).unwrap_or_else(|| tr().the_streaming_application.to_owned())
 }
 
 /// The place of a chosen computer: each step said, until the streaming
@@ -419,7 +425,7 @@ async fn woken(
             }
             None => computers(server, credential)
                 .await
-                .map(|view| rules::answering(&view, id, tr)),
+                .map(|view| rules::answering(&view, id, tr())),
         };
         match seen {
             Ok(Some(Wake::Woken)) => return Some(Ok(())),
