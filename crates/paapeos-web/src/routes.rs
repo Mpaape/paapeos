@@ -371,38 +371,6 @@ pub fn target_path(target: &Target) -> Option<String> {
     }
 }
 
-/// The pairs of a query built with [`query_value`], decoded: what a `GET`
-/// form sends as hidden fields, since it drops the query of its action.
-pub(crate) fn query_pairs(query: &str) -> Vec<(String, String)> {
-    let decode = |text: &str| {
-        let mut bytes = Vec::with_capacity(text.len());
-        let mut rest = text.as_bytes();
-        while let Some((&byte, after)) = rest.split_first() {
-            let hex = |two: &[u8]| {
-                std::str::from_utf8(two)
-                    .ok()
-                    .and_then(|two| u8::from_str_radix(two, 16).ok())
-            };
-            match after.get(..2).filter(|_| byte == b'%').and_then(hex) {
-                Some(decoded) => {
-                    bytes.push(decoded);
-                    rest = &after[2..];
-                }
-                None => {
-                    bytes.push(byte);
-                    rest = after;
-                }
-            }
-        }
-        String::from_utf8_lossy(&bytes).into_owned()
-    };
-    query
-        .split('&')
-        .filter_map(|pair| pair.split_once('='))
-        .map(|(name, value)| (decode(name), decode(value)))
-        .collect()
-}
-
 /// `path`, with the pairs of a query when there are any.
 fn with_query(path: &str, pairs: &[String]) -> String {
     if pairs.is_empty() {
