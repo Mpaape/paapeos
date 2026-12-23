@@ -306,10 +306,15 @@ the last check opens the other application by intent.
 ## What to photograph
 
 No key opens the diagnosis page: a package made for it starts there. Copy
-`crates/paapeos-tv/app`, write `diagnosis` as the content of the element
-`paapeos-start` in the copy's `index.html`, and pack with `--app` naming the
-copy; in a browser, `?start=diagnosis` does the same. Move up and down a few
-times first, so the frame counter has something to count. Each line is a check:
+`crates/paapeos-tv/app`, add this line to the head of the copy's
+`index.html`, and pack with `--app` naming the copy:
+
+```html
+<meta name="paapeos-start" content="diagnosis">
+```
+
+In a browser, `?start=diagnosis` does the same. Move up and down a few times
+first, so the frame counter has something to count. Each line is a check:
 
 | Check | What it answers |
 |---|---|
