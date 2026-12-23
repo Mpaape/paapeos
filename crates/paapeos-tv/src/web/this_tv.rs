@@ -32,6 +32,7 @@ pub(super) fn draw(app: &mut App) {
             who: app.account.who(),
             signed_in: app.settings.credential.is_some(),
             house: app.settings.server.as_deref(),
+            chosen_here: app.settings.chosen_here,
             version: env!("CARGO_PKG_VERSION"),
         },
         *app.history.current() == Place::SigningOut,

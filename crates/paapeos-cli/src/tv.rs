@@ -11,6 +11,8 @@
 //! The package is unsigned. The sign and install commands delegate to the
 //! Tizen Studio CLI with the television owner's registered certificates.
 
+mod module;
+
 use crate::args::TvCommand;
 use crate::CliError;
 use flate2::write::DeflateEncoder;
@@ -30,6 +32,12 @@ const DEFAULT_PACKAGE: &str = "PaapeOSTV0";
 /// What a signature is called inside a package: made by the signing tool,
 /// never packed from a directory.
 const SIGNATURES: [&str; 3] = ["author-signature.xml", "signature1.xml", "signature2.xml"];
+
+/// The picture of the Samsung package, when the module file has one.
+const TILE: &str = "icon.png";
+/// The pictures of the Android application, in `res/`.
+const ICON: &str = "mipmap-xxxhdpi/icon.png";
+const BANNER: &str = "drawable-xhdpi/banner.png";
 
 /// What to pack and with which settings.
 #[derive(Debug, Clone, Default)]
@@ -102,7 +110,7 @@ fn package_files(pack: &Pack, tizen: bool) -> Result<BTreeMap<String, Vec<u8>>, 
                 && pack
                     .server
                     .as_deref()
-                    .is_some_and(|server| server.starts_with("https://"))));
+                    .is_none_or(|server| server.starts_with("https://"))));
     let mut files = BTreeMap::new();
     for (name, bytes) in read_dir(&pack.app)? {
         files.insert(name, bytes);
@@ -170,6 +178,14 @@ fn package_files(pack: &Pack, tizen: bool) -> Result<BTreeMap<String, Vec<u8>>, 
         r#" version="0.0.0""#,
         &format!(r#" version="{}""#, attribute(&pack.version)),
     )?;
+    if files.contains_key(TILE) {
+        manifest = replaced(
+            manifest,
+            MANIFEST,
+            "<name>paapeOS</name>",
+            &format!("<name>paapeOS</name>\n    <icon src=\"{TILE}\"/>"),
+        )?;
+    }
     if let Some(package) = &pack.package {
         if package.len() != 10 || !package.bytes().all(|b| b.is_ascii_alphanumeric()) {
             return Err(PackError::Setting(format!(
@@ -282,7 +298,7 @@ pub fn android_files(pack: &AndroidPack) -> Result<BTreeMap<String, Vec<u8>>, Pa
     let package = android_package(pack.package.as_deref())?;
     let mut out = BTreeMap::new();
     for (name, bytes) in base {
-        if name == MANIFEST {
+        if name == MANIFEST || name == TILE {
             continue;
         }
         if name == PAGE {
@@ -297,7 +313,23 @@ pub fn android_files(pack: &AndroidPack) -> Result<BTreeMap<String, Vec<u8>>, Pa
     let manifest_path = pack.android.join("AndroidManifest.xml");
     let manifest = std::fs::read_to_string(&manifest_path)
         .map_err(|error| PackError::Read(manifest_path.clone(), error))?;
-    let manifest = replaced(manifest, "AndroidManifest.xml", "__PACKAGE__", &package)?;
+    let mut manifest = replaced(manifest, "AndroidManifest.xml", "__PACKAGE__", &package)?;
+    // The pictures, when the module file has them: a television without a
+    // banner shows the name on a plain tile.
+    let res = pack.android.join("res");
+    if res.is_dir() {
+        for name in [ICON, BANNER] {
+            let path = res.join(name);
+            let bytes = std::fs::read(&path).map_err(|error| PackError::Read(path, error))?;
+            out.insert(format!("res/{name}"), bytes);
+        }
+        manifest = replaced(
+            manifest,
+            "AndroidManifest.xml",
+            r#"android:label="paapeOS""#,
+            r#"android:label="paapeOS" android:icon="@mipmap/icon" android:banner="@drawable/banner""#,
+        )?;
+    }
     let manifest = replaced(
         manifest,
         "AndroidManifest.xml",
@@ -442,13 +474,28 @@ fn version_code(version: &str) -> Result<u32, PackError> {
     Ok(code.max(1))
 }
 
+/// Who signs an Android TV application.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Signer<'a> {
+    /// A debug key made for the occasion and thrown away.
+    Debug,
+    /// The key `alias` of the owner's keystore.
+    Owner {
+        /// The keystore.
+        keystore: &'a Path,
+        /// The name of the key in it.
+        alias: &'a str,
+    },
+    /// Nobody: it is signed elsewhere, before anything installs it.
+    Nobody,
+}
+
 /// Builds the Android TV application at `out`, with the SDK's own tools
 /// (`javac`, `d8`, `aapt2`, `zipalign`, `apksigner`, all named by the SDK
 /// at `sdk` or `ANDROID_HOME`): the host sources are compiled, dexed and
 /// packaged with the files of [`android_files`], aligned and signed.
-/// With no keystore a debug one is made in the staging directory and
-/// thrown away with it; with one, its password comes from
-/// `PAAPEOS_ANDROID_KEYSTORE_PASSWORD` and its alias is `key_alias`.
+/// A debug key is made in the staging directory and thrown away with it; the
+/// password of the owner's comes from `PAAPEOS_ANDROID_KEYSTORE_PASSWORD`.
 ///
 /// # Errors
 ///
@@ -457,8 +504,7 @@ fn version_code(version: &str) -> Result<u32, PackError> {
 pub fn build_android(
     pack: &AndroidPack,
     sdk: Option<&Path>,
-    keystore: Option<&Path>,
-    key_alias: Option<&str>,
+    signer: Signer<'_>,
     out: &Path,
 ) -> Result<(), PackError> {
     let staging = std::env::temp_dir().join(format!(
@@ -469,7 +515,7 @@ pub fn build_android(
             .unwrap_or_else(|| "app".to_owned())
     ));
     let _ = std::fs::remove_dir_all(&staging);
-    let result = build_android_in(pack, sdk, keystore, key_alias, out, &staging);
+    let result = build_android_in(pack, sdk, signer, out, &staging);
     let _ = std::fs::remove_dir_all(&staging);
     result
 }
@@ -477,8 +523,7 @@ pub fn build_android(
 fn build_android_in(
     pack: &AndroidPack,
     sdk: Option<&Path>,
-    keystore: Option<&Path>,
-    key_alias: Option<&str>,
+    signer: Signer<'_>,
     out: &Path,
     staging: &Path,
 ) -> Result<(), PackError> {
@@ -562,28 +607,42 @@ fn build_android_in(
     );
     run_tool(&jdk_tool("java"), &d8, None)?;
     let base = staging.join("base.apk");
-    run_tool(
-        &build_tools.join(exe_name("aapt2")),
-        &[
-            "link".to_owned(),
-            "-o".to_owned(),
-            base.to_string_lossy().into_owned(),
-            "-I".to_owned(),
-            android_jar.to_string_lossy().into_owned(),
-            "--manifest".to_owned(),
-            staging
-                .join("AndroidManifest.xml")
-                .to_string_lossy()
-                .into_owned(),
-            "--min-sdk-version".to_owned(),
-            "26".to_owned(),
-            "--target-sdk-version".to_owned(),
-            "35".to_owned(),
-            "-A".to_owned(),
-            staging.join("assets").to_string_lossy().into_owned(),
-        ],
-        None,
-    )?;
+    let aapt2 = build_tools.join(exe_name("aapt2"));
+    let mut link = vec![
+        "link".to_owned(),
+        "-o".to_owned(),
+        base.to_string_lossy().into_owned(),
+        "-I".to_owned(),
+        android_jar.to_string_lossy().into_owned(),
+        "--manifest".to_owned(),
+        staging
+            .join("AndroidManifest.xml")
+            .to_string_lossy()
+            .into_owned(),
+        "--min-sdk-version".to_owned(),
+        "26".to_owned(),
+        "--target-sdk-version".to_owned(),
+        "35".to_owned(),
+        "-A".to_owned(),
+        staging.join("assets").to_string_lossy().into_owned(),
+    ];
+    let res = staging.join("res");
+    if res.is_dir() {
+        let compiled = staging.join("res.zip").to_string_lossy().into_owned();
+        run_tool(
+            &aapt2,
+            &[
+                "compile".to_owned(),
+                "--dir".to_owned(),
+                res.to_string_lossy().into_owned(),
+                "-o".to_owned(),
+                compiled.clone(),
+            ],
+            None,
+        )?;
+        link.push(compiled);
+    }
+    run_tool(&aapt2, &link, None)?;
     std::fs::copy(dex_dir.join("classes.dex"), staging.join("classes.dex"))
         .map_err(|error| PackError::Read(dex_dir.join("classes.dex"), error))?;
     run_tool(
@@ -606,18 +665,25 @@ fn build_android_in(
         ],
         None,
     )?;
-    let (keystore_path, alias, password) = match keystore {
-        Some(path) => {
-            let alias = key_alias
-                .ok_or_else(|| PackError::Setting("give --key-alias with --keystore".to_owned()))?;
+    if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| PackError::Read(parent.to_owned(), error))?;
+    }
+    let (keystore_path, alias, password) = match signer {
+        Signer::Nobody => {
+            return std::fs::copy(&aligned, out)
+                .map(drop)
+                .map_err(|error| PackError::Read(out.to_owned(), error));
+        }
+        Signer::Owner { keystore, alias } => {
             let password = std::env::var("PAAPEOS_ANDROID_KEYSTORE_PASSWORD").map_err(|_| {
                 PackError::Setting(
                     "set PAAPEOS_ANDROID_KEYSTORE_PASSWORD for the keystore's password".to_owned(),
                 )
             })?;
-            (path.to_path_buf(), alias.to_owned(), password)
+            (keystore.to_path_buf(), alias.to_owned(), password)
         }
-        None => {
+        Signer::Debug => {
             let path = staging.join("debug.keystore");
             run_tool(
                 &jdk_tool("keytool"),
@@ -645,10 +711,6 @@ fn build_android_in(
             (path, "androiddebugkey".to_owned(), "android".to_owned())
         }
     };
-    if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| PackError::Read(parent.to_owned(), error))?;
-    }
     let apksigner = build_tools.join("lib").join("apksigner.jar");
     run_tool(
         &jdk_tool("java"),
@@ -871,13 +933,43 @@ fn read_root(path: &Path) -> Result<String, PackError> {
 }
 
 /// Put trust material only in the separately signed worker script. The page
-/// can request a path but cannot replace the origin or the trust anchor.
+/// can request a path but cannot replace the origin or the trust anchor. In a
+/// package made for no server the page names the origin, which somebody wrote
+/// on the television, and only the public authorities are trusted.
 fn configure_worker(
     files: &mut BTreeMap<String, Vec<u8>>,
     page: String,
     path: Option<&Path>,
     server: Option<&str>,
 ) -> Result<String, PackError> {
+    let config = match (server, path) {
+        (None, None) => serde_json::Value::Null,
+        _ => worker_settings(path, server)?,
+    };
+    const SCRIPT: &str = "paapeos_tv_tls.js";
+    let mut code = text(files, SCRIPT)?;
+    if !files.contains_key("paapeos_tv_tls_bg.wasm") {
+        return Err(PackError::Missing(
+            "paapeos_tv_tls_bg.wasm".into(),
+            "build the TLS worker first",
+        ));
+    }
+    code.push_str(&format!("\nconst serverSettings = {config};\n"));
+    code.push_str(include_str!("../../paapeos-tv-tls/worker.js"));
+    files.insert(SCRIPT.to_owned(), code.into_bytes());
+    replaced(
+        page,
+        PAGE,
+        "</head>",
+        r#"<meta name="paapeos-tls-worker" content="true"></head>"#,
+    )
+}
+
+/// The one server the worker connects to, and the root it trusts for it.
+fn worker_settings(
+    path: Option<&Path>,
+    server: Option<&str>,
+) -> Result<serde_json::Value, PackError> {
     let bad_origin = || PackError::Setting("--ca-certificate needs an HTTPS server origin".into());
     let origin = server.ok_or_else(bad_origin)?.trim_end_matches('/');
     let url = reqwest::Url::parse(origin).map_err(|_| bad_origin())?;
@@ -902,24 +994,7 @@ fn configure_worker(
         .trim_matches(['[', ']']);
     let port = url.port_or_known_default().ok_or_else(bad_origin)?;
     let ca = path.map(read_root).transpose()?;
-    const SCRIPT: &str = "paapeos_tv_tls.js";
-    let mut code = text(files, SCRIPT)?;
-    if !files.contains_key("paapeos_tv_tls_bg.wasm") {
-        return Err(PackError::Missing(
-            "paapeos_tv_tls_bg.wasm".into(),
-            "build the TLS worker first",
-        ));
-    }
-    let config = serde_json::json!({"origin":origin,"host":host,"port":port,"ca":ca});
-    code.push_str(&format!("\nconst serverSettings = {config};\n"));
-    code.push_str(include_str!("../../paapeos-tv-tls/worker.js"));
-    files.insert(SCRIPT.to_owned(), code.into_bytes());
-    replaced(
-        page,
-        PAGE,
-        "</head>",
-        r#"<meta name="paapeos-tls-worker" content="true"></head>"#,
-    )
+    Ok(serde_json::json!({"origin":origin,"host":host,"port":port,"ca":ca}))
 }
 
 /// Text made safe inside an attribute of HTML or XML.
@@ -1027,7 +1102,7 @@ fn zip(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, PackError> {
 ///
 /// [`CliError::Usage`] with the reason a package was not made, or the
 /// error of writing it.
-pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
+pub async fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
     match command {
         TvCommand::Sign {
             package,
@@ -1119,6 +1194,7 @@ pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
     if let TvCommand::PackAndroid {
         app,
         module,
+        yes,
         android,
         out: file,
         server,
@@ -1131,12 +1207,24 @@ pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
         sdk,
         keystore,
         key_alias,
+        unsigned,
     } = command
     {
+        let signer = match (keystore, key_alias) {
+            _ if *unsigned => Signer::Nobody,
+            (None, _) => Signer::Debug,
+            (Some(keystore), Some(alias)) => Signer::Owner { keystore, alias },
+            (Some(_), None) => {
+                return Err(CliError::Usage(
+                    "give --key-alias with --keystore".to_owned(),
+                ))
+            }
+        };
+        let parts = module::parts(module.as_deref(), *yes).await?;
         let pack = AndroidPack {
-            app: app.clone(),
-            module: module.clone(),
-            android: android.clone(),
+            app: app.clone().unwrap_or_else(|| parts.app.clone()),
+            module: parts.module.clone(),
+            android: android.clone().unwrap_or_else(|| parts.android.clone()),
             server: server.clone(),
             probe_media: probe_media.clone(),
             probe_app: probe_app.clone(),
@@ -1146,20 +1234,16 @@ pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
             package: package_id.clone(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
         };
-        build_android(
-            &pack,
-            sdk.as_deref(),
-            keystore.as_deref(),
-            key_alias.as_deref(),
-            file,
-        )
-        .map_err(|error| CliError::Usage(error.to_string()))?;
-        writeln!(out, "{}: signed Android TV application", file.display())?;
+        build_android(&pack, sdk.as_deref(), signer, file)
+            .map_err(|error| CliError::Usage(error.to_string()))?;
+        let state = if *unsigned { "unsigned" } else { "signed" };
+        writeln!(out, "{}: {state} Android TV application", file.display())?;
         return Ok(());
     }
     let TvCommand::Pack {
         app,
         module,
+        yes,
         out: file,
         server,
         ca_certificate,
@@ -1173,9 +1257,10 @@ pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
     else {
         unreachable!("other television commands are handled above")
     };
+    let parts = module::parts(module.as_deref(), *yes).await?;
     let pack = Pack {
-        app: app.clone(),
-        module: module.clone(),
+        app: app.clone().unwrap_or_else(|| parts.app.clone()),
+        module: parts.module.clone(),
         server: server.clone(),
         ca_certificate: ca_certificate.clone(),
         probe_media: probe_media.clone(),
@@ -1367,11 +1452,17 @@ mod tests {
         let worker = std::str::from_utf8(&public["paapeos_tv_tls.js"]).unwrap();
         assert!(worker.contains(r#""ca":null"#));
         assert!(!worker.contains("BEGIN CERTIFICATE"));
+        // No server: one written on the television is reached through the
+        // worker too, with the public authorities.
         p.server = None;
-        assert!(!files(&p)
+        let any = files(&p).unwrap();
+        let worker = std::str::from_utf8(&any["paapeos_tv_tls.js"]).unwrap();
+        assert!(worker.contains("const serverSettings = null;"));
+        assert!(std::str::from_utf8(&any[PAGE])
             .unwrap()
-            .keys()
-            .any(|k| k.starts_with("paapeos_tv_tls")));
+            .contains("paapeos-tls-worker"));
+        p.ca_certificate = Some(ca);
+        assert!(files(&p).is_err(), "a root is for one server");
     }
 
     #[test]
@@ -1609,6 +1700,52 @@ mod tests {
         assert!(page.contains(
             r#"<meta name="paapeos-server" content="https://paapeos.example.org:8443">"#
         ));
+    }
+
+    #[test]
+    fn each_package_has_the_pictures_of_the_module_file() {
+        let app = temp("pictures-app");
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../paapeos-tv");
+        for name in [PAGE, MANIFEST] {
+            std::fs::copy(repository.join("app").join(name), app.join(name)).expect("copied");
+        }
+        std::fs::write(app.join(TILE), "a tile").expect("written");
+        let pack = Pack {
+            app: app.clone(),
+            ..lab("pictures")
+        };
+        let samsung = files(&pack).expect("files");
+        assert_eq!(samsung[TILE], b"a tile");
+        let manifest = String::from_utf8(samsung[MANIFEST].clone()).expect("text");
+        assert!(manifest.contains(r#"<icon src="icon.png"/>"#), "{manifest}");
+
+        let android = temp("pictures-android");
+        std::fs::copy(
+            repository.join("android/AndroidManifest.xml"),
+            android.join("AndroidManifest.xml"),
+        )
+        .expect("copied");
+        for name in [ICON, BANNER] {
+            let path = android.join("res").join(name);
+            std::fs::create_dir_all(path.parent().expect("a directory")).expect("made");
+            std::fs::write(path, name).expect("written");
+        }
+        let files = android_files(&AndroidPack {
+            app,
+            module: pack.module,
+            android,
+            version: "1.2.3".to_owned(),
+            ..AndroidPack::default()
+        })
+        .expect("files");
+        assert_eq!(files["res/drawable-xhdpi/banner.png"], BANNER.as_bytes());
+        assert_eq!(files["res/mipmap-xxxhdpi/icon.png"], ICON.as_bytes());
+        assert!(!files.contains_key("assets/icon.png"), "the other's");
+        let manifest = String::from_utf8(files["AndroidManifest.xml"].clone()).expect("text");
+        assert!(
+            manifest.contains(r#"android:icon="@mipmap/icon" android:banner="@drawable/banner""#),
+            "{manifest}"
+        );
     }
 
     #[test]
