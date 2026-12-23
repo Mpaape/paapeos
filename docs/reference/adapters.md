@@ -280,6 +280,7 @@ Projects on [GitHub](https://docs.github.com/en/rest), through its REST API (ver
 | | |
 |---|---|
 | Reads | `GET /library/sections`, `GET /library/sections/{key}/all` (count only) and `GET /status/sessions` |
+| Titles and pictures | For the [catalogue a television draws](api.md#the-catalogue-a-television-draws): `GET /library/onDeck`, `GET /library/recentlyAdded`, `GET /library/sections/{key}/all`, `GET /library/metadata/{item}` and its `/children`, and `GET /photo/:/transcode` for a picture at a width. Written from public descriptions of the API and not yet run against a server |
 | Players | `GET /clients`: the Plex applications that are open now and say they are players, with their name, product and kind of device. One takes commands when its `protocolCapabilities` hold `playback`; Plexamp, which plays music only, is listed as not taking them |
 | Plays on a player | `GET /library/metadata/{item}` (the point reached), `GET /identity`, `POST /playQueues`, `POST /security/token?type=delegation&scope=all`, then `GET /player/playback/playMedia` on the server, with the player in `X-Plex-Target-Client-Identifier`. The server hands the command on; paapeOS never calls a player's own address, nor plex.tv |
 | `token_file` | **Required.** The Plex token, sent as `X-Plex-Token` to the server only, never in an address and never to a player |
