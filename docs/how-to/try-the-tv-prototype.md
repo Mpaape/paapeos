@@ -178,7 +178,9 @@ only says that the application was opened.
 The player inside paapeOS is used when there is no application for this
 kind of television (a browser, for instance), when it is not installed, or
 when the television refuses to open it; the screen says which. **Play here**
-chooses it at any time.
+chooses it at any time. It does not play a Jellyfin's files: for those titles
+there is no **Play here**, and the screen says that they play only in the
+application.
 
 Seen on a real Samsung television (Tizen 8.0, December 2026): the application
 opens by the identifier the server gives and appears as a player about six
