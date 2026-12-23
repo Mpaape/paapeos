@@ -275,8 +275,8 @@ pub fn forgotten_words(application: &str) -> Words {
 pub fn why_words(why: &Why, application: &str) -> Words {
     let (en, pt) = match why {
         Why::NotOffered => (
-            "This server cannot hand a film to another application: playing here.",
-            "Este servidor não passa filmes a outro aplicativo: reproduzindo aqui.",
+            "This house cannot hand a film to another application yet: playing here.",
+            "Esta casa ainda não passa filmes a outro aplicativo: reproduzindo aqui.",
         ),
         Why::NoApplication => (
             "There is no application for this television: playing here.",
@@ -494,7 +494,7 @@ mod tests {
         for (why, sentence) in [
             (
                 Why::NotOffered,
-                "This server cannot hand a film to another application: playing here.",
+                "This house cannot hand a film to another application yet: playing here.",
             ),
             (
                 Why::NoApplication,

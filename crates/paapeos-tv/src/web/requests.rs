@@ -1,7 +1,9 @@
 //! TV title search, film details and explicit acquisition confirmation.
-use super::{message, net, show, tr, with, App, Band, Leads, MediaTarget, Part, Place, Position};
+use super::{
+    message, net, show, tr, trouble, with, App, Band, Leads, MediaTarget, Part, Place, Position,
+};
 use crate::nav::Entry;
-use crate::page::{Item, Page, Row, Shape};
+use crate::page::{Item, Row, Shape};
 use serde::Deserialize;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
@@ -21,21 +23,6 @@ fn buttons(items: Vec<Item>) -> Band {
         shape: Shape::Panel,
         items,
     }))
-}
-
-/// Keep operational queues out of the living room unless Activity was opened.
-pub(super) fn home_shelves(page: &mut Page) {
-    let mut shelves = Vec::new();
-    for part in &page.parts {
-        if let Part::Row(row) = part {
-            if row.shape == Shape::Poster {
-                shelves.push(Part::Row(row.clone()));
-            }
-        }
-    }
-    if !shelves.is_empty() {
-        page.parts = shelves;
-    }
 }
 
 pub(super) fn details(app: &mut App, item: Item) {
@@ -186,8 +173,9 @@ struct Found {
 fn results(data: Search) -> Vec<Band> {
     let mut bands = Vec::new();
     for source in data.sources {
-        if let Some(error) = source.error {
-            bands.push(message(&source.name, &error, None, true));
+        if source.error.is_some() {
+            let words = tr("It is not answering now.", "Não está respondendo agora.");
+            bands.push(message(&source.name, words, None, true));
             continue;
         }
         let items: Vec<_> = source
@@ -241,8 +229,8 @@ fn results(data: Search) -> Vec<Band> {
         bands.push(message(
             tr("No results", "Sem resultados"),
             tr(
-                "Check the title or request service.",
-                "Confira o nome ou o serviço de pedidos.",
+                "See whether the title is written as it is called.",
+                "Confira se o nome está escrito certo.",
             ),
             None,
             false,
@@ -267,15 +255,15 @@ pub(super) async fn search(shown: u32, server: String, query: String, token: Opt
         let bands = match reply {
             Ok(data) => results(data),
             Err(net::Failure::Status(404, _)) => vec![message(
-                "Seerr",
+                tr("Search", "Buscar"),
                 tr(
-                    "Update the server to enable requests.",
-                    "Atualize o servidor para habilitar pedidos.",
+                    "Titles cannot be asked for in this house yet.",
+                    "Ainda não dá para pedir títulos nesta casa.",
                 ),
                 None,
                 true,
             )],
-            Err(error) => vec![message("Seerr", &error.words().0, None, true)],
+            Err(error) => vec![trouble(&error)],
         };
         app.say(tr(
             "Select a result to see its details.",
@@ -298,7 +286,7 @@ pub(super) fn submit(request: Leads) {
         app.shown += 1;
         app.put(
             vec![message(
-                "Seerr",
+                tr("Requests", "Pedidos"),
                 tr("Sending request…", "Enviando pedido…"),
                 None,
                 false,
@@ -310,8 +298,8 @@ pub(super) fn submit(request: Leads) {
     }) else {
         with(|app| {
             app.say(tr(
-                "Approve this device on HTTPS first.",
-                "Autorize o dispositivo em HTTPS para pedir.",
+                "Titles are asked for by somebody signed in, over a secure connection to the house.",
+                "Só quem entrou, com uma conexão segura com a casa, pode pedir títulos.",
             ))
         });
         return;
@@ -339,13 +327,13 @@ pub(super) fn submit(request: Leads) {
                 Some("available") => tr("Already in library", "Já está na biblioteca"),
                 Some("partial") => tr("Partially available", "Disponível em parte"),
                 _ => tr(
-                    "Request not confirmed. Check its status before retrying.",
-                    "Pedido sem confirmação. Consulte o estado antes de tentar de novo.",
+                    "It is not known whether the request arrived. Search for the title again before asking.",
+                    "Não se sabe se o pedido chegou. Busque o título de novo antes de pedir.",
                 ),
             };
             app.put(
                 vec![
-                    message("Seerr", label, None, state.is_none()),
+                    message(tr("Requests", "Pedidos"), label, None, state.is_none()),
                     buttons(vec![action(tr("Back", "Voltar"), Leads::Back)]),
                 ],
                 true,

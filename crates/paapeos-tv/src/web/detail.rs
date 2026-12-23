@@ -1,7 +1,7 @@
 //! The page of a series, with its seasons and their episodes, and of a film
 //! or an episode.
 use super::media::segment;
-use super::{message, net, show as show_again, sign_out, tr, with, App, Ask, Place};
+use super::{message, net, no_house, show as show_again, sign_out, tr, with, App, Ask, Place};
 use crate::catalog::{self, Detail, Kind};
 use crate::draw::Band;
 use crate::page::{Leads, Part, Row, Shape};
@@ -36,8 +36,7 @@ fn choose_for(page: &(String, String), season: Option<&str>) {
 pub(super) fn show(app: &mut App, source: String, item: String, title: String) -> Option<Ask> {
     app.title = title;
     let Some(server) = app.settings.server.clone() else {
-        let words = tr("No server is set.", "Servidor não configurado.");
-        app.put(vec![message(&app.title, words, None, true)], true, true);
+        app.put(vec![no_house()], true, true);
         return None;
     };
     let page = (source, item);

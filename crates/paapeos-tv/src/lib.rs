@@ -1,18 +1,19 @@
 //! The paapeOS television prototype.
 //!
 //! One WebAssembly module that a Samsung television (Tizen) loads from a
-//! small web package: a home screen of rows drawn from the blocks the
-//! paapeOS server sends, moved by the remote control alone, and a diagnosis
-//! page that measures what the study in ADR 38 could not read anywhere.
+//! small web package. It holds what is done on a television, moved by the
+//! remote control alone: watch, ask for a title, play. A diagnosis page,
+//! which only a package made for it opens, measures what the study in ADR 38
+//! could not read anywhere.
 //!
 //! The crate has two halves:
 //!
 //! - the rules, which know no browser and are tested wherever the workspace
-//!   is: [`focus`] (the arrows), [`nav`] (the return key and what the menus
-//!   offer), [`page`] (a screen of the server as rows), [`catalog`] (what
+//!   is: [`focus`] (the arrows), [`nav`] (the return key and what the bar
+//!   offers), [`page`] (what the rows are made of), [`catalog`] (what
 //!   the media servers hold, as shelves and pages), [`watch`] (handing a film
 //!   to the media server's application), [`player`] (the keys over a film
-//!   played here) and [`diagnosis`] (what is measured);
+//!   played here), [`this_tv`] (who is signed in, and signing out) and [`diagnosis`] (what is measured);
 //! - the half that draws and measures, compiled only for
 //!   `wasm32-unknown-unknown`, with `wasm-bindgen` and the standard Rust
 //!   toolchain.
@@ -29,6 +30,7 @@ pub mod nav;
 pub mod page;
 pub mod player;
 pub mod settings;
+pub mod this_tv;
 pub mod watch;
 
 #[cfg(target_arch = "wasm32")]
