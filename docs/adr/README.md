@@ -64,6 +64,7 @@ a new status.
 | [55](0055-certificates-and-proxies-outside-a-cluster.md) | Certificates paapeOS obtains itself, and proxies outside a cluster | 2026-12-22 | Proposed |
 | [56](0056-machine-packages.md) | A machine's security packages, installed by a small root helper | 2026-12-22 | Proposed |
 | [59](0059-updates-of-apps-and-programs.md) | Updates of apps and programs: an index, and items of the updates engine | 2026-12-22 | Proposed |
+| [62](0062-the-house-around-the-players.md) | The house around the players: watching in the media server's own application | 2026-12-22 | Proposed |
 
 ## Writing a new record
 

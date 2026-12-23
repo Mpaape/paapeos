@@ -4,8 +4,8 @@
 //!
 //! A refusal is `{"error", "kind", "message"}` with a status that matches
 //! its kind; the `kind` is what a client acts on. When the pool is off, the
-//! two lists answer `{"enabled": false}` and every other route refuses with
-//! the kind `disabled`.
+//! lists answer `{"enabled": false}` and every other route refuses with the
+//! kind `disabled`.
 
 use crate::auth::{Caller, Via};
 use crate::controllers::actions::CSRF_HEADER;
@@ -17,12 +17,13 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use paapeos_app::pool::{Pool, PoolError};
 use paapeos_core::api::pool::{
-    CreateEnrolment, DrainRequest, HeartbeatRequest, JoinRequest, LabelsRequest, LogsQuery,
-    LogsRequest, MachineList, PoolRefusal, PoolRefusalBody, PoolRefusalKind, ReportRequest,
-    SessionRequest, StartRequest, TaskList, TasksQuery, WorkRequest,
+    BundleList, BundlePiece, BundleRemoved, CreateEnrolment, DrainRequest, HeartbeatRequest,
+    JoinRequest, LabelsRequest, LogsQuery, LogsRequest, MachineList, PoolRefusal, PoolRefusalBody,
+    PoolRefusalKind, ReportRequest, SessionRequest, StartRequest, TaskList, TasksQuery,
+    WorkRequest,
 };
 use paapeos_core::model::Principal;
-use paapeos_core::pool::{MachineId, TaskId, TaskRequest};
+use paapeos_core::pool::{Digest, MachineId, TaskId, TaskRequest};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::json;
@@ -405,7 +406,6 @@ pub(crate) async fn artifact(
     State(state): State<Shared>,
     Path((id, generation, name)): Path<(String, String, String)>,
 ) -> Answer {
-    const PIECE: usize = 1024 * 1024;
     pool(&state)?;
     let Some(pool) = state.service.pool().cloned() else {
         return Err(plain(StatusCode::NOT_FOUND, "the machine pool is off"));
@@ -419,31 +419,137 @@ pub(crate) async fn artifact(
         .await
         .map_err(failure)?;
     let file = name.rsplit('/').next().unwrap_or("artifact").to_string();
+    Ok(download(first, &file, move |offset| {
+        let (pool, name) = (pool.clone(), name.clone());
+        async move {
+            pool.read_artifact(task, generation, &name, offset, PIECE)
+                .await
+        }
+    }))
+}
+
+// ------------------------------------------------------------- bundles
+
+/// The digest a path names.
+fn digest(text: &str) -> Result<Digest, Response> {
+    text.parse().map_err(|_| {
+        refusal(
+            PoolRefusalKind::Invalid,
+            "a bundle is named \"sha256:\" and 64 lowercase hexadecimal digits",
+        )
+    })
+}
+
+/// `PUT /api/v1/pool/bundles/{digest}?offset=[&last=true]`: a piece of an
+/// input bundle, from an operator.
+pub(crate) async fn put_bundle(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+    Query(piece): Query<BundlePiece>,
+    bytes: Bytes,
+) -> Answer {
+    let pool = pool(&state)?;
+    let actor = person(&caller, &headers)?;
+    answer(
+        pool.put_bundle(&actor, &digest(&name)?, &piece, &bytes)
+            .await,
+    )
+}
+
+/// `GET /api/v1/pool/bundles`.
+pub(crate) async fn bundles(State(state): State<Shared>) -> Answer {
+    match state.pool() {
+        Some(pool) => answer(pool.bundles().await.map(|bundles| BundleList {
+            enabled: true,
+            bundles,
+        })),
+        None => Ok(Json(BundleList {
+            enabled: false,
+            bundles: Vec::new(),
+        })
+        .into_response()),
+    }
+}
+
+/// `DELETE /api/v1/pool/bundles/{digest}`.
+pub(crate) async fn delete_bundle(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Answer {
+    let pool = pool(&state)?;
+    let actor = person(&caller, &headers)?;
+    let digest = digest(&name)?;
+    answer(
+        pool.delete_bundle(&actor, &digest)
+            .await
+            .map(|()| BundleRemoved { digest }),
+    )
+}
+
+/// `GET /api/v1/pool/attempts/bundles/{digest}`: a bundle the machine's
+/// current attempt names, streamed.
+pub(crate) async fn attempt_bundle(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    Path(name): Path<String>,
+) -> Answer {
+    pool(&state)?;
+    let id = machine(&caller)?;
+    let digest = digest(&name)?;
+    let Some(pool) = state.service.pool().cloned() else {
+        return Err(plain(StatusCode::NOT_FOUND, "the machine pool is off"));
+    };
+    // The first piece both checks that the machine may have it and starts
+    // it.
+    let first = pool
+        .read_bundle(id, &digest, 0, PIECE)
+        .await
+        .map_err(failure)?;
+    let file = format!("sha256-{}.tar", digest.sha256_hex());
+    Ok(download(first, &file, move |offset| {
+        let (pool, digest) = (pool.clone(), digest.clone());
+        async move { pool.read_bundle(id, &digest, offset, PIECE).await }
+    }))
+}
+
+/// How much of a file is read at once for a download.
+const PIECE: usize = 1024 * 1024;
+
+/// A download named `file`, never shown in place: `first`, then what `read`
+/// answers from each offset until it answers nothing. A read that fails
+/// cuts the download short.
+fn download<F, R>(first: Vec<u8>, file: &str, read: F) -> Response
+where
+    F: Fn(u64) -> R + Send + 'static,
+    R: std::future::Future<Output = Result<Vec<u8>, PoolError>> + Send + 'static,
+{
     let stream = futures::stream::unfold(
-        (Some(first), 0u64, pool, name),
-        move |(first, offset, pool, name)| async move {
+        (Some(first), 0u64, read),
+        |(first, offset, read)| async move {
             let piece = match first {
                 Some(piece) => piece,
-                None => match pool
-                    .read_artifact(task, generation, &name, offset, PIECE)
-                    .await
-                {
+                None if offset == u64::MAX => return None,
+                None => match read(offset).await {
                     Ok(piece) => piece,
                     Err(error) => {
                         return Some((
                             Err(std::io::Error::other(error.to_string())),
-                            (None, u64::MAX, pool, name),
+                            (None, u64::MAX, read),
                         ))
                     }
                 },
             };
-            if piece.is_empty() || offset == u64::MAX {
+            if piece.is_empty() {
                 return None;
             }
             let next = offset + piece.len() as u64;
             Some((
                 Ok::<_, std::io::Error>(Bytes::from(piece)),
-                (None, next, pool, name),
+                (None, next, read),
             ))
         },
     );
@@ -466,7 +572,7 @@ pub(crate) async fn artifact(
         "cross-origin-resource-policy",
         axum::http::HeaderValue::from_static("same-origin"),
     );
-    Ok(response)
+    response
 }
 
 #[cfg(test)]

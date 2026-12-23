@@ -41,9 +41,40 @@ pub enum Screen {
         /// The vault could not keep the credential: it lasts this run only.
         run_only: bool,
     },
+    /// Playing on a gaming computer.
+    Play {
+        /// The computer's name; empty while it has not been read.
+        computer: String,
+        /// How far it got.
+        state: Play,
+    },
     /// Something went wrong.
     Problem {
         /// What, in a sentence.
+        message: String,
+    },
+}
+
+/// How far starting the streaming program got.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Play {
+    /// Reading the computer, or waiting for it to answer.
+    Waiting,
+    /// The program was started.
+    Started {
+        /// The streaming program's name.
+        program: String,
+    },
+    /// The program was not found on this system.
+    Missing {
+        /// The streaming program's name.
+        program: String,
+    },
+    /// The computer is off and nothing is waking it.
+    Off,
+    /// It could not be done.
+    Failed {
+        /// Why, in a sentence.
         message: String,
     },
 }
@@ -59,6 +90,10 @@ pub enum Message {
     ChangeAddress,
     /// Go on to the shell.
     Continue,
+    /// Leave the play page for the shell.
+    Back,
+    /// Try to play again.
+    PlayAgain,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +103,8 @@ enum Wire {
     Retry,
     ChangeAddress,
     Continue,
+    Back,
+    PlayAgain,
 }
 
 /// The message a page sent, or `None` for anything else.
@@ -78,6 +115,8 @@ pub fn read_message(text: &str) -> Option<Message> {
         Wire::Retry => Message::Retry,
         Wire::ChangeAddress => Message::ChangeAddress,
         Wire::Continue => Message::Continue,
+        Wire::Back => Message::Back,
+        Wire::PlayAgain => Message::PlayAgain,
     })
 }
 
@@ -136,77 +175,124 @@ pub fn take_native_navigation(expected: &mut Option<String>, address: &str) -> b
 #[must_use]
 pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
     let t = |key: &str| escape(i18n.t(lang, key));
-    let body =
-        match screen {
-            Screen::Address { value, problem } => format!(
-                "<h1>{}</h1><p>{}</p>\
+    let body = match screen {
+        Screen::Address { value, problem } => format!(
+            "<h1>{}</h1><p>{}</p>\
              <form id=\"address\"><label for=\"url\">{}</label>\
              <input id=\"url\" name=\"url\" type=\"url\" inputmode=\"url\" autocomplete=\"url\" \
              required autofocus value=\"{}\">{}\
              <button type=\"submit\">{}</button></form>",
-                t("desktop.address.title"),
-                t("desktop.address.lead"),
-                t("desktop.address.label"),
-                escape(value),
-                problem
-                    .as_deref()
-                    .map(|problem| format!(
-                        "<p class=\"problem\" role=\"alert\">{}</p>",
-                        escape(problem)
-                    ))
-                    .unwrap_or_default(),
-                t("desktop.address.open"),
-            ),
-            Screen::Connecting { url } => format!(
-                "<p class=\"quiet\">{}</p>",
-                escape(&i18n.t(lang, "desktop.connecting").replace("{url}", url))
-            ),
-            Screen::SignIn {
-                user_code,
-                verification_uri,
-                qr_svg,
-                expires_in,
-            } => {
-                format!(
-            "<h1>{}</h1><p>{}</p>{}<p class=\"code\">{}</p><p>{}</p><p class=\"quiet\">{}</p>",
-            t("desktop.signin.title"),
-            escape(&i18n.t(lang, "desktop.signin.lead").replace("{uri}", verification_uri)),
-            qr_svg
+            t("desktop.address.title"),
+            t("desktop.address.lead"),
+            t("desktop.address.label"),
+            escape(value),
+            problem
                 .as_deref()
-                .map(|svg| format!(
-                    "<img class=\"qr\" alt=\"\" src=\"data:image/svg+xml;base64,{}\">",
-                    base64(svg.as_bytes())
+                .map(|problem| format!(
+                    "<p class=\"problem\" role=\"alert\">{}</p>",
+                    escape(problem)
                 ))
                 .unwrap_or_default(),
-            escape(user_code),
-            t("desktop.signin.check"),
-            escape(
-                &i18n
-                    .t(lang, "desktop.signin.waiting")
-                    .replace("{minutes}", &expires_in.div_ceil(60).to_string())
-            ),
-        )
-            }
-            Screen::Kept { run_only } => format!(
-                "<h1>{}</h1>{}<button data-send=\"continue\">{}</button>",
-                t("desktop.kept.title"),
-                if *run_only {
-                    format!("<p>{}</p>", t("desktop.kept.run_only"))
+            t("desktop.address.open"),
+        ),
+        Screen::Connecting { url } => format!(
+            "<p class=\"quiet\">{}</p>",
+            escape(&i18n.t(lang, "desktop.connecting").replace("{url}", url))
+        ),
+        Screen::SignIn {
+            user_code,
+            verification_uri,
+            qr_svg,
+            expires_in,
+        } => {
+            format!(
+                "<h1>{}</h1><p>{}</p>{}<p class=\"code\">{}</p><p>{}</p><p class=\"quiet\">{}</p>",
+                t("desktop.signin.title"),
+                escape(
+                    &i18n
+                        .t(lang, "desktop.signin.lead")
+                        .replace("{uri}", verification_uri)
+                ),
+                qr_svg
+                    .as_deref()
+                    .map(|svg| format!(
+                        "<img class=\"qr\" alt=\"\" src=\"data:image/svg+xml;base64,{}\">",
+                        base64(svg.as_bytes())
+                    ))
+                    .unwrap_or_default(),
+                escape(user_code),
+                t("desktop.signin.check"),
+                escape(
+                    &i18n
+                        .t(lang, "desktop.signin.waiting")
+                        .replace("{minutes}", &expires_in.div_ceil(60).to_string())
+                ),
+            )
+        }
+        Screen::Kept { run_only } => format!(
+            "<h1>{}</h1>{}<button data-send=\"continue\">{}</button>",
+            t("desktop.kept.title"),
+            if *run_only {
+                format!("<p>{}</p>", t("desktop.kept.run_only"))
+            } else {
+                String::new()
+            },
+            t("desktop.continue"),
+        ),
+        Screen::Play { computer, state } => {
+            let say = |key: &str, program: &str| {
+                escape(
+                    &i18n
+                        .t(lang, key)
+                        .replace("{computer}", computer)
+                        .replace("{program}", program),
+                )
+            };
+            let line = match state {
+                Play::Waiting => format!("<p>{}</p>", t("desktop.play.waiting")),
+                Play::Started { program } => {
+                    format!("<p>{}</p>", say("desktop.play.started", program))
+                }
+                Play::Missing { program } => format!(
+                    "<p class=\"problem\" role=\"alert\">{}</p>",
+                    say("desktop.play.missing", program)
+                ),
+                Play::Off => format!(
+                    "<p class=\"problem\" role=\"alert\">{}</p>",
+                    t("desktop.play.off")
+                ),
+                Play::Failed { message } => format!(
+                    "<p class=\"problem\" role=\"alert\">{}</p>",
+                    escape(message)
+                ),
+            };
+            let again = match state {
+                Play::Waiting | Play::Started { .. } => String::new(),
+                _ => format!(
+                    "<button data-send=\"play_again\">{}</button> ",
+                    t("desktop.problem.retry")
+                ),
+            };
+            format!(
+                "<h1>{}</h1>{line}{again}<button class=\"plain\" data-send=\"back\">{}</button>",
+                if computer.is_empty() {
+                    t("desktop.play.title")
                 } else {
-                    String::new()
+                    escape(computer)
                 },
-                t("desktop.continue"),
-            ),
-            Screen::Problem { message } => format!(
-                "<h1>{}</h1><p class=\"problem\" role=\"alert\">{}</p>\
+                t("desktop.play.back"),
+            )
+        }
+        Screen::Problem { message } => format!(
+            "<h1>{}</h1><p class=\"problem\" role=\"alert\">{}</p>\
              <button data-send=\"retry\">{}</button> \
              <button class=\"plain\" data-send=\"change_address\">{}</button>",
-                t("desktop.problem.title"),
-                escape(message),
-                t("desktop.problem.retry"),
-                t("desktop.problem.address"),
-            ),
-        };
+            t("desktop.problem.title"),
+            escape(message),
+            t("desktop.problem.retry"),
+            t("desktop.problem.address"),
+        ),
+    };
     format!(
         "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\

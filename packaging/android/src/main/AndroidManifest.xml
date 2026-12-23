@@ -10,15 +10,20 @@
         <intent>
             <action android:name="android.media.action.VIDEO_CAPTURE" />
         </intent>
+        <!-- The applications links are handed to: src/video.rs and
+             src/streaming.rs. -->
+        <package android:name="org.schabi.newpipe" />
+        <package android:name="net.newpipe.app" />
+        <package android:name="com.limelight" />
     </queries>
 
     <application
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:label="paapeOS"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
-        android:theme="@style/Theme.AppCompat.DayNight.NoActionBar"
-        android:usesCleartextTraffic="true">
+        android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
         <activity
             android:name=".WryActivity"
             android:configChanges="keyboardHidden|orientation|screenSize"

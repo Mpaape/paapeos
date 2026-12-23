@@ -33,42 +33,18 @@ pub(super) fn home_shelves(page: &mut Page) {
             }
         }
     }
-    let first = shelves
-        .iter()
-        .filter_map(|part| {
-            if let Part::Row(r) = part {
-                Some(r)
-            } else {
-                None
-            }
-        })
-        .flat_map(|r| &r.items)
-        .filter_map(|item| {
-            if let Leads::Group(group) = &item.leads {
-                Some(group)
-            } else {
-                None
-            }
-        })
-        .max_by_key(|g| g.items.len())
-        .cloned();
-    if let Some(mut shelf) = first {
-        shelf.items.truncate(7);
-        shelf.note = None;
-        shelves.push(Part::Row(shelf));
-    }
     if !shelves.is_empty() {
         page.parts = shelves;
     }
 }
 
 pub(super) fn details(app: &mut App, item: Item) {
-    app.title = tr("Details", "Detalhes").to_owned();
     let mut meta = Vec::new();
     meta.extend(item.eyebrow);
     meta.extend(item.footer);
     meta.extend(item.subtitle);
     meta.extend(item.status.map(|(_, label)| label));
+    app.title.clone_from(&item.title);
     let mut actions = Vec::new();
     let mut description = item.lines.join(" · ");
     match &item.leads {
@@ -106,10 +82,14 @@ pub(super) fn details(app: &mut App, item: Item) {
         true,
         true,
     );
+    // Under the bar of places.
+    if let Some(words) = app.element("band-1") {
+        let _ = words.class_list().add_1("synopsis");
+    }
 }
 
 pub(super) fn input(app: &mut App) {
-    app.title = tr("Requests", "Pedidos").into();
+    app.title = tr("Search", "Buscar").into();
     app.say(tr(
         "Use the onscreen keyboard or type a title.",
         "Use o teclado da TV para buscar por nome.",
@@ -130,9 +110,14 @@ pub(super) fn input(app: &mut App) {
         true,
         true,
     );
-    let Some(host) = app.element("band-0") else {
+    let question = app
+        .bands
+        .iter()
+        .position(|band| matches!(band, Band::Message { .. }));
+    let Some(host) = question.and_then(|row| app.element(&crate::draw::band_id(row))) else {
         return;
     };
+    let _ = host.class_list().add_1("question");
     let Ok(field) = app.document.create_element("input") else {
         return;
     };

@@ -9,7 +9,7 @@
 
 mod support;
 
-use paapeos_core::api::pool::PoolRefusalKind;
+use paapeos_core::api::pool::{BundlePiece, PoolRefusalKind};
 use paapeos_core::model::AuditOutcome;
 use paapeos_core::pool::{
     Allocatable, AttemptState, Connectivity, Digest, Input, Reason, Resource, RetryPolicy,
@@ -927,4 +927,49 @@ async fn a4_a_tampered_bundle_is_refused_before_anything_runs() {
     );
     assert_eq!(starts(&mark), 1);
     agent.stop().await.unwrap();
+}
+
+/// A bundle the operator uploads is kept beside the state file and reaches
+/// the machine whose task names it, over the real server and client.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_uploaded_bundle_reaches_the_machine_whose_task_names_it() {
+    let lab = Lab::start("bundles").await;
+    let (machine, _beating) = scripted(&lab, "bundled").await;
+    let archive = bundle("input.txt", "sent to the server");
+    let digest: Digest = format!("sha256:{}", sha256_hex(&archive)).parse().unwrap();
+    let (first, rest) = archive.split_at(archive.len() / 2);
+    for (offset, piece, last) in [(0, first, false), (first.len(), rest, true)] {
+        let piece_query = BundlePiece {
+            offset: offset as u64,
+            last,
+        };
+        lab.operator
+            .pool_put_bundle(&digest, &piece_query, piece.to_vec())
+            .await
+            .unwrap();
+    }
+    let kept = lab.viewer.pool_bundles().await.unwrap().bundles;
+    assert!(kept.len() == 1 && kept[0].complete, "{kept:#?}");
+
+    let mut request = Program::default().task("needs-it");
+    request.inputs = vec![Input::Bundle {
+        digest: digest.clone(),
+        path: None,
+    }];
+    let id = lab.submit(&request).await;
+    let work = machine.next_work(SOON).await;
+    assert_eq!(work.attempt.task, id);
+    let mut received = Vec::new();
+    machine
+        .client
+        .pool_get_bundle(&digest, &mut received, SOON)
+        .await
+        .unwrap();
+    assert!(received == archive, "{} bytes came", received.len());
+
+    assert!(lab.operator.pool_delete_bundle(&digest).await.is_err());
+    assert!(machine.start(work.attempt).await.unwrap().run);
+    machine.report(work.attempt, success()).await.unwrap();
+    lab.operator.pool_delete_bundle(&digest).await.unwrap();
+    assert!(lab.viewer.pool_bundles().await.unwrap().bundles.is_empty());
 }

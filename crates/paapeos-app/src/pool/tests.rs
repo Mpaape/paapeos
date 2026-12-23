@@ -5,18 +5,19 @@
 use super::*;
 use async_trait::async_trait;
 use paapeos_core::api::pool::{
-    CreateEnrolment, Dispatch, DrainRequest, HeartbeatRequest, HeartbeatResponse, JoinRequest,
-    LabelsRequest, LogPiece, LogsRequest, ReportRequest, SessionRequest, StartRequest, WorkRequest,
+    BundlePiece, CreateEnrolment, Dispatch, DrainRequest, HeartbeatRequest, HeartbeatResponse,
+    JoinRequest, LabelsRequest, LogPiece, LogsRequest, ReportRequest, SessionRequest, StartRequest,
+    WorkRequest,
 };
 use paapeos_core::model::Role;
 use paapeos_core::pool::{
-    Arch, AttemptRef, AttemptState, Connectivity, EnvVar, Isolation, Joined, LogStream, Os,
-    Outcome, Power, Priority, ProcessSpec, Profile, RefusalKind, Registration, RetryPolicy,
-    RunnerKind, Sample, StoreResult, Submission, Submitted, TaskQuery, TaskRequest, TaskSpec,
-    TaskState,
+    Arch, AttemptRef, AttemptState, Connectivity, Digest, EnvVar, Input, Isolation, Joined,
+    LogStream, Os, Outcome, Power, Priority, ProcessSpec, Profile, RefusalKind, Registration,
+    RetryPolicy, RunnerKind, Sample, StoreResult, Submission, Submitted, TaskQuery, TaskRequest,
+    TaskSpec, TaskState, BUNDLE_PIECE_MAX_BYTES,
 };
 use paapeos_core::ports::{MachineRegistry, ManualClock, ProviderResult, TaskStore};
-use paapeos_store::{MemoryStore, RedbStore};
+use paapeos_store::{MemoryBundles, MemoryStore, RedbStore};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::Barrier;
@@ -2275,4 +2276,205 @@ async fn a_heartbeat_brings_a_new_package_report_and_an_oversized_one_is_refused
         PoolRefusalKind::Invalid
     );
     assert_eq!(state.writes.load(Ordering::SeqCst), 1);
+}
+
+// ------------------------------------------------------------ bundles
+
+/// The digest of `content`, as a task names it.
+fn digest_of(content: &[u8]) -> Digest {
+    use sha2::Digest as _;
+    let hex: String = sha2::Sha256::digest(content)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("sha256:{hex}").parse().unwrap()
+}
+
+/// A lab that keeps bundles in memory, under `change`d settings.
+fn bundle_lab(change: impl FnOnce(&mut PoolSettings)) -> Lab {
+    let store = Arc::new(MemoryStore::default());
+    let clock = Arc::new(ManualClock::new(T0));
+    let mut settings = settings();
+    change(&mut settings);
+    let pool = Pool::new(store.clone(), store.clone(), clock.clone(), settings)
+        .with_bundles(Arc::new(MemoryBundles::default()));
+    Lab { clock, store, pool }
+}
+
+fn piece(offset: u64, last: bool) -> BundlePiece {
+    BundlePiece { offset, last }
+}
+
+/// An operator uploads `content` in one piece.
+async fn upload(pool: &Pool, content: &[u8]) -> Digest {
+    let digest = digest_of(content);
+    pool.put_bundle(&operator(), &digest, &piece(0, true), content)
+        .await
+        .unwrap();
+    digest
+}
+
+/// Submits a task whose input is the bundle `digest`.
+async fn submit_with(pool: &Pool, name: &str, digest: &Digest) -> TaskId {
+    let mut request = request(name, RetryPolicy::Never, 1000);
+    request.inputs = vec![Input::Bundle {
+        digest: digest.clone(),
+        path: None,
+    }];
+    pool.submit(&operator(), request).await.unwrap().task.id
+}
+
+#[tokio::test]
+async fn a_bundle_is_uploaded_in_pieces_by_an_operator_only() {
+    let lab = bundle_lab(|_| {});
+    let pool = &lab.pool;
+    let digest = digest_of(b"hello, world");
+    let refused = pool
+        .put_bundle(&viewer(), &digest, &piece(0, false), b"hello")
+        .await;
+    assert_eq!(kind(refused), PoolRefusalKind::Policy);
+    let first = pool
+        .put_bundle(&operator(), &digest, &piece(0, false), b"hello")
+        .await
+        .unwrap();
+    assert_eq!((first.bytes, first.bundle), (5, None));
+    let again = pool
+        .put_bundle(&operator(), &digest, &piece(0, false), b"hello")
+        .await
+        .unwrap();
+    assert_eq!(again.bytes, 5);
+    let gap = pool
+        .put_bundle(&operator(), &digest, &piece(9, false), b"x")
+        .await;
+    assert_eq!(kind(gap), PoolRefusalKind::Invalid);
+    let done = pool
+        .put_bundle(&operator(), &digest, &piece(5, true), b", world")
+        .await
+        .unwrap();
+    assert!(done.bundle.as_ref().is_some_and(|b| b.complete));
+    // The last piece sent again, its answer lost, is answered the same.
+    let resent = pool
+        .put_bundle(&operator(), &digest, &piece(5, true), b", world")
+        .await
+        .unwrap();
+    assert_eq!(resent, done);
+    // What does not match its name is discarded.
+    let wrong = digest_of(b"something else");
+    let mismatch = pool
+        .put_bundle(&operator(), &wrong, &piece(0, true), b"abc")
+        .await;
+    assert_eq!(kind(mismatch), PoolRefusalKind::Invalid);
+    assert_eq!(pool.bundles().await.unwrap().len(), 1);
+    let audit = lab.audit().await;
+    let name = digest.to_string();
+    for outcome in ["refused", "requested", "succeeded"] {
+        assert!(audited(&audit, actions::BUNDLE_PUT, outcome, &name));
+    }
+}
+
+#[tokio::test]
+async fn bundles_keep_to_their_limits() {
+    let lab = bundle_lab(|settings| {
+        settings.bundle_bytes = 8;
+        settings.bundles_total_bytes = 12;
+    });
+    let pool = &lab.pool;
+    let large = pool
+        .put_bundle(
+            &operator(),
+            &digest_of(b"123456789"),
+            &piece(0, true),
+            b"123456789",
+        )
+        .await;
+    assert!(large.unwrap_err().to_string().contains("bundle_bytes"));
+    upload(pool, b"12345678").await;
+    let over = pool
+        .put_bundle(&operator(), &digest_of(b"abcde"), &piece(0, true), b"abcde")
+        .await;
+    assert!(over
+        .unwrap_err()
+        .to_string()
+        .contains("bundles_total_bytes"));
+    upload(pool, b"abcd").await;
+    let huge = vec![0u8; BUNDLE_PIECE_MAX_BYTES + 1];
+    let refused = pool
+        .put_bundle(&operator(), &digest_of(&huge), &piece(0, true), &huge)
+        .await;
+    assert_eq!(kind(refused), PoolRefusalKind::Invalid);
+}
+
+#[tokio::test]
+async fn a_machine_reads_only_the_bundles_of_its_current_attempt() {
+    let lab = bundle_lab(|_| {});
+    let pool = &lab.pool;
+    let digest = upload(pool, b"the sources").await;
+    let other = upload(pool, b"another job's").await;
+    let mut agent = Agent::enrol(pool, "builder").await;
+    agent.beat(pool, &[]).await;
+    // Nothing placed on it yet.
+    let refused = pool.read_bundle(agent.id, &digest, 0, 100).await;
+    assert_eq!(kind(refused), PoolRefusalKind::Policy);
+    submit_with(pool, "compile", &digest).await;
+    pool.tick().await.unwrap();
+    let attempt = agent.fetch(pool).await.unwrap().attempt;
+    // It reads what its attempt names, before it starts it, and no other.
+    assert_eq!(
+        pool.read_bundle(agent.id, &digest, 4, 100).await.unwrap(),
+        b"sources"
+    );
+    let refused = pool.read_bundle(agent.id, &other, 0, 100).await;
+    assert_eq!(kind(refused), PoolRefusalKind::Policy);
+    let idle = Agent::enrol(pool, "idle").await;
+    let refused = pool.read_bundle(idle.id, &digest, 0, 100).await;
+    assert_eq!(kind(refused), PoolRefusalKind::Policy);
+    assert!(audited(
+        &lab.audit().await,
+        actions::BUNDLES,
+        "refused",
+        &other.to_string()
+    ));
+    // Nor once the attempt is over.
+    assert!(agent.start(pool, attempt).await.unwrap());
+    agent.report(pool, attempt, success()).await.unwrap();
+    let refused = pool.read_bundle(agent.id, &digest, 0, 100).await;
+    assert_eq!(kind(refused), PoolRefusalKind::Policy);
+}
+
+#[tokio::test]
+async fn an_unused_bundle_is_removed_and_one_in_use_never() {
+    let lab = bundle_lab(|settings| settings.bundle_days = 2);
+    let pool = &lab.pool;
+    let needed = upload(pool, b"needed").await;
+    let unused = upload(pool, b"unused").await;
+    let task = submit_with(pool, "compile", &needed).await;
+    let in_use = pool.delete_bundle(&operator(), &needed).await;
+    assert_eq!(kind(in_use), PoolRefusalKind::State);
+    let refused = pool.delete_bundle(&viewer(), &unused).await;
+    assert_eq!(kind(refused), PoolRefusalKind::Policy);
+    assert_eq!(pool.prune_bundles().await.unwrap(), 0);
+    lab.clock.advance(3 * 86_400);
+    // The scheduler's pass does it, by itself.
+    pool.tick().await.unwrap();
+    let kept: Vec<Digest> = pool
+        .bundles()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|bundle| bundle.digest)
+        .collect();
+    assert_eq!(kept, std::slice::from_ref(&needed));
+    assert!(audited(
+        &lab.audit().await,
+        actions::BUNDLE_PRUNE,
+        "succeeded",
+        &unused.to_string()
+    ));
+    // Its days start when the task that needs it is over.
+    pool.cancel(&operator(), task).await.unwrap();
+    assert_eq!(pool.prune_bundles().await.unwrap(), 0);
+    lab.clock.advance(3 * 86_400);
+    assert_eq!(pool.prune_bundles().await.unwrap(), 1);
+    let gone = pool.delete_bundle(&operator(), &needed).await;
+    assert_eq!(kind(gone), PoolRefusalKind::NotFound);
 }

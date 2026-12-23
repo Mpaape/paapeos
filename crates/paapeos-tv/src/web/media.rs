@@ -1,5 +1,6 @@
 //! Fetches catalogue pages and plays an authorized stream through `AVPlay`.
 use super::{js, net, tr};
+use crate::catalog::{self, TitlePage};
 use crate::draw::Band;
 use crate::focus::Position;
 use crate::media::{Catalog, Control, Items, Target, Ticket};
@@ -28,7 +29,7 @@ fn link(title: String, leads: Leads) -> Item {
     }
 }
 
-fn segment(value: &str) -> String {
+pub(super) fn segment(value: &str) -> String {
     js_sys::encode_uri_component(value)
         .as_string()
         .unwrap_or_default()
@@ -83,6 +84,18 @@ pub(super) async fn browse(
             title,
             offset,
         } => {
+            // Films and series with their pictures, from a server that has
+            // them; else the flat list every server has.
+            let url = format!(
+                "{base}/{}/titles/{}?offset={offset}&limit=30",
+                segment(source),
+                segment(library)
+            );
+            match net::json::<TitlePage>("GET", &url, None, token).await {
+                Ok(page) => return Ok(catalog::library(&page, target, tr)),
+                Err(net::Failure::Status(404 | 422, _)) => {}
+                Err(failure) => return Err(failure),
+            }
             let url = format!(
                 "{base}/{}/{}?offset={offset}&limit=30",
                 segment(source),
@@ -134,7 +147,7 @@ pub(super) async fn browse(
                     .collect()
             })
         }
-        Target::Film { .. } => Ok(Vec::new()),
+        Target::Film { .. } | Target::Here { .. } => Ok(Vec::new()),
     }
 }
 
@@ -174,7 +187,7 @@ pub(super) async fn ticket(
     target: &Target,
     token: Option<&str>,
 ) -> Result<Ticket, net::Failure> {
-    let Target::Film {
+    let Target::Here {
         source,
         library,
         item,

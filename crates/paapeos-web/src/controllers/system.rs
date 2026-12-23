@@ -92,6 +92,7 @@ pub(crate) async fn tv_asset(Path(name): Path<String>) -> Response {
 
     let (file, kind) = match name.as_str() {
         "index.html" => ("index.html", "text/html; charset=utf-8"),
+        "archivo.woff2" => ("archivo.woff2", "font/woff2"),
         "night-city.png" => ("night-city.png", "image/png"),
         "tv.css" => ("tv.css", "text/css; charset=utf-8"),
         "paapeos_tv.js" => ("paapeos_tv.js", "text/javascript; charset=utf-8"),
@@ -120,7 +121,7 @@ pub(crate) async fn tv_asset(Path(name): Path<String>) -> Response {
         .headers_mut()
         .insert(CONTENT_TYPE, axum::http::HeaderValue::from_static(kind));
     response.headers_mut().insert(CONTENT_SECURITY_POLICY, axum::http::HeaderValue::from_static(
-        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
     ));
     response
 }

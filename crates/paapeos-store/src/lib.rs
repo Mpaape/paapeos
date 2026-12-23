@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod artifacts;
+mod bundles;
 mod comms;
 mod memory;
 mod platform;
@@ -10,6 +11,7 @@ mod settings;
 mod study;
 
 pub use artifacts::{DirArtifacts, MemoryArtifacts};
+pub use bundles::{DirBundles, MemoryBundles};
 pub use memory::{MemoryStore, MEMORY_AUDIT_LIMIT};
 pub use redb_store::RedbStore;
 pub use settings::StateSettings;
@@ -50,6 +52,9 @@ pub struct Stores {
     /// The pool's artifacts (ADR 29): a directory beside the state file
     /// (`<path>.artifacts`), or memory.
     pub artifacts: Arc<dyn paapeos_core::pool::ArtifactStore>,
+    /// The pool's input bundles: a directory beside the state file
+    /// (`<path>.bundles`), or memory, which keeps only small ones.
+    pub bundles: Arc<dyn paapeos_core::pool::BundleStore>,
     /// Whether the state survives a restart (a file is configured).
     pub persistent: bool,
 }
@@ -71,6 +76,7 @@ impl Stores {
         store: T,
         persistent: bool,
         artifacts: Arc<dyn paapeos_core::pool::ArtifactStore>,
+        bundles: Arc<dyn paapeos_core::pool::BundleStore>,
     ) -> Stores {
         let store = Arc::new(store);
         Stores {
@@ -85,6 +91,7 @@ impl Stores {
             outbox: store.clone(),
             study: store,
             artifacts,
+            bundles,
             persistent,
         }
     }
@@ -104,18 +111,23 @@ fn next_version(expected: Option<u64>) -> u64 {
 pub fn open(settings: &StateSettings) -> ProviderResult<Stores> {
     match &settings.path {
         Some(path) => {
-            let mut root = path.clone().into_os_string();
-            root.push(".artifacts");
+            let beside = |suffix: &str| {
+                let mut root = path.clone().into_os_string();
+                root.push(suffix);
+                std::path::PathBuf::from(root)
+            };
             Ok(Stores::of(
                 RedbStore::open(path)?,
                 true,
-                Arc::new(DirArtifacts::new(root.into())),
+                Arc::new(DirArtifacts::new(beside(".artifacts"))),
+                Arc::new(DirBundles::new(beside(".bundles"))),
             ))
         }
         None => Ok(Stores::of(
             MemoryStore::default(),
             false,
             Arc::new(MemoryArtifacts::default()),
+            Arc::new(MemoryBundles::default()),
         )),
     }
 }

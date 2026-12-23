@@ -507,7 +507,8 @@ async fn serve(
             Arc::new(SystemClock),
             config.pool.clone(),
         )
-        .with_artifacts(stores.artifacts.clone());
+        .with_artifacts(stores.artifacts.clone())
+        .with_bundles(stores.bundles.clone());
         // Machines' package reports are kept only for updates (ADR 34),
         // under their own keys, never in the machines' records.
         if config.updates.enabled {

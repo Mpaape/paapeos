@@ -9,20 +9,25 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | Adapter | Capabilities | `url` | `token_file` | Options | Accounts |
 |---|---|---|---|---|---|
 | `prometheus` | machines (also pools and disks), bandwidth | required | optional, sent as `Authorization: Bearer` | – | none |
+| `truenas` | machines (also pools and disks), alerts | required, `https://` only | **required**, a user's API key (sent in the sign-in message) | `username` (required), `ca_file` | own |
 | `alertmanager` | alerts | required | optional, bearer | `filter`, `ignore` | none |
 | `gatus` | checks | required | optional, bearer | – | none |
+| `uptime-kuma` | checks | required | **required**, the password of HTTP Basic (an API key) | `username` | shared |
+| `node-list` | machines (also pools) | – | refused | `nodes` (required) | none |
 | `kubernetes` | cluster, volumes, routes | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `discover_ingresses`, `longhorn` | own |
 | `docker` | cluster (read only) | required | optional, bearer | – | none |
+| `proxmox` | cluster (read only), machines | required | **required**, `Authorization: PVEAPIToken=` | `ca_file`, `machines` | own |
 | `cert-manager` | certificates | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `authority_file`, `authority_config_map` | own |
 | `certificate-files` | certificates | – | refused | `authority_file` (required), `issued_dir` | shared |
 | `traefik` | routes | required | optional, bearer, or the password (with `username`), HTTP Basic | `addresses`, `sees_clients`, `dynamic_dir`, `username` | none |
+| `caddy` | routes | required | optional, bearer, or the password (with `username`), HTTP Basic | `addresses`, `sees_clients`, `username` | none |
 | `vaultwarden` | vault | required | refused | – | own |
 | `openai` | models | required | optional, bearer (API key) | – | unknown |
 | `hf-hub` | models | optional (`https://huggingface.co`) | optional, bearer | `author` | unknown |
 | `hangar` | models (and its download queue) | required | optional, bearer | – | unknown |
 | `forgejo` | code, projects | required | optional, `Authorization: token` | `repositories`, `decision_label` | own |
 | `github` | projects | optional (`https://api.github.com`) | optional, `Authorization: Bearer` | `repositories` (required), `decision_label` | own |
-| `plex` | media | required | **required**, `X-Plex-Token` | – | own |
+| `plex` | media | required | **required**, `X-Plex-Token` | `player_url`, `player_apps` | own |
 | `jellyfin` | media | required | **required**, `Authorization: MediaBrowser Token` (an API key) | – | own |
 | `sonarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
 | `radarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
@@ -56,7 +61,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 
 - `own`: the product has accounts of its own, so people can sign in separately there. In `wg-easy`, accounts created through a provider are all administrators.
 - `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers), or one that answers who asks without a sign-in (`sunshine`, whose streaming clients are paired one by one with the computer, not with a person), or no address of its own at all (`folder`, `certificate-files`, and `newpipe`, an application on a person's device). paapeOS reads it with one credential, or nothing at all, and shows only what is granted.
-- `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus, Bazarr and Traefik's API can be told to ask for a login; ComfyUI has none; whoever reaches a Docker Engine controls its machine.
+- `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus, Bazarr, Traefik's API and `node_exporter` can be told to ask for a login, and Caddy's admin API needs something in front of it that asks; ComfyUI has none; whoever reaches a Docker Engine controls its machine.
 - `unknown`: not known. `openai`, `hf-hub` and `web` talk to several products, which differ; for `hangar` it could not be confirmed.
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -84,6 +89,27 @@ Machines and filesystems from `node_exporter`, current interface throughput, and
 
 A pool that is not `online` and a disk whose SMART check failed (down), or that has reallocated or pending sectors (degraded), appear under "needs attention" on the overview.
 
+## truenas
+
+The machine, pools, disks, temperatures and alerts of a TrueNAS 25.04 or newer, read only. TrueNAS removed its REST API in 26, so this speaks JSON-RPC 2.0 over a WebSocket. **It has not been tried against a real TrueNAS**: it is tested against a local server that answers as the API's documentation and source say.
+
+| | |
+|---|---|
+| `url` | The NAS, `https://` only: it revokes an API key sent without TLS, so `http://` does not start |
+| `username` | Required: the user the API key belongs to |
+| `token_file` | That user's API key |
+| `ca_file` | CA of the certificate of the NAS, besides the web roots and `[http] extra_ca_files`. The certificate must name the host of `url` |
+| Reads | `auth.login_ex` (`API_KEY_PLAIN`), then `system.info`, `pool.query`, `disk.query`, `disk.temperatures` and `alert.list`, on `wss://host/api/current`; one connection per reading, at most 4 MiB per message |
+| Machine | Host name and size of the memory. No processor or memory use: `system.info` does not say |
+| Pools | Name, state (`online`, `degraded`, `faulted`...), size and free space. A pool the NAS calls unhealthy while `ONLINE` raises an alert of its own |
+| Disks | Device, model, capacity and temperature. No SMART result: `disk.query` does not say |
+| Alerts | Those not dismissed, `WARNING` and above (`ALERT` and `EMERGENCY` show as `critical`); the text of the alert's class with its arguments, never the HTML form |
+| Filesystems | None: datasets are not read |
+
+Create a user for paapeOS with the role **Read-Only Administrator** (`READONLY_ADMIN`), which covers every reading, and an API key for it. With narrower roles a reading the user may not do fails alone: `POOL_READ` (pools), `DISK_READ` (disks), `REPORTING_READ` (temperatures; without it the disks show without them), `ALERT_LIST_READ` (alerts). The machine itself needs `READONLY_ADMIN`; without it pools and disks are named by the host of `url`.
+
+The question of whether the service answers (`health_path`) trusts `[http] extra_ca_files`, not `ca_file`: with a private CA, list it there too.
+
 ## alertmanager
 
 | | |
@@ -97,6 +123,42 @@ A pool that is not `online` and a disk whose SMART check failed (down), or that 
 | | |
 |---|---|
 | Reads | `GET /api/v1/endpoints/statuses`; the newest result of each endpoint counts |
+
+## uptime-kuma
+
+The monitors of an Uptime Kuma, as health checks. It has no REST API: its Prometheus page is read. It has **not** been tried against a real Uptime Kuma: it is tested with fixtures and a local server.
+
+| | |
+|---|---|
+| Reads | `GET /metrics`: `monitor_status` and `monitor_response_time`, joined by `monitor_id` (before 2.0, by the monitor's name and type) |
+| `token_file` | An API key (Settings, API Keys), sent as the password of HTTP Basic with an empty user |
+| `username` | Default: empty. While no API key was ever created, Uptime Kuma takes the login instead: put the user here and its password in `token_file` |
+| Verdicts | `1` is healthy and `0` is not. A monitor that is pending (`2`) or under maintenance (`3`) has no verdict and is left out |
+| Uptime Kuma 3 | `/metrics` answers 404 until the Prometheus setting is switched on |
+
+The address a monitor watches (`monitor_url`) is never kept nor logged: it can hold credentials. A check has no group and no time of its last run, which the page does not give. Uptime Kuma limits how often the page may be asked (60 times a minute).
+
+## node-list
+
+Machines from a list in the configuration, for a house with no Kubernetes and no Prometheus. It has **not** been tried against a real `node_exporter`: it is tested with fixtures and a local server.
+
+```toml
+[[services]]
+id = "nodes"
+adapter = "node-list"
+[services.options]
+nodes = ["nas=http://192.0.2.11:9100", "printer=tcp://192.0.2.20:631"]
+```
+
+| | |
+|---|---|
+| `nodes` | From 1 to 64 entries of the form `name=address`, each name and address once, with no user or password |
+| `http://`, `https://` | A `node_exporter`, read directly: `GET <address>/metrics` |
+| `tcp://host:port` | Only asked whether the port answers |
+| Machines | Named as in the list. `node_cpu_seconds_total`, `node_memory_MemTotal_bytes`, `node_memory_MemAvailable_bytes`, `node_filesystem_size_bytes`, `node_filesystem_avail_bytes` |
+| Pools | `node_zfs_zpool_state`, when the exporter has the ZFS collector |
+
+The machines are read together. One that does not answer, or answers with something that is not a `node_exporter`'s page, is shown as down; the others are not affected. Processor use is counted between two readings, so the first one after a start has none. No history is kept, and interface throughput and disk reports are read only through `prometheus`. A machine that is also read through Prometheus shows twice.
 
 ## kubernetes
 
@@ -168,6 +230,25 @@ Applying a reach (only with `[exposure] apply = true`) writes one file, `paapeos
 
 It refuses a router that leads to a service of Traefik's own (`@internal`), one under a parent router, a host whose routers lead to several services, a service made of several, and a service with routers of different rules. The routers Traefik makes of one router with several entry points count as one.
 
+## caddy
+
+A Caddy ([ADR 55](../adr/0055-certificates-and-proxies-outside-a-cluster.md)): what it publishes, and applying a reach through its [admin API](https://caddyserver.com/docs/api). That API can change everything and asks nobody to sign in: read [how to reach it safely](../how-to/keep-services-in-the-house.md#a-caddy) before giving paapeOS an address other than `127.0.0.1`. Written for Caddy 2; applying a reach needs 2.8 or later, the first to send the `Etag` as a header.
+
+| | |
+|---|---|
+| Reads | `GET /config/`, the configuration it runs. It may hold secrets of yours: paapeOS keeps the routes and drops the rest |
+| Writes | `PUT /config/apps/http/servers/<server>/routes/<i>/handle/0`, `PATCH` and `DELETE /id/paapeos-reach-<service>`, each with `If-Match` |
+| `url` | Where the admin API answers (`http://127.0.0.1:2019`), without `/config` |
+| `token_file`, `username` | Optional: what a sign-in in front of the API asks for. With `username` it is HTTP Basic, without it a bearer token |
+| `addresses` | The IP addresses the proxy answers on, with a port or not, as for [`traefik`](#traefik). Default: the address in `url`, when it is an IP and not `127.0.0.1`; otherwise how far its routes reach is not known. With `url` on `127.0.0.1`, the first is also taken for the proxy's own machine: a site that sends to `localhost:3000` is matched with a service at that address |
+| `sees_clients` | `true` says that Caddy sees each client's own address: no NAT, tunnel or other proxy in front rewrites it. Unset is not known, and then no reach is applied and no allow-list counts ([the proxy trap](../how-to/keep-services-in-the-house.md#the-proxy-trap)) |
+
+Each site is a route: the innermost route that names hosts, or a route of a server that names none. It has its hosts, where its `reverse_proxy` handlers send, whether a sign-in (`basic_auth`, `forward_auth`) is in front of all it answers, and who an allow-list lets in. A site that only redirects or gives a fixed answer is left out. A sign-in for some paths only, a handler of a plugin, or answers of a proxy handled by other routes, count as not known. An allow-list counts when it is written as `not remote_ip <networks>` with a refusal (`respond` with a status from 400, `abort`, `error`), or as `remote_ip <networks>` around the only way in; `client_ip` too, unless the server has `trusted_proxies`. What layer 4 plugins publish is not read.
+
+Applying a reach (only with `[exposure] apply = true`) inserts one handler with the `@id` `paapeos-reach-<service>` at the start of the site: it answers 403 to addresses outside the list. Before writing, paapeOS reads the configuration again: when the route is no longer for the same hosts, or the configuration changes before the write arrives (`412`), nothing is written. Undoing deletes the handler, or puts the earlier list back, and leaves the rest as it is. **A reload from a Caddyfile drops the change**: the plan says so (`until_reload`), and the next look shows the service open again.
+
+It refuses a host with a wildcard, a site that sends to several places or to one made from the request, a site with another name's own destination inside it, a service behind several sites (the same one on `http://` and `https://` counts as two), and a site another one before it answers for.
+
 ## docker
 
 | | |
@@ -187,6 +268,34 @@ The Engine API listens on a Unix socket; expose it read-only over HTTP with a so
 id = "nas"
 adapter = "docker"
 url = "http://192.0.2.20:2375"   # a read-only socket proxy on the storage box
+```
+
+## proxmox
+
+| | |
+|---|---|
+| Reads | The Proxmox VE API under `/api2/json`: `GET /cluster/resources` (one call for nodes, guests and machines), `/version` and, for a diagnosis, `/nodes/{node}/{qemu,lxc}/{vmid}/status/current` and `/nodes/{node}/tasks?vmid=&limit=50` |
+| Provides | `cluster` (its nodes, its virtual machines and containers as workloads) and their diagnosis, never a restart or any other change; `machines` (each node with its processor, memory and root disk) |
+| Needs | `url` (port 8006) and `token_file` |
+| Token | **Required**: an API token, sent as `Authorization: PVEAPIToken=` followed by what the file holds, `user@realm!name=secret` |
+| `ca_file` | The certificate authority of the cluster (PEM), trusted besides the public ones: on a node, `/etc/pve/pve-root-ca.pem`. The certificate must name the host `url` says |
+| `machines` | `true` by default. `false` when the nodes are already read from another source of machines, such as `prometheus`, so none is listed twice |
+
+Read-only: its workloads declare only `diagnose`. Give the token the role `PVEAuditor` on `/`; a token made with privilege separation needs that permission for itself, not only its user. The API leaves out what a token may not read without saying so, so an answer that lists no node is an error that names the role, never an empty lab. A token that may read only part of the cluster shows only that part.
+
+A QEMU guest is a `virtual_machine` and an LXC container a `unit`; its scope is its node, so a guest that moves changes its reference. Its name is the guest's, or its number (`vmid`) when the name has other characters than letters, digits, `-`, `_` and `.`, is only digits, or another guest of the node has it too. A running guest is 1 of 1; a stopped one is wanted by no one (0 of 0) unless high availability wants it `started`; a paused one, or one whose node is offline, is 0 of 1. Templates are left out. A diagnosis says when a guest has not started because its latest start task failed, with the error of the task, and lists the guest's tasks as its events. Proxmox keeps no log of a guest, so there is none to read.
+
+The shapes of the answers come from the product's documentation: this adapter has **not** been tried against a Proxmox server.
+
+```toml
+[[services]]
+id = "hypervisor"
+adapter = "proxmox"
+url = "https://pve.example.org:8006"
+token_file = "/etc/paapeos/secrets/proxmox-token"
+[services.options]
+ca_file = "/etc/paapeos/pve-root-ca.pem"
+# machines = false   # when Prometheus already reads the nodes
 ```
 
 ## vaultwarden
@@ -260,7 +369,24 @@ Projects on [GitHub](https://docs.github.com/en/rest), through its REST API (ver
 | | |
 |---|---|
 | Reads | `GET /library/sections`, `GET /library/sections/{key}/all` (count only) and `GET /status/sessions` |
-| `token_file` | **Required.** The Plex token, sent as `X-Plex-Token` |
+| Players | `GET /clients`: the Plex applications that are open now and say they are players, with their name, product and kind of device. One takes commands when its `protocolCapabilities` hold `playback`; Plexamp, which plays music only, is listed as not taking them |
+| Plays on a player | `GET /library/metadata/{item}` (the point reached), `GET /identity`, `POST /playQueues`, `POST /security/token?type=delegation&scope=all`, then `GET /player/playback/playMedia` on the server, with the player in `X-Plex-Target-Client-Identifier`. The server hands the command on; paapeOS never calls a player's own address, nor plex.tv |
+| `token_file` | **Required.** The Plex token, sent as `X-Plex-Token` to the server only, never in an address and never to a player |
+| `player_url` | Where **players** reach the server, which the command tells them: `http://` or `https://`, a host and a port, without a path. The service's `url` when absent; set it when that is a name only paapeOS resolves, `localhost`, or has a path |
+| `player_apps` | The application to open on a kind of device, as `"tizen=<id>,android-tv=<id>"`; the platforms are `tizen`, `android-tv`, `android`, `webos` and `desktop`. It replaces the defaults of the platforms it names |
+
+A film starts on a player with a **temporary token** the server makes for it: it has the access of the token in `token_file`, is valid for up to 48 hours and ends when the server restarts. When the server makes none, the command carries none and the player uses its own sign-in.
+
+The defaults of `player_apps`, each found in two independent public sources. Neither Samsung, LG nor Plex publishes the first two, so a television may want another: say it in the option.
+
+| Platform | Default | Read in |
+|---|---|---|
+| `tizen` | `kIciSQlYEM.plex` | [ha-samsungtv-smart](https://github.com/TheFab21/ha-samsungtv-smart/blob/master/docs/App_list.md), [homebridge-samsung-tizen-applications](https://github.com/blog-razrabotchika/homebridge-samsung-tizen-applications) |
+| `webos` | `cdp-30` | [Simple Control's forum](https://forum.simplecontrol.com/t/lg-webos-3-0-application-launch-parameters/2235), [the FHEM module for webOS](https://github.com/klein0r/fhem-docker/blob/master/fhem/core/FHEM/82_LGTV_WebOS.pm) |
+| `android-tv`, `android` | `com.plexapp.android` | [Google Play](https://play.google.com/store/apps/details?id=com.plexapp.android), [python-androidtv](https://github.com/JeffLIrion/python-androidtv/blob/master/androidtv/constants.py) |
+| `desktop` | none | Only with the option |
+
+**No player listed?** An application is there only while it is open, on a network the server sees, and while its own setting **Advertise as Player** is on (in the application's settings, under *Remote Control* or *Sharing* where it has those pages; Plex [describes it for one of them](https://support.plex.tv/articles/settings-plex-for-apple-tv/)). Not every version shows the setting. An empty list is a normal answer.
 
 ## jellyfin
 
@@ -583,7 +709,7 @@ An optional video application on the person's own device, [NewPipe](https://newp
 | Android television | handed over by the television's host application |
 | Tizen, iOS, desktop | not available, and said so; the ordinary link where there is a browser |
 
-This is the server's half: the clients' handover is not part of it yet. Subscriptions and playlists stay in the person's own application. The links themselves come from what paapeOS already shows, such as the headlines of a feed reader.
+The Android client hands the links over ([how to](../how-to/open-videos-in-an-application.md)); the television's handover is not there yet. Subscriptions and playlists stay in the person's own application. The links themselves come from what paapeOS already shows, such as the headlines of a feed reader.
 
 ## web
 
@@ -607,6 +733,7 @@ Every adapter is tested against answers written from its product's documentation
 | Adapter | Product version | Date | How |
 |---|---|---|---|
 | `adguard-home` | 1.0.3 | 2026-12-22 | [`network/adguard-home`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/adguard-home.sh): a local record added, answered over DNS and removed; a name blocked, counted, allowed and taken off, with the owner's own rule kept; a pause and its end; twenty calls in a row and five at once; a wrong password |
+| `caddy` | 2.11.9 | 2026-12-22 | [`reach/caddy`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/caddy.sh): a Caddyfile with a sign-in, `forward_auth`, a wildcard site and an allow-list; a reach applied to three sites: 200 from the house's network (401 where it asks to sign in), 403 from another; widened to the VPN; undone to the same configuration; the same through a password in front of the admin API; a stale `Etag` (412) and a plan from before another change write nothing; dropped by `caddy reload`. HTTPS sites were not |
 | `comfyui` | 0.49.3 | 2026-12-22 | [`studio/comfyui`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/comfyui.sh): built from its tag, on a processor alone; a job that saves an image, one that fails, one of another program, a workflow it refuses. No model was run |
 | `docker` | Docker Engine 29.10.2 | 2026-12-22 | [`network/docker`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/docker.sh): a healthy container and one that failed: the node, both workloads, the exit code, the events, the logs of both outputs |
 | `firefly-iii` | 6.7.23 | 2026-12-22 | [`personal/firefly-iii`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/firefly-iii.sh): 105 accounts on two pages, one closed, a balance after a payment, totals in two currencies, a wrong token |

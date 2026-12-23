@@ -24,15 +24,19 @@ use crate::matrix::Matrix;
 use crate::miniflux::Miniflux;
 use crate::models::{Hangar, Hub, OpenAiCompatible};
 use crate::netprobe::NetProber;
+use crate::node_list::NodeList;
 use crate::plex::Plex;
 use crate::probe::HttpProber;
 use crate::prometheus::Prometheus;
 use crate::prowlarr::Prowlarr;
+use crate::proxmox::Proxmox;
 use crate::qbittorrent::{Login, QBittorrent};
 use crate::romm::Romm;
 use crate::seerr::Seerr;
 use crate::speedtest_tracker::SpeedTestTracker;
 use crate::sunshine::{Sunshine, SunshineOptions};
+use crate::truenas::Truenas;
+use crate::uptime_kuma::UptimeKuma;
 use crate::vaultwarden::Vaultwarden;
 use crate::wger::Wger;
 use paapeos_core::config::ServiceEntry;
@@ -224,6 +228,16 @@ pub const ADAPTERS: &[Adapter] = &[
         build: prometheus,
     },
     Adapter {
+        name: "truenas",
+        summary: "A TrueNAS (25.04 or newer): the machine, its pools, disks and temperatures, and its alerts",
+        capabilities: &[Capability::Machines, Capability::Alerts],
+        needs_url: true,
+        options: &["username", "ca_file"],
+        token: TokenUse::Required,
+        accounts: Accounts::Own,
+        build: truenas,
+    },
+    Adapter {
         name: "alertmanager",
         summary: "Alerts that are firing in Alertmanager",
         capabilities: &[Capability::Alerts],
@@ -244,6 +258,26 @@ pub const ADAPTERS: &[Adapter] = &[
         build: gatus,
     },
     Adapter {
+        name: "uptime-kuma",
+        summary: "Health checks from Uptime Kuma, read from its Prometheus metrics",
+        capabilities: &[Capability::Checks],
+        needs_url: true,
+        options: &["username"],
+        token: TokenUse::Required,
+        accounts: Accounts::Shared,
+        build: uptime_kuma,
+    },
+    Adapter {
+        name: "node-list",
+        summary: "Machines from a plain list: a node_exporter read directly, or a port that answers",
+        capabilities: &[Capability::Machines],
+        needs_url: false,
+        options: &["nodes"],
+        token: TokenUse::None,
+        accounts: Accounts::None,
+        build: node_list,
+    },
+    Adapter {
         name: "kubernetes",
         summary: "Nodes, workloads and exposed apps of a Kubernetes cluster; Longhorn volumes; what its ingresses publish, and applying a reach (ADR 33)",
         capabilities: &[Capability::Cluster, Capability::Volumes, Capability::Routes],
@@ -262,6 +296,16 @@ pub const ADAPTERS: &[Adapter] = &[
         token: TokenUse::Optional,
         accounts: Accounts::None,
         build: docker,
+    },
+    Adapter {
+        name: "proxmox",
+        summary: "Nodes, virtual machines and containers of a Proxmox VE cluster, read-only, with why a guest is not running",
+        capabilities: &[Capability::Machines, Capability::Cluster],
+        needs_url: true,
+        options: &["ca_file", "machines"],
+        token: TokenUse::Required,
+        accounts: Accounts::Own,
+        build: proxmox,
     },
     Adapter {
         name: "vaultwarden",
@@ -326,10 +370,10 @@ pub const ADAPTERS: &[Adapter] = &[
     },
     Adapter {
         name: "plex",
-        summary: "Libraries and current playback of a Plex server",
+        summary: "Libraries and current playback of a Plex server, and the applications that can play from it",
         capabilities: &[Capability::Media],
         needs_url: true,
-        options: &[],
+        options: &["player_url", "player_apps"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
         build: plex,
@@ -635,6 +679,16 @@ pub const ADAPTERS: &[Adapter] = &[
         build: traefik,
     },
     Adapter {
+        name: "caddy",
+        summary: "What a Caddy publishes, and applying a reach through its admin API (ADR 55)",
+        capabilities: &[Capability::Routes],
+        needs_url: true,
+        options: &["addresses", "sees_clients", "username"],
+        token: TokenUse::Optional,
+        accounts: Accounts::None,
+        build: caddy,
+    },
+    Adapter {
         name: "web",
         summary: "Any service with an address: it is mapped and checked, nothing is read from it",
         capabilities: &[],
@@ -660,6 +714,28 @@ fn prometheus(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
         machines: Some(prometheus.clone()),
         bandwidth: Some(prometheus),
+        ..Plug::default()
+    })
+}
+
+fn truenas(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let Some(username) = entry.string("username").map_err(|e| e.to_string())? else {
+        return Err("options.username (the user the API key belongs to) is required".into());
+    };
+    let ca_file = entry
+        .string("ca_file")
+        .map_err(|e| e.to_string())?
+        .map(PathBuf::from);
+    let nas = Arc::new(Truenas::new(
+        url(entry),
+        username,
+        required_token(entry)?,
+        ca_file.as_deref(),
+        cx.http,
+    )?);
+    Ok(Plug {
+        machines: Some(nas.clone()),
+        alerts: Some(nas),
         ..Plug::default()
     })
 }
@@ -692,6 +768,33 @@ fn gatus(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             url(entry),
             entry.token_file.clone(),
         ))),
+        ..Plug::default()
+    })
+}
+
+fn uptime_kuma(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let username = entry.string("username").map_err(|e| e.to_string())?;
+    // `build` refuses an adapter that needs a token without one.
+    let token_file = entry.token_file.clone().unwrap_or_default();
+    Ok(Plug {
+        checks: Some(Arc::new(UptimeKuma::new(
+            cx.client.clone(),
+            url(entry),
+            username.as_deref().unwrap_or_default(),
+            token_file,
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn node_list(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let nodes = entry
+        .strings("nodes")
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let limit = Duration::from_secs(cx.http.timeout_seconds.max(1));
+    Ok(Plug {
+        machines: Some(Arc::new(NodeList::new(cx.client.clone(), &nodes, limit)?)),
         ..Plug::default()
     })
 }
@@ -741,6 +844,27 @@ fn docker(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
         cluster: Some(docker.clone()),
         diagnostics: Some(docker),
+        ..Plug::default()
+    })
+}
+
+fn proxmox(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let ca_file = entry
+        .string("ca_file")
+        .map_err(|e| e.to_string())?
+        .map(PathBuf::from);
+    let client = match &ca_file {
+        Some(ca) => http::client(cx.http, Some(ca)).map_err(|error| error.to_string())?,
+        None => cx.client.clone(),
+    };
+    let machines = entry.boolean("machines").map_err(|e| e.to_string())?;
+    let proxmox = Arc::new(Proxmox::new(client, url(entry), required_token(entry)?));
+    Ok(Plug {
+        machines: machines
+            .unwrap_or(true)
+            .then(|| proxmox.clone() as Arc<dyn MachineProvider>),
+        cluster: Some(proxmox.clone()),
+        diagnostics: Some(proxmox),
         ..Plug::default()
     })
 }
@@ -867,6 +991,8 @@ fn required_token(entry: &ServiceEntry) -> Result<PathBuf, String> {
 
 fn plex(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     let token_file = required_token(entry)?;
+    let player_url = entry.string("player_url").map_err(|e| e.to_string())?;
+    let player_apps = entry.string("player_apps").map_err(|e| e.to_string())?;
     Ok(Plug {
         media: Some(Arc::new(
             Plex::new(
@@ -875,7 +1001,8 @@ fn plex(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
                 entry.name.as_deref(),
                 token_file,
             )
-            .with_catalog_id(&entry.id),
+            .with_catalog_id(&entry.id)
+            .with_players(player_url.as_deref(), player_apps.as_deref())?,
         )),
         ..Plug::default()
     })
@@ -1256,8 +1383,17 @@ fn certificate_files(entry: &ServiceEntry, _: &Build<'_>) -> Result<Plug, String
     })
 }
 
-fn traefik(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
-    use crate::exposure::traefik::{front_address, Front, Login, Traefik};
+/// Where a proxy outside a cluster answers, and how to sign in to its API.
+fn proxy(
+    entry: &ServiceEntry,
+) -> Result<
+    (
+        crate::exposure::traefik::Front,
+        crate::exposure::traefik::Login,
+    ),
+    String,
+> {
+    use crate::exposure::traefik::{front_address, Front, Login};
     let addresses = entry
         .strings("addresses")
         .map_err(|e| e.to_string())?
@@ -1276,6 +1412,24 @@ fn traefik(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     if login.username.is_some() && login.token_file.is_none() {
         return Err("options.username needs a token_file with the password".into());
     }
+    Ok((front, login))
+}
+
+fn caddy(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let (front, login) = proxy(entry)?;
+    let client = cx.client.clone();
+    let proxy = crate::exposure::caddy::Caddy::new(client, url(entry), login, front);
+    let proxy = Arc::new(proxy);
+    Ok(Plug {
+        routes: Some(proxy.clone()),
+        enforcer: Some(proxy),
+        ..Plug::default()
+    })
+}
+
+fn traefik(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    use crate::exposure::traefik::Traefik;
+    let (front, login) = proxy(entry)?;
     let dir = entry
         .string("dynamic_dir")
         .map_err(|e| e.to_string())?
@@ -1796,6 +1950,30 @@ mod tests {
     }
 
     #[test]
+    fn a_media_server_says_what_to_open_and_where_players_reach_it() {
+        let raw = "[[services]]\nid = \"films\"\nadapter = \"plex\"\nurl = \"http://192.0.2.10:32400\"\ntoken_file = \"/run/t\"\n";
+        let (providers, _) = built(raw).expect("no option is needed");
+        let apps = providers.media[0].provider.player_apps();
+        assert!(apps.iter().any(|app| app.platform == "tizen"));
+        let set = format!(
+            "{raw}[services.options]\nplayer_url = \"https://media.example.org\"\nplayer_apps = \"tizen=Abc123.player\"\n"
+        );
+        let (providers, _) = built(&set).expect("both options");
+        let apps = providers.media[0].provider.player_apps();
+        let tizen = apps.iter().find(|app| app.platform == "tizen");
+        assert_eq!(tizen.map(|app| app.id.as_str()), Some("Abc123.player"));
+        for (option, value) in [
+            ("player_url", "\"media.example.org\""),
+            ("player_apps", "\"tizen\""),
+            ("player_apps", "true"),
+        ] {
+            let bad = format!("{raw}[services.options]\n{option} = {value}\n");
+            let error = built(&bad).err().expect("refused");
+            assert!(error.contains(option), "{error}");
+        }
+    }
+
+    #[test]
     fn services_plug_into_the_modules_they_feed() {
         let raw = "[[services]]\nid = \"metrics\"\nadapter = \"prometheus\"\nurl = \"http://p:9090\"\nruns_on = \"rack\"\n\
                    [[services]]\nid = \"hub\"\nadapter = \"hf-hub\"\nurl = \"http://h:8080\"\nhealth_path = \"/readyz\"\n\
@@ -1921,6 +2099,33 @@ mod tests {
         let two_vaults = "[[services]]\nid = \"a\"\nadapter = \"vaultwarden\"\nurl = \"http://a\"\n[[services]]\nid = \"b\"\nadapter = \"vaultwarden\"\nurl = \"http://b\"\n";
         let error = built(two_vaults).err().expect("refused");
         assert!(error.contains("services \"b\""), "{error}");
+    }
+
+    #[test]
+    fn a_hypervisor_cluster_gives_machines_and_workloads_and_restarts_nothing() {
+        let raw = "[[services]]\nid = \"pve\"\nadapter = \"proxmox\"\nurl = \"https://192.0.2.30:8006\"\ntoken_file = \"/run/secrets/pve\"\n";
+        let (providers, services) = built(raw).expect("builds");
+        assert_eq!(
+            services[0].capabilities,
+            vec![Capability::Machines, Capability::Cluster]
+        );
+        assert_eq!(providers.machines.len(), 1);
+        assert_eq!(providers.cluster.len(), 1);
+        assert_eq!(providers.diagnostics.len(), 1);
+        assert!(providers.control.is_empty());
+
+        // Read from a metrics system too, its machines would be listed twice.
+        let (providers, services) =
+            built(&format!("{raw}[services.options]\nmachines = false\n")).expect("builds");
+        assert!(providers.machines.is_empty());
+        assert_eq!(services[0].capabilities, vec![Capability::Cluster]);
+
+        let wrong = format!("{raw}[services.options]\nmachines = \"no\"\n");
+        assert!(built(&wrong).err().unwrap().contains("options.machines"));
+        let ca = format!("{raw}[services.options]\nca_file = \"/nowhere/ca.pem\"\n");
+        assert!(built(&ca).err().unwrap().contains("services \"pve\""));
+        let bare = "[[services]]\nid = \"pve\"\nadapter = \"proxmox\"\nurl = \"https://p\"\n";
+        assert!(built(bare).err().unwrap().contains("token_file"));
     }
 
     #[test]
@@ -2074,6 +2279,28 @@ mod tests {
     }
 
     #[test]
+    fn a_caddy_applies_a_reach_where_it_is_read() {
+        let proxy = |options: &str| {
+            built(&format!(
+                "[[services]]\nid = \"proxy\"\nadapter = \"caddy\"\nurl = \"http://127.0.0.1:2019\"\n[services.options]\n{options}\n"
+            ))
+        };
+        let (providers, services) =
+            proxy("addresses = [\"192.0.2.30:443\"]\nsees_clients = true").unwrap();
+        assert_eq!(services[0].capabilities, vec![Capability::Routes]);
+        assert_eq!(providers.routes[0].id, "proxy");
+        assert_eq!(providers.enforcers[0].id, "proxy", "the same source");
+        for (wrong, says) in [
+            ("addresses = [\"proxy.example.org\"]", "options.addresses"),
+            ("username = \"ana\"", "token_file"),
+            ("dynamic_dir = \"/etc/caddy\"", "dynamic_dir"),
+        ] {
+            let error = proxy(wrong).err().expect(wrong);
+            assert!(error.contains(says), "{error}");
+        }
+    }
+
+    #[test]
     fn every_adapter_delivers_only_what_it_declares() {
         for adapter in ADAPTERS {
             let mut raw = format!(
@@ -2085,6 +2312,10 @@ mod tests {
             }
             if adapter.name == "wg-easy" {
                 raw.push_str("[services.options]\nusername = \"admin\"\n");
+            }
+            if adapter.name == "truenas" {
+                raw = raw.replace("http://x", "https://x");
+                raw.push_str("[services.options]\nusername = \"paapeos\"\n");
             }
             if adapter.name == "kubernetes" {
                 raw.push_str("[services.options]\nlonghorn = true\n");
@@ -2101,6 +2332,9 @@ mod tests {
             }
             if adapter.name == "certificate-files" {
                 raw.push_str("[services.options]\nauthority_file = \"/run/ca.pem\"\n");
+            }
+            if adapter.name == "node-list" {
+                raw.push_str("[services.options]\nnodes = [\"a=tcp://192.0.2.20:22\"]\n");
             }
             if adapter.name == "github" {
                 raw.push_str("[services.options]\nrepositories = [\"example/site\"]\n");
@@ -2195,6 +2429,19 @@ mod tests {
             built(&format!("{bare}[services.options]\nperson = \"alice\"\n")).unwrap();
         assert_eq!(providers.photos[0].person, "alice");
         assert_eq!(services[0].capabilities, vec![Capability::Photos]);
+    }
+
+    #[test]
+    fn uptime_kuma_and_a_node_list_plug_in() {
+        let raw = "[[services]]\nid = \"uptime\"\nadapter = \"uptime-kuma\"\nurl = \"http://192.0.2.44:3001\"\ntoken_file = \"/run/secrets/kuma\"\n\
+                   [[services]]\nid = \"nodes\"\nadapter = \"node-list\"\n[services.options]\nnodes = [\"a=http://192.0.2.11:9100\", \"b=tcp://192.0.2.20:22\"]\n";
+        let (providers, services) = built(raw).expect("builds");
+        assert_eq!(providers.checks.len(), 1);
+        assert_eq!(providers.machines.len(), 1);
+        assert_eq!(services[0].capabilities, vec![Capability::Checks]);
+        assert_eq!(services[1].capabilities, vec![Capability::Machines]);
+        let bare = "[[services]]\nid = \"nodes\"\nadapter = \"node-list\"\n";
+        assert!(built(bare).err().unwrap().contains("options.nodes"));
     }
 
     #[test]

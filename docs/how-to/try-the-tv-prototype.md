@@ -61,9 +61,11 @@ Reopening the application resumes a pending approval until the code expires.
 If the server has reached its limit of pending requests, the television
 waits a minute before trying again. Return leaves the sign-in screen.
 
-For playback, select Media, a library and a title. The server needs a
-configured Plex source and the media catalogue API in ADR 48. The TV decodes
-the original file. Return stops playback and closes the local relay.
+For playback, choose a library in the bar and a title, as
+[watching a title](#watch-a-title) says. The player inside paapeOS needs a
+configured Plex source and the media catalogue API in ADR 48. The TV then
+decodes the original file, and Return stops playback and closes the local
+relay.
 
 ## Open it in a browser
 
@@ -101,6 +103,10 @@ PAAPEOS_TV_DIST="$PWD/dist" PAAPEOS_TV_CHROMIUM="$(command -v google-chrome)" \
     cargo test -p paapeos-tv --test browser
 ```
 
+It walks through a house of invented titles with the remote's keys. Set
+`PAAPEOS_TV_SHOTS` to a directory to keep a picture of each screen, to compare
+with the [visual reference](../design/reference/README.md).
+
 ## Pack
 
 ```sh
@@ -115,51 +121,61 @@ the page, and its manifest may reach those origins only. They are yours:
 the package is not for sharing. Every option but `--module` can be left
 out; the diagnosis page then reads "not asked" for that check.
 
-### Add private library banners and covers
+## The home, the bar of places and a title's page
 
-Copy `crates/paapeos-tv/app` to a private directory outside the checkout.
-Put landscape images for libraries and portrait covers for titles beside
-`index.html`. In that copy, insert a JSON object before the closing
-`</head>` tag. Each key is a title as the server displays it.
+The home shows one title large, the one to go on with or the newest, with
+what to do with it, and under it the shelves the server answers: Continue
+watching, Recently added, then one for each library. Every picture comes from
+the server with the device's credential, in groups; the package holds none.
+A title without a picture shows its name in its place.
 
-```html
-<script type="application/json" id="tv-artwork">
-{"Films":"films.jpg","Example series":"series.webp","Example film":"film.jpg"}
-</script>
-```
+The bar on top names the places: Home, the first four libraries by their own
+names, Search and More. Up from the first row reaches it, down goes back to
+where focus was. The place you are in is underlined. More holds Apps,
+Activity, System and Diagnosis, and Library when there are more than four.
 
-Use flat filenames of up to 150 ASCII letters, digits, dots, hyphens and
-underscores with a lowercase .jpg, .jpeg, .png or .webp extension. When
-generating this JSON, escape every less-than sign as `\u003c` before
-inserting it in HTML. Pass the private directory to `tv pack --app`.
-Every file in it can end up in the package. Keep artwork, titles and
-the resulting package private. Never include service credentials.
+A series is one page: what to watch next first, its seasons, and under them
+the episodes of the one chosen, each with its length, the point reached and a
+mark when it was watched. It opens at the season of the next episode; the
+centre key on another season shows it. A film or an episode is watched at
+once; **Details** on the home shows its page.
 
-An exact title wins. An episode can also use the series title before
-the first ` · ` separator. On Home, select a cover with a count to see
-all the original entries and their individual details. Unmatched titles
-remain readable as text. The artwork is a snapshot. Repack to change it.
+A server without these answers (`GET /api/v1/media/home` is not there) has
+the home of before: its libraries and the first films, as text.
 
-If the server only lists library counts, you can also supply a private
-catalogue beside the cover index. A matching library with no destination
-opens its titles, seven per row. Select one to read its year and synopsis.
-The same click and centre key actions work in the browser and on TV.
+## Watch a title
 
-```html
-<script type="application/json" id="tv-libraries">
-{"Films":[{"title":"Example film","year":"2026","summary":"A short synopsis."}]}
-</script>
-```
+Choose a film or an episode. In the flat list of an older server, its title,
+synopsis and duration come first: choose Play there. On a television, the media server's own
+application plays it (ADR 62): paapeOS asks the server, opens the
+application and, when you come back to paapeOS, says what happened. The
+server waits for the application to appear as a player and starts the title
+on it, from where it was left.
 
-The package contains those titles and descriptions in clear text. Use
-the same escaping and privacy precautions as for the covers. Anyone with
-the package can read them. A snapshot cannot start a stream. Use the
-Media tab with a server that supports playback for that.
+You may have to do this once, in the media server's application:
 
-## Browse, play and request a title
+- sign in to the same media server as the one paapeOS uses;
+- allow the television to be controlled by other devices, if the application
+  has such a setting (often called remote control, or advertise as player).
 
-Open Library and select a film or episode. Check the title, synopsis and
-duration, then choose Play. Over the film, the centre key pauses and shows
+When the server finds no player in time, the application stays open and you
+choose the title there. When it finds several that could be this television,
+paapeOS asks which one it is, and remembers the answer on this television.
+The server keeps this for ten minutes: back after a whole film, the screen
+only says that the application was opened.
+
+The player inside paapeOS is used when there is no application for this
+kind of television (a browser, for instance), when it is not installed, or
+when the television refuses to open it; the screen says which. **Play here**
+chooses it at any time.
+
+Not yet confirmed on a real television: that the application opens by the
+identifier the server gives, that it appears as a player, and that it starts
+on the title and at the point reached.
+
+## Browse and request a title
+
+Over a film played here, the centre key pauses and shows
 the controls: the time, back and forward, and the sound and subtitles by
 name; left and right jump, and the remote's play, pause, back and forward
 keys work as well. Return hides the controls, then stops playback, and
@@ -178,7 +194,7 @@ job. Keep the NAS out of the profile. Add the resulting file to the
 library for direct playback. Leave the presets unconfigured to offer only
 the original files.
 
-With a request service configured, choose Request a title, search for a
+With a request service configured, choose Search in the bar, search for a
 film or series and review its status. The initial action is Cancel.
 Confirming a series requests every season. The server checks availability
 again before submission and audits the action. The phone and desktop use

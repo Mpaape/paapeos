@@ -33,6 +33,7 @@
 
 mod artifacts;
 mod attempts;
+mod bundles;
 mod cluster;
 #[cfg(test)]
 mod cluster_tests;
@@ -105,6 +106,14 @@ pub mod actions {
     pub const LOGS: &str = "pool.attempt.logs";
     /// A machine sent a piece of an attempt's artifact (ADR 29).
     pub const ARTIFACTS: &str = "pool.attempt.artifacts";
+    /// An operator uploaded an input bundle.
+    pub const BUNDLE_PUT: &str = "pool.bundle.put";
+    /// An operator removed an input bundle.
+    pub const BUNDLE_REMOVE: &str = "pool.bundle.remove";
+    /// The server removed an input bundle nobody used any more.
+    pub const BUNDLE_PRUNE: &str = "pool.bundle.prune";
+    /// A machine asked for an input bundle none of its attempts names.
+    pub const BUNDLES: &str = "pool.attempt.bundles";
     /// A machine reported how an attempt ended.
     pub const REPORT: &str = "pool.attempt.report";
     /// The server started again and moved the deadlines of the attempts in
@@ -284,6 +293,10 @@ pub struct Pool {
     refused_joins: Mutex<machines::RefusedJoins>,
     /// Where attempts' artifacts are kept (ADR 29); none refuses them.
     artifacts: Option<Arc<dyn paapeos_core::pool::ArtifactStore>>,
+    /// Where input bundles are kept; none takes and serves none.
+    bundles: Option<Arc<dyn paapeos_core::pool::BundleStore>>,
+    /// When bundles were last looked at for removal.
+    bundles_pruned: Mutex<Option<u64>>,
     /// Where machines' package reports are kept (ADR 34); none drops them.
     packages: Option<Arc<dyn paapeos_core::ports::StateStore>>,
     /// The one-line installers (ADR 43), when they are on.
@@ -320,6 +333,8 @@ impl Pool {
             cluster: None,
             refused_joins: Mutex::new(machines::RefusedJoins::default()),
             artifacts: None,
+            bundles: None,
+            bundles_pruned: Mutex::new(None),
             packages: None,
             installers: None,
             upgrades: Mutex::new(BTreeMap::new()),
