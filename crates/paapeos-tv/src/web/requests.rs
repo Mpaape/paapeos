@@ -1,6 +1,5 @@
 //! TV title search, film details and explicit acquisition confirmation.
 use super::{
-use super::{
     js, message, net, tr, trouble, with, App, Ask, Band, Leads, MediaTarget, Part, Place, Position,
 };
 use crate::draw;

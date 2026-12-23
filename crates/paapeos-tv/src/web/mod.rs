@@ -23,7 +23,7 @@ use crate::diagnosis::{Check, Frames, Probe};
 use crate::draw::{self, Band, Look, Tab};
 use crate::focus::{self, Focus, Key, Outcome, Position};
 use crate::media::{Control, Target as MediaTarget};
-use crate::nav::{Account, Back, Entry, History, Whoami};
+use crate::nav::{Account, Back, Entry, History};
 use crate::page::{Leads, Part, Shape};
 use crate::player::{Controls, Press};
 use crate::settings::Settings;

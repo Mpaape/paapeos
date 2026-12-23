@@ -119,7 +119,7 @@ async fn from_catalogue(shown: u32, server: &str, credential: Option<&str>) {
     if bands.is_empty() {
         bands.push(catalog::nothing_to_watch(tr));
     }
-    bands.extend(follow::home_row(server, credential).await);
+    bands.extend(follow::home_row(shown, server, credential).await);
     bands.extend(games::home_row(server, credential).await);
     with(|app| {
         if app.shown == shown {
