@@ -6,14 +6,12 @@
 use crate::draw::{Band, Hero};
 use crate::page::{Item, Leads, Page, Part, PictureRef, Row, Shape};
 use crate::watch::{Mark, Screen as Told};
+use crate::words::Tr;
 use paapeos_core::api::actions::{CallAnswer, Operation, OperationState};
 use paapeos_core::gaming::{ComputerStatus, ComputersView};
 use paapeos_core::model::Health;
 use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Command, Screen, Target, Tone};
 use paapeos_core::Section;
-
-/// The sentence in the viewer's language, of an English and a Portuguese one.
-pub type Tr = crate::catalog::Tr;
 
 /// How many games the row of the home screen shows.
 pub const ON_HOME: usize = 8;
@@ -187,7 +185,7 @@ fn computer_item((computer, state): (Computer, String), tr: Tr) -> Item {
         Power::Unknown => Health::Down,
     };
     let state = if computer.power == Power::Off && computer.may_wake {
-        format!("{state}, {}", tr("wakes from here", "acorda daqui"))
+        format!("{state}, {}", tr.wakes_from_here)
     } else {
         state
     };
@@ -244,17 +242,11 @@ fn row(title: &str, shape: Shape, items: Vec<Item>) -> Option<Band> {
 /// The game presented large, with what this television does with it.
 fn hero(eyebrow: &str, item: &Item, device: Device, tr: Tr) -> Band {
     let facts = match device {
-        Device::Android => tr(
-            "It opens in the application this television has for it.",
-            "Abre no aplicativo que esta televisão tem para ele.",
-        ),
-        Device::Tizen | Device::Browser => tr(
-            "It does not open on this television.",
-            "Não abre nesta televisão.",
-        ),
+        Device::Android => tr.it_opens_in_the_application_this,
+        Device::Tizen | Device::Browser => tr.it_does_not_open_on_this,
     };
     let play = Item {
-        title: tr("Play", "Jogar").to_owned(),
+        title: tr.play.to_owned(),
         ..item.clone()
     };
     Band::Hero(Hero {
@@ -286,30 +278,21 @@ pub fn place(
     let library = titles(library);
     // Without the library's own list, what was added is all that is known.
     let shelf = if library.is_empty() {
-        (tr("Added lately", "Adicionado há pouco"), added.clone())
+        (tr.added_lately, added.clone())
     } else {
-        (tr("Your library", "Sua biblioteca"), library)
+        (tr.your_library, library)
     };
     let mut bands = Vec::new();
     if let Some(item) = favourites.first() {
-        bands.push(hero(tr("Favourite", "Favorito"), item, device, tr));
+        bands.push(hero(tr.favourite, item, device, tr));
     } else if let Some(item) = added.first() {
-        bands.push(hero(
-            tr("Added lately", "Adicionado há pouco"),
-            item,
-            device,
-            tr,
-        ));
+        bands.push(hero(tr.added_lately, item, device, tr));
     }
     let places = computers(games)
         .into_iter()
         .map(|computer| computer_item(computer, tr))
         .collect();
-    bands.extend(row(
-        tr("Where to play", "Onde jogar"),
-        Shape::Computer,
-        places,
-    ));
+    bands.extend(row(tr.where_to_play, Shape::Computer, places));
     // What else the screen holds: why a library is not there, tiles that
     // are not games, and tables such as the consoles of the house. The
     // platforms of a library, which come after its count, are left out.
@@ -337,7 +320,7 @@ pub fn place(
         ..games.clone()
     };
     bands.extend(Page::from_screen(&others).parts.into_iter().map(Band::Part));
-    bands.extend(row(tr("Favourites", "Favoritos"), Shape::Game, favourites));
+    bands.extend(row(tr.favourites, Shape::Game, favourites));
     bands.extend(row(shelf.0, Shape::Game, shelf.1));
     bands
 }
@@ -385,7 +368,7 @@ pub fn home_row(games: &Screen, playable: Option<&Screen>, tr: Tr) -> Option<Ban
             .into_iter()
             .map(|computer| computer_item(computer, tr)),
     );
-    row(tr("Games", "Jogos"), Shape::Cover, items)
+    row(tr.games, Shape::Cover, items)
 }
 
 /// The address to open a game with, or why it does not open here.
@@ -396,21 +379,16 @@ pub fn home_row(games: &Screen, playable: Option<&Screen>, tr: Tr) -> Option<Ban
 pub fn open_title(title: &Title, device: Device, tr: Tr) -> Result<&str, String> {
     match (device, &title.address) {
         (Device::Android, Some(address)) => Ok(address),
-        (Device::Android, None) | (Device::Tizen | Device::Browser, _) => Err(tr(
-            "{game} does not open on this television. Play it on a phone or a computer.",
-            "{game} não abre nesta televisão. Jogue em um telefone ou computador.",
-        )
-        .replace("{game}", &title.name)),
+        (Device::Android, None) | (Device::Tizen | Device::Browser, _) => {
+            Err(tr.game_does_not_open_on_this.replace("{game}", &title.name))
+        }
     }
 }
 
 /// What a television that opens no address says of a link, a video's too.
 #[must_use]
 pub fn link_refused(tr: Tr) -> &'static str {
-    tr(
-        "Links and videos are not available on this television. Open it on a phone or a computer.",
-        "Links e vídeos não estão disponíveis nesta televisão. Abra em um telefone ou computador.",
-    )
+    tr.links_and_videos_are_not_available
 }
 
 /// What an Android television says once it was asked to open a link:
@@ -418,15 +396,9 @@ pub fn link_refused(tr: Tr) -> &'static str {
 #[must_use]
 pub fn link_opened(opened: bool, video: Option<&str>, tr: Tr) -> String {
     match (opened, video) {
-        (true, Some(name)) => {
-            tr("Opening the video in {app}.", "Abrindo o vídeo no {app}.").replace("{app}", name)
-        }
-        (true, None) => tr("Opening another application.", "Abrindo outro aplicativo.").to_owned(),
-        (false, _) => tr(
-            "No application on this television opens this.",
-            "Nenhum aplicativo desta televisão abre isto.",
-        )
-        .to_owned(),
+        (true, Some(name)) => tr.opening_the_video_in_app.replace("{app}", name),
+        (true, None) => tr.opening_another_application.to_owned(),
+        (false, _) => tr.no_application_on_this_television_opens.to_owned(),
     }
 }
 
@@ -514,103 +486,45 @@ pub fn told(computer: &Computer, step: &Step, woke: bool, tr: Tr) -> Told {
     let ready = if computer.power == Power::Unknown && !woke {
         computer.name.clone()
     } else {
-        named(tr("{computer} is ready", "{computer} está pronto"))
+        named(tr.computer_is_ready)
     };
     let mut steps = Vec::new();
     if woke {
-        steps.push((
-            Mark::Done,
-            named(tr("{computer} woke up", "{computer} acordou")),
-        ));
+        steps.push((Mark::Done, named(tr.computer_woke_up)));
     }
     let (heading, words) = match step {
         Step::Waking => {
-            steps.push((
-                Mark::Doing,
-                tr(
-                    "Waiting for it to answer",
-                    "Esperando ele responder",
-                )
-                .to_owned(),
-            ));
-            (
-                named(tr("Waking {computer}…", "Acordando {computer}…")),
-                String::new(),
-            )
+            steps.push((Mark::Doing, tr.waiting_for_it_to_answer.to_owned()));
+            (named(tr.waking_computer), String::new())
         }
         Step::NotAllowed => (
-            named(tr("{computer} is off", "{computer} está desligado")),
-            tr(
-                "This television may not wake it. Ask whoever runs paapeOS, or wake it from a device that may.",
-                "Esta televisão não pode acordá-lo. Peça a quem cuida do paapeOS, ou acorde-o de um aparelho que possa.",
-            )
-            .to_owned(),
+            named(tr.computer_is_off),
+            tr.this_television_may_not_wake_it.to_owned(),
         ),
         Step::Asleep(why) => (
-            named(tr(
-                "{computer} did not wake up",
-                "{computer} não acordou",
-            )),
+            named(tr.computer_did_not_wake_up),
             if why.is_empty() {
-                tr(
-                    "Try again, or turn it on by hand.",
-                    "Tente de novo ou ligue-o com a mão.",
-                )
-                .to_owned()
+                tr.try_again_or_turn_it_on.to_owned()
             } else {
                 why.clone()
             },
         ),
         Step::Opening(app) => {
-            steps.push((
-                Mark::Doing,
-                tr("Opening {app}", "Abrindo {app}").replace("{app}", app),
-            ));
+            steps.push((Mark::Doing, tr.opening_app.replace("{app}", app)));
             (ready, String::new())
         }
         Step::Opened(app) => {
-            steps.push((
-                Mark::Done,
-                tr("{app} was opened", "{app} foi aberto").replace("{app}", app),
-            ));
-            (
-                ready,
-                named(tr(
-                    "Choose {computer} and your game there.",
-                    "Escolha {computer} e o seu jogo lá.",
-                )),
-            )
+            steps.push((Mark::Done, tr.app_was_opened.replace("{app}", app)));
+            (ready, named(tr.choose_computer_and_your_game_there))
         }
-        Step::NoApplication => (
-            ready,
-            tr(
-                "No streaming application is set for this television.",
-                "Nenhum aplicativo de streaming foi configurado para esta televisão.",
-            )
-            .to_owned(),
-        ),
+        Step::NoApplication => (ready, tr.no_streaming_application_is_set_for.to_owned()),
         // These begin with the application's name, which may be "the
         // streaming application".
         Step::Absent(app) => (
             ready,
-            sentence(
-                &tr(
-                    "{app} is not installed on this television.",
-                    "{app} não está instalado nesta televisão.",
-                )
-                .replace("{app}", app),
-            ),
+            sentence(&tr.app_is_not_installed_on_this.replace("{app}", app)),
         ),
-        Step::NotOpened(app) => (
-            ready,
-            sentence(
-                &tr(
-                    "{app} did not open. Open it from the television's own menu.",
-                    "{app} não abriu. Abra pelo menu da própria TV.",
-                )
-                .replace("{app}", app),
-            ),
-        ),
+        Step::NotOpened(app) => (ready, sentence(&tr.app_did_not_open.replace("{app}", app))),
     };
     Told {
         heading,
@@ -619,7 +533,7 @@ pub fn told(computer: &Computer, step: &Step, woke: bool, tr: Tr) -> Told {
         leave: if step.is_last() {
             String::new()
         } else {
-            tr("Return stays in paapeOS", "Voltar fica no paapeOS").to_owned()
+            tr.return_stays_in_paapeos.to_owned()
         },
     }
 }
@@ -681,13 +595,7 @@ pub fn answering(view: &ComputersView, id: &str, tr: Tr) -> Option<Wake> {
     } else if computer.is_some_and(|one| one.waking) {
         None
     } else {
-        Some(Wake::Failed(
-            tr(
-                "It did not answer the wake-up.",
-                "Ele não respondeu ao sinal para acordar.",
-            )
-            .to_owned(),
-        ))
+        Some(Wake::Failed(tr.it_did_not_answer_the_wake.to_owned()))
     }
 }
 
@@ -714,10 +622,11 @@ pub fn payload(client_id: &str) -> String {
 mod tests {
     use super::*;
     use paapeos_core::api::actions::ErrorBody;
+    use paapeos_core::presentation::i18n::Lang;
     use serde_json::json;
 
-    const EN: Tr = |en, _| en;
-    const PT: Tr = |_, pt| pt;
+    const EN: Tr = crate::words::words(Lang::En);
+    const PT: Tr = crate::words::words(Lang::Pt);
 
     fn screen(blocks: serde_json::Value) -> Screen {
         serde_json::from_value(json!({"module": "apps", "title": "Games", "blocks": blocks}))

@@ -3,119 +3,59 @@
 //! Cargo workspace, run as its own process, checked with `paapeos app
 //! validate` and `paapeos app check`, installed into the real `paaped`, and
 //! used through it: its screen, a granted action, its search. `paapeos app
-//! new` writes an app that builds and validates too.
-//!
-//! The apps are built with the versions of this repository's `Cargo.lock`
-//! and `--offline`, into `target/example-apps`, so the test needs no
-//! network and stays fast after the first run.
+//! new` writes a repository whose program passes the checks its own workflow
+//! runs: format, lints and tests.
 
+#[path = "support/example_app.rs"]
+mod example_app;
 mod support;
 
+use example_app::{build, cargo, free_port, root, run_bookmarks};
 use paapeos_cli::app_dev;
 use paapeos_core::api::apps::{ActionRequest, InstallRequest};
 use paapeos_core::apps::{Grants, LocalId};
 use paapeos_core::model::AuditOutcome;
-use paapeos_core::presentation::ui::{Block, Cell};
+use paapeos_core::presentation::ui::{Block, Cell, ChartStyle};
 use serde_json::json;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 use support::{eventually, Lab, LabOptions, TempDir};
-
-fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-/// Copies an app's workspace into `into`, points its SDK at this
-/// repository's, gives it this repository's lock file, and builds it.
-/// Returns the binary.
-fn build(app: &Path, into: &Path, name: &str) -> PathBuf {
-    let sdk = root()
-        .join("crates/paapeos-app-sdk")
-        .canonicalize()
-        .unwrap();
-    std::fs::create_dir_all(into).unwrap();
-    for entry in ["Cargo.toml", "paapeos-app.toml", "src"] {
-        copy(&app.join(entry), &into.join(entry));
-    }
-    let manifest = into.join("Cargo.toml");
-    let text = std::fs::read_to_string(&manifest).unwrap();
-    let pointed: String = text
-        .lines()
-        .map(|line| {
-            if line.starts_with("paapeos-app-sdk") {
-                format!(
-                    "paapeos-app-sdk = {{ path = {:?} }}",
-                    sdk.display().to_string()
-                )
-            } else {
-                line.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    std::fs::write(&manifest, pointed).unwrap();
-    std::fs::copy(root().join("Cargo.lock"), into.join("Cargo.lock")).unwrap();
-    let target = root().join("target/example-apps");
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-    let status = Command::new(cargo)
-        .args(["build", "--offline", "--quiet"])
-        .current_dir(into)
-        .env("CARGO_TARGET_DIR", &target)
-        .status()
-        .expect("cargo runs");
-    assert!(status.success(), "{name} does not build");
-    target
-        .join("debug")
-        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
-}
-
-fn copy(from: &Path, to: &Path) {
-    if from.is_dir() {
-        std::fs::create_dir_all(to).unwrap();
-        for entry in std::fs::read_dir(from).unwrap() {
-            let entry = entry.unwrap();
-            copy(&entry.path(), &to.join(entry.file_name()));
-        }
-    } else {
-        std::fs::copy(from, to).unwrap();
-    }
-}
-
-/// A free port on the loopback interface.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
-struct Running(Child);
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
     let work = TempDir::new("sdk");
 
-    // `paapeos app new` writes an app that validates and builds.
+    // `paapeos app new` writes an app that validates, builds and passes the
+    // checks of its own workflow.
     let fresh = work.path().join("hello-lab");
     let sdk = root()
         .join("crates/paapeos-app-sdk")
         .canonicalize()
         .unwrap();
-    app_dev::new(&fresh, None, Some(&sdk)).unwrap();
+    let repository = app_dev::Files::Repository { license: true };
+    let (_, files) = app_dev::new(&fresh, None, Some(&sdk), repository).unwrap();
+    for file in &files {
+        assert!(fresh.join(file).is_file(), "{file}");
+    }
     assert_eq!(
         app_dev::validate(&fresh).unwrap().app.id.as_str(),
         "hello-lab"
     );
-    build(&fresh, &work.path().join("hello-build"), "hello-lab");
+    let built = work.path().join("hello-build");
+    build(&fresh, &built, "hello-lab");
+    cargo(&built, &["fmt", "--all", "--", "--check"]);
+    cargo(
+        &built,
+        &[
+            "clippy",
+            "--offline",
+            "--quiet",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ],
+    );
+    cargo(&built, &["test", "--offline", "--quiet"]);
 
     // The example, from its own workspace.
     let example = root().join("examples/apps/bookmarks");
@@ -129,16 +69,11 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
     let authority = format!("127.0.0.1:{port}");
     let url = format!("http://{authority}");
     let secret_file = work.path().join("secret");
-    let _app = Running(
-        Command::new(&binary)
-            .env("PAAPEOS_APP_ADDRESS", &authority)
-            .env("PAAPEOS_APP_SECRET_FILE", &secret_file)
-            .env_remove("PAAPEOS_APP_SECRET")
-            .env("BOOKMARKS_FILE", work.path().join("bookmarks.json"))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("the app starts"),
+    let _app = run_bookmarks(
+        &binary,
+        &authority,
+        &secret_file,
+        &work.path().join("bookmarks.json"),
     );
     eventually("the app answers", Duration::from_secs(20), || async {
         let checks = app_dev::check(&url, None, Duration::from_secs(2)).await;
@@ -216,6 +151,21 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
         panic!("a table: {screen:?}")
     };
     assert_eq!(rows[0][0], Cell::text("Docs"));
+    // Added per day: the app leaves the words to paapeOS.
+    let Some(Block::Chart {
+        style,
+        step,
+        series,
+        summary,
+        ..
+    }) = screen.blocks.get(1)
+    else {
+        panic!("a chart: {screen:?}")
+    };
+    assert_eq!((*style, *step), (ChartStyle::Bars, 86_400));
+    assert_eq!(series[0].points.len(), 30);
+    assert_eq!(series[0].points.last(), Some(&Some(1.0)));
+    assert!(summary.starts_with("Now 1, "), "{summary}");
     let found = lab.viewer.search_apps("doc").await.unwrap();
     assert_eq!(found.hits.len(), 1, "{found:?}");
     assert_eq!(found.hits[0].title, "Docs");

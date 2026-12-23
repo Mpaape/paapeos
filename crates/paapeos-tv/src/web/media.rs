@@ -55,7 +55,7 @@ pub(super) fn listed(catalogue: Catalog) -> Vec<Band> {
     let mut bands = Vec::new();
     for source in catalogue.sources {
         if source.error.is_some() {
-            let words = tr("It is not answering now.", "Não está respondendo agora.");
+            let words = tr().it_is_not_answering_now;
             bands.push(super::message(&source.name, words, None, false));
         }
         if source.libraries.is_empty() {
@@ -72,8 +72,8 @@ pub(super) fn listed(catalogue: Catalog) -> Vec<Band> {
                 }),
             );
             item.subtitle = match library.kind.as_str() {
-                "movie" => Some(tr("Films", "Filmes").into()),
-                "show" => Some(tr("TV", "Séries").into()),
+                "movie" => Some(tr().films.into()),
+                "show" => Some(tr().tv_shows.into()),
                 _ => None,
             };
             item
@@ -166,7 +166,7 @@ pub(super) async fn browse(
                 segment(library)
             );
             match net::json::<TitlePage>("GET", &url, None, token).await {
-                Ok(page) => return Ok(catalog::library(&page, target, tr)),
+                Ok(page) => return Ok(catalog::library(&page, target, tr())),
                 Err(net::Failure::Status(404 | 422, _)) => {}
                 Err(failure) => return Err(failure),
             }
@@ -192,7 +192,7 @@ pub(super) async fn browse(
                 .collect();
             if let Some(next_offset) = page.next_offset.filter(|next| next > offset) {
                 films.push(link(
-                    tr("Next page", "Próxima página").into(),
+                    tr().next_page.into(),
                     Leads::Media(Target::Library {
                         source: source.clone(),
                         library: library.clone(),
@@ -235,7 +235,7 @@ pub(super) async fn ticket(
         return Err(unstarted());
     };
     if !server.starts_with("https://") {
-        return Err(net::Failure::Unreadable(insecure(tr).to_owned()));
+        return Err(net::Failure::Unreadable(insecure(tr()).to_owned()));
     }
     let url = format!("{server}/api/v1/media/catalog/{}/play", segment(source));
     let browser = avplay().is_err()
@@ -260,11 +260,7 @@ fn unstarted() -> net::Failure {
 }
 
 fn not_started() -> String {
-    tr(
-        "The player could not start the film.",
-        "O player não conseguiu iniciar o filme.",
-    )
-    .to_owned()
+    tr().the_player_could_not_start_the.to_owned()
 }
 
 /// The player of the television, where there is one.
@@ -311,13 +307,7 @@ fn ended(shown: u32, why: Option<&'static str>) {
 fn listen(player: &JsValue, shown: u32) -> Result<(), String> {
     let completed = Closure::<dyn FnMut()>::new(move || ended(shown, None));
     let error = Closure::<dyn FnMut()>::new(move || {
-        ended(
-            shown,
-            Some(tr(
-                "The film stopped: the television could not go on with it.",
-                "O filme parou: a TV não conseguiu continuar.",
-            )),
-        );
+        ended(shown, Some(tr().the_film_stopped_the_television_could));
     });
     let subtitle =
         Closure::<dyn FnMut(JsValue, JsValue)>::new(move |duration: JsValue, text: JsValue| {
@@ -474,19 +464,16 @@ pub(super) const PAUSE: Position = Position { row: 0, column: 1 };
 /// The controls of a film with these `tracks` to choose from.
 fn controls(tracks: Vec<Band>) -> Vec<Band> {
     let mut items: Vec<Item> = [
-        (
-            tr("Back 10 s", "Voltar 10 s"),
-            Control::Jump(-player::BACK_MS),
-        ),
-        (tr("Pause / resume", "Pausar / continuar"), Control::Toggle),
-        (tr("On 30 s", "Avançar 30 s"), Control::Jump(player::ON_MS)),
+        (tr().back_10_s, Control::Jump(-player::BACK_MS)),
+        (tr().pause_resume, Control::Toggle),
+        (tr().on_30_s, Control::Jump(player::ON_MS)),
     ]
     .into_iter()
     .map(|(label, control)| link(label.to_owned(), Leads::Playback(control)))
     .collect();
     if !tracks.is_empty() {
         items.push(link(
-            tr("Sound and subtitles", "Áudio e legendas").to_owned(),
+            tr().sound_and_subtitles.to_owned(),
             Leads::Playback(Control::Choose),
         ));
     }
@@ -556,7 +543,7 @@ fn language(code: &str) -> Option<String> {
         .ok()?;
     let options = Object::new();
     Reflect::set(&options, &"type".into(), &"language".into()).ok()?;
-    let arguments = Array::of2(&tr("en", "pt-BR").into(), &options);
+    let arguments = Array::of2(&tr().locale.into(), &options);
     let names = Reflect::construct(&names, &arguments).ok()?;
     let name = js::call(&names, "of", &[code.into()]).ok()?.as_string()?;
     let mut letters = name.chars();
@@ -594,14 +581,14 @@ fn tracks(player: &JsValue) -> Vec<Band> {
                     serde_json::Value::String(text) => text.parse().ok(),
                     number => number.as_u64().and_then(|n| u32::try_from(n).ok()),
                 });
-                let otherwise = format!("{} {}", tr("Track", "Faixa"), audio.len() + 1);
+                let otherwise = format!("{} {}", tr().track, audio.len() + 1);
                 audio.push(link(
                     player::sound(spoken.as_deref(), channels, &otherwise),
                     Leads::Playback(Control::Audio(index)),
                 ));
             }
             Some("TEXT") => {
-                let otherwise = format!("{} {}", tr("Track", "Faixa"), subtitles.len() + 1);
+                let otherwise = format!("{} {}", tr().track, subtitles.len() + 1);
                 subtitles.push(link(
                     spoken.unwrap_or(otherwise),
                     Leads::Playback(Control::Subtitle(index)),
@@ -613,39 +600,26 @@ fn tracks(player: &JsValue) -> Vec<Band> {
     let mut bands = Vec::new();
     // One sound is no choice.
     if audio.len() > 1 {
-        bands.push(shaped(tr("Sound", "Áudio").into(), Shape::Track, audio));
+        bands.push(shaped(tr().sound.into(), Shape::Track, audio));
     }
     if !subtitles.is_empty() {
         subtitles.insert(
             0,
-            link(
-                tr("Off", "Desativar").into(),
-                Leads::Playback(Control::NoSubtitles),
-            ),
+            link(tr().off.into(), Leads::Playback(Control::NoSubtitles)),
         );
-        bands.push(shaped(
-            tr("Subtitles", "Legendas").into(),
-            Shape::Track,
-            subtitles,
-        ));
+        bands.push(shaped(tr().subtitles.into(), Shape::Track, subtitles));
     }
     bands
 }
 
 fn cancelled() -> String {
-    tr("Playback was cancelled.", "Reprodução cancelada.").to_owned()
+    tr().playback_was_cancelled.to_owned()
 }
 
 async fn browser_play(ticket: &Ticket, shown: u32) -> Result<Vec<Band>, String> {
     let video = video_element().ok_or_else(not_started)?;
     video.set_src(&ticket.path);
-    let failed = || {
-        tr(
-            "This browser cannot play the original file.",
-            "Este navegador não consegue reproduzir o arquivo original.",
-        )
-        .to_owned()
-    };
+    let failed = || tr().this_browser_cannot_play_the_original.to_owned();
     let promise = video.play().map_err(|_| failed())?;
     let result = js::within(20_000, wasm_bindgen_futures::JsFuture::from(promise)).await;
     if !super::with(|app| app.shown == shown).unwrap_or(false) {
@@ -677,13 +651,8 @@ pub(super) async fn start(server: &str, ticket: Ticket, shown: u32) -> Result<Ve
     let cookie = stream.cookie.clone();
     STREAM.with(|slot| *slot.borrow_mut() = Some(stream));
     let result = async {
-        js::call(&player, "open", &[url.into()]).map_err(|_| {
-            tr(
-                "The player could not open the film.",
-                "O player não conseguiu abrir o filme.",
-            )
-            .to_owned()
-        })?;
+        js::call(&player, "open", &[url.into()])
+            .map_err(|_| tr().the_player_could_not_open_the.to_owned())?;
         listen(&player, shown)?;
         js::call(
             &player,
@@ -717,20 +686,8 @@ pub(super) async fn start(server: &str, ticket: Ticket, shown: u32) -> Result<Ve
             }),
         )
         .await
-        .ok_or_else(|| {
-            tr(
-                "The player did not get the film ready in time.",
-                "O player não preparou o filme a tempo.",
-            )
-            .to_owned()
-        })?
-        .map_err(|_| {
-            tr(
-                "The player could not get the film ready.",
-                "O player não conseguiu preparar o filme.",
-            )
-            .to_owned()
-        })?;
+        .ok_or_else(|| tr().the_player_did_not_get_the.to_owned())?
+        .map_err(|_| tr().the_player_could_not_get_the.to_owned())?;
         if !here() {
             return Err(cancelled());
         }
@@ -783,13 +740,7 @@ fn jump(player: JsValue, by: i32) {
 /// Does what a control says; when the player refuses, a sentence that says
 /// so, whatever its own error was.
 pub(super) fn control(control: Control) -> Result<(), String> {
-    told_to(control).map_err(|_| {
-        tr(
-            "The television could not do that now.",
-            "A TV não conseguiu fazer isso agora.",
-        )
-        .to_owned()
-    })
+    told_to(control).map_err(|_| tr().could_not_do_that.to_owned())
 }
 
 fn told_to(control: Control) -> Result<(), String> {

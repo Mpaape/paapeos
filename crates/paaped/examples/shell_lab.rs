@@ -30,6 +30,10 @@
 //! its API: this computer joins the pool with the real agent (its state in
 //! `<dir>/agent`), runs one task (`paaped --version`), and the operator
 //! gets a study deck. Its folder source is `<dir>/files`.
+//!
+//! With `PAAPEOS_LAB_APP` naming the `host:port` of a running app, an app
+//! may be installed from that address (the browser test installs the bookmarks
+//! example to draw its chart).
 
 use axum::body::Body;
 use axum::http::{header, Method, StatusCode, Uri};
@@ -1463,6 +1467,8 @@ fn config_toml(
         ("diary-ana", "web", "web/diary-ana", false, ""),
         ("notes-bo", "web", "web/notes-bo", false, ""),
     ];
+    // The one address an app may be installed from, when the test runs one.
+    let apps = Value::from_iter(std::env::var("PAAPEOS_LAB_APP"));
     let mut text = format!(
         r#"# The shell lab: every service is the fake upstream at {upstream}.
 # Written by `cargo run -p paaped --example shell_lab`; written again at
@@ -1496,7 +1502,7 @@ runners = ["process"]
 
 [app_platform]
 enabled = true
-allowed_hosts = []
+allowed_hosts = {apps}
 
 [events]
 retention = 1000

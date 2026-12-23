@@ -1,0 +1,8 @@
+//! The manifest this app ships is one paapeOS reads.
+
+use paapeos_app_sdk::Manifest;
+
+#[test]
+fn the_manifest_is_valid() {
+    Manifest::from_toml(include_str!("../paapeos-app.toml")).expect("a valid manifest");
+}

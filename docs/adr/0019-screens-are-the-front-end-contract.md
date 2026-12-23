@@ -43,6 +43,18 @@ as for reading.
    refuses by its own rules. An older front end reads the command as
    `Unknown`.
 
+## A chart block (issue 130)
+
+Values over time are one more kind of block, `chart`, which an older front
+end reads as unknown and draws as nothing. Its numbers never depend on the
+picture: the block carries them in words (`summary`), the server writes that
+sentence when whoever built the chart did not, and no front end draws a chart
+without it. The server cleans every chart (finite numbers, at most 4 series
+of 360 points) and each front end draws all series on one scale, by the rule
+of the [blocks reference](../reference/blocks.md#chart). The web pages and the
+visual shell draw it as SVG without a library or a script of another origin,
+and the terminal as block characters.
+
 ## Consequences
 
 - A new module, screen, form or button reaches every front end with no

@@ -14,6 +14,8 @@ use paapeos_core::sections::SectionDeclaration;
 use paapeos_store::MemoryStore;
 use serde_json::json;
 
+mod members;
+
 const LINK: &str = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/link.toml");
 const HTTP: &str = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/http.toml");
 const ENDPOINT: &str = "http://192.0.2.40:8080";

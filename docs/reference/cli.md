@@ -472,7 +472,7 @@ A refusal names its kind, and for a manifest the field at fault: `refused (inval
 
 Writing an app ([write an app from zero](../how-to/write-an-app-from-zero.md)). None of the four needs a paapeOS server or a token.
 
-- `paapeos app new <dir> [--id ID] [--sdk-path PATH]`: writes a new app into a directory that does not exist or is empty: `Cargo.toml` (a workspace of its own, on `paapeos-app-sdk`), `paapeos-app.toml`, `src/main.rs` with one screen, and `.gitignore`. The id is the directory's name unless `--id` gives one; the manifest is validated before anything is written. The SDK is this command's release from git (`tag = "v<version>"`), or the path given. `--json`: `{"id", "files"}`.
+- `paapeos app new <dir> [--id ID] [--sdk-path PATH] [--bare] [--license Apache-2.0|none]`: starts an app's repository in a directory that does not exist or is empty ([ADR 67](../adr/0067-apps-live-in-repositories-of-their-own.md)): `Cargo.toml` (a workspace of its own, on `paapeos-app-sdk`), `paapeos-app.toml`, `src/main.rs` with one screen, `tests/manifest.rs`, `.gitignore`, `.gitattributes`, `rust-toolchain.toml`, `README.md`, `AGENTS.md`, `CHANGELOG.md`, `LICENSE`, `.github/workflows/ci.yml` and `release.yml`, `Dockerfile` and `deploy/compose.yaml` ([publish it](../how-to/publish-an-app-from-your-own-repository.md)). `--license none` writes no `LICENSE` and names no licence. `--bare` writes `Cargo.toml`, `paapeos-app.toml`, `src/main.rs` and `.gitignore` alone. The id is the directory's name unless `--id` gives one; the manifest is validated before anything is written. The SDK is this command's release from git (`tag = "v<version>"`), or the path given. `--json`: `{"id", "files"}`.
 - `paapeos app validate [<dir or file>]`: reads `paapeos-app.toml` (in the directory, `.` by default, or the file given) and checks every rule of the manifest that does not depend on an installation. Exit code 6, with the field and the rule, when one is broken; the section must still exist where the app is installed. `--json`: the manifest as an app serves it.
 - `paapeos app check <url> [--secret-file FILE] [--timeout SECONDS]`: asks a running app every route its manifest declares and reads each answer as the server would: the manifest without a secret, its health, that a call without the secret or with a wrong one is refused with 401, each widget's screen (known blocks, only the declared kinds, one block for the overview), its events (declared ids, a cursor, nothing sent twice after it) and its search (declared kinds, the limit). Actions are listed but never called. Without a secret (`--secret-file`, or `PAAPEOS_APP_SECRET`) only the routes that need none are asked. One line per check, `✓`, `✗` or `·` (not run); exit code 6 when one failed. `--json`: `{"checks": [{"name", "ok", "detail"}]}`, `ok` is `null` for a check not run.
 - `paapeos app index [<dir or file>] --id ID --name NAME --base URL --out DIR [--previous FILE]`: writes the app's own index ([update index](update-index.md#making-the-index-of-your-own-app)): `DIR/index.json` and `DIR/app-<id>-<version>.toml`. `--base` is the `https` address the two will be served from; `--previous`, the index published before. Exit code 6, with the reason, when a server would refuse the result. `--json`: `{"app", "version", "files"}`.
@@ -691,12 +691,13 @@ Your own bash or zsh, set up by settings. Needs no server. See [make the termina
 - `paapeos shell alias <name> [command]`: a short name; without a command, forgets it.
 - `paapeos shell init <bash|zsh>`: prints what the shell evaluates.
 
-### `paapeos tv pack --module <dir> [--server URL] [--ca-certificate PEM] [--probe-media URL] [--probe-app ID] [--stream-app ID]`
+### `paapeos tv pack --module <dir> [--server URL] [--ca-certificate PEM] [--probe-media URL] [--probe-app ID] [--stream-app ID] [--lang LANGUAGE] [--name NAME]`
 
 Makes the web package (`.wgt`) of the television prototype
 ([ADR 38](../adr/0038-television-client-on-tizen.md)), without a server.
 `paapeos tv pack-android --module <dir> [--server URL] [--probe-media URL]
-[--probe-app ID] [--stream-app ID] [--package ID] [--sdk DIR] [--keystore FILE --key-alias ALIAS]`
+[--probe-app ID] [--stream-app ID] [--lang LANGUAGE] [--name NAME] [--package ID]
+[--sdk DIR] [--keystore FILE --key-alias ALIAS]`
 makes the Android TV application (`.apk`) instead
 ([ADR 46](../adr/0046-television-client-on-android-tv.md)): the same page
 and module in a WebView host with a leanback entry, compiled, dexed and
@@ -716,7 +717,11 @@ style sheet. The server's address and what the diagnosis page tries are
 written into the package's copy of the page, and the manifest lets the
 application reach those origins and no other. `--stream-app` is the id of the
 application this television plays a gaming computer's stream with
-([the games](../how-to/try-the-tv-prototype.md#games)). `--package-id` sets the
+([the games](../how-to/try-the-tv-prototype.md#games)). `--lang` is the language
+the application speaks (`en`, `es` or `pt`, also taken from `PAAPEOS_LANG`;
+without either, the television's own),
+and `--name` what the television is called, such as the room it is in: it asks
+for approval under that name, else under its model. `--package-id` sets the
 television's name for it (ten letters or digits). The same files give the
 same bytes. Sign the package in place with `paapeos tv sign --profile NAME FILE`,
 then install it on the selected connected television with

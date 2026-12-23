@@ -1,6 +1,6 @@
 # 13. The app manifest is a versioned, closed contract
 
-Date: 2026-12-15. Status: proposed.
+Date: 2026-12-15. Status: proposed, amended 2026-12-23 (actions for members).
 
 ## Context
 
@@ -57,6 +57,19 @@ input.
 8. **The section must exist.** `app.section` names a section of the
    installation's catalog; a new section is declared in `[[sections]]`
    first (ADR 16).
+
+9. **An action may be for the household** (amended 2026-12-23). Within version
+   1, `[[actions]]` takes `role = "member"`, `undo` (the action that takes it
+   back) and `personal` (about the caller's own data). `confirm` may be left
+   out where `undo` is named, and never with `danger`. An absent `audience`
+   follows the role; for `operator`, the only role until now, it is what it
+   was. What these ask for is granted or not by the operator, and whether a
+   question is asked is the core's to decide, never the app's. The parameter
+   names the web's forms use (`command`, `csrf`, `dry_run`) are refused; an
+   app already installed with one keeps working until its next update.
+   An update keeps the grant of an action only while every key of it, and the
+   app's audience, are the same: a new label is a new promise to whoever
+   presses it, so it is granted again.
 
 The draft's `secrets` (files the owner names) is replaced by one secret per
 app that the core makes at install and shows once (ADR 14).

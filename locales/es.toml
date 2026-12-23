@@ -1626,6 +1626,7 @@
 "apps.approve_again" = "Este dispositivo se aprobó antes de que pudiera abrir tus propias aplicaciones. Apruébalo de nuevo y marca 'Abrir mis pantallas de las aplicaciones instaladas y usar sus botones', o pide a quien cuida la casa que lo deje entrar como tú."
 "apps.section_empty" = "No hay ninguna aplicación instalada en esta sección."
 "apps.section_failed" = "No se pudieron leer las aplicaciones de esta sección."
+"apps.ask_label" = '¿Ejecutar "{label}"?'
 "apps.widget_failed" = "No se pudo cargar el widget de esta aplicación."
 "apps.block_broken" = "La aplicación envió un bloque que no se pudo leer."
 "cli.app.title" = "Aplicaciones instaladas"
@@ -3311,3 +3312,6 @@
 "tui.failure.keys" = "r intentar de nuevo · otra tecla cierra"
 "tui.failure.kept" = "Sal y ejecuta paapeos report para ver un informe de esto y enviarlo a tu servidor."
 "tui.ended" = "La última vez, paapeos tui se cerró solo. Sal y ejecuta paapeos report para ver lo que se guardó, y enviarlo o descartarlo."
+"chart.summary" = "Ahora {now}, media {average}, máximo {peak}."
+"chart.summary_gap" = "Último dato {now}, media {average}, máximo {peak}."
+"chart.nothing" = "Todavía no se sabe nada."
