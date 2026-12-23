@@ -144,6 +144,23 @@ pub struct Title {
     /// The pictures that exist: `poster`, `backdrop`, `still`.
     #[serde(default)]
     pub pictures: Vec<String>,
+    /// The ids public databases give it; of an episode, its series'.
+    #[serde(default)]
+    pub ids: Ids,
+}
+
+/// A title in the public databases.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Ids {
+    /// The Movie Database.
+    #[serde(default)]
+    pub tmdb: Option<u64>,
+    /// `TheTVDB`.
+    #[serde(default)]
+    pub tvdb: Option<u64>,
+    /// `IMDb`.
+    #[serde(default)]
+    pub imdb: Option<String>,
 }
 
 /// The answer of `GET /api/v1/media/catalog/{source}/titles/{library}`.
@@ -580,11 +597,15 @@ fn hero(home: &Home, chosen: &Chosen, tr: Tr) -> Hero {
     };
     let mut actions = watch(title, source, tr);
     match title.kind {
-        Kind::Episode => actions.extend(
-            title
-                .series_page(source)
-                .map(|page| step(tr("Episodes", "Episódios"), page)),
-        ),
+        // Its page is where its subtitles are asked for.
+        Kind::Episode => {
+            actions.extend(
+                title
+                    .series_page(source)
+                    .map(|page| step(tr("Episodes", "Episódios"), page)),
+            );
+            actions.push(step(tr("Details", "Detalhes"), title.page(source)));
+        }
         Kind::Series | Kind::Season => {
             actions.push(step(tr("Episodes", "Episódios"), title.page(source)));
         }
