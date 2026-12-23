@@ -8,6 +8,7 @@
 
 use crate::http::{base, expect, json, secret, text};
 use async_trait::async_trait;
+use paapeos_core::media_requests::Fetching;
 use paapeos_core::model::{Download, Downloads, Wanted, WantedItem};
 use paapeos_core::ports::{DownloadProvider, ProviderResult, WantedProvider};
 use reqwest::Client;
@@ -16,6 +17,9 @@ use std::path::PathBuf;
 
 /// Items read from the queue.
 const QUEUE_PAGE: &str = "50";
+/// Items read from the queue to follow requests: a series takes one entry an
+/// episode, and a title left out would read as not being downloaded.
+const FOLLOWED_PAGE: &str = "200";
 /// Items read from the missing list.
 const MISSING_PAGE: &str = "20";
 
@@ -102,6 +106,16 @@ impl DownloadProvider for Arr {
             .get("/api/v3/queue", &[("page", "1"), ("pageSize", QUEUE_PAGE)])
             .await?;
         parse_queue(&body, self.flavour.label())
+    }
+
+    async fn fetching(&self) -> ProviderResult<Vec<Fetching>> {
+        let body = self
+            .get(
+                "/api/v3/queue",
+                &[("page", "1"), ("pageSize", FOLLOWED_PAGE)],
+            )
+            .await?;
+        parse_fetching(&body, self.flavour)
     }
 }
 
@@ -228,6 +242,123 @@ pub fn parse_queue(body: &Value, provider: &str) -> ProviderResult<Downloads> {
     })
 }
 
+/// The sentence a queue record gives when something is wrong with it: its
+/// download is warned or failed, or its import is blocked, or pending with
+/// messages. A record that says nothing more gives the word of its state.
+fn stuck(item: &Value) -> Option<String> {
+    let word = |pointer: &str| text(item, pointer).unwrap_or_default();
+    let tracked = word("/trackedDownloadStatus");
+    let state = word("/trackedDownloadState");
+    let status = word("/status");
+    let messages: Vec<String> = item["statusMessages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| text(entry, "/messages/0"))
+        .collect();
+    // What to say when the record has no sentence of its own.
+    let word = if matches!(state.as_str(), "importBlocked" | "failed" | "failedPending") {
+        &state
+    } else if matches!(tracked.as_str(), "warning" | "error") {
+        &tracked
+    } else if matches!(
+        status.as_str(),
+        "warning" | "failed" | "downloadClientUnavailable"
+    ) {
+        &status
+    } else if state == "importPending" && !messages.is_empty() {
+        &state
+    } else {
+        return None;
+    };
+    text(item, "/errorMessage")
+        .into_iter()
+        .chain(messages.iter().cloned())
+        .chain(text(item, "/statusMessages/0/title"))
+        .find(|sentence| !sentence.trim().is_empty())
+        .or_else(|| Some(word.clone()))
+}
+
+/// The entries of one title, added up.
+#[derive(Default)]
+struct Title {
+    tmdb: Option<u64>,
+    tvdb: Option<u64>,
+    size: u64,
+    left: u64,
+    unsized_entry: bool,
+    eta_secs: Option<u64>,
+    stuck: Option<String>,
+}
+
+/// Reads `GET /api/v3/queue` by title: a film by its TMDB id, a series by its
+/// TVDB id. The entries of one title become one, with their sizes added, the
+/// longest time left and the first sentence; one entry of unknown size leaves
+/// the title without a percentage.
+///
+/// # Errors
+///
+/// [`ProviderError::Invalid`](paapeos_core::ports::ProviderError::Invalid)
+/// when the body has no `records` list.
+pub fn parse_fetching(body: &Value, flavour: Flavour) -> ProviderResult<Vec<Fetching>> {
+    let (records, _) = records(body, flavour.label())?;
+    let id = |item: &Value, pointer: &str| {
+        item.pointer(pointer)
+            .and_then(Value::as_u64)
+            .filter(|id| *id > 0)
+    };
+    let mut titles: Vec<Title> = Vec::new();
+    for item in records {
+        let (tmdb, tvdb) = match flavour {
+            Flavour::Radarr => (id(item, "/movie/tmdbId"), None),
+            Flavour::Sonarr => (None, id(item, "/series/tvdbId")),
+        };
+        if tmdb.is_none() && tvdb.is_none() {
+            continue;
+        }
+        let index = titles
+            .iter()
+            .position(|title| (title.tmdb, title.tvdb) == (tmdb, tvdb))
+            .unwrap_or_else(|| {
+                titles.push(Title {
+                    tmdb,
+                    tvdb,
+                    ..Title::default()
+                });
+                titles.len() - 1
+            });
+        let title = &mut titles[index];
+        match (whole(item.get("size")), whole(item.get("sizeleft"))) {
+            (Some(size), Some(left)) if size > 0 => {
+                title.size = title.size.saturating_add(size);
+                title.left = title.left.saturating_add(left.min(size));
+            }
+            _ => title.unsized_entry = true,
+        }
+        let eta = text(item, "/timeleft").and_then(|t| parse_time_left(&t));
+        title.eta_secs = title.eta_secs.max(eta);
+        if title.stuck.is_none() {
+            title.stuck = stuck(item);
+        }
+    }
+    Ok(titles
+        .into_iter()
+        .map(|title| {
+            let percent = (!title.unsized_entry && title.size > 0).then(|| {
+                let done = u128::from(title.size - title.left) * 100 / u128::from(title.size);
+                u8::try_from(done).unwrap_or(100)
+            });
+            Fetching {
+                tmdb: title.tmdb,
+                tvdb: title.tvdb,
+                percent,
+                eta_secs: title.eta_secs,
+                stuck: title.stuck,
+            }
+        })
+        .collect())
+}
+
 /// Reads `GET /api/v3/wanted/missing`: episodes with their series, or films.
 ///
 /// # Errors
@@ -300,6 +431,71 @@ mod tests {
         let queue = parse_queue(&fixture("radarr-queue"), "radarr").unwrap();
         assert_eq!(queue.items[0].title, "A Film");
         assert_eq!(queue.items[0].eta_seconds, Some(93_784));
+    }
+
+    #[test]
+    fn a_film_is_followed_by_its_tmdb_id() {
+        let found = parse_fetching(&fixture("radarr-follow"), Flavour::Radarr).unwrap();
+        assert_eq!(
+            found,
+            [Fetching {
+                tmdb: Some(603),
+                tvdb: None,
+                percent: Some(37),
+                eta_secs: Some(1260),
+                stuck: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_series_is_one_however_many_entries_it_has() {
+        let found = parse_fetching(&fixture("sonarr-follow"), Flavour::Sonarr).unwrap();
+        assert_eq!(found.len(), 4);
+        // Three entries: 4 GB of which 2.75 GB are left, the longest time.
+        assert_eq!(
+            (found[0].tmdb, found[0].tvdb, found[0].percent),
+            (None, Some(377_543), Some(31))
+        );
+        assert_eq!((found[0].eta_secs, &found[0].stuck), (Some(2400), &None));
+        assert_eq!(
+            found[1].stuck.as_deref(),
+            Some("The download is stalled with no connections")
+        );
+        assert_eq!(found[1].percent, Some(20));
+        assert_eq!(
+            found[2].stuck.as_deref(),
+            Some("No files found are eligible for import in /downloads/complete/Series.14.S01E01.1080p")
+        );
+        assert_eq!(found[2].percent, Some(100));
+        // No size: no percentage, neither 0 nor 100.
+        assert_eq!((found[3].percent, &found[3].stuck), (None, &None));
+    }
+
+    #[test]
+    fn only_something_wrong_is_stuck() {
+        let record = |state: &str, tracked: &str, status: &str, messages: &[&str]| {
+            serde_json::json!({
+                "trackedDownloadState": state,
+                "trackedDownloadStatus": tracked,
+                "status": status,
+                "statusMessages": [{"title": "Release.Name", "messages": messages}],
+            })
+        };
+        assert_eq!(stuck(&record("downloading", "ok", "queued", &[])), None);
+        assert_eq!(stuck(&record("importing", "ok", "completed", &[])), None);
+        assert_eq!(
+            stuck(&record("importPending", "ok", "completed", &["Sample"])).as_deref(),
+            Some("Sample")
+        );
+        assert_eq!(
+            stuck(&serde_json::json!({"status": "downloadClientUnavailable"})).as_deref(),
+            Some("downloadClientUnavailable")
+        );
+        assert_eq!(
+            stuck(&serde_json::json!({"trackedDownloadState": "importBlocked"})).as_deref(),
+            Some("importBlocked")
+        );
     }
 
     #[test]

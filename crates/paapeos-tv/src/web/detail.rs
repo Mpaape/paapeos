@@ -1,9 +1,10 @@
 //! The page of a series, with its seasons and their episodes, and of a film
 //! or an episode.
 use super::media::segment;
-use super::{message, net, show as show_again, sign_out, tr, with, App, Ask, Place};
+use super::{follow, message, net, show as show_again, sign_out, tr, with, App, Ask, Place};
 use crate::catalog::{self, Detail, Kind};
 use crate::draw::Band;
+use crate::follow::Work;
 use crate::page::{Leads, Part, Row, Shape};
 use std::cell::RefCell;
 use wasm_bindgen_futures::spawn_local;
@@ -101,7 +102,18 @@ async fn load(shown: u32, server: String, page: (String, String), credential: Op
         return;
     };
     if !matches!(detail.title.kind, Kind::Series | Kind::Season) {
-        arrive(shown, catalog::single(&detail, source, tr));
+        let words = catalog::single(&detail, source, tr);
+        let Some(work) = Work::of(&detail.title) else {
+            arrive(shown, words);
+            return;
+        };
+        // Its words do not wait for its subtitles, unless the page is on
+        // the screen already, with all of it.
+        if first_time {
+            arrive(shown, words.clone());
+        }
+        let credential = credential.map(str::to_owned);
+        follow::subtitles(shown, server, credential, work, words).await;
         return;
     }
     let season = chosen(&page).or(season);

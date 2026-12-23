@@ -766,6 +766,12 @@ pub const ROUTES: &[Entry] = &[
         "--",
         Tui::Gap("a terminal draws no images; the games screens of a browser do"),
     ),
+    entry(
+        "GET",
+        "/api/v1/games/{service}/covers",
+        "--",
+        Tui::Gap("a terminal draws no images; a television asks for them in groups"),
+    ),
     entry("GET", "/api/v1/projects", "projects", Tui::Module("projects")),
     entry("GET", "/api/v1/projects/ui", "projects", Tui::Module("projects")),
     entry(
@@ -993,6 +999,8 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("the web interface's files"),
     ),
     entry("GET", "/api/v1/media/requests/search", "--", Tui::Gap("the television request screen")),
+    entry("GET", "/api/v1/media/requests", "--", Tui::Gap("the television request screen")),
+    entry("GET", "/api/v1/media/search", "--", Tui::Gap("the television search screen")),
     entry("POST", "/api/v1/media/requests/{source}", "--", Tui::Gap("the television request screen")),
     entry("GET", "/api/v1/media/catalog", "--", Tui::Gap("the television catalogue and native media decoder")),
     entry("GET", "/api/v1/media/home", "--", Tui::Gap("the television catalogue and native media decoder")),

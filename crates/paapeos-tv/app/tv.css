@@ -132,6 +132,34 @@ h1 { font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; }
 .cover { height: 20rem; }
 .episode + .episode { margin-left: 0.2rem; }
 
+/* The games: a game presented large over the city, the places to play and
+   the covers of the library. */
+[data-place="games"]:not(.deep) #ground::after { opacity: 0; }
+[data-place="games"] .hero { min-height: 25.5rem; }
+[data-place="games"] .hero h1 { font-size: 5.6rem; line-height: 5.6rem; }
+.game { width: 13.1rem; }
+.game .art { height: 19.65rem; margin: 0; }
+.game.focus { outline-color: transparent; }
+.game.focus .art { outline-color: #fff; }
+.computer { display: flex; flex-direction: column; justify-content: center; gap: 0.3rem; width: 27.85rem; height: 7rem; padding: 0 1.5rem 0 5.7rem; border-radius: 0.7rem; background: var(--card); }
+.computer::before, .cover.machine .art::after { content: ""; position: absolute; width: 2.9rem; height: 2.9rem; background: var(--ink);
+  -webkit-mask: var(--screen) center / contain no-repeat; mask: var(--screen) center / contain no-repeat; }
+.computer, .cover.machine { --screen: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='12' rx='1.5'/%3E%3Cpath d='M8 20h8M12 16v4'/%3E%3C/svg%3E"); }
+.computer::before { left: 1.75rem; top: 2.05rem; }
+.computer h3, .computer p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.computer h3 { font-size: 1.5rem; line-height: 1.8rem; font-weight: 700; }
+.item.computer p.status { font-size: 1.25rem; font-weight: 400; color: var(--dim); }
+.computer p.status::before { content: ""; display: inline-block; width: 0.7rem; height: 0.7rem; margin-right: 0.6rem; border-radius: 50%; background: #ffd27a; }
+.computer p.status.up::before { background: var(--accent); }
+.computer p.status.degraded::before { background: var(--degraded); }
+.computer p.status.down::before { background: var(--down); }
+.item.computer.focus { background: #fff; color: #0a1220; }
+.item.computer.focus p.status { color: #33415a; }
+.item.computer.focus::before { background: #0a1220; }
+.cover.machine .art::after { left: 3.3rem; top: 5.7rem; }
+.cover.machine .art .name { display: none; }
+.cover.machine p.status { white-space: normal; }
+
 /* The seasons of a series. */
 .seasons { padding-bottom: 1.9rem; }
 .seasons .track { gap: 2.8rem; }
@@ -204,10 +232,99 @@ html.failing.sheet[data-place] #bands > .notice { max-width: 66rem; padding-top:
 .notice + .row .panel { width: auto; min-height: 3.9rem; padding: 0 1.8rem; background: var(--glass); }
 .notice + .row .panel h3 { font-size: 1.45rem; line-height: 1; white-space: nowrap; }
 .item.panel.focus, .notice + .row .panel.focus { background: #fff; }
-#request-query { font: 550 1.9rem/1 "Archivo", "SamsungOne", sans-serif; width: 40rem; height: 4.4rem; margin-top: 1.4rem; padding: 0 1.5rem; border: 0; border-radius: 0.6rem; background: #dfe7f4; color: #0a1220; caret-color: var(--coral); outline: 0.25rem solid transparent; outline-offset: 0.3rem; }
-/* While the field is written in, the button under it waits. */
-.question:focus-within + .row .item.panel.focus { background: var(--glass); color: var(--ink); outline-color: transparent; }
+/* What was asked for, a card as wide as the screen for each; the one that
+   downloads first is large. A card with a button gives it the focus. */
+.row.request { padding-bottom: 0.9rem; }
+.row.request:first-child { padding-top: 2rem; padding-bottom: 1.2rem; }
+.request h2 { font-size: 3.3rem; line-height: 3.6rem; font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; margin: 0; }
+.request .note { font-size: 1.4rem; margin-left: 1.5rem; }
+.request .track { width: auto; }
+.ticket { display: flex; align-items: center; gap: 1.5rem; width: 100%; min-height: 7.3rem; border-radius: 0.8rem; background: #182742f0; overflow: visible; }
+.ticket .art { width: 4.9rem; height: 7.3rem; margin: 0; border-radius: 0.8rem 0 0 0.8rem; }
+.ticket .art .share, .ticket .art .name { display: none; }
+/* Without a picture the words start where it would have. */
+.ticket .art:not([data-picture]) { display: none; }
+.ticket .art:not([data-picture]) + .words { padding-left: 1.5rem; }
+.ticket.large .art:not([data-picture]) + .words { padding-left: 2rem; }
+.ticket .words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.3rem; }
+.ticket h3 { font-size: 1.5rem; line-height: 1.9rem; font-weight: 700; }
+.ticket .meta { display: none; }
+.ticket .state { font-size: 1.2rem; }
+.ticket .state.needs { color: var(--needs); }
+.ticket .does { position: absolute; right: 1.8rem; top: 1.7rem; }
+.open { display: inline-flex; align-items: center; height: 3.9rem; padding: 0 1.8rem; border-radius: 0.6rem; background: var(--glass); font-size: 1.45rem; font-weight: 650; white-space: nowrap; }
+.ticket.large { gap: 2rem; min-height: 14.1rem; }
+.ticket.large .art { width: 9.4rem; height: 14.1rem; }
+.ticket.large h3 { font-size: 2.1rem; line-height: 2.4rem; }
+.ticket.large .meta { display: block; font-size: 1.3rem; line-height: 1.7rem; }
+.ticket.large .state { font-size: 1.4rem; font-weight: 600; color: var(--ink); }
+.ticket .far { flex: none; width: 38rem; margin-right: 1.8rem; display: flex; flex-direction: column; gap: 1.2rem; }
+.ticket:not(.large) .amount, .ticket:not(.large) .far .share { display: none; }
+.amount { display: flex; align-items: baseline; gap: 1.1rem; }
+.amount b { font-size: 3.8rem; line-height: 4rem; font-weight: 800; font-stretch: 112%; }
+.amount span { font-size: 1.4rem; color: var(--dim); }
+.far .share { height: 0.6rem; border-radius: 0.6rem; }
+.far .share rect { fill: var(--accent); }
+.steps { display: flex; list-style: none; padding: 0; }
+.steps li { position: relative; flex: 1; text-align: center; padding-top: 2rem; font-size: 1.2rem; color: var(--dim); }
+.steps li::before { content: ""; position: absolute; z-index: 1; top: 0; left: calc(50% - 0.65rem); width: 1.3rem; height: 1.3rem; border-radius: 50%; border: 0.25rem solid #5a6478; background: #182742; }
+.steps li::after { content: ""; position: absolute; top: 0.55rem; left: 50%; width: 100%; height: 0.2rem; background: #5a6478; }
+.steps li:last-child::after { display: none; }
+.steps li.done::before { border-color: var(--accent); background: var(--accent); }
+.steps li.done::after { background: var(--accent); }
+.steps li.now { color: var(--ink); font-weight: 700; }
+.steps li.now::before { border-color: var(--accent); }
+.item.ticket.opens.focus, .item.best.opens.focus { outline-color: transparent; }
+.opens.focus .open { background: #fff; color: #0a1220; outline: 0.25rem solid #fff; outline-offset: 0.3rem; }
+
+/* The subtitles of a title, beside its words: a card a language. */
+html.beside #view::before { content: ""; position: absolute; left: 53.2rem; top: 0; right: 0; bottom: 0; background: #08101de6; }
+html.beside #bands { display: grid; grid-template-columns: minmax(0, 1fr) 35.2rem; column-gap: 3rem; grid-template-rows: repeat(16, min-content) 1fr; align-content: start; }
+html.beside #bands > .hero { grid-column: 1; grid-row: 1 / -1; align-self: start; }
+html.beside #bands > .subtitles, html.beside #bands > .tongue { grid-column: 2; }
+.row.subtitles { padding: 1.5rem 0 0.8rem; }
+.row.subtitles h2 { display: block; font-size: 3.3rem; line-height: 3.6rem; font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; margin: 0; }
+.row.subtitles .note { display: block; margin: 0.3rem 0 0; }
+.row.tongue { position: relative; min-height: 5.6rem; padding: 0.7rem 1.4rem; margin-bottom: 0.8rem; border-radius: 0.7rem; background: #213250b3; }
+.row.tongue h2 { display: block; margin: 0; font-size: 1.55rem; line-height: 1.85rem; }
+.row.tongue .note { display: block; margin: 0.3rem 0 0; }
+.tongue .track { position: absolute; right: 1.4rem; top: 0.85rem; }
+.tongue.ready::after { content: "\2713"; position: absolute; right: 2rem; top: 1.3rem; font-size: 2.2rem; font-weight: 700; color: var(--accent); }
+.language { display: flex; align-items: center; height: 3.9rem; padding: 0 1.5rem; border-radius: 0.6rem; background: var(--glass); }
+.language h3 { font-size: 1.35rem; line-height: 1; white-space: nowrap; }
+.item.language.focus { background: #fff; color: #0a1220; }
+
+/* The search: the field and its letters at the left, the answers beside. */
+[data-place="search"] .heading { padding: 2.4rem 0 1.1rem; }
+[data-place="search"] .heading h1 { font-size: 3rem; }
+.row.keys { padding-bottom: 0.5rem; }
+.row.keys.input { padding-bottom: 1.1rem; }
+.keys .track { width: 27rem; gap: 0.5rem; }
+.letter { flex: 1; height: 3.5rem; display: flex; align-items: center; justify-content: center; border-radius: 0.5rem; background: var(--card); }
+.letter h3 { font-size: 1.55rem; line-height: 1; }
+.item.letter.focus { background: #fff; color: #0a1220; }
+.field { flex: 1; height: 4.4rem; border-radius: 0.6rem; }
+#request-query { font: 600 1.9rem/1 "Archivo", "SamsungOne", sans-serif; width: 100%; height: 100%; padding: 0 1.3rem; border: 0; border-radius: 0.6rem; background: #dfe8f3; color: #0a1220; caret-color: var(--coral); outline: 0.25rem solid transparent; outline-offset: 0.3rem; }
 #request-query:focus { background: #fff; outline-color: #fff; }
+[data-place="search"] .found, [data-place="search"] .alike, [data-place="search"] #bands > .notice { position: absolute; left: 31rem; width: 55.4rem; top: 6rem; padding-bottom: 0; }
+[data-place="search"] .alike { top: 26rem; }
+[data-place="search"] .found ~ .notice { top: 42rem; }
+.found .track { width: auto; }
+.best { display: flex; flex-direction: column; justify-content: center; width: 100%; min-height: 18.5rem; padding: 1.5rem 2rem; border-radius: 0.8rem; background: var(--card); }
+.best .words { display: flex; flex-direction: column; align-items: flex-start; gap: 0.7rem; }
+.best h3 { font-size: 2.8rem; line-height: 3.1rem; font-weight: 800; font-stretch: 112%; }
+.best h3, .best .summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.best .meta { font-size: 1.4rem; }
+.best .summary { max-width: 45rem; font-size: 1.3rem; line-height: 1.8rem; color: var(--ink); }
+.best .does { display: flex; align-items: center; gap: 1.4rem; margin-top: 0.5rem; }
+.best .then { font-size: 1.3rem; color: var(--dim); }
+.alike .track { gap: 1.2rem; }
+.similar { width: 8.2rem; }
+.similar .art { height: 12.25rem; }
+.similar .art .name { left: 0.6rem; right: 0.6rem; font-size: 1.15rem; line-height: 1.4rem; overflow-wrap: anywhere; }
+.similar p.subtitle { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.item.similar.focus { outline-color: transparent; }
+.similar.focus .art { outline-color: #fff; }
 
 /* The diagnosis page is made to be photographed: one check a line, its
    state as a word in capitals, large. */

@@ -58,6 +58,7 @@ pub fn report(root: &Path, now: u64) -> Option<PackageReport> {
         lists_refreshed_at: lists_refreshed_at(root, format),
         can_apply: false,
         pending_unknown: false,
+        unread: None,
     })
 }
 

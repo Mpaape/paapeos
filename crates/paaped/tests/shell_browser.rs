@@ -580,6 +580,12 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     let shot = |browser: &mut Browser, step: &str| browser.shot(&format!("{size}-{step}"));
     browser.open(&format!("{base}/shell"));
     home(browser);
+    // A browser's session installs the shell's worker (ADR 5).
+    eventually("the service worker", || {
+        let found =
+            browser.eval("navigator.serviceWorker.getRegistration('/').then(found => !!found)");
+        (found == true).then_some(())
+    });
     browser.nothing_went_wrong(&format!("{size}: home"));
     shot(browser, "1-home");
 

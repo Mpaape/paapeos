@@ -39,7 +39,7 @@ use paapeos_core::apps::{
 };
 use paapeos_core::config::AppPlatform;
 use paapeos_core::events::EventKind;
-use paapeos_core::model::{time, AuditEvent, AuditOutcome, Health, Module, Principal};
+use paapeos_core::model::{time, AuditEvent, AuditOutcome, Health, Module, Principal, Role};
 use paapeos_core::ports::{
     AppCall, AppClient, AppRequest, AppStore, AuditLog, Clock, EventSink, ProviderError,
 };
@@ -173,8 +173,10 @@ pub struct Apps {
     visible: Visible,
 }
 
-/// A widget's answer in one language: app, widget, language code.
-type WidgetKey = (AppId, LocalId, String);
+/// A widget's answer in one language to one caller: app, widget, language
+/// code, and who asked. The app is told who asks (ADR 14) and may answer with
+/// that person's own things, so what it answered one is not shown to another.
+type WidgetKey = (AppId, LocalId, String, Option<(String, Role)>);
 /// Widgets' answers, each with when it expires.
 type Answers = HashMap<WidgetKey, (Instant, Vec<Block>)>;
 
@@ -1260,7 +1262,7 @@ impl Apps {
 
     /// Drops what is remembered of an app's answers.
     fn forget(&self, id: &AppId) {
-        lock(&self.screens).retain(|(app, _, _), _| app != id);
+        lock(&self.screens).retain(|(app, ..), _| app != id);
         lock(&self.due).remove(id);
     }
 
@@ -1468,7 +1470,8 @@ impl Apps {
             })
     }
 
-    /// The cleaned blocks of one widget, reused for its `refresh_seconds`.
+    /// The cleaned blocks of one widget, reused for its `refresh_seconds` by
+    /// who asked for them.
     async fn widget_blocks(
         &self,
         record: &AppRecord,
@@ -1479,6 +1482,7 @@ impl Apps {
             record.app.id().clone(),
             widget.id.clone(),
             tx.lang.code().to_string(),
+            tx.caller.map(|caller| (caller.name.clone(), caller.role)),
         );
         if let Some((until, blocks)) = lock(&self.screens).get(&key) {
             if *until > Instant::now() {
@@ -1864,7 +1868,7 @@ impl Apps {
             Err(error) => (AuditOutcome::Failed(clean_to(error.message(), 300)), None),
         };
         let event = self.done(actor, &audit_name, &target, outcome).await?;
-        lock(&self.screens).retain(|(app, _, _), _| app != record.app.id());
+        lock(&self.screens).retain(|(app, ..), _| app != record.app.id());
         Ok(ActionDone { event, message })
     }
 

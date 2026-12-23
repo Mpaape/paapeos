@@ -18,7 +18,11 @@ pub(super) async fn load(shown: u32, server: &str, credential: Option<&str>) -> 
             });
             return true;
         }
-        Err(_) => return false,
+        Err(_) => {
+            // The bar still says whether there are games.
+            games::look(server, credential).await;
+            return false;
+        }
     };
     let bands = catalog::home(&home, tr);
     let returning = with(|app| {
@@ -31,6 +35,10 @@ pub(super) async fn load(shown: u32, server: &str, credential: Option<&str>) -> 
         return true;
     };
     if bands.is_empty() {
+        // The bar still says whether requests can be followed, and whether
+        // there are games.
+        follow::home_row(shown, server, credential).await;
+        games::look(server, credential).await;
         return false;
     }
     // The first time, what is known is drawn at once. Later the screen
@@ -38,9 +46,14 @@ pub(super) async fn load(shown: u32, server: &str, credential: Option<&str>) -> 
     if !returning {
         draw(shown, bands.clone(), None);
     }
-    let asked = follow::home_row(server, credential).await;
+    let offered = (follow::offered(), games::offered());
+    let asked = follow::home_row(shown, server, credential).await;
     let playing = games::home_row(server, credential).await;
-    if returning || asked.is_some() || playing.is_some() {
+    if returning
+        || asked.is_some()
+        || playing.is_some()
+        || offered != (follow::offered(), games::offered())
+    {
         let mut bands = bands;
         bands.extend(playing);
         let at = asked.map(|row| {
@@ -50,6 +63,11 @@ pub(super) async fn load(shown: u32, server: &str, credential: Option<&str>) -> 
         });
         draw(shown, bands, at.filter(|_| !returning));
     }
+    with(|app| {
+        if app.shown == shown {
+            follow::announce(app);
+        }
+    });
     true
 }
 

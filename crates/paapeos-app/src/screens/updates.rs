@@ -13,7 +13,7 @@ use paapeos_core::updates::index::{EntryKind, Fit, Offer, Offers, PROJECT};
 use paapeos_core::updates::policy::When;
 use paapeos_core::updates::run::{Run, RunState};
 use paapeos_core::updates::view::{EntryView, IndexView, ItemStatus, Overview, Refusal};
-use paapeos_core::updates::{Coverage, Installed, ItemKind, Severity, Trust};
+use paapeos_core::updates::{Coverage, Installed, ItemKind, Severity, Trust, SCOPE_LIBRARIES};
 use serde_json::{json, Value};
 
 /// What to write to turn updates on, read-only.
@@ -94,6 +94,9 @@ fn worst(status: &ItemStatus) -> Option<Severity> {
 
 fn coverage_text(tx: &Texts<'_>, coverage: &Coverage) -> String {
     match coverage {
+        Coverage::Checked { scope, .. } if scope == SCOPE_LIBRARIES => {
+            tx.t("updates.coverage.checked_libraries")
+        }
         Coverage::Checked { .. } => tx.t("updates.coverage.checked"),
         Coverage::NotChecked => tx.t("updates.coverage.not_checked"),
         Coverage::Unsupported { .. } => tx.t("updates.coverage.unsupported"),
@@ -1007,11 +1010,15 @@ pub fn item(
         rows: changes,
     });
     match (&status.coverage, status.advisories.is_empty()) {
-        (Coverage::Checked { .. }, true) => blocks.push(Block::Notice {
+        (Coverage::Checked { scope, .. }, true) => blocks.push(Block::Notice {
             title: tx.t("updates.advisories"),
             tone: Tone::Good,
             text: tx.t("updates.none_found"),
-            detail: Some(tx.t("updates.os_only")),
+            detail: Some(tx.t(if scope == SCOPE_LIBRARIES {
+                "updates.read_libraries"
+            } else {
+                "updates.os_only"
+            })),
             code: None,
         }),
         (coverage, true) => blocks.push(Block::Notice {

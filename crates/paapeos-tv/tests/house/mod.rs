@@ -159,6 +159,70 @@ fn episodes(season: u32) -> Vec<Value> {
         .collect()
 }
 
+/// What was asked for, followed: the film comes down, then it is there.
+pub fn followed(arrived: bool) -> String {
+    let asked = |id: &str, title: &str, state: &str| {
+        json!({"id": format!("asks/{id}"), "source": "asks", "kind": "movie", "title": title,
+               "year": "2021", "state": state, "percent": null, "eta_secs": null,
+               "reason": null, "detail": null, "asked_by": "ana",
+               "asked_at": "2026-12-20T18:00:00Z", "tmdb": null, "tvdb": null, "open": null})
+    };
+    let mut film = asked("1", "Quilômetro 94", "downloading");
+    if arrived {
+        film["state"] = json!("available");
+        film["open"] = json!({"source": "films", "item": "km94"});
+    } else {
+        film["percent"] = json!(37);
+        film["eta_secs"] = json!(1260);
+    }
+    let mut stuck = asked("2", "Baía Escura", "stuck");
+    stuck["reason"] = json!("stalled");
+    stuck["detail"] = json!("The download has no peers.");
+    let searching = asked("3", "O Correio das Nuvens", "searching");
+    json!({"can_request": true, "items": [film, stuck, searching], "errors": []}).to_string()
+}
+
+/// The page of the episode to watch next, with the ids of its series.
+pub fn episode() -> String {
+    let mut title = episodes(2)[4].clone();
+    title["ids"] = json!({"tvdb": 12345});
+    json!({"title": title, "children": []}).to_string()
+}
+
+/// What the subtitle manager says of that episode: without Portuguese until
+/// it was asked for.
+pub fn subtitles(found: bool) -> String {
+    let language =
+        |code: &str, name: &str| json!({"code": code, "name": name, "forced": false, "hi": false});
+    let asks = if found {
+        json!([{"code": "pt", "state": "found"}])
+    } else {
+        json!([])
+    };
+    json!({"sources": [{"id": "subs", "name": "Subtitles", "known": true,
+        "has": [language("en", "English")], "missing": [language("pt", "Portuguese")],
+        "asks": asks, "can_ask": true, "error": null}]})
+    .to_string()
+}
+
+/// What a search for a title answers.
+pub fn search() -> String {
+    let entry = |id: u64, title: &str, state: &str| {
+        json!({"id": id, "kind": "tv", "title": title, "year": "2026", "state": state,
+               "summary": "Letters that fall from the sky, and somebody who delivers them."})
+    };
+    json!({"can_request": true, "sources": [{"id": "asks", "name": "Requests", "url": null,
+    "error": null, "items": [
+        entry(1, "O Correio das Nuvens", "missing"),
+        entry(2, "A Raposa e o Relógio", "available"),
+        entry(3, "Vale do Eco", "available"),
+        entry(4, "Três Luas de Vidro", "requested"),
+        entry(5, "Relâmpago em Agosto", "partial"),
+        entry(6, "Satélite 12", "missing"),
+    ]}]})
+    .to_string()
+}
+
 /// The pictures asked for, as the server gives them: together, as text.
 fn pictures(query: &str) -> Value {
     let value = |name: &str| {
@@ -181,4 +245,111 @@ fn pictures(query: &str) -> Value {
         }
     }
     json!({"pictures": found, "missing": missing})
+}
+
+/// The covers of the games, by their number in the library: the drawings of
+/// the house's films.
+const COVERS: [(&str, &str); 4] = [
+    ("1", "satelite"),
+    ("2", "nuvens"),
+    ("3", "farol"),
+    ("4", "trem"),
+];
+
+/// A game as a poster of the server's screens, with its cover.
+fn game(title: &str, id: u32) -> Value {
+    json!({"title": title, "eyebrow": "Game Boy", "lines": [], "meters": [],
+           "url": format!("https://games.example.org/rom/{id}"),
+           "image": format!("/api/v1/games/library/{id}/cover")})
+}
+
+fn shelf(games: &[Value]) -> Value {
+    json!({"module": "apps", "title": "Game library", "blocks": [
+        {"type": "cards", "title": "", "style": "poster", "cards": games}
+    ]})
+}
+
+/// One row of the table of gaming computers, as the server writes it.
+fn computer(id: &str, name: &str, health: &str, state: &str, wake: bool) -> Value {
+    let wake = if wake {
+        json!({"type": "command", "label": "Wake", "command":
+               {"action": "call", "id": "gaming_wake", "arguments": {"computer": id}}})
+    } else {
+        json!({"type": "empty"})
+    };
+    json!([
+        {"type": "text", "text": name},
+        {"type": "status", "health": health, "label": state},
+        {"type": "link", "text": "Play", "url": format!("/games/computers/{id}/play")},
+        wake,
+    ])
+}
+
+/// What the server of a house with games answers about them, its
+/// computers and the applications' screen; `None` for the rest.
+pub fn games(path: &str) -> Option<String> {
+    let (route, query) = path.split_once('?').unwrap_or((path, ""));
+    let answer = match route.strip_prefix("/api/v1/")? {
+        "games/ui" => json!({"module": "apps", "title": "Games", "blocks": [
+            {"type": "cards", "title": "Added lately", "style": "poster",
+             "cards": [game("Echo Dungeon", 4)]},
+            {"type": "table", "title": "Gaming computers",
+             "columns": [{"label": "Computer", "numeric": false}], "rows": [
+                computer("tower", "Living room computer", "unknown", "Off", true),
+                computer("attic", "Attic computer", "unknown", "Off", false),
+                computer("den", "Game server", "up", "Free", false),
+                computer("cellar", "Cellar computer", "degraded", "Waking", false),
+            ]},
+        ]}),
+        "games/library/ui" if query.starts_with("favourites=true") => {
+            shelf(&[game("Glass Castle", 1)])
+        }
+        "games/library/ui" => shelf(&[
+            game("Glass Castle", 1),
+            game("Super Yard", 2),
+            game("Orbit 7", 3),
+            game("Echo Dungeon", 4),
+        ]),
+        "games/library/covers" => {
+            let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/house");
+            let asked = query.strip_prefix("ids=").unwrap_or_default();
+            let found: Vec<Value> = asked
+                .split(',')
+                .filter_map(|id| {
+                    let (_, drawing) = COVERS.iter().find(|(known, _)| *known == id)?;
+                    let bytes = std::fs::read(here.join(format!("{drawing}.poster.webp"))).ok()?;
+                    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                    Some(json!({"item": id, "type": "image/webp", "data": data}))
+                })
+                .collect();
+            json!({"pictures": found, "missing": []})
+        }
+        "games/computers" => json!({"computers": [{
+            "id": "tower", "name": "Living room computer", "address": "192.0.2.40:47989",
+            "program": "Client", "apps": [], "may_wake": true, "waking": false,
+            "state": {"state": "ready", "data": {"status": "free", "client_id": "host-1"}},
+        }, {
+            "id": "cellar", "name": "Cellar computer", "address": "192.0.2.41:47989",
+            "program": "Client", "apps": [], "may_wake": false, "waking": true,
+            "state": {"state": "ready", "data": {"status": "off", "client_id": null}},
+        }]}),
+        "actions/gaming_wake" => json!({"operation": operation("running"), "replayed": false}),
+        "operations/op-0000000000000001" => operation("succeeded"),
+        "services" => json!([{"id": "videos", "name": "Videos", "adapter": "videos",
+            "capabilities": ["video-links"], "modules": ["media"], "url": null,
+            "runs_on": null, "health": "unknown"}]),
+        "ui/apps" => json!({"module": "apps", "title": "Apps", "blocks": [
+            {"type": "cards", "title": "Followed", "style": "panel", "cards": [
+                {"title": "A talk", "lines": [], "meters": [],
+                 "url": "https://videos.example.org/watch/1"},
+            ]},
+        ]}),
+        _ => return None,
+    };
+    Some(answer.to_string())
+}
+
+fn operation(state: &str) -> Value {
+    json!({"id": "op-0000000000000001", "action": "gaming_wake", "actor": "tv",
+           "state": state, "created_unix": 1, "updated_unix": 1})
 }

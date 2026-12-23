@@ -194,6 +194,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/games/library` | `paapeos games` | Gap | the tab shows the games section; searching is the command |
 | `GET` | `/api/v1/games/library/ui` | `paapeos games` | Gap | the tab shows the games section; searching is the command |
 | `GET` | `/api/v1/games/{service}/{id}/cover` | — | Gap | a terminal draws no images; the games screens of a browser do |
+| `GET` | `/api/v1/games/{service}/covers` | — | Gap | a terminal draws no images; a television asks for them in groups |
 | `GET` | `/api/v1/files` | `paapeos files` | TUI | tab **files** |
 | `GET` | `/api/v1/files/ui` | `paapeos files` | TUI | tab **files** |
 | `GET` | `/api/v1/files/search` | `paapeos files find` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
@@ -271,6 +272,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/healthz` | `paapeos ping` | TUI | header |
 | `GET` | `/assets/{file}` | — | Gap | the web interface's files |
 | `GET` | `/api/v1/media/requests/search` | — | Gap | the television request screen |
+| `GET` | `/api/v1/media/requests` | — | Gap | the television request screen |
+| `GET` | `/api/v1/media/search` | — | Gap | the television search screen |
 | `POST` | `/api/v1/media/requests/{source}` | — | Gap | the television request screen |
 | `GET` | `/api/v1/media/catalog` | — | Gap | the television catalogue and native media decoder |
 | `GET` | `/api/v1/media/home` | — | Gap | the television catalogue and native media decoder |

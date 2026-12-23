@@ -87,6 +87,29 @@ pub enum Shape {
     Episode,
     /// A season of the series shown: words, the chosen one underlined.
     Season,
+    /// A game of a shelf: its cover, large, and no words under it.
+    Game,
+    /// A place to play: a computer, its name and its state.
+    Computer,
+    /// A request, as a card as wide as the screen; with nothing in it, the
+    /// name of the place and what is going on.
+    Request,
+    /// What is said of the subtitles of a title, over their cards.
+    Subtitles,
+    /// A subtitle that is not there, with what can be done about it.
+    Language,
+    /// A subtitle that is there.
+    Ready,
+    /// The field of the search.
+    Field,
+    /// Letters of the search's keyboard.
+    Letters,
+    /// Its keys with a word.
+    Words,
+    /// The best answer of a search, large.
+    Best,
+    /// The other answers, each with where it stands.
+    Similar,
 }
 
 impl Shape {
@@ -146,6 +169,28 @@ pub struct Item {
     /// Whether it is the one in use in its row (the season shown, the
     /// episode to watch next). Focus enters the row there.
     pub here: bool,
+    /// What the card of a request, or of the best answer of a search, shows
+    /// beside those.
+    pub standing: Option<Box<Standing>>,
+}
+
+/// What a card says beside a tile's own words.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Standing {
+    /// What it is, under the title.
+    pub meta: String,
+    /// Whether it needs a person.
+    pub needs: bool,
+    /// The time left, or a note beside the button.
+    pub time: Option<String>,
+    /// How far along the steps it is.
+    pub step: Option<usize>,
+    /// The names of the steps.
+    pub names: Vec<String>,
+    /// What the button of the card says.
+    pub button: Option<String>,
+    /// Whether it is the card shown large.
+    pub large: bool,
 }
 
 /// Where a thing leads when it is opened.
@@ -190,6 +235,21 @@ pub enum Leads {
     Back,
     /// A control on the player.
     Playback(crate::media::Control),
+    /// A gaming computer or a game of a library.
+    Play(crate::games::Play),
+    /// Ask a subtitle manager for a language.
+    Subtitle {
+        /// The manager's identifier.
+        source: String,
+        /// The language's code.
+        language: String,
+    },
+    /// Write a letter in the search.
+    Type(char),
+    /// Take the last letter of the search away.
+    Erase,
+    /// Empty the search.
+    Clear,
     /// Nowhere: it is only read.
     #[default]
     Nowhere,
@@ -327,6 +387,7 @@ fn card(card: &Card) -> Item {
             .map(|status| (status.health, status.label.clone())),
         footer: card.footer.clone(),
         leads: card_leads(card),
+        picture: card.own_image().and_then(crate::games::cover),
         ..Item::default()
     }
 }
