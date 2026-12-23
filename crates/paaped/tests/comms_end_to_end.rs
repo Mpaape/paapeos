@@ -482,6 +482,8 @@ struct House {
     /// How many times the site was asked how it is: once a sample.
     asked: AtomicUsize,
     metrics_down: AtomicBool,
+    /// The metrics server is there, and answers no query.
+    queries_fail: AtomicBool,
     disk_failing: AtomicBool,
 }
 
@@ -529,7 +531,12 @@ async fn query(
         "status": "success",
         "data": { "resultType": "vector", "result": result },
     });
-    (status(&house.metrics_down), axum::Json(answer))
+    let away = if house.queries_fail.load(Ordering::SeqCst) {
+        StatusCode::SERVICE_UNAVAILABLE
+    } else {
+        status(&house.metrics_down)
+    };
+    (away, axum::Json(answer))
 }
 
 impl House {
@@ -699,13 +706,14 @@ to = ["operator", "viewer"]
     delivered(3).await;
     assert_eq!(sent(&receiver), expected);
 
-    // The server restarts with both still so, and the metrics do not
-    // answer: nothing is told again, and nothing is over.
+    // The server restarts with both still so, and the metrics answer no
+    // query: nothing is told again, and nothing is over.
     lab.kill().await;
-    house.metrics_down.store(true, Ordering::SeqCst);
+    house.queries_fail.store(true, Ordering::SeqCst);
     lab.restart().await;
-    house.sampled(1).await;
-    house.metrics_down.store(false, Ordering::SeqCst);
+    house.sampled(2).await;
+    assert_eq!(changes(&lab.operator).await, begun);
+    house.queries_fail.store(false, Ordering::SeqCst);
     house.sampled(2).await;
     assert_eq!(changes(&lab.operator).await, begun);
     assert_eq!(sent(&receiver), expected);
