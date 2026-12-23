@@ -69,7 +69,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (Rust API):** `Providers` has the list `renewers`, `Certificates` has `renewals` and `profile`, `SecurityPart` has `renewals` and `profile_signer`, and `exposure::Settings` has `profile_certificate` and `profile_key`.
 - **Breaking (Rust API):** `paapeos_provenance::check`, `check_with` and `workflow_identity` take a `Tag` instead of a version.
 - **Breaking (Rust API):** `Report` of `paapeos_core::failure` has `ended`, and `Screen` and `Message` of `paapeos_desktop::page` have the pages of a failure and of a report.
-- **Breaking (Rust API):** `Providers` has the list `renewers`, `Certificates` has `renewals`, and `SecurityPart` has `renewals`.
 - **Breaking (Rust API):** `Service::may_act_on_network` and `Service::may_change_reach` take the service asked about ([#111](https://github.com/Mpaape/paapeos/issues/111)).
 - **Breaking (Rust API):** `Wait` of `paapeos_app::media_watch` has `confirm` in the place of `settle`, `WatchReason` has `Unconfirmed` and `Playing` has `product`.
 - A credential of somebody known only through single sign-on, not a person of the house, now lasts at most 30 days, whatever was asked, and their next sign-in extends it: the server cannot see when the identity provider lets them go ([#51](https://github.com/Mpaape/paapeos/issues/51), [ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)). Credentials issued before are unchanged.
