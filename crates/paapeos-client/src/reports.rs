@@ -274,8 +274,9 @@ pub fn about(sentence: &str, service: &str) -> String {
 /// the environment. What the program did on a panic it still does, so the
 /// usual message reaches a terminal.
 ///
-/// Call it once, as the program starts. Without a directory to write in it
-/// does nothing.
+/// Call it once, as the program starts, on the thread the program ends with:
+/// a panic on another one stops a task and not the program, unless it was
+/// built to abort. Without a directory to write in it does nothing.
 pub fn watch(shelf: &Shelf, app: &App, trail: &Trail) {
     if private_directory(&shelf.0).is_err() {
         return;
@@ -300,10 +301,12 @@ pub fn watch(shelf: &Shelf, app: &App, trail: &Trail) {
     let path = shelf.0.join(Why::Ended.file());
     let trail = trail.clone();
     let written = AtomicBool::new(false);
+    let program = std::thread::current().id();
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {
+        let ends = cfg!(panic = "abort") || std::thread::current().id() == program;
         // The first panic is the cause; what follows it is not.
-        if !written.swap(true, Ordering::SeqCst) {
+        if ends && !written.swap(true, Ordering::SeqCst) {
             let mut note = [0_u8; ENDED_MAX];
             let mut rest = &mut note[..];
             let site = panic.location().map(|at| (at.file(), at.line()));

@@ -220,6 +220,33 @@ fn a_report_nobody_answered_is_offered_at_the_next_start_until_it_is_dismissed()
 }
 
 #[test]
+fn a_report_kept_in_the_place_of_another_is_not_lost_with_it() {
+    let (mut first, directory) = desk("two");
+    first.failed(&of(Client::Desktop, FailureKind::Inside, Some(500)));
+    first.ask().unwrap();
+    first.send("the older").unwrap();
+    let away = || Err(ClientError::Unreachable("refused".into()));
+    first.answered(away()).unwrap();
+    let ended = App::new(Client::Desktop, "0.14.0", "windows").report(
+        "shell",
+        "D-APP-000".into(),
+        &Trail::default(),
+    );
+    let ended = serde_json::to_vec(&ended).unwrap();
+    std::fs::write(directory.join("ended.json"), ended).unwrap();
+
+    let mut next = again(&directory);
+    assert_eq!(next.offer().unwrap().kept, Some(Why::Ended));
+    next.send("").unwrap();
+    assert_eq!(next.answered(away()).unwrap().state, Sending::Kept);
+    next.close(false);
+    assert!(next.offer().is_none(), "the older one is gone");
+    let kept = again(&directory).offer().unwrap();
+    assert_eq!(kept.report.code, "D-APP-000");
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn a_report_the_server_refuses_for_good_says_why_and_does_not_wait() {
     let (mut desk, directory) = desk("refused");
     desk.failed(&of(Client::Desktop, FailureKind::Inside, Some(500)));

@@ -378,6 +378,9 @@ impl Desk {
             Err(error) if passes(&error) => {
                 match shelf.map(|shelf| shelf.keep(&sheet.report)) {
                     Some(Ok(())) => {
+                        // It took the place of another one that was not sent:
+                        // answering that one now would remove this.
+                        self.waiting.retain(|(why, _)| *why != Why::Unsent);
                         // It waits as one that was not sent, with the note.
                         discard(sheet.kept.filter(|why| *why == Why::Ended));
                         Sending::Kept

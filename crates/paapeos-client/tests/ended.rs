@@ -24,6 +24,34 @@ fn the_program_that_ends() {
 }
 
 #[test]
+fn the_program_that_goes_on() {
+    let Some(directory) = std::env::var_os(DIRECTORY) else {
+        return;
+    };
+    let app = App::new(Client::Desktop, "0.14.0", "windows");
+    let shelf = Shelf::new(PathBuf::from(directory));
+    watch(&shelf, &app, &Trail::default());
+    let task = std::thread::spawn(|| panic!("only this task"));
+    assert!(task.join().is_err());
+}
+
+#[test]
+fn a_task_that_panics_is_not_taken_for_the_end_of_the_program() {
+    let directory = std::env::temp_dir().join(format!("paapeos-goes-on-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    let program = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "the_program_that_goes_on", "--nocapture"])
+        .env(DIRECTORY, &directory)
+        .output()
+        .unwrap();
+    assert!(program.status.success(), "{program:?}");
+    let said = String::from_utf8_lossy(&program.stderr);
+    assert!(said.contains("only this task"), "{said}");
+    assert!(Shelf::new(directory.clone()).waiting().is_empty());
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn a_program_that_panics_leaves_a_report_that_dismissing_removes() {
     let directory = std::env::temp_dir().join(format!("paapeos-ended-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);

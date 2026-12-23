@@ -96,7 +96,8 @@ sends it only through `paapeos report`.
   operators' page; the television's screen, the pages of the desktop and the
   phone, the terminal's messages and the reports of panics came after it.
 - A crash that is not a panic of Rust (the system's web view, a signal, the
-  system ending the application for memory) leaves nothing.
+  system ending the application for memory) leaves nothing. Nor does a panic
+  that stops a task in the background while the program goes on.
 - Two applications that see the same failure have codes with different first
   letters, so they are two lines, one for each application.
 
