@@ -864,7 +864,7 @@ impl Service {
                 Ok(done(result))
             }
             id if id.starts_with("app_") => {
-                let Some(apps) = self.installed_apps() else {
+                let Some(apps) = self.apps_changed_by(asker) else {
                     return Err(off("[app_platform] enabled", "installing apps").into());
                 };
                 let result = match id {
@@ -948,7 +948,7 @@ impl Service {
                     .map_err(|error| ErrorBody::new(ErrorKind::Unavailable, error.to_string()))?;
                 Ok(done(json!({ "marked": marked })))
             }
-            id if is_settings(id) => self.run_settings_call(actor, id, &arguments).await,
+            id if is_settings(id) => self.run_settings_call(asker, actor, id, &arguments).await,
             PEOPLE_END_SESSION | PEOPLE_REVOKE => {
                 self.run_people(actor, &spec.id, &arguments).await
             }
@@ -1387,7 +1387,7 @@ impl Service {
         arguments: Map<String, Value>,
     ) -> Result<DryRun, ErrorBody> {
         match spec.id.as_str() {
-            id if is_settings(id) => self.settings_dry_run(actor, id, &arguments).await,
+            id if is_settings(id) => self.settings_dry_run(asker, actor, id, &arguments).await,
             EXPOSURE_APPLY => self.exposure_dry_run(actor, &arguments).await,
             MEDIA_WATCH => {
                 let (source, request) = read::<WatchArguments>(&arguments)?.parts();

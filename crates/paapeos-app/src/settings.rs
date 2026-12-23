@@ -20,6 +20,7 @@
 //! Saves are serialised, so the comparison and the write cannot
 //! interleave; one process opens the store.
 
+use crate::Service;
 use paapeos_core::access::{AccessPolicy, Grant, Level, Resource, Rule, Subject};
 use paapeos_core::async_trait;
 use paapeos_core::comms::Route;
@@ -35,7 +36,7 @@ use paapeos_core::settings::{
     Refusal, SectionLayout, ServiceChange, ServiceRequest, Version, HISTORY_KEPT,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
@@ -523,13 +524,13 @@ fn person_refusal(field: &str, message: impl Into<String>) -> SettingsError {
 }
 
 /// The person a service `actor` adds is private to (ADR 49): the one named,
-/// or whoever adds it. `None` when the file already has a rule (`key`) for
-/// it. A program must say whose it is.
+/// or whoever adds it. `None` when it is `ruled`: it has a rule already. A
+/// program must say whose it is.
 fn first_user(
     actor: &Principal,
     named: Option<&str>,
     merged: &toml::Table,
-    key: &str,
+    ruled: bool,
 ) -> Result<Option<String>, SettingsError> {
     if let Some(name) = named {
         let roster = Roster::from_table(merged).map_err(SettingsError::Invalid)?;
@@ -541,7 +542,7 @@ fn first_user(
         }
         return Ok(Some(name.to_string()));
     }
-    if rule_in(merged, key).is_some() {
+    if ruled {
         return Ok(None);
     }
     match crate::audit::current().and_then(|context| context.kind) {
@@ -672,19 +673,38 @@ impl Settings {
         Ok(())
     }
 
-    /// Makes the change `edit` for `actor`, on top of `expected`, the
-    /// version the caller read. A dry run checks and builds everything,
-    /// tries the service when the change is one, and writes nothing.
-    ///
-    /// # Errors
-    ///
-    /// A [`SettingsError`]; nothing is written or applied then.
-    pub async fn save(
+    /// [`save_seeing`](Self::save_seeing) everything.
+    #[cfg(test)]
+    async fn save(
         &self,
         actor: &Principal,
         expected: u64,
         edit: Edit,
         dry_run: bool,
+    ) -> Result<Saved, SettingsError> {
+        let whole = Service::new(Default::default(), Vec::new(), std::time::Duration::ZERO);
+        self.save_seeing(actor, expected, edit, dry_run, &whole)
+            .await
+    }
+
+    /// Makes the change `edit` for `actor`, on top of `expected`, the
+    /// version the caller read. A dry run checks and builds everything,
+    /// tries the service when the change is one, and writes nothing.
+    ///
+    /// `seen` is the service as they see it, the whole one for who
+    /// administers the server (ADR 49): what is hidden from them is not
+    /// changed, and answers as what is not there.
+    ///
+    /// # Errors
+    ///
+    /// A [`SettingsError`]; nothing is written or applied then.
+    pub(crate) async fn save_seeing(
+        &self,
+        actor: &Principal,
+        expected: u64,
+        edit: Edit,
+        dry_run: bool,
+        seen: &Service,
     ) -> Result<Saved, SettingsError> {
         self.may_change(actor)?;
         let _saving = self.saving.lock().await;
@@ -700,7 +720,14 @@ impl Settings {
             _ => None,
         };
         let overlay = self
-            .edited(actor, &current.overlay, &before, edit, current.version + 1)
+            .edited(
+                actor,
+                &current.overlay,
+                &before,
+                edit,
+                current.version + 1,
+                seen,
+            )
             .await?;
         let after = merge(&self.file, &overlay).map_err(SettingsError::Invalid)?;
         let changed = changes(&before, &after);
@@ -739,7 +766,10 @@ impl Settings {
             .apply
             .prepare(&after)
             .await
-            .map_err(SettingsError::Invalid)?;
+            // It may be about a service they were not told of.
+            .map_err(|why| {
+                SettingsError::Invalid(seen.cut_reason(Some(why)).unwrap_or_default())
+            })?;
         let notes = prepared.notes();
         if dry_run {
             let probe = match probe_id {
@@ -846,8 +876,10 @@ impl Settings {
         merged: &toml::Table,
         edit: Edit,
         version: u64,
+        seen: &Service,
     ) -> Result<Overlay, SettingsError> {
         let mut next = overlay.clone();
+        let there = |id: &str| seen.finds_setting(&service_key(id));
         let check_id = |id: &str| {
             if settings::known_key(&service_key(id)) {
                 Ok(())
@@ -861,15 +893,26 @@ impl Settings {
         match edit {
             Edit::Service(request) => {
                 check_id(&request.id)?;
+                let there = there(&request.id);
+                let from_file = service_in(&self.file, &request.id).filter(|_| there);
                 let current = service_in(merged, &request.id)
                     .or_else(|| overlay.services.get(&request.id)?.entry.clone())
-                    .or_else(|| service_in(&self.file, &request.id));
+                    .filter(|_| there)
+                    .or_else(|| from_file.clone());
                 let entry = request.entry(current.as_ref())?;
-                let from_file = service_in(&self.file, &request.id);
                 check_files(&entry, from_file.as_ref(), &self.policy, &resolve)?;
                 if current.is_none() {
                     let key = access_key("services", &request.id);
-                    let person = first_user(actor, request.private_to.as_deref(), merged, &key)?;
+                    let ruled = there && rule_in(merged, &key).is_some();
+                    let person = first_user(actor, request.private_to.as_deref(), merged, ruled)?;
+                    // Only now, when a new one would have been added: until
+                    // here it is refused in the same words.
+                    if !there {
+                        return Err(SettingsError::NotFound(format!(
+                            "no service \"{}\"",
+                            request.id
+                        )));
+                    }
                     if let Some(person) = person {
                         next.access.insert(key, Rule::private(&person));
                     }
@@ -884,8 +927,9 @@ impl Settings {
             }
             Edit::Disable { id, disabled } => {
                 check_id(&id)?;
-                let known = service_in(&self.file, &id).is_some()
-                    || overlay.services.get(&id).is_some_and(|c| c.entry.is_some());
+                let known = there(&id)
+                    && (service_in(&self.file, &id).is_some()
+                        || overlay.services.get(&id).is_some_and(|c| c.entry.is_some()));
                 if !known {
                     return Err(SettingsError::NotFound(format!("no service \"{id}\"")));
                 }
@@ -897,13 +941,13 @@ impl Settings {
             }
             Edit::Remove { id } => {
                 check_id(&id)?;
-                if service_in(&self.file, &id).is_some() {
+                if there(&id) && service_in(&self.file, &id).is_some() {
                     return Err(SettingsError::Refused(Refusal {
                         field: "id".into(),
                         message: "it is declared in the file: disable it instead, or take it out of the file".into(),
                     }));
                 }
-                if next.services.remove(&id).is_none() {
+                if !there(&id) || next.services.remove(&id).is_none() {
                     return Err(SettingsError::NotFound(format!(
                         "no service \"{id}\" was added here"
                     )));
@@ -916,7 +960,7 @@ impl Settings {
                         "\"{key}\" is not a key that can be changed here"
                     )));
                 }
-                if !overlay.sets(&key) {
+                if !seen.finds_setting(&key) || !overlay.sets(&key) {
                     return Err(SettingsError::Invalid(format!(
                         "{key} already has the file's value"
                     )));
@@ -1154,6 +1198,7 @@ impl Settings {
                 }
                 check_id(&service)?;
                 let current = service_in(merged, &service)
+                    .filter(|_| there(&service))
                     .ok_or_else(|| SettingsError::NotFound(format!("no service \"{service}\"")))?;
                 let mut options = current.options.clone();
                 match (how, linked) {
@@ -1216,9 +1261,74 @@ impl Settings {
                     }
                 }
                 self.keep_generations(&mut next, merged, version)?;
+                self.keep_hidden(&mut next, overlay, merged, seen)?;
             }
         }
         Ok(next)
+    }
+
+    /// After going back to an older version: what is hidden from who asked
+    /// (`seen` is what they see) stays as it is `now`, and what is gone and
+    /// had a rule then does not come back, since that rule may have hidden
+    /// it from them. Who sees everything puts everything back.
+    fn keep_hidden(
+        &self,
+        next: &mut Overlay,
+        now: &Overlay,
+        merged: &toml::Table,
+        seen: &Service,
+    ) -> Result<(), SettingsError> {
+        if !seen.is_a_view() {
+            return Ok(());
+        }
+        let gone = |id: &str| {
+            service_in(merged, id).is_none()
+                && !now.services.contains_key(id)
+                && service_in(&self.file, id).is_none()
+        };
+        let then = merge(&self.file, next).map_err(SettingsError::Invalid)?;
+        let kept = |id: &str| {
+            let key = access_key("services", id);
+            !seen.finds_setting(&service_key(id)) || (gone(id) && rule_in(&then, &key).is_some())
+        };
+        let ids: BTreeSet<String> = next
+            .services
+            .keys()
+            .chain(now.services.keys())
+            .cloned()
+            .collect();
+        for id in ids.into_iter().filter(|id| kept(id)) {
+            match now.services.get(&id) {
+                Some(change) => next.services.insert(id, change.clone()),
+                None => next.services.remove(&id),
+            };
+        }
+        let keys: BTreeSet<String> = next
+            .access
+            .keys()
+            .chain(now.access.keys())
+            .cloned()
+            .collect();
+        for key in keys {
+            let service = key.strip_prefix("access.services.");
+            if seen.finds_setting(&key) && !service.is_some_and(kept) {
+                continue;
+            }
+            match now.access.get(&key) {
+                Some(rule) => next.access.insert(key, rule.clone()),
+                None => next.access.remove(&key),
+            };
+        }
+        // Who went out with the older version leaves these rules too.
+        let after = merge(&self.file, next).map_err(SettingsError::Invalid)?;
+        let after = Roster::from_table(&after).map_err(SettingsError::Invalid)?;
+        let before = Roster::from_table(merged).map_err(SettingsError::Invalid)?;
+        for person in before.people() {
+            if after.get(&person.name).is_none() {
+                next.forget_grants(&person.name);
+            }
+        }
+        Ok(())
     }
 
     /// Whether `name` is one the identity provider's people sign in with.

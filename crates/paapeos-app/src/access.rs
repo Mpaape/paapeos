@@ -19,6 +19,7 @@
 //! says about it: an alert, a workload or a machine may carry the name of a
 //! service the reader does not see (`docs/explanation/security.md`).
 
+use crate::apps::Apps;
 use crate::{Cached, Caches, Providers, Service, DNS_TTL, PROBE_TTL};
 use futures::future::BoxFuture;
 use paapeos_core::access::{link_slug, AccessPolicy, Grant, Level, Resource, Rule, Subject};
@@ -386,6 +387,14 @@ impl View {
     }
 }
 
+/// Whether `asker` administers the server, and with it what they may not see
+/// (ADR 49): an operator, in person or with a client they use. An agent or an
+/// app that changes settings does not.
+fn administers(asker: &Asker) -> bool {
+    asker.principal().is_some_and(|who| who.role.may_act())
+        && matches!(asker.kind, Some(ActorKind::Person | ActorKind::Client))
+}
+
 impl Service {
     /// The rules of `[access]`. Without them the role decides.
     #[must_use]
@@ -547,6 +556,11 @@ impl Service {
         }
     }
 
+    /// Whether this service was cut for its caller.
+    pub(crate) fn is_a_view(&self) -> bool {
+        self.view.is_some()
+    }
+
     pub(crate) fn whole(&self) -> &Service {
         self.view.as_ref().map_or(self, |view| &view.root)
     }
@@ -679,12 +693,46 @@ impl Service {
     /// person or with a client they use; this one for anybody else.
     #[must_use]
     pub fn administered_by(&self, asker: &Asker) -> &Service {
-        let administers = asker.principal().is_some_and(|who| who.role.may_act())
-            && matches!(asker.kind, Some(ActorKind::Person | ActorKind::Client));
-        if administers {
+        if administers(asker) {
             self.whole()
         } else {
             self
+        }
+    }
+
+    /// The installed apps as `asker` changes them: every one for who
+    /// administers the server, and for anybody else those they see, so that
+    /// one hidden from them answers as one that is not installed.
+    #[must_use]
+    pub fn apps_changed_by(&self, asker: &Asker) -> Option<Arc<Apps>> {
+        let apps = self.administered_by(asker).installed_apps()?;
+        Some(if administers(asker) {
+            apps.clone()
+        } else {
+            Arc::new(apps.changing_what_is_seen())
+        })
+    }
+
+    /// Whether what the setting `key` is about is there for this caller: a
+    /// service, or the service, app or link of an access rule. Asked of who
+    /// does not administer the server before a change: what is not there for
+    /// them answers as an id nothing has.
+    pub(crate) fn finds_setting(&self, key: &str) -> bool {
+        let Some(view) = &self.view else {
+            return true;
+        };
+        match key.strip_prefix("access.").unwrap_or(key).split_once('.') {
+            Some(("services", id)) => self.grants(id, None, Level::Read),
+            Some(("apps", id)) => self.grants_app(id, Level::Discover),
+            Some(("links", slug)) => {
+                let among =
+                    |links: &[AppEntry]| links.iter().any(|one| link_slug(&one.name) == slug);
+                view.visible.link(slug) > Level::None
+                    && (!among(&view.root.declared_apps)
+                        || among(&self.declared_apps)
+                        || among(&view.named))
+            }
+            _ => true,
         }
     }
 
