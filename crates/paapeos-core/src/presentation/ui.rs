@@ -814,6 +814,19 @@ pub enum Target {
         /// Its service id.
         converter: String,
     },
+    /// One thing to play on a television of the house (ADR 50): a game of a
+    /// library or an application of a gaming computer, the televisions the
+    /// reader may send it to, and what became of the last time they did.
+    GameSend {
+        /// The service id of the library or the computer.
+        source: String,
+        /// The game's id in the library.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        game: Option<u64>,
+        /// The application's place in the computer's declared list.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<usize>,
+    },
     /// The files of the reader's sources whose name holds a text
     /// (ADR 36).
     FileSearch {
@@ -912,6 +925,7 @@ impl Target {
             // The use case shows the games only to whom the section is for.
             | Target::GameLibrary { .. }
             | Target::Converter { .. }
+            | Target::GameSend { .. }
             // What is for every device of the house (ADR 59), and what
             // `/trust` tells even to who is not signed in (ADR 33).
             | Target::Programs

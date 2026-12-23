@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 
 /// How many recently added games a library lists.
 pub const RECENT: usize = 10;
+/// How many of the games played last a library lists.
+pub const PLAYED: usize = 10;
 /// The page of games a query without a limit gets.
 pub const PAGE: usize = 30;
 /// The largest page of games.
@@ -62,6 +64,10 @@ pub struct Game {
     /// Whether the library holds a cover of it, served at [`cover_path`].
     #[serde(default)]
     pub has_cover: bool,
+    /// When the account the library is read with last played it, as RFC
+    /// 3339; `None` when it never did, or the library was not asked.
+    #[serde(default)]
+    pub last_played: Option<String>,
 }
 
 /// Where paapeOS serves the cover of the game `id` of the library `service`.
@@ -202,6 +208,32 @@ pub trait GameLibrary: Send + Sync {
         Err(ProviderError::Unsupported("game search unavailable".into()))
     }
 
+    /// The games the account it is read with played last, the last one
+    /// first, at most `limit`: what that account played, not each person.
+    ///
+    /// # Errors
+    ///
+    /// As [`GameLibrary::library`]; [`ProviderError::Unsupported`] when the
+    /// library keeps no record of when a game was played.
+    async fn recently_played(&self, _limit: usize) -> ProviderResult<Vec<Game>> {
+        Err(ProviderError::Unsupported(
+            "the library does not say what was played".into(),
+        ))
+    }
+
+    /// The game `id`.
+    ///
+    /// # Errors
+    ///
+    /// As [`GameLibrary::library`]; [`ProviderError::NotFound`] when there is
+    /// no such game, [`ProviderError::Unsupported`] when the library cannot
+    /// be asked for one.
+    async fn game(&self, _id: u64) -> ProviderResult<Game> {
+        Err(ProviderError::Unsupported(
+            "the library cannot be asked for one game".into(),
+        ))
+    }
+
     /// The small cover the library itself holds of the game `id`: one of
     /// [`THUMBNAIL_TYPES`](crate::studio::photos::THUMBNAIL_TYPES), at most
     /// [`THUMBNAIL_MAX`](crate::studio::photos::THUMBNAIL_MAX) bytes, and
@@ -227,6 +259,10 @@ pub struct LibraryEntry {
     pub name: String,
     /// Its platforms and games, or why they could not be read.
     pub library: Section<Library>,
+    /// The games the account it is read with played last, the last one
+    /// first; not configured when the library does not say.
+    #[serde(default)]
+    pub played: Section<Vec<Game>>,
 }
 
 /// `GET /api/v1/games`: every configured library. Empty when none is.
@@ -253,4 +289,95 @@ pub struct LibraryPage {
 pub struct GameBrowse {
     /// The libraries, in configuration order.
     pub libraries: Vec<LibraryPage>,
+}
+
+/// How many seconds a game sent to a television waits for an answer.
+pub const SENT_SECONDS: u64 = 60;
+
+/// One television of the house a caller may send a game to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Television {
+    /// What `games_send` takes as `television`: the id of its session.
+    pub id: String,
+    /// The name it signed in with, such as the room it is in.
+    pub name: String,
+    /// When it last asked this server for anything, as RFC 3339.
+    pub last_used_at: String,
+}
+
+/// `GET /api/v1/games/televisions`: the televisions the caller may send a
+/// game to, the one used last first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TelevisionsView {
+    /// The televisions.
+    pub televisions: Vec<Television>,
+}
+
+/// What was sent to a television to be played.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SentWhat {
+    /// A gaming computer.
+    Computer {
+        /// Its id, which the wake-up takes.
+        id: String,
+        /// The name people read.
+        name: String,
+        /// The application of it to choose, when one was sent.
+        #[serde(default)]
+        app: Option<String>,
+    },
+    /// A game of a library.
+    Title {
+        /// Its name.
+        name: String,
+        /// Its page in the library, where it is played.
+        #[serde(default)]
+        address: Option<String>,
+    },
+    /// A kind this build does not know, sent by a newer server.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A game sent to a television, waiting for somebody there to answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SentGame {
+    /// What the answer names.
+    pub id: String,
+    /// Who sent it, by the name people read.
+    pub from: String,
+    /// What to play.
+    pub what: SentWhat,
+}
+
+/// `GET /api/v1/games/sent`: what waits for an answer on the television that
+/// asks.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SentView {
+    /// The game, when one waits.
+    pub sent: Option<SentGame>,
+}
+
+/// What a television says of a game sent to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SentAnswer {
+    /// Somebody chose to play it: it is being opened.
+    Play,
+    /// Somebody chose not to.
+    NotNow,
+    /// After `play`: what plays it was opened.
+    Opened,
+    /// After `play`: it did not open, and the television says why.
+    NotOpened,
+}
+
+/// The body of `POST /api/v1/games/sent/{id}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SentReply {
+    /// What the television says.
+    pub answer: SentAnswer,
 }

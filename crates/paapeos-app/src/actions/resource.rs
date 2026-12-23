@@ -64,6 +64,8 @@ pub(crate) fn about(id: &str) -> Option<About> {
         CERTIFICATES_RENEW => About::Nothing,
         // They name a converter, and are an operator's (ADR 61); a rule may
         // still take it from one, which the use case asks.
+        // It names a television, whose own rule the use case asks (ADR 50).
+        GAMES_SEND => About::Nothing,
         CONSOLES_SELECT | CONSOLES_SET | CONSOLES_RESTORE => About::Nothing,
         // The failures people reported to the server: its operators read them.
         REPORTS_SOLVE => About::Nothing,
