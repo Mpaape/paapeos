@@ -757,6 +757,21 @@
           "type": "string"
         },
         {
+          "const": "feature",
+          "description": "One thing presented large: its picture wide, its words where the\npicture ends.",
+          "type": "string"
+        },
+        {
+          "const": "shelf",
+          "description": "Posters in one row that slides sideways: a few of many.",
+          "type": "string"
+        },
+        {
+          "const": "still",
+          "description": "Wide pictures in one row that slides sideways: a frame of a film, with\nhow much of it was watched.",
+          "type": "string"
+        },
+        {
           "const": "unknown",
           "description": "A style this build does not know, sent by a newer server; drawn as\n[`CardStyle::Panel`]. The kernel never uses it.",
           "type": "string"
@@ -2995,6 +3010,74 @@
           "required": [
             "kind",
             "project"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Films and series (ADR 64): what the reader was watching, then a row\nfor each library of the media sources they browse.",
+          "properties": {
+            "kind": {
+              "const": "media_home",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One library of films or series, a page at a time.",
+          "properties": {
+            "kind": {
+              "const": "media_library",
+              "type": "string"
+            },
+            "library": {
+              "description": "The library's id in it.",
+              "type": "string"
+            },
+            "offset": {
+              "description": "The first title of the page; the first page when absent.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "source": {
+              "description": "The media source's service id.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "library"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One film, series, season or episode.",
+          "properties": {
+            "item": {
+              "description": "The title's id in it.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "media_title",
+              "type": "string"
+            },
+            "source": {
+              "description": "The media source's service id.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "item"
           ],
           "type": "object"
         },

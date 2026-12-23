@@ -40,6 +40,7 @@ pub mod gaming;
 pub mod home;
 pub mod household;
 pub mod media_catalog;
+pub mod media_page;
 pub mod media_requests;
 pub mod media_titles;
 pub mod media_watch;
@@ -1927,14 +1928,25 @@ impl Service {
         let limit = self.limit * 2;
         let p = &self.providers;
         let servers = join_all(p.media.iter().map(|provider| async move {
-            let (libraries, playing) = tokio::join!(
+            let (libraries, playing, catalog) = tokio::join!(
                 section(Some(provider.libraries()), limit),
                 section(Some(provider.playing()), limit),
+                async {
+                    let id = provider.catalog_id()?.to_owned();
+                    let libraries = tokio::time::timeout(limit, provider.catalog_libraries());
+                    Some(paapeos_core::media_catalog::CatalogSource {
+                        id,
+                        name: provider.name(),
+                        libraries: libraries.await.ok()?.ok()?,
+                        error: None,
+                    })
+                },
             );
             MediaServer {
                 name: provider.name(),
                 libraries,
                 playing,
+                catalog,
             }
         }));
         let downloads = join_all(p.downloads.iter().map(|provider| async move {
