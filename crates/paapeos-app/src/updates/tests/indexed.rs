@@ -679,6 +679,91 @@ async fn an_exploited_vulnerability_reaches_people_once() {
 }
 
 #[tokio::test]
+async fn messages_speak_the_language_of_the_server() {
+    use paapeos_core::presentation::i18n::Lang;
+    let house = House::new().serves(&["notes app 1.1.0 0.14.0 -", "player program 2.1.0 0.13.0 -"]);
+    let updates = house.at("0.13.0");
+    updates.comms.as_ref().unwrap().set_language(Lang::Pt);
+    let mut scan = updates.scan().await.unwrap();
+    let new = house.told().await;
+    assert_eq!(new[0].0, "Nova versão de notes: 1.1.0");
+    assert!(
+        new[0].1.starts_with("O aplicativo notes")
+            && new[0].1.contains("de 1.0.0 para 1.1.0, do índice home")
+            && new[0]
+                .1
+                .contains("paapeOS 0.13.0, e ela precisa do 0.14.0 ou mais novo"),
+        "{new:?}"
+    );
+    assert!(
+        new[1].1.starts_with("O programa player") && new[1].1.contains("Abra Atualizações"),
+        "{new:?}"
+    );
+
+    scan.items[0]
+        .advisories
+        .push(paapeos_core::updates::Advisory {
+            id: "CVE-2026-0001".into(),
+            aliases: vec![],
+            summary: String::new(),
+            severity: paapeos_core::updates::Severity::High,
+            package: "openssl".into(),
+            fixed: vec![],
+            url: None,
+            exploited: Some(true),
+            epss: None,
+        });
+    updates.alert_exploited(&scan).await;
+    let status = of(&scan, PROGRAM);
+    let mut run = updates
+        .apply_now(&operator(), &status.installed.item)
+        .await
+        .unwrap();
+    until_ended(&updates).await;
+    for (id, state) in [
+        ("a", RunState::Broken),
+        ("b", RunState::Failed),
+        ("c", RunState::Restored),
+    ] {
+        run.id = id.into();
+        run.state = state;
+        updates.alert_failed(&run).await;
+    }
+    let alerts = house.sent(MessageKind::Alert).await;
+    let subjects: Vec<&str> = alerts.iter().map(|(subject, _)| subject.as_str()).collect();
+    assert!(
+        subjects[0].starts_with("Vulnerabilidade explorada em "),
+        "{subjects:?}"
+    );
+    assert_eq!(
+        subjects[1..],
+        [
+            "A atualização de player precisa de você",
+            "A atualização de player falhou",
+            "A atualização de player foi desfeita"
+        ]
+    );
+    assert!(alerts[0].1.contains("Ela não será corrigida sozinha."));
+    assert!(alerts[1].1.contains("até um operador retomar"));
+
+    updates.summarise(NOON).await;
+    updates.summarise(NOON + 40 * 86_400).await;
+    let summary = house.sent(MessageKind::Digest).await;
+    assert_eq!(summary.len(), 1, "{summary:?}");
+    assert_eq!(summary[0].0, "Resumo mensal das atualizações");
+    assert!(summary[0].1.starts_with("Atualizações desde "));
+    // No sentence is left with a place nobody filled, or without its text.
+    for (subject, text) in new.iter().chain(&alerts).chain(&summary) {
+        for said in [subject, text] {
+            assert!(
+                !said.contains(['{', '}']) && !said.contains("updates."),
+                "{said}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_persons_update_goes_through_the_journal_without_settling() {
     let house = House::new().serves(&["notes app 1.2.0 0.13.0 -", "player program 3.0.0 0.13.0 -"]);
     let updates = house.at("0.13.0");

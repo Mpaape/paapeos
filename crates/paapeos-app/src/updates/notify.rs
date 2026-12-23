@@ -21,6 +21,43 @@ const DAY: u64 = 86_400;
 const REMEMBERED: usize = 1000;
 
 impl Updates {
+    /// The text of `key` in the server's language (`[server] default_lang`),
+    /// with each `{name}` replaced by its value; empty when there is nobody to
+    /// send it to.
+    fn say(&self, key: &str, values: &[(&str, &str)]) -> String {
+        let Some(comms) = &self.comms else {
+            return String::new();
+        };
+        let (texts, lang) = comms.words();
+        values.iter().fold(
+            texts.t(lang, &format!("updates.told.{key}")).to_owned(),
+            |text, (name, value)| text.replace(&format!("{{{name}}}"), value),
+        )
+    }
+
+    /// Why an update is not automatic, as the page of updates says it.
+    fn why(&self, status: &ItemStatus) -> String {
+        let Some(comms) = &self.comms else {
+            return String::new();
+        };
+        let (texts, lang) = comms.words();
+        let range = status.candidate.as_ref().and_then(|c| c.server.as_ref());
+        let bound = range.and_then(|range| match status.fit {
+            Fit::Fits => None,
+            Fit::ServerTooOld => Some(&range.min),
+            Fit::ServerTooNew => range.before.as_ref(),
+        });
+        texts
+            .t(
+                lang,
+                &format!("updates.why.{}", status.decision.why.as_str()),
+            )
+            .replace(
+                "{version}",
+                &bound.map(ToString::to_string).unwrap_or_default(),
+            )
+    }
+
     async fn send(
         &self,
         kind: MessageKind,
@@ -86,21 +123,24 @@ impl Updates {
                     continue;
                 }
                 let why = match status.decision.why {
-                    Why::UpToDate => "no fixed version is available yet".to_string(),
-                    why if !self.settings.apply => {
-                        format!("applying updates is off ({})", why.as_str())
+                    Why::UpToDate => self.say("alert_no_fix", &[]),
+                    _ if !self.settings.apply => {
+                        self.say("alert_apply_off", &[("why", &self.why(status))])
                     }
-                    why => format!("it is not automatic ({})", why.as_str()),
+                    _ => self.say("alert_not_automatic", &[("why", &self.why(status))]),
                 };
                 self.send(
                     MessageKind::Alert,
                     Priority::High,
-                    &format!("Exploited vulnerability in {}", status.installed.item.name),
-                    &format!(
-                        "{} affects {} ({}), and is known to be exploited.\nIt will not be fixed alone: {why}.\nOpen Updates to decide.",
-                        advisory.name(),
-                        status.installed.item,
-                        advisory.package
+                    &self.say("alert", &[("name", &status.installed.item.name)]),
+                    &self.say(
+                        "alert_text",
+                        &[
+                            ("why", &why),
+                            ("advisory", advisory.name()),
+                            ("item", &status.installed.item.to_string()),
+                            ("package", &advisory.package),
+                        ],
                     ),
                     &format!("updates:alert:{key}"),
                 )
@@ -159,30 +199,43 @@ impl Updates {
     fn notice(&self, status: &ItemStatus) -> Option<(String, String)> {
         let candidate = status.candidate.as_ref()?;
         let (what, version) = match &status.installed.installed {
-            Installed::App { version, .. } => ("app", version),
-            Installed::Program { version, .. } => ("program", version),
+            Installed::App { version, .. } => ("new_app", version),
+            Installed::Program { version, .. } => ("new_program", version),
             _ => return None,
         };
         let (index, _) = status.installed.installed.origin()?;
         let name = &status.installed.item.name;
-        let mut text = format!(
-            "The {what} {name} ({}) can go from {version} to {}, from the index {index}.\n",
-            status.installed.item, candidate.version
+        let newer = candidate.version.to_string();
+        let mut text = self.say(
+            what,
+            &[
+                ("name", name),
+                ("item", &status.installed.item.to_string()),
+                ("from", version),
+                ("to", &newer),
+                ("index", index),
+            ],
         );
         let held = candidate.server.as_ref().and_then(|range| {
-            let bound = match status.fit {
+            let (held, bound) = match status.fit {
                 Fit::Fits => return None,
-                Fit::ServerTooOld => format!("it needs {} or newer", range.min),
-                Fit::ServerTooNew => format!("it needs one older than {}", range.before.as_ref()?),
+                Fit::ServerTooOld => ("new_held_too_old", &range.min),
+                Fit::ServerTooNew => ("new_held_too_new", range.before.as_ref()?),
             };
             let server = self.looks.server()?;
-            Some(format!(
-                "It is held back: this server is paapeOS {server}, and {bound}.\n"
+            Some(self.say(
+                held,
+                &[
+                    ("server", &server.to_string()),
+                    ("version", &bound.to_string()),
+                ],
             ))
         });
-        text.push_str(held.as_deref().unwrap_or("Open Updates to decide.\n"));
+        text.push('\n');
+        text.push_str(&held.unwrap_or_else(|| self.say("decide", &[])));
+        text.push('\n');
         Some((
-            format!("New version of {name}: {}", candidate.version),
+            self.say("new", &[("name", name), ("version", &newer)]),
             text,
         ))
     }
@@ -191,20 +244,22 @@ impl Updates {
     /// not, or changed what cannot be put back, and applying stopped.
     pub(super) async fn alert_failed(&self, run: &Run) {
         let subject = match run.state {
-            RunState::Broken => format!("Update of {} needs you", run.item.name),
-            RunState::Failed => format!("Update of {} failed", run.item.name),
-            _ => format!("Update of {} was undone", run.item.name),
+            RunState::Broken => "run_broken",
+            RunState::Failed => "run_failed",
+            _ => "run_undone",
         };
         self.send(
             MessageKind::Alert,
             Priority::High,
-            &subject,
-            &format!(
-                "{} {} → {}: {}.\nUpdates are stopped until an operator resumes them.",
-                run.item,
-                run.from,
-                run.to,
-                run.detail.clone().unwrap_or_default()
+            &self.say(subject, &[("name", &run.item.name)]),
+            &self.say(
+                "run_text",
+                &[
+                    ("item", &run.item.to_string()),
+                    ("from", &run.from),
+                    ("to", &run.to),
+                    ("detail", run.detail.as_deref().unwrap_or_default()),
+                ],
             ),
             &format!("updates:run:{}", run.id),
         )
@@ -255,6 +310,7 @@ impl Updates {
             .filter(|r| r.started >= since)
             .collect();
         let count = |state: RunState| runs.iter().filter(|r| r.state == state).count();
+        let undone = count(RunState::Restored) + count(RunState::Broken);
         let waiting: Vec<String> = self
             .last_scan()
             .await
@@ -269,32 +325,38 @@ impl Updates {
                             "- {}: {} ({})",
                             s.installed.item,
                             s.candidate.as_ref().map_or("", |c| c.version.as_str()),
-                            s.decision.why.as_str()
+                            self.why(s)
                         )
                     })
                     .collect()
             })
             .unwrap_or_default();
-        let mut text = format!(
-            "Updates since {}:\n- {} updated\n- {} proposed as change requests\n- {} undone after a failed check\n- {} failed\n- {} not started\n",
-            &time::rfc3339(since)[..10],
-            count(RunState::Succeeded),
-            count(RunState::Proposed),
-            count(RunState::Restored) + count(RunState::Broken),
-            count(RunState::Failed),
-            count(RunState::Skipped),
+        let count = |state: RunState| count(state).to_string();
+        let mut text = self.say(
+            "summary_text",
+            &[
+                ("date", &time::rfc3339(since)[..10]),
+                ("updated", &count(RunState::Succeeded)),
+                ("proposed", &count(RunState::Proposed)),
+                ("undone", &undone.to_string()),
+                ("failed", &count(RunState::Failed)),
+                ("skipped", &count(RunState::Skipped)),
+            ],
         );
+        text.push_str("\n\n");
         if waiting.is_empty() {
-            text.push_str("\nNothing waits for you.\n");
+            text.push_str(&self.say("summary_none", &[]));
         } else {
-            text.push_str(&format!("\n{} wait for you:\n", waiting.len()));
-            text.push_str(&waiting.join("\n"));
+            let many = waiting.len().to_string();
+            text.push_str(&self.say("summary_waiting", &[("count", &many)]));
             text.push('\n');
+            text.push_str(&waiting.join("\n"));
         }
+        text.push('\n');
         self.send(
             MessageKind::Digest,
             Priority::Normal,
-            "Monthly updates summary",
+            &self.say("summary", &[]),
             &text,
             &format!("updates:summary:{}", last.start),
         )
