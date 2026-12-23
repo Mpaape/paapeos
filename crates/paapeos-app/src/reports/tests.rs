@@ -3,9 +3,10 @@ use crate::events::{Bus, Notifier};
 use crate::{ActionLimit, Providers};
 use paapeos_core::model::Role;
 use paapeos_core::people::Asker;
-use paapeos_core::ports::{AuditLog, NotificationStore, SystemClock};
+use paapeos_core::ports::{AuditLog, NotificationStore, ProviderResult, SystemClock};
 use paapeos_core::presentation::i18n::I18n;
 use paapeos_core::roster::Roster;
+use paapeos_core::settings::SettingsPart;
 use paapeos_store::MemoryStore;
 use std::sync::{Arc, RwLock};
 
@@ -322,4 +323,49 @@ async fn reports_are_solved_by_an_operator_alone_and_open_again() {
     assert!(!groups[0].solved);
     assert_eq!(groups[0].count, 2);
     assert_eq!(lab.told("ana").await, 1);
+}
+
+/// A state that cannot be read.
+struct Broken;
+
+fn broken<T>() -> ProviderResult<T> {
+    Err(ProviderError::Unreachable("the disk failed".to_string()))
+}
+
+#[paapeos_core::async_trait]
+impl StateStore for Broken {
+    async fn get(&self, _: &str) -> ProviderResult<Option<Vec<u8>>> {
+        broken()
+    }
+    async fn put(&self, _: &str, _: Vec<u8>) -> ProviderResult<()> {
+        broken()
+    }
+    async fn delete(&self, _: &str) -> ProviderResult<()> {
+        broken()
+    }
+    async fn keys(&self, _: &str) -> ProviderResult<Vec<String>> {
+        broken()
+    }
+}
+
+#[tokio::test]
+async fn reports_that_cannot_be_read_are_not_said_to_be_none() {
+    let mut lab = lab(100).await;
+    for (store, status, said) in [
+        (None, 200, "This server keeps no reports."),
+        (
+            Some(Arc::new(Broken) as Arc<dyn StateStore>),
+            503,
+            "the disk failed",
+        ),
+    ] {
+        lab.service.state_store = store;
+        let (answered, screen) = lab
+            .service
+            .settings_screen(&lab.tx(&lab.ana), Some(SettingsPart::Reports), None)
+            .await;
+        let screen = serde_json::to_string(&screen).unwrap();
+        assert_eq!(answered, status, "{screen}");
+        assert!(screen.contains(said), "{screen}");
+    }
 }
