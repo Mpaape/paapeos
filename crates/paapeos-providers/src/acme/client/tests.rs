@@ -10,20 +10,17 @@ const START: u64 = 1_767_225_600;
 const TWO_THIRDS: u64 = START + 60 * 86_400;
 
 /// A directory of the test's own, removed at the end.
-struct Dir(PathBuf);
+struct Dir(
+    PathBuf,
+    #[expect(dead_code, reason = "removed when dropped")] tempfile::TempDir,
+);
 
 impl Dir {
     fn new(name: &str) -> Dir {
-        let path = std::env::temp_dir().join(format!("paapeos-acme-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
+        let guard = tempfile::TempDir::with_prefix(format!("paapeos-acme-{name}-")).unwrap();
+        let path = guard.path().join("d");
         std::fs::create_dir_all(&path).unwrap();
-        Dir(path)
-    }
-}
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        Dir(path, guard)
     }
 }
 
@@ -276,7 +273,8 @@ async fn a_state_dir_that_is_not_there_is_said_before_anything_is_asked() {
 
 #[test]
 fn wrong_options_name_the_option() {
-    let state = std::env::temp_dir();
+    let files = tempfile::TempDir::with_prefix("paapeos-acme-").unwrap();
+    let state = files.path().to_path_buf();
     let new = |names: &[&str], directory: Option<&str>, contact: Option<&str>, state: &Path| {
         Settings::new(
             "house",

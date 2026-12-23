@@ -2736,7 +2736,8 @@ mod tests {
 
     #[test]
     fn token_files_are_read_once() {
-        let dir = std::env::temp_dir().join(format!("paapeos-auth-{}", std::process::id()));
+        let dir = tempfile::TempDir::with_prefix("paapeos-auth-").unwrap();
+        let dir = dir.path().join("d");
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("token");
         std::fs::write(&file, "paapeos_from-a-secret-0123456789\n").unwrap();
@@ -2756,7 +2757,6 @@ mod tests {
             .err()
             .unwrap()
             .contains("shorter"));
-        std::fs::remove_dir_all(&dir).unwrap();
         assert!(Auth::from_settings(&settings(&raw))
             .err()
             .unwrap()

@@ -70,7 +70,8 @@ fn maximised_and_full_screen_survive() {
 
 #[test]
 fn it_is_written_and_read_back_and_a_bad_file_is_ignored() {
-    let dir = std::env::temp_dir().join(format!("paapeos-desktop-place-{}", std::process::id()));
+    let dir = tempfile::TempDir::with_prefix("paapeos-desktop-place-").unwrap();
+    let dir = dir.path().join("d");
     let path = dir.join("desktop.toml");
     assert_eq!(Placement::load(&path), None, "nothing written yet");
     let kept = placement(-50, 20, 1024, 700);
@@ -78,5 +79,4 @@ fn it_is_written_and_read_back_and_a_bad_file_is_ignored() {
     assert_eq!(Placement::load(&path), Some(kept));
     std::fs::write(&path, "window = 3").unwrap();
     assert_eq!(Placement::load(&path), None);
-    std::fs::remove_dir_all(&dir).unwrap();
 }

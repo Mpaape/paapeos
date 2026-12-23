@@ -78,6 +78,7 @@ tracing.workspace = true
 prometheus-parse = "0.3.0"
 
 [dev-dependencies]
+tempfile.workspace = true
 paapeos-provenance = { workspace = true, features = ["testing"] }
 # Certificates for the local TLS servers of the SMTP channel's tests, and for
 # the files of the ACME adapter's.

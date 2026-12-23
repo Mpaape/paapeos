@@ -121,25 +121,19 @@ impl Indexes for Host {
 }
 
 struct Shelter {
+    /// Where its files are, removed with it.
+    _files: tempfile::TempDir,
     host: Arc<Host>,
     store: Arc<MemoryStore>,
     root: PathBuf,
 }
 
-impl Drop for Shelter {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
-
 impl Shelter {
     fn new(entries: &[&str]) -> Shelter {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let number = NEXT.fetch_add(1, Ordering::SeqCst);
-        let root =
-            std::env::temp_dir().join(format!("paapeos-programs-{}-{number}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let guard = tempfile::TempDir::with_prefix("paapeos-programs-").unwrap();
+        let root = guard.path().join("d");
         let shelter = Shelter {
+            _files: guard,
             host: Arc::default(),
             store: Arc::default(),
             root,

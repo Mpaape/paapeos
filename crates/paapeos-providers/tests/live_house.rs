@@ -118,10 +118,10 @@ async fn home_assistant() {
         assert_eq!(device(&home, "light.ceiling_lights").area, None);
     }
 
-    let wrong = std::env::temp_dir().join(format!("paapeos-live-home-{}", std::process::id()));
+    let wrong = tempfile::TempDir::with_prefix("paapeos-live-home-").unwrap();
+    let wrong = wrong.path().join("d");
     std::fs::write(&wrong, "not-a-token").expect("a file");
     let refused = house(wrong.to_str().expect("a UTF-8 path")).home().await;
-    std::fs::remove_file(wrong).ok();
     assert!(
         matches!(refused, Err(ProviderError::Unauthorized(_))),
         "{refused:?}"
@@ -278,11 +278,11 @@ async fn matrix() {
     // A room she is not in, and a token the server does not know.
     let elsewhere = ana.thread("!nowhere:example.org").await;
     assert!(elsewhere.is_err(), "{elsewhere:?}");
-    let wrong = std::env::temp_dir().join(format!("paapeos-live-chat-{}", std::process::id()));
+    let wrong = tempfile::TempDir::with_prefix("paapeos-live-chat-").unwrap();
+    let wrong = wrong.path().join("d");
     std::fs::write(&wrong, "not-a-token").expect("a file");
     let stranger = live::providers(&entry("ana", wrong.to_str().expect("a UTF-8 path")));
     let refused = stranger.inboxes[0].inbox().await;
-    std::fs::remove_file(wrong).ok();
     assert!(
         matches!(refused, Err(ProviderError::Unauthorized(_))),
         "{refused:?}"

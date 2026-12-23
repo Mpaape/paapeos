@@ -414,14 +414,16 @@ async fn a_stall_ends_with_the_time_limit() {
 
 /// An authority, and the files it signs, in a directory of their own.
 struct Authority {
+    /// Where its files are, removed with it.
+    _files: tempfile::TempDir,
     dir: PathBuf,
     issuer: rcgen::Issuer<'static, rcgen::KeyPair>,
 }
 
 impl Authority {
     fn new(name: &str) -> Authority {
-        let dir =
-            std::env::temp_dir().join(format!("paapeos-libvirt-{}-{name}", std::process::id()));
+        let guard = tempfile::TempDir::with_prefix(format!("paapeos-libvirt-{name}-")).unwrap();
+        let dir = guard.path().join("d");
         std::fs::create_dir_all(&dir).unwrap();
         let mut params = rcgen::CertificateParams::new(Vec::new()).unwrap();
         params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
@@ -429,6 +431,7 @@ impl Authority {
         let certificate = params.self_signed(&key).unwrap();
         std::fs::write(dir.join("ca.pem"), certificate.pem()).unwrap();
         Authority {
+            _files: guard,
             dir,
             issuer: rcgen::Issuer::new(params, key),
         }
@@ -473,12 +476,6 @@ impl Authority {
             )
             .unwrap();
         tokio_rustls::TlsAcceptor::from(Arc::new(config))
-    }
-}
-
-impl Drop for Authority {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -551,8 +548,8 @@ async fn over_tls_nothing_is_asked_before_the_server_accepts_the_certificate() {
 #[cfg(unix)]
 #[tokio::test]
 async fn it_reads_the_local_socket() {
-    let path = std::env::temp_dir().join(format!("paapeos-libvirt-{}.sock", std::process::id()));
-    let _ = std::fs::remove_file(&path);
+    let guard = tempfile::TempDir::with_prefix("paapeos-libvirt-").unwrap();
+    let path = guard.path().join("d");
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
     let daemon = Daemon {
         auth: vec![0],
@@ -568,7 +565,6 @@ async fn it_reads_the_local_socket() {
     let machines = host.machines().await.unwrap();
     assert_eq!(machines[0].instance, path.display().to_string());
     assert_eq!(host.workloads().await.unwrap()[0].name, "web");
-    std::fs::remove_file(&path).unwrap();
     assert_eq!(host.nodes().await.unwrap_err().kind(), "unreachable");
 }
 

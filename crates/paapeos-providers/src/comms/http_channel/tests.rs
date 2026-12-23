@@ -42,25 +42,20 @@ where
     (format!("http://{address}"), received)
 }
 
-struct Dir(PathBuf);
+struct Dir(
+    PathBuf,
+    #[expect(dead_code, reason = "removed when dropped")] tempfile::TempDir,
+);
 
 impl Dir {
     fn new(name: &str) -> Dir {
-        let dir = std::env::temp_dir().join(format!(
-            "paapeos-http-channel-{}-{name}-{}",
-            std::process::id(),
-            time::now_unix()
-        ));
+        let guard =
+            tempfile::TempDir::with_prefix(format!("paapeos-http-channel-{name}-")).unwrap();
+        let dir = guard.path().join("d");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("secret"), "a-long-shared-secret\n").unwrap();
         std::fs::write(dir.join("token"), "tk_push_token\n").unwrap();
-        Dir(dir)
-    }
-}
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        Dir(dir, guard)
     }
 }
 

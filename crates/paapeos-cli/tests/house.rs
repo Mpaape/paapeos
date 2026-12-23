@@ -119,9 +119,10 @@ impl House {
     }
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("paapeos-cli-house-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn scratch(files: &tempfile::TempDir, name: &str) -> PathBuf {
+    let dir = files
+        .path()
+        .join(format!("paapeos-cli-house-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -138,8 +139,9 @@ async fn run(args: &[&str], config: &Path) -> Result<String, CliError> {
 
 #[tokio::test]
 async fn trust_shows_an_unknown_houses_fingerprint_and_sends_it_no_credential() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-house-").unwrap();
     let house = House::open().await;
-    let dir = scratch("trust");
+    let dir = scratch(&files, "trust");
     let config = dir.join("config.toml");
     let file = format!(
         "url = \"{}\"\ntoken = \"paapeos_kept-0123456789\"\n",
@@ -162,13 +164,13 @@ async fn trust_shows_an_unknown_houses_fingerprint_and_sends_it_no_credential() 
     let other = ["trust", "install", "--yes", "--fingerprint", "AB:CD"];
     let refused = run(&other, &config).await.unwrap_err().to_string();
     assert!(refused.contains("do not match"), "{refused}");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[tokio::test]
 async fn login_at_an_unknown_house_needs_somebody_to_compare_or_its_authority() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-house-").unwrap();
     let house = House::open().await;
-    let dir = scratch("login");
+    let dir = scratch(&files, "login");
     let config = dir.join("config.toml");
     let token = "paapeos_given-0123456789";
     let login = ["--url", &house.url, "--token", token, "login"];
@@ -185,18 +187,17 @@ async fn login_at_an_unknown_house_needs_somebody_to_compare_or_its_authority() 
     assert!(saved.contains("ana (viewer)"), "{saved}");
     let kept = UserConfig::load(&config).unwrap();
     assert_eq!(kept.ca_cert, Some(authority));
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[tokio::test]
 async fn a_house_that_does_not_say_who_signs_for_it_is_told_apart() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-house-").unwrap();
     let house = House::saying(false).await;
-    let dir = scratch("silent");
+    let dir = scratch(&files, "silent");
     let login = ["--url", &house.url, "--token", "paapeos_given-1", "login"];
     let refused = run(&login, &dir.join("config.toml")).await.unwrap_err();
     assert!(refused.to_string().contains("does not say"), "{refused}");
     assert!(!house.was_given_a_credential());
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[tokio::test]

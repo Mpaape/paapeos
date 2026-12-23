@@ -54,6 +54,8 @@ fatfs = { version = "0.3.6", default-features = false, features = ["alloc", "std
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 thiserror = "2"
 # Web sockets of adapters, without a TLS stack of its own. MIT.
+# Directories of the tests (and of a command that unpacks), removed when dropped.
+tempfile = "3"
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal", "net", "fs", "sync", "io-util"] }
 toml = "1.2"

@@ -1337,19 +1337,17 @@ async fn a_machine_being_removed_takes_no_new_attempt() {
 // ------------------------------------------------------------- A3: restarts
 
 /// A redb file in a directory of its own, removed at the end.
-struct Disk(PathBuf);
+struct Disk(
+    PathBuf,
+    #[expect(dead_code, reason = "removed when dropped")] tempfile::TempDir,
+);
 
 impl Disk {
     fn new(name: &str) -> Disk {
-        let dir = std::env::temp_dir().join(format!(
-            "paapeos-app-pool-{}-{name}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_nanos())
-        ));
+        let guard = tempfile::TempDir::with_prefix(format!("paapeos-app-pool-{name}-")).unwrap();
+        let dir = guard.path().join("d");
         std::fs::create_dir_all(&dir).unwrap();
-        Disk(dir)
+        Disk(dir, guard)
     }
 
     /// The server starting over the file at the clock's now.
@@ -1357,12 +1355,6 @@ impl Disk {
         let store = Arc::new(RedbStore::open(&self.0.join("state.redb")).unwrap());
         let pool = Pool::new(store.clone(), store.clone(), clock.clone(), settings());
         (store, pool)
-    }
-}
-
-impl Drop for Disk {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

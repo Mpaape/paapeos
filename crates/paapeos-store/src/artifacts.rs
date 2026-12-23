@@ -519,11 +519,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_directory_keeps_the_contract_and_survives_a_reopen() {
-        let root = std::env::temp_dir().join(format!("paapeos-artifacts-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = tempfile::TempDir::with_prefix("paapeos-artifacts-").unwrap();
+        let root = root.path().join("d");
         contract(&DirArtifacts::new(root.clone())).await;
         let again = DirArtifacts::new(root.clone());
         assert_eq!(again.list(TaskId(7)).await.unwrap().len(), 3);
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

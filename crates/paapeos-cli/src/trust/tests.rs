@@ -35,9 +35,10 @@ impl Runner for Fake {
     }
 }
 
-fn root(name: &str, dir: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("paapeos-trust-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+fn root(files: &tempfile::TempDir, name: &str, dir: &str) -> PathBuf {
+    let root = files
+        .path()
+        .join(format!("paapeos-trust-{name}-{}", std::process::id()));
     std::fs::create_dir_all(root.join(dir)).unwrap();
     root
 }
@@ -57,7 +58,8 @@ fn the_authority_is_named_by_its_fingerprint_and_thumbprint() {
 
 #[test]
 fn linux_install_status_and_remove_in_a_temporary_root() {
-    let root = root("debian", "usr/local/share/ca-certificates");
+    let files = tempfile::TempDir::with_prefix("paapeos-trust-").unwrap();
+    let root = root(&files, "debian", "usr/local/share/ca-certificates");
     let store = Linux::find(&root).unwrap();
     assert!(store.name().contains("Debian"));
     let runner = Fake::new(None);
@@ -73,12 +75,12 @@ fn linux_install_status_and_remove_in_a_temporary_root() {
     assert_eq!(*runner.calls.borrow(), ["update-ca-certificates "]);
     execute(&store.remove(&authority()), &runner).unwrap();
     assert!(!store.holds(&authority(), &runner).unwrap());
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 fn a_failed_refresh_undoes_the_file_it_wrote_or_removed() {
-    let root = root("fedora", "etc/pki/ca-trust/source/anchors");
+    let files = tempfile::TempDir::with_prefix("paapeos-trust-").unwrap();
+    let root = root(&files, "fedora", "etc/pki/ca-trust/source/anchors");
     let store = Linux::find(&root).unwrap();
     assert!(store.name().contains("Fedora"));
     let failing = Fake::new(Some("update-ca-trust"));
@@ -89,19 +91,19 @@ fn a_failed_refresh_undoes_the_file_it_wrote_or_removed() {
     execute(&store.install(&authority()), &Fake::new(None)).unwrap();
     assert!(execute(&store.remove(&authority()), &failing).is_err());
     assert!(store.holds(&authority(), &failing).unwrap(), "put back");
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 fn a_system_without_a_known_store_says_so() {
-    let root = root("none", "etc");
+    let files = tempfile::TempDir::with_prefix("paapeos-trust-").unwrap();
+    let root = root(&files, "none", "etc");
     assert!(Linux::find(&root).is_none());
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 fn macos_and_windows_use_their_own_programs_and_the_thumbprint() {
-    let scratch = std::env::temp_dir();
+    let files = tempfile::TempDir::with_prefix("paapeos-trust-").unwrap();
+    let scratch = files.path().to_path_buf();
     let a = authority();
     let mac = Mac {
         scratch: scratch.clone(),
@@ -143,7 +145,8 @@ fn macos_and_windows_use_their_own_programs_and_the_thumbprint() {
 
 #[test]
 fn remove_takes_out_what_was_recorded_and_only_that() {
-    let root = root("records", "usr/local/share/ca-certificates");
+    let files = tempfile::TempDir::with_prefix("paapeos-trust-").unwrap();
+    let root = root(&files, "records", "usr/local/share/ca-certificates");
     let records = Records::at(root.join("trusted.json"));
     let store = Linux::find(&root).unwrap();
     let runner = Fake::new(None);
@@ -167,7 +170,6 @@ fn remove_takes_out_what_was_recorded_and_only_that() {
         "never ours to remove"
     );
     assert!(records.load().unwrap().is_empty());
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
@@ -192,7 +194,6 @@ fn the_file_a_system_program_reads_is_new_in_a_private_directory() {
     std::fs::write(path, "planted").unwrap();
     assert!(execute(&plan, &Fake::new(None)).is_err());
     assert_eq!(std::fs::read_to_string(path).unwrap(), "planted");
-    let _ = std::fs::remove_dir_all(scratch);
 }
 
 #[tokio::test]

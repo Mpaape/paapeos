@@ -80,7 +80,8 @@ fn an_address_typed_on_the_first_run_is_checked() {
 
 #[test]
 fn remembering_the_address_keeps_the_rest_of_the_file() {
-    let dir = std::env::temp_dir().join(format!("paapeos-desktop-config-{}", std::process::id()));
+    let dir = tempfile::TempDir::with_prefix("paapeos-desktop-config-").unwrap();
+    let dir = dir.path().join("d");
     let path = dir.join("config.toml");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
@@ -103,7 +104,6 @@ fn remembering_the_address_keeps_the_rest_of_the_file() {
     );
     assert_eq!(again.theme.as_deref(), Some("tokyo-night"));
     assert_eq!(again.token_file, Some(PathBuf::from("/run/secrets/t")));
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -190,7 +190,8 @@ fn the_web_views_data_goes_where_it_is_told() {
 
 #[test]
 fn the_authority_a_person_compared_is_kept_for_the_next_opening() {
-    let dir = std::env::temp_dir().join(format!("paapeos-desktop-trust-{}", std::process::id()));
+    let dir = tempfile::TempDir::with_prefix("paapeos-desktop-trust-").unwrap();
+    let dir = dir.path().join("d");
     let path = dir.join("config.toml");
     let mut settings = Settings::combine(&options(&[]), UserConfig::default(), path.clone());
     let pem = "-----BEGIN CERTIFICATE-----\nAAECAwQFBgcICQoLDA0ODw==\n-----END CERTIFICATE-----\n";
@@ -209,7 +210,6 @@ fn the_authority_a_person_compared_is_kept_for_the_next_opening() {
         std::fs::read_to_string(again.ca_cert.unwrap()).unwrap(),
         pem
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

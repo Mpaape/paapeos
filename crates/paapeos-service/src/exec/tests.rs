@@ -5,29 +5,21 @@ use super::*;
 use crate::plan::{Owner, Plan, Step};
 use std::path::{Path, PathBuf};
 
-struct Root(PathBuf);
+struct Root(
+    PathBuf,
+    #[expect(dead_code, reason = "removed when dropped")] tempfile::TempDir,
+);
 
 impl Root {
     fn new(name: &str) -> Root {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "paapeos-service-test-{}-{name}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&path);
+        let guard =
+            tempfile::TempDir::with_prefix(format!("paapeos-service-test-{name}-")).unwrap();
+        let path = guard.path().join("d");
         std::fs::create_dir_all(&path).unwrap();
-        Root(path)
+        Root(path, guard)
     }
     fn at(&self, path: &str) -> PathBuf {
         self.0.join(path)
-    }
-}
-
-impl Drop for Root {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

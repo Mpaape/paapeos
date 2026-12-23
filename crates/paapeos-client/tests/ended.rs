@@ -37,8 +37,8 @@ fn the_program_that_goes_on() {
 
 #[test]
 fn a_task_that_panics_is_not_taken_for_the_end_of_the_program() {
-    let directory = std::env::temp_dir().join(format!("paapeos-goes-on-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
+    let directory = tempfile::TempDir::with_prefix("paapeos-goes-on-").unwrap();
+    let directory = directory.path().join("d");
     let program = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "the_program_that_goes_on", "--nocapture"])
         .env(DIRECTORY, &directory)
@@ -48,13 +48,12 @@ fn a_task_that_panics_is_not_taken_for_the_end_of_the_program() {
     let said = String::from_utf8_lossy(&program.stderr);
     assert!(said.contains("only this task"), "{said}");
     assert!(Shelf::new(directory.clone()).waiting().is_empty());
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
 fn a_program_that_panics_leaves_a_report_that_dismissing_removes() {
-    let directory = std::env::temp_dir().join(format!("paapeos-ended-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
+    let directory = tempfile::TempDir::with_prefix("paapeos-ended-").unwrap();
+    let directory = directory.path().join("d");
     let shelf = Shelf::new(directory.clone());
     assert!(shelf.waiting().is_empty());
 
@@ -86,5 +85,4 @@ fn a_program_that_panics_leaves_a_report_that_dismissing_removes() {
 
     shelf.discard(Why::Ended);
     assert!(shelf.waiting().is_empty());
-    std::fs::remove_dir_all(directory).unwrap();
 }
