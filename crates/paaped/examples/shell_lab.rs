@@ -630,6 +630,12 @@ fn seerr(asked: &Asked) -> Option<Reply> {
         "/api/v1/request" => Some(Reply::raw(fixtures::SEERR_REQUESTS)),
         "/api/v1/movie/603" => Some(Reply::raw(fixtures::SEERR_MOVIE)),
         "/api/v1/tv/1399" => Some(Reply::raw(fixtures::SEERR_TV)),
+        // Its image proxy, with the caching of pictures turned on.
+        path if path.starts_with("/imageproxy/") => Some(Reply {
+            content_type: "image/webp",
+            body: plex_picture(15, false).to_vec(),
+            ..Reply::raw("")
+        }),
         _ => None,
     }
 }

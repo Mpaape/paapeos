@@ -484,6 +484,10 @@ pub(crate) async fn shell_page(
                 .service
                 .has_titles(&caller.asker())
                 .then(|| i18n.t(lang, "titles.title")),
+            requests_name: state
+                .service
+                .has_requests(&caller.asker())
+                .then(|| i18n.t(lang, "requests.title")),
             own_names: (
                 i18n.t(lang, "shell.services"),
                 i18n.t(lang, "shell.settings"),
