@@ -483,6 +483,11 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .acts{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:10px 0}
 .confirm{margin-top:8px;padding:12px 14px;border-radius:calc(14px*var(--r,1));background:rgb(var(--surf)/.97);box-shadow:var(--sh);max-width:420px}
 .cq{font-weight:700}
+/* what went wrong (ADR 60): the sentence, what to do, the code small */
+.fail{padding:6px 0 16px;max-width:40em}
+.fail .acts{margin:18px 0 14px}
+.fcode,.fcode code{font-size:12.5px;color:var(--ink2s)}
+.said{margin-top:10px;padding:12px 14px;max-height:200px;overflow:auto;border-radius:calc(12px*var(--r,1));background:var(--fill);white-space:pre-wrap;word-break:break-word}
 
 /* ---------- Services ---------- */
 .set{display:flex;min-height:420px}

@@ -642,6 +642,79 @@ fn bills_screen() -> Value {
     ]})
 }
 
+/// The app is told who asks and may answer with that person's own things:
+/// what it answered one person is never shown to another.
+#[tokio::test]
+async fn an_app_screen_is_kept_for_who_asked() {
+    fn headline(screen: &Screen) -> &str {
+        let Block::Hero { headline, .. } = &screen.blocks[0] else {
+            panic!("a hero")
+        };
+        headline
+    }
+    let w = world().await;
+    w.install_http(Grants::default()).await;
+    let says = |text: &str| {
+        w.app.json(
+            "/paapeos/v1/screens/bills",
+            json!({"blocks": [{"type": "hero", "eyebrow": "", "headline": text,
+                               "health": "up", "facts": []}]}),
+        );
+    };
+    let ana = Principal {
+        name: "ana".into(),
+        role: Role::Viewer,
+    };
+    let ana_as_operator = Principal {
+        role: Role::Operator,
+        ..ana.clone()
+    };
+    let rui = Principal {
+        name: "rui".into(),
+        role: Role::Viewer,
+    };
+    let bills = |who: Option<Principal>| {
+        let apps = &w.apps;
+        let tx = w.tx();
+        async move {
+            let tx = Texts {
+                caller: who.as_ref(),
+                ..tx
+            };
+            apps.screen("personal-finance", "bills", &tx).await.unwrap()
+        }
+    };
+
+    says("Ana's bills");
+    assert_eq!(headline(&bills(Some(ana.clone())).await), "Ana's bills");
+    says("Rui's bills");
+    assert_eq!(headline(&bills(Some(rui.clone())).await), "Rui's bills");
+    says("Everything");
+    assert_eq!(headline(&bills(Some(ana_as_operator)).await), "Everything");
+    says("Nobody's bills");
+    assert_eq!(headline(&bills(None).await), "Nobody's bills");
+
+    // Each is still reused for the widget's refresh_seconds.
+    says("asked again");
+    assert_eq!(headline(&bills(Some(ana)).await), "Ana's bills");
+    assert_eq!(headline(&bills(Some(rui)).await), "Rui's bills");
+    let asked: Vec<_> = w
+        .app
+        .seen("/paapeos/v1/screens/bills")
+        .into_iter()
+        .map(|seen| seen.actor)
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            Some("ana".into()),
+            Some("rui".into()),
+            Some("ana".into()),
+            None
+        ]
+    );
+}
+
 #[tokio::test]
 async fn an_app_screen_is_read_as_untrusted_data() {
     let w = world().await;
