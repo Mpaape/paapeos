@@ -1317,7 +1317,42 @@ fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
     );
     browser.nothing_went_wrong("a notice that leads somewhere");
 
+    walk_app_buttons(browser, base);
     walk_as_a_program(browser, base, token);
+}
+
+/// An app's own button, in the window of its section: whose it is, its
+/// question, what the app says once it ran, and the row gone.
+fn walk_app_buttons(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    open_window(browser, "module:apps");
+    let row = "[...document.querySelectorAll('#wins .wb tr')].find(r => r.textContent.includes('recipes.example.org'))";
+    browser.wait_for("the app's row", row);
+    assert_eq!(
+        browser.eval(&format!(
+            "{row}.querySelector('td button').textContent.trim()"
+        )),
+        "Remove"
+    );
+    assert_eq!(
+        browser.eval("[...document.querySelectorAll('#wins .wb .tw')].some(t => t.getAttribute('aria-label') === 'Bookmarks: Addresses')"),
+        true,
+        "the table does not say whose it is"
+    );
+    browser.eval(&format!("{row}.querySelector('td button').click()"));
+    browser.wait_for(
+        "the question, with the app's name",
+        "document.querySelector('#wins .wb .confirm .cq').textContent === 'Bookmarks: Remove Recipes?'",
+    );
+    browser.shot("blocks-app-button");
+    browser.click("the answer yes", "#wins .wb .confirm .btn.danger");
+    browser.wait_for(
+        "the app's own sentence",
+        "document.querySelector('#toast.on') && document.querySelector('#toast').textContent === 'Recipes was removed'",
+    );
+    browser.wait_for("the row gone", &format!("!({row})"));
+    browser.nothing_went_wrong("an app's button");
 }
 
 /// The page opened as the desktop application's proxy does: a bearer
@@ -1454,6 +1489,13 @@ fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
     // The last walk left the page without its session.
     sign_in(browser, base, token);
     home(browser);
+    // It takes the place of the lab's app, which answers in its name.
+    ask(
+        browser,
+        "DELETE",
+        "/api/v1/apps/installed/bookmarks",
+        "null",
+    );
     let installed = ask(
         browser,
         "POST",

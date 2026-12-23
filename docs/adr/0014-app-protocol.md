@@ -1,6 +1,7 @@
 # 14. The app protocol over HTTP, and its threat model
 
-Date: 2026-12-15. Status: proposed.
+Date: 2026-12-15. Status: proposed; amended by
+[ADR 65](0065-what-an-apps-screen-may-hold.md) (buttons on an app's screen).
 
 ## Context
 
@@ -66,8 +67,8 @@ The key is written in no audit record, event or log.
 | An operator, or a manifest, points the server at an arbitrary host (SSRF) | The server contacts an app only at a host in `[app_platform] allowed_hosts`, checked at install **and on every call**; nothing is contacted while the list is empty or the platform is off. |
 | A redirect sends the secret elsewhere | Redirects are followed only on the same scheme, host and port, at most three; any other is an error. No cookies are kept. |
 | A slow or endless answer ties the server up | A time limit per call and per connection; answers are read in pieces and dropped past 256 KiB whatever `Content-Length` says; only `application/json`. At most 64 event streams; the bus is bounded (ADR 15). |
-| An app injects markup or script into a front end | An app sends blocks, never HTML. The core parses each block on its own, keeps only the types the widget declares, drops forms, logs, commands, internal targets and module links, keeps an address only when `http` or `https`, removes control characters and cuts every list and text. A front end escapes what it draws, as for every screen. |
-| An app runs a core action, or another app's | No command of any kind survives sanitising. An app's own actions run only through `POST /api/v1/apps/installed/{id}/actions/{action}` or the catalog, by whom the use case admits (an operator, or the household for an action made for it: [ADR 22](0022-credentials-and-audience.md)), when granted, with parameters checked against their declaration, audited `requested` before the app is called and then with the outcome. |
+| An app injects markup or script into a front end | An app sends blocks, never HTML. The core parses each block on its own, keeps only the types the widget declares, drops forms, logs, internal targets, module links and every command but a call of the app's own declared actions, keeps an address only when `http` or `https`, removes control characters and cuts every list and text. A front end escapes what it draws, as for every screen. |
+| An app runs a core action, or another app's | No command survives sanitising but a call of an action this app declares, for whom may run it, with the label and the question of its manifest and the app's name beside it ([ADR 65](0065-what-an-apps-screen-may-hold.md)). An app's own actions run only through `POST /api/v1/apps/installed/{id}/actions/{action}` or the catalog, by whom the use case admits (an operator, or the household for an action made for it: [ADR 22](0022-credentials-and-audience.md)), when granted, with parameters checked against their declaration, audited `requested` before the app is called and then with the outcome. |
 | An app acts as a person | The app never receives a person's token or session; it gets a name and a role for its records, and an opaque key that opens nothing on the core. |
 | Two apps join what they know of a person | Each is told its own key. The name in `X-Paapeos-Actor` is still the same for both. |
 | A program reads what an app keeps for its person | It is told no key unless the person granted it `apps`, and an app keys personal data by the key alone. |
@@ -102,9 +103,8 @@ HTTP.
   `/api/v1/apps/...` on the core.
 - The app keeps its event cursor; a core restart may ask again from the
   last cursor it kept, so an app should honour `after`.
-- Action buttons inside an app's screens are not in version 1: actions run
-  from the API, the command line and, later, the shell, which draws them
-  from the manifest.
+- An app's screen may hold buttons of its own declared actions, and no other
+  command ([ADR 65](0065-what-an-apps-screen-may-hold.md)).
 
 ## Alternatives
 
