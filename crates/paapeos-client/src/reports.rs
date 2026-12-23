@@ -86,11 +86,12 @@ impl Trail {
         places.push(place);
     }
 
-    /// The places, as a report carries them.
+    /// The places, as a report carries them: the server's places have no
+    /// hyphen.
     #[must_use]
     pub fn steps(&self) -> Vec<String> {
         let places = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        places.iter().map(|place| (*place).to_string()).collect()
+        places.iter().map(|place| place.replace('-', "_")).collect()
     }
 }
 
@@ -320,6 +321,15 @@ pub fn watch(shelf: &Shelf, app: &App, trail: &Trail) {
     }));
 }
 
+/// Writes a place's name as the server takes it, without a hyphen. Nothing is
+/// allocated: the program is ending.
+fn name(out: &mut impl Write, place: &str) -> std::io::Result<()> {
+    for byte in place.bytes() {
+        out.write_all(&[if byte == b'-' { b'_' } else { byte }])?;
+    }
+    Ok(())
+}
+
 /// Writes the note of a program that ends: `head`, then what is only known
 /// now.
 fn ended(
@@ -333,12 +343,12 @@ fn ended(
     let steps = trail.0.try_lock();
     let steps = steps.as_ref().map_or(&[][..], |steps| steps.as_slice());
     out.write_all(b",\"place\":\"")?;
-    for byte in steps.last().unwrap_or(&"start").bytes() {
-        out.write_all(&[if byte == b'-' { b'_' } else { byte }])?;
-    }
+    name(out, steps.last().unwrap_or(&"start"))?;
     out.write_all(b"\",\"steps\":[")?;
     for (n, step) in steps.iter().enumerate() {
-        write!(out, "{}\"{step}\"", if n == 0 { "" } else { "," })?;
+        out.write_all(if n == 0 { b"\"" } else { b",\"" })?;
+        name(out, step)?;
+        out.write_all(b"\"")?;
     }
     out.write_all(b"]")?;
     if let Some((file, line)) = site {
@@ -440,7 +450,7 @@ mod tests {
         let report: Report = serde_json::from_slice(&out).unwrap();
         assert_eq!(report.clone().cleaned(), report);
         assert_eq!(report.key(), "P-APP-000@my_place");
-        assert_eq!(report.steps, ["sign_in", "my-place"]);
+        assert_eq!(report.steps, ["sign_in", "my_place"]);
         assert_eq!(report.ended.as_deref(), Some("it_s/src/app.rs:7"));
         // Too long for its bound: nothing is written, and nothing panics.
         assert!(ended(&mut &mut [0_u8; 40][..], head, &trail, site).is_err());
