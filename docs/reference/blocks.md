@@ -591,6 +591,9 @@ never writes a route.
 | `conversation` | `inbox: String`, `conversation: String` | One conversation of the reader's own inbox: its messages, mark read, reply ([ADR 32](../adr/0032-outbox-and-section-buttons.md)). | `/messages/{inbox}/thread?conversation=` |
 | `study_deck` | `deck: u64` | One of the reader's decks: what is due, add a card, remove it. | `/study/decks/{deck}` |
 | `study_review` | `deck: u64`, `card: u64?` | Reviewing: the next due card's front; with `card`, its answer and the grades. | `/study/decks/{deck}/review[?card=]` |
+| `game_library` | `search: String?`, `platform: String?`, `favourites: bool`, `playable: bool`, `offset: u64?` | The games of the libraries that match, for whom the Games section is shown to ([ADR 50](../adr/0050-playing-games.md)). | `/games/library[?search=&platform=&favourites=true&playable=true&offset=]` |
+| `file_search` | `q: String`, `source: String?` | What the reader's sources of files hold by that name, in one source when named ([ADR 36](../adr/0036-files.md)). | `/files/search[?q=&source=]` |
+| `updates` | none | The updates of the lab: what is old or vulnerable and what is planned ([ADR 34](../adr/0034-updates.md)). | `/updates` |
 | `outbox` | `state: String?` | The outbox of communications, filtered by state. | `/outbox[?state=]` |
 | `settings` | `part: String`, `item: String?` | A part of the settings (ADR 30): `services`, `network`, `certificates`, `people`, `comms`, `interface` or `history`; `item` is a service's id, a route's number under `comms`, or `new:<adapter>` for the form that adds one. Viewers and operators who signed in. | `/settings/{part}`, `/settings/{part}/{item}` |
 
