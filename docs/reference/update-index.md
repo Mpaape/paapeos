@@ -197,6 +197,32 @@ not change either.
 The same [rules of a newer index](#a-newer-index) apply when it is written:
 the release fails rather than lower a version or change a published one.
 
+## Making the index of your own app
+
+An app in a repository of its own does not write `index.json` by hand:
+
+```sh
+paapeos app index . --id home --name "Home apps" \
+  --base https://downloads.example.org/notes --out dist
+```
+
+It reads `paapeos-app.toml`, needs no server, and writes into `dist` the
+index and `app-<id>-<version>.toml`, the manifest with lines ended by `\n`.
+Serve both at `--base`, uploading the manifest first. The entry's `key` is
+`app.id`; its names and descriptions are the manifest's `name` and `summary`
+with their translations; `server` is what `app.paapeos` says, which must be
+`>=a` or `>=a, <b` (without it, `min` is the version of the command).
+
+For the next version, raise `app.version` and give `--previous` the index
+published before: its other entries are kept as they are, so one index can
+list several apps. The command refuses the ids `paapeos` and `hand`, another
+id than the previous index has, a manifest that changed without a newer
+version, an address a server would refuse, and anything that breaks [the
+rules of a newer index](#a-newer-index).
+
+The index lists what exists, not where a house runs it: the address of an
+app served over HTTP is given at install.
+
 ## What a reader checks
 
 In this order; the first mistake refuses the whole index, naming the field

@@ -468,13 +468,14 @@ Installed apps ([apps over HTTP](api.md#apps), [the manifest](app-manifest.md)).
 
 A refusal names its kind, and for a manifest the field at fault: `refused (invalid): manifest field app.section is not a section of this installation`.
 
-### `paapeos app [new|validate|check]`
+### `paapeos app [new|validate|check|index]`
 
-Writing an app ([write an app from zero](../how-to/write-an-app-from-zero.md)). None of the three needs a paapeOS server or a token.
+Writing an app ([write an app from zero](../how-to/write-an-app-from-zero.md)). None of the four needs a paapeOS server or a token.
 
 - `paapeos app new <dir> [--id ID] [--sdk-path PATH]`: writes a new app into a directory that does not exist or is empty: `Cargo.toml` (a workspace of its own, on `paapeos-app-sdk`), `paapeos-app.toml`, `src/main.rs` with one screen, and `.gitignore`. The id is the directory's name unless `--id` gives one; the manifest is validated before anything is written. The SDK is this command's release from git (`tag = "v<version>"`), or the path given. `--json`: `{"id", "files"}`.
 - `paapeos app validate [<dir or file>]`: reads `paapeos-app.toml` (in the directory, `.` by default, or the file given) and checks every rule of the manifest that does not depend on an installation. Exit code 6, with the field and the rule, when one is broken; the section must still exist where the app is installed. `--json`: the manifest as an app serves it.
 - `paapeos app check <url> [--secret-file FILE] [--timeout SECONDS]`: asks a running app every route its manifest declares and reads each answer as the server would: the manifest without a secret, its health, that a call without the secret or with a wrong one is refused with 401, each widget's screen (known blocks, only the declared kinds, one block for the overview), its events (declared ids, a cursor, nothing sent twice after it) and its search (declared kinds, the limit). Actions are listed but never called. Without a secret (`--secret-file`, or `PAAPEOS_APP_SECRET`) only the routes that need none are asked. One line per check, `✓`, `✗` or `·` (not run); exit code 6 when one failed. `--json`: `{"checks": [{"name", "ok", "detail"}]}`, `ok` is `null` for a check not run.
+- `paapeos app index [<dir or file>] --id ID --name NAME --base URL --out DIR [--previous FILE]`: writes the app's own index ([update index](update-index.md#making-the-index-of-your-own-app)): `DIR/index.json` and `DIR/app-<id>-<version>.toml`. `--base` is the `https` address the two will be served from; `--previous`, the index published before. Exit code 6, with the reason, when a server would refuse the result. `--json`: `{"app", "version", "files"}`.
 
 ### `paapeos sections [<id>] [--data]`
 

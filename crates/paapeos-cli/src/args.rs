@@ -1045,6 +1045,29 @@ pub enum AppCommand {
         #[arg(long, default_value_t = 10, value_name = "SECONDS")]
         timeout: u64,
     },
+    /// Write the index of your own app, to publish beside its manifest
+    /// (ADR 59): `index.json` and `app-<id>-<version>.toml`. No server
+    /// needed.
+    Index {
+        /// The app's directory or its manifest file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The index's own id, such as `home`.
+        #[arg(long, value_name = "ID")]
+        id: String,
+        /// The index's name, in English.
+        #[arg(long, value_name = "NAME")]
+        name: String,
+        /// The `https` address the files will be served from.
+        #[arg(long, value_name = "URL")]
+        base: String,
+        /// The directory the two files are written into.
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+        /// The index published before, whose other entries are kept.
+        #[arg(long, value_name = "FILE")]
+        previous: Option<PathBuf>,
+    },
     /// Every installed app: version, state, section, health.
     #[command(visible_alias = "ls")]
     List,
