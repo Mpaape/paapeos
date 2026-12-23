@@ -82,7 +82,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A page that holds a form no longer reloads by itself and loses what was being typed.
 - A task's last output is no longer lost when the server comes back at the very moment the agent gives up sending it: the report of how the task ended waits for the output, and goes without it only when the server answers everything else.
 - The Android TV application passes the media address and the application id it was packed with to its page: the diagnosis page no longer reads them as not asked.
-- Pages fit a phone's screen: the one a device trusts the house's certificate from was twice as wide, with its steps squeezed into half a column, and so was a part of the project's site.
+- Pages fit a phone's screen: the one a device trusts the house's certificate from was twice as wide, with its steps squeezed into half a column. On the pages of media, infrastructure and services a long reason or label made the screen slide sideways, and so did a command on the project's site.
 
 ### Security
 
