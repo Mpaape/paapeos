@@ -259,7 +259,7 @@ table! {
     lang_pt: "Portuguese", "Portugués", "Português";
     lang_pb: "Portuguese (Brazil)", "Portugués (Brasil)", "Português (Brasil)";
     lang_en: "English language", "Inglés", "Inglês";
-    lang_es: "Spanish", "Español (idioma)", "Espanhol";
+    lang_es: "Spanish", "Español", "Espanhol";
     lang_fr: "French", "Francés", "Francês";
     lang_de: "German", "Alemán", "Alemão";
     lang_it: "Italian", "Italiano", "Italiano";
