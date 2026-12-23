@@ -158,7 +158,10 @@ paapeos pool label 3 trust=builds
 - **Cloned virtual machines** often share the system's id: give each
   `--identity <any unique text>` on `join`, or the second is refused as
   a machine already in the pool.
-- **A server with an internal certificate authority**: `join --ca ca.pem`.
+- **A server with an internal certificate authority**: download it from
+  `https://<your house>/trust/house.crt`, compare its SHA-256 fingerprint with
+  the one a device already in the house shows (Settings, Certificates), and
+  `join --ca house.crt`.
 - **Machines that share their scratch storage** (an NFS export, say):
   give them the same `--storage-group`, so its free space counts once.
 - **Fewer attempts at once**: `join --max-tasks 2`.

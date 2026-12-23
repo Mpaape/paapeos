@@ -4,6 +4,7 @@
 //! module only wires them to `tao` and `wry`.
 
 use crate::{icon, outside};
+use paapeos_cli::trust::store::Authority;
 use paapeos_client::reports;
 use paapeos_client::{Client, Url};
 use paapeos_core::failure::{self, Report};
@@ -57,6 +58,9 @@ const PLAY_LONGEST: Duration = Duration::from_secs(16 * 60);
 enum UserEvent {
     /// Show one of the program's own pages.
     Show(Screen),
+    /// The server's certificate is signed by an authority this computer does
+    /// not know: the one it says is the house's, to compare.
+    Untrusted(Authority),
     /// What an attempt to reach the server came to, for the attempt of this
     /// number.
     Reached(u64, Box<UserEvent>),
@@ -177,6 +181,8 @@ struct App {
     services: WebContext,
     apps: HashMap<WindowId, AppWindow>,
     waiting: Option<Credential>,
+    /// The house's authority on the page that asks to compare it.
+    offered: Option<Authority>,
     normal: Placement,
     /// The number of the last attempt to reach the server: what an older one
     /// comes to is ignored.
@@ -213,11 +219,7 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
         .build()
         .map_err(|error| format!("cannot start: {error}"))?;
     let i18n = Arc::new(I18n::load().map_err(|error| error.to_string())?);
-    let lang = ["LC_ALL", "LC_MESSAGES", "LANG"]
-        .iter()
-        .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
-        .and_then(|tag| Lang::parse(&tag))
-        .unwrap_or(Lang::En);
+    let lang = settings.language();
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let shared = Arc::new(Shared {
@@ -314,6 +316,7 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
         services: WebContext::new(Some(services_profile)),
         apps: HashMap::new(),
         waiting: None,
+        offered: None,
         normal: Placement {
             x: fitted.position.map_or(0, |p| p.0),
             y: fitted.position.map_or(0, |p| p.1),
@@ -628,9 +631,23 @@ impl App {
                 message: message.to_string(),
             };
             let outcome = async {
-                let start = signin::start(&config, &keeper)
-                    .await
-                    .map_err(|error| failed("connecting", error))?;
+                let start = match signin::start(&config, &keeper).await {
+                    Ok(start) => start,
+                    Err(error) => {
+                        // An authority nobody told this computer of is asked
+                        // for once more, with no credential, and only its
+                        // fingerprint is believed: by a person.
+                        let given = if error.untrusted_authority() {
+                            Client::unverified_authority(&config).await.ok()
+                        } else {
+                            None
+                        };
+                        return given
+                            .and_then(|given| Authority::of(&given.pem))
+                            .map(UserEvent::Untrusted)
+                            .ok_or_else(|| failed("connecting", error));
+                    }
+                };
                 // A server whose shell is off answers 404: say so, rather
                 // than open a blank window.
                 if proxy.shell_is_off().await {
@@ -694,6 +711,13 @@ impl App {
                 }
             }
             UserEvent::Show(screen) => self.show(screen),
+            UserEvent::Untrusted(authority) => {
+                self.show(Screen::Untrusted {
+                    url: self.url.clone().unwrap_or_default(),
+                    fingerprint: authority.fingerprint.clone(),
+                });
+                self.offered = Some(authority);
+            }
             UserEvent::Shell(credential) => self.open_shell(credential),
             UserEvent::SignedInForThisRun(credential) => {
                 self.waiting = Some(credential);
@@ -825,10 +849,13 @@ impl App {
                     self.url = Some(url.clone());
                     self.connect(url, false);
                 }
-                Err(problem) => self.show(Screen::Address {
-                    value: typed,
-                    problem: Some(problem),
-                }),
+                Err(refused) => {
+                    let problem = refused.text(&self.i18n, self.lang, &typed);
+                    self.show(Screen::Address {
+                        value: typed,
+                        problem: Some(problem),
+                    });
+                }
             },
             Message::Retry => match self.url.clone() {
                 Some(url) => self.connect(url, false),
@@ -851,6 +878,16 @@ impl App {
             Message::ReportClose => self.close_report(false, target),
             Message::ReportDiscard => self.close_report(true, target),
             Message::ChangeAddress => self.change_server(),
+            Message::Trust => {
+                if let (Some(url), Some(authority)) = (self.url.clone(), self.offered.take()) {
+                    match self.settings.trust(&url, &authority) {
+                        Ok(()) => self.connect(url, false),
+                        Err(error) => self.show(Screen::Problem {
+                            message: error.to_string(),
+                        }),
+                    }
+                }
+            }
             Message::Continue => {
                 if let Some(credential) = self.waiting.take() {
                     self.open_shell(Some(credential));
@@ -1354,7 +1391,7 @@ async fn send(
 fn place_of(screen: &Screen) -> &'static str {
     match screen {
         Screen::Address { .. } => "address",
-        Screen::Connecting { .. } => "connecting",
+        Screen::Connecting { .. } | Screen::Untrusted { .. } => "connecting",
         Screen::SignIn { .. } | Screen::Kept { .. } => "sign_in",
         Screen::Play { .. } => "play",
         Screen::SignOut { .. } => "sign_out",

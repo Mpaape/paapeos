@@ -1019,7 +1019,7 @@ fn sign_in(browser: &mut Browser, base: &str, token: &str) {
     browser.wait_for("the sign-in form", "document.querySelector('#token')");
     let token = serde_json::to_string(token).expect("a string");
     browser.eval(&format!(
-        "document.querySelector('#token').value = {token}; document.querySelector('form button.primary').click()"
+        "document.querySelector('#token').value = {token}; document.querySelector('form[action=\"/login\"] button').click()"
     ));
     browser.wait_for("signing in", "location.pathname === '/shell'");
 }
@@ -1728,10 +1728,47 @@ fn no_page_is_wider_than_a_phone() {
                 path,
                 &format!("document.querySelector('{shown}') && {ready}"),
             );
+            // What is folded counts too.
+            browser.eval("document.querySelectorAll('details').forEach(d => { d.open = true; })");
             look(&mut browser, format!("{path} at {width}"));
             browser.shot(&format!("{width}{}", path.replace('/', "-")));
         }
+        // A browser that waits, in a house with a longer address than a
+        // phone is wide.
+        browser.open(&format!("{base}/login"));
+        browser.wait_for("the sign-in page", "document.querySelector('#token')");
+        browser.eval("document.querySelector('form[action=\"/login/device\"] button').click()");
+        browser.wait_for("a code", "document.querySelector('.user-code')");
+        let code = browser.eval("document.querySelector('.user-code').textContent");
+        let code = code.as_str().expect("a code").to_owned();
+        browser.eval(
+            "document.querySelector('.lead').append(' https://paapeos.a-name-longer-than-a-phone.homelab.example/device')",
+        );
+        look(&mut browser, format!("a waiting browser at {width}"));
         sign_in(&mut browser, base, &lab.token);
+        // An operator decides, with the house's own certificate to compare.
+        for path in [
+            format!("/device?code={code}"),
+            format!("/device?code={code}&for=ana"),
+            "/device/invite?for=ana".to_owned(),
+        ] {
+            browser.open(&format!("{base}{path}"));
+            browser.wait_for(
+                &path,
+                &format!("document.querySelector('form.approve') && {ready}"),
+            );
+            browser.eval(
+                "document.querySelectorAll('.fold').forEach(d => { d.open = true; }); \
+                 const role = document.querySelector('#role'); if (role) role.value = 'operator';",
+            );
+            look(&mut browser, format!("{path} at {width}"));
+            // The code and who asks are read, not cut off or broken in two.
+            let read = browser.eval(
+                "[...document.querySelectorAll('.approve-facts dd')].every(d => { \
+                 const r = d.getBoundingClientRect(); return r.width > 100 && r.right <= innerWidth; })",
+            );
+            assert_eq!(read, true, "{path} at {width}: the facts are not all seen");
+        }
         browser.open(&format!("{base}/sessions"));
         browser.wait_for("the navigation", "document.querySelector('a.nav-link')");
         let pages = browser.eval(
@@ -1768,6 +1805,33 @@ fn no_page_is_wider_than_a_phone() {
         wide.is_empty(),
         "wider than the screen:\n  {}",
         wide.join("\n  ")
+    );
+}
+
+/// A home that stays open after its session ended, as a screen on a wall
+/// does, says so and leads back in.
+#[test]
+fn a_home_whose_session_ended_says_so() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    browser.emulate(390, 844, true, false);
+    sign_in(&mut browser, &lab.url, &lab.token);
+    browser.wait_for("the home", "window.paapeosShell && paapeosShell.poll");
+    browser.eval("paapeosShell.poll()");
+    assert_eq!(
+        browser.eval("document.querySelector('#offline').hidden"),
+        true
+    );
+    browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+    browser.eval("paapeosShell.poll()");
+    browser.wait_for(
+        "the way back in",
+        "document.querySelector('#offline:not([hidden]) a[href^=\"/login\"]') \
+         && document.querySelector('#os').dataset.health === 'unknown'",
     );
 }
 

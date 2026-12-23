@@ -79,6 +79,10 @@ fn every_screen_is_translated() {
         Screen::Problem {
             message: "down".into(),
         },
+        Screen::Untrusted {
+            url: "https://paapeos.homelab.example/".into(),
+            fingerprint: "AB:CD".into(),
+        },
     ];
     let screens: Vec<Screen> = screens.into_iter().chain(own_pages("a.mkv")).collect();
     for lang in Lang::ALL {
@@ -89,6 +93,8 @@ fn every_screen_is_translated() {
                 "desktop.signin",
                 "desktop.kept",
                 "desktop.problem",
+                "desktop.untrusted",
+                "connect.",
                 "desktop.connecting",
                 "desktop.continue",
                 "desktop.signout",

@@ -229,9 +229,7 @@ impl Agent {
                     let began = Instant::now();
                     match Session::run(self.clone(), opened, shutdown.clone()).await {
                         End::Shutdown => return Ok(()),
-                        End::Revoked => {
-                            return Err(AgentError::Revoked("during the session".into()))
-                        }
+                        End::Revoked => return Err(self.revoked("during the session".into())),
                         End::OldIncarnation => {
                             tracing::warn!(
                                 "a later session of this machine replaced this one (is another \
@@ -245,7 +243,7 @@ impl Agent {
                     }
                 }
                 Err(ClientError::Unauthorized(message)) => {
-                    return Err(AgentError::Revoked(message))
+                    return Err(self.revoked(message));
                 }
                 Err(error) => {
                     let wait = if error.refusal() == Some(PoolRefusalKind::Disabled) {
@@ -263,6 +261,14 @@ impl Agent {
                 () = stopping(&mut shutdown) => return Ok(()),
             }
         }
+    }
+
+    /// The end of an agent whose machine was taken out of the pool, left
+    /// where `status` reads it.
+    fn revoked(&self, message: String) -> AgentError {
+        let error = AgentError::Revoked(message);
+        self.write_status(None, false, None, Some(error.to_string()), &[]);
+        error
     }
 
     fn write_status(

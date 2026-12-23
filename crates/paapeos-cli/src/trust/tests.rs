@@ -197,9 +197,13 @@ fn the_file_a_system_program_reads_is_new_in_a_private_directory() {
 
 #[tokio::test]
 async fn a_session_over_plain_http_confirms_nothing() {
-    use paapeos_client::{Client, ClientConfig};
+    use paapeos_client::ClientConfig;
     // Nothing answers at this address: an answer over http would prove
     // nothing, so it is not even asked.
-    let client = Client::new(ClientConfig::new("http://192.0.2.1:9").unwrap()).unwrap();
-    assert_eq!(super::session_fingerprint(&client).await.unwrap(), None);
+    let house = super::House {
+        plain: ClientConfig::new("http://192.0.2.1:9").unwrap(),
+        token: Some("paapeos_kept".into()),
+        config: None,
+    };
+    assert_eq!(super::session_fingerprint(&house).await.unwrap(), None);
 }

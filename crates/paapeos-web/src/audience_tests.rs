@@ -461,7 +461,7 @@ async fn what_a_member_reaches_is_cut_to_their_audience() {
     // The applications, and trusting the device, are for everybody.
     for (kind, title) in [
         ("programs", "Get the applications"),
-        ("trust", "Trust this device"),
+        ("trust", "Trust this house"),
     ] {
         let place = Some(json!({ "kind": kind }));
         let (status, screen) = call(&lab, "POST", "/api/v1/ui/open", MEMBER, place).await;

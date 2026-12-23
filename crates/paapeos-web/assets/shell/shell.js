@@ -322,6 +322,11 @@
     if (id === 'theme-dark' || id === 'theme-light') return setTheme(id === 'theme-dark' ? 'dark' : 'light');
     if (id === 'theme-toggle') return setTheme(getComputedStyle(document.documentElement).getPropertyValue('--base').trim() === 'dark' ? 'light' : 'dark');
     if (id === 'classic') { location.href = '/'; return; }
+    if (id === 'sign-out') {
+      const form = $('#menu').content.querySelector('form[action="/logout"]');
+      if (form) { const sent = form.cloneNode(true); sent.hidden = true; document.body.append(sent); sent.submit(); }
+      return;
+    }
     if (id === 'edit' && SHELL.edit) return SHELL.edit(from);
     if (id === 'settings' && SHELL.open && SHELL.open('settings', null, from)) return;
     if (id === 'services' && SHELL.open && SHELL.open('services', null, from)) return;
@@ -371,6 +376,7 @@
     const open = el.dataset.open || '';
     if (open === 'none') return; // a name and a state alone
     remember(el.dataset.key);
+    if (open === 'page') { location.href = el.getAttribute('href'); return; }
     if (open === 'url') { window.open(el.getAttribute('href'), '_blank', 'noopener,noreferrer'); return; }
     if (SHELL.open && SHELL.open(open, el, from)) return;
     location.href = el.getAttribute('href');
@@ -512,11 +518,14 @@
       // answers is all their shell asks.
       api('GET', DATA.lab ? '/api/v1/overview' : '/api/v1/whoami').catch(() => null),
     ]);
-    const alive = (n && n.status < 500) || (o && (DATA.lab ? o.ok : o.status < 500));
+    /* the server answers, and no longer knows this device: what is on the screen is old, and stays so until somebody signs in */
+    const ended = [n, o].some(r => r && r.status === 401);
+    const alive = !ended && ((n && n.status < 500) || (o && (DATA.lab ? o.ok : o.status < 500)));
     if (!alive) {
       if (!quiet) { quiet = true; os.dataset.health = 'unknown'; }
       const off = $('#offline');
-      off.textContent = T.no_data_since.replace('{time}', fmt(new Date(lastOk)));
+      if (ended) off.replaceChildren(T.signed_out + ' ', h('a', { href: '/login?next=/shell&why=ended' }, T.sign_in));
+      else off.textContent = T.no_data_since.replace('{time}', fmt(new Date(lastOk)));
       off.hidden = false;
       healthIcon('unknown');
       return;
@@ -580,7 +589,7 @@
 
   /* ---------- the one hint of the first run ---------- */
   const HINT = 'paapeos.shell.hint';
-  try { if (!localStorage.getItem(HINT)) { const hint = $('#hint'); if (mqPhone.matches) hint.textContent = hint.dataset.phone; hint.hidden = false; } } catch (e) { }
+  try { if (!localStorage.getItem(HINT) && $('#pages [data-group]')) { const hint = $('#hint'); if (mqPhone.matches) hint.textContent = hint.dataset.phone; hint.hidden = false; } } catch (e) { }
   const dropHint = () => { if (!$('#hint').hidden) { $('#hint').hidden = true; try { localStorage.setItem(HINT, '1'); } catch (e) { } } };
 
   /* ---------- events ---------- */
@@ -593,7 +602,7 @@
     if (group && !t.closest('.ly')) { e.preventDefault(); dropHint(); SHELL.openGroup(group.dataset.group, group); return; }
     if (sys) { e.preventDefault(); dropHint(); if (sys.dataset.sys === 'launcher') openLauncher(sys); else openSearch(sys); return; }
     if (app) {
-      if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.button || app.dataset.open === 'page') return;
       e.preventDefault(); dropHint();
       if (app.dataset.open === 'none') return;
       const from = LY ? LY.opener : app;

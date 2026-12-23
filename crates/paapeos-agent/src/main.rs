@@ -224,8 +224,8 @@ struct Describe {
     #[arg(long)]
     storage_group: Option<String>,
     /// A certificate authority (PEM file) to trust for the server, besides
-    /// the usual ones.
-    #[arg(long)]
+    /// the usual ones. `--ca-cert`, as the other programs call it, works too.
+    #[arg(long, visible_alias = "ca-cert")]
     ca: Option<PathBuf>,
     /// The machine's physical identity, for systems whose own id is not
     /// unique (cloned virtual machines): any text, hashed.
@@ -1225,10 +1225,16 @@ async fn status(paths: &AgentPaths, json: bool) -> anyhow::Result<()> {
                 );
             }
         }
-        Some(status) => println!(
-            "agent       not running (last seen {})",
-            rfc3339(status.updated_unix)
-        ),
+        Some(status) => {
+            println!(
+                "agent       not running (last seen {})",
+                rfc3339(status.updated_unix)
+            );
+            // Why it stopped, which as a service only its log says.
+            if let Some(error) = &status.last_error {
+                println!("last error  {error}");
+            }
+        }
         None => println!("agent       has not run yet"),
     }
     Ok(())

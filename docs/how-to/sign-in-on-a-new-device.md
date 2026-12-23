@@ -17,6 +17,9 @@ restart. Opening the link alone spends nothing and shows nothing about
 the invitation, so a chat's link preview or a mail scanner that fetches
 it neither takes the invitation nor learns what it grants. The page
 needs JavaScript to read the link: without it, the button stays off.
+In a house with a certificate authority of its own, a new device first warns
+that the page is not safe: it is solved once, on that device, at
+[`/trust`](trust-the-house.md#4-trust-it-on-each-device).
 On an Android phone the page also offers **Open in the
 application**, which hands the invitation to the
 [Android client](install-android-client.md) instead, and **Get the
@@ -73,12 +76,15 @@ the one your phone uses, set it:
 ```toml
 [server]
 public_url = "https://paapeos.homelab.example"
-# The reverse proxy's own address: only it may say where a client is.
+# The reverse proxy's own address, or the network it gets one from, as in a
+# cluster ("198.51.100.0/24"): only it may say where a client is.
 trusted_proxies = ["192.0.2.1"]
 ```
 
 Without `trusted_proxies`, the approval page shows the proxy's address for
-every request, and the limits count all requests through it as one place.
+every request, and the limits count all requests through it as one place. The
+server's log says so the first time it happens. When the proxy passes on
+something that is no address, the page says *unknown, through* the proxy.
 
 ## A browser or a television
 
@@ -86,9 +92,11 @@ every request, and the limits count all requests through it as one place.
    from another device**.
 2. It shows a code such as `BCDF-GHJK`, the address to approve it and a QR
    code of that address with the code in it. The page checks every few
-   seconds by itself.
-3. On your phone, scan the QR code, or open **Devices** and then **Approve a
-   device**, and type the code.
+   seconds by itself, and then goes on to the page you had asked for.
+   **Cancel** gives the code up; asking again shows the same one.
+3. On your phone, scan the QR code, or open **Approve a device** (in **All
+   apps**, under your name in **Settings**, or from the search), and type the
+   code.
 4. The phone shows what asks: a browser or a program, its rough name, the
    address it came from and when it asked. Approve it only if you started
    this sign-in yourself, on a device in front of you that shows this same
@@ -102,7 +110,9 @@ every request, and the limits count all requests through it as one place.
    in its state file. Leave it off on a shared or borrowed computer. Press
    **Approve**.
 7. Within a few seconds the new device is signed in and appears under
-   **Devices**.
+   **Devices**. Approved by mistake? **Take it back** on the same page, before
+   it signs in; afterwards, revoke it under **Devices**. Revoking the browser
+   you approved from also ends what it approved, signed in already or not.
 
 ## The command line
 
@@ -118,6 +128,12 @@ On a device where you are signed in, open https://paapeos.homelab.example/device
 Or open this link there: https://paapeos.homelab.example/device?code=BCDF-GHJK
 Waiting for approval; the code expires in 10 min…
 ```
+
+If the server or the network goes away for a moment, the command keeps waiting
+while the code is good. At a house whose certificate this computer does not
+know, it first shows the authority's fingerprint and asks you to compare it with
+the one a device already in the house shows
+([trust the house](trust-the-house.md#compare-the-fingerprint)).
 
 Approve it on your phone as above, and give the program a name (`laptop`,
 `backup`): it then acts as `<you>/<name>`, an actor of its own in the audit
@@ -162,14 +178,16 @@ seconds until it gets its credential.
 |---|---|
 | The code expired or was already used | A code lasts 10 minutes and works once. Get a new one. |
 | The request was denied | Someone pressed **Deny**. Get a new code if that was a mistake. |
-| Too many codes were asked for from here | Each address may ask 5 times a minute, at most 3 devices wait from one address, and at most 16 in all. Wait a minute, or for one to be approved or expire. |
+| Too many codes were asked for from here | Each address may ask 5 times a minute (an IPv6 client counts by its /64 network). Wait a minute. At most 3 devices wait from one address and 16 in all: one more takes the place of the oldest, which then says that its code expired. |
 | Not available on this server now | The server has no session store or cannot write its audit log; its log says why. |
 
 | The approving phone says | Why, and what to do |
 |---|---|
 | No device is waiting with this code | It was mistyped, has expired, or was used. Check the code on the new device. |
 | To approve, use a browser where you signed in | Approving needs a browser session, not a token sent by a program. Sign in on the phone first. |
-| You cannot grant a role above your own | A viewer can grant member or viewer, a member only member, and granting operator needs your token typed again in the form. |
+| Not approved yet | Granting operator, or letting in somebody else's device, needs the token you signed in with, typed again, or a fresh sign-in at the identity provider. The code and what you chose are still in the form. |
+| There is no person of this house by that name | The link named somebody who is not under **Settings → People**. Nothing was approved. |
+| You cannot grant a role above your own | A viewer can grant member or viewer, a member only member. |
 | Too many codes were looked up | More than 10 codes in a minute. Wait a minute. |
 
 A restart of the server cancels the codes that are waiting: ask again.

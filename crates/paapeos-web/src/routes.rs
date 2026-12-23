@@ -768,7 +768,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/trust",
             Page,
-            "Trust this device: the house's authority, its fingerprint, and the one right step for the reader's system",
+            "Trust this house: the house's authority, its fingerprint, and the one right step for the reader's system",
             || get(security::trust_page),
         )
         .with(Access::Public),
