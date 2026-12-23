@@ -517,7 +517,7 @@ async fn query(
         json!([{
             "metric": {
                 "__name__": "smartmon_device_smart_healthy",
-                "instance": "nas:9100",
+                "instance": "nas",
                 "disk": "/dev/sdb",
             },
             "value": [1_766_000_000, healthy],
