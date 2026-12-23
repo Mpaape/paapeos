@@ -7,7 +7,8 @@ one, see what it offers, install an app from it, and paapeOS tells you when
 that index has a newer version of it.
 
 You need an operator's token and the `paapeos` command
-([use the command line](use-the-cli.md)), or the updates screen (`/updates`).
+([use the command line](use-the-cli.md)), or the updates screen: **Updates**
+in the navigation (`/updates`).
 
 ## 1. Turn on apps and updates
 
