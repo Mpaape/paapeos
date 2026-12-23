@@ -285,10 +285,11 @@ the title, from where it was left.
 
 **It is playing** is said only when the media server shows the title on this
 television. Some versions of the application accept the command and play
-nothing: then the screen says that the application **is open: choose the title
-there**, and so does the phone or the assistant that asked for it. When the
-player refuses at once, the application is not opened and the screen says so,
-with **Return** and, where it can, **Play here**.
+nothing: then the screen says that the film **did not start**, with what to
+choose in the application and **Open** to go back to it; the phone or the
+assistant that asked for it says so too. When the player refuses at once, the
+application is not opened and the screen says so, with **Back to the title**
+and, where it can, **Watch in paapeOS**.
 
 You may have to do this once, in the media server's application:
 
@@ -299,16 +300,20 @@ You may have to do this once, in the media server's application:
 When the server finds no player in time, the application stays open and you
 choose the title there. When the application was already open, or several
 could be this television, paapeOS asks which one it is, even when it knows
-only one: it could be in another room. The answer is remembered on this
+only one: it could be in another room. **None of these** is an answer too, and
+leaves the choice to you in the application. The answer is remembered on this
 television once a title played there, and forgotten when one does not, so the
-question may come back.
+question may come back. The screen of a title that plays names the player: when
+it is another room's, choose **It is not this television**, and paapeOS asks
+again.
 The server keeps this for ten minutes: back after a whole film, paapeOS is on
 the page the film was chosen from.
 
 The player inside paapeOS is used when there is no application for this
 kind of television (a browser, for instance), when it is not installed, or
 when the television refuses to open it; the screen says which once the film
-plays. **Play here** chooses it at any time. It needs the house at an HTTPS
+plays. **Watch in paapeOS** chooses it at any time, and a title begun before
+goes on at the point reached. It needs the house at an HTTPS
 address and a player of the television's own or a browser's, so an Android
 television does not offer it, and it does not play a Jellyfin's files, so for
 those titles nothing offers it. Where a film plays in neither, one sentence
@@ -317,7 +322,7 @@ says what to do, as installing the application.
 Seen on a real Samsung television (Tizen 8.0, December 2026): the application
 opens by the identifier the server gives and appears as a player about six
 seconds later. Told to play, it accepted and played nothing, which is what
-**choose the title there** is for. Not yet seen: a version that starts on the
+**Open** and choosing the title there are for. Not yet seen: a version that starts on the
 title and at the point reached.
 
 ## Browse and request a title

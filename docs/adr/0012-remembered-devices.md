@@ -46,7 +46,7 @@ A session opened this way records the session that approved it. When that sessio
 The rules of the grant:
 
 - A request lasts 10 minutes and works once. The user code alone is never enough: collecting the grant needs the device code.
-- At most 16 requests wait at once, and at most 3 from one address. Each address may ask 5 times a minute, and each person may look up 10 codes a minute.
+- At most 16 requests wait at once, and at most 3 from one address. Each address may ask 5 times a minute, and each person may look up 10 codes a minute. A failed proof (the token typed again) counts as one, and past the limit every proof is refused, the right one too, until the minute is over.
 - The address is the peer's, the one that opened the connection. `X-Forwarded-For` is read only when the peer is listed in `[server] trusted_proxies`, from the right, skipping those proxies: a client cannot choose where it is said to come from.
 - Both codes are kept as digests and compared in constant time.
 - Requests, approvals, denials and expiries are audited.

@@ -10,7 +10,8 @@ use crate::views;
 use crate::{page, same_origin, Shared};
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::header::RETRY_AFTER;
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
 use paapeos_app::credentials::CredentialError;
@@ -28,6 +29,7 @@ pub(crate) struct CredentialList {
 fn status_of(error: &CredentialError) -> StatusCode {
     match error {
         CredentialError::NotAllowed(_) | CredentialError::NeedsProof => StatusCode::FORBIDDEN,
+        CredentialError::TooMany { .. } => StatusCode::TOO_MANY_REQUESTS,
         CredentialError::Invalid(_) => StatusCode::BAD_REQUEST,
         CredentialError::Taken(_) | CredentialError::Full | CredentialError::OwnFull => {
             StatusCode::CONFLICT
@@ -39,11 +41,13 @@ fn status_of(error: &CredentialError) -> StatusCode {
 }
 
 fn refusal(error: &CredentialError) -> Response {
-    (
-        status_of(error),
-        Json(json!({ "error": error.to_string() })),
-    )
-        .into_response()
+    let body = Json(json!({ "error": error.to_string() }));
+    let mut response = (status_of(error), body).into_response();
+    if let CredentialError::TooMany { retry_after } = error {
+        let seconds = HeaderValue::from(retry_after.as_secs().max(1));
+        response.headers_mut().insert(RETRY_AFTER, seconds);
+    }
+    response
 }
 
 /// Whether a person signed in as themselves asks, not a program.
@@ -289,6 +293,18 @@ pub(crate) async fn page_issue(
                 &headers,
                 Outcome::NeedsProof(&form),
                 StatusCode::FORBIDDEN,
+            )
+            .await
+        }
+        Err(error @ CredentialError::TooMany { retry_after }) => {
+            let cx = state.ctx(&headers, &caller, None);
+            let why = views::wait_text(&cx, retry_after);
+            render_page(
+                &state,
+                &caller,
+                &headers,
+                Outcome::Problem(why),
+                status_of(&error),
             )
             .await
         }

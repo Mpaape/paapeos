@@ -61,6 +61,7 @@ fn status(state: WatchState, reason: Option<WatchReason>, sent: Option<Player>) 
         player: sent.map(Into::into),
         reason,
         players: Vec::new(),
+        resume: true,
     }
 }
 
@@ -79,6 +80,7 @@ fn watching(players: Players, point: Option<u64>, latest: Option<WatchStatus>) -
             watch: Some(Watching {
                 title,
                 source: "Films".into(),
+                application: None,
                 players,
                 latest,
             }),
@@ -319,6 +321,55 @@ fn what_came_of_a_watch_is_said_and_never_more_than_that() {
             "Try again in a while."
         )
     );
+}
+
+#[test]
+fn the_application_is_told_of_by_its_own_name() {
+    let opens = |application: Option<&str>, players: Vec<Player>| {
+        let mut view = watching(Players::Listed(players), None, None);
+        let watch = view.offers.watch.as_mut().unwrap();
+        watch.application = application.map(str::to_owned);
+        sentences(&blocks(&view)).remove(0).1
+    };
+    assert_eq!(
+        opens(Some("Player"), Vec::new()),
+        "Open Player on the television, then come back."
+    );
+    assert_eq!(
+        opens(None, Vec::new()),
+        "Open Films on the television, then come back."
+    );
+    assert_eq!(
+        opens(Some("Player"), vec![living()]),
+        "Open Player on another device and it appears here."
+    );
+}
+
+#[test]
+fn trying_again_tries_what_was_asked() {
+    let again = |resume: bool, point: Option<u64>| {
+        let latest = WatchStatus {
+            resume,
+            ..status(
+                WatchState::Open,
+                Some(WatchReason::Unconfirmed),
+                Some(living()),
+            )
+        };
+        let listed = Players::Listed(vec![living()]);
+        buttons(&blocks(&watching(listed, point, Some(latest))))
+    };
+    let button =
+        |label: &str, resume: bool| (label.to_owned(), format!("player=p1 resume={resume}"));
+    assert_eq!(again(false, Some(4320)), [button("Try again", false)]);
+    assert_eq!(
+        again(true, Some(4320)),
+        [
+            button("Try again", true),
+            button("From the beginning", false)
+        ]
+    );
+    assert_eq!(again(true, None), [button("Try again", true)]);
 }
 
 fn lang(code: &str, name: &str) -> Language {

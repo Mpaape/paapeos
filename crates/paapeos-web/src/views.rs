@@ -1504,9 +1504,9 @@ pub(crate) enum ApproveView<'a> {
         /// The code of the request approved, or none for one denied.
         approved: Option<&'a str>,
     },
-    /// Something went wrong: the text key that says what, and the page to
-    /// go on from.
-    Problem(&'static str, String),
+    /// Something went wrong: what, in the reader's language, and the page
+    /// to go on from.
+    Problem(String, String),
 }
 
 /// An approval that was refused: the form is drawn again with it.
@@ -1601,8 +1601,8 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Html {
                 (state_note("state failed", "alert", cx.t("device.not_found"), None))
                 (enter_code(cx, code, *person))
             },
-            ApproveView::Problem(key, back) => {
-                (state_note("state failed", "alert", cx.t(key), None))
+            ApproveView::Problem(why, back) => {
+                (state_note("state failed", "alert", why, None))
                 p { a class="button" href=(back) { (icon("refresh")) span { (cx.t("device.continue")) } } }
             },
             ApproveView::Done { approved } => {
@@ -1809,6 +1809,15 @@ pub(crate) enum InviteView<'a> {
     },
     /// Something is wrong: the text key that says what.
     Problem(&'static str),
+    /// Too many attempts: how long until the next one.
+    TooMany(Duration),
+}
+
+/// What tells somebody past a limit how long to wait.
+pub(crate) fn wait_text(cx: &Ctx, retry_after: Duration) -> String {
+    let seconds = retry_after.as_secs().max(1).to_string();
+    cx.t("device.lookup_too_many")
+        .replace("{seconds}", &seconds)
 }
 
 /// The page where an operator invites a person's device by QR code.
@@ -1859,6 +1868,9 @@ pub(crate) fn device_invite(cx: &Ctx, view: &InviteView) -> Html {
             },
             InviteView::Problem(key) => {
                 (state_note("state failed", "alert", cx.t(key), None))
+            },
+            InviteView::TooMany(retry_after) => {
+                (state_note("state failed", "alert", &wait_text(cx, *retry_after), None))
             },
         }
     };

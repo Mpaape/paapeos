@@ -10,6 +10,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Choose the seasons, ask for the subtitle with the title, and take a request back** ([#121](https://github.com/Mpaape/paapeos/issues/121), [ADR 64](docs/adr/0064-films-and-series-in-the-browser.md#asking-and-following)): on the television, in the shell and on the pages, a series shows the seasons that are missing, and only those chosen are asked for; other seasons of a series the house has in part can be asked for too. A subtitle in a language of the house can be asked for in the same request: it is searched for once, when the title arrives, unless it came with it. Whoever asked can cancel until something arrived, and so can an operator; nothing downloaded is deleted. A request says its seasons, its subtitle, and the day of the release or of the next episode when the request manager gives one. For programs: `seasons` and `subtitle` in `media_request`, the action `media_request_cancel`, the tool `media_wanted` and [two routes](docs/reference/api.md#media-requests). For front ends: the place `media_wanted`, a field of kind `many`, and a command on a card. Not yet tried with a real request manager.
+- **Correct the television a film started on** ([#121](https://github.com/Mpaape/paapeos/issues/121), [how to](docs/how-to/try-the-tv-prototype.md#watch-a-title)): the screen of a film that plays names the television it plays on, and **It is not this television** forgets it and asks again. Among the televisions to choose from there is **None of these**, and a film that did not start has a button that opens the media server's application again.
+
+### Changed
+
+- **A version with a `-`, such as `1.0.0-rc.1`, is a pre-release** ([how to](docs/how-to/publish-a-release.md#each-release)): it is published as one, and is the latest of nothing. Servers go on reading the index of the latest release, the image tag `latest` stays where it was, and the package repositories keep the newest full release. The Android client released alone has no pre-releases.
+- **Breaking (Rust API):** `CredentialError` has the variant `TooMany`, and `Service::cut_version` takes who asks.
+
+### Fixed
+
+- **A request says "searching" only when somebody who would know was asked** ([#121](https://github.com/Mpaape/paapeos/issues/121)): an approved film stays "approved" in a house with only a download client, or whose manager of films did not answer. A manager's queue is read whole, up to 1,000 entries, instead of its first 200.
+- **Posters and memory** ([#121](https://github.com/Mpaape/paapeos/issues/121)): that a title has no poster is remembered for ten minutes instead of asked again each time a screen is drawn, and the pictures kept in memory take at most 64 MiB, down from 400.
+- **Two libraries of one name open each its own** ([#121](https://github.com/Mpaape/paapeos/issues/121)), on the media screen.
+- **The media server's application is called by its own name** ([#121](https://github.com/Mpaape/paapeos/issues/121)): "Open … on the television" no longer says the name you gave the service. `GET /api/v1/media/players` gives it as `application`.
+- **Try again starts a film where it was asked to start** ([#121](https://github.com/Mpaape/paapeos/issues/121)): from the beginning, when that is what was chosen. `GET /api/v1/media/watch/{id}` says it as `resume`.
+- **On the television** ([#121](https://github.com/Mpaape/paapeos/issues/121), [how to](docs/how-to/try-the-tv-prototype.md#watch-a-title)): a film begun before goes on at the point reached when it plays inside paapeOS too, and Games no longer comes back to the bar of a television somebody just signed out.
+- **A TrueNAS is asked with one sign-in** ([#50](https://github.com/Mpaape/paapeos/issues/50)): the machine, its pools, its disks and its alerts are read together and kept for ten seconds, so several people looking at once no longer reach its limit of 20 sign-ins a minute. Its disks are shown also when it does not give their temperatures.
+- **A source that refuses every question is told, though its health page answers** ([ADR 63](docs/adr/0063-what-is-told-without-being-looked-at.md)): a metrics server with a wrong token was told to nobody, and what had been told of its disks and machines stayed as it was. It is now one message about the source; one that is down is still told as its health alone.
+- **A failing disk is not "over" because its machine went down**: its disks and pools left the answer with it, and two samples later people read that the problem had ended. The condition now stays as it was told until the machine is back and says how it is.
+- The live test of the desktop client's installer checks its winget manifests with `winget validate`, and the guide has the same command for whoever sends them.
+
+### Security
+
+- **A token cannot be guessed past the limit** by who holds a copied cookie: after ten failed proofs in a minute, inviting a device, approving one and issuing a credential that acts refuse every proof, the right one too, until the minute is over, and say how long to wait. Before, wrong ones were told "too many" and the right one still passed.
+- **A loop of refused attempts no longer fills the audit log**: what a limit refuses is not recorded, and neither are the refusals of one personal token past ten a minute. One row says that the rest are not. The token itself is not held back by that.
+- **An app that was removed is told only to operators**, unless a rule of `[access]` still names it ([ADR 49](docs/adr/0049-access-to-services.md)): the events of an app only operators saw, its removal included, could be read by every viewer from the moment it was gone.
+- **A private service that is gone is not named**: once it and its rule were removed, its name came back in the history of the settings, their list and the audit log for whoever could not see it. Only who administers the server reads it there now: for anybody else the history and the list leave it out, and the audit log says that a service changed.
+- **The keys that sign a release are out of a branch's reach** ([how to](docs/how-to/publish-a-release.md#once-where-the-keys-that-sign-are-kept)): the release workflow reads them from GitHub environments that only the tags of a release reach. Whoever publishes from a copy of this repository makes the two environments and moves the secrets there; until then a release signs as before.
 
 ### Changed
 

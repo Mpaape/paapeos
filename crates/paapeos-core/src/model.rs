@@ -759,6 +759,10 @@ pub struct Repository {
 /// A library of a media server.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Library {
+    /// The id its server's catalogue knows it by, when it has one: two may
+    /// have the same name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     /// Its name.
     pub title: String,
     /// The server's own word for what it holds, such as `movie` or `show`.

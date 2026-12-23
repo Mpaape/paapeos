@@ -182,6 +182,9 @@ impl DownloadProvider for Queue {
             entry(3, 20, Some("The download is stalled with no connections")),
         ])
     }
+    fn follows(&self) -> &'static [Kind] {
+        &[Kind::Movie]
+    }
 }
 
 fn house(down: bool) -> Arc<Service> {

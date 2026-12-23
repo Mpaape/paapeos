@@ -26,6 +26,10 @@ pub struct Source {
     /// Its application on each kind of device.
     #[serde(default)]
     pub apps: Vec<App>,
+    /// What that application is called on a device; an older server does not
+    /// say.
+    #[serde(default)]
+    pub application: Option<String>,
 }
 
 /// The application of a media source on one kind of device.
@@ -62,7 +66,7 @@ fn yes() -> bool {
 }
 
 /// The name of `source` when its titles play only in its own application, so
-/// that "Play here" is not offered for them.
+/// that "Watch in paapeOS" is not offered for them.
 #[must_use]
 pub fn only_in_its_application(catalogue: &Catalogue, source: &str) -> Option<String> {
     catalogue
@@ -128,6 +132,17 @@ pub struct Status {
 }
 
 impl Status {
+    /// Of a film that did not start by itself, for the person to choose.
+    #[must_use]
+    pub fn unstarted() -> Status {
+        Status {
+            state: State::Open,
+            player: None,
+            reason: None,
+            players: Vec::new(),
+        }
+    }
+
     /// Whether the person has to say which player is this television.
     #[must_use]
     pub fn several(&self) -> bool {
@@ -261,14 +276,15 @@ pub enum Plan {
     HandOver {
         /// What the television opens it by.
         application: String,
-        /// The source's name.
+        /// What it is called, else the source's name.
         source: String,
     },
     /// Play it inside paapeOS, and say why.
     Here {
         /// The reason.
         why: Why,
-        /// The source's name, when the server listed it.
+        /// What its application is called, else the source's name, when the
+        /// server listed it.
         source: String,
     },
 }
@@ -284,7 +300,9 @@ pub fn plan(
 ) -> Plan {
     let listed =
         players.and_then(|players| players.sources.iter().find(|listed| listed.id == source));
-    let name = listed.map_or_else(String::new, |listed| listed.name.clone());
+    let name = listed.map_or_else(String::new, |listed| {
+        listed.application.as_ref().unwrap_or(&listed.name).clone()
+    });
     let here = |why| Plan::Here {
         why,
         source: name.clone(),
@@ -338,19 +356,87 @@ fn of(sentence: &str, application: &str) -> String {
     sentence.replace("{application}", application)
 }
 
-/// What the screen says of a state the server answered.
+/// What the screen says while the film is on its way.
 #[must_use]
-pub fn words(state: State, reason: Option<&str>, application: &str, tr: Tr) -> String {
-    let sentence = match (state, reason) {
-        (State::Waiting, _) => tr.watch_waiting,
-        (State::Playing, _) => tr.watch_playing,
-        (State::Open, Some("several")) => tr.watch_which,
-        // `no_player`, `unconfirmed`, and a reason this build does not know.
-        (State::Open, _) => tr.watch_open,
-        (State::Failed, Some("refused")) => tr.watch_refused,
-        (State::Failed, _) => tr.watch_unreachable,
+pub fn opening(application: &str, tr: Tr) -> String {
+    of(tr.watch_waiting, application)
+}
+
+/// The film that was handed over, as the screens about it tell of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Film {
+    /// Its name.
+    pub title: String,
+    /// Whether it is an episode.
+    pub episode: bool,
+    /// The point reached, in seconds, of one begun and not finished.
+    pub begun: Option<u64>,
+}
+
+/// The screen for what became of `film`, from what the server answered.
+#[must_use]
+pub fn outcome(status: &Status, film: &Film, application: &str, tr: Tr) -> Screen {
+    let screen = |heading: &str| Screen {
+        heading: of(heading, application),
+        title: film.title.clone(),
+        ..Screen::default()
     };
-    of(sentence, application)
+    match (status.state, status.reason.as_deref()) {
+        (State::Playing, _) => Screen {
+            note: status.player.as_ref().map_or_else(String::new, |player| {
+                tr.on_the_television.replace("{player}", &player.name)
+            }),
+            ..screen(tr.watch_playing)
+        },
+        (State::Open, _) if status.several() => which(&status.players, application, tr),
+        // `no_player`, `unconfirmed`, and a reason this build does not know.
+        // A server still looking after all that time found nobody.
+        (State::Open | State::Waiting, _) => {
+            let (heading, line) = if film.episode {
+                (tr.the_episode_did_not_start, tr.choose_the_episode_there)
+            } else {
+                (tr.the_film_did_not_start, tr.choose_the_film_there)
+            };
+            Screen {
+                line: of(line, application),
+                note: film.begun.map_or_else(String::new, |at| {
+                    #[allow(clippy::cast_precision_loss)] // far below 2^52
+                    let point = crate::player::clock(at as f64 * 1000.0);
+                    tr.stopped_at.replace("{point}", &point)
+                }),
+                ..screen(heading)
+            }
+        }
+        (State::Failed, Some("refused")) => screen(tr.watch_refused),
+        (State::Failed, _) => screen(tr.watch_unreachable),
+    }
+}
+
+/// The question of which of `players` is this television. None is known to
+/// be: even one alone may be in another room.
+fn which(players: &[Player], application: &str, tr: Tr) -> Screen {
+    if let [one] = players {
+        return Screen {
+            heading: tr.is_it_this_tv.replace("{player}", &one.name),
+            ..Screen::default()
+        };
+    }
+    Screen {
+        heading: tr.which_tv.to_owned(),
+        line: of(tr.choose_the_one_in_front, application)
+            .replace("{n}", &players.len().to_string()),
+        ..Screen::default()
+    }
+}
+
+/// How far on a film played inside paapeOS goes once it moves, in
+/// milliseconds: to the point reached (`begun`, in seconds), unless it was
+/// chosen from its beginning (`afresh`).
+#[must_use]
+pub fn goes_on(begun: Option<u64>, afresh: bool) -> Option<i32> {
+    begun
+        .filter(|at| *at > 0 && !afresh)
+        .and_then(|at| i32::try_from(at.checked_mul(1000)?).ok())
 }
 
 /// What the screen says of a request that was refused at once: the
@@ -417,8 +503,12 @@ pub enum Mark {
 pub struct Screen {
     /// The large sentence.
     pub heading: String,
+    /// What to do, under it.
+    pub line: String,
     /// The film.
     pub title: String,
+    /// What is known of the film, quieter.
+    pub note: String,
     /// What happened and what is happening.
     pub steps: Vec<(Mark, String)>,
     /// The line at the bottom.
@@ -428,11 +518,16 @@ pub struct Screen {
 /// The screen as HTML, every text escaped.
 #[must_use]
 pub fn html(screen: &Screen) -> String {
-    let mut out = format!(
-        r#"<h1>{}</h1><p class="what">{}</p>"#,
-        escaped(&screen.heading),
-        escaped(&screen.title)
-    );
+    let mut out = format!("<h1>{}</h1>", escaped(&screen.heading));
+    for (class, text) in [
+        ("do", &screen.line),
+        ("what", &screen.title),
+        ("note", &screen.note),
+    ] {
+        if !text.is_empty() {
+            out.push_str(&format!(r#"<p class="{class}">{}</p>"#, escaped(text)));
+        }
+    }
     if !screen.steps.is_empty() {
         out.push_str("<ul>");
         for (mark, text) in &screen.steps {
@@ -503,6 +598,34 @@ mod tests {
     }
 
     #[test]
+    fn the_application_is_told_of_by_its_own_name_when_the_server_says_it() {
+        let mut players = players();
+        let named = |players: &Players, installed: bool| {
+            let planned = plan(Some(players), "films", Some("tizen"), |_| installed);
+            match planned {
+                Plan::HandOver { source, .. } | Plan::Here { source, .. } => source,
+            }
+        };
+        assert_eq!(named(&players, true), "Films", "an older server");
+        players.sources[0].application = Some("Player".into());
+        assert_eq!(named(&players, true), "Player");
+        assert_eq!(named(&players, false), "Player");
+    }
+
+    #[test]
+    fn a_film_played_here_goes_on_only_when_it_was_begun_and_not_chosen_afresh() {
+        for (begun, afresh, expected) in [
+            (None, false, None),
+            (Some(0), false, None),
+            (Some(3_960), true, None),
+            (Some(3_960), false, Some(3_960_000)),
+            (Some(u64::MAX), false, None),
+        ] {
+            assert_eq!(goes_on(begun, afresh), expected, "{begun:?} {afresh}");
+        }
+    }
+
+    #[test]
     fn without_an_application_it_plays_here_and_says_why() {
         let players = players();
         let why = |players: Option<&Players>, source: &str, platform, installed| match plan(
@@ -553,7 +676,7 @@ mod tests {
         for (json, sentence) in [
             (
                 r#"{"state":"waiting","player":null,"reason":null,"players":[]}"#,
-                "Opening Films on this television…",
+                "The film did not start",
             ),
             (
                 r#"{"state":"playing","player":{"id":"p1","name":"Living room"}}"#,
@@ -561,19 +684,23 @@ mod tests {
             ),
             (
                 r#"{"state":"open","player":null,"reason":"no_player"}"#,
-                "Films is open: choose the title there.",
+                "The film did not start",
             ),
             (
                 r#"{"state":"open","player":{"id":"p1","name":"Living room"},"reason":"unconfirmed"}"#,
-                "Films is open: choose the title there.",
+                "The film did not start",
             ),
             (
                 r#"{"state":"open","reason":"a_word_of_a_newer_server"}"#,
-                "Films is open: choose the title there.",
+                "The film did not start",
             ),
             (
                 r#"{"state":"open","reason":"several","players":[{"id":"p1","name":"A"},{"id":"p2","name":"B"}]}"#,
-                "Which of these is this television?",
+                "Which TV are you at?",
+            ),
+            (
+                r#"{"state":"open","reason":"several","players":[{"id":"p1","name":"Living room"}]}"#,
+                "Is Living room this TV?",
             ),
             (
                 r#"{"state":"failed","reason":"refused"}"#,
@@ -585,16 +712,52 @@ mod tests {
             ),
         ] {
             let status = status(json);
-            let reason = status.reason.as_deref();
-            let [en, pt] = [EN, PT].map(|tr| words(status.state, reason, "Films", tr));
+            let film = Film::default();
+            let [en, pt] = [EN, PT].map(|tr| outcome(&status, &film, "Films", tr).heading);
             assert_eq!(en, sentence);
             assert!(!pt.is_empty() && pt != en && !pt.contains('{'), "{pt}");
-            assert_eq!(status.several(), sentence.starts_with("Which"));
+            assert_eq!(status.several(), sentence.ends_with('?'));
         }
         // A state this build does not know is not read as another.
         assert!(serde_json::from_str::<Status>(r#"{"state":"paused"}"#).is_err());
         // Nothing to choose from is no question.
         assert!(!status(r#"{"state":"open","reason":"several"}"#).several());
+    }
+
+    #[test]
+    fn the_screens_say_who_plays_and_what_to_look_for() {
+        let read = |json: &str| serde_json::from_str::<Status>(json).unwrap();
+        let film = Film {
+            title: "Glass Moons, S2 E5".into(),
+            episode: true,
+            begun: Some(1_512),
+        };
+        let playing = read(r#"{"state":"playing","player":{"id":"p1","name":"Bedroom"}}"#);
+        let playing = outcome(&playing, &film, "Player", EN);
+        assert_eq!(playing.heading, "It is playing in Player.");
+        assert_eq!(playing.note, "On the television: Bedroom");
+        let unnamed = outcome(&read(r#"{"state":"playing"}"#), &film, "Player", EN);
+        assert_eq!(unnamed.note, "");
+
+        let open = read(r#"{"state":"open","reason":"no_player"}"#);
+        let told = outcome(&open, &film, "Player", EN);
+        assert_eq!(told.heading, "The episode did not start");
+        assert_eq!(told.line, "Open Player and choose the episode there:");
+        assert_eq!(told.title, film.title);
+        assert_eq!(told.note, "Stopped at 25:12");
+        let told = outcome(&open, &Film::default(), "Player", PT);
+        assert_eq!(told.heading, "O filme não começou");
+        assert_eq!(told.line, "Abra o Player e escolha o filme lá:");
+        assert_eq!(told.note, "");
+
+        let several = read(
+            r#"{"state":"open","reason":"several","players":[{"id":"p1","name":"A"},{"id":"p2","name":"B"}]}"#,
+        );
+        assert_eq!(
+            outcome(&several, &film, "Player", EN).line,
+            "Player shows 2 TVs of the house. Choose the one in front of you: paapeOS will try \
+             to open the title on it."
+        );
     }
 
     #[test]
@@ -781,7 +944,9 @@ mod tests {
         let hostile = "<img src=x>";
         let shown = html(&Screen {
             heading: hostile.into(),
+            line: hostile.into(),
             title: hostile.into(),
+            note: hostile.into(),
             steps: vec![(Mark::Done, hostile.into()), (Mark::Doing, hostile.into())],
             leave: hostile.into(),
         });

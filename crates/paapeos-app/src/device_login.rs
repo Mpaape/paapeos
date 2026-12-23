@@ -549,6 +549,8 @@ pub struct DeviceLogins {
     ask_limit: ActionLimit,
     lookups: Throttle,
     lookup_limit: ActionLimit,
+    /// Refused admissions by actor: how many are recorded, no more.
+    refusals: Throttle,
     downloads: Throttle,
 }
 
@@ -868,8 +870,25 @@ impl DeviceLogins {
         Ok(())
     }
 
+    /// Whether a proof of `viewer`'s own may be looked at now. Past the
+    /// limit none is, the right one neither: an answer to it would tell a
+    /// guess from the token. Nothing is counted while there is room.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::TooMany`] until the window of
+    /// [`count_failed_proof`](Self::count_failed_proof) ends.
+    pub async fn may_prove(&self, viewer: &Principal, now: u64) -> Result<(), DeviceError> {
+        let limit = self.lookup_limit;
+        if self.lookups.over(&viewer.name, limit, Instant::now()) {
+            // Refused, and recorded the first time.
+            return self.admit_lookup(viewer, now).await;
+        }
+        Ok(())
+    }
+
     /// Counts a failed proof of `viewer`'s own token like a looked-up code,
-    /// so it cannot be guessed by asking to invite.
+    /// so it cannot be guessed.
     ///
     /// # Errors
     ///
@@ -919,6 +938,7 @@ impl DeviceLogins {
                 burst: 10,
                 window: Duration::from_secs(60),
             },
+            refusals: Throttle::default(),
             downloads: Throttle::default(),
         }
     }
@@ -1558,17 +1578,28 @@ impl DeviceLogins {
         requests.retain(|pending| now < pending.expires_at.saturating_add(REQUEST_TTL));
     }
 
-    /// Records a refused admission without recording its secret or code.
+    /// Records that `actor` was refused an admission, without its secret or
+    /// code. As many of each actor as they may look up codes in a window;
+    /// one row then says that the rest are not recorded. This holds back the
+    /// log alone, never who asks.
     pub async fn admit_refused(&self, actor: &str, person: &str, reason: &str, now: u64) {
+        let limit = self.lookup_limit;
+        let (target, reason) = match self.refusals.admit(actor, limit, Instant::now()) {
+            Admission::Allowed => (person.to_string(), reason.to_string()),
+            Admission::FirstOver(_) => (
+                "device admissions".to_string(),
+                format!(
+                    "more than {} admissions refused in {} s: further ones in this window are refused without being recorded",
+                    limit.burst,
+                    limit.window.as_secs()
+                ),
+            ),
+            Admission::Over(_) => return,
+        };
+        let refused = AuditOutcome::Refused(reason);
         let _ = self
             .audit
-            .record(event(
-                actor,
-                ADMIT_ACTION,
-                person.to_string(),
-                AuditOutcome::Refused(reason.to_string()),
-                now,
-            ))
+            .record(event(actor, ADMIT_ACTION, target, refused, now))
             .await;
     }
 

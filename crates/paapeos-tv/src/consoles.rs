@@ -226,6 +226,7 @@ pub fn told(console: &Console, step: &Step, tr: Tr) -> Told {
         } else {
             String::new()
         },
+        ..Told::default()
     }
 }
 

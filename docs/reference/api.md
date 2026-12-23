@@ -118,10 +118,12 @@ players there now and the application to open on each kind of device:
 { "sources": [ { "id": "films", "name": "Films", "error": null,
   "players": [ { "id": "p1", "name": "Living room", "product": "Player for TV",
                  "platform": "tizen", "controllable": true } ],
-  "apps": [ { "platform": "tizen", "id": "<application id>" } ] } ] }
+  "apps": [ { "platform": "tizen", "id": "<application id>" } ],
+  "application": "Player" } ] }
 ```
 
-`platform` is `tizen`, `android-tv`, `android`, `webos` or `desktop`, and
+`application` is what the application is called on a device, whatever the
+house calls the source; absent when the source does not say. `platform` is `tizen`, `android-tv`, `android`, `webos` or `desktop`, and
 absent when the source does not say.
 
 `POST /api/v1/media/catalog/{source}/watch` asks for a title:
@@ -160,7 +162,7 @@ A newer request for the same device replaces one that still waits.
 asked, on the device that asked; anybody else gets `404`:
 
 ```json
-{ "state": "open", "player": null, "reason": "several", "players": [ ] }
+{ "state": "open", "player": null, "reason": "several", "players": [ ], "resume": true }
 ```
 
 | `state` | Means |
@@ -172,7 +174,7 @@ asked, on the device that asked; anybody else gets `404`:
 
 `player` is the one the title was sent to (`id`, `name` and the application's
 `product`), in every state once there is one: only `playing` says that it
-plays.
+plays. `resume` is what was asked, so that trying again asks the same.
 
 Every attempt is limited and audited as `media.watch`, with ids and no title.
 Watches are kept in memory for ten minutes, 64 at most. `422` is a request
@@ -287,9 +289,11 @@ approved request is joined with the media managers' queues, a film by its
 TMDB id and a series by its TVDB id: `downloading` with `percent` and
 `eta_secs` (each `null` when not known), or `stuck` with `reason`, and the
 manager's sentence in `detail`, cut before any address or path. Without an
-entry it is `searching`; it stays `approved` when there is no queue to read or
-the request manager does not give that id, and also carries `reason`
-`manager_unreachable` when a queue did not answer.
+entry it is `searching`, which only the queues that follow its kind can say:
+films, or series. It stays `approved` when no such queue is configured (a
+download client knows no titles) or the request manager does not give that id,
+and also carries `reason` `manager_unreachable` when one of them did not answer
+or holds more than 1,000 entries.
 `reason` is `stalled`, `import_blocked`, `client_error`, `no_release`,
 `declined` or `manager_unreachable`. `open` is
 `{"source":"films","item":"123"}` when the title is `available` or `partial`
@@ -516,8 +520,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/api/v1/device/lookup` | api | act | What waits with a short code (kind, name, address, when), to see before approving it, with a personal API token ({code}) |
 | `POST` | `/api/v1/device/code` | api | public | Ask to sign in from another device (RFC 8628, form: device_name): device code, user code, approval link, QR code |
 | `POST` | `/api/v1/device/token` | api | public | Collect an approved device's credential (RFC 8628, form: grant_type, device_code); errors as RFC 6749 |
-| `GET` | `/api/v1/settings` | api | act | The settings that can be changed here ([ADR 30](../adr/0030-settings.md)): `version`, `applied`, `ignored` (why the server runs on the file alone), `changed` (the keys changed here), and `values`: each `key` with its `value` now, its `origin` (`default`, `file`, `here`) and the `file`'s value. Viewers and operators who signed in read general settings; `people.*` and `access.*` values are shown only to an operator person; never a secret |
-| `GET` | `/api/v1/settings/history` | api | act | The versions of the settings kept (the last 100), newest first: `version`, `at`, `by`, `keys`; `people.*` and `access.*` keys are shown only to an operator person |
+| `GET` | `/api/v1/settings` | api | act | The settings that can be changed here ([ADR 30](../adr/0030-settings.md)): `version`, `applied`, `ignored` (why the server runs on the file alone), `changed` (the keys changed here), and `values`: each `key` with its `value` now, its `origin` (`default`, `file`, `here`) and the `file`'s value. Viewers and operators who signed in read general settings; `people.*` and `access.*` values are shown only to an operator person, and the key of a service that is gone only to who administers the server; never a secret |
+| `GET` | `/api/v1/settings/history` | api | act | The versions of the settings kept (the last 100), newest first: `version`, `at`, `by`, `keys`; `people.*` and `access.*` keys are shown only to an operator person, and the key of a service that is gone only to who administers the server |
 | `GET` | `/api/v1/sessions` | api | act | Signed-in sessions: all for an operator, the caller's token's otherwise; never a secret |
 | `DELETE` | `/api/v1/sessions/{id}` | api | act | Revoke one session the caller may see; audited |
 | `GET` | `/api/v1/audit` | api | read | The audit log, newest first (?limit= at most 1000, ?actor= ?action= ?target= ?since= ?outcome=): who did what, when, through which front end, and how it ended |
@@ -1281,7 +1285,8 @@ credential (409). `kind`: `agent`, `client`, `machine` or `app`. `role`:
 role is never raised by issuing a credential (403). From a browser's
 session `operator` also needs the holder's own proof, which only the page
 `/credentials` asks for, unless they signed in at the identity provider in the
-last five minutes (403). Who is no operator
+last five minutes (403; 429 with `Retry-After` after ten failed proofs in a
+minute, until it is over). Who is no operator
 issues only an `agent` or a `client` (403), and keeps at most 8 (409; revoke
 one first). `expires_in_days`: 1 to
 3650; never when absent. `reads`: what the program may read of the
