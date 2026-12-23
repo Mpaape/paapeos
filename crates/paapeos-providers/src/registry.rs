@@ -24,6 +24,7 @@ use crate::matrix::Matrix;
 use crate::miniflux::Miniflux;
 use crate::models::{Hangar, Hub, OpenAiCompatible};
 use crate::netprobe::NetProber;
+use crate::node_list::NodeList;
 use crate::plex::Plex;
 use crate::probe::HttpProber;
 use crate::prometheus::Prometheus;
@@ -33,6 +34,7 @@ use crate::romm::Romm;
 use crate::seerr::Seerr;
 use crate::speedtest_tracker::SpeedTestTracker;
 use crate::sunshine::{Sunshine, SunshineOptions};
+use crate::uptime_kuma::UptimeKuma;
 use crate::vaultwarden::Vaultwarden;
 use crate::wger::Wger;
 use paapeos_core::config::ServiceEntry;
@@ -242,6 +244,26 @@ pub const ADAPTERS: &[Adapter] = &[
         token: TokenUse::Optional,
         accounts: Accounts::None,
         build: gatus,
+    },
+    Adapter {
+        name: "uptime-kuma",
+        summary: "Health checks from Uptime Kuma, read from its Prometheus metrics",
+        capabilities: &[Capability::Checks],
+        needs_url: true,
+        options: &["username"],
+        token: TokenUse::Required,
+        accounts: Accounts::Shared,
+        build: uptime_kuma,
+    },
+    Adapter {
+        name: "node-list",
+        summary: "Machines from a plain list: a node_exporter read directly, or a port that answers",
+        capabilities: &[Capability::Machines],
+        needs_url: false,
+        options: &["nodes"],
+        token: TokenUse::None,
+        accounts: Accounts::None,
+        build: node_list,
     },
     Adapter {
         name: "kubernetes",
@@ -702,6 +724,33 @@ fn gatus(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             url(entry),
             entry.token_file.clone(),
         ))),
+        ..Plug::default()
+    })
+}
+
+fn uptime_kuma(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let username = entry.string("username").map_err(|e| e.to_string())?;
+    // `build` refuses an adapter that needs a token without one.
+    let token_file = entry.token_file.clone().unwrap_or_default();
+    Ok(Plug {
+        checks: Some(Arc::new(UptimeKuma::new(
+            cx.client.clone(),
+            url(entry),
+            username.as_deref().unwrap_or_default(),
+            token_file,
+        ))),
+        ..Plug::default()
+    })
+}
+
+fn node_list(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let nodes = entry
+        .strings("nodes")
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let limit = Duration::from_secs(cx.http.timeout_seconds.max(1));
+    Ok(Plug {
+        machines: Some(Arc::new(NodeList::new(cx.client.clone(), &nodes, limit)?)),
         ..Plug::default()
     })
 }
@@ -2188,6 +2237,9 @@ mod tests {
             if adapter.name == "certificate-files" {
                 raw.push_str("[services.options]\nauthority_file = \"/run/ca.pem\"\n");
             }
+            if adapter.name == "node-list" {
+                raw.push_str("[services.options]\nnodes = [\"a=tcp://192.0.2.20:22\"]\n");
+            }
             if adapter.name == "github" {
                 raw.push_str("[services.options]\nrepositories = [\"example/site\"]\n");
             }
@@ -2281,6 +2333,19 @@ mod tests {
             built(&format!("{bare}[services.options]\nperson = \"alice\"\n")).unwrap();
         assert_eq!(providers.photos[0].person, "alice");
         assert_eq!(services[0].capabilities, vec![Capability::Photos]);
+    }
+
+    #[test]
+    fn uptime_kuma_and_a_node_list_plug_in() {
+        let raw = "[[services]]\nid = \"uptime\"\nadapter = \"uptime-kuma\"\nurl = \"http://192.0.2.44:3001\"\ntoken_file = \"/run/secrets/kuma\"\n\
+                   [[services]]\nid = \"nodes\"\nadapter = \"node-list\"\n[services.options]\nnodes = [\"a=http://192.0.2.11:9100\", \"b=tcp://192.0.2.20:22\"]\n";
+        let (providers, services) = built(raw).expect("builds");
+        assert_eq!(providers.checks.len(), 1);
+        assert_eq!(providers.machines.len(), 1);
+        assert_eq!(services[0].capabilities, vec![Capability::Checks]);
+        assert_eq!(services[1].capabilities, vec![Capability::Machines]);
+        let bare = "[[services]]\nid = \"nodes\"\nadapter = \"node-list\"\n";
+        assert!(built(bare).err().unwrap().contains("options.nodes"));
     }
 
     #[test]

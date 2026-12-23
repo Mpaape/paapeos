@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Uptime Kuma as a source of health checks** ([#50](https://github.com/Mpaape/paapeos/issues/50)): the adapter `uptime-kuma` reads its monitors with an API key. A monitor that is pending or under maintenance is left out.
+- **Machines without Kubernetes or Prometheus** ([#50](https://github.com/Mpaape/paapeos/issues/50)): the adapter `node-list` reads a `node_exporter` on each machine you list, or only asks whether a port answers.
 - The desktop client starts Moonlight: choosing an app of a gaming computer
   runs it on this computer, once the server shows the computer answers, and
   says so when Moonlight is not found. Pairing is still done inside Moonlight

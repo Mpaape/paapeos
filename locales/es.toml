@@ -373,6 +373,8 @@
 "adapter.prometheus" = "Máquinas y sistemas de archivos, a partir de las métricas de node_exporter en Prometheus"
 "adapter.alertmanager" = "Alertas activas en Alertmanager"
 "adapter.gatus" = "Comprobaciones de salud de Gatus"
+"adapter.uptime-kuma" = "Comprobaciones de salud de Uptime Kuma"
+"adapter.node-list" = "Máquinas de una lista simple, sin Kubernetes ni Prometheus"
 "adapter.traefik" = "Lo que publica un Traefik fuera de un clúster, y la aplicación de un alcance con su proveedor de archivos"
 "adapter.kubernetes" = "Nodos, cargas de trabajo y aplicaciones expuestas de un clúster Kubernetes; volúmenes de Longhorn"
 "adapter.vaultwarden" = "Estado de una bóveda Vaultwarden o compatible con Bitwarden; nunca secretos"

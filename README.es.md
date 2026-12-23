@@ -22,11 +22,11 @@ Un servicio puede usar una aplicación existente, una implementación propia o a
 | Medios | Bibliotecas, lo que se reproduce, descargas, lo que falta, solicitudes pendientes, indexadores, subtítulos que faltan | Plex, Jellyfin, Sonarr, Radarr, qBittorrent, Overseerr/Jellyseerr/Seerr, Prowlarr, Bazarr |
 | Código | Repositorios | Forgejo, Gitea |
 | Agentes | Tus agentes de IA y la carga que ejecuta cada uno | archivo de configuración, Kubernetes |
-| Infraestructura | Máquinas, nodos del clúster, cargas de trabajo (DaemonSets incluidos), tareas programadas y ejecuciones fallidas | Prometheus (node_exporter), Kubernetes |
+| Infraestructura | Máquinas, nodos del clúster, cargas de trabajo (DaemonSets incluidos), tareas programadas y ejecuciones fallidas | Prometheus (node_exporter), Kubernetes, una lista de máquinas |
 | Almacenamiento | Sistemas de archivos, pools ZFS, salud SMART de los discos, solicitudes de almacenamiento (PVCs), volúmenes replicados | Prometheus (node_exporter, zfs_exporter, smartctl_exporter), Kubernetes, Longhorn |
 | Red | Filtrado DNS con sus listas (pausa, registros locales, permitir y bloquear); accesos desde fuera y sus dispositivos (alta una vez, baja); lo que un cortafuegos deja abierto, solo lectura; préstamos DHCP y certificados que terminan pronto; cada nombre, como lo resuelve cada servidor DNS; direcciones de balanceadores y rutas de entrada | AdGuard Home, Pi-hole 6, Headscale, wg-easy 15, Tailscale (solo lectura), OPNsense, cliente DNS integrado, Kubernetes |
 | Conectividad | Puertos y comprobaciones de salud de red sondeados por paapeOS, ancho de banda por interfaz, resultados de pruebas de velocidad | `[[networking.ports]]`, `[[networking.health]]`, Prometheus, Speedtest Tracker |
-| Monitoreo | Alertas activas, comprobaciones de salud | Alertmanager, Gatus |
+| Monitoreo | Alertas activas, comprobaciones de salud | Alertmanager, Gatus, Uptime Kuma |
 | Aprendizaje automático | Modelos que sirves y publicas | servidores compatibles con OpenAI, hubs compatibles con Hugging Face, Hangar |
 | Bóveda | Si la bóveda de contraseñas responde | Vaultwarden |
 | Servicios | El mapa de servicios: cada servicio registrado, lo que alimenta y si responde, con su historial de salud | el archivo de configuración |
