@@ -200,6 +200,7 @@ if ("serviceWorker" in navigator) {
     });
     hide("[data-enrol-missing]", !!held);
     hide("[data-enrol-over]", !(held && held.over));
+    hide("form[data-enrol]", !!(held && held.over));
     hide("[data-enrol-get]", !(ticket && android));
     each("[data-enrol-left]", function (left) {
       var minutes = ticket ? Math.ceil((held.seen + LASTS - Date.now()) / 60000) : 0;

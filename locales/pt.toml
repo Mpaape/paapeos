@@ -864,7 +864,7 @@
 "device.enrol_get_busy" = "Tentativas demais a partir daqui. Espere um minuto e tente de novo."
 "device.enrol_get_releases" = "As versões publicadas do projeto"
 "device.enrol_left" = "O convite vale por no máximo mais {minutes} min."
-"device.enrol_over" = "Peça um código novo, ou abra o aplicativo, digite o endereço desta casa e aprove o código que ele mostra."
+"device.enrol_over" = "Este convite terminou. Peça um código novo, ou abra o aplicativo, digite o endereço desta casa e aprove o código que ele mostra."
 "device.invite_title" = "Convidar um dispositivo"
 "device.invite_lead" = "O dispositivo que abrir este convite entra como {person} ({role}), não como você. Vale uma vez, por dez minutos, e {person} é avisado. Antes, comprove que é você."
 "device.invite_token" = "Seu token de API"
