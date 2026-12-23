@@ -333,11 +333,14 @@ impl Service {
                 return Err((ErrorKind::Invalid, "app", why));
             }
             let app = match app {
-                Some(place) => Some(computer.provider.apps().into_iter().nth(place).ok_or((
-                    ErrorKind::NotFound,
-                    "app",
-                    format!("{source} has no such application declared"),
-                ))?),
+                Some(place) => {
+                    let declared = computer.provider.apps().into_iter().nth(place);
+                    let none = || {
+                        let why = format!("{source} has no such application declared");
+                        (ErrorKind::NotFound, "app", why)
+                    };
+                    Some(declared.ok_or_else(none)?.name)
+                }
                 None => None,
             };
             return Ok(SentWhat::Computer {

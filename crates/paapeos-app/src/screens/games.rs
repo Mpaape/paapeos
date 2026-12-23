@@ -1226,6 +1226,8 @@ mod tests {
             }),
             may_wake: true,
             waking: false,
+            may_release: false,
+            yours: false,
         }
     }
 

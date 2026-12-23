@@ -237,12 +237,14 @@ impl Service {
                 name: computer.name(),
                 address: computer.address(),
                 program: computer.program(),
-                apps: computer.apps(),
+                apps: computer.apps().into_iter().map(|app| app.name).collect(),
                 state: section(Some(computer.state()), self.limit).await,
                 may_wake: computer.can_wake()
                     && self.audit_log.is_some()
                     && asker.is_some_and(|asker| self.may_wake(asker, &id)),
                 waking: self.wakes.waiting(&id),
+                may_release: false,
+                yours: false,
                 id,
             }
         });
@@ -275,7 +277,7 @@ impl Service {
         }
         let computer = &self.computer(id)?.provider;
         let app = match app {
-            Some(place) => Some(computer.apps().into_iter().nth(place)?),
+            Some(place) => Some(computer.apps().into_iter().nth(place)?.name),
             None => None,
         };
         Some(Play {
@@ -549,7 +551,7 @@ mod tests {
     use crate::Providers;
     use async_trait::async_trait;
     use paapeos_core::api::actions::{CallRequest, Operation};
-    use paapeos_core::gaming::ComputerState;
+    use paapeos_core::gaming::{ComputerApp, ComputerState};
     use paapeos_core::ports::ProviderResult;
     use paapeos_store::MemoryStore;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -569,8 +571,12 @@ mod tests {
         fn address(&self) -> String {
             "192.0.2.40:47989".into()
         }
-        fn apps(&self) -> Vec<String> {
-            vec!["Desktop".into(), "Steam".into()]
+        fn apps(&self) -> Vec<ComputerApp> {
+            let app = |name: &str, game: Option<&str>| ComputerApp {
+                name: name.into(),
+                game: game.map(str::to_string),
+            };
+            vec![app("Desktop", None), app("Steam", Some("Steam"))]
         }
         fn program(&self) -> String {
             "Client".into()
