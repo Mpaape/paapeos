@@ -29,6 +29,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **"Playing" is said only when the title plays** ([#121](https://github.com/Mpaape/paapeos/issues/121), [ADR 62](docs/adr/0062-the-house-around-the-players.md)): after telling a player to start a title, the server asks the media server whether it plays there. When it does not, the television, the phone and the assistant read that the application is open and the title is chosen in it (`open`, with the reason `unconfirmed`). `POST /api/v1/media/catalog/{source}/watch` therefore answers `202` for a named player too, and `200` only when it was refused at once. The action `media_watch` says what came of it in a sentence, in the caller's language.
+- **The television application has a new home** ([#121](https://github.com/Mpaape/paapeos/issues/121)): the title to go on with presented large, and shelves of what was begun, what is new and each library, with the pictures of your media server. A bar on top leads to Home, each library by its own name, Search and More (Apps, Activity, System, Diagnosis). A series is one page with its seasons and episodes, what was watched of them and the episode that comes next. A server without the new answers keeps the home of before.
+- The television package no longer holds covers or a private catalogue: the `tv-artwork` and `tv-libraries` blocks in the page are not read any more. Pictures come from the server.
+- **Breaking (Rust API):** `Wait` of `paapeos_app::media_watch` has `confirm` in the place of `settle`, `WatchReason` has `Unconfirmed` and `Playing` has `product`.
+
+### Fixed
+
+- **A film never starts on the television of another room by itself** ([#121](https://github.com/Mpaape/paapeos/issues/121)): a player that was already there, and that nobody named, is no longer taken after ten seconds, even when it is the only one: the television asks which one it is. It remembers the answer only once a title played there, and forgets it when one does not.
+- A title for the television in front of you is sent again, up to three times, when its application was still opening; a Plex player no longer ignores every command after paapeOS restarts; and a refusal is said at once, without opening the application.
+- The television opens an application configured by its number in the store, which it does not recognise when only asked about it.
 - Uptime Kuma, Jellyfin and the list of machines (`node_exporter`) were tried against the real products, and needed no repair ([#46](https://github.com/Mpaape/paapeos/issues/46), [#50](https://github.com/Mpaape/paapeos/issues/50)).
 - **The television application has a new home** ([#121](https://github.com/Mpaape/paapeos/issues/121)): the title to go on with presented large, and shelves of what was begun, what is new and each library, with the pictures of your media server. A bar on top leads to Home, each library by its own name, Search and More (Apps, Activity, System, Diagnosis). A series is one page with its seasons and episodes, what was watched of them and the episode that comes next. A server without the new answers keeps the home of before.
 - The television package no longer holds covers or a private catalogue: the `tv-artwork` and `tv-libraries` blocks in the page are not read any more. Pictures come from the server.
