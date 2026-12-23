@@ -1265,6 +1265,24 @@
           "type": "object"
         },
         {
+          "description": "Open a place; a form's fields complete it (a search, a filter).\nNothing changes on the server and nothing is audited: it is a\nreading, with the reader's own rights.",
+          "properties": {
+            "action": {
+              "const": "open",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/Target",
+              "description": "The place, before the form's fields are added to it."
+            }
+          },
+          "required": [
+            "action",
+            "target"
+          ],
+          "type": "object"
+        },
+        {
           "description": "An action this build does not know, sent by a newer server. A front\nend shows the cell's label without a button. The kernel never builds\none.",
           "properties": {
             "action": {
