@@ -498,6 +498,7 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         Shape::Letters => "letter",
         Shape::Words => "letter wide",
         Shape::Best => "best",
+        Shape::Chip => "chip",
         Shape::Game => "game",
         Shape::Computer => "computer",
     };
@@ -512,6 +513,7 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         Shape::Field => "band row keys input",
         Shape::Letters | Shape::Words => "band row keys",
         Shape::Best => "band row found",
+        Shape::Chip => "band row chips",
         Shape::Computer => "band row computers",
         _ => "band row",
     };

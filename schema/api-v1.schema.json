@@ -774,6 +774,17 @@
           ],
           "description": "A button inside the card."
         },
+        "command": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CardCommand"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A button beside the card that asks for something about it. A front end\nthat does not know it draws the card alone."
+        },
         "eyebrow": {
           "description": "A short label above the title: a category, a kind, a severity.",
           "type": [
@@ -867,6 +878,24 @@
         "title",
         "lines",
         "meters"
+      ],
+      "type": "object"
+    },
+    "CardCommand": {
+      "description": "A button of a card that asks the server to carry out an action, as a\n[`Cell::Command`] does.",
+      "properties": {
+        "command": {
+          "$ref": "#/$defs/Command",
+          "description": "What pressing it asks for."
+        },
+        "label": {
+          "description": "What the button says.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "command"
       ],
       "type": "object"
     },
@@ -2093,6 +2122,27 @@
             },
             "type": {
               "const": "choice",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "options"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any of a few values: none, one or several. What it holds, and what is\nsent, is one text with the values chosen separated by commas.",
+          "properties": {
+            "options": {
+              "description": "The values, in order; none of them has a comma.",
+              "items": {
+                "$ref": "#/$defs/Choice"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "many",
               "type": "string"
             }
           },
@@ -3492,6 +3542,29 @@
           },
           "required": [
             "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One title of a request manager, with what can be chosen before asking\nfor it: its seasons, and the language of a subtitle (ADR 64).",
+          "properties": {
+            "item": {
+              "description": "The title in it: `movie-<id>` or `tv-<id>`.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "media_wanted",
+              "type": "string"
+            },
+            "source": {
+              "description": "The request manager.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "item"
           ],
           "type": "object"
         },

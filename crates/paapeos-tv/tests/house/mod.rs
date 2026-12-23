@@ -216,6 +216,49 @@ pub fn everywhere() -> String {
     .to_string()
 }
 
+/// The same, of a server that tells one title before it is asked for.
+pub fn everywhere_told() -> String {
+    let mut found: Value = serde_json::from_str(&everywhere()).expect("what was found");
+    found["ask"]["sources"][0]["tells_titles"] = json!(true);
+    found.to_string()
+}
+
+/// One series before it is asked for: two seasons of it are missing.
+pub fn askable() -> String {
+    let season = |number: u32, state: &str| json!({"number": number, "episodes": 8, "date": "2026-02-04", "state": state});
+    json!({"id": 1, "kind": "tv", "title": "O Correio das Nuvens", "year": "2026",
+        "summary": "Letters that fall from the sky, and somebody who delivers them.",
+        "state": "partial", "date": "2099-01-14", "can_request": true,
+        "seasons": [season(1, "available"), season(2, "requested"), season(3, "missing"),
+            season(4, "missing")],
+        "subtitles": [{"code": "pt", "name": "Portuguese"}, {"code": "es", "name": "Spanish"}]})
+    .to_string()
+}
+
+/// What was asked for there, until it is taken back.
+pub fn asked_for(cancelled: bool) -> String {
+    let asked = |id: &str, kind: &str, title: &str, state: &str| {
+        json!({"id": format!("asks/{id}"), "source": "asks", "kind": kind, "title": title,
+               "year": "2026", "state": state, "asked_by": "ana", "open": null})
+    };
+    let mut series = asked("1", "tv", "O Correio das Nuvens", "downloading");
+    series["percent"] = json!(12);
+    series["seasons"] = json!([3]);
+    series["date"] = json!("2099-01-14");
+    series["subtitle"] = json!({"code": "pt", "state": "waiting"});
+    series["can_cancel"] = json!(true);
+    // A film of the same name, a part of which cannot be: another request.
+    let film = asked("2", "movie", "O Correio das Nuvens", "searching");
+    let mut part = asked("3", "tv", "Três Luas de Vidro", "partial");
+    part["open"] = json!({"source": "films", "item": "luas"});
+    let items = if cancelled {
+        vec![film, part]
+    } else {
+        vec![series, film, part]
+    };
+    json!({"can_request": true, "items": items, "errors": []}).to_string()
+}
+
 /// Where the server serves the poster of a title the house does not have.
 fn wanted(item: &str) -> String {
     format!("/api/v1/media/requests/asks/picture/{item}?kind=poster&width=320")

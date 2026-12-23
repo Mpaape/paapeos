@@ -507,6 +507,7 @@ present (use `[]`); the `Option` fields may be `null` or left out.
 | `module` | `Option<Module>` | The module the card leads to, inside paapeOS. `url` wins when both are set. |
 | `target` | `Option<Target>` | A more precise place inside paapeOS the card leads to, such as a form. It wins over `module`; `url` wins over both. A front end that does not know the target falls back to `module`. |
 | `action` | `Option<Action>` | A button inside the card. |
+| `command` | `Option<CardCommand>` | A button beside the card that asks for something about it: `{ "label": String, "command": Command }`, drawn and confirmed as a `command` cell. Left out when there is none; the terminal interface draws the card alone, and an app's card loses it. |
 | `image` | `Option<String>` | A picture of what the card is about: a path on this server, such as `/api/v1/games/games/7/cover`, never another site's address. A front end ignores anything else (`Card::own_image`), and draws a card without one as before. |
 
 ```json
@@ -675,6 +676,7 @@ never writes a route.
 | `media_title` | `source: String`, `item: String` | One film, series, season or episode. | `/media/title/{source}/{item}` |
 | `media_requests` | none | What was asked of the request managers, each followed to where it is now. Members too. | `/media/requests` |
 | `media_ask` | `q: String?` | One search over what the house has and what can be asked for, with the button that asks. Members too. | `/media/ask[?q=]` |
+| `media_wanted` | `source: String`, `item: String` | One title of a request manager (`movie-<id>` or `tv-<id>`), with the seasons and the subtitle to choose before asking for it. Members too. | `/media/ask/{source}/{item}` |
 | `conversation` | `inbox: String`, `conversation: String` | One conversation of the reader's own inbox: its messages, mark read, reply ([ADR 32](../adr/0032-outbox-and-section-buttons.md)). | `/messages/{inbox}/thread?conversation=` |
 | `study_deck` | `deck: u64` | One of the reader's decks: what is due, add a card, remove it. | `/study/decks/{deck}` |
 | `study_review` | `deck: u64`, `card: u64?` | Reviewing: the next due card's front; with `card`, its answer and the grades. | `/study/decks/{deck}/review[?card=]` |
@@ -728,6 +730,7 @@ Tagged by `type`.
 | `number` | `min: Option<u64>`, `max: Option<u64>` | A whole number. | `<input type="number" step="1" inputmode="numeric">` with `min` and `max` |
 | `lines` | none | Several lines, one item on each (arguments, `NAME=value` pairs). | `<textarea>`, as wide as the form |
 | `choice` | `options: Vec<Choice>` | One of a few values. | `<select>`; a value that is none of the options shows as `–` |
+| `many` | `options: Vec<Choice>` | Any of a few values, none included: one text with those chosen separated by commas, such as `2,4`. A parameter of an action that is a list gets a list. | One `<input type="checkbox">` each; the server joins them |
 | `hidden` | none | A value sent back as it is, without showing it, such as a task's idempotency key. | `<input type="hidden">` |
 
 `Choice` is `{ "value": String, "label": String }`: what is sent and what a
