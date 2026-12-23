@@ -1707,7 +1707,7 @@ fn a_home_whose_session_ended_says_so() {
         eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
         return;
     };
-    let lab = Lab::start();
+    let lab = Lab::start(None);
     let mut browser = Browser::start(&chromium);
     browser.emulate(390, 844, true, false);
     sign_in(&mut browser, &lab.url, &lab.token);
