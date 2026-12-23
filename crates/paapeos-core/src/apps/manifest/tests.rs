@@ -906,6 +906,12 @@ fn the_schema_has_every_key_of_an_action() {
         known["role"]["enum"],
         serde_json::json!(["member", "operator"])
     );
+    let blocks = &schema["properties"]["widgets"]["items"]["properties"]["blocks"];
+    for kind in blocks["items"]["enum"].as_array().unwrap() {
+        let read: BlockKind = serde_json::from_value(kind.clone()).unwrap();
+        assert_ne!(read, BlockKind::Unknown, "{kind}");
+    }
+    assert!(blocks.to_string().contains("\"form\""));
     let name = &known["params"]["items"]["properties"]["name"];
     assert_eq!(name["not"]["enum"], serde_json::json!(FORM_NAMES));
 }
@@ -924,6 +930,19 @@ fn a_newer_server_s_manifest_still_reads_in_a_client() {
     // The core itself refuses it, naming where.
     let error = Manifest::from_json(&serde_json::to_vec(&value).unwrap()).unwrap_err();
     assert_eq!(error.rule, ManifestRule::UnknownKey);
+}
+
+#[test]
+fn a_form_is_for_a_section_or_a_screen_and_never_for_the_overview() {
+    for (from, to) in [
+        ("[\"hero\", \"table\", \"notice\"]", "[\"table\", \"form\"]"),
+        ("[\"cards\", \"notice\"]", "[\"form\"]"),
+    ] {
+        assert!(Manifest::from_toml(&edit(HTTP, from, to)).is_ok(), "{to}");
+    }
+    let overview = edit(HTTP, "blocks = [\"cards\"]", "blocks = [\"form\"]");
+    let error = Manifest::from_toml(&overview).unwrap_err();
+    assert_eq!(error.field, "widgets[2].blocks");
 }
 
 #[test]

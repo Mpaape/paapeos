@@ -1015,7 +1015,18 @@
     if (r.body.outcome === 'done') { sent(); S.toast(r.body.message || T.done); openPlace(r.body.target, ctx, true); return; }
     const said = r.body.outcome === 'screen' && r.body.screen && stayed(cmd, fields, r);
     if (said) { sent(); S.toast(said); if (ctx) reread(ctx); return; }
-    if (r.body.outcome === 'screen' && r.body.screen) { show(ctx, r.body.screen.title, screen(r.body.screen, ctx), r.status === 422); return; }
+    if (r.body.outcome === 'screen' && r.body.screen) {
+      const from = r.status === 422 && cmd.action === 'call' && ctx && topView(ctx);
+      show(ctx, r.body.screen.title, screen(r.body.screen, ctx), r.status === 422);
+      /* a call's form to fill in again: nothing is read over it, and once it
+         is sent, the screen it was on is */
+      if (from && from.ask) {
+        const v = topView(ctx);
+        Object.assign(v, { ask: from.ask, at: Date.now(), tried: 0 });
+        for (const f of v.node.querySelectorAll('form')) f.dataset.touched = '1';
+      }
+      return;
+    }
     S.toast(S.wrong(r, ctx && ctx.name));
     if (from && from.focus) from.focus();
   }

@@ -969,6 +969,51 @@ impl Lab {
     }
 }
 
+/// The fields of an app's form carry the core's own names: they are read back
+/// in one place, and nothing else a front end sends is a parameter.
+#[tokio::test]
+async fn an_apps_form_is_sent_by_the_names_the_core_gave_its_fields() {
+    let lab = lab().await;
+    lab.install_quests(&[]).await;
+    let send = |id: &'static str, fields: Value| {
+        let command = json!({ "action": "call", "id": id, "arguments": {} });
+        let body = json!({ "command": command, "fields": fields });
+        lab.call("POST", "/api/v1/commands", Some(MEMBER), Some(body))
+    };
+    let tick = "app.quests.tick";
+    let (status, body) = send(tick, json!({ "p.quest": "run" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Without the prefix it is no field of the form, and nothing runs.
+    for fields in [
+        json!({ "quest": "run" }),
+        json!({ "p.quest": "run", "quest.of": "run" }),
+    ] {
+        let (status, body) = send(tick, fields).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.to_string().contains("no form of an app has"), "{body}");
+    }
+    let (status, body) = send(tick, json!({ "p.quest": "run", "p.force": "1" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // A value that is refused comes back in its field, with why.
+    for (value, why) in [
+        ("", "Fill this in."),
+        ("x".repeat(257).as_str(), "At most 256"),
+    ] {
+        let (status, body) = send(tick, json!({ "p.quest": value })).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        let form = &body["screen"]["blocks"][0];
+        assert_eq!(form["type"], "form");
+        let field = &form["fields"][0];
+        assert_eq!(
+            (&field["name"], &field["value"]),
+            (&json!("p.quest"), &json!(value))
+        );
+        assert!(field["error"].as_str().unwrap().starts_with(why), "{field}");
+    }
+}
+
 #[tokio::test]
 async fn a_member_runs_an_apps_action_for_members_over_http() {
     let lab = lab().await;

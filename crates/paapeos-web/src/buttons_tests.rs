@@ -166,6 +166,18 @@ async fn a_member_studies_with_buttons_and_nothing_goes_without_the_token() {
     assert_eq!(forged.status, StatusCode::FORBIDDEN);
     assert_eq!(decks(&router, ANA).await["decks"], json!([]));
 
+    // A field may not stand in for what the page itself sends.
+    let other = serde_json::to_string(&Command::call("study_new_deck", json!({}))).unwrap();
+    for again in [("command", other.as_str()), ("csrf", csrf.as_str())] {
+        let twice = form(&make, &csrf, &[("name", "Birds"), again]);
+        let answer = call(&router, "POST", "/actions/command", &with, &twice).await;
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", again.0);
+    }
+    let late = form(&make, "forged", &[("csrf", csrf.as_str())]);
+    let answer = call(&router, "POST", "/actions/command", &with, &late).await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "the first is read");
+    assert_eq!(decks(&router, ANA).await["decks"], json!([]));
+
     // The deck list's form makes one, and leads to it.
     let made = call(
         &router,

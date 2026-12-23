@@ -46,6 +46,17 @@ thrown away with it, so the application installs for trying; with one,
 its alias is `--key-alias` and its password comes from
 `PAAPEOS_ANDROID_KEYSTORE_PASSWORD`, never an argument.
 
+**A release carries it ready.** `paapeos-android-tv-<version>.apk` has no
+server in it, asks for the address when it starts, and keeps it in the page's
+storage. It is `org.paapeos.tv`, an application apart from the phone's, with
+the version codes of the same table (`packaging/android/version-codes.txt`).
+One job makes it unsigned (`pack-android --unsigned`) from the release's module
+file, and the job that holds the project's key, which builds nothing, signs it
+and reads it back: the id, the version, no debugging, a banner, and no server.
+The module file, `paapeos-tv-module-<version>.zip`, has all a package is made
+from, for a Samsung television too; its pictures are drawn in
+`crates/paapeos-tv/art` and rendered when it is written.
+
 ## Consequences
 
 - One module draws and navigates on Tizen and on Android TV alike; a new

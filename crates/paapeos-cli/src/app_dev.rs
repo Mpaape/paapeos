@@ -11,8 +11,8 @@ use paapeos_app_sdk::{
     HEADER_ROLE,
 };
 use paapeos_core::apps::{
-    ActionDeclaration, Entry, Given, Level, Placement, BLOCKS_MAX, BUTTONS_MAX, COLUMNS_MAX,
-    ROWS_MAX,
+    ActionDeclaration, BlockKind, Entry, Given, Level, Placement, BLOCKS_MAX, BUTTONS_MAX,
+    COLUMNS_MAX, FORMS_MAX, ROWS_MAX,
 };
 use paapeos_core::model::{Principal, Role};
 use paapeos_core::presentation::ui::{Block, Cell, Command};
@@ -815,7 +815,7 @@ impl Buttons {
     }
 }
 
-/// Buttons of one screen the core would drop for one reason.
+/// Buttons, or forms, of one screen the core would drop for one reason.
 struct Dropped {
     label: String,
     why: String,
@@ -887,6 +887,76 @@ fn button(
     }
 }
 
+/// Reads the forms of `blocks` as the core would for `seen`: counts the ones
+/// kept, and says why each other one is dropped.
+fn read_forms(
+    manifest: &Manifest,
+    widget: &paapeos_core::apps::Widget,
+    blocks: &[Block],
+    seen: &Seen,
+    buttons: &mut Buttons,
+) -> (usize, Vec<Dropped>) {
+    let mut kept = 0;
+    let mut dropped = Vec::new();
+    for (nth, block) in blocks.iter().enumerate() {
+        let Block::Form { title, command, .. } = block else {
+            continue;
+        };
+        let answer = if nth >= BLOCKS_MAX {
+            Err((format!("a screen keeps {BLOCKS_MAX} blocks"), false))
+        } else if widget.blocks.contains(&BlockKind::Form) {
+            form(manifest, command, seen, buttons)
+        } else {
+            Err(("\"form\" is not among the widget's blocks".into(), true))
+        };
+        match answer {
+            Ok(()) if kept < FORMS_MAX => kept += 1,
+            Ok(()) => drop_button(
+                &mut dropped,
+                title,
+                format!("a screen keeps {FORMS_MAX} forms"),
+                false,
+            ),
+            Err((why, mistake)) => drop_button(&mut dropped, title, why, mistake),
+        }
+    }
+    (kept, dropped)
+}
+
+/// Whether the core keeps a form of `command`, or why not and whether that is
+/// a mistake of the app.
+fn form(
+    manifest: &Manifest,
+    command: &Command,
+    seen: &Seen,
+    buttons: &mut Buttons,
+) -> Result<(), (String, bool)> {
+    let (declared, fixed) = manifest
+        .own_call(command, Given::Fixed)
+        .map_err(|problem| (problem.to_string(), true))?;
+    if declared.danger {
+        let why = format!(
+            "\"{}\" is a dangerous action: give it a button",
+            declared.id
+        );
+        return Err((why, true));
+    }
+    let unasked = declared.params.iter().find(|param| {
+        param.required
+            && !fixed.contains_key(param.name.as_str())
+            && param.field("en", ["", ""]).is_none()
+    });
+    if let Some(param) = unasked {
+        let why = format!("no field asks for \"{}\", which is an object", param.name);
+        return Err((why, true));
+    }
+    buttons.offered.insert(declared.id.to_string());
+    match seen.refused(manifest, declared) {
+        Some(why) => Err((why, false)),
+        None => Ok(()),
+    }
+}
+
 fn drop_button(dropped: &mut Vec<Dropped>, label: &str, why: String, mistake: bool) {
     match dropped
         .iter_mut()
@@ -919,19 +989,25 @@ fn screen_check(
     if kept > 0 {
         detail.push_str(&format!(", {kept} button(s)"));
     }
+    let (forms, dropped_forms) = read_forms(manifest, widget, &screen.blocks, seen, buttons);
+    if forms > 0 {
+        detail.push_str(&format!(", {forms} form(s)"));
+    }
     let mut checks = vec![Check::pass(name, detail)];
-    checks.extend(dropped.into_iter().map(|button| {
-        let times = if button.times > 1 {
-            format!(" ({} times)", button.times)
-        } else {
-            String::new()
-        };
-        Check {
-            name: format!("button \"{}\" of {name}", button.label),
-            ok: button.mistake.then_some(false),
-            detail: format!("dropped{times}: {}", button.why),
-        }
-    }));
+    for (what, dropped) in [("button", dropped), ("form", dropped_forms)] {
+        checks.extend(dropped.into_iter().map(|one| {
+            let times = if one.times > 1 {
+                format!(" ({} times)", one.times)
+            } else {
+                String::new()
+            };
+            Check {
+                name: format!("{what} \"{}\" of {name}", one.label),
+                ok: one.mistake.then_some(false),
+                detail: format!("dropped{times}: {}", one.why),
+            }
+        }));
+    }
     checks
 }
 
@@ -955,7 +1031,9 @@ fn read_screen(
         .filter_map(|kind| serde_json::to_value(kind).ok())
         .filter_map(|value| value.as_str().map(ToString::to_string))
         .collect();
-    for block in &screen.blocks {
+    // A form that is not declared is named with the ones the core drops.
+    let others = |block: &&Block| !matches!(block, Block::Form { .. });
+    for block in screen.blocks.iter().filter(others) {
         let kind = serde_json::to_value(block)
             .ok()
             .and_then(|value| {
@@ -1327,6 +1405,21 @@ title = "Today"
 screen = "today"
 blocks = ["table"]
 
+[[widgets]]
+id = "ask"
+placement = "screen"
+title = "Ask"
+screen = "ask"
+blocks = ["form"]
+
+[[actions]]
+id = "burn"
+label = "Burn it"
+role = "member"
+danger = true
+confirm = "Burn it?"
+audit = { verb = "house.burn" }
+
 [[actions]]
 id = "tick"
 label = "Done"
@@ -1357,8 +1450,9 @@ confirm = "Start again?"
 audit = { verb = "quest.reset" }
 "#;
 
-    /// An app whose screen holds these cells, for one person as a member.
-    struct House(Manifest, Vec<Cell>);
+    /// An app whose screen holds these cells, for one person as a member, and
+    /// whose other screen holds these forms.
+    struct House(Manifest, Vec<Cell>, Vec<Block>);
 
     impl paapeos_app_sdk::App for House {
         fn manifest(&self) -> &Manifest {
@@ -1368,8 +1462,11 @@ audit = { verb = "quest.reset" }
         async fn screen(
             &self,
             caller: &paapeos_app_sdk::Caller,
-            _: &str,
+            screen: &str,
         ) -> Result<ScreenAnswer, paapeos_app_sdk::AppError> {
+            if screen == "ask" {
+                return Ok(ScreenAnswer::new(self.2.clone()));
+            }
             let told = (caller.person.as_deref(), caller.role.as_deref());
             let known = told == (Some("K"), Some("member"));
             let cells = if known { &self.1[..] } else { &[] };
@@ -1387,14 +1484,19 @@ audit = { verb = "quest.reset" }
     async fn checked(cells: impl FnOnce(&Manifest) -> Vec<Cell>) -> (bool, String) {
         let manifest = Manifest::from_toml(HOUSE).unwrap();
         let cells = cells(&manifest);
+        checked_app(House(manifest, cells, Vec::new())).await
+    }
+
+    async fn checked_app(house: House) -> (bool, String) {
         let dir = std::env::temp_dir().join(format!(
-            "paapeos-app-check-{}-{}",
+            "paapeos-app-check-{}-{}-{}",
             std::process::id(),
-            cells.len()
+            house.1.len(),
+            house.2.len()
         ));
         std::fs::write(&dir, "s3cret").unwrap();
         let app = paapeos_app_sdk::router(
-            std::sync::Arc::new(House(manifest, cells)),
+            std::sync::Arc::new(house),
             paapeos_app_sdk::Secret::File(dir.clone()),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1413,6 +1515,64 @@ audit = { verb = "quest.reset" }
         server.abort();
         std::fs::remove_file(&dir).unwrap();
         (ran.is_ok(), String::from_utf8(out).unwrap())
+    }
+
+    #[tokio::test]
+    async fn check_names_each_form_the_core_drops_and_why() {
+        use paapeos_app_sdk::{button, form};
+        let none = [("", ""); 0];
+        let manifest = Manifest::from_toml(HOUSE).unwrap();
+        let ask = |action: &str, title: &str| form(&manifest, action, title, none).unwrap();
+        let left = vec![button(&manifest, "tick", [("quest", 3)]).unwrap()];
+
+        // Sound, for a member; past the fourth is not a mistake.
+        let forms = (0..5).map(|_| ask("tick", "Tick")).collect();
+        let (passed, said) = checked_app(House(manifest.clone(), left.clone(), forms)).await;
+        assert!(passed, "{said}");
+        for line in [
+            "✓ screen ask — 5 block(s), 4 form(s)",
+            "· form \"Tick\" of screen ask — dropped: a screen keeps 4 forms",
+        ] {
+            assert!(said.contains(line), "{line}\n{said}");
+        }
+
+        let forms = vec![ask("burn", "Fire"), ask("reset", "Again")];
+        let (passed, said) = checked_app(House(manifest.clone(), left.clone(), forms)).await;
+        assert!(!passed, "{said}");
+        for line in [
+            "✗ form \"Fire\" of screen ask — dropped: \"burn\" is a dangerous action",
+            "· form \"Again\" of screen ask — dropped: only an operator runs \"reset\"",
+        ] {
+            assert!(said.contains(line), "{line}\n{said}");
+        }
+
+        // A form its widget does not list, and one of an object, which only
+        // a manifest nobody can install declares.
+        let mut other = manifest.clone();
+        other.widgets[1].blocks = vec![BlockKind::Notice];
+        let mut structured = manifest.clone();
+        structured.actions[1].params[0].kind = paapeos_core::apps::ParamKind::Object;
+        for (manifest, why) in [
+            (&other, "\"form\" is not among the widget's blocks"),
+            (
+                &structured,
+                "no field asks for \"quest\", which is an object",
+            ),
+        ] {
+            let (_, dropped) = read_forms(
+                manifest,
+                &manifest.widgets[1],
+                &[ask("tick", "Tick")],
+                &Seen::default(),
+                &mut Buttons::default(),
+            );
+            assert_eq!(dropped.len(), 1);
+            assert!(dropped[0].mistake);
+            assert_eq!(
+                (dropped[0].label.as_str(), dropped[0].why.as_str()),
+                ("Tick", why)
+            );
+        }
     }
 
     #[tokio::test]
@@ -1499,5 +1659,15 @@ audit = { verb = "quest.reset" }
             assert_eq!((dropped[0].why.as_str(), dropped[0].times), (why, 1));
             assert!(!dropped[0].mistake, "{why}");
         }
+
+        let tick = paapeos_app_sdk::form(&manifest, "tick", "Tick", [("", ""); 0]).unwrap();
+        let mut blocks = vec![table(0); 31];
+        blocks.extend([tick.clone(), tick]);
+        let mut buttons = Buttons::default();
+        let widget = &manifest.widgets[1];
+        let (left, dropped) = read_forms(&manifest, widget, &blocks, &seen, &mut buttons);
+        assert_eq!((left, dropped.len()), (1, 1));
+        assert_eq!(dropped[0].why, "a screen keeps 32 blocks");
+        assert!(!dropped[0].mistake);
     }
 }

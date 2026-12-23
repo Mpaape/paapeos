@@ -10,6 +10,7 @@ use axum::http::StatusCode;
 use flate2::write::GzEncoder;
 use paapeos_provenance::testing::{sign, Signing};
 use paapeos_provenance::Tag;
+use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
