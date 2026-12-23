@@ -397,10 +397,10 @@ pub const ADAPTERS: &[Adapter] = &[
     },
     Adapter {
         name: "jellyfin",
-        summary: "Libraries and current playback of a Jellyfin server",
+        summary: "Libraries, catalogue and current playback of a Jellyfin server, and the applications that can play from it",
         capabilities: &[Capability::Media],
         needs_url: true,
-        options: &[],
+        options: &["user", "player_apps"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
         build: jellyfin,
@@ -1127,13 +1127,19 @@ fn plex(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
 
 fn jellyfin(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     let token_file = required_token(entry)?;
+    let user = entry.string("user").map_err(|e| e.to_string())?;
+    let player_apps = entry.string("player_apps").map_err(|e| e.to_string())?;
     Ok(Plug {
-        media: Some(Arc::new(Jellyfin::new(
-            cx.client.clone(),
-            url(entry),
-            entry.name.as_deref(),
-            token_file,
-        ))),
+        media: Some(Arc::new(
+            Jellyfin::new(
+                cx.client.clone(),
+                url(entry),
+                entry.name.as_deref(),
+                token_file,
+            )
+            .with_catalog(&entry.id, user.as_deref())
+            .with_player_apps(player_apps.as_deref())?,
+        )),
         ..Plug::default()
     })
 }
@@ -2273,6 +2279,28 @@ mod tests {
         ] {
             let error = converter("127.0.0.1", options).err().expect(options);
             assert!(error.contains(says), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_jellyfin_server_says_what_to_open_unless_told() {
+        let raw = "[[services]]\nid = \"films\"\nadapter = \"jellyfin\"\nurl = \"http://192.0.2.10:8096\"\ntoken_file = \"/run/t\"\n";
+        let tizen = |raw: &str| {
+            let (providers, _) = built(raw).expect("it builds");
+            let media = &providers.media[0].provider;
+            assert_eq!(media.catalog_id(), Some("films"));
+            let mut apps = media.player_apps().into_iter();
+            apps.find(|app| app.platform == "tizen").map(|app| app.id)
+        };
+        assert_eq!(tizen(raw).as_deref(), Some("AprZAARz4r.Jellyfin"));
+        let set = format!(
+            "{raw}[services.options]\nuser = \"ana\"\nplayer_apps = \"tizen=Abc123.player\"\n"
+        );
+        assert_eq!(tizen(&set).as_deref(), Some("Abc123.player"));
+        for (option, value) in [("player_apps", "\"tizen\""), ("user", "true")] {
+            let bad = format!("{raw}[services.options]\n{option} = {value}\n");
+            let error = built(&bad).err().expect("refused");
+            assert!(error.contains(option), "{error}");
         }
     }
 

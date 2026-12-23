@@ -46,7 +46,10 @@ webpki-roots = "1"
 # presents (ADR 33). Without its `verify` feature: rustls checks.
 x509-parser = { version = "0.18", default-features = false }
 async-trait.workspace = true
-# Reading image layers for their package databases (updates, ADR 34).
+# Reading image layers for their package databases and libraries (updates,
+# ADR 34); `auditable-info` reads the list of crates `cargo auditable` leaves
+# inside an executable, without its WebAssembly and typed halves.
+auditable-info = { version = "0.10.1", default-features = false }
 flate2.workspace = true
 tar.workspace = true
 futures.workspace = true
