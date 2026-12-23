@@ -159,6 +159,70 @@ fn episodes(season: u32) -> Vec<Value> {
         .collect()
 }
 
+/// What was asked for, followed: the film comes down, then it is there.
+pub fn followed(arrived: bool) -> String {
+    let asked = |id: &str, title: &str, state: &str| {
+        json!({"id": format!("asks/{id}"), "source": "asks", "kind": "movie", "title": title,
+               "year": "2021", "state": state, "percent": null, "eta_secs": null,
+               "reason": null, "detail": null, "asked_by": "ana",
+               "asked_at": "2026-12-20T18:00:00Z", "tmdb": null, "tvdb": null, "open": null})
+    };
+    let mut film = asked("1", "Quilômetro 94", "downloading");
+    if arrived {
+        film["state"] = json!("available");
+        film["open"] = json!({"source": "films", "item": "km94"});
+    } else {
+        film["percent"] = json!(37);
+        film["eta_secs"] = json!(1260);
+    }
+    let mut stuck = asked("2", "Baía Escura", "stuck");
+    stuck["reason"] = json!("stalled");
+    stuck["detail"] = json!("The download has no peers.");
+    let searching = asked("3", "O Correio das Nuvens", "searching");
+    json!({"can_request": true, "items": [film, stuck, searching], "errors": []}).to_string()
+}
+
+/// The page of the episode to watch next, with the ids of its series.
+pub fn episode() -> String {
+    let mut title = episodes(2)[4].clone();
+    title["ids"] = json!({"tvdb": 12345});
+    json!({"title": title, "children": []}).to_string()
+}
+
+/// What the subtitle manager says of that episode: without Portuguese until
+/// it was asked for.
+pub fn subtitles(found: bool) -> String {
+    let language =
+        |code: &str, name: &str| json!({"code": code, "name": name, "forced": false, "hi": false});
+    let asks = if found {
+        json!([{"code": "pt", "state": "found"}])
+    } else {
+        json!([])
+    };
+    json!({"sources": [{"id": "subs", "name": "Subtitles", "known": true,
+        "has": [language("en", "English")], "missing": [language("pt", "Portuguese")],
+        "asks": asks, "can_ask": true, "error": null}]})
+    .to_string()
+}
+
+/// What a search for a title answers.
+pub fn search() -> String {
+    let entry = |id: u64, title: &str, state: &str| {
+        json!({"id": id, "kind": "tv", "title": title, "year": "2026", "state": state,
+               "summary": "Letters that fall from the sky, and somebody who delivers them."})
+    };
+    json!({"can_request": true, "sources": [{"id": "asks", "name": "Requests", "url": null,
+    "error": null, "items": [
+        entry(1, "O Correio das Nuvens", "missing"),
+        entry(2, "A Raposa e o Relógio", "available"),
+        entry(3, "Vale do Eco", "available"),
+        entry(4, "Três Luas de Vidro", "requested"),
+        entry(5, "Relâmpago em Agosto", "partial"),
+        entry(6, "Satélite 12", "missing"),
+    ]}]})
+    .to_string()
+}
+
 /// The pictures asked for, as the server gives them: together, as text.
 fn pictures(query: &str) -> Value {
     let value = |name: &str| {

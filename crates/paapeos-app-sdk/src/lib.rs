@@ -67,6 +67,8 @@ pub use router::{router, run, App};
 pub use secret::Secret;
 
 pub use paapeos_core::apps::{Manifest, ManifestError};
+/// The reader's language, as [`Caller::lang`] gives it.
+pub use paapeos_core::presentation::i18n::Lang;
 
 /// The screen blocks an app answers with: the core's own types.
 pub mod ui {

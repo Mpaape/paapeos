@@ -1,0 +1,168 @@
+{
+  "page": 1,
+  "pageSize": 200,
+  "totalRecords": 6,
+  "records": [
+    {
+      "seriesId": 12,
+      "episodeId": 1,
+      "series": {
+        "id": 12,
+        "title": "Series 12",
+        "tvdbId": 377543,
+        "tmdbId": 9012
+      },
+      "episode": {
+        "id": 1,
+        "seasonNumber": 1,
+        "episodeNumber": 1,
+        "title": "Episode 1"
+      },
+      "size": 1000000000,
+      "sizeleft": 250000000,
+      "title": "Series.12.S01E01.1080p",
+      "status": "downloading",
+      "trackedDownloadStatus": "ok",
+      "trackedDownloadState": "downloading",
+      "statusMessages": [],
+      "protocol": "torrent",
+      "id": 1,
+      "timeleft": "00:05:00"
+    },
+    {
+      "seriesId": 12,
+      "episodeId": 2,
+      "series": {
+        "id": 12,
+        "title": "Series 12",
+        "tvdbId": 377543,
+        "tmdbId": 9012
+      },
+      "episode": {
+        "id": 2,
+        "seasonNumber": 1,
+        "episodeNumber": 2,
+        "title": "Episode 2"
+      },
+      "size": 1000000000,
+      "sizeleft": 500000000,
+      "title": "Series.12.S01E02.1080p",
+      "status": "downloading",
+      "trackedDownloadStatus": "ok",
+      "trackedDownloadState": "downloading",
+      "statusMessages": [],
+      "protocol": "torrent",
+      "id": 2,
+      "timeleft": "00:12:00"
+    },
+    {
+      "seriesId": 12,
+      "episodeId": 3,
+      "series": {
+        "id": 12,
+        "title": "Series 12",
+        "tvdbId": 377543,
+        "tmdbId": 9012
+      },
+      "episode": {
+        "id": 3,
+        "seasonNumber": 1,
+        "episodeNumber": 3,
+        "title": "Episode 3"
+      },
+      "size": 2000000000,
+      "sizeleft": 2000000000,
+      "title": "Series.12.S01E03.1080p",
+      "status": "downloading",
+      "trackedDownloadStatus": "ok",
+      "trackedDownloadState": "downloading",
+      "statusMessages": [],
+      "protocol": "torrent",
+      "id": 3,
+      "timeleft": "00:40:00"
+    },
+    {
+      "seriesId": 13,
+      "episodeId": 4,
+      "series": {
+        "id": 13,
+        "title": "Series 13",
+        "tvdbId": 121361,
+        "tmdbId": 9013
+      },
+      "episode": {
+        "id": 4,
+        "seasonNumber": 1,
+        "episodeNumber": 1,
+        "title": "Episode 1"
+      },
+      "size": 500000000,
+      "sizeleft": 400000000,
+      "title": "Series.13.S01E01.1080p",
+      "status": "warning",
+      "trackedDownloadStatus": "ok",
+      "trackedDownloadState": "downloading",
+      "statusMessages": [],
+      "protocol": "torrent",
+      "id": 4,
+      "errorMessage": "The download is stalled with no connections"
+    },
+    {
+      "seriesId": 14,
+      "episodeId": 5,
+      "series": {
+        "id": 14,
+        "title": "Series 14",
+        "tvdbId": 81189,
+        "tmdbId": 9014
+      },
+      "episode": {
+        "id": 5,
+        "seasonNumber": 1,
+        "episodeNumber": 1,
+        "title": "Episode 1"
+      },
+      "size": 700000000,
+      "sizeleft": 0,
+      "title": "Series.14.S01E01.1080p",
+      "status": "completed",
+      "trackedDownloadStatus": "warning",
+      "trackedDownloadState": "importBlocked",
+      "statusMessages": [
+        {
+          "title": "Series.14.S01E01.1080p",
+          "messages": [
+            "No files found are eligible for import in /downloads/complete/Series.14.S01E01.1080p"
+          ]
+        }
+      ],
+      "protocol": "torrent",
+      "id": 5
+    },
+    {
+      "seriesId": 15,
+      "episodeId": 6,
+      "series": {
+        "id": 15,
+        "title": "Series 15",
+        "tvdbId": 79126,
+        "tmdbId": 9015
+      },
+      "episode": {
+        "id": 6,
+        "seasonNumber": 1,
+        "episodeNumber": 1,
+        "title": "Episode 1"
+      },
+      "size": 0,
+      "sizeleft": 0,
+      "title": "Series.15.S01E01.1080p",
+      "status": "delay",
+      "trackedDownloadStatus": "ok",
+      "trackedDownloadState": "downloading",
+      "statusMessages": [],
+      "protocol": "torrent",
+      "id": 6
+    }
+  ]
+}
