@@ -410,7 +410,12 @@ pub(crate) async fn invite_make(
     let (Some(principal), Some(session), true) =
         (caller.principal.clone(), caller.session.clone(), session_ok)
     else {
-        return crate::controllers::pages::expired(&state, &caller, &headers, "/device/invite");
+        // Without its person the page has no form to try again with.
+        let back = format!(
+            "{INVITE_PATH}?for={}",
+            crate::percent_encode(form.person.trim())
+        );
+        return crate::controllers::pages::expired(&state, &caller, &headers, &back);
     };
     let cx = state.ctx(&headers, &caller, None);
     let problem = |status, key| invite_view(&cx, status, &InviteView::Problem(key));

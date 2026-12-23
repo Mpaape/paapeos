@@ -2685,6 +2685,8 @@ async fn only_an_operator_s_own_proof_invites_a_device_for_someone() {
     let body = format!("csrf=forged&person=ana&token={OPERATOR}");
     let forged = call(&server, "POST", "/device/invite", &headers, &body).await;
     assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    let again = format!("href=\"{path}\"");
+    assert!(forged.body.contains(&again), "{}", forged.body);
     let (tv, _) = sign_in(&server, VIEWER, PHONE, true).await;
     let viewer = call(&server, "GET", path, &[("cookie", &tv)], "").await;
     assert_eq!(viewer.status, StatusCode::FORBIDDEN);
