@@ -475,7 +475,7 @@ async fn revoking_asks_first_and_names_the_device() {
     let row = row.split("</details>").next().unwrap();
     assert!(row.contains("Sign out Firefox · Linux, of tv?"), "{row}");
     assert!(row.contains("action=\"/sessions/revoke\""));
-    assert!(page.contains("just now"));
+    assert!(page.contains("Signed in just now"));
     assert!(page.contains("in 30 days") && !page.contains(" UTC"));
     // Letting somebody else in is said as such.
     let (server, phone, _) = house("[people.ana]\nrole = \"member\"\n").await;

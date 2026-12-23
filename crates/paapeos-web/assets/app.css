@@ -393,7 +393,7 @@ main.bare { min-height: 100vh; display: flex; flex-direction: column; align-item
 .notice-inline { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3); border-radius: var(--r-md); font-weight: 600; }
 .notice-inline.failed { background: var(--bad-soft); color: var(--bad); }
 .login .remember { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); }
-.login .remember input { min-height: 0; width: 22px; height: 22px; padding: 0; accent-color: var(--accent); }
+.login .remember input { flex: none; min-height: 0; width: 22px; height: 22px; padding: 0; accent-color: var(--accent); }
 .login select { min-height: 48px; padding: 0 var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg); color: var(--ink); font: inherit; }
 .login fieldset { min-width: 0; margin: var(--sp-2) 0 0; padding: 0; border: 0; }
 .login legend { padding: 0; font-weight: 700; }

@@ -940,6 +940,7 @@
 "sessions.revoke_failed" = "The session could not be revoked"
 "sessions.program" = "Program"
 "sessions.approved_from" = "Approved from {device}"
+"sessions.since" = "Signed in {time}"
 "sessions.reads" = "Reads {person}'s: {what}"
 "own.messages" = "Messages"
 "own.photos" = "Photos"

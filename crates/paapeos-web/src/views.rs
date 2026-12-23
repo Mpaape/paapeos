@@ -778,6 +778,8 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
                                                 @if session.remember { span class="tag" { (cx.t("sessions.remembered")) } }
                                                 @if session.kind == SessionKind::Device { span class="tag" { (cx.t("sessions.program")) } }
                                             }
+                                            // Two of the same name are told apart by when each came in.
+                                            span class="sub" { (cx.t("sessions.since").replace("{time}", &lately(cx, &session.created_at))) }
                                             @if let Some(from) = &session.approved_from {
                                                 span class="sub" { (cx.t("sessions.approved_from").replace("{device}", if from.is_empty() { cx.t("sessions.unknown_device") } else { from })) }
                                             }
