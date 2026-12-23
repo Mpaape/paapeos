@@ -267,6 +267,55 @@ pub fn played_row(games: &Screen, tr: Tr) -> Option<Band> {
     row(tr.continue_playing, Shape::Cover, items)
 }
 
+/// The libraries of a screen that did not answer, by name.
+#[must_use]
+pub fn silent(screen: &Screen) -> Vec<String> {
+    screen
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Notice {
+                title,
+                tone: Tone::Failed,
+                ..
+            } => Some(title.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What is said of a library that did not answer.
+#[must_use]
+pub fn is_silent(name: &str, tr: Tr) -> String {
+    format!("{name}: {}", tr.it_is_not_answering_now)
+}
+
+/// What a search of the libraries of games found.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Found {
+    /// The games.
+    pub titles: Vec<Item>,
+    /// The libraries that did not answer.
+    pub silent: Vec<String>,
+}
+
+impl Found {
+    /// What the server's screen of a search says; none in a house without a
+    /// library.
+    #[must_use]
+    pub fn read(screen: &Screen) -> Option<Found> {
+        let found = Found {
+            titles: titles([screen]),
+            silent: silent(screen),
+        };
+        let answered = screen
+            .blocks
+            .iter()
+            .any(|block| matches!(block, Block::Hero { .. }));
+        (answered || found != Found::default()).then_some(found)
+    }
+}
+
 /// How the row of the library ends after the `held` games of it, the last of
 /// them from `page`: where the next page begins while there is room for it,
 /// and past that the way to find a game by its name.
@@ -1020,6 +1069,26 @@ mod tests {
         // Without the consoles' own answer, what the screen says of them.
         let bands = place(&games, None, &[], None, Device::Tizen, EN);
         assert!(rows(&bands).contains(&("Consoles", vec!["Console"])));
+    }
+
+    #[test]
+    fn a_library_that_is_silent_is_not_one_without_the_game() {
+        let found = |blocks| Found::read(&screen(blocks));
+        let notice = |tone: &str| {
+            json!({"type": "notice", "title": "Library", "tone": tone, "text": "",
+                   "detail": null, "code": null})
+        };
+        assert_eq!(found(json!([notice("not_configured")])), None);
+        assert_eq!(
+            found(json!([notice("failed")])),
+            Some(Found {
+                titles: Vec::new(),
+                silent: vec!["Library".into()]
+            })
+        );
+        let count = json!({"type": "hero", "eyebrow": "Library", "headline": "0 games",
+                           "health": "up", "facts": []});
+        assert_eq!(found(json!([count])), Some(Found::default()));
     }
 
     #[test]

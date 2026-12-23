@@ -288,7 +288,7 @@ async fn search(
             return false;
         }
         // Whoever may only look for games still finds them.
-        if matches!(reply, Err(net::Failure::Status(403, _))) && !games::offered() {
+        if matches!(reply, Err(net::Failure::Status(403, _))) && games.is_none() {
             app.account.refuse(Entry::Request);
         }
         if matches!(reply, Err(net::Failure::Status(401, _))) {
@@ -297,14 +297,17 @@ async fn search(
         }
         let bands = match reply {
             Ok(data) => rules::answers(&data, games, tr()),
-            Err(net::Failure::Status(403 | 404, _)) if !games.is_empty() => {
-                rules::of_games(games, tr()).into_iter().collect()
+            Err(net::Failure::Status(403 | 404, _)) if games.is_some() => {
+                rules::answers(&Everywhere::default(), games, tr())
             }
             Err(net::Failure::Status(404, _)) => vec![rules::no_asking(tr())],
             // Beside the letters, which stay to be written with.
             Err(error) => {
                 let said = super::failure::line("search", &error);
-                let mut bands: Vec<Band> = rules::of_games(games, tr()).into_iter().collect();
+                let mut bands = games
+                    .filter(|games| *games != crate::games::Found::default())
+                    .map(|games| rules::answers(&Everywhere::default(), Some(games), tr()))
+                    .unwrap_or_default();
                 bands.push(message("", &said, None, true));
                 bands
             }

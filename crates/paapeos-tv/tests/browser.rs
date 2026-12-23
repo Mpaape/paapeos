@@ -69,8 +69,8 @@ enum Media {
     Sent,
     /// The same with a library of 200 games and two consoles on a video
     /// converter, which takes its time. `/silence` and `/speak` say whether
-    /// the converter answers, and `/viewer` that the television may not
-    /// choose.
+    /// the converter answers, `/viewer` that the television may not choose,
+    /// and `/stumble` that the library fails once.
     Consoles,
 }
 
@@ -118,6 +118,7 @@ fn consoles(path: &str, sent: &str, told: &Told) -> Option<String> {
         "/silence" => converter.answers = false,
         "/speak" => converter.answers = true,
         "/viewer" => converter.may_act = false,
+        "/stumble" => converter.stumbles = true,
         _ => {
             return converter
                 .answer(path, sent)
@@ -2509,13 +2510,21 @@ fn the_library_goes_on_as_it_is_walked_and_a_game_is_found_by_its_name() {
         browser.evaluate("String(document.querySelectorAll('.game[id^=\"item-4-\"]').length)")
     };
     assert_eq!(length(&mut browser), "60");
+    // A library that does not answer is not one that ended: it is said, and
+    // the next key asks again.
+    get(port, "/stumble").expect("a library that fails once");
     along(&mut browser, 4, 1..=48);
+    browser.wait_for("that the library failed", |document| {
+        document.contains("Library: It is not answering now.")
+    });
+    assert_eq!(length(&mut browser), "60");
+    along(&mut browser, 4, 49..=49);
     eventually("the second page", || {
         (length(&mut browser) == "120").then_some(())
     });
     // The focus is where it was, and goes on past the sixtieth.
-    browser.on("item-4-48");
-    along(&mut browser, 4, 49..=60);
+    browser.on("item-4-49");
+    along(&mut browser, 4, 50..=60);
     let sixty_first = browser
         .evaluate("document.querySelector('#item-4-60 .name').textContent + ' ' + document.querySelectorAll('.focus').length");
     assert_eq!(sixty_first, "Game 61 1");

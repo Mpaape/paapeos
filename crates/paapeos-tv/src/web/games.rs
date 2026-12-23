@@ -97,15 +97,24 @@ async fn page(
 }
 
 /// The games of the libraries whose name has `encoded`, written as an address
-/// takes it: none where there are no games, and none when they do not answer,
-/// since a search has more to show.
-pub(super) async fn find(server: &str, encoded: &str, credential: Option<&str>) -> Vec<Item> {
+/// takes it; none where there is no library.
+pub(super) async fn find(
+    server: &str,
+    encoded: &str,
+    credential: Option<&str>,
+) -> Option<rules::Found> {
     if !offered() {
-        return Vec::new();
+        return None;
     }
     let path = format!("library/ui?search={encoded}&limit={}", rules::FOUND);
-    let found = screen(server, &path, credential).await;
-    found.map_or_else(|_| Vec::new(), |found| rules::titles([&found]))
+    match screen(server, &path, credential).await {
+        Ok(found) => rules::Found::read(&found),
+        Err(net::Failure::Status(403 | 404, _)) => None,
+        Err(_) => Some(rules::Found {
+            titles: Vec::new(),
+            silent: vec![tr().games.to_owned()],
+        }),
+    }
 }
 
 /// The library as far as somebody who returns had walked it, so that focus
@@ -157,6 +166,11 @@ pub(super) fn walked(app: &App) {
                 }
             };
             let mut items = rules::titles([&more]);
+            if let ([], Some(name)) = (&items[..], rules::silent(&more).first()) {
+                NEXT.set(Some((shown, offset)));
+                app.say(&rules::is_silent(name, tr()));
+                return;
+            }
             let held = app.bands[row].length() + items.len();
             let (next, find) = rules::end(Some(&more), held, tr());
             items.extend(find);

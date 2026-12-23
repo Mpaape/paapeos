@@ -164,6 +164,8 @@ pub fn answered(body: &str, console: &Console) -> Step {
         Ok(ErrorKind::Failed) => Step::Silent,
         Ok(ErrorKind::Conflict) => Step::Busy,
         Ok(ErrorKind::TooMany) => Step::TooMany,
+        // The change may be made and only its record have failed.
+        Ok(ErrorKind::Unavailable) => Step::Unknown,
         Ok(_) => Step::Failed,
         Err(_) => Step::Unknown,
     }
@@ -320,6 +322,7 @@ mod tests {
         assert_eq!(read(refusal(ErrorKind::Failed)), Step::Silent);
         assert_eq!(read(refusal(ErrorKind::Conflict)), Step::Busy);
         assert_eq!(read(refusal(ErrorKind::TooMany)), Step::TooMany);
+        assert_eq!(read(refusal(ErrorKind::Unavailable)), Step::Unknown);
         assert_eq!(read(refusal(ErrorKind::NotFound)), Step::Failed);
         assert_eq!(read("<html>".into()), Step::Unknown);
     }
