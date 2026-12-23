@@ -29,10 +29,13 @@ use crate::nav::{self, Account, Back, Entry, History, Whoami};
 use crate::page::{Leads, Part, Shape};
 use crate::player::{Controls, Press};
 use crate::settings::Settings;
+use crate::signin;
+use crate::words::{self, Tr};
+use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::session::{
     DeviceAuthorization, DeviceCredential, DeviceRefusal, DeviceRefusalBody,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::pin::Pin;
 use wasm_bindgen::prelude::*;
@@ -98,32 +101,36 @@ enum Ask {
     Work(Pin<Box<dyn Future<Output = ()>>>),
 }
 
-/// The sentence in the viewer's language.
-fn tr(en: &'static str, pt: &'static str) -> &'static str {
-    if web_sys::window()
-        .and_then(|w| w.document())
-        .and_then(|doc| doc.document_element())
-        .and_then(|root| root.get_attribute("lang"))
-        .is_some_and(|lang| lang.starts_with("pt"))
-    {
-        pt
-    } else {
-        en
+thread_local! {
+    /// The language the application speaks, chosen once when it starts.
+    static LANG: Cell<Lang> = const { Cell::new(Lang::En) };
+}
+
+/// The sentences in the viewer's language.
+fn tr() -> Tr {
+    words::words(LANG.get())
+}
+
+/// Chooses the language once, and says it on the page.
+fn speak(document: &Document, package: Option<&str>) {
+    let television =
+        js::global(&["navigator", "language"]).and_then(|language| language.as_string());
+    let lang = words::choose(package, television.as_deref());
+    LANG.set(lang);
+    if let Some(root) = document.document_element() {
+        let _ = root.set_attribute("lang", lang.code());
     }
 }
 
 /// What an entry of the bar says, and where it leads.
 fn offer(entry: Entry) -> (&'static str, Place) {
     match entry {
-        Entry::Home => (tr("Home", "Início"), Place::Home),
-        Entry::Games => (tr("Games", "Jogos"), Place::Games),
-        Entry::Requests => (tr("Requests", "Pedidos"), Place::Requests),
-        Entry::Library => (
-            tr("Library", "Biblioteca"),
-            Place::Media(MediaTarget::Catalog),
-        ),
-        Entry::Request => (tr("Search", "Buscar"), Place::Search),
-        Entry::ThisTv => (tr("This television", "Esta TV"), Place::ThisTv),
+        Entry::Home => (tr().home, Place::Home),
+        Entry::Games => (tr().games, Place::Games),
+        Entry::Requests => (tr().requests, Place::Requests),
+        Entry::Library => (tr().library, Place::Media(MediaTarget::Catalog)),
+        Entry::Request => (tr().search, Place::Search),
+        Entry::ThisTv => (tr().this_television, Place::ThisTv),
     }
 }
 
@@ -222,6 +229,8 @@ enum Act {
     Retry,
     /// The field of the search, to be written in.
     Search,
+    /// Search for what is written.
+    Results,
     /// A letter of the search, or what takes some away.
     Write(Leads),
     /// A subtitle to ask of a manager, in a language.
@@ -355,10 +364,7 @@ impl App {
             return false;
         }
         self.mark("busy", false);
-        self.say(tr(
-            "The house is not answering. This is from before.",
-            "A casa não está respondendo. Isto é de antes.",
-        ));
+        self.say(tr().the_house_is_not_answering_this);
         true
     }
 
@@ -686,7 +692,7 @@ impl App {
                 bottom,
                 view.client_height(),
                 view.client_width() / 20,
-                bands.offset_height(),
+                bands.offset_height().max(bottom),
             )
         };
         let _ = bands
@@ -739,6 +745,7 @@ impl App {
             }),
             Leads::Season { source, item } => Act::Season(source.clone(), item.clone()),
             Leads::Search => Act::Search,
+            Leads::Results => Act::Results,
             write @ (Leads::Type(_) | Leads::Erase | Leads::Clear) => Act::Write(write.clone()),
             Leads::Subtitle { source, language } => Act::Subtitle(source.clone(), language.clone()),
             Leads::Back => Act::Back,
@@ -782,16 +789,8 @@ fn message(title: &str, text: &str, detail: Option<String>, wrong: bool) -> Band
 /// says which.
 fn no_house() -> Band {
     message(
-        tr(
-            "This television is not connected to a house yet.",
-            "Esta TV ainda não está ligada a uma casa.",
-        ),
-        tr(
-            "Whoever looks after the house has to install paapeOS here again, with the \
-             house's address.",
-            "Quem cuida da casa precisa instalar o paapeOS aqui de novo, com o endereço da \
-             casa.",
-        ),
+        tr().this_television_is_not_connected_to,
+        tr().whoever_looks_after_the_house_has,
         None,
         true,
     )
@@ -845,7 +844,7 @@ fn show() {
                 return None;
             }
             Place::SignIn => {
-                app.title = tr("Sign in", "Entrar").to_owned();
+                app.title = tr().sign_in.to_owned();
                 app.say("");
                 let Some(server) = app.settings.server.clone() else {
                     app.put(vec![no_house()], true, true);
@@ -853,8 +852,8 @@ fn show() {
                 };
                 if !app.quiet {
                     let bands = vec![message(
-                        tr("Sign in to paapeOS", "Entrar no paapeOS"),
-                        tr("Getting a code\u{2026}", "Buscando um código\u{2026}"),
+                        tr().sign_in_to_paapeos,
+                        tr().getting_a_code,
                         None,
                         false,
                     )];
@@ -864,7 +863,7 @@ fn show() {
             }
             Place::Media(target) => {
                 app.title = match &target {
-                    MediaTarget::Catalog => tr("Library", "Biblioteca").into(),
+                    MediaTarget::Catalog => tr().library.into(),
                     MediaTarget::Library { title, .. }
                     | MediaTarget::Film { title, .. }
                     | MediaTarget::Here { title, .. } => title.clone(),
@@ -880,7 +879,7 @@ fn show() {
                 } else if app.recall() {
                     app.say("");
                 } else {
-                    app.wait(tr("Opening the library…", "Abrindo a biblioteca…"));
+                    app.wait(tr().opening_the_library);
                 }
                 return Some(Ask::Media(
                     app.shown,
@@ -890,7 +889,7 @@ fn show() {
                 ));
             }
             Place::Home => {
-                app.title = tr("Home", "Início").to_owned();
+                app.title = tr().home.to_owned();
             }
         }
         app.say("");
@@ -899,7 +898,7 @@ fn show() {
             return None;
         };
         if !app.recall() {
-            app.wait(tr("Opening…", "Abrindo…"));
+            app.wait(tr().opening);
         }
         let credential = app.settings.credential.clone();
         Some(Ask::Home(app.shown, server, credential))
@@ -941,12 +940,9 @@ async fn load_media(shown: u32, server: String, target: MediaTarget, credential:
             return false;
         }
         let bands = match answer {
-            Ok(bands) if bands.is_empty() => vec![message(
-                tr("Library", "Biblioteca"),
-                tr("Nothing here yet.", "Nada aqui ainda."),
-                None,
-                false,
-            )],
+            Ok(bands) if bands.is_empty() => {
+                vec![message(tr().library, tr().nothing_here_yet, None, false)]
+            }
             Ok(bands) => bands,
             Err(net::Failure::Status(401, _)) => {
                 sign_out(app, &server);
@@ -1102,8 +1098,8 @@ fn still_signing_in(shown: u32) -> bool {
 fn signin_failed(shown: u32, title: &str, text: &str, detail: Option<String>) {
     with(|app| {
         if app.shown == shown && *app.history.current() == Place::SignIn {
-            app.title = tr("Sign in", "Entrar").to_owned();
-            let again = requests::action(tr("Get a new code", "Pedir outro código"), Leads::SignIn);
+            app.title = tr().sign_in.to_owned();
+            let again = requests::action(tr().get_a_new_code, Leads::SignIn);
             app.put(
                 vec![
                     message(title, text, detail, true),
@@ -1116,11 +1112,29 @@ fn signin_failed(shown: u32, title: &str, text: &str, detail: Option<String>) {
     });
 }
 
+/// The code is over: the line that says so takes the focus, and the code is
+/// gone.
+fn signin_over(shown: u32, line: &str) {
+    with(|app| {
+        if app.shown == shown && *app.history.current() == Place::SignIn {
+            app.title = tr().sign_in.to_owned();
+            app.put(
+                vec![
+                    message(tr().sign_in_on_this_tv, "", None, false),
+                    requests::buttons(vec![requests::action(line, Leads::SignIn)]),
+                ],
+                true,
+                true,
+            );
+        }
+    });
+}
+
 /// The server could not be asked while signing in.
 fn signin_unanswered(shown: u32, failure: &net::Failure) {
     with(|app| {
         if app.shown == shown && *app.history.current() == Place::SignIn {
-            app.title = tr("Sign in", "Entrar").to_owned();
+            app.title = tr().sign_in.to_owned();
             failure::screen(app, failure);
         }
     });
@@ -1161,14 +1175,22 @@ fn save_pending(server: &str, grant: Option<&DeviceAuthorization>) {
     }
 }
 
+/// The television's model, as its platform says it: the product information
+/// of Tizen, or what the host of the page hands over on Android TV.
+fn model() -> Option<String> {
+    let ask = |object, method| js::call(&object, method, &[]).ok()?.as_string();
+    js::global(&["webapis", "productinfo"])
+        .and_then(|product| ask(product, "getModel"))
+        .or_else(|| ask(js::android_bridge()?, "model"))
+}
+
 /// Asks for a sign-in code, shows it, and polls until a person approves it
 /// (ADR 12): then the credential is kept and the place that asked for
 /// sign-in is shown again with it.
 async fn signin(shown: u32, server: String) {
-    let asked = format!(
-        "client_id=paapeos-tv&device_name={}",
-        form_escape("paapeOS television Tizen")
-    );
+    let room = with(|app| app.settings.name.clone()).flatten();
+    let name = signin::device_name(model().as_deref(), room.as_deref(), tr());
+    let asked = format!("client_id=paapeos-tv&device_name={}", form_escape(&name));
     let authorization: DeviceAuthorization = loop {
         if !still_signing_in(shown) {
             return;
@@ -1201,18 +1223,9 @@ async fn signin(shown: u32, server: String) {
                     if app.shown == shown {
                         app.put(
                             vec![message(
-                                tr("Waiting for a code", "Esperando um código"),
-                                tr(
-                                    "Other devices are signing in now.",
-                                    "Outros aparelhos estão entrando agora.",
-                                ),
-                                Some(
-                                    tr(
-                                        "This television tries again in one minute.",
-                                        "Esta TV tenta de novo em um minuto.",
-                                    )
-                                    .into(),
-                                ),
+                                tr().waiting_for_a_code,
+                                tr().other_devices_are_signing_in_now,
+                                Some(tr().this_television_tries_again_in_one.into()),
                                 false,
                             )],
                             true,
@@ -1236,26 +1249,9 @@ async fn signin(shown: u32, server: String) {
         if app.shown != shown || *app.history.current() != Place::SignIn {
             return false;
         }
-        app.title = tr("Sign in", "Entrar").to_owned();
-        let minutes = authorization.expires_in.div_ceil(60);
-        app.put(
-            vec![message(
-                &authorization.user_code,
-                &tr(
-                    "On a phone where you use paapeOS, open {address} and type this code.",
-                    "Em um celular em que você usa o paapeOS, abra {address} e digite este \
-                     código.",
-                )
-                .replace("{address}", &authorization.verification_uri),
-                Some(
-                    tr("The code lasts {n} min.", "O código vale por {n} min.")
-                        .replace("{n}", &minutes.to_string()),
-                ),
-                false,
-            )],
-            true,
-            true,
-        );
+        app.title = tr().sign_in.to_owned();
+        let pairing = signin::pairing(&authorization, tr());
+        app.put(vec![Band::Pairing(Box::new(pairing))], true, true);
         true
     });
     if showing != Some(true) {
@@ -1267,15 +1263,7 @@ async fn signin(shown: u32, server: String) {
     loop {
         if waited >= authorization.expires_in {
             save_pending(&server, None);
-            signin_failed(
-                shown,
-                tr("The code expired", "O código venceu"),
-                tr(
-                    "Nobody approved this television in time.",
-                    "Ninguém aprovou esta TV a tempo.",
-                ),
-                None,
-            );
+            signin_over(shown, tr().the_code_expired_press_ok);
             return;
         }
         let wait_ms = i32::try_from(interval.saturating_mul(1000)).unwrap_or(i32::MAX);
@@ -1284,6 +1272,12 @@ async fn signin(shown: u32, server: String) {
         if !still_signing_in(shown) {
             return;
         }
+        let left = authorization.expires_in.saturating_sub(waited);
+        with(|app| {
+            if let Some(line) = app.element("lasts") {
+                line.set_text_content(Some(&signin::lasts(left, tr())));
+            }
+        });
         let body = format!(
             "grant_type={}&device_code={}",
             form_escape(DEVICE_GRANT),
@@ -1339,39 +1333,20 @@ async fn signin(shown: u32, server: String) {
                     }
                     DeviceRefusal::AccessDenied => {
                         save_pending(&server, None);
-                        signin_failed(
-                            shown,
-                            tr("Not approved", "Não aprovada"),
-                            tr(
-                                "Somebody of the house said no to this television.",
-                                "Alguém da casa não aprovou esta TV.",
-                            ),
-                            None,
-                        );
+                        signin_over(shown, tr().refused_on_the_phone_press_ok);
                         return;
                     }
                     DeviceRefusal::ExpiredToken => {
                         save_pending(&server, None);
-                        signin_failed(
-                            shown,
-                            tr("The code expired", "O código venceu"),
-                            tr(
-                                "Nobody approved this television in time.",
-                                "Ninguém aprovou esta TV a tempo.",
-                            ),
-                            None,
-                        );
+                        signin_over(shown, tr().the_code_expired_press_ok);
                         return;
                     }
                     _ => {
                         save_pending(&server, None);
                         signin_failed(
                             shown,
-                            tr("Not signed in yet", "Ainda não entrou"),
-                            tr(
-                                "The house did not accept this television.",
-                                "A casa não aceitou esta TV.",
-                            ),
+                            tr().not_signed_in_yet,
+                            tr().the_house_did_not_accept_this,
                             None,
                         );
                         return;
@@ -1608,6 +1583,7 @@ fn activate(at: Position) {
         }
         Some(Act::Back) => back(),
         Some(Act::Search) => requests::edit(),
+        Some(Act::Results) => requests::see_results(),
         Some(Act::Write(key)) => requests::write(&key),
         Some(Act::Subtitle(source, language)) => follow::ask_subtitle(source, language),
         Some(Act::Request(request)) => requests::submit(request),
@@ -1682,12 +1658,7 @@ fn back() {
     match leave {
         None => show(),
         Some(false) => {
-            with(|app| {
-                app.say(tr(
-                    "Press return again to leave paapeOS.",
-                    "Aperte Voltar de novo para sair do paapeOS.",
-                ))
-            });
+            with(|app| app.say(tr().press_return_again_to_leave_paapeos));
         }
         Some(true) => {
             let left = js::global(&["tizen", "application"])
@@ -1699,12 +1670,7 @@ fn back() {
                     js::call(&bridge, "exitApp", &[])
                 });
             if left.is_err() {
-                with(|app| {
-                    app.say(tr(
-                        "Use the television's home key to leave paapeOS.",
-                        "Use a tecla de início da TV para sair do paapeOS.",
-                    ))
-                });
+                with(|app| app.say(tr().use_the_televisions_home_key_to));
             }
         }
     }
@@ -1785,6 +1751,7 @@ fn start() {
         .and_then(|window| window.location().search().ok())
         .unwrap_or_default();
     let mut settings = Settings::read(meta, &query);
+    speak(&document, settings.lang.as_deref());
     settings.credential = settings.server.as_deref().and_then(stored_credential);
     let mut history = History::new(Place::Home);
     if settings.start_at_diagnosis {

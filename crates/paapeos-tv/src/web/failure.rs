@@ -5,11 +5,10 @@
 //!
 //! What it says and offers is [`crate::failure`].
 
-use super::{back, js, net, show, with, App, Band, Part, Place, Position};
-use crate::failure::{self as rules, Action, Outcome, Words};
+use super::{back, js, net, show, tr, with, App, Band, Part, Place, Position};
+use crate::failure::{self as rules, Action, Outcome};
 use crate::page::{Item, Row, Shape};
 use paapeos_core::failure::Report;
-use paapeos_core::presentation::i18n::Lang;
 use wasm_bindgen_futures::spawn_local;
 
 /// Where a report that could not be sent waits for the next start.
@@ -54,18 +53,6 @@ impl Shown {
     }
 }
 
-fn lang() -> Lang {
-    let tag = web_sys::window()
-        .and_then(|window| window.document())
-        .and_then(|document| document.document_element())
-        .and_then(|root| root.get_attribute("lang"));
-    rules::lang(tag.as_deref().unwrap_or_default())
-}
-
-fn words() -> &'static Words {
-    rules::words(lang())
-}
-
 fn outcome(failure: &net::Failure) -> Outcome {
     match failure {
         net::Failure::NoAnswer(_) => Outcome::NoAnswer,
@@ -77,7 +64,7 @@ fn outcome(failure: &net::Failure) -> Outcome {
 /// A failure in one line, with its code, for a part of a place.
 pub(super) fn line(place: &str, failure: &net::Failure) -> String {
     let outcome = outcome(failure);
-    let (title, _) = rules::says(lang(), outcome.kind(), place);
+    let (title, _) = rules::says(tr(), outcome.kind(), place);
     format!("{title} ({})", outcome.code())
 }
 
@@ -138,7 +125,7 @@ fn draw(app: &mut App) {
     let Some(mut shown) = app.failure.take() else {
         return;
     };
-    let words = words();
+    let words = tr();
     let mut code_line = words
         .code_line
         .replace("{code}", &shown.report.code)
@@ -147,7 +134,7 @@ fn draw(app: &mut App) {
         (View::Screen, Some(outcome)) => {
             let can_back = app.history.trail().nth(1).is_some();
             shown.actions = rules::actions(outcome.kind(), can_back);
-            rules::says(lang(), outcome.kind(), &shown.report.place)
+            rules::says(words, outcome.kind(), &shown.report.place)
         }
         (View::Details, _) => {
             shown.actions = vec![Action::Back];
@@ -163,7 +150,7 @@ fn draw(app: &mut App) {
                 Some(_) => (words.preview, Action::Back),
                 None => {
                     code_line.clear();
-                    (words.waiting, Action::Discard)
+                    (words.waiting_report, Action::Discard)
                 }
             };
             shown.actions = vec![Action::Send, other];
@@ -320,7 +307,7 @@ fn send() {
     let sending = with(|app| {
         let server = app.settings.server.clone()?;
         let report = app.failure.as_ref()?.report.clone();
-        turn(app, View::Told(words().sending));
+        turn(app, View::Told(tr().sending));
         Some((app.shown, server, app.settings.credential.clone(), report))
     });
     let Some((shown, server, token, report)) = sending.flatten() else {
@@ -332,7 +319,7 @@ fn send() {
         };
         let url = format!("{server}/api/v1/reports");
         let answer = net::text("POST", &url, Some(&body), token.as_deref(), None).await;
-        let words = words();
+        let words = tr();
         let told = match answer {
             Ok((200..=299, _)) => words.sent,
             Ok((404, _)) => words.not_taken,

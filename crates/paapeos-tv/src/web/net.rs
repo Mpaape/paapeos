@@ -66,19 +66,11 @@ impl Failure {
     /// first is [`crate::failure`].
     pub(super) fn said(&self) -> String {
         match self {
-            Failure::NoAnswer(why) => format!(
-                "{} ({why})",
-                tr(
-                    "The server gave no answer this application may read.",
-                    "O servidor não deu uma resposta que este aplicativo possa ler.",
-                )
-            ),
+            Failure::NoAnswer(why) => format!("{} ({why})", tr().no_answer_detail),
             Failure::Status(status, body) => {
-                let answered = tr(
-                    "The server answered {status}.",
-                    "O servidor respondeu {status}.",
-                )
-                .replace("{status}", &status.to_string());
+                let answered = tr()
+                    .server_answered
+                    .replace("{status}", &status.to_string());
                 format!("{answered} {}", crate::diagnosis::shortened(body, 200))
             }
             Failure::Unreadable(why) => why.clone(),
@@ -101,7 +93,8 @@ pub(super) async fn text(
     if uses_tls_worker() {
         return private_request(
             serde_json::json!({
-                "method":method, "url":url, "token":token, "body":body, "content_type":content_type
+                "method":method, "url":url, "token":token, "body":body,
+                "content_type":content_type, "language":tr().code
             })
             .to_string(),
         )
@@ -116,6 +109,11 @@ pub(super) async fn text(
     request
         .headers()
         .set("Accept", "application/json")
+        .map_err(unsent)?;
+    // What the server draws comes in the language the application speaks.
+    request
+        .headers()
+        .set("Accept-Language", tr().code)
         .map_err(unsent)?;
     if let Some(token) = token {
         request

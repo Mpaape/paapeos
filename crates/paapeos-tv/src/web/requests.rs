@@ -1,21 +1,18 @@
 //! TV title search, film details and explicit acquisition confirmation.
 use super::{
-    js, message, net, no_house, show as show_again, sign_out, tr, with, App, Ask, Band, Leads,
+    message, net, no_house, show as show_again, sign_out, tr, with, App, Ask, Band, Leads,
     MediaTarget, Part, Place, Position,
 };
 use crate::draw;
 use crate::focus::Key;
-use crate::follow::{self as rules, Search};
 use crate::nav::{Entry, Whoami};
 use crate::page::{Item, PictureRef, Row, Shape};
+use crate::search::{self as rules, Asking, Everywhere};
 use crate::watch::insecure;
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
-use web_sys::HtmlInputElement;
-
-/// How long after a letter the search is sent, when no other follows.
-const PAUSE_MS: i32 = 600;
+use web_sys::{HtmlElement, HtmlInputElement};
 
 thread_local! {
     /// The answers on the screen: they stay until others come.
@@ -52,29 +49,27 @@ pub(super) fn details(app: &mut App, item: Item) {
     let mut actions = Vec::new();
     let mut description = item.lines.join(" · ");
     match &item.leads {
-        Leads::Media(MediaTarget::Film { .. }) => {
-            actions.push(action(tr("▶  Play", "▶  Assistir"), item.leads))
-        }
+        Leads::Media(MediaTarget::Film { .. }) => actions.push(action(tr().play_glyph, item.leads)),
         // Asking always fails there: who can change that is said instead.
         Leads::Request { .. } if !app.settings.server.as_deref().is_some_and(rules::may_ask) => {
-            description = insecure(tr).to_owned();
+            description = insecure(tr()).to_owned();
         }
         Leads::Request { kind, .. } => {
             let label = if kind == "tv" {
-                tr("Request all seasons", "Pedir todas as temporadas")
+                tr().request_all_seasons
             } else {
-                tr("Request film", "Pedir filme")
+                tr().request_film
             };
-            actions.push(action(tr("Cancel", "Cancelar"), Leads::Back));
+            actions.push(action(tr().cancel, Leads::Back));
             actions.push(action(label, item.leads));
         }
         _ => {}
     }
     if actions.is_empty() {
         if description.is_empty() && meta.is_empty() {
-            description = tr("No more information.", "Sem outros detalhes.").into();
+            description = tr().no_more_information.into();
         }
-        actions.push(action(tr("Back", "Voltar"), Leads::Back));
+        actions.push(action(tr().back, Leads::Back));
     }
     app.say("");
     let mut bands = vec![
@@ -119,7 +114,7 @@ pub(super) fn show(app: &mut App) -> Option<Ask> {
             return Some(Ask::Work(Box::pin(async { show_again() })));
         }
     }
-    app.title = tr("Search", "Buscar").into();
+    app.title = tr().search.into();
     app.say("");
     if app.query.chars().count() < 2 {
         FOUND.with_borrow_mut(Vec::clear);
@@ -138,7 +133,7 @@ pub(super) fn show(app: &mut App) -> Option<Ask> {
     let query = app.query.trim().to_owned();
     let token = app.settings.credential.clone();
     (query.chars().count() >= 2).then(|| {
-        let work = search(app.shown, server, query, token, turn);
+        let work = search(app.shown, server, query, token, turn, false);
         Ask::Work(Box::pin(work))
     })
 }
@@ -159,10 +154,27 @@ fn field(app: &App) -> Option<HtmlInputElement> {
     app.element("request-query")?.dyn_into().ok()
 }
 
+/// The first row of the answers, beside the letters.
+fn beside(app: &App) -> Option<usize> {
+    first(app, Shape::Cover).or_else(|| first(app, Shape::Best))
+}
+
 fn draw_search(app: &mut App, fresh: bool) {
-    let mut bands = rules::keyboard(tr);
-    FOUND.with_borrow(|found| bands.extend(found.iter().cloned()));
+    let mut bands = rules::keyboard(tr());
+    let tops = FOUND.with_borrow(|found| {
+        bands.extend(found.iter().cloned());
+        rules::tops(found)
+    });
     app.put(bands, fresh, true);
+    // The answers stand beside the letters, each where the one before ends.
+    let above = app.bands.len() - tops.len();
+    for (row, top) in (above..).zip(tops) {
+        let band = app.element(&draw::band_id(row));
+        if let Some(band) = band.and_then(|band| band.dyn_into::<HtmlElement>().ok()) {
+            let _ = band.style().set_property("top", &format!("{top}rem"));
+        }
+    }
+    app.show_focus();
     // The field is a real one, so that the television's keyboard, and a
     // telephone's, write in it too.
     let host = first(app, Shape::Field)
@@ -173,8 +185,8 @@ fn draw_search(app: &mut App, fresh: bool) {
     let _ = input.set_attribute("id", "request-query");
     let _ = input.set_attribute("type", "search");
     let _ = input.set_attribute("maxlength", "100");
-    let _ = input.set_attribute("aria-label", tr("Title", "Título"));
-    let _ = input.set_attribute("placeholder", tr("Type a title", "Digite um título"));
+    let _ = input.set_attribute("aria-label", tr().title);
+    let _ = input.set_attribute("placeholder", tr().type_a_title);
     let _ = host.append_child(&input);
     if let Ok(input) = input.dyn_into::<HtmlInputElement>() {
         input.set_value(&app.query);
@@ -190,65 +202,82 @@ pub(super) fn edit() {
     });
 }
 
-/// What was written in the field is searched for at once.
+/// What was written in the field is searched for.
 pub(super) fn submit_search() {
     with(|app| {
         let Some(input) = field(app) else { return };
         let query = input.value().trim().to_owned();
         app.query = query.clone();
         if !(2..=100).contains(&query.chars().count()) {
-            app.say(tr(
-                "Type at least two characters.",
-                "Digite ao menos duas letras.",
-            ));
+            app.say(tr().type_at_least_two_characters);
             return;
         }
         let _ = input.blur();
-        send(app, query, 0);
+        send(app, query);
     });
 }
 
-/// A key of the search's own letters was chosen.
+/// The key that searches was chosen.
+pub(super) fn see_results() {
+    with(|app| {
+        let query = app.query.trim().to_owned();
+        if query.chars().count() < 2 {
+            app.say(tr().type_at_least_two_characters);
+            return;
+        }
+        app.say("");
+        send(app, query);
+    });
+}
+
+/// A key of the search's own letters was chosen: it only writes.
 pub(super) fn write(key: &Leads) {
     with(|app| {
         let Some(query) = rules::typed(&app.query, key) else {
             return;
         };
         app.query = query;
-        let query = app.query.trim().to_owned();
         app.say("");
-        if query.chars().count() < 2 {
+        if app.query.trim().chars().count() < 2 {
             next_turn();
             FOUND.with_borrow_mut(Vec::clear);
-            draw_search(app, false);
-            return;
         }
         draw_search(app, false);
-        send(app, query, PAUSE_MS);
     });
 }
 
-fn send(app: &mut App, query: String, pause: i32) {
+/// Searches, and gives the answers the focus when they come.
+fn send(app: &mut App, query: String) {
     let Some(server) = app.settings.server.clone() else {
         app.put(vec![no_house()], true, true);
         return;
     };
     let (shown, turn) = (app.shown, next_turn());
     let token = app.settings.credential.clone();
-    spawn_local(async move {
-        js::sleep(pause).await;
-        if TURN.get() == turn {
-            search(shown, server, query, token, turn).await;
-        }
-    });
+    spawn_local(search(shown, server, query, token, turn, true));
 }
 
-async fn search(shown: u32, server: String, query: String, token: Option<String>, turn: u32) {
+async fn search(
+    shown: u32,
+    server: String,
+    query: String,
+    token: Option<String>,
+    turn: u32,
+    take: bool,
+) {
     let encoded = js_sys::encode_uri_component(&query)
         .as_string()
         .unwrap_or_default();
-    let url = format!("{server}/api/v1/media/requests/search?q={encoded}");
-    let reply = net::json::<Search>("GET", &url, None, token.as_deref()).await;
+    let [everywhere, asking] = rules::routes(&server, &encoded);
+    let mut reply = net::json::<Everywhere>("GET", &everywhere, None, token.as_deref()).await;
+    if matches!(reply, Err(net::Failure::Status(status, _)) if rules::falls_back(status)) {
+        reply = net::json::<Asking>("GET", &asking, None, token.as_deref())
+            .await
+            .map(|ask| Everywhere {
+                house: Vec::new(),
+                ask,
+            });
+    }
     let sign_in = with(|app| {
         if app.shown != shown || TURN.get() != turn {
             return false;
@@ -261,8 +290,8 @@ async fn search(shown: u32, server: String, query: String, token: Option<String>
             return true;
         }
         let bands = match reply {
-            Ok(data) => rules::answers(&data, tr),
-            Err(net::Failure::Status(404, _)) => vec![rules::no_asking(tr)],
+            Ok(data) => rules::answers(&data, tr()),
+            Err(net::Failure::Status(404, _)) => vec![rules::no_asking(tr())],
             // Beside the letters, which stay to be written with.
             Err(error) => {
                 let said = super::failure::line("search", &error);
@@ -277,6 +306,10 @@ async fn search(shown: u32, server: String, query: String, token: Option<String>
             .is_some_and(|element| element.id() == "request-query");
         if !writing {
             draw_search(app, false);
+            if let Some(row) = beside(app).filter(|_| take) {
+                app.focus.go(Position { row, column: 0 });
+                app.show_focus();
+            }
         }
         false
     });
@@ -291,7 +324,7 @@ pub(super) fn across(app: &mut App, key: Key) -> bool {
     if *app.history.current() != Place::Search {
         return false;
     }
-    let (Some(at), Some(side)) = (app.focus.position(), first(app, Shape::Best)) else {
+    let (Some(at), Some(side)) = (app.focus.position(), beside(app)) else {
         return false;
     };
     let keys = first(app, Shape::Field);
@@ -340,23 +373,13 @@ pub(super) fn submit(request: Leads) {
         let token = app.settings.credential.clone()?;
         app.shown += 1;
         app.put(
-            vec![message(
-                tr("Requests", "Pedidos"),
-                tr("Sending request…", "Enviando pedido…"),
-                None,
-                false,
-            )],
+            vec![message(tr().requests, tr().sending_request, None, false)],
             true,
             true,
         );
         Some((app.shown, server, token))
     }) else {
-        with(|app| {
-            app.say(tr(
-                "Titles are asked for by somebody signed in: see This television.",
-                "Só quem entrou pode pedir títulos: veja em Esta TV.",
-            ))
-        });
+        with(|app| app.say(tr().sign_in_to_ask));
         return;
     };
     spawn_local(async move {
@@ -375,25 +398,26 @@ pub(super) fn submit(request: Leads) {
                 sign_out(app, &server);
                 return true;
             }
-            let state = match answer {
-                Ok((200..=299, text)) => serde_json::from_str::<serde_json::Value>(&text)
-                    .ok()
-                    .and_then(|v| v.get("state")?.as_str().map(str::to_owned)),
-                _ => None,
+            let (status, state) = match answer {
+                Ok((status @ 200..=299, text)) => (
+                    Some(status),
+                    serde_json::from_str::<serde_json::Value>(&text)
+                        .ok()
+                        .and_then(|v| v.get("state")?.as_str().map(str::to_owned)),
+                ),
+                Ok((status, _)) => (Some(status), None),
+                Err(_) => (None, None),
             };
             let label = match state.as_deref() {
-                Some("requested") => tr("Requested", "Pedido registrado"),
-                Some("available") => tr("Already in library", "Já está na biblioteca"),
-                Some("partial") => tr("Partially available", "Disponível em parte"),
-                _ => tr(
-                    "It is not known whether the request arrived. Search for the title again before asking.",
-                    "Não se sabe se o pedido chegou. Busque o título de novo antes de pedir.",
-                ),
+                Some("requested") => tr().requested,
+                Some("available") => tr().already_in_library,
+                Some("partial") => tr().partially_available,
+                _ => rules::refusal(status, tr()),
             };
             app.put(
                 vec![
-                    message(tr("Requests", "Pedidos"), label, None, state.is_none()),
-                    buttons(vec![action(tr("Back", "Voltar"), Leads::Back)]),
+                    message(tr().requests, label, None, state.is_none()),
+                    buttons(vec![action(tr().back, Leads::Back)]),
                 ],
                 true,
                 true,
