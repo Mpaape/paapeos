@@ -266,7 +266,8 @@ lists do not show, to `no security updates waiting`.
 | `succeeded` | the detail says when the machine needs a restart: paapeOS does not restart it |
 | `failed` | the detail says why. **Nothing is put back**: a package manager cannot. Updates stop until `resume`, and an alert goes out |
 
-The drain is lifted when the run ends, however it ended, if the run set it.
+The drain is lifted when the run ends, however it ended, if the run set it; one
+that could not be lifted then is lifted when the next run of the machine starts.
 `updates_restore` is refused for a machine. A server that starts again finds
 its run in the state store and goes on with it: the machine is not asked
 twice.

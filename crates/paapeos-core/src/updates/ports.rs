@@ -164,7 +164,8 @@ pub trait Updater: Send + Sync {
 
     /// Lets go of what [`apply`](Self::apply) held for `item`, before its
     /// run ends, however it ends; answers what a person should know of the
-    /// change, in a few words. May be called again.
+    /// change, in a few words. May be called again, and is before the next run
+    /// of `item`, for what this one could not let go of.
     ///
     /// # Errors
     ///

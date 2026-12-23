@@ -401,6 +401,10 @@ impl Updates {
                 return Ok(run);
             }
         }
+        // What an earlier run could not let go of: no other run goes on now.
+        // Where it still cannot, the item reads as changing, and this one is
+        // not started.
+        let _ = updater.finish(&item).await;
         match updater.current(&item).await {
             Ok(current) if ImageRef::same(&current, &run.from) => {}
             Ok(current) => {
