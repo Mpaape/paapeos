@@ -987,6 +987,9 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
                            (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
     const COMPUTER: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 \
                             (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+    const IPHONE: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) \
+                          AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 \
+                          Mobile/15E148 Safari/604.1";
     const READY: &str = "document.querySelector('[data-enrol] button:not([disabled])')";
     const OFFERED: &str = "!document.querySelector('[data-enrol-app]').hidden";
     let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
@@ -1032,6 +1035,7 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
     for (agent, base, offered) in [
         (ANDROID, PUBLIC, true),
         (COMPUTER, PUBLIC, false),
+        (IPHONE, PUBLIC, false),
         // The application refuses a server without HTTPS.
         (ANDROID, lab.url.as_str(), false),
     ] {
@@ -1058,6 +1062,16 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
             browser.shot("invitation-android");
             survives_a_reload_and_not_ten_minutes(&mut browser, &ticket);
         }
+        // An iPhone installs it from its browser: its steps, and no file.
+        let steps = "[document.querySelector('[data-enrol-apple]').hidden, \
+                     document.querySelector('[data-enrol-get]').hidden]";
+        if !offered {
+            let shown = serde_json::json!([agent != IPHONE, true]);
+            assert_eq!(browser.eval(steps), shown, "{agent}");
+        }
+        if agent == IPHONE {
+            browser.shot("invitation-iphone");
+        }
         browser.nothing_went_wrong(&page);
     }
     assert!(browser.requests.len() >= 3, "the pages were asked for");
@@ -1068,6 +1082,20 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
     // Nothing was spent: the usual button still signs this browser in, and
     // the tab then holds the invitation no more.
     assert_eq!(browser.eval(&format!("{HELD}.ticket")), ticket.as_str());
+    // This house keeps no application: the page that says so keeps it too.
+    browser.eval("document.querySelector('form[action=\"/device/enrol/app\"]').requestSubmit()");
+    browser.wait_for(
+        "the refusal",
+        "document.readyState === 'complete' && document.querySelector('a[href$=\"/releases/latest\"]')",
+    );
+    browser.wait_for("the button that is still good", READY);
+    assert_eq!(browser.eval("location.pathname"), "/device/enrol");
+    browser.shot("invitation-refused");
+    let problems = std::mem::take(&mut browser.problems);
+    assert!(
+        problems.iter().all(|problem| problem.contains("410")),
+        "{problems:?}"
+    );
     browser.click("the usual button", "[data-enrol] button");
     browser.wait_for("signing in", "location.pathname !== '/device/enrol'");
     browser.wait_for(

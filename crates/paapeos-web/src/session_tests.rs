@@ -647,7 +647,9 @@ async fn asking_for_the_application_tells_nothing_and_leaves_the_invitation_good
     // Nothing is kept here: a live ticket gets the page of any other.
     let nothing = press_app(&router, DEVICE_AT, &live, HERE).await;
     assert_eq!(nothing.status, StatusCode::GONE);
-    assert!(nothing.body.contains("no longer good, or this house"));
+    assert!(nothing
+        .body
+        .contains("is over, or this house does not keep"));
     assert!(nothing.body.contains("/releases/latest"));
     assert!(nothing.body.contains("action=\"/device/enrol\""), "sign in");
     assert!(!nothing.body.contains(&ticket));
@@ -726,6 +728,7 @@ async fn opening_an_invitation_spends_and_reveals_nothing() {
     let router = server(&store, true, &both_tokens());
     let ticket = invite(&router).await;
     let blank = call(&router, "GET", ENROL_PAGE, &[], "").await.body;
+    assert!(blank.contains("<title>Sign this device in · paapeOS</title>"));
     // Whatever fetches the page (a chat's link preview, a mail scanner,
     // curl, a browser's prefetch, a phone), and even with the ticket in a
     // query the way the link once carried it, it gets the same page as
@@ -787,7 +790,7 @@ async fn the_page_reads_the_ticket_from_the_fragment_and_posts_it() {
     // the ticket where only the phone reads it (tests/shell_browser.rs of
     // paaped runs it).
     assert!(page.contains("data-enrol-app=\"org.paapeos.android\" hidden"));
-    assert!(page.contains("Open in the paapeOS application"));
+    assert!(page.contains("Open in the application"));
     assert!(
         !page.contains("intent:"),
         "the server builds no such address"

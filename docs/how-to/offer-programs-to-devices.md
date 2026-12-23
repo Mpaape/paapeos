@@ -63,7 +63,7 @@ from its second step.
 A phone that is not signed in yet gets the application from an
 [invitation](sign-in-on-a-new-device.md): the page the invitation opens
 offers **Get the application**, which does not use the invitation up. Install
-it, go back to that page and press **Open in the paapeOS application**, all
+it, go back to that page and press **Open in the application**, all
 within the ten minutes the invitation lasts.
 
 The applications open the visual shell, so set `shell = true` in `[server]`:

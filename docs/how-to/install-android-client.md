@@ -62,7 +62,7 @@ When multiple devices are connected, use `adb -s <serial>` for each command.
 Open paapeOS on the phone and give the app the HTTPS address of your server.
 To sign in with a single-use invitation, make an invitation from an already
 signed-in device and scan its QR code with the phone's camera or QR reader.
-The link opens in the phone's browser: press **Open in the paapeOS
+The link opens in the phone's browser: press **Open in the
 application** there. The app shows the invitation; confirm the sign-in in
 it. Nothing is used up until you do. There is no API token to type. A
 short-code approval is also available.
@@ -71,7 +71,7 @@ The page offers the app only on Android and at an HTTPS address, the only
 kind the app accepts. The browser cannot tell the page whether the app is
 installed: without it, the phone may open its app store, so go back and
 press **Get the application** to download it from the server, when it keeps
-it, or **Sign this device in** to sign the browser in instead. The page keeps
+it, or **Sign in with the browser** instead. The page keeps
 the invitation in that tab, also when it is reloaded, for the ten minutes it
 lasts. Sharing the
 link to paapeOS, or pasting it into the app, works too, as long as it is

@@ -182,8 +182,17 @@ if ("serviceWorker" in navigator) {
       : holds(read(), brought, Date.now());
   write(held);
 
-  // The application takes servers over HTTPS only.
-  var android = /Android/.test(navigator.userAgent) && window.location.protocol === "https:";
+  // The application takes servers over HTTPS only. A new iPad says it is a
+  // Mac, and no Mac has a touch screen.
+  var agent = navigator.userAgent;
+  var android = /Android/.test(agent) && window.location.protocol === "https:";
+  var iphone = /iPhone|iPod/.test(agent);
+  var apple = iphone || /iPad/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1);
+  if (android || iphone) {
+    each("[data-enrol-phone]", function (heading) {
+      heading.textContent = heading.getAttribute("data-enrol-phone");
+    });
+  }
 
   function show() {
     held = holds(held, "", Date.now());
@@ -200,12 +209,22 @@ if ("serviceWorker" in navigator) {
     });
     hide("[data-enrol-missing]", !!held);
     hide("[data-enrol-over]", !(held && held.over));
-    hide("form[data-enrol]", !!(held && held.over));
+    hide("[data-enrol-live]", !!(held && held.over));
+    hide("[data-enrol-again]", !ticket);
     hide("[data-enrol-get]", !(ticket && android));
+    hide("[data-enrol-apple]", !(ticket && apple));
+    hide("[data-enrol-or]", !(ticket && (android || apple)));
+    each("[data-enrol-live] form[data-enrol] button", function (button) {
+      // One filled button: on Android it is the one of the application.
+      button.className = ticket && android ? "button" : "button primary";
+    });
     each("[data-enrol-left]", function (left) {
-      var minutes = ticket ? Math.ceil((held.seen + LASTS - Date.now()) / 60000) : 0;
-      left.textContent = left.getAttribute("data-enrol-left").replace("{minutes}", minutes);
-      left.hidden = !ticket;
+      if (ticket) {
+        var minutes = Math.ceil((held.seen + LASTS - Date.now()) / 60000);
+        left.textContent = left
+          .getAttribute(minutes > 1 ? "data-enrol-left" : "data-enrol-left-one")
+          .replace("{minutes}", minutes);
+      }
     });
     // An address only Android understands, and only for the package it names:
     // the browser opens the application with it and asks no server for it. Its

@@ -308,15 +308,49 @@ tbody tr:nth-last-child(-n+2):not(:first-child) .confirm-pop { top: auto; bottom
 .copy[hidden] { display: none; }
 .copy.done { border-color: var(--ok); color: var(--ok); }
 
+/* ---- The page of an invitation: the shell's night city, whatever theme -- */
+.invitation-page {
+  --bg: #08070f; --ink: #f0f4ff; --soft: #b4bfe6; --accent: #ff2f92; --accent-ink: #08070f; --focus: #27e3ff;
+  --link: #53e7ff; --fill: rgba(255, 255, 255, .09); --fill-strong: rgba(255, 255, 255, .17);
+  color-scheme: dark;
+}
+.invitation { position: relative; min-height: 100vh; }
+.invitation-picture {
+  position: absolute; inset: 0 0 auto; height: 392px;
+  background: linear-gradient(180deg, rgba(8, 7, 15, 0) 24%, rgba(8, 7, 15, .8) 62%, var(--bg) 92%), url("/shell/wallpapers/night-city.png") calc(50vw - 1100px) -60px / 1500px 844px no-repeat;
+}
+@media (min-width: 700px) {
+  .invitation-picture { background-size: auto, cover; background-position: 0 0, 50% 18%; }
+}
+.enrolment { position: relative; width: min(390px, 100%); margin: 0 auto; padding: 196px 20px 32px; font-size: 15px; line-height: 21px; }
+.enrolment [hidden] { display: none; }
+.enrolment .wordmark { font: italic 900 46px/50px "Arial Black", var(--font); letter-spacing: -.07em; color: #fff; text-shadow: -1px 1px var(--focus), 1px -1px var(--accent); }
+.enrolment h1 { margin-top: 16px; font-size: 26px; line-height: 32px; font-weight: 750; letter-spacing: -.02em; }
+.enrolment h1 + p { margin-top: 6px; }
+.enrolment p[role="alert"] { font-size: 16px; line-height: 23px; }
+.enrolment p[role="alert"] + .lead { margin-top: 12px; }
+.enrolment .lead { color: var(--soft); }
+.enrolment .button { width: 100%; min-height: 50px; margin-top: 10px; padding: 0 18px; border: 0; border-radius: 9px; background: var(--fill); font-size: 15px; line-height: 20px; font-weight: 650; }
+.enrolment .button:hover { background: var(--fill-strong); }
+.enrolment .button.primary { min-height: 54px; margin-top: 18px; background: var(--accent); color: var(--accent-ink); font-size: 17px; font-weight: 700; }
+.enrolment .button .icon { width: 20px; height: 20px; stroke-width: 2.5; }
+.enrolment button:disabled { opacity: .45; cursor: default; }
+.enrolment [data-enrol-apple] > p, .enrolment h1 ~ p:not(.lead, [role="alert"]) { margin-top: 18px; }
+.enrolment .steps { list-style: none; margin: 20px 0 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.enrolment .steps li { display: flex; gap: 12px; }
+.enrolment .steps li > div { flex: 1 1 0; min-width: 0; }
+.enrolment .steps p { padding-top: 1px; }
+.enrolment .step { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 12px; background: var(--fill-strong); font-size: 13px; font-weight: 700; }
+.enrolment .other { min-height: 44px; padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-size: 14px; font-weight: 650; text-align: left; cursor: pointer; }
+.enrolment .or-line { margin-top: 20px; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, .1); color: var(--soft); font-size: 14px; line-height: 20px; }
+.enrolment [data-enrol-missing] { margin-top: 16px; }
+
 /* ---- Pages without navigation: sign-in, offline ----------------------- */
 .bare-page { min-height: 100vh; }
 main.bare { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-5); padding: var(--sp-6) var(--sp-4); background: radial-gradient(70% 60% at 50% 0%, var(--hero-ok) 0%, transparent 70%); }
 .bare-card { width: min(440px, 100%); display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-6); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-2); }
 .bare-card h1 { font-size: var(--fs-2xl); font-weight: 800; letter-spacing: -.025em; line-height: var(--lh-tight); }
 .bare-card .lead { color: var(--soft); }
-.enrolment { display: flex; flex-direction: column; gap: var(--sp-4); }
-.enrolment [hidden] { display: none; }
-.enrolment ol { padding-left: var(--sp-5); }
 .bare .page-foot { padding: 0; }
 .bare .prefs { flex-direction: row; flex-wrap: wrap; justify-content: center; gap: var(--sp-4); }
 .state-icon.big { align-self: flex-start; padding: 14px; background: var(--surface-2); }

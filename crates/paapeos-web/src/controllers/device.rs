@@ -557,9 +557,9 @@ pub(crate) async fn enrol(
 ) -> Response {
     let cx = state.ctx(&headers, &caller, None);
     if caller.principal.is_some() {
-        return enrol_page(&cx, StatusCode::CONFLICT, &signed_in(&headers));
+        return enrol_page(&state, &cx, StatusCode::CONFLICT, &signed_in(&headers));
     }
-    enrol_page(&cx, StatusCode::OK, &EnrolView::Offer)
+    enrol_page(&state, &cx, StatusCode::OK, &EnrolView::Offer)
 }
 
 /// The view of a browser that is signed in already.
@@ -569,8 +569,15 @@ fn signed_in(headers: &HeaderMap) -> EnrolView {
     }
 }
 
-fn enrol_page(cx: &views::Ctx<'_>, status: StatusCode, view: &EnrolView) -> Response {
-    (status, page(views::device_enrol(cx, view))).into_response()
+fn enrol_page(
+    state: &Shared,
+    cx: &views::Ctx<'_>,
+    status: StatusCode,
+    view: &EnrolView,
+) -> Response {
+    // The picture is a wallpaper of the shell, served only with it.
+    let picture = state.server.shell;
+    (status, page(views::device_enrol(cx, view, picture))).into_response()
 }
 
 /// Whether a browser's request comes from a page of this site: its
@@ -598,7 +605,7 @@ pub(crate) async fn enrol_redeem(
     }
     let cx = state.ctx(&headers, &caller, None);
     if caller.principal.is_some() {
-        return enrol_page(&cx, StatusCode::CONFLICT, &signed_in(&headers));
+        return enrol_page(&state, &cx, StatusCode::CONFLICT, &signed_in(&headers));
     }
     let by = redeemer(&state, &request, SessionKind::Browser);
     let ticket = match Form::<Redemption>::from_request(request, &state).await {
@@ -615,9 +622,10 @@ pub(crate) async fn enrol_redeem(
             with_cookie(Redirect::to("/").into_response(), &cookie.header())
         }
         Err(DeviceLoginError::Refused(DeviceError::NotFound)) | Ok(_) => {
-            enrol_page(&cx, StatusCode::GONE, &EnrolView::Gone)
+            enrol_page(&state, &cx, StatusCode::GONE, &EnrolView::Gone)
         }
         Err(_) => enrol_page(
+            &state,
             &cx,
             StatusCode::SERVICE_UNAVAILABLE,
             &EnrolView::Unavailable,
@@ -652,7 +660,7 @@ pub(crate) async fn enrol_app(
 ) -> Response {
     let headers = request.headers().clone();
     let cx = state.ctx(&headers, &caller, None);
-    let refused = || enrol_page(&cx, StatusCode::GONE, &EnrolView::NoApplication);
+    let refused = || enrol_page(&state, &cx, StatusCode::GONE, &EnrolView::NoApplication);
     if !from_this_site(&headers) {
         return refused();
     }
@@ -668,7 +676,7 @@ pub(crate) async fn enrol_app(
                 .unwrap_or_else(|_| refused())
         }
         Some(_) => refused(),
-        None => enrol_page(&cx, StatusCode::TOO_MANY_REQUESTS, &EnrolView::Busy),
+        None => enrol_page(&state, &cx, StatusCode::TOO_MANY_REQUESTS, &EnrolView::Busy),
     }
 }
 
