@@ -52,8 +52,10 @@ body { font: 1.4rem/1.35 "Archivo", "SamsungOne", system-ui, "Noto Sans", Arial,
   overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .place.here { color: var(--ink); font-weight: 750; box-shadow: inset 0 -0.25rem var(--coral); }
 .place svg { width: 1.4rem; height: 1.4rem; margin-right: 0.6rem; vertical-align: -0.24rem; }
-/* Four libraries by long names give way, and nothing else does. */
+/* Four libraries by long names give way, and nothing else does; the one
+   in focus is read whole. */
 .place.library { flex: 0 1 auto; min-width: 4rem; }
+.place.library.focus { flex-shrink: 0; }
 /* This television, at the far end: its name comes with the focus. */
 .gear { max-width: none; margin-left: auto; }
 .gear span { display: none; }
@@ -162,7 +164,7 @@ h1 { font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; }
 /* The first row of a home without a title presented large leaves the city in
    sight. */
 [data-place="home"] #bands > .row:first-child { padding-top: 20rem; }
-[data-place="home"] #bands > .notice:first-child, [data-place="sign-in"] #bands > .notice:first-child { margin-top: 9rem; }
+[data-place="home"] #bands > .notice:first-child, [data-place="sign-in"] #bands > .notice:first-child { max-width: 50rem; margin-top: 9rem; }
 
 .notice { max-width: 74rem; padding: 1rem 0 1.5rem; }
 .notice h2 { font-size: 2.6rem; line-height: 3rem; font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; margin-bottom: 0.6rem; }

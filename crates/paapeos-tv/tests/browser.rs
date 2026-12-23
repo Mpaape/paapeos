@@ -147,7 +147,12 @@ fn answer(mut stream: TcpStream, dist: &Path, media: Media, posted: &Posted) {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
     let media = match path {
-        path if account(path).is_some() => account(path).map(str::to_owned),
+        // One server does not answer about its sessions.
+        path if account(path).is_some()
+            && !(media == Media::Nothing && path.starts_with("/api/v1/sessions")) =>
+        {
+            account(path).map(str::to_owned)
+        }
         "/api/v1/media/home" if media == Media::FilmHouse => Some(house::home_with_a_film()),
         _ if media == Media::FilmHouse => {
             house::answer(path).or_else(|| watching(path, &sent).map(str::to_owned))
@@ -704,9 +709,9 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     // A house without media, or with none for this person: one sentence, and
     // what to do.
     let (port, _) = serve(PathBuf::from(dist), Media::Nothing);
-    browser.open(&format!(
-        "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
-    ));
+    let server = format!("http://127.0.0.1:{port}");
+    let page = format!("{server}/index.html?server={server}");
+    browser.open(&page);
     let home = browser.wait_for("that there is nothing to watch", |document| {
         document.contains("Nothing to watch here yet.")
     });
@@ -718,6 +723,32 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     browser.on("item-0-0");
     browser.homely();
     browser.shot("tv-nothing.png");
+
+    // Signing out where the server does not end the session: the television
+    // forgets the credential all the same, and says so.
+    let key = format!("paapeos-tv-credential:{server}");
+    browser.evaluate(&format!("localStorage.setItem('{key}', 'a-credential')"));
+    browser.open(&page);
+    browser.wait_for("that there is nothing to watch", |document| {
+        document.contains("Nothing to watch here yet.")
+    });
+    browser.on("item-0-0");
+    browser.go(RIGHT, "item-0-1");
+    browser.go(RIGHT, "item-0-2");
+    browser.press(ENTER);
+    browser.on("item-3-0");
+    browser.press(ENTER);
+    browser.wait_for("the question", |document| {
+        document.contains("<h2>Sign out of this television?</h2>")
+    });
+    browser.on("item-3-0");
+    browser.go(RIGHT, "item-3-1");
+    browser.press(ENTER);
+    browser.wait_for("that the house was not told", |document| {
+        document.contains("the house could not be told")
+    });
+    let kept = browser.evaluate(&format!("String(localStorage.getItem('{key}'))"));
+    assert_eq!(kept, "null");
 }
 
 /// The names in the bar of places, in order.
