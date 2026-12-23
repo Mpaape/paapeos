@@ -1076,6 +1076,15 @@ fn romm(asked: &Asked) -> Option<Reply> {
              "rom_count": 30, "fs_size_bytes": 900},
             {"id": 3, "slug": "n64", "name": "Nintendo 64", "rom_count": 0, "fs_size_bytes": 0}
         ]),
+        // The last one played, by the account of the token.
+        "/api/roms" if asked.param("last_played").is_some() => json!({
+            "items": [
+                {"id": 8, "name": "Advance Wars", "fs_name": "Advance Wars (USA).gba",
+                 "platform_display_name": "Game Boy Advance", "fs_size_bytes": 8_388_608,
+                 "rom_user": {"last_played": "2026-12-22T21:00:00Z"}}
+            ],
+            "total": 1, "limit": 10, "offset": 0
+        }),
         "/api/roms" => json!({
             "items": [
                 {"id": 7, "name": null, "fs_name": "Chrono Trigger (USA).sfc",
@@ -1088,6 +1097,7 @@ fn romm(asked: &Asked) -> Option<Reply> {
             "total": 42, "limit": 10, "offset": 0
         }),
         "/api/roms/7" => json!({ "id": 7, "path_cover_small": ROMM_COVER }),
+        "/api/roms/8" => json!({ "id": 8, "name": "Advance Wars" }),
         ROMM_COVER => {
             return Some(Reply {
                 content_type: "image/png",
