@@ -440,4 +440,17 @@ fn nothing_takes_the_latest_release_for_one_of_everything() {
         .collect();
     assert_eq!(latest.len(), 1);
     assert!(latest[0].contains("/latest/download/index.json"));
+    // Nor does a page that sends a person to the server's files, in any
+    // language.
+    for page in [
+        include_str!("../../../README.md"),
+        include_str!("../../../README.es.md"),
+        include_str!("../../../README.pt-BR.md"),
+        include_str!("../../../site/index.html"),
+        include_str!("../../../site/es/index.html"),
+        include_str!("../../../site/pt/index.html"),
+    ] {
+        assert!(page.contains("/paapeos/releases"));
+        assert!(!page.contains("releases/latest"));
+    }
 }
