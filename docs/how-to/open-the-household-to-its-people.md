@@ -141,6 +141,11 @@ approved this way, over HTTPS.
 
 ## 6. Check
 
+A member who signs in, redeems an invitation or opens the address lands on
+their own home: the shell when it is on, else the page of the first section
+they may open, else their devices. A page of the lab says it is not theirs
+and leads back there.
+
 ```sh
 paaped --check
 PAAPEOS_TOKEN=<ana's token> paapeos messages   # her inbox
