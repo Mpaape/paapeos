@@ -1,0 +1,44 @@
+{
+ "Items": [
+  {
+   "Name": "The First One",
+   "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "Id": "00000000000000000000000000000811",
+   "DateCreated": "2026-12-20T18:00:00.2493257Z",
+   "Overview": "What happens in The First One.",
+   "RunTimeTicks": 14400000000,
+   "ProductionYear": 2024,
+   "IndexNumber": 1,
+   "ParentIndexNumber": 1,
+   "ProviderIds": {
+    "Tvdb": "92065"
+   },
+   "IsFolder": false,
+   "Type": "Episode",
+   "ParentBackdropItemId": "00000000000000000000000000000800",
+   "ParentBackdropImageTags": [
+    "bd1"
+   ],
+   "UserData": {
+    "PlaybackPositionTicks": 0,
+    "PlayCount": 1,
+    "IsFavorite": false,
+    "Played": true,
+    "Key": "k"
+   },
+   "SeriesName": "A Series",
+   "SeriesId": "00000000000000000000000000000800",
+   "SeasonId": "00000000000000000000000000000801",
+   "SeasonName": "Season 1",
+   "SeriesPrimaryImageTag": "sp1",
+   "ImageTags": {
+    "Primary": "st2065"
+   },
+   "BackdropImageTags": [],
+   "LocationType": "FileSystem",
+   "MediaType": "Video"
+  }
+ ],
+ "TotalRecordCount": 1,
+ "StartIndex": 0
+}

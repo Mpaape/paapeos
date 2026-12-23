@@ -1003,6 +1003,8 @@ pub const ROUTES: &[Entry] = &[
     entry("POST", "/api/v1/media/catalog/{source}/watch", "call", Tui::Gap("a device of the house that is about to play")),
     entry("GET", "/api/v1/media/watch/{id}", "--", Tui::Gap("a device of the house that is about to play")),
     entry("GET", "/api/v1/media/stream/{id}", "--", Tui::Gap("the television catalogue and native media decoder")),
+    entry("GET", "/api/v1/media/subtitles", "--", Tui::Gap("the television page of a title")),
+    entry("POST", "/api/v1/media/subtitles/{source}", "--", Tui::Gap("the television page of a title")),
     entry("GET", "/tv/", "--", Tui::Gap("the optional television client")),
     entry("GET", "/tv/{file}", "--", Tui::Gap("the optional television client assets")),
     entry("GET", "/shell", "--", Tui::Gap(SHELL)),

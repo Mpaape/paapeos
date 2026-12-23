@@ -230,6 +230,34 @@ pub fn bundle(text: &str) -> Result<Input, String> {
     Ok(Input::Bundle { digest, path })
 }
 
+/// A directory to send as an input bundle: `DIR`, optionally followed by
+/// `#` and where to unpack it in the attempt's scratch directory.
+///
+/// # Errors
+///
+/// A sentence when there is no directory.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_cli::pool::parse::input_dir;
+///
+/// let (directory, path) = input_dir("./site#web").unwrap();
+/// assert_eq!(directory, "./site");
+/// assert_eq!(path.as_deref(), Some("web"));
+/// assert!(input_dir("#web").is_err());
+/// ```
+pub fn input_dir(text: &str) -> Result<(String, Option<String>), String> {
+    let (directory, path) = match text.split_once('#') {
+        Some((directory, path)) => (directory, Some(path.to_string())),
+        None => (text, None),
+    };
+    if directory.is_empty() {
+        return Err(format!("{text:?}: expected DIR or DIR#PATH"));
+    }
+    Ok((directory.to_string(), path))
+}
+
 /// A git input: `URL#COMMIT`, optionally followed by `#` and where to check
 /// it out. The commit is the full id, never a branch or a tag.
 ///

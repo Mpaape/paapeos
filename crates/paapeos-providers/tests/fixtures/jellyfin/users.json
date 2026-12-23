@@ -1,0 +1,22 @@
+[
+ {
+  "Name": "ana",
+  "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+  "Id": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+  "HasPassword": true,
+  "Policy": {
+   "IsAdministrator": true,
+   "IsDisabled": false
+  }
+ },
+ {
+  "Name": "Bo",
+  "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+  "Id": "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0",
+  "HasPassword": true,
+  "Policy": {
+   "IsAdministrator": false,
+   "IsDisabled": false
+  }
+ }
+]

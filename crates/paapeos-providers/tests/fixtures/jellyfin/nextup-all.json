@@ -1,0 +1,80 @@
+{
+ "Items": [
+  {
+   "Name": "The Third One",
+   "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "Id": "00000000000000000000000000000823",
+   "DateCreated": "2026-12-20T18:00:00.2493257Z",
+   "Overview": "What happens in The Third One.",
+   "RunTimeTicks": 14400000000,
+   "ProductionYear": 2024,
+   "IndexNumber": 3,
+   "ParentIndexNumber": 2,
+   "ProviderIds": {
+    "Tvdb": "92083"
+   },
+   "IsFolder": false,
+   "Type": "Episode",
+   "ParentBackdropItemId": "00000000000000000000000000000800",
+   "ParentBackdropImageTags": [
+    "bd1"
+   ],
+   "UserData": {
+    "PlaybackPositionTicks": 0,
+    "PlayCount": 0,
+    "IsFavorite": false,
+    "Played": false,
+    "Key": "k"
+   },
+   "SeriesName": "A Series",
+   "SeriesId": "00000000000000000000000000000800",
+   "SeasonId": "00000000000000000000000000000802",
+   "SeasonName": "Season 2",
+   "SeriesPrimaryImageTag": "sp1",
+   "ImageTags": {
+    "Primary": "st2083"
+   },
+   "BackdropImageTags": [],
+   "LocationType": "FileSystem",
+   "MediaType": "Video"
+  },
+  {
+   "Name": "Elsewhere",
+   "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "Id": "00000000000000000000000000000911",
+   "DateCreated": "2026-12-20T18:00:00.2493257Z",
+   "Overview": "What happens in Elsewhere.",
+   "RunTimeTicks": 14400000000,
+   "ProductionYear": 2024,
+   "IndexNumber": 2,
+   "ParentIndexNumber": 1,
+   "ProviderIds": {
+    "Tvdb": "92321"
+   },
+   "IsFolder": false,
+   "Type": "Episode",
+   "ParentBackdropItemId": null,
+   "ParentBackdropImageTags": [],
+   "UserData": {
+    "PlaybackPositionTicks": 0,
+    "PlayCount": 0,
+    "IsFavorite": false,
+    "Played": false,
+    "Key": "k"
+   },
+   "SeriesName": "Another Series",
+   "SeriesId": "00000000000000000000000000000900",
+   "SeasonId": "00000000000000000000000000000901",
+   "SeasonName": "Season 1",
+   "SeriesPrimaryImageTag": "sp1",
+   "ImageTags": {
+    "Primary": "st2321"
+   },
+   "BackdropImageTags": [],
+   "LocationType": "FileSystem",
+   "MediaType": "Video"
+  }
+ ],
+ "TotalRecordCount": 2,
+ "StartIndex": 0
+}

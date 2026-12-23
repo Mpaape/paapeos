@@ -483,6 +483,7 @@ impl Service {
             operations: root.operations.clone(),
             follow: root.follow,
             wakes: root.wakes.clone(),
+            subtitle_asks: root.subtitle_asks.clone(),
             apps: root.apps.as_ref().map(|apps| {
                 if visible.rules_apps() {
                     Arc::new(apps.viewed(visible))
