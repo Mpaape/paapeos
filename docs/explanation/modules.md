@@ -69,9 +69,11 @@ Studio (Create), Messages and News (Life), Storage and the machine pool
 
 ## What was looked up
 
-The programs above that paapeOS has no adapter for and that were chosen, or
-passed over, on 2026-12-23. "HTTP interface" is where its documentation was
-seen; "none seen" is not a proof that there is none.
+The programs that were compared, and chosen or passed over, on 2026-12-23.
+Of the others above that paapeOS has no adapter for (OpenWrt, llama-swap, the
+server of llama.cpp, Radicale, Baïkal, chrony, systemd-timesyncd, PostgreSQL
+and MariaDB) only the licence was read. "HTTP interface" is where its
+documentation was seen; "none seen" is not a proof that there is none.
 
 | Module | Program | Licence | Last release | HTTP interface |
 |---|---|---|---|---|
