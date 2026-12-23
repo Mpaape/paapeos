@@ -137,3 +137,8 @@ Not promises; the order the work makes sense in. What has shipped is in
    language packages inside images, release notes from the images'
    source, and more updaters (Docker Compose). paapeOS's own new
    releases are already seen through `[updates] self_image`.
+8. **Modules as data.** A module is a neutral API, and the open program
+   behind it can be changed, and later installed, without a release: what
+   each module has today and what is missing is in
+   [the map of the modules](explanation/modules.md)
+   ([ADR 66](adr/0066-modules-are-neutral-apis.md)).
