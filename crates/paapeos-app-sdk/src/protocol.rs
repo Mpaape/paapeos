@@ -12,7 +12,7 @@ pub const PROTOCOL: &str = paapeos_core::apps::PROTOCOL;
 
 /// The core's version, on every call.
 pub const HEADER_VERSION: &str = "x-paapeos-version";
-/// A unique id of the call; the same on a retry of an action.
+/// A unique id of the call. Every press of a button is a call of its own.
 pub const HEADER_REQUEST: &str = "x-paapeos-request";
 /// The person a call is made for, for the app's own records.
 pub const HEADER_ACTOR: &str = "x-paapeos-actor";
@@ -50,7 +50,7 @@ pub struct Caller {
     /// removed and added again. Keep a person's data by it, and show nothing
     /// personal when it is `None`.
     pub person: Option<String>,
-    /// Their role, `viewer` or `operator`.
+    /// Their role: `viewer`, `member` or `operator`.
     pub role: Option<String>,
     /// The call's id.
     pub request: Option<String>,
@@ -94,7 +94,8 @@ impl Caller {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScreenAnswer {
     /// The blocks, top to bottom. The core keeps only the types the widget
-    /// declares, and drops anything that is not data.
+    /// declares, and drops anything that is neither data nor a
+    /// [`button`](crate::button()) the reader may press.
     pub blocks: Vec<Block>,
 }
 
@@ -110,7 +111,9 @@ impl ScreenAnswer {
 /// the action's declaration and audited by the core.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionRequest {
-    /// The request's id: the same on a retry. Carry out one id at most once.
+    /// The request's id. Carry out one id at most once. Two presses of one
+    /// button have two ids: what must happen once carries a token of its own
+    /// in the parameters.
     pub request_id: String,
     /// The parameters, by name.
     #[serde(default)]

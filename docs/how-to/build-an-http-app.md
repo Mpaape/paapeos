@@ -32,8 +32,9 @@ For each widget, serve `GET /paapeos/v1/screens/{screen}` as
 `{"blocks": [...]}` in the language of `Accept-Language`. Blocks are the
 core's [screen blocks](../reference/blocks.md): `hero`, `table`, `cards`,
 `notice`. paapeOS keeps only the types the widget declares and drops
-anything that is not data (commands, forms, links that are not `http` or
-`https`), so send data, not markup.
+anything that is neither data nor a button of your own actions (other
+commands, forms, links that are not `http` or `https`), so send data, not
+markup.
 
 ```json
 {"blocks": [
@@ -47,6 +48,26 @@ To keep something for each person, key it by `caller.person` (the header
 show nothing personal; `caller.actor` is a name for your records, not a
 person ([one person's data](../reference/app-manifest.md#one-persons-data)).
 
+A row of a table may end in a button for one of your
+[actions](../reference/app-manifest.md#actions):
+
+```json
+{"type": "command", "label": "Mark as paid", "command": {
+  "action": "call", "id": "app.personal-finance.mark_paid",
+  "arguments": {"bill": "power"}}}
+```
+
+paapeOS keeps it for whoever may run the action, writes its label and its
+question from your manifest, and puts your app's name in front of the table's
+title, so say what the button is about in the row's other cells
+([the rules](../reference/app-manifest.md#buttons)). In Rust,
+`button(&manifest, "mark_paid", [("bill", "power")])` builds it. See what a
+person is left with, and why a button is missing, with:
+
+```sh
+paapeos app check http://127.0.0.1:8080 --person anyone --role operator --expect-buttons
+```
+
 ## 4. Carry out actions
 
 For each action, accept `POST /paapeos/v1/actions/{id}` with
@@ -56,7 +77,9 @@ checked that the caller may run it (an operator, or somebody of the house when
 you declare it [for members](../reference/app-manifest.md#actions-of-the-household)),
 that the operator granted your app this action, and every parameter against its
 declaration. Carry out one
-`request_id` at most once: a retry sends the same id. `X-Paapeos-Actor`
+`request_id` at most once. Two presses of one button are two calls with two
+ids: for what must happen once, put a token of your own in the button's
+arguments and take it once. The person reads your `message`. `X-Paapeos-Actor`
 names the person, for your records.
 
 ## 5. Report events
