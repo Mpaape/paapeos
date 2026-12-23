@@ -73,10 +73,10 @@ fn a_name_from_the_server_becomes_a_plain_file_name() {
 #[test]
 fn the_name_is_the_one_the_server_says_or_the_addresss() {
     // As the server writes it.
-    let disposition = paapeos_core::files::content_disposition("a b; \"ç\"+&.pdf", false);
+    let disposition = paapeos_core::files::content_disposition("a b; \"ç\"+&#1.pdf", false);
     assert_eq!(
         name_said(&disposition).as_deref(),
-        Some("a b; \"ç\"+&.pdf"),
+        Some("a b; \"ç\"+&#1.pdf"),
         "{disposition}"
     );
     for (disposition, name) in [
