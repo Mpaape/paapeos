@@ -342,6 +342,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/schema` | api | public | JSON Schema (draft 2020-12) of the public JSON types: screens, events, sections, the error envelope |
 | `GET` | `/api/v1/docs` | api | public | Every reference page compiled into this server: `{"pages": [{"slug", "title"}]}` |
 | `GET` | `/api/v1/docs/{slug}` | api | public | One reference page, as Markdown; 404 with the error envelope for a page it does not have |
+| `GET` | `/api/v1/failures` | api | public | What can go wrong and what to do about it, in the caller's language ([ADR 60](../adr/0060-failures-and-reports.md)): `kinds` (`kind`, `letters`, `remedies` with the one in front first, `recovers`, `title`, `text`, where `{service}` is the service's name), `statuses` (the kind of an HTTP status, by itself or by class such as `4xx`), `clients` (the letter each code begins with), the labels in `do`, `empty`, `slow`, `code`, and `reports`: whether this server takes reports |
 | `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the caller's name, role and kind |
 | `POST` | `/api/v1/device/invite` | api | act | Create a single-use device invitation with a personal operator token: of one's own ({name, role}), or of a person of the roster ({person}, ADR 44) |
 | `POST` | `/api/v1/device/enrol` | api | public | Redeem a single-use invitation for a native device credential |
