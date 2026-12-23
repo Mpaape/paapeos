@@ -53,35 +53,39 @@ exec 'sh' '-c' 'cat input; echo "$WHAT"; echo to stderr >&2; id; uname -a; df -h
 TASK
 printf 'instance-id: 1-1-1\n' > meta-data
 
-try() { # <image> <accel> <args...>
-  local image=$1 accel=$2 started=$SECONDS
+n=0
+try() { # <image> <memory> <args...>
+  local image=$1 memory=$2 started=$SECONDS
   shift 2
+  n=$((n + 1))
   rm -rf in out.img work.img seed.img && mkdir in && echo "the input" > in/input
   tar -cf in.tar -C in .
   truncate -s 1G out.img && truncate -s 1G work.img
   truncate -s 1M seed.img && mkfs.vfat -n CIDATA seed.img > /dev/null
   mcopy -i seed.img user-data meta-data task.sh ::
-  timeout 600 qemu-system-x86_64 -nodefaults -no-user-config -no-reboot -display none -machine q35 \
-    -accel "$accel" -smp 2 -m 512 -serial "file:$image-$accel.console" \
-    -device virtio-serial-pci -chardev stdio,id=task,signal=off -device virtserialport,chardev=task,name=paapeos \
+  (timeout 150 qemu-system-x86_64 -no-user-config -no-reboot -display none -machine q35 -m "$memory" \
+    -accel kvm -accel tcg -cpu max -smp 2 \
+    -chardev file,id=console,path=/dev/stderr -device isa-serial,chardev=console \
+    -device virtio-serial-pci -chardev file,id=task,path=/dev/stdout -device virtserialport,chardev=task,name=paapeos \
     -drive "file=$image,format=qcow2,if=none,id=root,snapshot=on" -device virtio-blk-pci,drive=root,bootindex=0 \
     -drive "file=seed.img,format=raw,if=none,id=seed,readonly=on" -device virtio-blk-pci,drive=seed,serial=seed \
     -drive "file=in.tar,format=raw,if=none,id=in,readonly=on" -device virtio-blk-pci,drive=in,serial=in \
     -drive "file=work.img,format=raw,if=none,id=work" -device virtio-blk-pci,drive=work,serial=work \
     -drive "file=out.img,format=raw,if=none,id=out" -device virtio-blk-pci,drive=out,serial=out \
-    "$@" < /dev/null > said 2> complained && echo "ended well" || echo "ended with $?"
-  echo "== $image $accel: $((SECONDS - started)) s"
-  cat -A said | cut -c1-200
-  echo "-- stderr"; cat complained
-  echo "-- status"; head -c 512 out.img | head -n1
-  tail -c +513 out.img | tar -tvf - || true
+    "$@" < /dev/null 2> >(cat > "$n.console") && echo "ended well" || echo "ended with $?") | cat > said
+  echo "== $n: $image $memory $*: $((SECONDS - started)) s"
+  cat -A said | cut -c1-200 | tail -n 60
+  echo "-- status"; head -c 64 out.img | tr '\0' ' '; echo
+  tail -c +513 out.img | tar -tvf - 2>/dev/null || true
   du -h out.img work.img
-  tail -n 15 "$image-$accel.console" | cut -c1-200
+  echo "-- console: $(wc -c < "$n.console") bytes"
+  tail -n 12 "$n.console" | cut -c1-200
 }
-try "$alpine" kvm -cpu host -nic none
-try "$alpine" kvm -cpu host -nic user,model=virtio-net-pci
-try "$debian" kvm -cpu host -nic user,model=virtio-net-pci
-try "$debian" kvm -cpu host -nic none
-try "$alpine" tcg -cpu max -nic none
+try "$alpine" 512 -nodefaults -nic none
+try "$alpine" 256 -nodefaults -nic user,model=virtio-net-pci
+try "$debian" 512 -nodefaults -nic none
+try "$debian" 1024 -nodefaults -nic none
+try "$debian" 1024 -vga std -nic none
+try "$debian" 512 -nodefaults -nic user,model=virtio-net-pci
 mkdir -p "$GITHUB_WORKSPACE/live-artifacts"
 cp ./*.console "$GITHUB_WORKSPACE/live-artifacts/"
