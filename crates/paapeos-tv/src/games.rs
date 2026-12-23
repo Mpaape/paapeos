@@ -8,6 +8,7 @@ use crate::page::{Item, Leads, Page, Part, PictureRef, Row, Shape};
 use crate::watch::{Mark, Screen as Told};
 use crate::words::Tr;
 use paapeos_core::api::actions::{CallAnswer, Operation, OperationState};
+use paapeos_core::consoles::ConvertersView;
 use paapeos_core::gaming::{ComputerStatus, ComputersView};
 use paapeos_core::model::Health;
 use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Command, Screen, Target, Tone};
@@ -15,6 +16,19 @@ use paapeos_core::Section;
 
 /// How many games the row of the home screen shows.
 pub const ON_HOME: usize = 8;
+
+/// How many games of the library are asked for at a time.
+pub const PAGE: usize = 60;
+
+/// How many the row of the library holds at most: past them a game is found
+/// by its name, sooner than by walking.
+pub const SHELF: usize = 180;
+
+/// How many a search shows.
+pub const FOUND: usize = 12;
+
+/// How far from the end of the row focus is when more of it is asked for.
+pub const AHEAD: usize = 12;
 
 /// The action of the server's catalogue that wakes a computer (ADR 50).
 pub const WAKE: &str = "gaming_wake";
@@ -43,6 +57,8 @@ pub enum Play {
     Computer(Computer),
     /// A game of a library.
     Title(Title),
+    /// A console on a video converter.
+    Console(crate::consoles::Console),
 }
 
 /// A gaming computer, as the server's screen has it.
@@ -210,9 +226,9 @@ fn title_item(card: &Card) -> Item {
     }
 }
 
-/// The games of a screen: the posters of its libraries.
-fn titles(screen: Option<&Screen>) -> Vec<Item> {
-    screen
+/// The games of some screens: the posters of their libraries.
+pub fn titles<'a>(screens: impl IntoIterator<Item = &'a Screen>) -> Vec<Item> {
+    screens
         .into_iter()
         .flat_map(|screen| &screen.blocks)
         .filter_map(|block| match block {
@@ -226,6 +242,48 @@ fn titles(screen: Option<&Screen>) -> Vec<Item> {
         .flatten()
         .map(title_item)
         .collect()
+}
+
+/// How the row of the library ends after the `held` games of it, the last of
+/// them from `page`: where the next page begins while there is room for it,
+/// and past that the way to find a game by its name.
+#[must_use]
+pub fn end(page: Option<&Screen>, held: usize, tr: Tr) -> (Option<usize>, Option<Item>) {
+    let next = page
+        .into_iter()
+        .flat_map(|screen| &screen.blocks)
+        .filter_map(|block| match block {
+            Block::Table { rows, .. } => Some(rows.iter().flatten()),
+            _ => None,
+        })
+        .flatten()
+        .find_map(|cell| match cell {
+            Cell::Open {
+                target: Target::GameLibrary { offset, .. },
+                ..
+            } => *offset,
+            _ => None,
+        });
+    match next {
+        Some(next) if held < SHELF => (Some(next), None),
+        Some(_) => {
+            let find = Item {
+                title: tr.find_another_game.to_owned(),
+                leads: Leads::Search,
+                ..Item::default()
+            };
+            (None, Some(find))
+        }
+        None => (None, None),
+    }
+}
+
+/// The band of the library, which is the last of the shelves.
+#[must_use]
+pub fn shelf(bands: &[Band]) -> Option<usize> {
+    bands
+        .iter()
+        .rposition(|band| matches!(band, Band::Part(Part::Row(row)) if row.shape == Shape::Game))
 }
 
 fn row(title: &str, shape: Shape, items: Vec<Item>) -> Option<Band> {
@@ -263,19 +321,23 @@ fn hero(eyebrow: &str, item: &Item, device: Device, tr: Tr) -> Band {
 }
 
 /// The place of the games, from the server's games screen and, when it
-/// answered them, the searches for the favourites and for the library:
-/// the game presented large, where to play, the favourites and the library.
+/// answered them, the searches for the favourites and for the library, a
+/// page after another, and its consoles: the game presented large, where to
+/// play, the favourites and the library.
 #[must_use]
 pub fn place(
     games: &Screen,
     favourites: Option<&Screen>,
-    library: Option<&Screen>,
+    library: &[Screen],
+    consoles: Option<&ConvertersView>,
     device: Device,
     tr: Tr,
 ) -> Vec<Band> {
     let favourites = titles(favourites);
     let added = titles(Some(games));
-    let library = titles(library);
+    let (_, find) = end(library.last(), titles(library).len(), tr);
+    let mut library = titles(library);
+    library.extend(find);
     // Without the library's own list, what was added is all that is known.
     let shelf = if library.is_empty() {
         (tr.added_lately, added.clone())
@@ -291,11 +353,25 @@ pub fn place(
     let places = computers(games)
         .into_iter()
         .map(|computer| computer_item(computer, tr))
+        .chain(
+            consoles
+                .into_iter()
+                .flat_map(crate::consoles::consoles)
+                .map(|console| crate::consoles::tile(console, tr)),
+        )
         .collect();
     bands.extend(row(tr.where_to_play, Shape::Computer, places));
     // What else the screen holds: why a library is not there, tiles that
-    // are not games, and tables such as the consoles of the house. The
-    // platforms of a library, which come after its count, are left out.
+    // are not games, and other tables. The platforms of a library, which come
+    // after its count, are left out, and so are the consoles when they are
+    // tiles: a tile says itself that its converter does not answer.
+    let silent = |title: &str| {
+        consoles.is_some_and(|view| {
+            view.converters
+                .iter()
+                .any(|converter| converter.name == title && !converter.consoles.is_empty())
+        })
+    };
     let mut counted = false;
     let others = Screen {
         blocks: games
@@ -305,12 +381,13 @@ pub fn place(
                 let platforms = counted;
                 counted = matches!(block, Block::Hero { .. });
                 match block {
-                    Block::Notice { .. } => true,
+                    Block::Notice { title, .. } => !silent(title),
                     Block::Cards { style, .. } => *style != CardStyle::Poster,
                     Block::Table { rows, .. } => {
                         !platforms
                             && !narrows(rows)
                             && !rows.iter().any(|cells| played(cells).is_some())
+                            && !(consoles.is_some() && of_consoles(rows))
                     }
                     _ => false,
                 }
@@ -340,6 +417,19 @@ fn narrows(rows: &[Vec<Cell>]) -> bool {
                 }
             )
         })
+}
+
+/// Whether a table is the one of the consoles: each leads to its converter.
+fn of_consoles(rows: &[Vec<Cell>]) -> bool {
+    rows.iter().flatten().any(|cell| {
+        matches!(
+            cell,
+            Cell::Open {
+                target: Target::Converter { .. },
+                ..
+            }
+        )
+    })
 }
 
 /// Whether the server has nothing of games set up: its screen only says how
@@ -720,8 +810,8 @@ mod tests {
             .blocks,
         );
         assert_eq!(
-            place(&games, None, None, Device::Tizen, EN),
-            place(&house(), None, None, Device::Tizen, EN)
+            place(&games, None, &[], None, Device::Tizen, EN),
+            place(&house(), None, &[], None, Device::Tizen, EN)
         );
     }
 
@@ -756,7 +846,7 @@ mod tests {
     fn the_place_has_the_game_large_then_where_to_play_then_the_shelves() {
         let favourites = library(&[("Loved", 1)]);
         let all = library(&[("Alpha", 2), ("Beta", 3)]);
-        let bands = place(&house(), Some(&favourites), Some(&all), Device::Tizen, EN);
+        let bands = place(&house(), Some(&favourites), &[all], None, Device::Tizen, EN);
         let Band::Hero(hero) = &bands[0] else {
             panic!("a game large: {bands:?}");
         };
@@ -801,7 +891,7 @@ mod tests {
         );
 
         // With no favourite and no answer to the search, what was added.
-        let bands = place(&house(), None, None, Device::Android, PT);
+        let bands = place(&house(), None, &[], None, Device::Android, PT);
         assert!(matches!(&bands[0], Band::Hero(hero)
             if hero.title == "Newest" && hero.eyebrow == "Adicionado há pouco"));
         assert_eq!(rows(&bands)[1], ("Adicionado há pouco", vec!["Newest"]));
@@ -809,7 +899,7 @@ mod tests {
 
     #[test]
     fn nothing_the_server_did_not_send_is_drawn() {
-        assert!(place(&screen(json!([])), None, None, Device::Tizen, EN).is_empty());
+        assert!(place(&screen(json!([])), None, &[], None, Device::Tizen, EN).is_empty());
         assert_eq!(home_row(&screen(json!([])), None, EN), None);
         assert!(!unset(&house()));
         let hint = |tone: &str| {
@@ -825,7 +915,7 @@ mod tests {
                 [text("Console"), state("up", "Chosen"), {"type": "empty"}, text("choose HDMI 2")]]},
         ]));
         assert!(!unset(&consoles));
-        let bands = place(&consoles, None, None, Device::Tizen, EN);
+        let bands = place(&consoles, None, &[], None, Device::Tizen, EN);
         assert_eq!(rows(&bands), [("Consoles", vec!["Console"])]);
         // Why a library is not there is said; tiles that are not games stay.
         let other = screen(json!([
@@ -834,7 +924,7 @@ mod tests {
             {"type": "cards", "title": "Consoles", "style": "panel",
              "cards": [{"title": "Console", "lines": [], "meters": []}]},
         ]));
-        let bands = place(&other, None, None, Device::Tizen, EN);
+        let bands = place(&other, None, &[], None, Device::Tizen, EN);
         assert!(matches!(&bands[0], Band::Part(Part::Notice { .. })));
         assert_eq!(rows(&bands), [("Consoles", vec!["Console"])]);
     }

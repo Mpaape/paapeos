@@ -13,8 +13,9 @@ use crate::page::PictureRef;
 use std::cell::RefCell;
 use wasm_bindgen_futures::spawn_local;
 
-/// How many pictures are remembered: a home full of shelves.
-const KEPT: usize = 200;
+/// How many pictures are remembered: a home full of shelves, or the longest
+/// row of games with the favourites over it.
+const KEPT: usize = 260;
 
 /// A picture by its key, or that there is none.
 type Known = (String, Option<String>);
