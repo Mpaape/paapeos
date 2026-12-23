@@ -31,6 +31,10 @@
 //! `<dir>/agent`), runs one task (`paaped --version`), the operator gets a
 //! study deck, and an app is installed that answers with the manifest and the
 //! screen of `examples/apps/bookmarks`. Its folder source is `<dir>/files`.
+//!
+//! With `PAAPEOS_LAB_APP` naming the `host:port` of a running app, an app
+//! may be installed from that address (the browser test installs the bookmarks
+//! example to draw its chart).
 
 use axum::body::{Body, Bytes};
 use axum::http::{header, Method, StatusCode, Uri};
@@ -1519,6 +1523,10 @@ fn config_toml(
         ("diary-ana", "web", "web/diary-ana", false, ""),
         ("notes-bo", "web", "web/notes-bo", false, ""),
     ];
+    // Where an app may be installed from: this lab's own, and the test's when
+    // it runs one.
+    let own = upstream.trim_start_matches("http://").to_string();
+    let apps = Value::from_iter([own].into_iter().chain(std::env::var("PAAPEOS_LAB_APP")));
     let mut text = format!(
         r#"# The shell lab: every service is the fake upstream at {upstream}.
 # Written by `cargo run -p paaped --example shell_lab`; written again at
@@ -1552,7 +1560,7 @@ runners = ["process"]
 
 [app_platform]
 enabled = true
-allowed_hosts = [{app_host}]
+allowed_hosts = {apps}
 
 [events]
 retention = 1000
@@ -1654,7 +1662,6 @@ slots = {{ prompt = "/6/inputs/text", model = "/4/inputs/ckpt_name" }}
 "#,
         hash = paapeos_web::auth::hash_token(token),
         hook = at("hook"),
-        app_host = toml_string(upstream.trim_start_matches("http://")),
         dns_router = dns.router,
         program = toml_path(program),
         dns_filter = dns.filter,

@@ -13,7 +13,6 @@ use crate::nav::Back;
 use crate::page::{Item, Part, Row, Shape};
 use crate::watch::{
     self as rules, Catalogue, Inside, Mark, Memory, Plan, Players, Screen, State, Status, Why,
-    Words,
 };
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::closure::Closure;
@@ -77,14 +76,6 @@ thread_local! {
     static LOOKING: Cell<u32> = const { Cell::new(0) };
 }
 
-fn said((en, pt): Words) -> String {
-    if tr("en", "pt") == "pt" {
-        pt
-    } else {
-        en
-    }
-}
-
 fn local() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok().flatten()
 }
@@ -145,10 +136,10 @@ fn inside(server: &str) -> Inside {
 /// Play here, where that can be, and Return; Return first where the film
 /// already plays, or did, so that the centre key does not start it twice.
 fn ways(app: &App, playing: bool) -> (String, Vec<(Choice, Item)>) {
-    let mut ways = vec![button(Choice::Return, tr("Return", "Voltar"))];
+    let mut ways = vec![button(Choice::Return, tr().return_word)];
     let server = app.settings.server.as_deref().unwrap_or_default();
     if inside(server) == Inside::Ready {
-        let here = button(Choice::Here, tr("Play here", "Reproduzir aqui"));
+        let here = button(Choice::Here, tr().play_here);
         ways.insert(0, here);
     }
     if playing {
@@ -158,11 +149,7 @@ fn ways(app: &App, playing: bool) -> (String, Vec<(Choice, Item)>) {
 }
 
 fn leave() -> String {
-    tr(
-        "Return cancels and stays in paapeOS",
-        "Voltar cancela e fica no paapeOS",
-    )
-    .to_owned()
+    tr().return_cancels_and_stays_in_paapeos.to_owned()
 }
 
 /// The screen while the film is on its way.
@@ -197,7 +184,7 @@ pub(super) fn opening(app: &mut App, title: &str) {
     REASON.with(|reason| reason.borrow_mut().take());
     HANDED.with(|handed| handed.borrow_mut().take());
     app.say("");
-    let screen = going(tr("Opening…", "Abrindo…").to_owned(), title, Vec::new());
+    let screen = going(tr().opening.to_owned(), title, Vec::new());
     draw(app, &screen, Vec::new());
     app.mark("busy", true);
 }
@@ -205,7 +192,7 @@ pub(super) fn opening(app: &mut App, title: &str) {
 /// What is on the screen while the player inside paapeOS gets the film
 /// ready. That it plays here, and why, is said once it does.
 pub(super) fn preparing(app: &mut App, title: &str) {
-    let heading = tr("Getting the film ready…", "Preparando o filme…").to_owned();
+    let heading = tr().getting_the_film_ready.to_owned();
     app.say("");
     let screen = Screen {
         heading,
@@ -223,7 +210,7 @@ pub(super) fn said_over_the_film(app: &mut App) {
     let Some((why, application)) = REASON.with(|reason| reason.borrow_mut().take()) else {
         return;
     };
-    app.say(&said(rules::why_words(&why, &application)));
+    app.say(&rules::why_words(&why, &application, tr()));
     let shown = app.shown;
     spawn_local(async move {
         js::sleep(SAID_MS).await;
@@ -240,7 +227,9 @@ pub(super) fn said_over_the_film(app: &mut App) {
 pub(super) fn failed_here(failure: String) -> String {
     REASON
         .with(|reason| reason.borrow_mut().take())
-        .and_then(|(why, application)| rules::nowhere(Some(&why), Inside::Ready, &application, tr))
+        .and_then(|(why, application)| {
+            rules::nowhere(Some(&why), Inside::Ready, &application, tr())
+        })
         .unwrap_or(failure)
 }
 
@@ -256,7 +245,7 @@ fn play_here(shown: u32, server: &str, reason: Option<(Why, String)>) {
             .filter(|name| !name.is_empty())
             .or_else(|| ONLY_THERE.with(|only| only.borrow().clone()))
             .unwrap_or_default();
-        let words = rules::nowhere(why.as_ref(), inside, &application, tr);
+        let words = rules::nowhere(why.as_ref(), inside, &application, tr());
         if current(shown) {
             super::back();
             with(|app| app.say(&words.unwrap_or_default()));
@@ -505,8 +494,9 @@ pub(super) async fn hand_over(
     let Some(platform) = platform else {
         return;
     };
-    let heading = said(rules::words(State::Waiting, None, &application));
-    let open = tr("Opening {application}", "Abrindo o {application}")
+    let heading = rules::words(State::Waiting, None, &application, tr());
+    let open = tr()
+        .opening_application
         .replace("{application}", &application);
     with(|app| {
         if app.shown == shown {
@@ -528,10 +518,7 @@ pub(super) async fn hand_over(
         // Refused at once: nothing is opened, and the person is told.
         Ok(started) if started.state == State::Failed => {
             forget(&server, &source);
-            let heading = said(rules::refused_words(
-                started.reason.as_deref(),
-                &application,
-            ));
+            let heading = rules::refused_words(started.reason.as_deref(), &application, tr());
             with(|app| told(app, heading, &title, false));
             return;
         }
@@ -570,7 +557,7 @@ pub(super) async fn hand_over(
     with(|app| {
         let steps = vec![
             (Mark::Done, opened_words(&handed.application)),
-            (Mark::Doing, tr("Starting", "Começando").to_owned()),
+            (Mark::Doing, tr().starting.to_owned()),
         ];
         let mut screen = going(heading, &handed.title, steps);
         screen.leave = String::new();
@@ -580,7 +567,8 @@ pub(super) async fn hand_over(
 }
 
 fn opened_words(application: &str) -> String {
-    tr("{application} opened", "{application} aberto").replace("{application}", application)
+    tr().application_opened
+        .replace("{application}", application)
 }
 
 /// Listens for the page coming back to the front.
@@ -642,9 +630,9 @@ async fn what_happened(handed: Handed, looking: u32) {
             with(|app| {
                 let steps = vec![
                     (Mark::Done, opened_words(&handed.application)),
-                    (Mark::Doing, tr("Starting", "Começando").to_owned()),
+                    (Mark::Doing, tr().starting.to_owned()),
                 ];
-                let heading = said(rules::words(State::Waiting, None, &handed.application));
+                let heading = rules::words(State::Waiting, None, &handed.application, tr());
                 let mut screen = going(heading, &handed.title, steps);
                 screen.leave = String::new();
                 let ways = ways(app, false);
@@ -673,11 +661,7 @@ fn say_what_happened(app: &mut App, handed: &Handed, status: &Status) {
         Memory::Forget => forget(&handed.server, &handed.source),
         Memory::Keep => {}
     }
-    let heading = said(rules::words(
-        state,
-        status.reason.as_deref(),
-        &handed.application,
-    ));
+    let heading = rules::words(state, status.reason.as_deref(), &handed.application, tr());
     if !status.several() {
         told(app, heading, &handed.title, state == State::Playing);
         return;

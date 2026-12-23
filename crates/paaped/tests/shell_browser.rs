@@ -14,11 +14,17 @@
 //! With `PAAPEOS_SHELL_SHOTS` naming a directory, a screenshot of every step
 //! is kept there (CI keeps them as an artefact).
 //!
+//! Last, the bookmarks example of `examples/apps` is built, run and
+//! installed, and the chart it sends is looked for in its window.
+//!
 //! The lab is the `shell_lab` example of this crate (`cargo test` builds
 //! it): one fake upstream answers as the products behind the adapters do,
 //! from the adapters' fixtures, and the real server reads it. The browser
 //! is driven over its debugging connection, and every step waits for what
 //! it expects to be on the page.
+
+#[path = "support/example_app.rs"]
+mod example_app;
 
 use base64::Engine as _;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -66,7 +72,8 @@ impl Drop for Lab {
 }
 
 impl Lab {
-    fn start() -> Lab {
+    /// The lab, which lets apps be installed from `app` when there is one.
+    fn start(app: Option<&str>) -> Lab {
         let server = PathBuf::from(env!("CARGO_BIN_EXE_paaped"));
         let name = format!("shell_lab{}", std::env::consts::EXE_SUFFIX);
         let program = server.parent().unwrap().join("examples").join(name);
@@ -77,7 +84,11 @@ impl Lab {
         );
         let dir = own_directory("paapeos-shell-browser");
         let _ = std::fs::remove_dir_all(&dir);
-        let mut process = Command::new(program)
+        let mut command = Command::new(program);
+        if let Some(app) = app {
+            command.env("PAAPEOS_LAB_APP", app);
+        }
+        let mut process = command
             .arg(&dir)
             .arg("--until-stdin-closes")
             .env("PAAPED", &server)
@@ -1425,13 +1436,106 @@ fn walk_as_a_program(browser: &mut Browser, base: &str, token: &str) {
     );
 }
 
+/// The bookmarks example, running, with bookmarks added today and on the
+/// days before.
+struct Bookmarks {
+    _app: example_app::Running,
+    dir: PathBuf,
+    authority: String,
+}
+
+impl Drop for Bookmarks {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn bookmarks() -> Bookmarks {
+    let dir = own_directory("paapeos-shell-bookmarks");
+    let _ = std::fs::remove_dir_all(&dir);
+    let source = example_app::root().join("examples/apps/bookmarks");
+    let binary = example_app::build(&source, &dir.join("build"), "bookmarks");
+    let today = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_secs();
+    let items: Vec<serde_json::Value> = [0u64, 1, 1, 3, 8, 8, 8]
+        .iter()
+        .enumerate()
+        .map(|(n, days)| {
+            serde_json::json!({
+                "title": format!("Page {n}"),
+                "url": format!("https://example.org/{n}"),
+                "added": today - days * 86_400,
+            })
+        })
+        .collect();
+    let file = dir.join("bookmarks.json");
+    std::fs::write(&file, serde_json::Value::from(items).to_string()).expect("written");
+    let authority = format!("127.0.0.1:{}", example_app::free_port());
+    let app = example_app::run_bookmarks(&binary, &authority, &dir.join("secret"), &file);
+    eventually("the app", || TcpStream::connect(&authority).ok());
+    Bookmarks {
+        _app: app,
+        dir,
+        authority,
+    }
+}
+
+/// The app is installed, and the chart of its screen is drawn in the window
+/// of its section, with its numbers in words.
+fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
+    browser.emulate(1440, 900, false, false);
+    // The last walk left the page without its session.
+    sign_in(browser, base, token);
+    home(browser);
+    // It takes the place of the lab's app, which answers in its name.
+    ask(
+        browser,
+        "DELETE",
+        "/api/v1/apps/installed/bookmarks",
+        "null",
+    );
+    let installed = ask(
+        browser,
+        "POST",
+        "/api/v1/apps/installed",
+        &format!("{{endpoint: 'http://{}'}}", app.authority),
+    );
+    let secret = installed["secret"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the app was not installed: {installed}"));
+    std::fs::write(app.dir.join("secret"), secret).expect("the app's secret");
+    for (size, width, height, phone) in [("desktop", 1440, 900, false), ("phone", 390, 844, true)] {
+        browser.emulate(width, height, phone, false);
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        open_window(browser, "module:apps");
+        browser.wait_for(
+            "the chart of the bookmarks and its words",
+            // One added today and three on the fullest day, in any language.
+            "document.querySelector('.scr .chart svg.plot.bars path.ser0')?.getAttribute('d') && /\\D 1, .+ 3\\.$/.test(document.querySelector('.scr .chart + p.note')?.textContent)",
+        );
+        browser.eval("document.querySelector('.scr .chart').scrollIntoView({block: 'center'})");
+        assert_eq!(
+            // As styled, whatever the window is doing while it opens.
+            browser.eval("(() => { const size = getComputedStyle(document.querySelector('.scr .chart svg')); return size.height === '150px' && parseFloat(size.width) > 250; })()"),
+            true,
+            "{size}: the drawing has no size"
+        );
+        browser.shot(&format!("{size}-chart"));
+        browser.nothing_went_wrong(&format!("{size}: a chart"));
+    }
+}
+
 #[test]
 fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
         eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
         return;
     };
-    let lab = Lab::start();
+    let app = bookmarks();
+    let lab = Lab::start(Some(&app.authority));
     let mut browser = Browser::start(&chromium);
 
     let sizes = [("desktop", 1440, 900, false), ("phone", 390, 844, true)];
@@ -1462,6 +1566,7 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     }
     browser.emulate(1440, 900, false, false);
     walk_blocks(&mut browser, &lab.url, &lab.token);
+    walk_chart(&mut browser, &lab.url, &lab.token, &app);
 }
 
 /// What sticks out of the screen on the page that is open, if anything: the
@@ -1490,7 +1595,7 @@ fn no_page_is_wider_than_a_phone() {
         eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
         return;
     };
-    let lab = Lab::start();
+    let lab = Lab::start(None);
     let mut browser = Browser::start(&chromium);
     let base = &lab.url;
     let ready = "document.readyState === 'complete'";
@@ -1620,7 +1725,7 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
         eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
         return;
     };
-    let lab = Lab::start();
+    let lab = Lab::start(None);
     let mut browser = Browser::start(&chromium);
     let port = lab
         .url

@@ -617,6 +617,14 @@ pub enum TvCommand {
         /// computer's stream with.
         #[arg(long, value_name = "ID")]
         stream_app: Option<String>,
+        /// The language the application speaks (`en`, `es` or `pt`, also
+        /// from `PAAPEOS_LANG`); the television's own when not given.
+        #[arg(long = "lang", value_parser = parse_lang, value_name = "LANGUAGE")]
+        lang: Option<Lang>,
+        /// What the television is called, such as the room it is in: it asks
+        /// for approval under this name, else under its model.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
         /// The package id, ten letters or digits; the manifest's own when
         /// not given.
         #[arg(long, value_name = "ID")]
@@ -698,6 +706,14 @@ pub enum TvCommand {
         /// computer's stream with.
         #[arg(long, value_name = "ID")]
         stream_app: Option<String>,
+        /// The language the application speaks (`en`, `es` or `pt`, also
+        /// from `PAAPEOS_LANG`); the television's own when not given.
+        #[arg(long = "lang", value_parser = parse_lang, value_name = "LANGUAGE")]
+        lang: Option<Lang>,
+        /// What the television is called, such as the room it is in: it asks
+        /// for approval under this name, else under its model.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
         /// The application id, such as `org.paapeos.tv`.
         #[arg(long, value_name = "ID")]
         package_id: Option<String>,
@@ -2676,6 +2692,32 @@ mod tests {
         assert_eq!(cli.global.url.as_deref(), Some("https://x.example"));
         assert!(matches!(cli.command, Command::Infra));
         assert!(Cli::try_parse_from(["paapeos", "infra", "--lang", "de"]).is_err());
+    }
+
+    /// Its `--lang` is every command's too: both have to read one value.
+    #[test]
+    fn a_television_package_takes_a_language_and_a_name() {
+        for pack in ["pack", "pack-android"] {
+            let cli = parse(&[
+                "tv",
+                pack,
+                "--module",
+                "dist",
+                "--lang",
+                "pt-BR",
+                "--name",
+                "Living room",
+            ]);
+            let Command::Tv {
+                command:
+                    TvCommand::Pack { lang, name, .. } | TvCommand::PackAndroid { lang, name, .. },
+            } = cli.command
+            else {
+                panic!("not tv {pack}");
+            };
+            assert_eq!((lang, cli.global.lang), (Some(Lang::Pt), Some(Lang::Pt)));
+            assert_eq!(name.as_deref(), Some("Living room"));
+        }
     }
 
     #[test]

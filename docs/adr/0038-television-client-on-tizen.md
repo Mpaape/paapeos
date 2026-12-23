@@ -171,7 +171,7 @@ title and playing; everything else of paapeOS stays on its other clients
   can use" **[source]**
   ([tizen-docs](https://github.com/Samsung/tizen-docs/blob/master/docs/application/web/guides/concepts/signing-certificates.md)).
 - Decision: public privileges only (`internet`, `application.launch`,
-  `application.info`). A list of the television interfaces that need
+  `application.info`, `tv.inputdevice`, `productinfo`). A list of the television interfaces that need
   partner level is **not confirmed**; anything that turns out to need it is
   left out, since a household cannot be asked to become a partner.
 
@@ -268,6 +268,19 @@ Still not known:
   2026-12-20. Stopped working on: not yet seen.
 - Whether public privileges alone would have been enough: the measured
   package was signed at partner level.
+
+### 10. Its language and its name
+
+The application speaks English, Spanish or Portuguese, from one table of
+sentences built into the module. Which one is chosen once, when it starts:
+the package's setting `lang` when it has one, else the television's own
+(`navigator.language`), else English. The server is told it with
+`Accept-Language`, so that what the server draws comes in the same language.
+The name a television asks to be approved under is the package's setting
+`name`, such as the room it is in, else "Television" and the model the
+platform says (the product information of Tizen, which needs the public
+privilege `productinfo`; on Android TV the host of the page hands it over).
+Neither is asked of the server: both are needed before anybody signed in.
 
 ## Consequences
 

@@ -75,7 +75,7 @@ fn take(server: &str, following: &Following) {
     }
     let first = following.items.iter().find(|item| fresh.contains(&item.id));
     if let Some(item) = first {
-        NOTICE.set(Some(rules::available(&item.title, tr)));
+        NOTICE.set(Some(rules::available(&item.title, tr())));
     }
     FRESH.with_borrow_mut(|known| known.extend(fresh));
 }
@@ -97,7 +97,7 @@ pub(super) async fn home_row(shown: u32, server: &str, credential: Option<&str>)
     match answer {
         Ok(following) => {
             take(server, &following);
-            FRESH.with_borrow(|fresh| rules::home_row(&following, fresh, tr))
+            FRESH.with_borrow(|fresh| rules::home_row(&following, fresh, tr()))
         }
         Err(failure) => {
             if not_there(&failure) {
@@ -110,7 +110,7 @@ pub(super) async fn home_row(shown: u32, server: &str, credential: Option<&str>)
 
 /// Draws the place as it was last seen, and follows what it shows.
 pub(super) fn show(app: &mut App) -> Option<Ask> {
-    app.title = tr("Requests", "Pedidos").to_owned();
+    app.title = tr().requests.to_owned();
     let Some(server) = app.settings.server.clone() else {
         app.put(vec![no_house()], true, true);
         return None;
@@ -118,7 +118,7 @@ pub(super) fn show(app: &mut App) -> Option<Ask> {
     if app.recall() {
         app.say("");
     } else {
-        app.wait(tr("Opening…", "Abrindo…"));
+        app.wait(tr().opening);
     }
     let credential = app.settings.credential.clone();
     Some(Ask::Work(Box::pin(watch(app.shown, server, credential))))
@@ -142,7 +142,7 @@ async fn watch(shown: u32, server: String, credential: Option<String>) {
             match answer {
                 Ok(following) => {
                     take(&server, &following);
-                    let bands = FRESH.with_borrow(|fresh| rules::place(&following, fresh, tr));
+                    let bands = FRESH.with_borrow(|fresh| rules::place(&following, fresh, tr()));
                     draw(app, bands);
                     announce(app);
                     Next::Wait
@@ -261,10 +261,10 @@ pub(super) async fn subtitles(
 }
 
 fn redraw(shown: u32) {
-    let viewer = tr("en", "pt");
+    let viewer = tr().code;
     let Some(bands) = subtitling(shown, |state| {
         let mut bands = state.page.clone();
-        bands.extend(rules::subtitles(&state.listing, viewer, tr));
+        bands.extend(rules::subtitles(&state.listing, viewer, tr()));
         bands
     }) else {
         return;

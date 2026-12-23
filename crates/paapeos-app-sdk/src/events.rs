@@ -3,17 +3,21 @@
 use crate::protocol::{AppEvent, EventsAnswer};
 use std::collections::VecDeque;
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The most events the core reads in one call.
 pub const EVENTS_PER_PAGE: usize = 100;
 
-/// The events of an app, in memory, numbered from 1, the newest `capacity`
-/// kept. The cursor is the number of the last event sent, as text.
+/// The events of an app, in memory, the newest `capacity` kept. Each has the
+/// number after the one before, and the cursor is the number of the last
+/// event sent, as text.
 ///
 /// The core keeps the cursor it was given and asks with it next, so an
-/// event is sent once. A cursor this log cannot read (another program's, or
-/// one from before a restart that numbered events again) starts from the
-/// oldest event kept: an event may then be sent twice, never lost.
+/// event is sent once. A log begins to count at the time it is made, in
+/// microseconds, so that a program that starts again goes on from higher
+/// numbers and what happens then is after the cursor the core kept. A cursor
+/// this log cannot read, or one that is ahead of it, starts from the oldest
+/// event kept: an event may then be sent twice, never lost.
 ///
 /// # Examples
 ///
@@ -32,9 +36,9 @@ pub struct EventLog {
     inner: Mutex<Inner>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Inner {
-    /// The number of the newest event; 0 before any.
+    /// The number of the newest event; before any, where the count begins.
     last: u64,
     events: VecDeque<(u64, AppEvent)>,
 }
@@ -43,9 +47,19 @@ impl EventLog {
     /// An empty log that keeps the newest `capacity` events (at least one).
     #[must_use]
     pub fn new(capacity: usize) -> EventLog {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_micros());
+        EventLog::counting_from(capacity, u64::try_from(now).unwrap_or(0))
+    }
+
+    fn counting_from(capacity: usize, last: u64) -> EventLog {
         EventLog {
             capacity: capacity.max(1),
-            inner: Mutex::new(Inner::default()),
+            inner: Mutex::new(Inner {
+                last,
+                events: VecDeque::new(),
+            }),
         }
     }
 
@@ -132,7 +146,7 @@ mod tests {
 
     #[test]
     fn each_event_is_sent_once_in_order() {
-        let log = EventLog::new(10);
+        let log = EventLog::counting_from(10, 0);
         for n in 1..=3 {
             log.push("added", &n.to_string(), "added", None);
         }
@@ -151,7 +165,7 @@ mod tests {
 
     #[test]
     fn a_page_holds_at_most_a_hundred_and_the_cursor_moves() {
-        let log = EventLog::new(500);
+        let log = EventLog::counting_from(500, 0);
         for n in 0..250 {
             log.push("added", &n.to_string(), "added", None);
         }
@@ -162,9 +176,26 @@ mod tests {
         assert_eq!(second.events[0].key, "100");
     }
 
+    /// More happens after the restart than was told before it, so that a
+    /// count begun again would have passed the cursor.
+    #[test]
+    fn a_program_started_again_loses_no_event() {
+        let before = EventLog::new(10);
+        before.push("added", "before", "added", None);
+        let cursor = before.page("").next;
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let again = EventLog::new(10);
+        for n in 1..=3 {
+            again.push("added", &n.to_string(), "added", None);
+        }
+        let page = again.page(&cursor);
+        let keys: Vec<&str> = page.events.iter().map(|e| e.key.as_str()).collect();
+        assert_eq!(keys, ["1", "2", "3"]);
+    }
+
     #[test]
     fn an_unreadable_cursor_starts_from_the_oldest_kept() {
-        let log = EventLog::new(2);
+        let log = EventLog::counting_from(2, 0);
         for n in 1..=3 {
             log.push("added", &n.to_string(), "added", None);
         }

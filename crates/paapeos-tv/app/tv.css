@@ -296,9 +296,9 @@ html.beside #bands > .subtitles, html.beside #bands > .tongue { grid-column: 2; 
 .language h3 { font-size: 1.35rem; line-height: 1; white-space: nowrap; }
 .item.language.focus { background: #fff; color: #0a1220; }
 
-/* The search: the field and its letters at the left, the answers beside. */
-[data-place="search"] .heading { padding: 2.4rem 0 1.1rem; }
-[data-place="search"] .heading h1 { font-size: 3rem; }
+/* The search: the field and its letters at the left, the answers beside.
+   The bar says where this is, so the place has no title of its own. */
+html:not(.failing)[data-place="search"] .heading { height: 2rem; padding: 0; visibility: hidden; }
 .row.keys { padding-bottom: 0.5rem; }
 .row.keys.input { padding-bottom: 1.1rem; }
 .keys .track { width: 27rem; gap: 0.5rem; }
@@ -308,27 +308,42 @@ html.beside #bands > .subtitles, html.beside #bands > .tongue { grid-column: 2; 
 .field { flex: 1; height: 4.4rem; border-radius: 0.6rem; }
 #request-query { font: 600 1.9rem/1 "Archivo", "SamsungOne", sans-serif; width: 100%; height: 100%; padding: 0 1.3rem; border: 0; border-radius: 0.6rem; background: #dfe8f3; color: #0a1220; caret-color: var(--coral); outline: 0.25rem solid transparent; outline-offset: 0.3rem; }
 #request-query:focus { background: #fff; outline-color: #fff; }
-[data-place="search"] .found, [data-place="search"] .alike, [data-place="search"] #bands > .notice { position: absolute; left: 31rem; width: 55.4rem; top: 6rem; padding-bottom: 0; }
-[data-place="search"] .alike { top: 26rem; }
-[data-place="search"] .found ~ .notice { top: 42rem; }
+/* The answers stand beside the letters; the script says how far down. */
+[data-place="search"] #bands > .row:not(.keys), html:not(.failing)[data-place="search"] #bands > .notice { position: absolute; left: 31rem; width: 55.4rem; top: 2rem; padding-bottom: 0; }
+/* What the house has: three posters fill the row. */
+[data-place="search"] .cover { width: 17.2rem; height: auto; }
+[data-place="search"] .cover .art { height: 25.8rem; }
+[data-place="search"] .row:not(.keys):not(.found) .track { gap: 1.9rem; }
 .found .track { width: auto; }
-.best { display: flex; flex-direction: column; justify-content: center; width: 100%; min-height: 18.5rem; padding: 1.5rem 2rem; border-radius: 0.8rem; background: var(--card); }
-.best .art { position: absolute; left: 0; top: 0; bottom: 0; width: 12.4rem; margin: 0; border-radius: 0.8rem 0 0 0.8rem; }
-.best .art + .words { margin-left: 12rem; }
-.best .words { display: flex; flex-direction: column; align-items: flex-start; gap: 0.7rem; }
-.best h3 { font-size: 2.8rem; line-height: 3.1rem; font-weight: 800; font-stretch: 112%; }
-.best h3, .best .summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.best .meta { font-size: 1.4rem; }
-.best .summary { max-width: 45rem; font-size: 1.3rem; line-height: 1.8rem; color: var(--ink); }
-.best .does { display: flex; align-items: center; gap: 1.4rem; margin-top: 0.5rem; }
-.best .then { font-size: 1.3rem; color: var(--dim); }
-.alike .track { gap: 1.2rem; }
-.similar { width: 8.2rem; }
-.similar .art { height: 12.25rem; }
-.similar .art .name { left: 0.6rem; right: 0.6rem; font-size: 1.15rem; line-height: 1.4rem; overflow-wrap: anywhere; }
-.similar p.subtitle { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.item.similar.focus { outline-color: transparent; }
-.similar.focus .art { outline-color: #fff; }
+/* A title to ask for: its name, what it is, and the button at the right. */
+.best { display: flex; width: 100%; min-height: 7.6rem; padding: 0.9rem 1.8rem; border-radius: 0.7rem; background: var(--card); }
+.best .words { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto; column-gap: 1.7rem; align-content: center; align-items: center; }
+.best h3 { grid-area: 1 / 1; font-size: 1.8rem; line-height: 2.2rem; font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.best .meta { grid-area: 2 / 1; font-size: 1.3rem; line-height: 1.7rem; }
+.best .summary { display: none; }
+.best .art { position: absolute; left: 0; top: 0; bottom: 0; width: 5.1rem; margin: 0; border-radius: 0.7rem 0 0 0.7rem; }
+.best .art .name { display: none; }
+.best .art + .words { margin-left: 5rem; }
+.best .does { display: contents; }
+.best .open { grid-area: 1 / 2 / 4 / 3; }
+.best .open:empty { display: none; }
+.best .then { grid-area: 3 / 1; font-size: 1.3rem; line-height: 1.7rem; color: var(--ink); }
+
+/* Signing in: the code as a picture, the address and the short code beside
+   it. Nothing there takes focus. */
+.pairing { position: relative; height: 47rem; }
+.pairing .qr { position: absolute; left: 0; top: 8.8rem; border-radius: 0.8rem; background: #fff; image-rendering: pixelated; }
+.pairing .ways { position: absolute; left: 28.2rem; top: 8.5rem; width: 36rem; }
+.pairing h1 { font-size: 3.6rem; line-height: 4.1rem; font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; white-space: nowrap; }
+.pairing .point { max-width: 36rem; margin-top: 0.7rem; font-size: 1.9rem; line-height: 2.5rem; font-weight: 600; }
+.pairing .over { margin-top: 0.7rem; font-size: 1.4rem; line-height: 1.9rem; color: var(--dim); }
+.pairing .point + .over { margin-top: 2.5rem; }
+.pairing .address { font-size: 1.6rem; line-height: 2.2rem; font-weight: 600; overflow-wrap: anywhere; }
+.pairing .code { font-size: 3.1rem; line-height: 3.7rem; font-weight: 750; letter-spacing: 0.03em; white-space: nowrap; }
+.pairing .lasts { position: absolute; left: 0; top: 36.3rem; width: 55rem; font-size: 1.5rem; line-height: 2.1rem; }
+.pairing .leave { position: absolute; left: 0; top: 43.8rem; font-size: 1.3rem; line-height: 1.7rem; color: var(--dim); }
+.pairing.alone .ways, .pairing.alone .lasts, .pairing.alone .leave { left: 25rem; width: 36.4rem; }
+[data-place="sign-in"] .panel { width: auto; }
 
 /* The diagnosis page is made to be photographed: one check a line, its
    state as a word in capitals, large. */
@@ -344,22 +359,24 @@ html.beside #bands > .subtitles, html.beside #bands > .tongue { grid-column: 2; 
 .result.absent .state, .result.not-asked .state { color: var(--unknown); }
 
 /* This television: a card, and the question of signing out beside it. */
-.about { width: 45rem; padding-bottom: 2rem; }
-.card { border-radius: 0.8rem; background: var(--card); }
-.card .who { display: flex; align-items: center; gap: 1.4rem; min-height: 8.8rem; padding: 1rem 1.6rem; }
-.card .letter { flex: none; width: 5rem; height: 5rem; border-radius: 50%; background: #2b4169; text-align: center; font-size: 2.6rem; line-height: 5rem; font-weight: 750; }
-.card h2 { font-size: 2.1rem; line-height: 2.5rem; font-weight: 750; overflow-wrap: anywhere; }
-.card p { font-size: 1.35rem; line-height: 1.75rem; color: var(--dim); }
-.card dl > div { display: flex; align-items: center; min-height: 4.6rem; padding: 0.8rem 1.6rem; font-size: 1.45rem; line-height: 1.9rem; }
-.card .who + dl > div, .card dl > div + div { box-shadow: inset 0 0.05rem rgba(188, 202, 219, 0.16); }
-.card dt { flex: none; width: 13.5rem; padding-right: 1rem; color: var(--dim); }
-.card dd { min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
-.about .chosen { width: max-content; margin-top: 2rem; padding: 0 1.8rem; border-radius: 0.6rem; background: var(--glass); font-size: 1.45rem; line-height: 3.9rem; font-weight: 650; }
+/* This television: the person first, large; then the role and the
+   television's name; what is only looked up, low on the screen. */
+html:not(.failing)[data-place="this-tv"] .heading { display: none; }
+.about { width: 55rem; padding: 8rem 0 2.6rem; }
+.about .lead { font-size: 1.7rem; line-height: 2.2rem; font-weight: 600; color: var(--dim); }
+.about h2 { font-size: 8.8rem; line-height: 10.6rem; font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.about.nobody { padding-top: 10rem; }
+.about.nobody h2 { font-size: 5.2rem; line-height: 5.8rem; text-wrap: balance; }
+.about .role { font-size: 1.7rem; line-height: 2.2rem; font-weight: 700; }
+.about .called { font-size: 1.6rem; line-height: 2.2rem; color: var(--dim); }
+.about .quiet { position: absolute; left: 0; top: 43.6rem; display: flex; gap: 2.8rem; padding: 0; list-style: none; font-size: 1.3rem; line-height: 1.7rem; color: var(--dim); white-space: nowrap; }
+.about .chosen:empty { display: none; }
+.about .chosen { width: max-content; margin-top: 2.6rem; padding: 0 1.8rem; border-radius: 0.6rem; background: var(--glass); font-size: 1.45rem; line-height: 3.9rem; font-weight: 650; }
 .ask { position: absolute; left: 48.4rem; top: 7.1rem; width: 38rem; padding: 2.6rem 2.6rem 2.8rem; border-radius: 1rem; background: #1b2c4a; box-shadow: 0 1.5rem 4rem rgba(0, 0, 0, 0.55); }
 .ask h2 { font-size: 3.1rem; line-height: 3.4rem; font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; text-wrap: balance; }
 .ask .text { font-size: 1.55rem; line-height: 2.2rem; margin-top: 1.1rem; }
 .ask .actions { gap: 1.3rem; margin-top: 2.2rem; }
-.about + .row .panel { width: auto; min-height: 3.9rem; padding: 0 1.8rem; background: var(--glass); }
+.about + .row .panel { width: auto; min-height: 4.4rem; padding: 0 1.8rem; background: var(--glass); }
 .about + .row .panel h3 { font-size: 1.45rem; line-height: 1; white-space: nowrap; }
 .about + .row .item.panel.focus { background: #fff; }
 

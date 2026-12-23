@@ -2,8 +2,9 @@
 //! `paapeos-app-sdk` alone.
 //!
 //! It keeps a list of addresses in a JSON file, shows them as a table with a
-//! button to remove each, adds and removes them when paapeOS asks (after it checked and audited
-//! the request), reports each addition as an event, and answers search.
+//! button to remove each and how many were added on each of the last 30 days,
+//! adds and removes them when paapeOS asks (after it checked and audited the
+//! request), reports each addition as an event, and answers search.
 //!
 //! Configuration, from the environment:
 //!
@@ -14,7 +15,7 @@
 //! | `BOOKMARKS_FILE` | `bookmarks.json` | where the bookmarks are kept |
 
 use paapeos_app_sdk::serde::{Deserialize, Serialize};
-use paapeos_app_sdk::ui::{Block, Cell, Column, Tone};
+use paapeos_app_sdk::ui::{Block, Cell, ChartStyle, Column, Series, Tone};
 use paapeos_app_sdk::{
     button, serde_json, ActionAnswer, ActionRequest, App, AppError, Caller, EventLog, EventsAnswer,
     Manifest, ScreenAnswer, SearchAnswer, SearchResult, Secret,
@@ -22,6 +23,7 @@ use paapeos_app_sdk::{
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The manifest, compiled in: the app serves what it was built with.
 const MANIFEST: &str = include_str!("../paapeos-app.toml");
@@ -32,6 +34,56 @@ const MANIFEST: &str = include_str!("../paapeos-app.toml");
 struct Bookmark {
     title: String,
     url: String,
+    /// When it was added, seconds since 1970, UTC; a list written before
+    /// this was kept has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    added: Option<u64>,
+}
+
+/// Seconds in a day.
+const DAY: u64 = 86_400;
+/// The days the chart covers, today the last one.
+const DAYS: u32 = 30;
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// How many bookmarks were added on each day, from what the file keeps;
+/// nothing when it keeps no date. The summary is left empty: paapeOS writes
+/// it from the points, in the reader's language.
+fn added_per_day(items: &[Bookmark], now: u64, caller: &Caller) -> Option<Block> {
+    let dates: Vec<u64> = items.iter().filter_map(|item| item.added).collect();
+    if dates.is_empty() {
+        return None;
+    }
+    let first = (now / DAY).saturating_sub(u64::from(DAYS - 1));
+    let points = (first..first + u64::from(DAYS))
+        .map(|day| {
+            let added = dates.iter().filter(|date| *date / DAY == day).count();
+            Some(f64::from(u32::try_from(added).unwrap_or(u32::MAX)))
+        })
+        .collect();
+    Some(Block::Chart {
+        title: say(
+            caller,
+            "Added per day",
+            "Añadidos por día",
+            "Adicionados por dia",
+        ),
+        note: None,
+        unit: String::new(),
+        style: ChartStyle::Bars,
+        start: first * DAY,
+        step: 86_400,
+        series: vec![Series {
+            label: say(caller, "Bookmarks", "Marcadores", "Favoritos"),
+            points,
+        }],
+        summary: String::new(),
+    })
 }
 
 struct Bookmarks {
@@ -122,7 +174,7 @@ impl App for Bookmarks {
                 ])
             })
             .collect::<Result<_, AppError>>()?;
-        Ok(ScreenAnswer::new(vec![Block::Table {
+        let mut blocks = vec![Block::Table {
             title: say(caller, "Addresses", "Direcciones", "Endereços"),
             note: None,
             columns: vec![
@@ -131,7 +183,9 @@ impl App for Bookmarks {
                 Column::text(""),
             ],
             rows,
-        }]))
+        }];
+        blocks.extend(added_per_day(&items, now(), caller));
+        Ok(ScreenAnswer::new(blocks))
     }
 
     async fn action(
@@ -162,6 +216,7 @@ impl App for Bookmarks {
                 next.push(Bookmark {
                     title: title.clone(),
                     url: url.clone(),
+                    added: Some(now()),
                 });
                 if let Err(error) = self.save(&next) {
                     return Ok(ActionAnswer::failed(error));
