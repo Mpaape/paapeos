@@ -52,4 +52,4 @@ jobs:
           trap 'kill "$app"' EXIT
           curl -sSf --retry 30 --retry-delay 1 --retry-connrefused -o /dev/null \
             http://127.0.0.1:8080/.well-known/paapeos/manifest
-          paapeos app check http://127.0.0.1:8080
+          paapeos app check http://127.0.0.1:8080 --person ci --expect-buttons

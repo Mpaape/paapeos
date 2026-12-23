@@ -88,7 +88,8 @@ jobs:
           grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md" ||
             { echo "::error::CHANGELOG.md says nothing under [$version]"; exit 1; }
           echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+          # The name deploy/compose.yaml runs, whatever the repository's is.
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/@id@" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: program-*
@@ -107,16 +108,26 @@ jobs:
           tar -xzf "$name.tar.gz"
           echo "$RUNNER_TEMP/paapeos/$name" >> "$GITHUB_PATH"
       - name: The app's index
+        env:
+          # A private repository answers 404 to whoever brings no token.
+          GH_TOKEN: ${{ github.token }}
         run: |
           releases="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases"
           previous=()
-          status=$(curl -sSL --retry 3 -o "$RUNNER_TEMP/index.json" -w '%{http_code}' \
-            "$releases/latest/download/index.json")
-          case "$status" in
-            200) previous=(--previous "$RUNNER_TEMP/index.json") ;;
-            404) echo "::notice::no index is published yet: this is the first one" ;;
-            *) echo "::error::the previous index.json answered HTTP $status"; exit 1 ;;
-          esac
+          latest=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 \
+            --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+          published=
+          if [ -n "$latest" ]; then
+            published=$(gh release view "$latest" --repo "$GITHUB_REPOSITORY" \
+              --json assets --jq '.assets[].name | select(. == "index.json")')
+          fi
+          if [ -n "$published" ]; then
+            gh release download "$latest" --repo "$GITHUB_REPOSITORY" \
+              --pattern index.json --dir "$RUNNER_TEMP"
+            previous=(--previous "$RUNNER_TEMP/index.json")
+          else
+            echo "::notice::no index is published yet: this is the first one"
+          fi
           paapeos app index . --id @id@ --name "@name@" \
             --base "$releases/download/$GITHUB_REF_NAME" --out dist "${previous[@]}"
           (cd dist && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS")

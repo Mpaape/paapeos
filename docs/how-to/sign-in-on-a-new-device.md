@@ -152,10 +152,10 @@ again. `paapeos devices approve` grants nothing.
 
 **Open my screens of installed apps and use their buttons** lets an installed
 app know the device is you, so it shows what it keeps for you there. A device
-approved before this existed does not have it, and says so where an app is:
-"This device was approved before it could open your own apps. Approve it
-again and tick 'Open my screens of installed apps and use their buttons', or
-ask whoever looks after the house to let it in as you."
+approved without it, or before it existed, says so where an app is: "This
+device was not allowed to open your own apps. To allow it, approve it again
+and tick 'Open my screens of installed apps and use their buttons', or ask
+whoever looks after the house to let it in as you."
 
 A
 program that cannot show a code gets [a credential of its own](give-a-program-its-own-credential.md)

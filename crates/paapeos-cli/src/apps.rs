@@ -8,7 +8,7 @@ use crate::render::{self, Line, Role};
 use crate::text::clean;
 use crate::CliError;
 use paapeos_client::Client;
-use paapeos_core::api::apps::{ActionRequest, InstallRequest, UpdateRequest};
+use paapeos_core::api::apps::{ActionRequest, InstallRequest, Installed, UpdateRequest};
 use paapeos_core::apps::{Grants, InstalledApp, LocalId, Manifest};
 use paapeos_core::events::{Event, EventKind, Topic};
 use paapeos_core::model::Health;
@@ -58,7 +58,8 @@ fn grants(args: &GrantArgs, manifest: Option<&str>) -> Result<Grants, CliError> 
     if args.all {
         let Some(text) = manifest else {
             return Err(CliError::Usage(
-                "--grant-all needs --manifest: name each grant of an app served over HTTP".into(),
+                "--grant-all of an update needs --manifest: name each grant of an app served over HTTP"
+                    .into(),
             ));
         };
         let manifest =
@@ -156,6 +157,123 @@ pub(crate) fn ask(ctx: &Ctx<'_>, yes: bool, question: String) -> Result<(), CliE
     }
 }
 
+fn said_installed(ctx: &mut Ctx<'_>, installed: &Installed) -> Result<(), CliError> {
+    let line = ctx.texts.fill(
+        "cli.app.installed",
+        &[
+            ("id", installed.app.id().as_str()),
+            ("secret", &installed.secret),
+        ],
+    );
+    done(ctx, &json_of(installed), line)
+}
+
+/// What `manifest` asks for, a line each, with an action's label.
+fn asked_for(ctx: &Ctx<'_>, manifest: &Manifest) -> Vec<Line> {
+    let lang = ctx.texts.lang().code();
+    let mut lines = Vec::new();
+    for capability in &manifest.permissions.reads {
+        let read = format!("  {}: {}", ctx.t("cli.app.reads"), capability.slug());
+        lines.push(Line::of(read, Role::Plain));
+    }
+    for action in &manifest.actions {
+        let label = clean(action.labels.pick(&action.label, lang));
+        let mut line = format!("  {}: {} · {label}", ctx.t("cli.app.actions"), action.id);
+        if action.for_members() {
+            line.push_str(&format!(" · {}", ctx.t("cli.app.for_members")));
+        }
+        let role = if action.danger {
+            Role::Warn
+        } else {
+            Role::Plain
+        };
+        lines.push(Line::of(line, role));
+    }
+    if manifest.permissions.notify {
+        lines.push(Line::of(
+            format!("  {}", ctx.t("cli.app.notify")),
+            Role::Plain,
+        ));
+    }
+    lines
+}
+
+/// Installs an app served over HTTP with everything it asks for. The server
+/// reads the manifest, and granting later does not read it again: so the
+/// app is installed disabled and granted nothing, what the kept manifest
+/// asks for is shown, and only that is granted. A no, or a failure on the
+/// way, removes it.
+async fn grant_what_is_shown(
+    client: &Client,
+    endpoint: &str,
+    disabled: bool,
+    yes: bool,
+    ctx: &mut Ctx<'_>,
+) -> Result<Installed, CliError> {
+    // Before anything is installed; and what is asked about is not shown
+    // where a program reads.
+    if !yes && (ctx.json || !std::io::stdin().is_terminal()) {
+        return Err(CliError::Usage(ctx.t("cli.app.grant_needs_yes")));
+    }
+    let mut installed = client
+        .install_app(&InstallRequest {
+            endpoint: Some(endpoint.to_string()),
+            disabled: true,
+            ..InstallRequest::default()
+        })
+        .await?;
+    let id = installed.app.id().to_string();
+    match granted(client, &installed.app, disabled, yes, ctx).await {
+        Ok(app) => {
+            installed.app = app;
+            Ok(installed)
+        }
+        Err(error) => {
+            if client.remove_app(&id).await.is_err() {
+                let left = ctx.texts.fill("cli.app.left_disabled", &[("id", &id)]);
+                ctx.lines(&[Line::of(left, Role::Warn)])?;
+            }
+            Err(error)
+        }
+    }
+}
+
+async fn granted(
+    client: &Client,
+    app: &InstalledApp,
+    disabled: bool,
+    yes: bool,
+    ctx: &mut Ctx<'_>,
+) -> Result<InstalledApp, CliError> {
+    let id = app.id().as_str();
+    let grants = Grants::all(&app.manifest);
+    if !ctx.json {
+        let head = if grants == Grants::default() {
+            "cli.app.asks_nothing"
+        } else {
+            "cli.app.asks_for"
+        };
+        let mut lines = vec![Line::of(ctx.texts.fill(head, &[("id", id)]), Role::Heading)];
+        lines.extend(asked_for(ctx, &app.manifest));
+        ctx.lines(&lines)?;
+    }
+    ask(
+        ctx,
+        yes || grants == Grants::default(),
+        ctx.texts.fill("cli.confirm.app_grant", &[("id", id)]),
+    )?;
+    let request = UpdateRequest {
+        manifest: None,
+        grants: Some(grants),
+    };
+    let app = client.update_app(id, &request).await?;
+    if disabled {
+        Ok(app)
+    } else {
+        Ok(client.set_app_enabled(id, true).await?)
+    }
+}
+
 /// Runs `paapeos app ...`.
 pub(crate) async fn app(
     client: &Client,
@@ -233,7 +351,12 @@ pub(crate) async fn app(
             grants: grant_args,
             service,
             disabled,
+            yes,
         } => {
+            if let (Some(endpoint), true) = (endpoint, grant_args.all) {
+                let installed = grant_what_is_shown(client, endpoint, *disabled, *yes, ctx).await?;
+                return said_installed(ctx, &installed);
+            }
             let manifest = manifest.as_deref().map(read_manifest).transpose()?;
             let request = InstallRequest {
                 endpoint: endpoint.clone(),
@@ -243,14 +366,7 @@ pub(crate) async fn app(
                 disabled: *disabled,
             };
             let installed = client.install_app(&request).await?;
-            let line = ctx.texts.fill(
-                "cli.app.installed",
-                &[
-                    ("id", installed.app.id().as_str()),
-                    ("secret", &installed.secret),
-                ],
-            );
-            done(ctx, &json_of(&installed), line)
+            said_installed(ctx, &installed)
         }
         AppCommand::Update {
             id,
