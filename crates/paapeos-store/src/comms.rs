@@ -794,6 +794,7 @@ pub(crate) mod contract {
             subject: "Disk full".into(),
             text: "node-1".into(),
             source: "operator".into(),
+            place: None,
             at: 3001,
             keep: 2,
         };
