@@ -43,6 +43,9 @@ pub(crate) struct PageInput<'a> {
     /// signed in, and events on. Without one the bell is not drawn
     /// and nothing asks for notifications.
     pub centre: bool,
+    /// Whether that centre is a device's own: one approved with a code, which
+    /// is not told of what its person asked for (ADR 42, 63).
+    pub its_own: bool,
     /// Whether the person reads the lab's health and events (ADR 22): a
     /// member does not, and their shell asks for neither.
     pub lab: bool,
@@ -298,7 +301,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("read_at", "shell.read_at"),
         ("read_failed", "shell.read_failed"),
         ("notice", "shell.notice"),
-        ("notify_how", "shell.notify_how"),
+        ("choose_notices", "notices.open"),
         ("today", "shell.today"),
         ("yesterday", "shell.yesterday"),
         ("task_finished", "shell.task_finished"),
@@ -363,6 +366,22 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
     })
     .collect();
     texts.insert("task_states".into(), serde_json::Value::Object(states));
+    let requests = [
+        "asked",
+        "partial",
+        "stuck",
+        "available",
+        "declined",
+        "failed",
+    ]
+    .map(|state| {
+        let words = tx.t(&format!("event.request.{state}.subject"));
+        (state.to_string(), serde_json::Value::String(words))
+    });
+    texts.insert("requests".into(), requests.into_iter().collect());
+    if input.its_own {
+        texts.insert("its_own".into(), tx.t("notices.its_own").into());
+    }
     let mut pairs = serde_json::Map::new();
     for pair in [
         "text",
@@ -389,6 +408,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
     if input.pool {
         actions.push(json!({ "id": "place:enrolment_form", "icon": "plus", "name": tx.t("shell.enrol"), "words": "enrol enroll machine pool" }));
         actions.push(json!({ "id": "place:task_form", "icon": "server", "name": tx.t("shell.submit_task"), "words": "task submit run pool" }));
+    }
+    if input.centre {
+        actions.push(json!({ "id": "place:notifications", "icon": "bell", "name": tx.t("shell.notifications"), "words": "notifications notices told choose subscribe" }));
     }
     if input.outbox {
         actions.push(json!({ "id": "place:outbox", "icon": "bell", "name": tx.t("outbox.title"), "words": "outbox messages sent mail push delivery" }));

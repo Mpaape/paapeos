@@ -8,6 +8,7 @@ use paapeos_core::async_trait;
 use paapeos_core::comms::{
     AddressKind, ChannelEntry, CommsSettings, Envelope, Outcome, Route, UserAddresses,
 };
+use paapeos_core::credentials::ActorKind;
 use paapeos_core::events::{Event, Topic};
 use paapeos_core::media_requests::{Asked, Availability, Fetching, Reason, Tracked};
 use paapeos_core::model::{Downloads, Library, Playback, Requests};
@@ -233,28 +234,28 @@ impl House {
     }
 }
 
-struct Lab {
+pub(crate) struct Lab {
     house: Arc<House>,
     store: Arc<MemoryStore>,
-    roster: Arc<RwLock<Roster>>,
-    notifier: Arc<Notifier>,
-    service: Arc<Service>,
+    pub(crate) roster: Arc<RwLock<Roster>>,
+    pub(crate) notifier: Arc<Notifier>,
+    pub(crate) service: Arc<Service>,
 }
 
-/// What the members and the viewers are granted: the request manager is for
-/// `kid`, `sis` and the viewers; the films only for `kid` and the viewers.
-const RULES: &str = "[services.asks.people]\nkid = \"operate\"\nsis = \"read\"\nana = \"read\"\n\
+/// What the people are granted: the request manager is for `kid`, `sis`, `ana`
+/// and `ops`; the films only for `kid` and `ana`.
+const RULES: &str = "[services.asks.people]\nkid = \"operate\"\nsis = \"read\"\nana = \"read\"\nops = \"operate\"\n\
                      [services.films.people]\nkid = \"read\"\nana = \"read\"\n";
 
-fn roster(raw: &str) -> Roster {
+pub(crate) fn roster(raw: &str) -> Roster {
     Roster::from_table(&toml::from_str(raw).unwrap()).unwrap()
 }
 
-const PEOPLE: &str = "[people.ana]\nrole = \"viewer\"\n[people.bo]\nrole = \"viewer\"\n\
+pub(crate) const PEOPLE: &str = "[people.ana]\nrole = \"viewer\"\n[people.bo]\nrole = \"viewer\"\n\
                       [people.kid]\nrole = \"member\"\n[people.sis]\nrole = \"member\"\n\
                       [people.ops]\nrole = \"operator\"\n";
 
-async fn lab(comms: Option<Arc<Comms>>, store: Arc<MemoryStore>) -> Lab {
+pub(crate) async fn lab(comms: Option<Arc<Comms>>, store: Arc<MemoryStore>) -> Lab {
     let bus = Bus::new(store.clone(), Arc::new(SystemClock), 1000, 4)
         .await
         .unwrap();
@@ -289,7 +290,7 @@ async fn lab(comms: Option<Arc<Comms>>, store: Arc<MemoryStore>) -> Lab {
     }
 }
 
-fn who(name: &str, role: Role) -> Principal {
+pub(crate) fn who(name: &str, role: Role) -> Principal {
     Principal {
         name: name.into(),
         role,
@@ -297,9 +298,13 @@ fn who(name: &str, role: Role) -> Principal {
 }
 
 impl Lab {
-    async fn ask(&self, name: &str, role: Role, id: u64) {
+    pub(crate) async fn ask(&self, name: &str, role: Role, id: u64) {
         let who = who(name, role);
-        let subject = Subject::person(&who);
+        // `<person>/<name>` is a program that person approved.
+        let subject = match name.split_once('/') {
+            Some((person, _)) => Subject::program(&who, ActorKind::Client, Some(person)),
+            None => Subject::person(&who),
+        };
         let view = self.service.viewed(&self.service.visible_to(&subject));
         let selection = Selection {
             id,
@@ -313,7 +318,7 @@ impl Lab {
     }
 
     /// The subjects and places of what is in a centre, the newest first.
-    async fn told(&self, centre: &str) -> Vec<(String, Option<Target>)> {
+    pub(crate) async fn told(&self, centre: &str) -> Vec<(String, Option<Target>)> {
         self.notifier.catch_up().await.unwrap();
         let (listed, _) = self.notifier.list(centre, false, 50).await.unwrap();
         listed
@@ -326,6 +331,12 @@ impl Lab {
                 other => panic!("{other:?}"),
             })
             .collect()
+    }
+
+    /// Everything asked for is in the library, and that was looked at.
+    pub(crate) async fn arrived(&self) {
+        self.house.is(Progress::Available);
+        self.service.media_requests_told().await.unwrap();
     }
 
     async fn log(&self) -> Vec<Event> {

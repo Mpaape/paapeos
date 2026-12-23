@@ -279,6 +279,8 @@ impl Subscription {
 pub enum SubscriptionError {
     /// More than [`SUBSCRIPTIONS_MAX`] topics, or one twice.
     Invalid(String),
+    /// A topic whose events they could not read.
+    NotTheirs(Topic),
     /// The store could not be used.
     Unavailable(String),
 }
@@ -288,6 +290,9 @@ impl std::fmt::Display for SubscriptionError {
         match self {
             SubscriptionError::Invalid(message) | SubscriptionError::Unavailable(message) => {
                 f.write_str(message)
+            }
+            SubscriptionError::NotTheirs(topic) => {
+                write!(f, "you may not read what \"{topic}\" tells of")
             }
         }
     }
@@ -463,13 +468,12 @@ impl Notifier {
         };
         let mut users = Vec::new();
         for (user, topics) in self.store.subscribers().await? {
-            if topics.contains(&topic)
-                && !self.readers.knows_already(&user, &event.kind)
-                && self
-                    .readers
-                    .tells(&self.readers.subscriber(&user), &event.kind)
-                    .await?
-            {
+            if !topics.contains(&topic) || self.readers.knows_already(&user, &event.kind) {
+                continue;
+            }
+            let reader = self.readers.subscriber(&user);
+            // Who no longer reads the lab keeps the topic and gets nothing.
+            if reader.follows(&topic) && self.readers.tells(&reader, &event.kind).await? {
                 users.push(user);
             }
         }
@@ -529,16 +533,20 @@ impl Notifier {
             .map_err(|error| SubscriptionError::Unavailable(error.to_string()))
     }
 
-    /// Replaces the topics `user` subscribed to. Subscribing is a person's
-    /// own choice and needs no role; an app's topic only delivers what the
-    /// app was granted.
+    /// Replaces the topics `user` subscribed to, whatever they may read:
+    /// [`Service::subscribe`](crate::Service::subscribe) asks that first. An
+    /// app's topic only delivers what the app was granted.
     ///
     /// # Errors
     ///
     /// [`SubscriptionError::Invalid`] for more than [`SUBSCRIPTIONS_MAX`]
     /// topics or a repeated one; [`SubscriptionError::Unavailable`] when
     /// the store cannot be written.
-    pub async fn subscribe(&self, user: &str, topics: Vec<Topic>) -> Result<(), SubscriptionError> {
+    pub(crate) async fn subscribe(
+        &self,
+        user: &str,
+        topics: Vec<Topic>,
+    ) -> Result<(), SubscriptionError> {
         if topics.len() > SUBSCRIPTIONS_MAX {
             return Err(SubscriptionError::Invalid(format!(
                 "at most {SUBSCRIPTIONS_MAX} topics"

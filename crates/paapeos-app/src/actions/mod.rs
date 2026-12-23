@@ -42,6 +42,7 @@ pub(crate) use tagging::current as operation_now;
 pub use tagging::{tagged, within};
 
 use crate::access::Decision;
+use crate::events::SubscriptionError;
 use crate::{ActionError, Service};
 use catalog::*;
 use paapeos_core::api::actions::{
@@ -592,7 +593,7 @@ impl Service {
             self.studio.videos.configured() && self.pool().is_some()
         } else if id == STUDIO_BUILD {
             self.studio.games.configured() && self.pool().is_some()
-        } else if id == NOTIFICATIONS_READ {
+        } else if id == NOTIFICATIONS_READ || id == NOTIFICATIONS_CHOOSE {
             self.notifier().is_some()
         } else if id == REPORTS_SOLVE {
             self.state_store.is_some()
@@ -1000,6 +1001,21 @@ impl Service {
                     .await
                     .map_err(|error| ErrorBody::new(ErrorKind::Unavailable, error.to_string()))?;
                 Ok(done(json!({ "marked": marked })))
+            }
+            NOTIFICATIONS_CHOOSE => {
+                let chosen = arguments
+                    .iter()
+                    .map(|(topic, on)| (topic.clone(), on == "yes"))
+                    .collect();
+                let topics = self.choose_notices(asker, &chosen).await.map_err(|error| {
+                    let kind = match &error {
+                        SubscriptionError::Invalid(_) => ErrorKind::Invalid,
+                        SubscriptionError::NotTheirs(_) => ErrorKind::Forbidden,
+                        SubscriptionError::Unavailable(_) => ErrorKind::Unavailable,
+                    };
+                    ErrorBody::new(kind, error.to_string())
+                })?;
+                Ok(done(json!({ "topics": topics })))
             }
             id if is_settings(id) => self.run_settings_call(asker, actor, id, &arguments).await,
             PEOPLE_END_SESSION | PEOPLE_REVOKE => {

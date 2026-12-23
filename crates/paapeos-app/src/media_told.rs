@@ -25,7 +25,7 @@ use paapeos_core::service::Capability;
 use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Where the records are, each under `<source>/<request>`.
 const ASKED: &str = "media/asked/";

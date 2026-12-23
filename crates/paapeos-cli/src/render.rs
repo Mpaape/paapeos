@@ -104,6 +104,7 @@ pub fn opens(target: &Target) -> bool {
             | Target::MediaHome
             | Target::MediaLibrary { .. }
             | Target::MediaTitle { .. }
+            | Target::Notifications
             | Target::MediaRequests
             | Target::MediaAsk { .. }
             | Target::Programs

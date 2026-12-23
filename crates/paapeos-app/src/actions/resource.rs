@@ -69,7 +69,9 @@ pub(crate) fn about(id: &str) -> Option<About> {
         REPORTS_SOLVE => About::Nothing,
         // A person's own things: the use case decides whose they are.
         MESSAGES_READ | MESSAGES_REPLY | STUDY_NEW_DECK | STUDY_ADD | STUDY_REVIEW
-        | STUDY_DELETE_DECK | STUDY_DELETE_CARD | NOTIFICATIONS_READ => About::Nothing,
+        | STUDY_DELETE_DECK | STUDY_DELETE_CARD | NOTIFICATIONS_READ | NOTIFICATIONS_CHOOSE => {
+            About::Nothing
+        }
         // Updates as a whole: the scan, the calendar, the indexes, the
         // programs kept.
         UPDATES_SCAN | UPDATES_SCHEDULE | UPDATES_RESUME | UPDATES_KEEP | UPDATES_FORGET

@@ -33,6 +33,7 @@ pub mod home;
 pub mod messages;
 pub mod network;
 pub mod networking;
+pub mod notifications;
 pub mod personal;
 pub mod pool;
 pub mod programs;

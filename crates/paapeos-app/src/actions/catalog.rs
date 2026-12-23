@@ -84,6 +84,8 @@ pub const STUDY_DELETE_DECK: &str = "study_delete_deck";
 pub const STUDY_DELETE_CARD: &str = "study_delete_card";
 /// Mark the caller's notifications read.
 pub const NOTIFICATIONS_READ: &str = "notifications_read";
+/// What the caller chooses to be told of.
+pub const NOTIFICATIONS_CHOOSE: &str = "notifications_choose";
 /// Keep a program of an index for the house's devices (ADR 59).
 pub const UPDATES_KEEP: &str = "updates_keep";
 /// Stop keeping a program.
@@ -1051,6 +1053,24 @@ pub fn native() -> Vec<ActionSpec> {
                 NOTIFICATIONS_READ,
                 "Mark notifications read",
                 "Mark one of the caller's notifications read, or every one. Acts only on the caller's own list.",
+            )
+        }
+        .spec(),
+        Native {
+            params: [
+                ("media", "Requests for films and series: made, arrived, stopped"),
+                ("attention", "What needs somebody's attention, and that it is over"),
+                ("health", "A service that stops, and that comes back"),
+                ("tasks", "A task of the pool that ended"),
+                ("apps", "An app that came, was updated or left"),
+                ("actions", "An action somebody ran in the house"),
+            ]
+            .map(|(topic, brings)| choice(topic, &["yes", "no"], brings).optional())
+            .into(),
+            ..Native::own(
+                NOTIFICATIONS_CHOOSE,
+                "Choose what to be told of",
+                "Turn on or off what the caller is told of, topic by topic; one left out stays as it is, and so do the topics of apps. Refused for a topic whose events the caller may not read. Use it only when the person asked.",
             )
         }
         .spec(),

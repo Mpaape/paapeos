@@ -35,6 +35,7 @@ mod worker;
 
 pub use centre::CentreChannel;
 pub(crate) use relay::clean;
+pub(crate) use relay::describe;
 pub use relay::EventRelay;
 pub use worker::{TickReport, PRUNE_BATCH};
 

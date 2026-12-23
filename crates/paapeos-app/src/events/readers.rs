@@ -9,7 +9,7 @@
 
 use crate::access::Visible;
 use paapeos_core::access::{AccessPolicy, Level, Subject};
-use paapeos_core::events::{Event, EventKind};
+use paapeos_core::events::{Event, EventKind, Topic};
 use paapeos_core::model::{Audience, Principal, Role};
 use paapeos_core::ports::{AppStore, ProviderResult};
 use paapeos_core::roster::{state_key, Roster};
@@ -68,6 +68,13 @@ fn named(key: &str) -> (&str, u64) {
 }
 
 impl Reader {
+    /// Whether the events of `topic` are for somebody of their role: those of
+    /// tasks name nothing a rule could be asked about, and are for who reads
+    /// the lab. Of the others it is each event that says.
+    pub(super) fn follows(&self, topic: &Topic) -> bool {
+        *topic != Topic::Tasks || self.role.is_none_or(Role::may_read)
+    }
+
     fn sees_app(&self, app: &str, level: Level, audiences: &Audiences) -> bool {
         match self.visible.app(app) {
             Some(granted) => granted >= level,

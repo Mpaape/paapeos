@@ -527,6 +527,7 @@ pub(crate) async fn shell_page(
         bearer: caller.via == Via::Token && caller.is_person(),
         kept,
         centre: caller.is_person() && state.service.notifier().is_some(),
+        its_own: paapeos_app::notices::has_its_own_notices(&caller.asker()),
         lab,
         server_settings: state.service.settings().is_some()
             && caller
