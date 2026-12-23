@@ -508,6 +508,7 @@ pub fn items_of(
                     stateful: keeps_data,
                     database: is_database(&image),
                     exposed: None,
+                    in_a_file: false,
                     caution: if is_me
                         || myself.repository.as_deref()
                             == Some(&format!("{}/{}", image.registry, image.repository))

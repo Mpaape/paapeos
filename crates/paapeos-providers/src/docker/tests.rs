@@ -8,14 +8,18 @@ use axum::response::{IntoResponse, Response};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 
-type Asked = Arc<Mutex<Vec<String>>>;
+pub(crate) type Asked = Arc<Mutex<Vec<String>>>;
 
 fn containers() -> Value {
     json!([
-        {"Names": ["/shop-web-1"], "State": "running", "Status": "Up 2 hours (unhealthy)",
-         "Labels": {"com.docker.compose.project": "shop"}},
-        {"Names": ["/backup"], "State": "exited", "Status": "Exited (0) 3 hours ago", "Labels": {}},
-        {"Names": ["/worker"], "State": "restarting", "Status": "Restarting (137) 5 seconds ago", "Labels": {}}
+        {"Id": "def456", "Names": ["/shop-web-1"], "State": "running", "Status": "Up 2 hours (unhealthy)",
+         "Labels": {"com.docker.compose.project": "shop", "com.docker.compose.service": "web", "com.docker.compose.oneoff": "False"}},
+        {"Id": "aaa111", "Names": ["/shop-db-1"], "State": "running", "Status": "Up 2 hours (healthy)",
+         "Labels": {"com.docker.compose.project": "shop", "com.docker.compose.service": "db", "com.docker.compose.oneoff": "False"}},
+        {"Id": "bbb222", "Names": ["/shop-web-run-1"], "State": "running", "Status": "Up 1 minute",
+         "Labels": {"com.docker.compose.project": "shop", "com.docker.compose.service": "web", "com.docker.compose.oneoff": "True"}},
+        {"Id": "ccc333", "Names": ["/backup"], "State": "exited", "Status": "Exited (0) 3 hours ago", "Labels": {}},
+        {"Id": "abc123", "Names": ["/worker"], "State": "restarting", "Status": "Restarting (137) 5 seconds ago", "Labels": {}}
     ])
 }
 
@@ -27,9 +31,18 @@ fn inspect(name: &str) -> Option<Value> {
             "State": {"Status": "restarting", "ExitCode": 137, "OOMKilled": true, "Error": "",
                       "StartedAt": "2026-12-14T17:59:00Z", "FinishedAt": "2026-12-14T17:59:55Z"}
         })),
-        "shop-web-1" => Some(json!({
-            "Id": "def456", "Name": "/shop-web-1", "RestartCount": 0,
-            "Config": {"Labels": {"com.docker.compose.project": "shop"}},
+        "shop-db-1" | "aaa111" => Some(json!({
+            "Id": "aaa111", "Name": "/shop-db-1", "RestartCount": 1, "Image": format!("sha256:{}", "b".repeat(64)),
+            "Config": {"Image": "postgres:16.1", "Labels": {"com.docker.compose.project": "shop", "com.docker.compose.service": "db"}},
+            "Mounts": [{"Type": "volume", "Name": "shop_data", "Destination": "/var/lib/postgresql/data", "RW": true}],
+            "State": {"Status": "running", "ExitCode": 0, "OOMKilled": false, "Error": "",
+                      "StartedAt": "2026-12-14T16:00:00Z", "FinishedAt": "0001-01-01T00:00:00Z",
+                      "Health": {"Status": "healthy", "Log": []}}
+        })),
+        "shop-web-1" | "def456" => Some(json!({
+            "Id": "def456", "Name": "/shop-web-1", "RestartCount": 0, "Image": format!("sha256:{}", "a".repeat(64)),
+            "Config": {"Image": "registry.example.org/lab/site:1.0.0", "Labels": {"com.docker.compose.project": "shop", "com.docker.compose.service": "web"}},
+            "Mounts": [{"Type": "bind", "Source": "/srv/shop/site.conf", "Destination": "/etc/site.conf", "RW": false}],
             "State": {"Status": "running", "ExitCode": 0, "OOMKilled": false, "Error": "",
                       "StartedAt": "2026-12-14T16:00:00Z", "FinishedAt": "0001-01-01T00:00:00Z",
                       "Health": {"Status": "unhealthy", "Log": [{"Output": "curl: (7) Failed to connect"}]}}
@@ -93,13 +106,19 @@ async fn engine(State(asked): State<Asked>, uri: Uri) -> Response {
             Some(body) => axum::Json(body).into_response(),
             None => (StatusCode::NOT_FOUND, "no such container").into_response(),
         },
+        ["images", id, "json"] if id.ends_with(&"a".repeat(64)) => axum::Json(json!({
+            "Id": id, "RepoTags": ["registry.example.org/lab/site:1.0.0"],
+            "RepoDigests": [format!("mirror.example.org/site@sha256:{}", "e".repeat(64)),
+                            format!("registry.example.org/lab/site@sha256:{}", "d".repeat(64))]
+        }))
+        .into_response(),
         ["containers", _, "logs"] => framed_log().into_response(),
         ["events"] => events(uri.query().unwrap_or_default()).into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
-async fn serve() -> (Docker, Asked) {
+pub(crate) async fn serve() -> (Docker, Asked) {
     let asked: Asked = Arc::default();
     let app = axum::Router::new()
         .fallback(engine)
@@ -121,7 +140,16 @@ async fn containers_are_units_in_their_projects_and_only_read() {
         .iter()
         .map(|w| format!("{}/{}", w.scope, w.name))
         .collect();
-    assert_eq!(names, ["_/backup", "_/worker", "shop/shop-web-1"]);
+    assert_eq!(
+        names,
+        [
+            "_/backup",
+            "_/worker",
+            "shop/shop-db-1",
+            "shop/shop-web-1",
+            "shop/shop-web-run-1"
+        ]
+    );
     assert!(workloads.iter().all(|w| w.kind == WorkloadKind::Unit));
     assert!(workloads.iter().all(|w| !w.can(WorkloadVerb::Restart)));
     let backup = &workloads[0];
@@ -130,7 +158,7 @@ async fn containers_are_units_in_their_projects_and_only_read() {
         (0, 0),
         "a clean exit is wanted by no one"
     );
-    let web = &workloads[2];
+    let web = &workloads[3];
     assert_eq!((web.ready, web.desired), (0, 1), "unhealthy is not ready");
     let nodes = docker.nodes().await.unwrap();
     assert_eq!(nodes[0].version, "27.3.1");
