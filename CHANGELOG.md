@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A certificate whose renewal is planned and not late no longer reads "ends soon", however short its life.
 - **Breaking (Rust API):** `Providers` has the list `renewers`, `Certificates` has `renewals`, and `SecurityPart` has `renewals`.
 
+### Security
+
+- **A screen of an installed app is no longer shown to another person.** The answer an app gave one person was kept for its `refresh_seconds` and could be shown, in that time, to the next person who opened the same screen. It is now kept for whoever asked. Since 0.10.0; only apps that answer each person differently were affected.
+
 ## [0.14.0] - 2026-12-22
 
 ### Added
