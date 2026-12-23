@@ -4,14 +4,13 @@
 
 mod support;
 
-use paapeos_agent::exec::{Emulator, Executors, VmExecutor};
+use paapeos_agent::setup;
 use paapeos_core::api::pool::BundlePiece;
 use paapeos_core::pool::{
-    Connectivity, Digest, EnvVar, Isolation, NetworkAccess, TaskRequest, TaskSpec, TaskState,
-    VmSpec, BUNDLE_PIECE_MAX_BYTES,
+    Connectivity, Digest, EnvVar, Isolation, NetworkAccess, RunnerKind, TaskRequest, TaskSpec,
+    TaskState, VmSpec, BUNDLE_PIECE_MAX_BYTES,
 };
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 use support::{Lab, LabOptions, RealAgent};
 
@@ -75,8 +74,11 @@ async fn vm() {
         },
     )
     .await;
-    let emulator = Emulator::detect().await.expect("an emulator that answers");
-    let executors = Executors::new(vec![Arc::new(VmExecutor::new(emulator))]);
+    let executors = setup::executors(&[], true, Duration::from_secs(2)).await;
+    assert!(
+        executors.get(RunnerKind::VirtualMachine).is_some(),
+        "the machine offers virtual machines"
+    );
     let agent = RealAgent::join_as(&lab, "host", |agent| {
         agent.registration.runners = executors.runners();
         agent.executors = executors;
