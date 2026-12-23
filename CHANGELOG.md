@@ -9,12 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Games on the television** ([#120](https://github.com/Mpaape/paapeos/issues/120)): **Games** in the bar and a row on the home, with the games of your library and their covers, and the computers that stream with their state. Choosing a computer that is off wakes it where the television may, says each step, and opens the streaming application named with `paapeos tv pack --stream-app`. A game of the library opens its page on Android TV; a Samsung television says it does not open there. Covers come from `GET /api/v1/games/{service}/covers`. Not yet confirmed on a real television ([how to](docs/how-to/try-the-tv-prototype.md#games)).
+- **Video links on Android TV** ([#109](https://github.com/Mpaape/paapeos/issues/109)): with a `newpipe` service on the server, a video link is handed to that application; a Samsung television says links and videos are not available there ([how to](docs/how-to/open-videos-in-an-application.md)).
 - The Plex adapter lists the applications that can play (televisions, telephones, desktops) and can start a film or an episode on one of them, from where it was left ([#121](https://github.com/Mpaape/paapeos/issues/121)): it is the first adapter **Watch** works with. Not yet confirmed with a real server and player. The options `player_url` and `player_apps` say where players reach the server and which application to open ([the adapters reference](docs/reference/adapters.md#plex)).
 
 ### Changed
 
 - **The television application has a new home** ([#121](https://github.com/Mpaape/paapeos/issues/121)): the title to go on with presented large, and shelves of what was begun, what is new and each library, with the pictures of your media server. A bar on top leads to Home, each library by its own name, Search and More (Apps, Activity, System, Diagnosis). A series is one page with its seasons and episodes, what was watched of them and the episode that comes next. A server without the new answers keeps the home of before.
 - The television package no longer holds covers or a private catalogue: the `tv-artwork` and `tv-libraries` blocks in the page are not read any more. Pictures come from the server.
+
+### Fixed
+
+- The Android TV application passes the media address and the application id it was packed with to its page: the diagnosis page no longer reads them as not asked.
 
 ## [0.14.0] - 2026-12-22
 
@@ -245,7 +251,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.11.0] - 2026-12-17
 
 ### Added
-
 
 - **Settings, changed from paapeOS itself** ([ADR 30](docs/adr/0030-settings.md), [how-to](docs/how-to/change-settings-from-paapeos.md)): services, the DNS servers and names, the default language and theme, the shell, and the sections' order and visibility are changed on the screens, with `paapeos settings`, through the action catalog and MCP. `config.toml` stays the declared base and is never written: what is changed is a typed, versioned overlay kept in the `[state]` store, laid over the file and checked as `paaped --check` checks it, then applied at once (the registry, its adapters and every use case over them are built again and swapped in). Every value says where it comes from (default, file, changed here), and "Back to the file's value" forgets a change. A save is checked as a whole, compared with the version the caller read (`conflict` otherwise), audited as `settings.change` with the old and the new value, and the last 100 versions are kept to go back to.
 - What the overlay may not do: authentication, the listen address, the state path, `[http]`, the pool, apps, communications and the other keys listed in the configuration reference stay in the file. Moving a service that has a credential file needs that file given again; a credential file may only be the one the file already gives that service, or one inside the new `[settings] files_dir`; a `kubernetes` service given an address needs its own token file; no secret is ever taken, stored or shown. An agent's credential reads settings and changes them only when `[settings] agents` names it. Revoking the last way an operator has in is refused.

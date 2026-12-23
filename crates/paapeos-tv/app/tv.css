@@ -158,6 +158,7 @@ h1 { font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; }
 .item.computer.focus::before { background: #0a1220; }
 .cover.machine .art::after { left: 3.3rem; top: 5.7rem; }
 .cover.machine .art .name { display: none; }
+.cover.machine p.status { white-space: normal; }
 
 /* The seasons of a series. */
 .seasons { padding-bottom: 1.9rem; }

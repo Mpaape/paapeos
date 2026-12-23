@@ -517,19 +517,25 @@ pub fn told(computer: &str, step: &Step, woke: bool, tr: Tr) -> Told {
             )
             .to_owned(),
         ),
+        // These begin with the application's name, which may be "the
+        // streaming application".
         Step::Absent(app) => (
             ready,
-            tr(
-                "{app} is not installed on this television.",
-                "{app} não está instalado nesta televisão.",
-            )
-            .replace("{app}", app),
+            sentence(
+                &tr(
+                    "{app} is not installed on this television.",
+                    "{app} não está instalado nesta televisão.",
+                )
+                .replace("{app}", app),
+            ),
         ),
         Step::NotOpened(app, why) => (
             ready,
-            tr("{app} did not open: {why}", "{app} não abriu: {why}")
-                .replace("{app}", app)
-                .replace("{why}", why),
+            sentence(
+                &tr("{app} did not open: {why}", "{app} não abriu: {why}")
+                    .replace("{app}", app)
+                    .replace("{why}", why),
+            ),
         ),
     };
     Told {
@@ -542,6 +548,14 @@ pub fn told(computer: &str, step: &Step, woke: bool, tr: Tr) -> Told {
             tr("Return stays in paapeOS", "Voltar fica no paapeOS").to_owned()
         },
     }
+}
+
+/// The words with their first letter large.
+fn sentence(words: &str) -> String {
+    let mut letters = words.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
 }
 
 /// What became of a wake-up, so far.
@@ -906,6 +920,10 @@ mod tests {
         assert_eq!(
             say(&Step::NotOpened("Player".into(), "refused".into()), false).1,
             "Player did not open: refused"
+        );
+        assert_eq!(
+            say(&Step::Absent("the application".into()), false).1,
+            "The application is not installed on this television."
         );
         assert!(!Step::Waking.is_last() && !Step::Opening(String::new()).is_last());
         assert!(Step::NoApplication.is_last());

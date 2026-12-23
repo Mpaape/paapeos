@@ -45,6 +45,7 @@ crate documentation.
 - [Build a client app](how-to/build-a-client-app.md) for Android, desktop, Windows or Linux ([português](how-to/build-a-client-app.pt-BR.md))
 - [Run paapeOS as a desktop application](how-to/run-the-desktop-client.md) on Linux, Windows and macOS: the shell in its own window, signed in by approval, services in windows of their own
 - [Try the television prototype](how-to/try-the-tv-prototype.md): build, open in a browser, pack, sign and install on a Samsung television
+- [Open videos in an application](how-to/open-videos-in-an-application.md): hand video links to an application on the person's device
 - [Set up personal sections](how-to/set-up-personal-sections.md): finance, health, library and news, with who may see them
 - [Open the household to its people](how-to/open-the-household-to-its-people.md): each member's own messages, photos and decks, the house and the games, with buttons
 - [Set up e-mail, push and webhooks](how-to/set-up-communications.md): routes, quiet hours, digests, dead and uncertain deliveries
