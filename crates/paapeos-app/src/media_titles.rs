@@ -20,13 +20,13 @@ const SHELF: usize = 20;
 /// How many pictures are asked in one request.
 pub const PICTURES_AT_MOST: usize = 24;
 /// How many of them are read at the same time.
-const PICTURES_AT_ONCE: usize = 6;
+pub(crate) const PICTURES_AT_ONCE: usize = 6;
 /// How many pictures are kept, and for how long.
 const KEPT: usize = 200;
 const KEPT_FOR: Duration = Duration::from_secs(3600);
 
 /// Source, item, kind and width.
-type Key = (String, String, PictureKind, u32);
+pub(crate) type Key = (String, String, PictureKind, u32);
 
 /// The pictures read last, so that a screen drawn again does not ask the
 /// media server again. Whoever reads it was admitted to the source first.
@@ -79,7 +79,10 @@ struct Part {
 
 impl Service {
     /// One call to a media source, within the time limit.
-    async fn timed<T>(&self, call: impl Future<Output = ProviderResult<T>>) -> ProviderResult<T> {
+    pub(crate) async fn timed<T>(
+        &self,
+        call: impl Future<Output = ProviderResult<T>>,
+    ) -> ProviderResult<T> {
         tokio::time::timeout(self.limit, call)
             .await
             .unwrap_or_else(|_| {
@@ -260,7 +263,9 @@ impl Service {
         self.kept_picture(provider, source, item, kind, width).await
     }
 
-    /// Up to [`PICTURES_AT_MOST`] pictures of one kind and width.
+    /// Up to [`PICTURES_AT_MOST`] pictures of one kind and width, of a
+    /// catalogue's titles or of those a request manager found or was asked
+    /// for (each named as [`paapeos_core::media_requests::Wanted`] is).
     ///
     /// # Errors
     ///
@@ -275,7 +280,6 @@ impl Service {
         width: u32,
     ) -> ProviderResult<Pictures> {
         self.allowed(asker)?;
-        let provider = self.catalog_source(source)?;
         offered(width)?;
         if items.len() > PICTURES_AT_MOST {
             return Err(ProviderError::Unsupported(format!(
@@ -288,14 +292,22 @@ impl Service {
                 wanted.push(item);
             }
         }
-        let read = bounded(
-            wanted.into_iter().map(|item| async move {
-                let picture = self.kept_picture(provider, source, item, kind, width).await;
-                (item.clone(), picture)
-            }),
-            PICTURES_AT_ONCE,
-        )
-        .await;
+        let read = match self.catalog_source(source) {
+            Ok(provider) => {
+                bounded(
+                    wanted.into_iter().map(|item| async move {
+                        let picture = self.kept_picture(provider, source, item, kind, width);
+                        (item.clone(), picture.await)
+                    }),
+                    PICTURES_AT_ONCE,
+                )
+                .await
+            }
+            Err(unknown) => self
+                .wanted_pictures(asker, source, &wanted, kind, width)
+                .await
+                .ok_or(unknown)?,
+        };
         let mut answer = Pictures::default();
         let mut unanswered = None;
         for (item, picture) in read {
@@ -324,12 +336,21 @@ impl Service {
         width: u32,
     ) -> ProviderResult<Picture> {
         let key = (source.to_owned(), item.to_owned(), kind, width);
+        self.kept(key, provider.catalog_picture(item, kind, width))
+            .await
+    }
+
+    /// The picture kept under `key`, or what `read` answers, then kept. Only
+    /// after admission to it: the cache does not know who asks.
+    pub(crate) async fn kept(
+        &self,
+        key: Key,
+        read: impl Future<Output = ProviderResult<Picture>>,
+    ) -> ProviderResult<Picture> {
         if let Some(picture) = self.pictures.get(&key) {
             return Ok(picture);
         }
-        let mut picture = self
-            .timed(provider.catalog_picture(item, kind, width))
-            .await?;
+        let mut picture = self.timed(read).await?;
         // Held here too, whatever an adapter lets through.
         picture.content_type = picture_type(&picture.content_type)
             .filter(|_| picture.bytes.len() <= PICTURE_MAX)
@@ -340,7 +361,7 @@ impl Service {
     }
 }
 
-fn offered(width: u32) -> ProviderResult<()> {
+pub(crate) fn offered(width: u32) -> ProviderResult<()> {
     if PICTURE_WIDTHS.contains(&width) {
         Ok(())
     } else {

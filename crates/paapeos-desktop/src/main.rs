@@ -18,6 +18,7 @@ mod outside;
 use clap::Parser;
 use paapeos_desktop::config::{Command, Options, Settings};
 use paapeos_desktop::install::{self, Places, System};
+use paapeos_desktop::signin::{self, SignedOut};
 use paapeos_desktop::vault::{Keeper, SystemVault};
 use std::process::ExitCode;
 
@@ -87,31 +88,18 @@ fn sign_out(settings: &Settings) -> Result<(), String> {
         .client_config(&url)
         .map_err(|error| error.to_string())?;
     let keeper = Keeper::new(Box::new(SystemVault));
-    let server = config.base().as_str().to_string();
-    let Some(credential) = keeper.load(&server) else {
-        println!("this device holds no credential for {server}");
-        return Ok(());
-    };
+    let server = config.base().as_str();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|error| error.to_string())?;
-    let revoked = runtime.block_on(async {
-        let client = paapeos_client::Client::new(config.with_token(credential))?;
-        let list = client.sessions().await?;
-        let paapeos_core::Section::Ready(sessions) = list.sessions else {
-            return Ok(false);
-        };
-        match sessions.iter().find(|session| session.current) {
-            Some(own) => client.revoke_session(&own.id).await.map(|_| true),
-            None => Ok(false),
+    match runtime.block_on(signin::sign_out(&config, &keeper)) {
+        None => println!("this device holds no credential for {server}"),
+        Some(SignedOut::Ended) => println!("revoked on {server} and forgotten here"),
+        Some(SignedOut::Unlisted) => {
+            println!("forgotten here; revoke it under Devices if it is still listed");
         }
-    });
-    keeper.forget(&server);
-    match revoked {
-        Ok(true) => println!("revoked on {server} and forgotten here"),
-        Ok(false) => println!("forgotten here; revoke it under Devices if it is still listed"),
-        Err(error) => println!(
+        Some(SignedOut::Untold(error)) => println!(
             "forgotten here; the server could not be told ({error}): revoke it under Devices"
         ),
     }

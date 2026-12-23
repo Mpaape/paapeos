@@ -29,6 +29,7 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::json;
 use std::convert::Infallible;
+use std::sync::Arc;
 use std::time::Duration;
 
 type Answer = Result<Response, Response>;
@@ -80,6 +81,14 @@ fn apps(state: &Shared) -> Result<&Apps, Response> {
         .service
         .installed_apps()
         .map(|apps| &**apps)
+        .ok_or_else(|| off("apps"))
+}
+
+/// The installed apps, for `caller` to change them (ADR 49).
+fn changed_by(state: &Shared, caller: &Caller) -> Result<Arc<Apps>, Response> {
+    state
+        .service
+        .apps_changed_by(&caller.asker())
         .ok_or_else(|| off("apps"))
 }
 
@@ -267,7 +276,7 @@ pub(crate) async fn install(
 ) -> Answer {
     let actor = person(&caller, &headers)?;
     let request: InstallRequest = body(&bytes)?;
-    let installed = apps(&state)?
+    let installed = changed_by(&state, &caller)?
         .install(&actor, request)
         .await
         .map_err(failure)?;
@@ -284,7 +293,7 @@ pub(crate) async fn update(
 ) -> Answer {
     let actor = person(&caller, &headers)?;
     let request: UpdateRequest = body(&bytes)?;
-    apps(&state)?
+    changed_by(&state, &caller)?
         .update(&actor, &id, request)
         .await
         .map(ok)
@@ -299,7 +308,10 @@ pub(crate) async fn remove(
     Path(id): Path<String>,
 ) -> Answer {
     let actor = person(&caller, &headers)?;
-    apps(&state)?.remove(&actor, &id).await.map_err(failure)?;
+    changed_by(&state, &caller)?
+        .remove(&actor, &id)
+        .await
+        .map_err(failure)?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -311,7 +323,7 @@ async fn set_enabled(
     enabled: bool,
 ) -> Answer {
     let actor = person(caller, headers)?;
-    apps(state)?
+    changed_by(state, caller)?
         .set_enabled(&actor, id, enabled)
         .await
         .map(ok)

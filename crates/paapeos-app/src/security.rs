@@ -7,7 +7,7 @@ pub mod certificates;
 use crate::access::Decision;
 use crate::network::clipped;
 use crate::{ActionError, Admission, Cached, Service};
-use paapeos_core::exposure::certs::{judge, Authority, IssuerKind, Served};
+use paapeos_core::exposure::certs::{judge, Authority, IssuerKind, ProfileSigner, Served};
 use paapeos_core::exposure::enforce::{
     ApplyAnswer, ApplyOutcome, ApplyRequest, Plan, ReachEnforcer, Refusal, Target,
 };
@@ -43,6 +43,9 @@ pub struct SecurityPart {
     pub settings: Settings,
     /// Checks what an address serves.
     pub served: Option<Arc<dyn paapeos_core::exposure::certs::ServedCheck>>,
+    /// Signs the profile for iPhone, iPad and Mac, when a certificate is
+    /// configured for it.
+    pub profile_signer: Option<Arc<dyn ProfileSigner>>,
     /// Asks a page once.
     pub prober: Option<Arc<dyn paapeos_core::exposure::reach::PageProber>>,
     /// Keeps declarations.
@@ -68,6 +71,7 @@ impl Default for SecurityPart {
         SecurityPart {
             settings: Settings::default(),
             served: None,
+            profile_signer: None,
             prober: None,
             store: None,
             own_url: None,
@@ -97,6 +101,7 @@ impl SecurityPart {
         SecurityPart {
             settings: self.settings.clone(),
             served: self.served.clone(),
+            profile_signer: self.profile_signer.clone(),
             prober: self.prober.clone(),
             store: self.store.clone(),
             own_url: self.own_url.clone(),
@@ -306,6 +311,16 @@ impl Service {
         certificates.constraint = authority
             .as_ref()
             .map(|a| judge(a.constraints.as_ref(), &self.security.settings.house()));
+        // Whether it can sign is known by signing: what a device is given
+        // is signed again, with the files as they are then.
+        certificates.profile = crate::section(
+            self.security
+                .profile_signer
+                .as_ref()
+                .map(|signer| async { Ok(signer.sign(&[], time::now_unix()).await?.by) }),
+            self.limit,
+        )
+        .await;
         certificates.authority = authority;
         certificates
     }
@@ -412,6 +427,21 @@ impl Service {
     /// serve it cost one cached read.
     pub async fn house_authority(&self) -> Option<Authority> {
         self.issuers().await.authority.clone()
+    }
+
+    /// `profile` as a device downloads it: signed when a certificate is
+    /// configured for it, and as it is without one or when signing fails.
+    pub async fn signed_profile(&self, profile: String) -> Vec<u8> {
+        let Some(signer) = &self.security.profile_signer else {
+            return profile.into_bytes();
+        };
+        match signer.sign(profile.as_bytes(), time::now_unix()).await {
+            Ok(signed) => signed.bytes,
+            Err(error) => {
+                tracing::warn!(%error, "the profile is served unsigned");
+                profile.into_bytes()
+            }
+        }
     }
 
     /// Whether `caller` may change the reach of the service `id`: an

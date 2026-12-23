@@ -5,7 +5,7 @@
 use crate::icons::icon;
 use crate::routes::target_path;
 use crate::views::{
-    hue_class, layout, meter, monogram, page_head, sparkline, still, usage_bar, Ctx,
+    asked, hue_class, layout, meter, monogram, page_head, sparkline, still, usage_bar, Ctx,
 };
 use axum::extract::Query;
 use axum::http::Uri;
@@ -177,6 +177,7 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> H
                 form method="post" action=(COMMAND_PATH) class="inline" {
                     input type="hidden" name="csrf" value=(csrf);
                     input type="hidden" name="command" value=(json);
+                    (back(command))
                     button type="submit" class="button small" aria-label=[accessible] { (label) }
                 }
             }
@@ -201,6 +202,7 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> H
                         form method="post" action=(COMMAND_PATH) {
                             input type="hidden" name="csrf" value=(csrf);
                             input type="hidden" name="command" value=(json);
+                            (back(command))
                             button type="submit" class=(if confirm.danger { "button danger" } else { "button primary" }) {
                                 (confirm.yes)
                             }
@@ -208,6 +210,17 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> H
                     }
                 }
             }
+        }
+    }
+}
+
+/// Where a call that names no place comes back to: the page its form is
+/// on.
+fn back(command: &Command) -> Html {
+    let path = asked().path;
+    html! {
+        @if matches!(command, Command::Call { then: None, .. }) && !path.is_empty() {
+            input type="hidden" name="_back" value=(path);
         }
     }
 }
@@ -641,6 +654,7 @@ fn form(
                 }
                 input type="hidden" name="csrf" value=(csrf);
                 input type="hidden" name="command" value=(json);
+                (back(command))
                 (field_groups(fields))
                 div class="form-actions" {
                     button type="submit" class="button primary" { (submit) }

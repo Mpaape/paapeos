@@ -137,6 +137,47 @@ pub(crate) async fn api_ui(
     Json(state.service.screen(module, &texts).await).into_response()
 }
 
+/// What [`api_qr`] draws.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QrText {
+    text: String,
+}
+
+/// The longest body [`api_qr`] reads.
+const QR_BODY_MAX: usize = 2048;
+
+/// `POST /api/v1/qr`: the QR code of a text, for a front end that shows a
+/// secret to a camera. The text is drawn and forgotten: nothing is logged,
+/// audited or kept, and no cache keeps the answer.
+pub(crate) async fn api_qr(
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    if let Err(response) = crate::controllers::pool::person(&caller, &headers) {
+        return response;
+    }
+    let refused = |status: StatusCode, why: &str| {
+        (status, Json(serde_json::json!({ "error": why }))).into_response()
+    };
+    if body.len() > QR_BODY_MAX {
+        return refused(StatusCode::PAYLOAD_TOO_LARGE, "at most 2 KiB");
+    }
+    // The problem is not repeated: it could quote the secret.
+    let Ok(asked) = serde_json::from_slice::<QrText>(&body) else {
+        return refused(StatusCode::BAD_REQUEST, "expected {\"text\": \"…\"}");
+    };
+    let Some((side, path)) = crate::qr::squares(&asked.text) else {
+        return refused(StatusCode::PAYLOAD_TOO_LARGE, "too long for a code");
+    };
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(serde_json::json!({ "side": side, "path": path })),
+    )
+        .into_response()
+}
+
 /// `POST /api/v1/ui/open`: the screen of a place a screen leads to (a
 /// [`Target`](paapeos_core::presentation::ui::Target) of a card or a
 /// cell), sent back as the screen carried it, so a front end needs no
@@ -265,6 +306,7 @@ pub(crate) struct ContextQuery {
 /// Everything an agent needs to work on this lab, as one Markdown document.
 pub(crate) async fn api_context(
     State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
     Query(query): Query<ContextQuery>,
 ) -> Response {
     (
@@ -272,7 +314,9 @@ pub(crate) async fn api_context(
             (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        state.context_document(query.detail).await,
+        state
+            .context_document(caller.principal.as_ref(), query.detail)
+            .await,
     )
         .into_response()
 }

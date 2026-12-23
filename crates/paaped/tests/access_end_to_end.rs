@@ -171,7 +171,7 @@ impl House {
             tag,
             LabOptions {
                 extra: format!(
-                    "[settings]\nfiles_dir = {files}\n\n\
+                    "[settings]\nfiles_dir = {files}\nagents = [\"helper\"]\n\n\
                      [app_platform]\nenabled = true\nallowed_hosts = [\"{}\", \"{}\"]\n\n\
                      [[sections]]\nid = \"family\"\nicon = \"book\"\norder = 35\n\
                      audience = \"member\"\n\
@@ -528,6 +528,75 @@ async fn an_agent_sees_its_owners_app_only_where_the_rule_says_agents() {
     house.unedited();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_that_changes_settings_neither_touches_nor_reads_what_is_hidden() {
+    let house = House::start("access-helper", "viewer").await;
+    let lab = &house.lab;
+    let agent = json!({ "name": "helper", "kind": "agent", "role": "operator" });
+    let path = "api/v1/credentials";
+    let (status, issued) = call(lab, Method::POST, path, OPERATOR_TOKEN, Some(agent)).await;
+    assert_eq!(status, 201, "{issued}");
+    let issued: Value = serde_json::from_str(&issued).unwrap();
+    let agent = issued["token"].as_str().unwrap();
+
+    // Hidden or never there: one answer, and nothing happens.
+    let now = version(lab).await;
+    let app = "diary-ana-app";
+    for (action, id, arguments) in [
+        ("app_remove", app, json!({ "id": app })),
+        ("app_disable", app, json!({ "id": app })),
+        (
+            "settings_service_remove",
+            DIARY,
+            json!({ "id": DIARY, "version": now }),
+        ),
+        (
+            "access_set",
+            app,
+            json!({ "kind": "app", "id": app, "agents": true, "version": now }),
+        ),
+    ] {
+        let absent: Value =
+            serde_json::from_str(&arguments.to_string().replace(id, ABSENT)).unwrap();
+        let (status, hidden) = act_as(lab, action, agent, arguments, false).await;
+        let (absent_status, absent) = act_as(lab, action, agent, absent, false).await;
+        assert_eq!((status, absent_status), (404, 404), "{action}: {hidden}");
+        for said in ["kind", "message", "needs", "hint"] {
+            let hidden = hidden[said].to_string().replace(id, ABSENT);
+            assert_eq!(hidden, absent[said].to_string(), "{action}");
+        }
+    }
+    let path = format!("api/v1/apps/installed/{app}");
+    let (status, answer) = call(lab, Method::DELETE, &path, agent, None).await;
+    assert_eq!(status, 404, "{answer}");
+    let (status, still) = get_as(lab, &path, &house.ana).await;
+    assert_eq!(status, 200, "{still}");
+    assert_eq!(version(lab).await, now);
+
+    // The rule it makes for a service of ana's is read by an operator in
+    // person; the program reads that a rule changed, and that it did it.
+    let atlas = json!({
+        "id": "atlas", "adapter": "web", "url": format!("http://{}/atlas", house.upstream),
+        "private_to": "ana", "version": now,
+    });
+    for dry_run in [true, false] {
+        let (status, answer) =
+            act_as(lab, "settings_service_set", agent, atlas.clone(), dry_run).await;
+        assert_eq!(status, 200, "{answer}");
+        let answer = answer.to_string();
+        assert!(answer.contains("\"key\":\"access\""), "{answer}");
+        assert!(!answer.contains("access.services"), "{answer}");
+    }
+    let rule = "access.services.atlas: ";
+    let (_, whole) = get_as(lab, "api/v1/audit?actor=helper", OPERATOR_TOKEN).await;
+    assert!(whole.contains(rule) && whole.contains("ana"), "{whole}");
+    let (status, own) = get_as(lab, "api/v1/audit?limit=1000", agent).await;
+    assert_eq!(status, 200, "{own}");
+    assert!(own.contains("\"target\":\"access\""), "{own}");
+    assert!(!own.contains("access."), "{own}");
+    house.unedited();
+}
+
 /// Lets a program in as `<person>/tv`, the way the person does it: from
 /// their own browser, on the page that shows the code.
 async fn television(lab: &Lab, person: &str) -> String {
@@ -570,13 +639,34 @@ async fn a_television_plays_what_its_person_is_granted_until_it_is_taken_away() 
         assert!(items.contains("A Film"), "{items}");
     }
     let mut film = playing(lab, &ana).await;
+    let (status, ticket) = play(lab, &bo).await;
+    assert_eq!(status, 200, "{ticket}");
+
+    // ---- Changes that are not about it: both go on.
+    for theme in ["cyberpunk", "auto"] {
+        set(lab, "settings_interface_set", json!({ "theme": theme })).await;
+        let part = reqwest::Client::new()
+            .get(format!("{}{}", lab.url(), ticket["path"].as_str().unwrap()))
+            .header(header::COOKIE, ticket["cookie"].as_str().unwrap())
+            .header(header::RANGE, "bytes=1000-1999")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(part.status().as_u16(), 206);
+        assert_eq!(part.bytes().await.unwrap().len(), 1000);
+    }
+    // Past anything that was sent before the changes.
+    let mut read = 0;
+    while read < FILM_BYTES / 8 {
+        let bytes = film.chunk().await.unwrap().expect("the film goes on");
+        read += bytes.len() as u64;
+    }
 
     // ---- Taken from ana alone.
     let granted = version(lab).await;
     grant(lab, "service", CINEMA, "ana", "none").await;
     assert_eq!(catalog(lab, &ana).await, Vec::<String>::new());
     assert_eq!(play(lab, &ana).await.0, 404);
-    let mut read = 0;
     let ended = tokio::time::timeout(Duration::from_secs(60), async {
         loop {
             match film.chunk().await {
