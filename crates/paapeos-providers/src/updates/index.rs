@@ -17,12 +17,13 @@
 use super::oci::hex;
 use crate::http::{capped_body, describe, trust_extra_cas, HttpSettings};
 use crate::releases::{own_repository, source_of};
-use paapeos_core::pool::{valid_version, Releases};
+use paapeos_core::pool::Releases;
 use paapeos_core::ports::ProviderError;
 use paapeos_core::updates::index::{is_index_address, Index, INDEX_MAX_BYTES, PROJECT};
 use paapeos_core::updates::{
     FileAt, IndexFailure, IndexPlace, Indexes, ReadIndex, Trust, UpdatesSettings,
 };
+use paapeos_provenance::Tag;
 use reqwest::{redirect, Response, Url};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -160,12 +161,17 @@ impl HttpIndexes {
             ));
         }
         let release = index.release.as_deref().unwrap_or_default();
-        let Some(version) = release.strip_prefix('v').filter(|v| valid_version(v)) else {
-            return refused(format!(
-                "the project's index names the release \"{release}\", which is not v<version>: no signature can be checked"
-            ));
+        let checked = match Tag::parse(release) {
+            Some(Tag::Release(version)) => self.releases.checked(&version).await,
+            // One program alone: its release carries the whole index too.
+            Some(Tag::Program { .. }) => self.releases.checked_program(release).await,
+            None => {
+                return refused(format!(
+                    "the project's index names the release \"{release}\", which is not v<version>: no signature can be checked"
+                ))
+            }
         };
-        let checked = match self.releases.checked(version).await {
+        let checked = match checked {
             Ok(checked) => checked,
             Err(error) => {
                 return refused(format!(

@@ -102,6 +102,21 @@ agent their own things without asking one.
 The Programs page (`/credentials`) offers only what the person may issue and
 is linked from the navigation, since members open no Settings.
 
+## Somebody known only through single sign-on
+
+A person of the roster leaves when the house says so, and their credentials
+end then. Somebody the server knows only from a sign-in with the identity
+provider leaves at the provider, which paapeOS is not told: a credential they
+issued would outlive them. So it lasts at most 30 days from its issue,
+whatever was asked, and each of their sign-ins extends the live ones to 30
+days from then, never past what was asked. One that has ended is not revived,
+and one above the role the provider now gives them is left to end. The record
+keeps fingerprints of the provider and of the subject, not the name, so
+another provider's person of the same name extends nothing. A credential
+issued by such a credential rests on the same person. Extensions are audited
+as `credential.renew`. People of the roster, API tokens and credentials
+issued before this are unchanged.
+
 What follows: a member can take a name no one holds, as an operator could
 before, and the name is in the audit log with its issuer's beside it in the
 credential. A name of a token or of a person of the roster is still refused.

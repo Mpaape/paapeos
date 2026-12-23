@@ -1145,7 +1145,12 @@ async fn credential_tool(
             let by_person = caller.kind == Some(paapeos_core::credentials::ActorKind::Person);
             within(
                 context,
-                state.auth.issue_credential(principal, by_person, request),
+                state.auth.issue_credential(
+                    principal,
+                    by_person,
+                    caller.session.as_deref(),
+                    request,
+                ),
             )
             .await
             .map(|issued| serde_json::to_value(issued).unwrap_or_default())

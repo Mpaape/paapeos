@@ -39,8 +39,9 @@ operators once `[updates] enabled = true` (a declared section with the id
 operator's **Look now** asks the sources at once.
 
 The images come from every `[[services]]` of adapter `kubernetes`. A
-machine's packages come from its agent (Debian, Ubuntu, Alpine, Rocky,
-AlmaLinux), read when the agent starts.
+machine's packages come from its agent, which reads the databases of dpkg and
+apk (Debian, Ubuntu, Alpine and their derivatives) when it starts working,
+when they change and once a day.
 
 A registry that needs credentials, or speaks plain HTTP on your network:
 

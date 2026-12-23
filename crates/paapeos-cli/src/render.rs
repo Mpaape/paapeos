@@ -98,6 +98,7 @@ pub fn opens(target: &Target) -> bool {
             | Target::StudyDeck { .. }
             | Target::StudyReview { .. }
             | Target::GameLibrary { .. }
+            | Target::Programs
     )
 }
 

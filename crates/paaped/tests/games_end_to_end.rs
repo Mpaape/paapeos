@@ -410,4 +410,22 @@ async fn covers(lab: &Lab) {
         let (status, body) = get_as(lab, &path, VIEWER_TOKEN).await;
         assert_eq!(status, expected, "{why}: {body}");
     }
+
+    // Several at once, as text: a television's way. One with no cover is
+    // missing; one that could not be read is in neither list.
+    let (status, group) = get_as(lab, "api/v1/games/romm/covers?ids=3,4,5", VIEWER_TOKEN).await;
+    assert_eq!(status, 200, "{group}");
+    let group: serde_json::Value = serde_json::from_str(&group).unwrap();
+    assert_eq!(group["pictures"].as_array().unwrap().len(), 1, "{group}");
+    assert_eq!(group["pictures"][0]["item"], "3", "{group}");
+    assert_eq!(group["pictures"][0]["type"], "image/png", "{group}");
+    assert_eq!(group["missing"], json!(["4"]), "{group}");
+    let many = ["3"; 25].join(",");
+    for ids in ["three", many.as_str()] {
+        let path = format!("api/v1/games/romm/covers?ids={ids}");
+        let (status, body) = get_as(lab, &path, VIEWER_TOKEN).await;
+        assert_eq!(status, 422, "{body}");
+    }
+    let (status, body) = get_as(lab, "api/v1/games/romm/covers?ids=3", MEMBER_TOKEN).await;
+    assert_eq!(status, 404, "{body}");
 }

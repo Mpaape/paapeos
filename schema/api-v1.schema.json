@@ -3068,6 +3068,19 @@
           "type": "object"
         },
         {
+          "description": "Get the applications: the programs the server keeps for the house's\ndevices, the one for the reader's own first (ADR 59).",
+          "properties": {
+            "kind": {
+              "const": "programs",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
           "description": "One service's reach in detail: what is declared, what is observed,\neach finding with its correction (ADR 33).",
           "properties": {
             "kind": {

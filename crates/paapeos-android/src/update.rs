@@ -81,16 +81,18 @@ impl Kept {
     }
 }
 
-/// This client's own version.
+/// This client's own version: the one `packaging/android/build.sh` was given,
+/// since a client released alone is ahead of the rest, else Cargo's.
 ///
 /// # Panics
 ///
-/// Never: Cargo accepts only a semantic version.
+/// Never in a package: `build.gradle` refuses a version that is not one.
 #[must_use]
 pub fn own_version() -> Version {
-    env!("CARGO_PKG_VERSION")
+    option_env!("PAAPEOS_ANDROID_VERSION")
+        .unwrap_or(env!("CARGO_PKG_VERSION"))
         .parse()
-        .expect("Cargo's version is a semantic version")
+        .expect("the version this was built as is a semantic version")
 }
 
 /// What the packages for this device's processor are called in an index.

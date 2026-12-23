@@ -250,6 +250,7 @@ pub const ROUTES: &[Entry] = &[
         "devices list",
         Tui::Gap("a list to act on once; paapeos devices"),
     ),
+    entry("GET", "/get", "updates programs", Tui::Gap(PROGRAMS)),
     entry(
         "POST",
         "/sessions/revoke",
@@ -313,6 +314,12 @@ pub const ROUTES: &[Entry] = &[
     entry(
         "POST",
         "/device/enrol",
+        "--",
+        Tui::Gap("open the invitation on the new device"),
+    ),
+    entry(
+        "POST",
+        "/device/enrol/app",
         "--",
         Tui::Gap("open the invitation on the new device"),
     ),
@@ -768,6 +775,12 @@ pub const ROUTES: &[Entry] = &[
         "/api/v1/games/{service}/{id}/cover",
         "--",
         Tui::Gap("a terminal draws no images; the games screens of a browser do"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/games/{service}/covers",
+        "--",
+        Tui::Gap("a terminal draws no images; a television asks for them in groups"),
     ),
     entry("GET", "/api/v1/projects", "projects", Tui::Module("projects")),
     entry("GET", "/api/v1/projects/ui", "projects", Tui::Module("projects")),

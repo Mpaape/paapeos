@@ -21,6 +21,20 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- What opens an address, so that the bridge can tell whether
+             anything on this television does. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="http" />
+        </intent>
+        <!-- The video applications a video link is handed to (ADR 54), by
+             their package: the same names as in MainActivity. -->
+        <package android:name="org.schabi.newpipe" />
+        <package android:name="net.newpipe.app" />
     </queries>
     <application
         android:label="paapeOS"
@@ -40,6 +54,7 @@
             <meta-data android:name="paapeos.server" android:value="__SERVER__" />
             <meta-data android:name="paapeos.probe_media" android:value="__PROBE_MEDIA__" />
             <meta-data android:name="paapeos.probe_app" android:value="__PROBE_APP__" />
+            <meta-data android:name="paapeos.stream_app" android:value="__STREAM_APP__" />
         </activity>
         <activity
             android:name=".PlayerActivity"

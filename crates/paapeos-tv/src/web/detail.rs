@@ -132,7 +132,7 @@ async fn load(shown: u32, server: String, page: (String, String), credential: Op
     let next = detail.next.as_ref().map(|next| next.id.as_str());
     let row = match ask(&server, source, &season, credential).await {
         Ok(answer) => catalog::episodes(&answer, source, next, tr),
-        Err(failure) => message("", &failure.words().0, None, true),
+        Err(failure) => message("", &super::failure::line("title", &failure), None, true),
     };
     // Another season was chosen meanwhile, and has its own answer.
     if chosen(&page).as_ref() == Some(&season) {
@@ -165,10 +165,7 @@ fn refused(shown: u32, server: &str, failure: &net::Failure) {
             return true;
         }
         if !app.stays() {
-            let (text, detail) = failure.words();
-            let title = app.title.clone();
-            app.arrived(vec![message(&title, &text, detail, true)]);
-            app.say("");
+            super::failure::screen(app, failure);
         }
         false
     });
@@ -225,7 +222,7 @@ pub(super) fn turn(source: String, season: String) {
             }
             let row = match answer {
                 Ok(answer) => catalog::episodes(&answer, &source, None, tr),
-                Err(failure) => message("", &failure.words().0, None, true),
+                Err(failure) => message("", &super::failure::line("title", &failure), None, true),
             };
             let Some(at) = seasons(&app.bands) else {
                 return;

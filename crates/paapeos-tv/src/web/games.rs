@@ -1,23 +1,483 @@
-//! The games of the house. Not in this build yet: the bar offers no way here,
-//! and the home has no row of them.
-use super::{message, tr, App, Ask};
+//! The games of the house in the television: the place, the row of the home
+//! screen and what choosing a thing there does. The rules are
+//! [`crate::games`].
+use super::{js, message, net, probe, sign_out, tr, watch, with, App, Ask};
 use crate::draw::Band;
+use crate::games::{self as rules, Begin, Computer, Device, Step, Title, Wake};
+use crate::nav::Entry;
+use crate::page::{Item, Leads, Part, Row, Shape};
+use js_sys::{Array, Function, Reflect};
+use paapeos_core::api::actions::Operation;
+use paapeos_core::gaming::ComputersView;
+use paapeos_core::presentation::ui::Screen;
+use paapeos_core::service::{Capability, ServiceStatus};
+use std::cell::Cell;
+use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen_futures::spawn_local;
+
+thread_local! {
+    /// The server has games, or computers to play on, for this account.
+    static ANSWERS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Milliseconds between two looks at a wake-up.
+const LOOK_MS: i32 = 2_000;
+
+/// Looks in a row the server may leave unanswered before the wait is over.
+const UNANSWERED: u32 = 5;
+
+/// The operation a Samsung television opens an application on something with.
+const OPEN_ON: &str = "http://samsung.com/appcontrol/operation/eden_resume";
 
 /// Whether the bar of places offers the entry.
-pub(super) const OFFERED: bool = false;
+pub(super) fn offered() -> bool {
+    ANSWERS.get()
+}
+
+/// Another account may be shown other games.
+pub(super) fn forget() {
+    ANSWERS.set(false);
+}
+
+fn device() -> Device {
+    if js::global(&["tizen", "application"]).is_some() {
+        Device::Tizen
+    } else if js::android_bridge().is_some() {
+        Device::Android
+    } else {
+        Device::Browser
+    }
+}
+
+fn current(shown: u32) -> bool {
+    with(|app| app.shown == shown).unwrap_or(false)
+}
+
+fn no_server(app: &mut App) {
+    let words = tr("No server is set.", "Servidor não configurado.");
+    app.put(vec![message("", words, None, true)], true, true);
+}
 
 /// Draws the place.
 pub(super) fn show(app: &mut App) -> Option<Ask> {
     app.title = tr("Games", "Jogos").to_owned();
-    let words = tr(
-        "This is not in this version yet.",
-        "Isto ainda não está nesta versão.",
-    );
-    app.put(vec![message("", words, None, false)], true, true);
-    None
+    let Some(server) = app.settings.server.clone() else {
+        no_server(app);
+        return None;
+    };
+    if !app.recall() {
+        app.wait(tr("Asking the server…", "Consultando o servidor…"));
+    }
+    let credential = app.settings.credential.clone();
+    Some(Ask::Work(Box::pin(load(app.shown, server, credential))))
+}
+
+/// One of the server's games screens: `ui`, or a search of the libraries.
+async fn screen(
+    server: &str,
+    path: &str,
+    credential: Option<&str>,
+) -> Result<Screen, net::Failure> {
+    let url = format!("{server}/api/v1/games/{path}");
+    net::json("GET", &url, None, credential).await
+}
+
+async fn load(shown: u32, server: String, credential: Option<String>) {
+    let token = credential.as_deref();
+    let games = screen(&server, "ui", token).await;
+    let (mut favourites, mut library) = (None, None);
+    if games.is_ok() && current(shown) {
+        favourites = screen(&server, "library/ui?favourites=true&limit=30", token)
+            .await
+            .ok();
+        library = screen(&server, "library/ui?limit=60", token).await.ok();
+    }
+    let sign_in = with(|app| {
+        if app.shown != shown {
+            return false;
+        }
+        let title = tr("Games", "Jogos");
+        let bands = match games {
+            Ok(games) => {
+                let bands =
+                    rules::place(&games, favourites.as_ref(), library.as_ref(), device(), tr);
+                if bands.is_empty() {
+                    let words = tr(
+                        "The server sent no games and no computers.",
+                        "O servidor não enviou jogos nem computadores.",
+                    );
+                    vec![message(title, words, None, false)]
+                } else {
+                    bands
+                }
+            }
+            Err(net::Failure::Status(401, _)) => {
+                sign_out(app, &server);
+                return true;
+            }
+            Err(failure) => {
+                if matches!(failure, net::Failure::Status(403 | 404, _)) {
+                    ANSWERS.set(false);
+                    app.account.refuse(Entry::Games);
+                } else if app.stays() {
+                    return false;
+                }
+                super::failure::screen(app, &failure);
+                return false;
+            }
+        };
+        app.landed(bands);
+        false
+    });
+    if sign_in == Some(true) {
+        super::show();
+    }
+}
+
+/// Asks the server for its games, which says whether the bar offers them: a
+/// server without games, or that shows this account none, has no entry.
+pub(super) async fn look(server: &str, credential: Option<&str>) -> Option<Screen> {
+    match screen(server, "ui", credential).await {
+        Ok(games) if !rules::unset(&games) => {
+            ANSWERS.set(true);
+            Some(games)
+        }
+        Ok(_) | Err(net::Failure::Status(403 | 404, _)) => {
+            ANSWERS.set(false);
+            None
+        }
+        Err(_) => None,
+    }
 }
 
 /// The row of the home screen; `None` when there is nothing to show.
-pub(super) async fn home_row(_server: &str, _credential: Option<&str>) -> Option<Band> {
-    None
+pub(super) async fn home_row(server: &str, credential: Option<&str>) -> Option<Band> {
+    let games = look(server, credential).await?;
+    let playable = format!("library/ui?playable=true&limit={}", rules::ON_HOME);
+    let playable = screen(server, &playable, credential).await.ok();
+    rules::home_row(&games, playable.as_ref(), tr)
+}
+
+/// Opens a game of a library where this television can, and says what came
+/// of it.
+pub(super) fn open_title(title: &Title) -> String {
+    match rules::open_title(title, device(), tr) {
+        Ok(address) => {
+            let opened = js::android_bridge()
+                .is_some_and(|bridge| probe::bridge_bool(&bridge, "openUrl", address));
+            rules::link_opened(address, opened, None, tr)
+        }
+        Err(why) => why,
+    }
+}
+
+/// An address outside paapeOS: an Android television hands it to another
+/// application, a video to the video application the server names (ADR 54);
+/// elsewhere it says that it cannot.
+pub(super) fn link(address: String) {
+    let Some(bridge) = js::android_bridge() else {
+        with(|app| app.say(&rules::link_refused(&address, tr)));
+        return;
+    };
+    let Some((shown, server, credential)) = with(|app| {
+        (
+            app.shown,
+            app.settings.server.clone(),
+            app.settings.credential.clone(),
+        )
+    }) else {
+        return;
+    };
+    spawn_local(async move {
+        let video = match &server {
+            Some(server) => video_application(server, credential.as_deref()).await,
+            None => None,
+        };
+        let said = match video {
+            Some(name) if probe::bridge_bool(&bridge, "openVideo", &address) => {
+                rules::link_opened(&address, true, Some(&name), tr)
+            }
+            _ => {
+                let opened = probe::bridge_bool(&bridge, "openUrl", &address);
+                rules::link_opened(&address, opened, None, tr)
+            }
+        };
+        with(|app| {
+            if app.shown == shown {
+                app.say(&said);
+            }
+        });
+    });
+}
+
+/// The name of the service that says video links are handed over.
+async fn video_application(server: &str, credential: Option<&str>) -> Option<String> {
+    let url = format!("{server}/api/v1/services");
+    let services: Vec<ServiceStatus> = net::json("GET", &url, None, credential).await.ok()?;
+    services
+        .into_iter()
+        .find(|one| one.service.capabilities.contains(&Capability::VideoLinks))
+        .map(|one| one.service.name)
+}
+
+/// The screen of a step, with the way back once nothing else happens.
+fn draw(app: &mut App, computer: &Computer, step: &Step, woke: bool) {
+    if let Some(element) = app.element("handover") {
+        element.set_inner_html(&crate::watch::html(&rules::told(computer, step, woke, tr)));
+    }
+    app.mark("handover", true);
+    let mut bands = Vec::new();
+    if step.is_last() {
+        bands.push(Band::Part(Part::Row(Row {
+            title: String::new(),
+            note: None,
+            shape: Shape::Panel,
+            items: vec![Item {
+                title: tr("Return", "Voltar").to_owned(),
+                leads: Leads::Back,
+                ..Item::default()
+            }],
+        })));
+    }
+    app.put(bands, true, true);
+}
+
+/// Draws a step while its screen is still the one in front.
+fn tell(shown: u32, computer: &Computer, step: &Step, woke: bool) -> bool {
+    with(|app| {
+        let here = app.shown == shown;
+        if here {
+            draw(app, computer, step, woke);
+        }
+        here
+    })
+    .unwrap_or(false)
+}
+
+/// The name people read of the streaming application.
+fn called(id: &str) -> String {
+    watch::name(id)
+        .unwrap_or_else(|| tr("the streaming application", "o aplicativo de streaming").to_owned())
+}
+
+/// The place of a chosen computer: each step said, until the streaming
+/// application is open or it is said why not.
+pub(super) fn computer(app: &mut App, computer: Computer) -> Option<Ask> {
+    app.title.clone_from(&computer.name);
+    app.say("");
+    let Some(server) = app.settings.server.clone() else {
+        no_server(app);
+        return None;
+    };
+    let application = app.settings.stream_app.clone();
+    let first = match rules::begin(&computer) {
+        Begin::Wake | Begin::Follow => Step::Waking,
+        Begin::NotAllowed => Step::NotAllowed,
+        Begin::Open => match &application {
+            Some(id) => Step::Opening(called(id)),
+            None => Step::NoApplication,
+        },
+    };
+    draw(app, &computer, &first, false);
+    let credential = app.settings.credential.clone();
+    Some(Ask::Work(Box::pin(play(
+        app.shown,
+        server,
+        credential,
+        computer,
+        application,
+    ))))
+}
+
+async fn play(
+    shown: u32,
+    server: String,
+    credential: Option<String>,
+    mut computer: Computer,
+    application: Option<String>,
+) {
+    let token = credential.as_deref();
+    let mut view = None;
+    if rules::begin(&computer) == Begin::Open {
+        view = computers(&server, token).await.ok();
+        if let Some(view) = &view {
+            computer = rules::now(view, computer);
+        }
+    }
+    let woke = match rules::begin(&computer) {
+        Begin::NotAllowed => {
+            tell(shown, &computer, &Step::NotAllowed, false);
+            return;
+        }
+        Begin::Open => false,
+        begin => {
+            if !tell(shown, &computer, &Step::Waking, false) {
+                return;
+            }
+            view = None;
+            let ask = begin == Begin::Wake;
+            match woken(shown, &server, token, &computer.id, ask).await {
+                // The person left: nothing more is drawn.
+                None => return,
+                Some(Ok(())) => true,
+                Some(Err(why)) => {
+                    tell(shown, &computer, &Step::Asleep(why), false);
+                    return;
+                }
+            }
+        }
+    };
+    let Some(id) = application else {
+        tell(shown, &computer, &Step::NoApplication, woke);
+        return;
+    };
+    let name = called(&id);
+    if !watch::installed(&id) {
+        tell(shown, &computer, &Step::Absent(name), woke);
+        return;
+    }
+    if !tell(shown, &computer, &Step::Opening(name.clone()), woke) {
+        return;
+    }
+    // Only a Samsung television can be told which computer it is.
+    let known = if device() == Device::Tizen {
+        if view.is_none() {
+            view = computers(&server, token).await.ok();
+        }
+        view.as_ref()
+            .and_then(|view| rules::client_id(view, &computer.id).map(str::to_owned))
+    } else {
+        None
+    };
+    if !current(shown) {
+        return;
+    }
+    let opened = match known {
+        Some(client) => match open_on(&id, &client).await {
+            Ok(()) => Ok(()),
+            Err(_) => watch::launch(&id).await,
+        },
+        None => watch::launch(&id).await,
+    };
+    let step = match opened {
+        Ok(()) => Step::Opened(name),
+        Err(why) => Step::NotOpened(name, why),
+    };
+    tell(shown, &computer, &step, woke);
+}
+
+async fn computers(server: &str, credential: Option<&str>) -> Result<ComputersView, net::Failure> {
+    let url = format!("{server}/api/v1/games/computers");
+    net::json("GET", &url, None, credential).await
+}
+
+/// Asks the server for the wake-up with the television's own credential.
+async fn wake(server: &str, credential: Option<&str>, id: &str) -> Wake {
+    let url = format!("{server}/api/v1/actions/{}", rules::WAKE);
+    let body = serde_json::json!({ "arguments": { "computer": id } }).to_string();
+    match net::text("POST", &url, Some(&body), credential, None).await {
+        Ok((status, body)) => rules::asked(status, &body),
+        Err(failure) => Wake::Failed(super::failure::line("play", &failure)),
+    }
+}
+
+/// Follows a wake-up to its end, asking for it first when `ask`. `None` when
+/// the person left the screen meanwhile.
+async fn woken(
+    shown: u32,
+    server: &str,
+    credential: Option<&str>,
+    id: &str,
+    ask: bool,
+) -> Option<Result<(), String>> {
+    let mut operation = None;
+    if ask {
+        match wake(server, credential, id).await {
+            Wake::Woken => return Some(Ok(())),
+            Wake::Following(asked) => operation = Some(asked),
+            Wake::Failed(why) => {
+                // Refused because somebody asked first: wait with them.
+                let waited = computers(server, credential)
+                    .await
+                    .is_ok_and(|view| view.computers.iter().any(|one| one.id == id && one.waking));
+                if !waited {
+                    return Some(Err(why));
+                }
+            }
+        }
+    }
+    let mut unanswered = 0;
+    loop {
+        js::sleep(LOOK_MS).await;
+        if !current(shown) {
+            return None;
+        }
+        let seen = match &operation {
+            Some(operation) => {
+                let url = format!("{server}/api/v1/operations/{operation}");
+                net::json::<Operation>("GET", &url, None, credential)
+                    .await
+                    .map(|operation| match rules::followed(&operation) {
+                        Wake::Following(_) => None,
+                        ended => Some(ended),
+                    })
+            }
+            None => computers(server, credential)
+                .await
+                .map(|view| rules::answering(&view, id, tr)),
+        };
+        match seen {
+            Ok(Some(Wake::Woken)) => return Some(Ok(())),
+            Ok(Some(Wake::Failed(why))) => return Some(Err(why)),
+            Ok(_) => unanswered = 0,
+            Err(failure) => {
+                unanswered += 1;
+                if unanswered >= UNANSWERED {
+                    return Some(Err(super::failure::line("play", &failure)));
+                }
+            }
+        }
+    }
+}
+
+/// Makes one of the television's own objects, `tizen.<name>`.
+fn made(name: &str, arguments: &[JsValue]) -> Result<JsValue, String> {
+    let class = js::global(&["tizen", name])
+        .and_then(|value| value.dyn_into::<Function>().ok())
+        .ok_or_else(|| format!("{name} is not there"))?;
+    let list: Array = arguments.iter().collect();
+    Reflect::construct(&class, &list).map_err(|error| js::describe(&error))
+}
+
+/// Opens the application on the computer its client knows as `client`.
+async fn open_on(id: &str, client: &str) -> Result<(), String> {
+    let application =
+        js::global(&["tizen", "application"]).ok_or_else(|| "no tizen.application".to_owned())?;
+    let values = Array::of1(&rules::payload(client).into());
+    let data = made("ApplicationControlData", &["PAYLOAD".into(), values.into()])?;
+    let control = made(
+        "ApplicationControl",
+        &[
+            OPEN_ON.into(),
+            JsValue::NULL,
+            JsValue::NULL,
+            JsValue::NULL,
+            Array::of1(&data).into(),
+        ],
+    )?;
+    js::answered(|opened, refused| {
+        js::call(
+            &application,
+            "launchAppControl",
+            &[
+                control.clone(),
+                id.into(),
+                opened.clone().into(),
+                refused.clone().into(),
+            ],
+        )
+        .map(drop)
+    })
+    .await
+    .map(drop)
 }

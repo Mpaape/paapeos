@@ -86,6 +86,9 @@ pub struct Agent {
     pub security_updates: Option<std::path::PathBuf>,
 }
 
+/// How many times the output of an attempt may fail, while the server answers
+/// heartbeats, before the attempt is reported without it.
+const OUTPUT_ROUNDS: u32 = 3;
 /// How long root's helper has to take a request for an upgrade.
 const UPGRADE_TAKEN: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
 /// How long it then has to replace this agent, which waits without work.
@@ -426,6 +429,14 @@ impl Session {
 
     fn ended(&self) -> Option<End> {
         *self.end.borrow()
+    }
+
+    /// Whether the server answered the last heartbeat.
+    fn connected(&self) -> bool {
+        self.contact
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .connected
     }
 
     /// Whether the session ended for good: a later one replaced it, or the
@@ -1256,22 +1267,24 @@ impl Session {
         }
     }
 
-    /// Sends what is left of the output, a few tries at most.
-    async fn ship_all(&self, reference: AttemptRef, log: &SharedLog) {
+    /// Sends what is left of the output, a few tries at most. Returns
+    /// whether some of it is still waiting.
+    async fn ship_all(&self, reference: AttemptRef, log: &SharedLog) -> bool {
         let mut failures = 0;
         for _ in 0..64 {
             match self.ship(reference, log).await {
-                Shipped::Empty | Shipped::NotCurrent => return,
+                Shipped::Empty | Shipped::NotCurrent => return false,
                 Shipped::Sent => {}
                 Shipped::Failed => {
                     failures += 1;
                     if failures >= 3 || self.ended().is_some() {
-                        return;
+                        return true;
                     }
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
             }
         }
+        false
     }
 
     async fn ship(&self, reference: AttemptRef, log: &SharedLog) -> Shipped {
@@ -1319,6 +1332,11 @@ impl Session {
     /// until the server answers or refuses it for good: output that could
     /// not be sent (the server unreachable, which is often why an attempt
     /// was fenced) goes before every new try of the report.
+    ///
+    /// A report behind which output still waits is not sent: the server may
+    /// come back at that very moment, take it, and the output would be lost.
+    /// Only when the server answers heartbeats and still does not take the
+    /// output, [`OUTPUT_ROUNDS`] times, does the report go without it.
     async fn report(&self, reference: AttemptRef, outcome: Outcome, log: Option<&SharedLog>) {
         let mut backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(30));
         let request = ReportRequest {
@@ -1326,6 +1344,7 @@ impl Session {
             outcome,
         };
         let mut answers_again = self.answers_again.subscribe();
+        let mut rounds = 0;
         loop {
             // What comes after this, the next try waits for.
             answers_again.borrow_and_update();
@@ -1336,26 +1355,35 @@ impl Session {
                 tracing::info!(attempt = %reference, "the session was replaced: not reported");
                 return;
             }
-            if let Some(log) = log {
-                self.ship_all(reference, log).await;
-            }
+            let waiting = match log {
+                Some(log) => self.ship_all(reference, log).await,
+                None => false,
+            };
             if self.replaced() {
                 tracing::info!(attempt = %reference, "the session was replaced: not reported");
                 return;
             }
-            match self.agent.client.pool_report(&request).await {
-                Ok(answer) => {
-                    tracing::info!(attempt = %reference, task = ?answer.task, "reported");
-                    return;
-                }
-                Err(error) => {
-                    self.on_error(&error);
-                    // A conflict is asked again, as an unreachable server.
-                    if error.refusal().is_some_and(|kind| !kind.is_transient()) {
-                        tracing::warn!(attempt = %reference, %error, "report refused: forgotten");
+            if waiting && self.connected() {
+                rounds += 1;
+            }
+            // A session that ends (the agent stops) tells what it can.
+            if waiting && rounds < OUTPUT_ROUNDS && self.ended().is_none() {
+                tracing::debug!(attempt = %reference, "its output waits: not reported yet");
+            } else {
+                match self.agent.client.pool_report(&request).await {
+                    Ok(answer) => {
+                        tracing::info!(attempt = %reference, task = ?answer.task, "reported");
                         return;
                     }
-                    tracing::debug!(attempt = %reference, %error, "report not delivered yet");
+                    Err(error) => {
+                        self.on_error(&error);
+                        // A conflict is asked again, as an unreachable server.
+                        if error.refusal().is_some_and(|kind| !kind.is_transient()) {
+                            tracing::warn!(attempt = %reference, %error, "report refused: forgotten");
+                            return;
+                        }
+                        tracing::debug!(attempt = %reference, %error, "report not delivered yet");
+                    }
                 }
             }
             if self.replaced() {

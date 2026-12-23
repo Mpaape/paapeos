@@ -80,6 +80,8 @@ struct Script {
     /// Refuse this many starts, then reports, with a conflict.
     conflicting_starts: Mutex<u32>,
     conflicting_reports: Mutex<u32>,
+    /// Do not answer this many outputs, while every other call is answered.
+    unanswered_outputs: Mutex<u32>,
     /// Refuse this many heartbeats that carry the packages, with a conflict.
     conflicting_packages: Mutex<u32>,
     incarnation: AtomicU64,
@@ -295,7 +297,7 @@ async fn start(Axum(fake): Axum<Fake>, Json(body): Json<StartRequest>) -> Respon
 }
 
 async fn logs(Axum(fake): Axum<Fake>, Json(body): Json<LogsRequest>) -> Response {
-    if fake.mode() == Mode::Unreachable {
+    if fake.mode() == Mode::Unreachable || take_one(&fake.unanswered_outputs) {
         return unreachable();
     }
     body.validate().unwrap();
@@ -510,6 +512,17 @@ fn shell(script: &str, env: Vec<EnvVar>) -> TaskSpec {
     let mut spec = ProcessSpec::new("sh");
     spec.args = vec!["-c".into(), script.into()];
     spec.env = env;
+    TaskSpec::Process(spec)
+}
+
+/// A task that prints a line and ends, on every system: this test binary,
+/// naming one of its tests.
+fn one_line() -> TaskSpec {
+    let program = std::env::current_exe().unwrap();
+    let mut spec = ProcessSpec::new(&program.display().to_string());
+    spec.args = [TREE_ARGS[0], "--exact", "--ignored", "--list"]
+        .map(String::from)
+        .to_vec();
     TaskSpec::Process(spec)
 }
 
@@ -761,6 +774,44 @@ fn emptied_after_report(fake: &Script) -> bool {
         .into_iter()
         .skip_while(|event| !matches!(event, Event::Report(..)))
         .any(|event| matches!(event, Event::Heartbeat { held, .. } if held.is_empty()))
+}
+
+/// The server comes back between the last try of the output and the report:
+/// the report waits for the output, which would be lost behind it.
+#[tokio::test]
+async fn a_report_does_not_overtake_output_that_failed() {
+    let fake = Fake::default();
+    // As many as the agent tries before it turns to the report.
+    *fake.unanswered_outputs.lock().unwrap() = 3;
+    let running = Running::start(fake.clone()).await;
+    fake.work.lock().unwrap().push_back(dispatch(one_line()));
+    running
+        .until(30, "the report", |fake| !fake.reports().is_empty())
+        .await;
+    assert!(
+        fake.output(LogStream::Stdout).contains(TREE_ARGS[0]),
+        "reported without its output: {:#?}",
+        fake.events()
+    );
+    assert_eq!(fake.reports().len(), 1);
+    running.stop().await.unwrap();
+}
+
+/// Output that never gets through does not hold the report for ever while
+/// the server answers everything else.
+#[tokio::test]
+async fn an_attempt_is_reported_without_output_that_never_arrives() {
+    let fake = Fake::default();
+    *fake.unanswered_outputs.lock().unwrap() = u32::MAX;
+    let running = Running::start(fake.clone()).await;
+    fake.work.lock().unwrap().push_back(dispatch(one_line()));
+    running
+        .until(60, "the report", |fake| !fake.reports().is_empty())
+        .await;
+    let (_, outcome) = fake.reports()[0].clone();
+    assert_eq!(outcome, Outcome::Succeeded { exit_code: Some(0) });
+    assert_eq!(fake.output(LogStream::Stdout), "");
+    running.stop().await.unwrap();
 }
 
 /// What a fenced attempt printed, and why it was killed, reach the server
