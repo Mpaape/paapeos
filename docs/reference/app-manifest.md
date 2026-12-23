@@ -383,8 +383,9 @@ or `then`:
   label. An action that [runs at one tap](#actions-of-the-household) has none;
 - the title of its table starts with the app's name: "Bookmarks: Addresses".
 
-After a press the person reads the `message` of the answer (500 characters),
-and the screen is asked for again.
+After a press the person reads the `message` of the answer (500 characters)
+and the screen is asked for again. The classic pages say only whether it was
+done, and show the screen again.
 
 Every press is a call of its own with its own `request_id`, so an equal
 `request_id` is not proof that two presses are one, nor a different one that
