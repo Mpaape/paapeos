@@ -46,7 +46,6 @@ table! {
     part_of_it_is_not_answering: "Part of it is not answering now.", "Una parte no responde ahora.", "Uma parte não está respondendo agora.";
     it_is_not_answering_now: "It is not answering now.", "No responde ahora.", "Não está respondendo agora.";
     nothing_to_watch_here_yet: "Nothing to watch here yet.", "Todavía no hay nada que ver aquí.", "Ainda não há nada para assistir aqui.";
-    whoever_looks_after_the_house_can: "Whoever looks after the house can add a media server in Settings.", "Quien cuida la casa puede añadir un servidor multimedia en Ajustes.", "Quem cuida da casa pode adicionar um servidor de mídia nos Ajustes.";
     continue_where_you_left_off: "Continue where you left off", "Sigue donde lo dejaste", "Continue de onde parou";
     next_episode: "Next episode", "Siguiente episodio", "Próximo episódio";
     just_added: "Just added", "Recién añadido", "Adicionado há pouco";
@@ -66,8 +65,6 @@ table! {
     h_h_n_min_left: "{h} h {n} min left", "Quedan {h} h {n} min", "faltam {h} h {n} min";
     the_download_stopped: "the download stopped.", "la descarga se detuvo.", "o download parou.";
     it_arrived_and_could_not_be: "it arrived and could not be put in the library.", "llegó y no se pudo guardar en la biblioteca.", "chegou e não pôde ser guardado na biblioteca.";
-    the_download_program_reported_an_error: "the download program reported an error.", "el programa de descargas informó de un error.", "o programa de download informou um erro.";
-    no_release_was_found_yet: "no release was found yet.", "todavía no se encontró ninguna versión.", "nenhuma versão foi encontrada ainda.";
     asked: "Asked", "Pedido", "Pedido";
     approved_how_far_it_is_could: "Approved. How far it is could not be read.", "Aprobado. No se pudo saber hasta dónde va.", "Aprovado. Não deu para saber o andamento.";
     approved: "Approved", "Aprobado", "Aprovado";
@@ -81,8 +78,6 @@ table! {
     ready: "Ready", "Listo", "Pronto";
     series: "Series", "Serie", "Série";
     asked_by_who: "asked by {who}", "pedido por {who}", "pedido por {who}";
-    ask_the_houses_operator_why: "Ask the house's operator why.", "Pregunta a quien cuida la casa por qué.", "Pergunte o motivo a quem cuida da casa.";
-    you_can_wait_or_ask_the: "You can wait, or ask the house's operator.", "Puedes esperar o preguntar a quien cuida la casa.", "Dá para esperar ou chamar quem cuida da casa.";
     it_is_in_the_house_find: "It is in the house: find it in its library.", "Ya está en casa: búscalo en su biblioteca.", "Já está na casa: procure na biblioteca.";
     open: "Open", "Abrir", "Abrir";
     n_downloading: "{n} downloading", "{n} descargando", "{n} baixando";
@@ -107,7 +102,6 @@ table! {
     permission_required: "Permission required", "Hace falta permiso", "Sem permissão para pedir";
     unavailable: "Unavailable", "No disponible", "Indisponível";
     request: "Request", "Pedir", "Pedir";
-    check_the_title_or_the_request: "Check the title or the request service.", "Revisa el título o el servicio de pedidos.", "Confira o nome ou o serviço de pedidos.";
     space: "Space", "Espacio", "Espaço";
     delete: "Delete", "Borrar", "Apagar";
     clear: "Clear", "Limpiar", "Limpar";
@@ -162,9 +156,7 @@ table! {
     the_streaming_application: "the streaming application", "la aplicación de streaming", "o aplicativo de streaming";
     films: "Films", "Películas", "Filmes";
     tv_shows: "TV", "Series", "Séries";
-    films_play_here_only_over_a: "Films play here only over a secure connection to the house.", "Las películas solo se ven aquí con una conexión segura con la casa.", "Os filmes só passam aqui com uma conexão segura com a casa.";
     the_player_could_not_start_the: "The player could not start the film.", "El reproductor no pudo empezar la película.", "O player não conseguiu iniciar o filme.";
-    this_television_has_no_player_of: "This television has no player of its own: open the title in the media server's application.", "Esta TV no tiene reproductor propio: abre el título en la aplicación del servidor multimedia.", "Esta TV não tem um player próprio: abra o título no aplicativo do servidor de mídia.";
     the_film_stopped_the_television_could: "The film stopped: the television could not go on with it.", "La película se detuvo: la TV no pudo seguir con ella.", "O filme parou: a TV não conseguiu continuar.";
     back_10_s: "Back 10 s", "Atrás 10 s", "Voltar 10 s";
     pause_resume: "Pause / resume", "Pausa / seguir", "Pausar / continuar";
@@ -190,16 +182,9 @@ table! {
     sign_in_to_paapeos: "Sign in to paapeOS", "Entrar en paapeOS", "Entrar no paapeOS";
     getting_a_code: "Getting a code…", "Pidiendo un código…", "Buscando um código…";
     opening_the_library: "Opening the library…", "Abriendo la biblioteca…", "Abrindo a biblioteca…";
-    ok_asks_for_a_new_code: "OK asks for a new code.", "OK pide un código nuevo.", "OK pede um novo código.";
     waiting_for_a_code: "Waiting for a code", "Esperando un código", "Esperando um código";
     other_devices_are_signing_in_now: "Other devices are signing in now.", "Otros dispositivos están entrando ahora.", "Outros aparelhos estão entrando agora.";
     this_television_tries_again_in_one: "This television tries again in one minute.", "Esta TV lo intenta de nuevo en un minuto.", "Esta TV tenta de novo em um minuto.";
-    approve_this_television_on_a_device: "Approve this television on a device where you are signed in.", "Aprueba esta TV en un dispositivo donde ya hayas entrado.", "Aprove esta TV em um aparelho em que você já entrou.";
-    address_and_minutes: "{address} · the code lasts {n} min", "{address} · el código vale {n} min", "{address} · o código vale por {n} min";
-    the_code_expired: "The code expired", "El código venció", "O código venceu";
-    nobody_approved_this_television_in_time: "Nobody approved this television in time.", "Nadie aprobó esta TV a tiempo.", "Ninguém aprovou esta TV a tempo.";
-    not_approved: "Not approved", "No aprobada", "Não aprovada";
-    somebody_of_the_house_said_no: "Somebody of the house said no to this television.", "Alguien de la casa rechazó esta TV.", "Alguém da casa não aprovou esta TV.";
     not_signed_in_yet: "Not signed in yet", "Todavía no entró", "Ainda não entrou";
     the_house_did_not_accept_this: "The house did not accept this television.", "La casa no aceptó esta TV.", "A casa não aceitou esta TV.";
     press_return_again_to_leave_paapeos: "Press return again to leave paapeOS.", "Pulsa Volver otra vez para salir de paapeOS.", "Aperte Voltar de novo para sair do paapeOS.";
@@ -217,17 +202,14 @@ table! {
     type_at_least_two_characters: "Type at least two characters.", "Escribe al menos dos letras.", "Digite ao menos duas letras.";
     titles_cannot_be_asked_for_in: "Titles cannot be asked for in this house yet.", "En esta casa todavía no se pueden pedir títulos.", "Ainda não dá para pedir títulos nesta casa.";
     sending_request: "Sending request…", "Enviando el pedido…", "Enviando pedido…";
-    titles_are_asked_for_by_somebody: "Titles are asked for by somebody signed in, over a secure connection to the house.", "Solo quien entró, con una conexión segura con la casa, puede pedir títulos.", "Só quem entrou, com uma conexão segura com a casa, pode pedir títulos.";
     requested: "Requested", "Pedido registrado", "Pedido registrado";
     already_in_library: "Already in library", "Ya está en la biblioteca", "Já está na biblioteca";
     partially_available: "Partially available", "Disponible en parte", "Disponível em parte";
     it_is_not_known_whether_the: "It is not known whether the request arrived. Search for the title again before asking.", "No se sabe si el pedido llegó. Busca el título otra vez antes de pedirlo.", "Não se sabe se o pedido chegou. Busque o título de novo antes de pedir.";
     play_here: "Play here", "Ver aquí", "Reproduzir aqui";
     return_cancels_and_stays_in_paapeos: "Return cancels and stays in paapeOS", "Volver cancela y se queda en paapeOS", "Voltar cancela e fica no paapeOS";
-    asking_the_house: "Asking the house", "Preguntando a la casa", "Pedindo à casa";
     getting_the_film_ready: "Getting the film ready…", "Preparando la película…", "Preparando o filme…";
     opening_application: "Opening {application}", "Abriendo {application}", "Abrindo o {application}";
-    the_house_was_asked: "The house was asked", "Se pidió a la casa", "Pedido feito à casa";
     starting: "Starting", "Empezando", "Começando";
     application_opened: "{application} opened", "{application} abierto", "{application} aberto";
     report: "Report", "Informar", "Relatar";
@@ -275,7 +257,6 @@ table! {
     watch_unreachable: "The media server could not be asked: choose the title in {application}.", "No se pudo pedir al servidor multimedia: elige el título en {application}.", "Não foi possível pedir ao servidor de mídia: escolha o título no {application}.";
     refused_at_once: "{application} refused the title.", "{application} rechazó el título.", "O {application} recusou o título.";
     refused_unreachable: "The media server could not be asked for {application}.", "No se pudo pedir {application} al servidor multimedia.", "Não foi possível pedir o {application} ao servidor de mídia.";
-    watch_forgotten: "{application} was opened. What came of the title there is no longer known.", "{application} se abrió. Ya no se sabe qué pasó con el título allí.", "O {application} foi aberto. O que houve com o título lá já não se sabe.";
     here_not_offered: "This house cannot hand a film to another application yet: playing here.", "Esta casa todavía no pasa películas a otra aplicación: se reproduce aquí.", "Esta casa ainda não passa filmes a outro aplicativo: reproduzindo aqui.";
     here_no_application: "There is no application for this television: playing here.", "No hay ninguna aplicación para esta TV: se reproduce aquí.", "Não há aplicativo para esta televisão: reproduzindo aqui.";
     here_not_installed: "{application} is not installed on this television: playing here.", "{application} no está instalado en esta TV: se reproduce aquí.", "O {application} não está instalado nesta televisão: reproduzindo aqui.";
@@ -305,8 +286,6 @@ table! {
     does_not_play_here_yet: "This does not play on this television yet. Watch it on a phone or a computer.", "Esto todavía no se reproduce en esta TV. Míralo en un teléfono o un ordenador.", "Isto ainda não passa nesta TV. Assista em um celular ou computador.";
     could_not_do_that: "The television could not do that now.", "La TV no pudo hacer eso ahora.", "A TV não conseguiu fazer isso agora.";
     get_a_new_code: "Get a new code", "Pedir otro código", "Pedir outro código";
-    open_address_and_type: "On a phone where you use paapeOS, open {address} and type this code.", "En un teléfono donde uses paapeOS, abre {address} y escribe este código.", "Em um celular em que você usa o paapeOS, abra {address} e digite este código.";
-    code_lasts_minutes: "The code lasts {n} min.", "El código vale {n} min.", "O código vale por {n} min.";
     sign_in_to_ask: "Titles are asked for by somebody signed in: see This television.", "Solo quien entró puede pedir títulos: mira en Esta TV.", "Só quem entrou pode pedir títulos: veja em Esta TV.";
     to_ask_for: "To ask for", "Para pedir", "Para pedir";
     see_the_results: "See the results", "Ver resultados", "Ver resultados";
@@ -316,6 +295,16 @@ table! {
     you_may_not_ask: "You are not allowed to ask for titles here.", "No tienes permiso para pedir títulos aquí.", "Você não tem permissão para pedir títulos aqui.";
     wait_and_ask_again: "Wait a moment and ask again.", "Espera un momento y pide de nuevo.", "Espere um momento e peça de novo.";
     nothing_with_that_name: "We found nothing with that name.", "No encontramos nada con ese nombre.", "Não achamos nada com esse nome.";
+    sign_in_on_this_tv: "Sign in on this TV", "Entrar en esta TV", "Entrar nesta TV";
+    point_a_phone_camera: "Point a phone's camera at the code.", "Apunta la cámara del teléfono al código.", "Aponte a câmera do celular para o código.";
+    or_open_on_the_phone: "Or open on the phone", "O abre en el teléfono", "Ou abra no celular";
+    open_on_a_phone: "Open on a phone", "Abre en un teléfono", "Abra no celular";
+    and_type: "and type", "y escribe", "e digite";
+    good_for_minutes: "Good for {n} more minutes. Approve on the phone and the TV signs in by itself.", "Vale {n} minutos más. Apruébalo en el teléfono y la TV entra sola.", "Vale por mais {n} minutos. Aprove no celular e a TV entra sozinha.";
+    good_for_one_minute: "Good for 1 more minute. Approve on the phone and the TV signs in by itself.", "Vale 1 minuto más. Apruébalo en el teléfono y la TV entra sola.", "Vale por mais 1 minuto. Aprove no celular e a TV entra sozinha.";
+    to_leave_press_twice: "To leave, press Return twice.", "Para salir, pulsa Volver dos veces.", "Para sair, aperte Voltar duas vezes.";
+    the_code_expired_press_ok: "The code expired. Press OK to see another.", "El código venció. Pulsa OK para ver otro.", "O código venceu. Aperte OK para ver outro.";
+    refused_on_the_phone_press_ok: "The request was refused on the phone. Press OK to try again.", "El pedido fue rechazado en el teléfono. Pulsa OK para intentarlo de nuevo.", "O pedido foi recusado no celular. Aperte OK para tentar de novo.";
 }
 
 /// The sentences of a language.

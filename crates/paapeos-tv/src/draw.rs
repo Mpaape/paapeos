@@ -35,6 +35,9 @@ pub enum Band {
         /// The answers; focus starts at the first.
         answers: Vec<Item>,
     },
+    /// The code this television waits to have approved. Nothing in it takes
+    /// focus: the television goes on by itself.
+    Pairing(Box<crate::signin::Pairing>),
     /// One check of the diagnosis page.
     Check(Check),
     /// A sentence of the application's own: waiting, no server, a failure.
@@ -298,6 +301,7 @@ pub fn html(bands: &[Band]) -> String {
                 out.push_str("</header>");
             }
             Band::Hero(hero) => hero_html(&mut out, row, hero),
+            Band::Pairing(pairing) => pairing_html(&mut out, &id, pairing),
             Band::Part(Part::Row(part)) => row_html(&mut out, row, part),
             Band::Part(Part::Notice { title, tone, text }) => {
                 let _ = write!(
@@ -603,6 +607,40 @@ fn card_html(out: &mut String, at: Position, shape: Shape, item: &Item) {
         out.push_str("</ol>");
     }
     out.push_str("</div>");
+}
+
+/// The sign-in place: the picture at the left, the other way beside it.
+fn pairing_html(out: &mut String, id: &str, pairing: &crate::signin::Pairing) {
+    let alone = if pairing.picture.is_some() {
+        ""
+    } else {
+        " alone"
+    };
+    let _ = write!(out, r#"<section class="band pairing{alone}" id="{id}">"#);
+    if let Some(picture) = &pairing.picture {
+        // In rem, of which a screen 1920 pixels wide has 96.
+        let side = f64::from(picture.side) / 20.0;
+        let _ = write!(
+            out,
+            r#"<img class="qr" alt="" src="{}" style="width:{side}rem;height:{side}rem">"#,
+            escaped(&picture.src)
+        );
+    }
+    out.push_str(r#"<div class="ways">"#);
+    tag(out, "h1", "", &pairing.title);
+    tag(out, "p", "point", &pairing.point);
+    tag(out, "p", "over", &pairing.open);
+    tag(out, "p", "address", &pairing.address);
+    tag(out, "p", "over", &pairing.then);
+    tag(out, "p", "code", &pairing.code);
+    out.push_str("</div>");
+    let _ = write!(
+        out,
+        r#"<p class="lasts" id="lasts">{}</p>"#,
+        escaped(&pairing.lasts)
+    );
+    tag(out, "p", "leave", &pairing.leave);
+    out.push_str("</section>");
 }
 
 /// The class that gives a control over a film its picture.

@@ -337,7 +337,7 @@ fn account(path: &str, media: Media, signed_in: bool, told: &Told) -> Option<&'s
             "{}"
         }
         "/api/v1/device/code" if media == Media::Nothing => {
-            r#"{"device_code":"secret","user_code":"WDJB-MJHT","verification_uri":"https://paapeos.example.org/device","verification_uri_complete":"https://paapeos.example.org/device?code=WDJB-MJHT","expires_in":600,"interval":1}"#
+            r##"{"device_code":"secret","user_code":"WDJB-MJHT","verification_uri":"https://paapeos.example.org/device","verification_uri_complete":"https://paapeos.example.org/device?code=WDJB-MJHT","expires_in":600,"interval":1,"qr_svg":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 41 41\" shape-rendering=\"crispEdges\"><rect width=\"41\" height=\"41\" fill=\"#ffffff\"/><path d=\"M4 4h7v7h-7zM30 4h7v7h-7zM4 30h7v7h-7z\" fill=\"#000000\"/></svg>"}"##
         }
         "/api/v1/device/token" if told.approved.load(Ordering::SeqCst) => {
             r#"{"access_token":"another","token_type":"Bearer","expires_in":2592000,"session":"s2","name":"Bruno/Television","role":"member"}"#
@@ -352,7 +352,7 @@ fn account(path: &str, media: Media, signed_in: bool, told: &Told) -> Option<&'s
         }
         "/api/v1/sessions/this-one" => r#"{"id":1}"#,
         "/api/v1/device/code" => {
-            r#"{"device_code":"secret","user_code":"WDJB-MJHT","verification_uri":"https://paapeos.example.org/device","verification_uri_complete":"https://paapeos.example.org/device?code=WDJB-MJHT","expires_in":600,"interval":60}"#
+            r##"{"device_code":"secret","user_code":"WDJB-MJHT","verification_uri":"https://paapeos.example.org/device","verification_uri_complete":"https://paapeos.example.org/device?code=WDJB-MJHT","expires_in":600,"interval":60,"qr_svg":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 41 41\" shape-rendering=\"crispEdges\"><rect width=\"41\" height=\"41\" fill=\"#ffffff\"/><path d=\"M4 4h7v7h-7zM30 4h7v7h-7zM4 30h7v7h-7z\" fill=\"#000000\"/></svg>"}"##
         }
         _ => return None,
     })
@@ -901,14 +901,14 @@ fn signing_out_of_a_house_that_does_not_answer(
     browser.shot("tv-nobody.png");
     let code = |document: &str| {
         document.contains("WDJB-MJHT")
-            && document.contains(
-                "On a phone where you use paapeOS, open https://paapeos.example.org/device \
-                 and type this code.",
-            )
+            && document.contains(r#"<img class="qr""#)
+            && document.contains("Or open on the phone")
+            && document.contains("https://paapeos.example.org/device")
     };
     browser.press(ENTER);
     browser.wait_for("the code", code);
     browser.homely();
+    browser.shot("tv-sign-in.png");
     browser.press(RETURN);
     browser.wait_for("this television again", |document| {
         document.contains(r#"data-place="this-tv""#)

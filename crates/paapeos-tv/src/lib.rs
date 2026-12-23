@@ -38,6 +38,7 @@ pub mod page;
 pub mod player;
 pub mod search;
 pub mod settings;
+pub mod signin;
 pub mod this_tv;
 pub mod watch;
 pub mod words;

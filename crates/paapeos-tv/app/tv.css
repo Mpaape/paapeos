@@ -324,6 +324,22 @@ html:not(.failing)[data-place="search"] .heading { height: 2rem; padding: 0; vis
 .best .open:empty { display: none; }
 .best .then { grid-area: 3 / 1; font-size: 1.3rem; line-height: 1.7rem; color: var(--ink); }
 
+/* Signing in: the code as a picture, the address and the short code beside
+   it. Nothing there takes focus. */
+.pairing { position: relative; height: 47rem; }
+.pairing .qr { position: absolute; left: 0; top: 8.8rem; border-radius: 0.8rem; background: #fff; image-rendering: pixelated; }
+.pairing .ways { position: absolute; left: 28.2rem; top: 8.5rem; width: 36rem; }
+.pairing h1 { font-size: 3.6rem; line-height: 4.1rem; font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; white-space: nowrap; }
+.pairing .point { max-width: 36rem; margin-top: 0.7rem; font-size: 1.9rem; line-height: 2.5rem; font-weight: 600; }
+.pairing .over { margin-top: 0.7rem; font-size: 1.4rem; line-height: 1.9rem; color: var(--dim); }
+.pairing .point + .over { margin-top: 2.5rem; }
+.pairing .address { font-size: 1.6rem; line-height: 2.2rem; font-weight: 600; overflow-wrap: anywhere; }
+.pairing .code { font-size: 3.1rem; line-height: 3.7rem; font-weight: 750; letter-spacing: 0.03em; white-space: nowrap; }
+.pairing .lasts { position: absolute; left: 0; top: 36.3rem; width: 55rem; font-size: 1.5rem; line-height: 2.1rem; }
+.pairing .leave { position: absolute; left: 0; top: 43.8rem; font-size: 1.3rem; line-height: 1.7rem; color: var(--dim); }
+.pairing.alone .ways, .pairing.alone .lasts, .pairing.alone .leave { left: 25rem; width: 36.4rem; }
+[data-place="sign-in"] .panel { width: auto; }
+
 /* The diagnosis page is made to be photographed: one check a line, its
    state as a word in capitals, large. */
 .check { padding: 0.35rem 0; }

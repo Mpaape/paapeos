@@ -29,6 +29,7 @@ use crate::nav::{self, Account, Back, Entry, History, Whoami};
 use crate::page::{Leads, Part, Shape};
 use crate::player::{Controls, Press};
 use crate::settings::Settings;
+use crate::signin;
 use crate::words::{self, Tr};
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::session::{
@@ -1110,6 +1111,24 @@ fn signin_failed(shown: u32, title: &str, text: &str, detail: Option<String>) {
     });
 }
 
+/// The code is over: the line that says so takes the focus, and the code is
+/// gone.
+fn signin_over(shown: u32, line: &str) {
+    with(|app| {
+        if app.shown == shown && *app.history.current() == Place::SignIn {
+            app.title = tr().sign_in.to_owned();
+            app.put(
+                vec![
+                    message(tr().sign_in_on_this_tv, "", None, false),
+                    requests::buttons(vec![requests::action(line, Leads::SignIn)]),
+                ],
+                true,
+                true,
+            );
+        }
+    });
+}
+
 /// The server could not be asked while signing in.
 fn signin_unanswered(shown: u32, failure: &net::Failure) {
     with(|app| {
@@ -1222,19 +1241,8 @@ async fn signin(shown: u32, server: String) {
             return false;
         }
         app.title = tr().sign_in.to_owned();
-        let minutes = authorization.expires_in.div_ceil(60);
-        app.put(
-            vec![message(
-                &authorization.user_code,
-                &tr()
-                    .open_address_and_type
-                    .replace("{address}", &authorization.verification_uri),
-                Some(tr().code_lasts_minutes.replace("{n}", &minutes.to_string())),
-                false,
-            )],
-            true,
-            true,
-        );
+        let pairing = signin::pairing(&authorization, tr());
+        app.put(vec![Band::Pairing(Box::new(pairing))], true, true);
         true
     });
     if showing != Some(true) {
@@ -1246,12 +1254,7 @@ async fn signin(shown: u32, server: String) {
     loop {
         if waited >= authorization.expires_in {
             save_pending(&server, None);
-            signin_failed(
-                shown,
-                tr().the_code_expired,
-                tr().nobody_approved_this_television_in_time,
-                None,
-            );
+            signin_over(shown, tr().the_code_expired_press_ok);
             return;
         }
         let wait_ms = i32::try_from(interval.saturating_mul(1000)).unwrap_or(i32::MAX);
@@ -1260,6 +1263,12 @@ async fn signin(shown: u32, server: String) {
         if !still_signing_in(shown) {
             return;
         }
+        let left = authorization.expires_in.saturating_sub(waited);
+        with(|app| {
+            if let Some(line) = app.element("lasts") {
+                line.set_text_content(Some(&signin::lasts(left, tr())));
+            }
+        });
         let body = format!(
             "grant_type={}&device_code={}",
             form_escape(DEVICE_GRANT),
@@ -1315,22 +1324,12 @@ async fn signin(shown: u32, server: String) {
                     }
                     DeviceRefusal::AccessDenied => {
                         save_pending(&server, None);
-                        signin_failed(
-                            shown,
-                            tr().not_approved,
-                            tr().somebody_of_the_house_said_no,
-                            None,
-                        );
+                        signin_over(shown, tr().refused_on_the_phone_press_ok);
                         return;
                     }
                     DeviceRefusal::ExpiredToken => {
                         save_pending(&server, None);
-                        signin_failed(
-                            shown,
-                            tr().the_code_expired,
-                            tr().nobody_approved_this_television_in_time,
-                            None,
-                        );
+                        signin_over(shown, tr().the_code_expired_press_ok);
                         return;
                     }
                     _ => {
