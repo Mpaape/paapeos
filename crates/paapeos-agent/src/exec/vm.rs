@@ -331,11 +331,11 @@ impl Executor for VmExecutor {
         let ended = match (ended, status) {
             (Ended::Exited { success: true, .. }, Some(Status::Ended { code, kept })) => {
                 match (code, &job.artifacts) {
-                    (0, Some(_)) if !kept => Ended::Broken(
+                    (0, Some(dir)) if !kept => Ended::Broken(format!(
                         "the files the task left could not be taken out of its virtual machine: \
-                         they need more room than twice the disk it asked for"
-                            .into(),
-                    ),
+                         {dir} is no longer a directory there, or needs more room than twice \
+                         the size of /work"
+                    )),
                     (0, Some(dir)) => match unpack(&output, &job.scratch, dir) {
                         Ok(()) => exited(code),
                         Err(error) => Ended::Broken(format!(

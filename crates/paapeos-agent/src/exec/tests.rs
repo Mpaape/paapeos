@@ -642,7 +642,10 @@ fn a_virtual_machine_ends_as_its_guest_says() {
     let (prepared, ended) = finish(clean());
     output(&job, "paapeos ended 0 lost", &[]);
     let ended = executor.finish(&job, &prepared, ended, &log);
-    assert!(matches!(ended, Ended::Broken(_)), "{ended:?}");
+    assert!(
+        matches!(&ended, Ended::Broken(why) if why.contains("out is no longer a directory")),
+        "{ended:?}"
+    );
 
     // A stop stays what it was.
     let (prepared, _) = finish(clean());
