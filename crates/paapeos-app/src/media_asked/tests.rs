@@ -371,8 +371,9 @@ async fn a_title_says_its_seasons_and_the_languages_the_reader_may_ask_in() {
     assert!(read("eva").await.is_err());
     let who = person("ana");
     for item in ["tv-0", "tv-x", "book-7", "../7"] {
-        let answer = house.view(&who).media_askable(&who, None, "asks", item);
-        assert!(matches!(answer.await, Err(ProviderError::NotFound(_))));
+        let view = house.view(&who);
+        let answer = view.media_askable(&who, None, "asks", item).await;
+        assert!(matches!(answer, Err(ProviderError::NotFound(_))));
     }
 }
 
@@ -448,8 +449,9 @@ async fn an_older_manager_is_offered_none_of_it() {
     let answer = house.cancel("op", &request).await;
     assert!(answer.is_err());
     let who = person("op");
-    let title = house.view(&who).media_askable(&who, None, "asks", "tv-7");
-    assert!(matches!(title.await, Err(ProviderError::Unsupported(_))));
+    let view = house.view(&who);
+    let title = view.media_askable(&who, None, "asks", "tv-7").await;
+    assert!(matches!(title, Err(ProviderError::Unsupported(_))));
     let found = house.service.providers.requests[0].tells_titles();
     assert!(!found);
 }

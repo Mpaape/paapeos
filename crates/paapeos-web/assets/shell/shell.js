@@ -752,7 +752,7 @@
       case 'tags': return h('span', { class: 'tags' }, (c.tags || []).map(t => h('span', { class: 'tag' }, t)));
       case 'warning': return h('span', { class: 'warnc' }, c.text);
       case 'command': return command(c.command, c.label, ctx, subject);
-      case 'open': { const b = h('button', { class: 'lnk' }, c.text); b.addEventListener('click', () => openPlace(c.target, ctx)); return b; }
+      case 'open': { const b = h('button', { class: 'lnk', 'data-kind': c.target && c.target.kind }, c.text); b.addEventListener('click', () => openPlace(c.target, ctx)); return b; }
       case 'trend': return trend(c.points, c.label);
       default: return document.createTextNode('–');
     }

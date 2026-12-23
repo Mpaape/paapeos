@@ -502,12 +502,7 @@ fn wanted(tx: &Texts, source: &str, found: &Match, may: bool, place: Option<Targ
     };
     let series = found.kind == Kind::Tv;
     let state = match (found.state, place) {
-        (Availability::Missing, Some(place)) => Cell::Command {
-            label: tx.t("requests.ask"),
-            command: Command::Open {
-                target: Box::new(place),
-            },
-        },
+        (Availability::Missing, Some(place)) => open("requests.ask", place),
         // Other seasons of it may be missing.
         (Availability::Requested, Some(place)) if series => open("requests.already", place),
         (Availability::Partial, Some(place)) if series => open("requests.other_seasons", place),

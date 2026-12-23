@@ -529,6 +529,7 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
             sign(&item.leads),
             if item.here { " here" } else { "" },
             match &item.standing {
+                Some(standing) if standing.large && standing.button.is_some() => " large opens",
                 Some(standing) if standing.large => " large",
                 Some(standing) if standing.button.is_some() => " opens",
                 _ => "",
