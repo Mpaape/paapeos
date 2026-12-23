@@ -6,7 +6,7 @@ use crate::actions::catalog::{
     UPDATES_INSTALL, UPDATES_KEEP, UPDATES_PIN, UPDATES_POSTPONE, UPDATES_RESTORE, UPDATES_RESUME,
     UPDATES_SCAN, UPDATES_SCHEDULE, UPDATES_SKIP,
 };
-use crate::updates::IndexInstall;
+use crate::updates::{By, IndexInstall};
 use crate::Service;
 use paapeos_core::api::actions::{ErrorBody, ErrorKind};
 use paapeos_core::model::Principal;
@@ -109,13 +109,14 @@ struct ForgetArguments {
 }
 
 impl Service {
-    /// The item `text` names, when `actor` may do `id` to it.
-    async fn updated_item(
+    /// The item `text` names, and who changes it, when no rule keeps
+    /// `actor` from doing `id` to it.
+    async fn updated_item<'a>(
         &self,
-        actor: &Principal,
+        actor: &'a Principal,
         id: &str,
         text: &str,
-    ) -> Result<ItemRef, ErrorBody> {
+    ) -> Result<(ItemRef, By<'a>), ErrorBody> {
         let item = text
             .parse()
             .map_err(|error: paapeos_core::updates::ItemRefError| {
@@ -123,10 +124,10 @@ impl Service {
             })?;
         // The audit log writes `updates.pin` for the action `updates_pin`.
         match self.may_update(actor, &id.replace('_', "."), &item).await {
-            Ok(()) => Ok(item),
+            Ok(by) => Ok((item, by)),
             // An operator, whom a rule grants less than their role.
             Err(refusal) if refusal.kind == RefusalKind::Forbidden && actor.role.may_act() => {
-                Err(ErrorBody::new(ErrorKind::Forbidden, refusal.message))
+                Err(ErrorBody::new(ErrorKind::Forbidden, refusal.message).needs("[access]"))
             }
             Err(refusal) => Err(updates_error(refusal)),
         }
@@ -165,42 +166,42 @@ impl Service {
             }
             UPDATES_APPLY | UPDATES_RESTORE => {
                 let which: ItemArgument = read(&arguments)?;
-                let which = self.updated_item(actor, id, &which.item).await?;
+                let (which, by) = self.updated_item(actor, id, &which.item).await?;
                 let run = if id == UPDATES_APPLY {
-                    updates.apply_now(actor, &which).await
+                    updates.apply_now(by, &which).await
                 } else {
-                    updates.restore_now(actor, &which).await
+                    updates.restore_now(by, &which).await
                 };
                 json_of(&run.map_err(updates_error)?)
             }
             UPDATES_POSTPONE => {
                 let args: PostponeArguments = read(&arguments)?;
-                let which = self.updated_item(actor, id, &args.item).await?;
+                let (which, by) = self.updated_item(actor, id, &args.item).await?;
                 json_of(
                     &updates
-                        .postpone(actor, &which, args.days)
+                        .postpone(by, &which, args.days)
                         .await
                         .map_err(updates_error)?,
                 )
             }
             UPDATES_SKIP => {
                 let which: ItemArgument = read(&arguments)?;
-                let which = self.updated_item(actor, id, &which.item).await?;
-                json_of(&updates.skip(actor, &which).await.map_err(updates_error)?)
+                let (which, by) = self.updated_item(actor, id, &which.item).await?;
+                json_of(&updates.skip(by, &which).await.map_err(updates_error)?)
             }
             UPDATES_PIN => {
                 let args: PinArguments = read(&arguments)?;
-                let which = self.updated_item(actor, id, &args.item).await?;
+                let (which, by) = self.updated_item(actor, id, &args.item).await?;
                 json_of(
                     &updates
-                        .pin(actor, &which, args.pinned)
+                        .pin(by, &which, args.pinned)
                         .await
                         .map_err(updates_error)?,
                 )
             }
             UPDATES_AUTO => {
                 let args: AutoArguments = read(&arguments)?;
-                let which = self.updated_item(actor, id, &args.item).await?;
+                let (which, by) = self.updated_item(actor, id, &args.item).await?;
                 let auto = match args.auto.as_str() {
                     "on" => Some(true),
                     "off" => Some(false),
@@ -213,7 +214,7 @@ impl Service {
                 };
                 json_of(
                     &updates
-                        .auto(actor, &which, auto)
+                        .auto(by, &which, auto)
                         .await
                         .map_err(updates_error)?,
                 )

@@ -108,6 +108,20 @@ paapeos people access ana --service films --may none         # takes it away
 paapeos people access --household --service films --may read
 ```
 
+To let somebody act on one service without making them an operator, give them
+`operate` on it:
+
+```sh
+paapeos people access ana --service house --may operate             # switches the lights
+paapeos people access ana --service films --may operate --only media  # starts a film on the television
+```
+
+They act on that service and on no other, and no other screen opens to them. On
+the smart home they switch what `[home] allow` names, never a lock, an alarm or
+a door, and a member also needs the home section
+([open the household](open-the-household-to-its-people.md)). For an operator,
+`read` takes the actions on that service away.
+
 - A service you add in Settings is yours alone until you let others in.
 - Something nobody wrote a rule for follows each person's role. The first
   change writes a rule that keeps what each person has at that moment; agents

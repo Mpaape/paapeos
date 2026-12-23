@@ -666,6 +666,7 @@ pub(crate) fn credentials(
         paapeos_app::credentials::CredentialError,
     >,
     outcome: &crate::controllers::credentials::Outcome<'_>,
+    single_sign_on: bool,
 ) -> Html {
     use crate::controllers::credentials::Outcome;
     use paapeos_core::credentials::ActorKind;
@@ -684,6 +685,9 @@ pub(crate) fn credentials(
     let body = html! {
         (page_head(title, None))
         p class="lead" { (cx.t("credentials.lead")) }
+        @if single_sign_on {
+            p class="note" { (cx.t("credentials.sso_limit")) }
+        }
         @match outcome {
             Outcome::Issued(issued) => {
                 section class="shelf" {

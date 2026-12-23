@@ -1,12 +1,14 @@
 name: release
 
 # Pushing a tag vX.Y.Z runs the CI checks, then builds the binaries, the
-# signed multi-architecture image and the GitHub release. Nothing is
-# published from branches. Every action is pinned by its full commit SHA,
-# with the version in a comment. Verification: docs/how-to/verify-a-release.md.
+# signed multi-architecture image and the GitHub release. A tag
+# android-vX.Y.Z builds, signs and publishes the Android client alone, with
+# the whole update index (ADR 59). Nothing is published from branches. Every
+# action is pinned by its full commit SHA, with the version in a comment.
+# Verification: docs/how-to/verify-a-release.md.
 on:
   push:
-    tags: ["v*.*.*"]
+    tags: ["v*.*.*", "android-v*.*.*"]
 
 # Nothing by default; each job asks for what it needs.
 permissions: {}
@@ -22,20 +24,44 @@ jobs:
     permissions:
       contents: read
     outputs:
+      # `all`, or the one program the tag releases.
+      program: ${{ steps.version.outputs.program }}
       version: ${{ steps.version.outputs.version }}
       image: ${{ steps.version.outputs.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check that the tag matches the crate version and the changelog
+      - name: What the tag releases, and whether it may
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_NAME" == android-v* ]]; then
+            # The client alone: its version is the tag's, whatever Cargo.toml says.
+            version=${GITHUB_REF_NAME#android-v}
+            # sign.sh signs only a version whose code is written there.
+            awk -v version="$version" '$1 == version { found = 1 } END { exit !found }' packaging/android/version-codes.txt ||
+              { echo "::error::$version has no line in packaging/android/version-codes.txt"; exit 1; }
+            # This release becomes the latest, where every server reads the
+            # index: one that cannot read it would lose all of it.
+            full=$(bash .github/scripts/newest-full-release.sh)
+            [ -n "$full" ] || { echo "::error::there is no full release: publish one first"; exit 1; }
+            reader=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GITHUB_REPOSITORY/contents/crates/paapeos-provenance/src/lib.rs?ref=refs/tags/$full") ||
+              { echo "::error::cannot read what the newest full release, $full, understands"; exit 1; }
+            grep -qF 'Tag::Program' <<< "$reader" ||
+              { echo "::error::the newest full release cannot read the index of a release of one program: publish a full release first ($full is older)"; exit 1; }
+            echo "program=android" >> "$GITHUB_OUTPUT"
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
           [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME does not match version $version"; exit 1; }
           grep -q "^## \[$version\]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section [$version]"; exit 1; }
+          echo "program=all" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
   checks:
     # The same checks as every push: format, lint, tests, doc-tests, docs,
@@ -47,6 +73,7 @@ jobs:
   server:
     name: paaped ${{ matrix.arch }}
     needs: [meta, checks]
+    if: needs.meta.outputs.program == 'all'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -92,6 +119,7 @@ jobs:
   cli:
     name: paapeos and paapeos-agent ${{ matrix.target }}
     needs: [meta, checks]
+    if: needs.meta.outputs.program == 'all'
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -215,6 +243,7 @@ jobs:
     # client job.
     name: paapeos-agent aarch64-linux-android
     needs: [meta, checks]
+    if: needs.meta.outputs.program == 'all'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -266,6 +295,7 @@ jobs:
     # the distributions that came after it. No Debian or RPM package.
     name: paapeos-desktop ${{ matrix.target }}
     needs: [meta, checks]
+    if: needs.meta.outputs.program == 'all'
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -362,9 +392,10 @@ jobs:
   android-sign:
     # Holds the key every installed client is held to, so it builds nothing
     # and restores no cache (crates/paapeos-release/tests/workflow.rs). A
-    # repository without the key publishes its release without the packages.
+    # repository without the key publishes its release without the packages,
+    # and no release of the client alone.
     name: sign the client for Android
-    needs: android
+    needs: [meta, android]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -387,11 +418,16 @@ jobs:
       - name: Sign and read back
         id: sign
         env:
+          PROGRAM: ${{ needs.meta.outputs.program }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            if [ "$PROGRAM" = android ]; then
+              echo "::error::no secret ANDROID_KEYSTORE_BASE64: there is nothing to publish (docs/how-to/publish-a-release.md)"
+              exit 1
+            fi
             echo "::warning::no secret ANDROID_KEYSTORE_BASE64: this release has no Android package (docs/how-to/publish-a-release.md)"
             echo "signed=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -414,6 +450,7 @@ jobs:
     # The binaries of the two jobs above, packed and not built again. The
     # amd64 ones run here to write the manual pages of both architectures.
     needs: [meta, server, cli]
+    if: needs.meta.outputs.program == 'all'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -456,6 +493,7 @@ jobs:
     # The same binaries as the Debian packages, packed for Fedora, RHEL and
     # their families (ADR 43).
     needs: [meta, server, cli]
+    if: needs.meta.outputs.program == 'all'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -503,6 +541,7 @@ jobs:
     # goes on: docs/how-to/publish-a-release.md.
     name: APT and DNF metadata
     needs: [meta, debian, rpm]
+    if: needs.meta.outputs.program == 'all'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -540,6 +579,7 @@ jobs:
   image:
     name: container image
     needs: [meta, server]
+    if: needs.meta.outputs.program == 'all'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -620,10 +660,13 @@ jobs:
     # The update index too (ADR 59): it lists the Android packages, so it
     # waits for them to be signed.
     needs: [meta, server, cli, agent-android, android-sign, desktop, debian, rpm, image]
+    # The jobs of the other programs are skipped for a release of one.
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
     env:
+      PROGRAM: ${{ needs.meta.outputs.program }}
       VERSION: ${{ needs.meta.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -640,6 +683,7 @@ jobs:
           test -n "$channel" || { echo "::error::no channel in rust-toolchain.toml"; exit 1; }
           rustup toolchain install "$channel" --profile minimal
       - name: Write the manifests from the sums of the files they install
+        if: needs.meta.outputs.program == 'all'
         env:
           REPOSITORY: ${{ github.repository }}
         run: |
@@ -660,13 +704,14 @@ jobs:
           mkdir previous
           status=$(curl -sSL --retry 3 -o previous/index.json -w '%{http_code}' "$releases/latest/download/index.json")
           if [ "$status" = 404 ]; then
+            [ "$PROGRAM" = all ] || { echo "::error::the latest release has no index.json, and a release of one program carries over the rest of it: make a full release first"; exit 1; }
             echo "::notice::the latest release has no index.json: this is the first one"
             rm -f previous/index.json
             exit 0
           fi
           [ "$status" = 200 ] || { echo "::error::the previous index.json answered HTTP $status"; exit 1; }
           tag=$(jq -r .release previous/index.json)
-          [[ "$tag" =~ ^v[0-9A-Za-z.-]+$ ]] || { echo "::error::the previous index.json names no release"; exit 1; }
+          [[ "$tag" =~ ^(android-)?v[0-9][0-9A-Za-z.-]*$ ]] || { echo "::error::the previous index.json names no release"; exit 1; }
           for file in SHA256SUMS SHA256SUMS.sigstore.json; do
             curl -sSfL --retry 3 -o "previous/$file" "$releases/download/$tag/$file"
           done
@@ -682,9 +727,12 @@ jobs:
         run: |
           previous=()
           if [ -f previous/index.json ]; then previous=(--previous previous/index.json); fi
+          # The manifests of the apps belong to a release of everything.
+          apps=()
+          if [ "$PROGRAM" = all ]; then apps=(--apps examples/widgets --apps examples/apps); fi
           cargo run --locked -q -p paapeos-release --bin paapeos-index -- --release "$VERSION" \
             --tag "$GITHUB_REF_NAME" --repository "$REPOSITORY" --dist dist \
-            --apps examples/widgets --apps examples/apps "${previous[@]}" --out manifests
+            "${apps[@]}" "${previous[@]}" --out manifests
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-manifests
@@ -700,6 +748,7 @@ jobs:
     # nothing that builds or restores a cache while it holds the token.
     name: GitHub release
     needs: [meta, server, cli, agent-android, android-sign, desktop, debian, rpm, repositories, image, manifests]
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write   # create the release
@@ -716,11 +765,17 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Checksums of everything, the manifests included
+        if: needs.meta.outputs.program == 'all'
         run: |
           cp config.example.toml dist/
           # Each file once: the globs overlap (paapeos-agent_X.deb is also paapeos-*).
           # A release where no app changed has no app-*.toml.
           cd dist && printf '%s\n' paaped-* paapeos-* *.deb *.rpm *.msi *.yaml *.rb config.example.toml index.json $(compgen -G 'app-*.toml') | sort -u | xargs sha256sum > SHA256SUMS
+          cat SHA256SUMS
+      - name: Checksums of the Android client and the index
+        if: needs.meta.outputs.program == 'android'
+        run: |
+          cd dist && printf '%s\n' paapeos-android-*.apk index.json | sort -u | xargs sha256sum > SHA256SUMS
           cat SHA256SUMS
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign the checksums (keyless)
@@ -728,6 +783,7 @@ jobs:
         # (ADR 43); not the signing configuration's choice of log.
         run: cosign sign-blob --yes --use-signing-config=false --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
       - name: Release notes from CHANGELOG.md
+        if: needs.meta.outputs.program == 'all'
         run: |
           # The section `## [X.Y.Z] - date`, up to the next section or the
           # link definitions at the bottom.
@@ -746,6 +802,7 @@ jobs:
           } >> notes.md
       - name: The files a release may lack, the Android packages and the apps' manifests
         id: optional
+        if: needs.meta.outputs.program == 'all'
         env:
           SIGNED: ${{ needs.android-sign.outputs.signed }}
         run: |
@@ -760,6 +817,7 @@ jobs:
           fi
           echo END >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        if: needs.meta.outputs.program == 'all'
         with:
           body_path: notes.md
           fail_on_unmatched_files: true
@@ -779,3 +837,32 @@ jobs:
             dist/SHA256SUMS
             dist/SHA256SUMS.sigstore.json
             ${{ steps.optional.outputs.files }}
+      - name: Notes of a release of the Android client alone
+        if: needs.meta.outputs.program == 'android'
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          {
+            echo "The Android client $VERSION, released alone. The server and the other programs did not change: their newest files are in [the release before that has them](https://github.com/$REPOSITORY/releases)."
+            echo
+            echo "\`arm64-v8a\` is for almost every phone and tablet, \`x86_64\` for a device with an Intel or AMD processor. A server that keeps the client offers this version to its phones."
+            echo
+            echo "The packages are signed with the project's own key. SHA-256 of its certificate: \`$(cat dist/android-certificate.txt)\`."
+            echo "\`SHA256SUMS\` is signed too (\`SHA256SUMS.sigstore.json\`). See docs/how-to/verify-a-release.md."
+            echo
+            echo "What changed: [CHANGELOG.md](https://github.com/$REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md)."
+          } > notes.md
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        if: needs.meta.outputs.program == 'android'
+        with:
+          name: paapeOS for Android ${{ needs.meta.outputs.version }}
+          body_path: notes.md
+          fail_on_unmatched_files: true
+          # The index servers read is the latest release's.
+          make_latest: "true"
+          files: |
+            dist/paapeos-android-${{ needs.meta.outputs.version }}-arm64-v8a.apk
+            dist/paapeos-android-${{ needs.meta.outputs.version }}-x86_64.apk
+            dist/index.json
+            dist/SHA256SUMS
+            dist/SHA256SUMS.sigstore.json

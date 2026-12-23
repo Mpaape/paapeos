@@ -74,7 +74,7 @@ refused.
 | `id` | slug | yes | The index's own id. `paapeos` is the project's and nobody else's. |
 | `name` | text | yes | Its name in English, 1 to 120 characters. |
 | `names` | table | no | `es` and `pt`, 1 to 120 characters each. |
-| `release` | text | no | The release that published it, 1 to 64 characters. The project's index says `v<version>`. |
+| `release` | text | no | The release that published it, 1 to 64 characters. The project's index says `v<version>`, or `android-v<version>`. |
 | `entries` | list | yes | At most 512, one per key. It may be empty. |
 
 ### An entry
@@ -162,6 +162,12 @@ Every release publishes `index.json`, `id = "paapeos"`, `release =
 "v<version>"`, listed in the signed `SHA256SUMS`. The release workflow writes
 it with `paapeos-index` (`crates/paapeos-release`).
 
+A release of the Android client alone publishes the whole index too, with
+`release = "android-v<version>"`: only the entry `android` changes, and every
+other one is as the index before had it. A server older than the first release
+that reads this refuses such an index and keeps the last one it read ([the
+order of releases](../how-to/publish-a-release.md#the-android-client-alone)).
+
 One entry per program, when the release has files of it:
 
 | Key | Files of the release | Platforms |
@@ -210,9 +216,10 @@ Then paapeOS checks who vouches for it.
 
 **The project's own index** is believed only through a signed release:
 
-1. its `id` is `paapeos` and its `release` is `v<version>`;
+1. its `id` is `paapeos` and its `release` is `v<version>` or
+   `android-v<version>`;
 2. the `SHA256SUMS` of that release is signed by the project's release
-   workflow, as for [the installers](install.md);
+   workflow for that very tag, as for [the installers](install.md);
 3. those sums list `index.json` with the SHA-256 of the index that was read.
 
 **Any other index is not signed.** It is read over `https://` (or `http://`
@@ -243,11 +250,12 @@ installers and for the index ([configuration](configuration.md#poolinstall)).
 
 | `releases` | The index | A release's files |
 |---|---|---|
-| not set, or an address that ends in `/releases/download` | `.../releases/latest/download/index.json` | `<releases>/v<version>/<file>` |
-| any other address: a mirror | `<releases>/index.json` | `<releases>/v<version>/<file>` |
+| not set, or an address that ends in `/releases/download` | `.../releases/latest/download/index.json` | `<releases>/<tag>/<file>` |
+| any other address: a mirror | `<releases>/index.json` | `<releases>/<tag>/<file>` |
 
-A mirror is a copy of the release directories with the newest release's
-`index.json` beside them:
+`<tag>` is `v<version>`, or `android-v<version>` for a release of the Android
+client alone. A mirror is a copy of the release directories, by tag, with the
+newest release's `index.json` beside them:
 
 ```text
 index.json

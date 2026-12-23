@@ -424,7 +424,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/actions` | api | read | The action catalog: every action this server offers now (native, and those granted to apps), with its parameters, role, confirmation, whether it is destructive and can be dry run |
 | `POST` | `/api/v1/actions/{id}` | api | act | Run an action of the catalog ({arguments, dry_run?}; Idempotency-Key runs it once): answers its operation, or what a dry run would do; refusals are the error envelope |
 | `GET` | `/api/v1/operations/{id}` | api | act | Where an operation of the caller stands (requested, running, succeeded, failed, refused, uncertain) |
-| `POST` | `/api/v1/actions/restart` | api | act | Rolling restart of a workload ({source, scope, kind, name}; namespace still read for scope); operator only, in an allowed scope, audited |
+| `POST` | `/api/v1/actions/restart` | api | act | Rolling restart of a workload ({source, scope, kind, name}; namespace still read for scope); an operator, or whom a rule lets operate the source, in an allowed scope, audited |
 | `GET` | `/api/v1/workloads/{source}/{scope}/{name}` | api | read | Why a workload is or is not running: instances with phase, reason, restarts and last end, and recent events; outside text |
 | `GET` | `/api/v1/workloads/{source}/{scope}/{name}/logs` | api | act | A workload's last lines (?tail=, at most 1000), bounded in bytes and time, secrets redacted; operator only, audited; outside text |
 | `GET` | `/api/v1/overview` | api | read | Overall health and the list of what needs attention |
@@ -514,7 +514,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/api/v1/apps/installed/{id}/enable` | api | act | Enable an app; operators; audited |
 | `POST` | `/api/v1/apps/installed/{id}/disable` | api | act | Disable an app: kept, but never contacted nor shown; operators; audited |
 | `GET` | `/api/v1/apps/installed/{id}/screens/{widget}` | api | read | One widget of an app as blocks, read from the app as untrusted data |
-| `POST` | `/api/v1/apps/installed/{id}/actions/{action}` | api | act | Run an app's action it was granted (params); operators; audited |
+| `POST` | `/api/v1/apps/installed/{id}/actions/{action}` | api | act | Run an app's action it was granted (params): an operator, or whom a rule lets operate the app; audited |
 | `GET` | `/api/v1/apps/search` | api | read | Ask every app that offers search (q) |
 | `GET` | `/api/v1/apps/self/capabilities/{capability}` | api | app | An app reads back a capability it was granted, with its own secret |
 | `GET` | `/api/v1/events` | api | read | A page of the event log (after, limit) |
@@ -565,7 +565,7 @@ Only while `[server] shell = true` (off by default); otherwise every route here 
 | `GET` | `/api/v1/network/firewalls/{id}` | api | read | One firewall, read only: what is open to the outside, zones, rules, port forwards, DHCP leases and certificates |
 | `GET` | `/api/v1/network/access/{id}` | api | read | One way into the lab from outside: its devices (online, last seen) and whether it can work from outside, with why not |
 | `GET` | `/api/v1/network/filters/{id}/queries` | api | act | What each device asked the filter for (?limit=, at most 200): operator only, off unless [network] query_log = true, audited |
-| `POST` | `/api/v1/network/actions` | api | act | Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name, enrol (only with [network] remote_access; its configuration is shown once, never kept) or revoke a device; operator only, audited |
+| `POST` | `/api/v1/network/actions` | api | act | Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name, enrol (only with [network] remote_access; its configuration is shown once, never kept) or revoke a device; an operator, or whom a rule lets operate the source; audited |
 | `GET` | `/api/v1/comms/channels` | api | read | The channels of the communications layer: adapter, target (never a secret), and what their attempts did |
 | `GET` | `/api/v1/comms/outbox/ui` | api | read | The outbox as a screen of generic blocks (?state=), translated; subjects and sending again for operators |
 | `GET` | `/api/v1/comms/outbox` | api | read | The outbox, newest first (?state=, ?before=, ?limit=, at most 500); subjects only for operators |
@@ -585,7 +585,7 @@ refusal `403`; a server that failed `502`; too many attempts `429` with
 |---|---|---|---|---|
 | `GET` | `/api/v1/home` | api | read | The smart home: areas, devices, state, battery, and the actions the caller may ask for on each (ADR 26) |
 | `GET` | `/api/v1/home/ui` | api | read | The smart home as a screen of generic blocks, translated |
-| `POST` | `/api/v1/home/actions` | api | act | Act on one device ({device, action, value?, confirm?}): an operator, or a person [home] people names on what does not open the house; only what [home] allow names, confirmed for what opens the house, audited |
+| `POST` | `/api/v1/home/actions` | api | act | Act on one device ({device, action, value?, confirm?}): an operator, or a person [home] people names or a rule lets operate the home on what does not open the house; only what [home] allow names, confirmed for what opens the house, audited |
 
 ### Games
 
@@ -692,7 +692,7 @@ Where a person creates things with the lab's machines ([ADR 29](../adr/0029-stud
 | `GET` | `/api/v1/studio/photos/{service}/{id}/thumbnail` | api | read | A small image of one of the caller's own photos, through the server |
 | `GET` | `/api/v1/studio/images` | api | read | The image generators: their workflows, models and jobs |
 | `GET` | `/api/v1/studio/images/ui` | api | read | The image generators as a screen of generic blocks, translated |
-| `POST` | `/api/v1/studio/images` | api | act | Run a workflow ({workflow, prompt, negative?, seed?, width?, height?, steps?, model?}); operator only, audited |
+| `POST` | `/api/v1/studio/images` | api | act | Run a workflow ({workflow, prompt, negative?, seed?, width?, height?, steps?, model?}); an operator, or whom a rule lets operate the generator; audited |
 | `GET` | `/api/v1/studio/images/{service}/{job}` | api | read | One image job: where it stands, who asked, how many images it made |
 | `GET` | `/api/v1/studio/images/{service}/{job}/{index}` | api | read | One image a job made, through the server, as the job's result names it |
 | `GET` | `/api/v1/studio/videos` | api | read | Video jobs: the presets, and the newest jobs with their progress and results |
@@ -946,7 +946,7 @@ a new build.
 |---|---|
 | `id` | A word for a native action; `app.<app>.<action>` for an app's |
 | `params` | Each with `type` `string`, `integer`, `boolean`, `choice` (the types of an [app manifest](app-manifest.md)) or `object` (a structured value of a native action, with its JSON Schema in `schema`); `required`, `max_length`, `minimum`, `maximum`, `choices` |
-| `role` | The least role that may run it; the use case checks it again and audits |
+| `role` | The least role that may run it when no rule of [`[access]`](configuration.md#access) names, for the caller, the service it is about ([ADR 49](../adr/0049-access-to-services.md#what-operate-means-for-whom-the-role-does-not-act)); the use case checks both again and audits |
 | `confirm` | The question a person answers first, with `{param}` placeholders |
 | `destructive` | Whether it changes or removes something not easily put back |
 | `dry_run` | Whether it can be tried without changing anything |
@@ -989,8 +989,9 @@ the task submitted, the app installed...).
   `200`) and nothing runs again, also when both arrive at once. The same key
   for another action or other arguments is `idempotency_conflict`. A key
   whose call was refused (nothing changed) may be sent again.
-- **`dry_run`**: for an action whose spec says it can, checks the role and
-  the arguments and answers what would happen, storing and recording
+- **`dry_run`**: for an action whose spec says it can, checks who asks (their
+  role, or the rule of [`[access]`](configuration.md#access) on the service it
+  is about) and the arguments, and answers what would happen, storing and recording
   nothing: `{"action", "dry_run": true, "would_run", "reason", "plan"}`.
   `restart_workload` says whether it would be allowed and the replicas ready
   now; `pool_submit` runs the scheduler's pure plan over the machines and the
@@ -1159,7 +1160,10 @@ signed in as themselves, issues (403 otherwise). Answers `201`:
 ```
 
 Audited as `credential.create`, `requested` then the result. A browser
-session sends its CSRF token in `X-CSRF-Token`.
+session sends its CSRF token in `X-CSRF-Token`. A credential of somebody
+known only through single sign-on ends 30 days later at most, and their next
+sign-in extends it, audited as `credential.renew`
+([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md#somebody-known-only-through-single-sign-on)).
 
 ### `GET /api/v1/credentials`
 

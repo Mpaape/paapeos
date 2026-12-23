@@ -178,6 +178,22 @@ pub struct CredentialRecord {
     /// recycled identity invalidate the credential and its personal grants.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_generation: Option<u64>,
+    /// Set when it rests on somebody known only through single sign-on,
+    /// whose leaving the server cannot see: it then lasts at most 30 days
+    /// past their last sign-in (ADR 52).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sso: Option<SsoBound>,
+}
+
+/// What a credential of somebody known only through single sign-on rests on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SsoBound {
+    /// Who they are at the provider: fingerprints only.
+    pub person: String,
+    /// When it was asked to end, in unix seconds; `None` for never. A
+    /// sign-in never extends it past this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_until: Option<u64>,
 }
 
 impl CredentialRecord {
@@ -334,6 +350,7 @@ mod tests {
             reads: Vec::new(),
             last_used_at: None,
             owner_generation: None,
+            sso: None,
         };
         let shown = serde_json::to_string(&record.info()).unwrap();
         assert!(!shown.contains(&SecretDigest([7; 32]).to_hex()));

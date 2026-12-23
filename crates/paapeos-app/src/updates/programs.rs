@@ -719,7 +719,11 @@ impl crate::Service {
     /// included.
     pub(crate) async fn updates_blocks(&self, tx: &Texts<'_>) -> Vec<Block> {
         let overview = self.updates_overview(tx.caller).await;
-        let mut blocks = screen::updates_blocks(tx, &overview);
+        let acts = |item: &ItemRef| {
+            tx.caller
+                .is_some_and(|caller| self.changes_item(caller, item))
+        };
+        let mut blocks = screen::updates_blocks_by(tx, &overview, &acts);
         if let (Ok(overview), Some(updates)) = (&overview, self.updates()) {
             let can_keep = updates.programs().is_some_and(|kept| kept.can_keep());
             let programs = match self.program_offers().await {

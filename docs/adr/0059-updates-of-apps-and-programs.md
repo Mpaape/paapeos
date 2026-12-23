@@ -186,12 +186,25 @@ A program's `server.min` is `<major>.<minor>.0`, or the release itself for a
 pre-release before it, since a server at `0.14.0-rc.1` is older than
 `0.14.0`. An app without `app.paapeos` works with any server (`0.0.0`).
 
+A program can be released alone, by a tag `<program>-v<version>`; the only one
+today is `android`. Its release carries the whole index, whose `release` is
+that tag: that program's entry is new, every other one is carried over, and an
+app's manifest that changed waits for a full release. So the index of the
+latest release always describes everything. The order matters: a server built
+before this refuses a `release` that is not `v<version>`, and while such a
+release is the latest it loses the news of the whole index, its own next
+version included. It keeps the last index it read, tells its operators why the
+look failed, and recovers with the next full release. The workflow therefore
+refuses the tag until the newest full release can read it. What looks for the
+newest release of everything (the package repositories, the installer's check)
+takes the newest `v<version>`, not the release marked latest.
+
 ### 9. Left for later
 
-Releasing one program alone (the index already carries unchanged entries
-over), the Android TV package in releases, the desktop and television clients
-saying that a newer version exists, signatures for other people's indexes,
-and whatever only a real phone can show.
+Releasing another program than the Android client alone, the Android TV
+package in releases, the desktop and television clients saying that a newer
+version exists, signatures for other people's indexes, and whatever only a
+real phone can show.
 
 ## Consequences
 

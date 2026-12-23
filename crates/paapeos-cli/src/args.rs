@@ -310,8 +310,8 @@ pub enum Command {
     Logout,
     /// One module's screen, drawn as text (or its blocks with `--json`).
     Ui {
-        /// overview, apps, media, code, agents, network, infra, storage,
-        /// monitoring, ml, vault or services.
+        /// overview, apps, media, code, agents, infra, pool, storage,
+        /// network, security, networking, monitoring, ml, vault or services.
         #[arg(value_parser = parse_module, value_name = "MODULE")]
         module: Module,
     },
@@ -2308,9 +2308,14 @@ pub struct RunArgs {
     /// Scratch disk it needs [default: none].
     #[arg(long, value_parser = parse::bytes, value_name = "SIZE")]
     pub disk: Option<u64>,
-    /// The longest it may run, such as 90s, 30m or 2h [default: 1h].
-    #[arg(long, value_parser = parse::seconds, value_name = "DURATION")]
+    /// The longest it may run, such as 90s, 30m or 2h [default: 1h]. The
+    /// time limit of each request is `--timeout` before `tasks`.
+    #[arg(id = "task_timeout", long = "timeout", value_parser = parse::seconds, value_name = "DURATION")]
     pub timeout: Option<u64>,
+    /// Holds the id of the global `--timeout`, so that clap does not add that
+    /// flag to this command, where the name is the task's.
+    #[arg(id = "timeout", long = "request-timeout", hide = true)]
+    pub request_timeout: Option<u64>,
     /// The architecture it must run on: amd64, arm64, arm, x86, riscv64...
     #[arg(long)]
     pub arch: Option<Arch>,
@@ -2584,6 +2589,32 @@ mod tests {
         assert_eq!(cli.global.url.as_deref(), Some("https://x.example"));
         assert!(matches!(cli.command, Command::Infra));
         assert!(Cli::try_parse_from(["paapeos", "infra", "--lang", "de"]).is_err());
+    }
+
+    #[test]
+    fn the_tasks_time_limit_is_not_the_requests() {
+        let read = |before: &[&str], after: &[&str]| {
+            let run = ["tasks", "run", "--profile", "builds"];
+            let line = [&["paapeos"], before, &run, after].concat();
+            let cli = Cli::read(line).unwrap();
+            let Command::Tasks {
+                command: TasksCommand::Run(run),
+            } = cli.command
+            else {
+                panic!("not tasks run");
+            };
+            (cli.global.timeout, run.timeout, run.command)
+        };
+        let (request, task, _) = read(&[], &["--timeout", "2h", "--", "make"]);
+        assert_eq!((request, task), (None, Some(7200)));
+        let (request, task, _) = read(&["--timeout", "30"], &["--", "make"]);
+        assert_eq!((request, task), (Some(30), None));
+        let (request, task, _) = read(&["--timeout", "30"], &["--timeout=2h", "--", "make"]);
+        assert_eq!((request, task), (Some(30), Some(7200)));
+        // What follows `--` is the program's.
+        let (request, task, command) = read(&[], &["--", "curl", "--timeout", "5"]);
+        assert_eq!((request, task), (None, None));
+        assert_eq!(command, ["curl", "--timeout", "5"]);
     }
 
     #[test]

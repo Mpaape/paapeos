@@ -23,7 +23,9 @@ use paapeos_core::identity::{
     Claims, CodeExchange, IdentityProvider, Jwk, JwkSet, ProviderMetadata, TokenResponse,
 };
 use paapeos_core::model::AuditOutcome;
-use paapeos_core::ports::{AuditLog, EventSink, ManualClock, ProviderError, ProviderResult};
+use paapeos_core::ports::{
+    AuditLog, EventSink, ManualClock, ProviderError, ProviderResult, StateStore,
+};
 use paapeos_store::MemoryStore;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -991,6 +993,63 @@ async fn granting_operator_needs_a_password_typed_at_the_provider_again() {
     );
     let approved = approve_operator(&server, &fresh, &user_code, &csrf).await;
     assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+}
+
+#[tokio::test]
+async fn a_credential_of_somebody_known_only_through_the_provider_ends_in_thirty_days() {
+    let store = Arc::new(MemoryStore::default());
+    let fake = Arc::new(Fake::new());
+    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
+        .with_audit(store.clone());
+    let mut app = state(&store, &fake, true, service);
+    app.auth = app.auth.with_credentials(store.clone(), store.clone());
+    let server = router(app);
+    let browser = sign_in(&server, &fake, json!(["family"])).await;
+    let page = call(&server, "GET", "/credentials", &[("cookie", &browser)], "").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("at most 30 days"), "{}", page.body);
+    let start = page.body.find("name=\"csrf\" value=\"").unwrap() + 19;
+    let csrf = &page.body[start..start + 64];
+
+    let asked = call(
+        &server,
+        "POST",
+        "/api/v1/credentials",
+        &[
+            ("cookie", &browser),
+            ("x-csrf-token", csrf),
+            ("content-type", "application/json"),
+        ],
+        r#"{"name": "hermes", "kind": "agent", "role": "viewer"}"#,
+    )
+    .await;
+    assert_eq!(asked.status, StatusCode::CREATED, "{}", asked.body);
+    let id = asked.json()["credential"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let key = format!("credentials/{id}");
+    let record = || async {
+        let bytes = store.get(&key).await.unwrap().unwrap();
+        serde_json::from_slice::<paapeos_core::credentials::CredentialRecord>(&bytes).unwrap()
+    };
+    let in_thirty_days = || time::now_unix() + 30 * 86_400;
+    let end = record()
+        .await
+        .expires_at
+        .expect("an end, though none was asked");
+    assert!(end.abs_diff(in_thirty_days()) < 60, "{end}");
+
+    // As if most of the time had gone by: the next sign-in extends it.
+    let mut older = record().await;
+    older.expires_at = Some(time::now_unix() + 1000);
+    store
+        .put(&key, serde_json::to_vec(&older).unwrap())
+        .await
+        .unwrap();
+    sign_in(&server, &fake, json!(["family"])).await;
+    let end = record().await.expires_at.unwrap();
+    assert!(end.abs_diff(in_thirty_days()) < 60, "{end}");
 }
 
 #[tokio::test]

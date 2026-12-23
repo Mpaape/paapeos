@@ -3,7 +3,8 @@
 //!
 //! Every action follows the same rule as a restart: the caller is
 //! throttled, the action is refused (and the refusal audited) unless the
-//! caller is an operator who confirmed it on a source that exists, the
+//! caller is an operator, or whom a rule of access grants the source's
+//! actions (ADR 49), and confirmed it on a source that exists, the
 //! request is audited before anything changes, then its result. What the
 //! audit log records is the action and its target, never a secret and never
 //! anything from a query log.
@@ -12,6 +13,8 @@
 //! operator, when `[network] query_log` is on; the read is audited with the
 //! source alone.
 
+use crate::access::Decision;
+use crate::actions::resource::capability_of;
 use crate::{section, ActionError, Admission, Service, TARGET_LIMIT};
 use futures::future::join_all;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
@@ -236,7 +239,7 @@ impl Service {
         Some(crate::screens::network::filter(
             tx,
             &detail,
-            self.may_act_on_network(tx.caller) && self.operates(&detail.id, Capability::DnsFilter),
+            self.may_act_on_network(tx.caller, &detail.id, Capability::DnsFilter),
         ))
     }
 
@@ -251,16 +254,30 @@ impl Service {
         Some(crate::screens::network::access::place(
             tx,
             &view,
-            self.may_act_on_network(tx.caller) && self.operates(&view.id, Capability::Access),
+            self.may_act_on_network(tx.caller, &view.id, Capability::Access),
             self.network.remote_access,
         ))
     }
 
-    /// Whether `caller` may act on the network services: an operator, with
+    /// Whether `caller` may carry out the actions of `capability` on the
+    /// network service `id`: an operator, or whom a rule grants them, with
     /// an audit log to record it.
     #[must_use]
-    pub fn may_act_on_network(&self, caller: Option<&Principal>) -> bool {
-        caller.is_some_and(|caller| caller.role.may_act()) && self.audit_log.is_some()
+    pub fn may_act_on_network(
+        &self,
+        caller: Option<&Principal>,
+        id: &str,
+        capability: Capability,
+    ) -> bool {
+        self.audit_log.is_some()
+            && caller.is_some_and(|caller| {
+                self.may_act_on(caller, id, Some(capability)) == Decision::Allowed
+            })
+    }
+
+    /// What decides whether `actor` may ask for `action`.
+    pub(crate) fn network_decision(&self, actor: &Principal, action: &NetworkAction) -> Decision {
+        self.may_act_on(actor, action.source(), Some(capability_of(action)))
     }
 
     /// The newest queries of the filter `id`: what each device asked for.
@@ -374,7 +391,7 @@ impl Service {
             }
             Admission::Over(retry_after) => return Err(ActionError::TooMany { retry_after }),
         }
-        let checked = if !actor.role.may_act() {
+        let checked = if self.network_decision(actor, &action) == Decision::ByRole {
             Err("only an operator may change a network service".to_string())
         } else if !request.confirm {
             Err("not confirmed: send \"confirm\": true once the person agreed".to_string())

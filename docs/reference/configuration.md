@@ -263,9 +263,14 @@ that allows.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `mode` | `"off"`, `"patch"`, `"minor"`, `"any"` | `"off"` | How far from the version it runs an agent may be taken: patches of its minor version, anything of its major version, or any newer release. |
-| `at_once` | integer, at least 1 | `1` | Most machines asked together. One that has not upgraded after 30 minutes gives up its place, and is asked again 20 hours after the first time. |
+| `at_once` | integer, at least 1 | `1` | Most machines asked together. One that has not upgraded after 30 minutes gives up its place, and is asked again 20 hours after the first time; a machine removed from the pool gives it up at once. |
 | `nights.start` | `HH:MM` (UTC) | `"02:00"` | From when a machine may be asked. |
 | `nights.end` | `HH:MM` (UTC) | `"05:00"` | Until when. An end before the start crosses midnight; equal to it, the whole day. |
+
+While the release cannot be read or checked, the server tries again 1, 5 and
+15 minutes later and then once an hour, and logs each longer wait once. A
+person who asks for an install script meanwhile is answered with a new try
+after a minute.
 
 ### `[pool.profiles.<name>]`
 
@@ -398,6 +403,15 @@ One channel. `<name>` is 1 to 64 letters, digits and `- _ .`. Every table has `a
 | `min_priority` | string | `"low"` | The lowest priority it takes. |
 | `channels` | list of strings | required | Channels of `[comms.channels]`. |
 | `digest` | boolean | `false` | Collect into the next digest instead of sending at once. |
+
+The routes can also be [changed from paapeOS](#settings-changed-here), and those saved
+there replace the file's whole list. If the file then drops a channel that a
+saved route names, the server still starts, but what was changed from paapeOS
+no longer passes the checks: it runs on the file alone, with only the changes
+to people and access kept, so the file's routes apply and every other saved
+setting waits. The log and the settings screens say why. Put the channel back
+in the file, or forget the changes with `paaped settings reset` (with the server
+stopped).
 
 ### `[comms.users.<name>]`
 
@@ -989,14 +1003,22 @@ A grant is one of these words, each including the ones before it, or
 | `discover` | Know it is there: its name and its state. |
 | `open` | Have its address. |
 | `read` | Read in paapeOS what it holds. |
-| `operate` | Carry out its actions, where their role lets them act too. |
+| `operate` | Carry out its actions, whatever their role. |
 
 - A rule **replaces** the role for what it names, for operators too. What it
   does not grant is not granted; an empty table grants nobody anything.
-- For now `operate` gives nobody more than their role: an action still asks for
-  the role it always asked for besides. An operator who is granted less does not
-  act on that service. Asking for titles is the exception: whoever is granted
-  `operate` on a request service asks, a member too.
+- `operate` on one service lets a member or a viewer act there and nowhere else:
+  restart its workloads, pause a DNS filter, take a device out of a way in,
+  generate an image, update what it runs, watch on a player, wake a gaming
+  computer, ask for a title, declare how far it is reached, run an installed
+  app's actions ([the whole table](../adr/0049-access-to-services.md#what-operate-means-for-whom-the-role-does-not-act)).
+  An operator who is granted less does not act on that service. With `only`, it
+  is the actions of those capabilities.
+- On the smart home, `operate` is being named in [`[home] people`](#home): what
+  `allow` names, never a lock, an alarm or a door.
+- A member's screens show the buttons of what they may do. Restarting, updating
+  and the network services have no screen open to members: there they act over
+  `POST /api/v1/actions/{id}`; a viewer has the buttons.
 - Operators read every service in Settings, which they administer, also those a
   rule hides from them everywhere else.
 - A program approved for a person (a television, a telephone) gets what that

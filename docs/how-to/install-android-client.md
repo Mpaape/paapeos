@@ -9,8 +9,11 @@ in `[server]`.
 
 ## Install from a release
 
-1. On the phone, open the release's page on GitHub and download the package
-   for its processor:
+1. On the phone, open the project's
+   [releases](https://github.com/Mpaape/paapeos/releases) and find the newest
+   one with Android packages: the client is also released alone, as "paapeOS
+   for Android X.Y.Z", between the releases of everything. Download the
+   package for the phone's processor:
 
    | File | For |
    |---|---|

@@ -159,6 +159,25 @@ struct Meta {
     indexes: Vec<indexes::AddedIndex>,
 }
 
+/// Who changes one item: an operator, or somebody a rule of access grants
+/// the actions of the service that runs it (ADR 49), as whoever asked the
+/// rule says.
+#[derive(Debug, Clone, Copy)]
+pub struct By<'a> {
+    pub(crate) who: &'a Principal,
+    pub(crate) granted: bool,
+}
+
+impl<'a> From<&'a Principal> for By<'a> {
+    /// By their role alone.
+    fn from(who: &'a Principal) -> By<'a> {
+        By {
+            who,
+            granted: false,
+        }
+    }
+}
+
 /// The updates use case.
 pub struct Updates {
     settings: UpdatesSettings,
@@ -544,11 +563,15 @@ impl Updates {
     /// Refuses (and audits once) a caller who may not act now.
     async fn operator(
         &self,
-        principal: &Principal,
+        by: impl Into<By<'_>>,
         action: &str,
         target: &str,
         writes: bool,
     ) -> Result<(), Refusal> {
+        let By {
+            who: principal,
+            granted,
+        } = by.into();
         if !self.settings.enabled {
             return Err(refused(
                 RefusalKind::Disabled,
@@ -582,7 +605,7 @@ impl Updates {
             }
             Admission::Over(after) => return Err(too_many(after)),
         }
-        let refusal = if !principal.role.may_act() {
+        let refusal = if !principal.role.may_act() && !granted {
             Some(refused(
                 RefusalKind::Forbidden,
                 "only an operator may manage updates",
@@ -612,13 +635,15 @@ impl Updates {
     /// result.
     async fn audited<T>(
         &self,
-        principal: &Principal,
+        by: impl Into<By<'_>>,
         action: &str,
         target: &str,
         writes: bool,
         work: impl std::future::Future<Output = Result<T, Refusal>>,
     ) -> Result<T, Refusal> {
-        self.operator(principal, action, target, writes).await?;
+        let by = by.into();
+        let principal = by.who;
+        self.operator(by, action, target, writes).await?;
         self.record(&principal.name, action, target, AuditOutcome::Requested)
             .await?;
         let result = work.await;
@@ -667,13 +692,14 @@ impl Updates {
     /// A [`Refusal`]: not an operator, off, or more than a year.
     pub async fn postpone(
         &self,
-        principal: &Principal,
+        by: impl Into<By<'_>>,
         item: &ItemRef,
         days: u64,
     ) -> Result<ItemPrefs, Refusal> {
+        let by = by.into();
         let now = self.clock.now_unix();
         self.audited(
-            principal,
+            by,
             actions::POSTPONE,
             &item.to_string(),
             false,
@@ -696,9 +722,10 @@ impl Updates {
     /// # Errors
     ///
     /// A [`Refusal`]: not an operator, off, or nothing offered.
-    pub async fn skip(&self, principal: &Principal, item: &ItemRef) -> Result<ItemPrefs, Refusal> {
+    pub async fn skip(&self, by: impl Into<By<'_>>, item: &ItemRef) -> Result<ItemPrefs, Refusal> {
+        let by = by.into();
         self.audited(
-            principal,
+            by,
             actions::SKIP,
             &item.to_string(),
             false,
@@ -725,12 +752,13 @@ impl Updates {
     /// A [`Refusal`]: not an operator, or off.
     pub async fn pin(
         &self,
-        principal: &Principal,
+        by: impl Into<By<'_>>,
         item: &ItemRef,
         pinned: bool,
     ) -> Result<ItemPrefs, Refusal> {
+        let by = by.into();
         self.audited(
-            principal,
+            by,
             actions::PIN,
             &item.to_string(),
             false,
@@ -750,12 +778,13 @@ impl Updates {
     /// A [`Refusal`]: not an operator, or off.
     pub async fn auto(
         &self,
-        principal: &Principal,
+        by: impl Into<By<'_>>,
         item: &ItemRef,
         auto: Option<bool>,
     ) -> Result<ItemPrefs, Refusal> {
+        let by = by.into();
         self.audited(
-            principal,
+            by,
             actions::AUTO,
             &item.to_string(),
             false,

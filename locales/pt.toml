@@ -1957,6 +1957,7 @@
 "credentials.unavailable" = "As credenciais não podem ser mostradas"
 "credentials.none" = "Nenhum programa tem credencial ainda."
 "credentials.never" = "nunca"
+"credentials.sso_limit" = "A credencial de quem só é conhecido pelo provedor de identidade, e não é uma pessoa desta casa, dura no máximo 30 dias; entrar de novo a prolonga."
 "credentials.reads_hint" = "Nada, a não ser o que você marcar. O programa lê como você leria, das suas próprias contas, até a credencial ser revogada ou vencer, ou o seu próprio acesso mudar. Com Mensagens ele também pode responder em seu nome."
 "device.program_name" = "Nome do programa (opcional)"
 "device.program_name_hint" = "Age como {approver}/<nome>, um ator próprio no registro de auditoria. Letras, dígitos, - _ ."
