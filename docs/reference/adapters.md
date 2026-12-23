@@ -111,6 +111,8 @@ The machine, pools, disks, temperatures and alerts of a TrueNAS 25.04 or newer, 
 | Alerts | Those not dismissed, `WARNING` and above (`ALERT` and `EMERGENCY` show as `critical`); the text of the alert's class with its arguments, never the HTML form |
 | Filesystems | None: datasets are not read |
 
+TrueNAS takes 20 sign-ins a minute from one address, and refuses all until the minute ends.
+
 Create a user for paapeOS with the role **Read-Only Administrator** (`READONLY_ADMIN`), which covers every reading, and an API key for it. With narrower roles a reading the user may not do fails alone: `POOL_READ` (pools), `DISK_READ` (disks), `REPORTING_READ` (temperatures; without it the disks show without them), `ALERT_LIST_READ` (alerts). The machine itself needs `READONLY_ADMIN`; without it pools and disks are named by the host of `url`.
 
 The question of whether the service answers (`health_path`) trusts `[http] extra_ca_files`, not `ca_file`: with a private CA, list it there too.
@@ -131,7 +133,7 @@ The question of whether the service answers (`health_path`) trusts `[http] extra
 
 ## uptime-kuma
 
-The monitors of an Uptime Kuma, as health checks. It has no REST API: its Prometheus page is read. It has **not** been tried against a real Uptime Kuma: it is tested with fixtures and a local server.
+The monitors of an Uptime Kuma, as health checks. It has no REST API: its Prometheus page is read. What was tried against the product is [in the table](#tried-against-live-products).
 
 | | |
 |---|---|
@@ -146,7 +148,7 @@ The address a monitor watches (`monitor_url`) is never kept nor logged: it can h
 
 ## node-list
 
-Machines from a list in the configuration, for a house with no Kubernetes and no Prometheus. It has **not** been tried against a real `node_exporter`: it is tested with fixtures and a local server.
+Machines from a list in the configuration, for a house with no Kubernetes and no Prometheus. What was tried against a real `node_exporter` is [in the table](#tried-against-live-products).
 
 ```toml
 [[services]]
@@ -686,7 +688,7 @@ A gaming computer that streams with [Sunshine](https://docs.lizardbyte.dev/proje
 
 | | |
 |---|---|
-| Reads | `GET /serverinfo`, XML without sign-in: `state` (`SUNSHINE_SERVER_FREE` or `SUNSHINE_SERVER_BUSY`), `hostname` and `uniqueid`. A computer that does not answer in 2 seconds, or refuses the connection, is **off**, which also means asleep or out of reach. Set `health_path = "/serverinfo"` so the services' health asks the same |
+| Reads | `GET /serverinfo`, XML without sign-in: `state` (`SUNSHINE_SERVER_FREE` or `SUNSHINE_SERVER_BUSY`), `hostname` and `uniqueid`. A computer that does not answer in 2 seconds, or refuses the connection, is **off**, which also means asleep or out of reach. **off** is also a name that does not resolve, since in many houses the name of a sleeping computer stops resolving: if waking never helps, check `url`. Set `health_path = "/serverinfo"` so the services' health asks the same |
 | `options.mac` | The network card's address (`aa:bb:cc:dd:ee:ff`): over plain HTTP Sunshine answers zeros, so it is configured. Without it the computer cannot be woken |
 | `options.broadcast` | Where the magic packet goes, an IPv4 address with or without a port: `255.255.255.255:9` without it |
 | `options.apps` | The apps to offer, named as in Sunshine. Its app list needs the computer's administrator password, so it is not read |
@@ -892,7 +894,7 @@ Every adapter is tested against answers written from its product's documentation
 |---|---|---|---|
 | `acme` with `rfc2136` | Pebble 2.10.3, Knot DNS of Debian 12 | 2026-12-22 | [`reach/acme`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/acme.sh): a name and its wildcard issued, the chain checked against the authority's root, not renewed before its time, a renewal asked for that changes key and chain, a wrong TSIG key that leaves both as they were. `cloudflare` and `acme-dns` were not |
 | `adguard-home` | 1.0.3 | 2026-12-22 | [`network/adguard-home`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/adguard-home.sh): a local record added, answered over DNS and removed; a name blocked, counted, allowed and taken off, with the owner's own rule kept; a pause and its end; twenty calls in a row and five at once; a wrong password |
-| `caddy` | 2.11.9 | 2026-12-22 | [`reach/caddy`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/caddy.sh): a Caddyfile with a sign-in, `forward_auth`, a wildcard site and an allow-list; a reach applied to three sites: 200 from the house's network (401 where it asks to sign in), 403 from another; widened to the VPN; undone to the same configuration; the same through a password in front of the admin API; a stale `Etag` (412) and a plan from before another change write nothing; dropped by `caddy reload`. HTTPS sites were not |
+| `caddy` | 2.11.9 | 2026-12-23 | [`reach/caddy`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/caddy.sh): a Caddyfile with a sign-in, `forward_auth`, a wildcard site, an allow-list and a site over HTTPS with a certificate of Caddy's own authority; a reach applied to four sites, the HTTPS one among them: 200 from the house's network (401 where it asks to sign in), 403 from another; widened to the VPN; undone to the same configuration; the same through a password in front of the admin API; a stale `Etag` (412) and a plan from before another change write nothing; dropped by `caddy reload`. A certificate from a public authority was not asked for |
 | `comfyui` | 0.49.3 | 2026-12-22 | [`studio/comfyui`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/comfyui.sh): built from its tag, on a processor alone; a job that saves an image, one that fails, one of another program, a workflow it refuses. No model was run |
 | `docker` | Docker Engine 29.10.2 | 2026-12-22 | [`network/docker`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/docker.sh): a healthy container and one that failed: the node, both workloads, the exit code, the events, the logs of both outputs. [`updates/compose`](https://github.com/Mpaape/paapeos/blob/main/.github/live/updates/compose.sh), with the runner's Docker Compose: a project of two files and a registry: an update that rewrites one text, a version that crashes put back with its file, one that does not exist, an image from a variable and files edited since, both refused |
 | `firefly-iii` | 6.7.23 | 2026-12-22 | [`personal/firefly-iii`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/firefly-iii.sh): 105 accounts on two pages, one closed, a balance after a payment, totals in two currencies, a wrong token |
@@ -908,7 +910,7 @@ Every adapter is tested against answers written from its product's documentation
 | `pihole` | Pi-hole 2026.12.0 (FTL 6.9.1) | 2026-12-22 | [`network/pihole`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/pihole.sh): a local record added, answered over DNS and removed; a name blocked, counted, allowed and taken off, with the owner's own rule kept; a pause and its end; twenty calls in a row and five at once; a wrong password |
 | `romm` | 5.5.2 | 2026-12-22 | [`studio/romm`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/romm.sh): two versions of a homebrew game and a file for Windows, without metadata providers; search, platform, pages, favourites and what a browser plays; an uploaded cover, a game without one |
 | `traefik` | 3.8.3 | 2026-12-22 | [`reach/traefik`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/traefik.sh): the file provider and two entry points; a reach applied to a plain router and to one with a sign-in on both entry points: 200 from the house's network, 403 from another, one route instead of two; widened to the VPN; undone to the first state, with the owner's file untouched. An API behind a sign-in, and other providers (Docker labels), were not |
-| `uptime-kuma` | 2.5.13 | 2026-12-22 | [`lab/uptime-kuma`](https://github.com/Mpaape/paapeos/blob/main/.github/live/lab/uptime-kuma.sh): a monitor that is up, one that is down and one with retries left, which stays out; a name with quotes, a comma and braces; an address with a password, which is not kept; the login refused once there is an API key |
+| `uptime-kuma` | 2.5.13 | 2026-12-22 | [`lab/uptime-kuma`](https://github.com/Mpaape/paapeos/blob/main/.github/live/lab/uptime-kuma.sh): a monitor that is up, one that is down and one with retries left, which stays out; a name with quotes, a comma and braces; an address with a password, which is not kept; the login refused once there is an API key. A monitor under maintenance was not seen |
 | `wg-easy` | 15.5.0 | 2026-12-22 | [`access/wg-easy`](https://github.com/Mpaape/paapeos/blob/main/.github/live/access/wg-easy.sh): a device brings its tunnel up with the configuration enrolling gives, the DNS line aside, is seen connected, and is taken out, after which nothing answers it; a device that is not there, a wrong password |
 | `wger` | 2.7 | 2026-12-22 | [`personal/wger`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/wger.sh): the 30 newest of 31 weighings and the 20 newest of 21 workouts, a wrong key. The same once on 2.6.0, whose workouts have a day instead of a start |
 
