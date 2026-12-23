@@ -3377,3 +3377,6 @@
 "tui.failure.keys" = "r tentar de novo · outra tecla fecha"
 "tui.failure.kept" = "Saia e rode paapeos report para ver um relato disto e enviá-lo ao seu servidor."
 "tui.ended" = "Da última vez, o paapeos tui fechou sozinho. Saia e rode paapeos report para ver o que ficou guardado, e enviar ou jogar fora."
+"chart.summary" = "Agora {now}, média {average}, pico {peak}."
+"chart.summary_gap" = "Último dado {now}, média {average}, pico {peak}."
+"chart.nothing" = "Ainda não se sabe nada."

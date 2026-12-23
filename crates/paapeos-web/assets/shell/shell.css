@@ -461,6 +461,18 @@ code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:1
 .tags{display:inline-flex;gap:6px;flex-wrap:wrap}.tag{padding:2px 8px;border-radius:calc(8px*var(--r,1));background:var(--fill);font-size:12.5px}
 .warnc{color:var(--ink);font-weight:650}
 .trend{width:100px;height:24px}.trend polyline{fill:none;stroke:var(--acc-hi);stroke-width:2}
+/* A chart block: the full width of its window, a fixed height. */
+.chart{margin:0 0 8px;display:flex;flex-direction:column;gap:4px;color:var(--ink2s);font-size:12.5px;font-variant-numeric:tabular-nums}
+.plot{width:100%;height:150px;overflow:visible;border-bottom:1px solid var(--fill2)}
+.plot path{fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.plot.bars path{fill:currentColor;stroke:none}
+.plot:not(.bars) path.ser1{stroke-dasharray:8 5}.plot:not(.bars) path.ser2{stroke-dasharray:2 4}.plot:not(.bars) path.ser3{stroke-dasharray:10 4 2 4}
+.chart .ser0{color:var(--acc-hi)}.chart .ser1{color:var(--warn)}.chart .ser2{color:var(--link)}.chart .ser3{color:var(--ink)}
+.chart-key{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;padding:0;list-style:none}
+.chart-key li::before{content:"";display:inline-block;width:18px;margin-right:6px;vertical-align:middle;border-top:3px solid currentColor}
+.chart-key li.ser1::before{border-top-style:dashed}.chart-key li.ser2::before{border-top-style:dotted}.chart-key li.ser3::before{border-top-style:double}
+.chart-key span{color:var(--ink)}
+.chart-times{display:flex;justify-content:space-between;gap:12px}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
 .card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:14px 16px;border-radius:calc(16px*var(--r,1));background:var(--fill);text-align:left;min-height:44px;width:100%}
 button.card:hover,a.card:hover{background:var(--sel)}
