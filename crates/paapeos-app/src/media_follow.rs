@@ -136,6 +136,18 @@ fn without_private(sentence: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.chars().take(DETAIL).collect())
 }
 
+/// A title to look for in the catalogues.
+pub(crate) struct Looked<'a> {
+    /// Film or series.
+    pub(crate) kind: Kind,
+    /// Its name, which only narrows the search.
+    pub(crate) title: &'a str,
+    /// Identifier on TMDB.
+    pub(crate) tmdb: Option<u64>,
+    /// Identifier on TVDB.
+    pub(crate) tvdb: Option<u64>,
+}
+
 /// Each request with where it is now. An approved film takes the queue entry
 /// with its TMDB id, a series the one with its TVDB id: it is downloading or
 /// stuck with one, and being searched for without.
@@ -276,10 +288,32 @@ impl Service {
         })
     }
 
-    /// Gives each available title what opens it: the item of the first
-    /// catalogue that has it. All of them share one time limit; what is not
-    /// answered by then has nothing to open this time.
+    /// Gives each available title what opens it.
     async fn find_opens(&self, items: &mut [Followed]) {
+        let (at, looked): (Vec<usize>, Vec<Looked<'_>>) = items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.state == Progress::Available)
+            .map(|(index, item)| {
+                let looked = Looked {
+                    kind: item.kind,
+                    title: &item.title,
+                    tmdb: item.tmdb,
+                    tvdb: item.tvdb,
+                };
+                (index, looked)
+            })
+            .unzip();
+        let opens = self.opens_of(&looked).await;
+        for (index, open) in at.into_iter().zip(opens) {
+            items[index].open = open;
+        }
+    }
+
+    /// What opens each title looked for, in the order given: the item of the
+    /// first catalogue that has it. All of them share one time limit; what is
+    /// not answered by then has nothing to open this time.
+    pub(crate) async fn opens_of(&self, looked: &[Looked<'_>]) -> Vec<Option<Open>> {
         let catalogues: Vec<(&str, &dyn MediaProvider)> = self
             .providers
             .media
@@ -287,17 +321,14 @@ impl Service {
             .filter_map(|source| Some((source.catalog_id()?, source.provider.as_ref())))
             .collect();
         let deadline = tokio::time::Instant::now() + self.limit;
-        let wanted = items.iter().enumerate().filter_map(|(index, item)| {
-            if item.state != Progress::Available {
-                return None;
-            }
+        let wanted = looked.iter().enumerate().filter_map(|(index, one)| {
             // A series is known by TVDB, a film by TMDB: each kind has its
             // own numbers there, so only the right one is asked for.
-            let (tmdb, tvdb) = match item.kind {
-                Kind::Movie => (item.tmdb, None),
-                Kind::Tv => (None, item.tvdb),
+            let (tmdb, tvdb) = match one.kind {
+                Kind::Movie => (one.tmdb, None),
+                Kind::Tv => (None, one.tvdb),
             };
-            (tmdb.or(tvdb).is_some()).then(|| (index, item.title.clone(), tmdb, tvdb))
+            (tmdb.or(tvdb).is_some()).then(|| (index, one.title.to_owned(), tmdb, tvdb))
         });
         let found: Vec<(usize, Option<Open>)> = stream::iter(wanted.collect::<Vec<_>>())
             .map(|(index, title, tmdb, tvdb)| {
@@ -327,9 +358,11 @@ impl Service {
             .buffer_unordered(OPEN_AT_ONCE)
             .collect()
             .await;
+        let mut opens = vec![None; looked.len()];
         for (index, open) in found {
-            items[index].open = open;
+            opens[index] = open;
         }
+        opens
     }
 }
 

@@ -23,7 +23,7 @@ const LINK: &str = include_str!("../../paapeos-core/src/apps/manifest/fixtures/l
 
 /// Every route a member may call. Opening a route to members means adding
 /// it here, on purpose, with its use case cut to their audience.
-const FOR_MEMBERS: [(&str, &str); 105] = [
+const FOR_MEMBERS: [(&str, &str); 106] = [
     // The projects' pages (ADR 37): the use case shows them to a member
     // only through their declared section.
     ("GET", "/projects"),
@@ -63,6 +63,7 @@ const FOR_MEMBERS: [(&str, &str); 105] = [
     ("GET", "/api/v1/apps"),
     ("GET", "/api/v1/media/requests/search"),
     ("GET", "/api/v1/media/requests"),
+    ("GET", "/api/v1/media/search"),
     ("POST", "/api/v1/media/requests/{source}"),
     ("GET", "/api/v1/media/catalog"),
     ("GET", "/api/v1/media/home"),
@@ -411,6 +412,9 @@ async fn what_a_member_reaches_is_cut_to_their_audience() {
     let (status, found) = call(&lab, "GET", search, MEMBER, None).await;
     assert_eq!(status, StatusCode::OK, "{found}");
     assert_eq!(found, json!({ "sources": [], "can_request": false }));
+    let (status, everywhere) = call(&lab, "GET", "/api/v1/media/search?q=film", MEMBER, None).await;
+    assert_eq!(status, StatusCode::OK, "{everywhere}");
+    assert_eq!(everywhere, json!({ "house": [], "ask": found }));
     let (status, followed) = call(&lab, "GET", "/api/v1/media/requests", MEMBER, None).await;
     assert_eq!(status, StatusCode::OK, "{followed}");
     assert_eq!(
