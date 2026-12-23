@@ -51,6 +51,14 @@ impl Service {
                         .is_some_and(|id| self.media_request_sessions.iter().any(|v| v == id))))
     }
 
+    /// Whether `who` may submit to any request manager.
+    pub(crate) fn can_request(&self, who: &Principal, device: Option<&str>) -> bool {
+        self.providers.requests.iter().any(|source| {
+            self.may_request(who, device, Some(&source.source))
+                && self.operates(&source.source, Capability::Requests)
+        })
+    }
+
     /// Find works and report whether this caller may request them. Only a
     /// verified, live device session may be passed as device.
     ///
@@ -90,10 +98,7 @@ impl Service {
         });
         Ok(Search {
             sources: join_all(sources).await,
-            can_request: self.providers.requests.iter().any(|source| {
-                self.may_request(who, device, Some(&source.source))
-                    && self.operates(&source.source, Capability::Requests)
-            }),
+            can_request: self.can_request(who, device),
         })
     }
 

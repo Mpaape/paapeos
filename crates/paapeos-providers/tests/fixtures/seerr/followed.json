@@ -1,0 +1,79 @@
+{
+  "pageInfo": { "pages": 1, "pageSize": 50, "results": 8, "page": 1 },
+  "results": [
+    {
+      "id": 48,
+      "status": 1,
+      "createdAt": "2026-02-08T21:00:00.000Z",
+      "updatedAt": "2026-02-08T21:00:00.000Z",
+      "type": "tv",
+      "is4k": false,
+      "media": { "id": 70, "mediaType": "tv", "tmdbId": 1399, "tvdbId": 121361, "status": 2 },
+      "requestedBy": { "id": 2, "displayName": "Guest", "username": "guest" }
+    },
+    {
+      "id": 47,
+      "status": 2,
+      "createdAt": "2026-02-07T18:00:00.000Z",
+      "updatedAt": "2026-02-07T18:01:00.000Z",
+      "type": "movie",
+      "is4k": false,
+      "media": { "id": 69, "mediaType": "movie", "tmdbId": 603, "tvdbId": null, "status": 3 },
+      "requestedBy": { "id": 1, "username": "owner" }
+    },
+    {
+      "id": 46,
+      "status": 2,
+      "createdAt": "2026-02-06T18:00:00.000Z",
+      "type": "tv",
+      "is4k": false,
+      "media": { "id": 68, "mediaType": "tv", "tmdbId": 95479, "tvdbId": 377543, "status": 4 },
+      "requestedBy": { "id": 2, "displayName": "Guest" }
+    },
+    {
+      "id": 45,
+      "status": 5,
+      "createdAt": "2026-02-05T18:00:00.000Z",
+      "type": "movie",
+      "is4k": false,
+      "media": { "id": 67, "mediaType": "movie", "tmdbId": 604, "status": 5 },
+      "requestedBy": { "id": 2, "displayName": "Guest" }
+    },
+    {
+      "id": 44,
+      "status": 3,
+      "createdAt": "2026-02-04T18:00:00.000Z",
+      "type": "movie",
+      "is4k": false,
+      "media": { "id": 66, "mediaType": "movie", "tmdbId": 605, "status": 1 },
+      "requestedBy": { "id": 2, "displayName": "Guest" }
+    },
+    {
+      "id": 43,
+      "status": 4,
+      "createdAt": "2026-02-03T18:00:00.000Z",
+      "type": "movie",
+      "is4k": false,
+      "media": { "id": 65, "mediaType": "movie", "tmdbId": 606, "status": 3 },
+      "requestedBy": { "id": 1, "username": "owner" }
+    },
+    {
+      "id": 42,
+      "status": 2,
+      "createdAt": "2026-02-02T18:00:00.000Z",
+      "type": "movie",
+      "is4k": true,
+      "media": { "id": 64, "mediaType": "movie", "tmdbId": 607, "status": 1, "status4k": 5 },
+      "requestedBy": { "id": 1, "username": "owner" }
+    },
+    {
+      "id": 41,
+      "status": 5,
+      "createdAt": "2026-02-01T18:00:00.000Z",
+      "type": "movie",
+      "is4k": false,
+      "media": { "id": 63, "mediaType": "movie", "tmdbId": 608, "status": 7 },
+      "requestedBy": { "id": 1, "username": "owner" }
+    }
+  ]
+}
