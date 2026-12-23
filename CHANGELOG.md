@@ -15,11 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Machines without Kubernetes or Prometheus** ([#50](https://github.com/Mpaape/paapeos/issues/50)): the adapter `node-list` reads a `node_exporter` on each machine you list, or only asks whether a port answers. It has not been tried against a real `node_exporter` yet.
 - **A Proxmox VE cluster, read only** ([#50](https://github.com/Mpaape/paapeos/issues/50)): the adapter `proxmox` shows its nodes as machines and its virtual machines and containers as workloads, each with its state and a diagnosis that says why the latest start failed. It needs an API token with the role `PVEAuditor`, restarts nothing, and has not been tried against a real server yet.
 - **A TrueNAS on the Infrastructure, Storage and Monitoring screens** ([#50](https://github.com/Mpaape/paapeos/issues/50)): the `truenas` adapter reads the machine, its pools, disks with their temperatures, and its alerts, with the API key of a read-only user, on TrueNAS 25.04 or newer. Only an `https://` address is accepted, because the NAS revokes a key sent without TLS. It has not been tried against a real TrueNAS.
+- **paapeOS obtains and renews a certificate itself**, for houses without a cluster ([#49](https://github.com/Mpaape/paapeos/issues/49), [ADR 55](docs/adr/0055-certificates-and-proxies-outside-a-cluster.md)): a service of the adapter `acme` proves the names with a DNS record (RFC 2136, Cloudflare or acme-dns), so nothing in the house is opened, and keeps the key and the chain in files for your proxy. It renews in time and waits longer after each failure; Settings, Certificates shows how it goes, with **Renew now** for an operator (`certificates_renew`). The proxy has to be reloaded by you ([how to](docs/how-to/trust-the-house.md#without-a-cluster-let-paapeos-obtain-it)).
 
 ### Changed
 
 - **The television application has a new home** ([#121](https://github.com/Mpaape/paapeos/issues/121)): the title to go on with presented large, and shelves of what was begun, what is new and each library, with the pictures of your media server. A bar on top leads to Home, each library by its own name, Search and More (Apps, Activity, System, Diagnosis). A series is one page with its seasons and episodes, what was watched of them and the episode that comes next. A server without the new answers keeps the home of before.
 - The television package no longer holds covers or a private catalogue: the `tv-artwork` and `tv-libraries` blocks in the page are not read any more. Pictures come from the server.
+- A certificate whose renewal is planned and not late no longer reads "ends soon", however short its life.
+- **Breaking (Rust API):** `Providers` has the list `renewers`, `Certificates` has `renewals`, and `SecurityPart` has `renewals`.
 
 ## [0.14.0] - 2026-12-22
 

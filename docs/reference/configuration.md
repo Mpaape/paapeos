@@ -611,7 +611,7 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | Key | Type | Required | Meaning |
 |---|---|---|---|
 | `id` | string | yes | Short and unique: lowercase letters, digits and hyphens. Names the service in the API and in the health history. |
-| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `uptime-kuma`, `node-list`, `kubernetes`, `proxmox`, `truenas`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `jellyfin`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `traefik`, `caddy`, `sunshine`, `newpipe`, `web`. |
+| `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `uptime-kuma`, `node-list`, `kubernetes`, `proxmox`, `truenas`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `jellyfin`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `cert-manager`, `certificate-files`, `acme`, `traefik`, `caddy`, `sunshine`, `newpipe`, `web`. |
 | `name` | string | no | What people see; the id when not given. |
 | `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default. |
 | `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`node-list`, `vaultwarden`, `sunshine`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
@@ -644,6 +644,15 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 | `plex` | `player_url` | URL | the service's `url` | Where televisions and other players reach the media server: scheme, host and port, no path. |
 | `plex` | `player_apps` | string | [the known ones](adapters.md#plex) | The application to open on a kind of device, as `"tizen=<id>,android-tv=<id>"`; replaces the default of each platform it names. |
 | `qbittorrent` | `username` | string | none | Log in with this user; `token_file` holds the password. |
+| `acme` | `names` | list of strings | none (required) | The names of the certificate; `*.home.example.org` is a wildcard. |
+| `acme` | `agree_terms` | boolean | none (required) | `true` once you read the authority's terms of service. |
+| `acme` | `state_dir` | absolute path | none (required) | An existing directory for the key, the chain and the account, writable by the server. |
+| `acme` | `resolver` | `address[:port]` | none (required) | Asked whether the record can be seen before the authority looks. |
+| `acme` | `dns` | `rfc2136`, `cloudflare` or `acme-dns` | none (required) | Who writes the DNS record; `token_file` holds its secret. |
+| `acme` | `directory` | `https` address | Let's Encrypt's staging directory | The authority's ACME directory. |
+| `acme` | `contact` | string | none | An e-mail address for the authority. |
+| `acme` | `server`, `zone`, `key_name`, `algorithm` | string | none (required); `hmac-sha256` for `algorithm` | With `dns = "rfc2136"`: the DNS server, the zone and the TSIG key. |
+| `acme` | `username`, `subdomain` | string | none (required) | With `dns = "acme-dns"`: the account there; `url` is its server. |
 | `sunshine` | `mac` | string | none | The computer's hardware address, `aa:bb:cc:dd:ee:ff`; without it the computer cannot be woken. |
 | `sunshine` | `broadcast` | string | `255.255.255.255:9` | Where the magic packet goes: an IPv4 address, with or without a port. It does not leave a container or pod network ([adapter](adapters.md#sunshine)). |
 | `sunshine` | `apps` | list of strings | `[]` | The apps to offer, named as in Sunshine; they are declared, not read. |

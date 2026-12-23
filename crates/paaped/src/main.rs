@@ -683,6 +683,7 @@ async fn serve(
         history: stores.history.clone(),
         study: stores.study.clone(),
         speedtest: Arc::new(paapeos_app::speedtest::SpeedTestHandle::new()),
+        renewals: Arc::default(),
         auth,
         notifier,
         apps,
@@ -734,6 +735,7 @@ async fn serve(
     if let Ok(mut current) = runtime.current.write() {
         *current = Some(state.service.clone());
     }
+    tokio::spawn(renew_certificates(runtime.clone()));
     let (router, live) = paapeos_web::live_router(state);
     let _ = runtime.live.set(live);
     // The peer's address tells a person approving a new device where the
@@ -770,6 +772,24 @@ async fn run_speedtests(
         };
         if let Err(error) = service.speedtest_tick().await {
             tracing::warn!(%error, "the built-in speed test failed");
+        }
+    }
+}
+
+/// Renews the certificates paapeOS obtains itself (ADR 55): one loop per
+/// server, once a minute and as soon as an operator asks. A tick asks nobody
+/// while none is configured or due. It reads the service the router serves
+/// now, so an entry added in Settings is taken up without a restart.
+async fn renew_certificates(runtime: Arc<Runtime>) {
+    loop {
+        if let Some(service) = runtime.service() {
+            if let Err(error) = service.renew_tick(time::now_unix()).await {
+                tracing::warn!(%error, "certificates could not be renewed");
+            }
+        }
+        tokio::select! {
+            () = runtime.renewals.notified() => {}
+            () = tokio::time::sleep(Duration::from_secs(60)) => {}
         }
     }
 }
