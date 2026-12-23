@@ -34,6 +34,8 @@ pub(crate) enum Open {
     Services,
     /// Settings.
     Settings,
+    /// A page of this site outside the shell, in this same tab.
+    Page(&'static str),
     /// The lab's topology, in a window.
     Topology,
     /// Films and series, in a window.
@@ -129,8 +131,9 @@ pub(crate) struct Sources<'a> {
     /// The translated name of films and series, for whoever has some to open
     /// (ADR 64).
     pub titles_name: Option<&'a str>,
-    /// The names of the shell's own apps: Services and Settings.
-    pub own_names: (&'a str, &'a str),
+    /// The names of the shell's own apps: Services, Settings, the devices
+    /// signed in and approving one.
+    pub own_names: (&'a str, &'a str, &'a str, &'a str),
     /// Who looks (ADR 22): sections and installed apps outside their
     /// audience are not drawn, and the topology and the Services explorer
     /// are for viewers and operators.
@@ -418,6 +421,34 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         open: Open::Settings,
         words: vec!["settings".into(), "theme".into()],
     });
+    // On a phone the system menu is not on the bar: whoever approves a new
+    // device or takes one off finds them here, whatever their role.
+    for (key, name, icon, page, words) in [
+        (
+            "sys:devices",
+            src.own_names.2,
+            "interface",
+            "/sessions",
+            "devices sessions sign out dispositivos sesiones sessões",
+        ),
+        (
+            "sys:approve",
+            src.own_names.3,
+            "security",
+            "/device",
+            "approve code sign in device aprobar aprovar código dispositivo",
+        ),
+    ] {
+        items.push(Item {
+            key: key.into(),
+            name: name.to_string(),
+            icon: icons::Icon::Glyph(icon.into()),
+            section: None,
+            health: None,
+            open: Open::Page(page),
+            words: vec![words.into()],
+        });
+    }
     for own in &arrangement.groups {
         groups.push(Group {
             id: own.id.clone(),
@@ -547,7 +578,12 @@ mod tests {
                 installed: &[],
                 topology_name: "Topologia do lab",
                 titles_name: None,
-                own_names: ("Serviços", "Ajustes"),
+                own_names: (
+                    "Serviços",
+                    "Ajustes",
+                    "Dispositivos",
+                    "Aprovar um dispositivo",
+                ),
                 caller: None,
             },
             arrangement,
@@ -689,7 +725,7 @@ mod tests {
                 installed: &[],
                 topology_name: "Topology",
                 titles_name: Some("Films and series"),
-                own_names: ("Services", "Settings"),
+                own_names: ("Services", "Settings", "Devices", "Approve a device"),
                 caller: Some(&kid),
             },
             &Arrangement::default(),
@@ -703,7 +739,9 @@ mod tests {
                 "svc:plex",
                 "svc:prom",
                 "web:album",
-                "sys:settings"
+                "sys:settings",
+                "sys:devices",
+                "sys:approve"
             ]
         );
         // Films and series are theirs to open all the same (ADR 64).
@@ -766,7 +804,12 @@ mod tests {
                 installed: &[],
                 topology_name: "Topologia do lab",
                 titles_name: Some("Filmes e séries"),
-                own_names: ("Serviços", "Ajustes"),
+                own_names: (
+                    "Serviços",
+                    "Ajustes",
+                    "Dispositivos",
+                    "Aprovar um dispositivo",
+                ),
                 caller: Some(&Principal {
                     name: "vi".into(),
                     role: paapeos_core::model::Role::Viewer,

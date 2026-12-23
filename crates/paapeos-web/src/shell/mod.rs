@@ -487,6 +487,8 @@ pub(crate) async fn shell_page(
             own_names: (
                 i18n.t(lang, "shell.services"),
                 i18n.t(lang, "shell.settings"),
+                i18n.t(lang, "sessions.title"),
+                i18n.t(lang, "device.approve_title"),
             ),
             caller: caller.principal.as_ref(),
         },
@@ -520,6 +522,7 @@ pub(crate) async fn shell_page(
         attention,
         theme: &theme,
         csrf: caller.csrf.as_deref(),
+        person: caller.principal.as_ref().map(|who| who.name.as_str()),
         bearer: caller.via == Via::Token && caller.is_person(),
         kept,
         centre: caller.is_person() && state.service.notifier().is_some(),
