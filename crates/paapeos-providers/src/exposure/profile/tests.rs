@@ -94,7 +94,7 @@ fn files(from: &Authorities, params: &CertificateParams, key: &KeyPair) -> Files
     Files::new(&chain, &key.serialize_pem())
 }
 
-fn value<'a>(attributes: &'a Attributes, oid: ObjectIdentifier) -> &'a Any {
+fn value(attributes: &Attributes, oid: ObjectIdentifier) -> &Any {
     let found = attributes.iter().find(|a| a.oid == oid).unwrap();
     assert_eq!(found.values.len(), 1);
     found.values.iter().next().unwrap()
