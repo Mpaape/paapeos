@@ -1,0 +1,1017 @@
+//! The games of the house on a television (ADR 50): what the server's games
+//! screens become, what choosing a thing there does on each kind of
+//! television, and the sentence of each step. Nothing is added: a row is
+//! there only when the server's screen has it.
+
+use crate::draw::{Band, Hero};
+use crate::page::{Item, Leads, Page, Part, PictureRef, Row, Shape};
+use crate::watch::{Mark, Screen as Told};
+use paapeos_core::api::actions::{CallAnswer, ErrorBody, Operation, OperationState};
+use paapeos_core::gaming::{ComputerStatus, ComputersView};
+use paapeos_core::model::Health;
+use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Command, Screen, Tone};
+use paapeos_core::Section;
+
+/// The sentence in the viewer's language, of an English and a Portuguese one.
+pub type Tr = crate::catalog::Tr;
+
+/// How many games the row of the home screen shows.
+pub const ON_HOME: usize = 8;
+
+/// The action of the server's catalogue that wakes a computer (ADR 50).
+pub const WAKE: &str = "gaming_wake";
+
+/// The action that stops waiting for one: its button says one is waking.
+const STOP: &str = "gaming_wake_cancel";
+
+/// Where the page that says how to play on a computer begins.
+const PLAY_PAGE: &str = "/games/computers/";
+
+/// What runs this application.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Device {
+    /// A Samsung television.
+    Tizen,
+    /// An Android television, through its host application.
+    Android,
+    /// Neither: a browser.
+    Browser,
+}
+
+/// Something of the games that can be chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Play {
+    /// A gaming computer.
+    Computer(Computer),
+    /// A game of a library.
+    Title(Title),
+}
+
+/// A gaming computer, as the server's screen has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Computer {
+    /// Its id, which the wake-up takes.
+    pub id: String,
+    /// The name people read.
+    pub name: String,
+    /// What it is doing.
+    pub power: Power,
+    /// Whether the screen offers this caller its wake-up.
+    pub may_wake: bool,
+}
+
+/// What a computer is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Power {
+    /// Nothing answers: off, asleep or out of reach.
+    Off,
+    /// It answers, and streams or not.
+    On,
+    /// A wake-up is being waited for.
+    Waking,
+    /// The server could not tell.
+    Unknown,
+}
+
+/// A game of a library.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Title {
+    /// Its name.
+    pub name: String,
+    /// Its page in the library, where it is played.
+    pub address: Option<String>,
+}
+
+/// The picture a card names, when it is the cover of a game
+/// (`/api/v1/games/{service}/{id}/cover`).
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_tv::games::cover;
+///
+/// let picture = cover("/api/v1/games/library/7/cover").unwrap();
+/// assert_eq!((picture.source.as_str(), picture.item.as_str()), ("library", "7"));
+/// assert_eq!(cover("/api/v1/games/library/seven/cover"), None);
+/// ```
+#[must_use]
+pub fn cover(path: &str) -> Option<PictureRef> {
+    let (source, id) = path
+        .strip_prefix("/api/v1/games/")?
+        .strip_suffix("/cover")?
+        .split_once('/')?;
+    let number = !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
+    (number && !source.is_empty()).then(|| PictureRef {
+        source: source.to_owned(),
+        item: id.to_owned(),
+        kind: "cover",
+        width: 0,
+    })
+}
+
+/// The computers of a games screen: the table whose cells lead to the page
+/// that says how to play on each, one row for each app of each.
+#[must_use]
+pub fn computers(screen: &Screen) -> Vec<(Computer, String)> {
+    let mut found: Vec<(Computer, String)> = Vec::new();
+    for block in &screen.blocks {
+        let Block::Table { rows, .. } = block else {
+            continue;
+        };
+        for cells in rows {
+            let Some(id) = cells.iter().find_map(|cell| match cell {
+                Cell::Link { url, .. } => url
+                    .strip_prefix(PLAY_PAGE)?
+                    .split_once("/play")
+                    .map(|(id, _)| id),
+                _ => None,
+            }) else {
+                continue;
+            };
+            // Further rows of a computer are only its further apps.
+            if found.iter().any(|(computer, _)| computer.id == id) {
+                continue;
+            }
+            let Some(Cell::Text { text: name }) = cells.first() else {
+                continue;
+            };
+            let mut power = Power::Unknown;
+            let mut state = String::new();
+            let mut may_wake = false;
+            for cell in cells {
+                match cell {
+                    Cell::Status { health, label } => {
+                        power = match health {
+                            Health::Unknown => Power::Off,
+                            _ => Power::On,
+                        };
+                        state.clone_from(label);
+                    }
+                    Cell::Warning { text } => state.clone_from(text),
+                    Cell::Command {
+                        command: Command::Call { action, .. },
+                        ..
+                    } if action == WAKE => may_wake = true,
+                    Cell::Command {
+                        command: Command::Call { action, .. },
+                        ..
+                    } if action == STOP => power = Power::Waking,
+                    _ => {}
+                }
+            }
+            // The wait's button is after the state it overrides.
+            found.push((
+                Computer {
+                    id: id.to_owned(),
+                    name: name.clone(),
+                    power,
+                    may_wake,
+                },
+                state,
+            ));
+        }
+    }
+    found
+}
+
+fn computer_item((computer, state): (Computer, String), tr: Tr) -> Item {
+    let health = match computer.power {
+        Power::Off => Health::Unknown,
+        Power::On => Health::Up,
+        Power::Waking => Health::Degraded,
+        Power::Unknown => Health::Down,
+    };
+    let state = if computer.power == Power::Off && computer.may_wake {
+        format!("{state}, {}", tr("wakes from here", "acorda daqui"))
+    } else {
+        state
+    };
+    Item {
+        title: computer.name.clone(),
+        status: (!state.is_empty()).then_some((health, state)),
+        leads: Leads::Play(Play::Computer(computer)),
+        ..Item::default()
+    }
+}
+
+fn title_item(card: &Card) -> Item {
+    Item {
+        title: card.title.clone(),
+        subtitle: card.eyebrow.clone(),
+        picture: card.own_image().and_then(cover),
+        leads: Leads::Play(Play::Title(Title {
+            name: card.title.clone(),
+            address: card.url.clone(),
+        })),
+        ..Item::default()
+    }
+}
+
+/// The games of a screen: the posters of its libraries.
+fn titles(screen: Option<&Screen>) -> Vec<Item> {
+    screen
+        .into_iter()
+        .flat_map(|screen| &screen.blocks)
+        .filter_map(|block| match block {
+            Block::Cards {
+                style: CardStyle::Poster,
+                cards,
+                ..
+            } => Some(cards),
+            _ => None,
+        })
+        .flatten()
+        .map(title_item)
+        .collect()
+}
+
+fn row(title: &str, shape: Shape, items: Vec<Item>) -> Option<Band> {
+    (!items.is_empty()).then(|| {
+        Band::Part(Part::Row(Row {
+            title: title.to_owned(),
+            note: None,
+            shape,
+            items,
+        }))
+    })
+}
+
+/// The game presented large, with what this television does with it.
+fn hero(eyebrow: &str, item: &Item, device: Device, tr: Tr) -> Band {
+    let facts = match device {
+        Device::Android => tr(
+            "It opens in the application this television has for it.",
+            "Abre no aplicativo que esta televisão tem para ele.",
+        ),
+        Device::Tizen | Device::Browser => tr(
+            "It does not open on this television.",
+            "Não abre nesta televisão.",
+        ),
+    };
+    let play = Item {
+        title: tr("Play", "Jogar").to_owned(),
+        ..item.clone()
+    };
+    Band::Hero(Hero {
+        eyebrow: eyebrow.to_owned(),
+        title: item.title.clone(),
+        line: item.subtitle.clone().unwrap_or_default(),
+        facts: facts.to_owned(),
+        actions: vec![Item {
+            picture: None,
+            ..play
+        }],
+        ..Hero::default()
+    })
+}
+
+/// The place of the games, from the server's games screen and, when it
+/// answered them, the searches for the favourites and for the library:
+/// the game presented large, where to play, the favourites and the library.
+#[must_use]
+pub fn place(
+    games: &Screen,
+    favourites: Option<&Screen>,
+    library: Option<&Screen>,
+    device: Device,
+    tr: Tr,
+) -> Vec<Band> {
+    let favourites = titles(favourites);
+    let added = titles(Some(games));
+    let library = titles(library);
+    // Without the library's own list, what was added is all that is known.
+    let shelf = if library.is_empty() {
+        (tr("Added lately", "Adicionado há pouco"), added.clone())
+    } else {
+        (tr("Your library", "Sua biblioteca"), library)
+    };
+    let mut bands = Vec::new();
+    if let Some(item) = favourites.first() {
+        bands.push(hero(tr("Favourite", "Favorito"), item, device, tr));
+    } else if let Some(item) = added.first() {
+        bands.push(hero(
+            tr("Added lately", "Adicionado há pouco"),
+            item,
+            device,
+            tr,
+        ));
+    }
+    let places = computers(games)
+        .into_iter()
+        .map(|computer| computer_item(computer, tr))
+        .collect();
+    bands.extend(row(
+        tr("Where to play", "Onde jogar"),
+        Shape::Computer,
+        places,
+    ));
+    // What else the screen holds: why a library is not there, and tiles
+    // that are not games.
+    let others = Screen {
+        blocks: games
+            .blocks
+            .iter()
+            .filter(|block| match block {
+                Block::Notice { .. } => true,
+                Block::Cards { style, .. } => *style != CardStyle::Poster,
+                _ => false,
+            })
+            .cloned()
+            .collect(),
+        ..games.clone()
+    };
+    bands.extend(Page::from_screen(&others).parts.into_iter().map(Band::Part));
+    bands.extend(row(tr("Favourites", "Favoritos"), Shape::Game, favourites));
+    bands.extend(row(shelf.0, Shape::Game, shelf.1));
+    bands
+}
+
+/// Whether the server has nothing of games set up: its screen only says how
+/// to configure it, which is not for a television.
+#[must_use]
+pub fn unset(games: &Screen) -> bool {
+    games.blocks.iter().all(|block| {
+        matches!(
+            block,
+            Block::Notice {
+                tone: Tone::NotConfigured,
+                ..
+            }
+        )
+    })
+}
+
+/// The row of the home screen: the first games the library can play, then
+/// the computers; `None` when the server has neither.
+#[must_use]
+pub fn home_row(games: &Screen, playable: Option<&Screen>, tr: Tr) -> Option<Band> {
+    let mut items = titles(playable);
+    items.truncate(ON_HOME);
+    items.extend(
+        computers(games)
+            .into_iter()
+            .map(|computer| computer_item(computer, tr)),
+    );
+    row(tr("Games", "Jogos"), Shape::Cover, items)
+}
+
+/// The address to open a game with, or why it does not open here.
+///
+/// # Errors
+///
+/// The sentence to show on a television that has nothing to open it with.
+pub fn open_title(title: &Title, device: Device, tr: Tr) -> Result<&str, String> {
+    match (device, &title.address) {
+        (Device::Android, Some(address)) => Ok(address),
+        (Device::Android, None) => Err(tr(
+            "The server gave no page to play {game} on.",
+            "O servidor não disse onde jogar {game}.",
+        )
+        .replace("{game}", &title.name)),
+        (Device::Tizen | Device::Browser, _) => Err(tr(
+            "{game} does not open on this television. Play it on a phone or a computer.",
+            "{game} não abre nesta televisão. Jogue em um telefone ou computador.",
+        )
+        .replace("{game}", &title.name)),
+    }
+}
+
+/// What a television that opens no address says of a link, a video's too.
+#[must_use]
+pub fn link_refused(address: &str, tr: Tr) -> String {
+    tr(
+        "Links and videos are not available on this television: {address}",
+        "Links e vídeos não estão disponíveis nesta televisão: {address}",
+    )
+    .replace("{address}", address)
+}
+
+/// What an Android television says once it was asked to open a link:
+/// `video` is the name of the video application that took it.
+#[must_use]
+pub fn link_opened(address: &str, opened: bool, video: Option<&str>, tr: Tr) -> String {
+    match (opened, video) {
+        (true, Some(name)) => {
+            tr("Opening the video in {app}.", "Abrindo o vídeo no {app}.").replace("{app}", name)
+        }
+        (true, None) => tr(
+            "Opening {address} in another application.",
+            "Abrindo {address} em outro aplicativo.",
+        )
+        .replace("{address}", address),
+        (false, _) => tr(
+            "No application on this television opens {address}.",
+            "Nenhum aplicativo desta televisão abre {address}.",
+        )
+        .replace("{address}", address),
+    }
+}
+
+/// What choosing a computer does first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Begin {
+    /// Open the streaming application.
+    Open,
+    /// Ask the server to wake it, then follow.
+    Wake,
+    /// Somebody asked already: wait with them.
+    Follow,
+    /// It is off and this television may not wake it.
+    NotAllowed,
+}
+
+/// Where choosing `computer` begins.
+#[must_use]
+pub fn begin(computer: &Computer) -> Begin {
+    match computer.power {
+        Power::On | Power::Unknown => Begin::Open,
+        Power::Waking => Begin::Follow,
+        Power::Off if computer.may_wake => Begin::Wake,
+        Power::Off => Begin::NotAllowed,
+    }
+}
+
+/// Where choosing a computer stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// The wake-up is on its way.
+    Waking,
+    /// It is off, and may not be woken from here.
+    NotAllowed,
+    /// The wake-up ended without it answering, and why.
+    Asleep(String),
+    /// The streaming application is being opened.
+    Opening(String),
+    /// It was opened.
+    Opened(String),
+    /// The package names no streaming application.
+    NoApplication,
+    /// The one it names is not on this television.
+    Absent(String),
+    /// It did not open, and why.
+    NotOpened(String, String),
+}
+
+impl Step {
+    /// Whether nothing else happens by itself after this step.
+    #[must_use]
+    pub fn is_last(&self) -> bool {
+        !matches!(self, Step::Waking | Step::Opening(_))
+    }
+}
+
+/// The screen of a step of `computer`; `woke` says whether it was woken on
+/// the way.
+#[must_use]
+pub fn told(computer: &Computer, step: &Step, woke: bool, tr: Tr) -> Told {
+    let named = |words: &str| words.replace("{computer}", &computer.name);
+    // Nobody saw a computer ready that the server could not read.
+    let ready = if computer.power == Power::Unknown && !woke {
+        computer.name.clone()
+    } else {
+        named(tr("{computer} is ready", "{computer} está pronto"))
+    };
+    let mut steps = Vec::new();
+    if woke {
+        steps.push((
+            Mark::Done,
+            named(tr("{computer} woke up", "{computer} acordou")),
+        ));
+    }
+    let (heading, words) = match step {
+        Step::Waking => {
+            steps.push((
+                Mark::Doing,
+                tr(
+                    "Waiting for it to answer",
+                    "Esperando ele responder",
+                )
+                .to_owned(),
+            ));
+            (
+                named(tr("Waking {computer}…", "Acordando {computer}…")),
+                String::new(),
+            )
+        }
+        Step::NotAllowed => (
+            named(tr("{computer} is off", "{computer} está desligado")),
+            tr(
+                "This television may not wake it. Ask whoever runs paapeOS, or wake it from a device that may.",
+                "Esta televisão não pode acordá-lo. Peça a quem cuida do paapeOS, ou acorde-o de um aparelho que possa.",
+            )
+            .to_owned(),
+        ),
+        Step::Asleep(why) => (
+            named(tr(
+                "{computer} did not wake up",
+                "{computer} não acordou",
+            )),
+            why.clone(),
+        ),
+        Step::Opening(app) => {
+            steps.push((
+                Mark::Doing,
+                tr("Opening {app}", "Abrindo {app}").replace("{app}", app),
+            ));
+            (ready, String::new())
+        }
+        Step::Opened(app) => {
+            steps.push((
+                Mark::Done,
+                tr("{app} was opened", "{app} foi aberto").replace("{app}", app),
+            ));
+            (
+                ready,
+                named(tr(
+                    "Choose {computer} and your game there.",
+                    "Escolha {computer} e o seu jogo lá.",
+                )),
+            )
+        }
+        Step::NoApplication => (
+            ready,
+            tr(
+                "No streaming application is set for this television.",
+                "Nenhum aplicativo de streaming foi configurado para esta televisão.",
+            )
+            .to_owned(),
+        ),
+        // These begin with the application's name, which may be "the
+        // streaming application".
+        Step::Absent(app) => (
+            ready,
+            sentence(
+                &tr(
+                    "{app} is not installed on this television.",
+                    "{app} não está instalado nesta televisão.",
+                )
+                .replace("{app}", app),
+            ),
+        ),
+        Step::NotOpened(app, why) => (
+            ready,
+            sentence(
+                &tr("{app} did not open: {why}", "{app} não abriu: {why}")
+                    .replace("{app}", app)
+                    .replace("{why}", why),
+            ),
+        ),
+    };
+    Told {
+        heading,
+        title: words,
+        steps,
+        leave: if step.is_last() {
+            String::new()
+        } else {
+            tr("Return stays in paapeOS", "Voltar fica no paapeOS").to_owned()
+        },
+    }
+}
+
+/// The words with their first letter large.
+fn sentence(words: &str) -> String {
+    let mut letters = words.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
+/// What became of a wake-up, so far.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wake {
+    /// Still waited for: ask about this operation.
+    Following(String),
+    /// The computer answered.
+    Woken,
+    /// It did not, and why.
+    Failed(String),
+}
+
+fn of(operation: &Operation) -> Wake {
+    match operation.state {
+        OperationState::Succeeded => Wake::Woken,
+        state if state.is_final() => Wake::Failed(operation.detail.clone().unwrap_or_default()),
+        _ => Wake::Following(operation.id.to_string()),
+    }
+}
+
+/// Reads the server's answer to asking for the wake-up: the operation, or
+/// the refusal in its own words.
+#[must_use]
+pub fn asked(status: u16, body: &str) -> Wake {
+    if let Ok(answer) = serde_json::from_str::<CallAnswer>(body) {
+        return of(&answer.operation);
+    }
+    Wake::Failed(
+        serde_json::from_str::<ErrorBody>(body)
+            .map_or_else(|_| format!("HTTP {status}"), |refusal| refusal.message),
+    )
+}
+
+/// Reads an operation asked about again.
+#[must_use]
+pub fn followed(operation: &Operation) -> Wake {
+    of(operation)
+}
+
+/// What the computers' own answer says of a wake-up somebody else asked
+/// for; `None` while it is still waited for.
+#[must_use]
+pub fn answering(view: &ComputersView, id: &str, tr: Tr) -> Option<Wake> {
+    let computer = view.computers.iter().find(|one| one.id == id);
+    let on = computer.is_some_and(
+        |one| matches!(&one.state, Section::Ready(state) if state.status != ComputerStatus::Off),
+    );
+    if on {
+        Some(Wake::Woken)
+    } else if computer.is_some_and(|one| one.waking) {
+        None
+    } else {
+        Some(Wake::Failed(
+            tr(
+                "It did not answer the wake-up.",
+                "Ele não respondeu ao sinal para acordar.",
+            )
+            .to_owned(),
+        ))
+    }
+}
+
+/// The id a streaming client knows the computer `id` by, when it answered.
+#[must_use]
+pub fn client_id<'a>(view: &'a ComputersView, id: &str) -> Option<&'a str> {
+    match &view.computers.iter().find(|one| one.id == id)?.state {
+        Section::Ready(state) => state.client_id.as_deref(),
+        _ => None,
+    }
+}
+
+/// The data a Samsung television gives an application it opens on something,
+/// naming the computer by the id its streaming client knows: Moonlight for
+/// Tizen reads it and shows that computer's apps. Another application leaves
+/// it unread.
+#[must_use]
+pub fn payload(client_id: &str) -> String {
+    let values = serde_json::json!({ "serverUid": client_id }).to_string();
+    serde_json::json!({ "values": values }).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const EN: Tr = |en, _| en;
+    const PT: Tr = |_, pt| pt;
+
+    fn screen(blocks: serde_json::Value) -> Screen {
+        serde_json::from_value(json!({"module": "apps", "title": "Games", "blocks": blocks}))
+            .expect("a screen")
+    }
+
+    fn play(computer: &str) -> serde_json::Value {
+        json!({"type": "link", "text": "Play", "url": format!("/games/computers/{computer}/play?app=0")})
+    }
+
+    /// A command cell as the server writes one.
+    fn call(action: &str) -> serde_json::Value {
+        let cell = Cell::Command {
+            label: "Wake".into(),
+            command: Command::call(action, json!({"computer": "x"})),
+        };
+        serde_json::to_value(cell).expect("a cell")
+    }
+
+    fn text(text: &str) -> serde_json::Value {
+        json!({"type": "text", "text": text})
+    }
+
+    fn state(health: &str, label: &str) -> serde_json::Value {
+        json!({"type": "status", "health": health, "label": label})
+    }
+
+    fn poster(title: &str, id: u64) -> serde_json::Value {
+        json!({"title": title, "eyebrow": "Game Boy", "lines": [], "meters": [],
+               "url": format!("https://games.example.org/rom/{id}"),
+               "image": format!("/api/v1/games/library/{id}/cover")})
+    }
+
+    fn house() -> Screen {
+        let empty = json!({"type": "empty"});
+        screen(json!([
+            {"type": "hero", "eyebrow": "Library", "headline": "3 games", "health": "up", "facts": []},
+            {"type": "table", "title": "Platforms", "columns": [], "rows": [[text("Game Boy")]]},
+            {"type": "cards", "title": "Added lately", "style": "poster",
+             "cards": [poster("Newest", 9)]},
+            {"type": "table", "title": "Gaming computers", "columns": [], "rows": [
+                [text("Tower"), state("unknown", "Off"), play("tower"), call(WAKE)],
+                [text("Tower"), empty, play("tower"), empty],
+                [text("Attic"), state("unknown", "Off"), play("attic"), empty],
+                [text("Den"), state("up", "Free"), play("den"), empty],
+                [text("Cellar"), state("degraded", "Waking"), play("cellar"), call(STOP)],
+                [text("Shed"), {"type": "warning", "text": "it answered nonsense"}, play("shed"), empty],
+            ]},
+        ]))
+    }
+
+    fn library(titles: &[(&str, u64)]) -> Screen {
+        let cards: Vec<_> = titles.iter().map(|(name, id)| poster(name, *id)).collect();
+        screen(json!([{"type": "cards", "title": "", "style": "poster", "cards": cards}]))
+    }
+
+    fn rows(bands: &[Band]) -> Vec<(&str, Vec<&str>)> {
+        bands
+            .iter()
+            .filter_map(|band| match band {
+                Band::Part(Part::Row(row)) => Some((
+                    row.title.as_str(),
+                    row.items.iter().map(|item| item.title.as_str()).collect(),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn computer(power: Power, may_wake: bool) -> Computer {
+        Computer {
+            id: "tower".into(),
+            name: "Tower".into(),
+            power,
+            may_wake,
+        }
+    }
+
+    #[test]
+    fn a_computer_is_read_from_its_rows() {
+        let found = computers(&house());
+        let read: Vec<_> = found
+            .iter()
+            .map(|(one, state)| (one.id.as_str(), one.power, one.may_wake, state.as_str()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("tower", Power::Off, true, "Off"),
+                ("attic", Power::Off, false, "Off"),
+                ("den", Power::On, false, "Free"),
+                ("cellar", Power::Waking, false, "Waking"),
+                ("shed", Power::Unknown, false, "it answered nonsense"),
+            ]
+        );
+        // A command that is not the wake-up offers none.
+        assert!(computers(&screen(
+            json!([{"type": "table", "title": "", "columns": [], "rows": [
+                [text("Tower"), state("unknown", "Off"), play("tower"), call("another_action")]
+            ]}])
+        ))
+        .iter()
+        .all(|(one, _)| !one.may_wake));
+    }
+
+    #[test]
+    fn the_place_has_the_game_large_then_where_to_play_then_the_shelves() {
+        let favourites = library(&[("Loved", 1)]);
+        let all = library(&[("Alpha", 2), ("Beta", 3)]);
+        let bands = place(&house(), Some(&favourites), Some(&all), Device::Tizen, EN);
+        let Band::Hero(hero) = &bands[0] else {
+            panic!("a game large: {bands:?}");
+        };
+        assert_eq!(
+            (
+                hero.eyebrow.as_str(),
+                hero.title.as_str(),
+                hero.line.as_str()
+            ),
+            ("Favourite", "Loved", "Game Boy")
+        );
+        assert_eq!(hero.facts, "It does not open on this television.");
+        assert_eq!(hero.actions[0].title, "Play");
+        assert_eq!(
+            rows(&bands),
+            [
+                (
+                    "Where to play",
+                    vec!["Tower", "Attic", "Den", "Cellar", "Shed"]
+                ),
+                ("Favourites", vec!["Loved"]),
+                ("Your library", vec!["Alpha", "Beta"]),
+            ]
+        );
+        let Band::Part(Part::Row(places)) = &bands[1] else {
+            panic!("the computers");
+        };
+        assert_eq!(
+            places.items[0].status,
+            Some((Health::Unknown, "Off, wakes from here".into()))
+        );
+        assert_eq!(
+            places.items[1].status,
+            Some((Health::Unknown, "Off".into()))
+        );
+        let Band::Part(Part::Row(shelf)) = &bands[3] else {
+            panic!("the library");
+        };
+        assert_eq!(
+            shelf.items[0].picture,
+            cover("/api/v1/games/library/2/cover")
+        );
+
+        // With no favourite and no answer to the search, what was added.
+        let bands = place(&house(), None, None, Device::Android, PT);
+        assert!(matches!(&bands[0], Band::Hero(hero)
+            if hero.title == "Newest" && hero.eyebrow == "Adicionado há pouco"));
+        assert_eq!(rows(&bands)[1], ("Adicionado há pouco", vec!["Newest"]));
+    }
+
+    #[test]
+    fn nothing_the_server_did_not_send_is_drawn() {
+        assert!(place(&screen(json!([])), None, None, Device::Tizen, EN).is_empty());
+        assert_eq!(home_row(&screen(json!([])), None, EN), None);
+        assert!(!unset(&house()));
+        let hint = |tone: &str| {
+            screen(
+                json!([{"type": "notice", "title": "Games", "tone": tone, "text": "",
+                "detail": null, "code": null}]),
+            )
+        };
+        assert!(unset(&hint("not_configured")) && !unset(&hint("failed")));
+        // Why a library is not there is said; tiles that are not games stay.
+        let other = screen(json!([
+            {"type": "notice", "title": "Games", "tone": "failed", "text": "It did not answer.",
+             "detail": null, "code": null},
+            {"type": "cards", "title": "Consoles", "style": "panel",
+             "cards": [{"title": "Console", "lines": [], "meters": []}]},
+        ]));
+        let bands = place(&other, None, None, Device::Tizen, EN);
+        assert!(matches!(&bands[0], Band::Part(Part::Notice { .. })));
+        assert_eq!(rows(&bands), [("Consoles", vec!["Console"])]);
+    }
+
+    #[test]
+    fn the_home_has_eight_playable_games_and_the_computers() {
+        let names: Vec<String> = (1..=10).map(|n| format!("Game {n}")).collect();
+        let playable: Vec<(&str, u64)> = names.iter().map(String::as_str).zip(1..).collect();
+        let row = home_row(&house(), Some(&library(&playable)), EN).expect("a row");
+        let Band::Part(Part::Row(row)) = row else {
+            panic!("a row");
+        };
+        assert_eq!(row.title, "Games");
+        assert_eq!(row.items.len(), ON_HOME + 5);
+        assert_eq!(row.items[7].title, "Game 8");
+        assert_eq!(row.items[8].title, "Tower");
+    }
+
+    #[test]
+    fn a_game_opens_on_android_and_says_so_elsewhere() {
+        let title = Title {
+            name: "Tetris".into(),
+            address: Some("https://games.example.org/rom/7".into()),
+        };
+        assert_eq!(
+            open_title(&title, Device::Android, EN),
+            Ok("https://games.example.org/rom/7")
+        );
+        for device in [Device::Tizen, Device::Browser] {
+            let why = open_title(&title, device, EN).unwrap_err();
+            assert!(
+                why.starts_with("Tetris does not open on this television."),
+                "{why}"
+            );
+        }
+        let nowhere = Title {
+            address: None,
+            ..title
+        };
+        assert!(open_title(&nowhere, Device::Android, PT).is_err());
+    }
+
+    #[test]
+    fn a_link_says_what_this_television_does_with_it() {
+        let address = "https://video.example.org/1";
+        assert!(link_refused(address, EN).contains("not available on this television"));
+        assert_eq!(
+            link_opened(address, true, Some("Videos"), EN),
+            "Opening the video in Videos."
+        );
+        assert!(link_opened(address, true, None, EN).starts_with("Opening https://"));
+        assert!(link_opened(address, false, None, EN).starts_with("No application"));
+    }
+
+    #[test]
+    fn choosing_a_computer_opens_wakes_waits_or_says_why_not() {
+        assert_eq!(begin(&computer(Power::On, false)), Begin::Open);
+        assert_eq!(begin(&computer(Power::Unknown, false)), Begin::Open);
+        assert_eq!(begin(&computer(Power::Waking, false)), Begin::Follow);
+        assert_eq!(begin(&computer(Power::Off, true)), Begin::Wake);
+        assert_eq!(begin(&computer(Power::Off, false)), Begin::NotAllowed);
+    }
+
+    #[test]
+    fn every_step_has_its_sentence() {
+        let say = |step: &Step, woke| {
+            let told = told(&computer(Power::On, false), step, woke, EN);
+            let steps: Vec<String> = told.steps.into_iter().map(|(_, words)| words).collect();
+            (told.heading, told.title, steps.join(" / "))
+        };
+        let words = |a: &str, b: &str, c: &str| (a.to_owned(), b.to_owned(), c.to_owned());
+        assert_eq!(
+            say(&Step::Waking, false),
+            words("Waking Tower…", "", "Waiting for it to answer")
+        );
+        assert_eq!(
+            say(&Step::Opening("Player".into()), true),
+            words("Tower is ready", "", "Tower woke up / Opening Player")
+        );
+        assert_eq!(
+            say(&Step::Opened("Player".into()), false),
+            words(
+                "Tower is ready",
+                "Choose Tower and your game there.",
+                "Player was opened"
+            )
+        );
+        assert_eq!(say(&Step::NotAllowed, false).0, "Tower is off");
+        assert!(say(&Step::NotAllowed, false).1.contains("may not wake it"));
+        assert_eq!(
+            say(&Step::Asleep("no answer".into()), false),
+            words("Tower did not wake up", "no answer", "")
+        );
+        assert!(say(&Step::NoApplication, true)
+            .1
+            .starts_with("No streaming application"));
+        assert_eq!(
+            say(&Step::Absent("Player".into()), false).1,
+            "Player is not installed on this television."
+        );
+        assert_eq!(
+            say(&Step::NotOpened("Player".into(), "refused".into()), false).1,
+            "Player did not open: refused"
+        );
+        assert_eq!(
+            say(&Step::Absent("the application".into()), false).1,
+            "The application is not installed on this television."
+        );
+        let unread = computer(Power::Unknown, false);
+        assert_eq!(
+            told(&unread, &Step::NoApplication, false, EN).heading,
+            "Tower"
+        );
+        assert!(!Step::Waking.is_last() && !Step::Opening(String::new()).is_last());
+        assert!(Step::NoApplication.is_last());
+        assert_eq!(
+            told(&computer(Power::Off, true), &Step::Waking, false, PT).heading,
+            "Acordando Tower…"
+        );
+    }
+
+    fn operation(state: &str, detail: &str) -> String {
+        json!({"operation": {"id": "op-0000000000000001", "action": WAKE, "actor": "tv",
+            "state": state, "detail": detail, "created_unix": 1, "updated_unix": 1}})
+        .to_string()
+    }
+
+    #[test]
+    fn a_wake_up_is_followed_to_its_end() {
+        let following = Wake::Following("op-0000000000000001".into());
+        assert_eq!(asked(202, &operation("running", "")), following);
+        assert_eq!(asked(200, &operation("succeeded", "")), Wake::Woken);
+        assert_eq!(
+            asked(502, &operation("failed", "nothing answered")),
+            Wake::Failed("nothing answered".into())
+        );
+        let refusal = serde_json::to_string(&ErrorBody::new(
+            paapeos_core::api::actions::ErrorKind::Forbidden,
+            "only an operator may",
+        ))
+        .unwrap();
+        assert_eq!(
+            asked(403, &refusal),
+            Wake::Failed("only an operator may".into())
+        );
+        assert_eq!(asked(500, "boom"), Wake::Failed("HTTP 500".into()));
+    }
+
+    #[test]
+    fn a_wake_up_of_somebody_else_is_waited_for() {
+        let view = |status: &str, waking: bool| -> ComputersView {
+            serde_json::from_value(json!({"computers": [{"id": "tower", "name": "Tower",
+                "address": "192.0.2.40:47989", "program": "Client", "apps": [],
+                "state": {"state": "ready", "data": {"status": status, "client_id": "abc"}},
+                "may_wake": false, "waking": waking}]}))
+            .expect("the computers")
+        };
+        assert_eq!(answering(&view("off", true), "tower", EN), None);
+        assert_eq!(
+            answering(&view("free", false), "tower", EN),
+            Some(Wake::Woken)
+        );
+        assert!(matches!(
+            answering(&view("off", false), "tower", EN),
+            Some(Wake::Failed(_))
+        ));
+        assert_eq!(client_id(&view("free", false), "tower"), Some("abc"));
+        assert_eq!(client_id(&view("free", false), "attic"), None);
+        assert_eq!(payload("abc"), r#"{"values":"{\"serverUid\":\"abc\"}"}"#);
+    }
+}

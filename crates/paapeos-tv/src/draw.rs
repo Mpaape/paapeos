@@ -417,7 +417,7 @@ fn hero_html(out: &mut String, row: usize, hero: &Hero) {
     }
     let _ = write!(out, r#"<div class="track actions" id="{}">"#, track_id(row));
     for (column, action) in hero.actions.iter().enumerate() {
-        let plays = column == 0 && matches!(action.leads, Leads::Media(_));
+        let plays = column == 0 && matches!(action.leads, Leads::Media(_) | Leads::Play(_));
         let _ = write!(
             out,
             r#"<article class="item action" id="{}">{}"#,
@@ -476,6 +476,8 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         Shape::Words => "letter wide",
         Shape::Best => "best",
         Shape::Similar => "similar",
+        Shape::Game => "game",
+        Shape::Computer => "computer",
     };
     let band = match part.shape {
         Shape::Control => "band row controls",
@@ -489,6 +491,7 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         Shape::Letters | Shape::Words => "band row keys",
         Shape::Best => "band row found",
         Shape::Similar => "band row alike",
+        Shape::Computer => "band row computers",
         _ => "band row",
     };
     let _ = write!(out, r#"<section class="{band}" id="{}">"#, band_id(row));
@@ -511,6 +514,8 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         );
         if matches!(part.shape, Shape::Request | Shape::Best | Shape::Similar) {
             card_html(out, at, part.shape, item);
+        } else if part.shape == Shape::Game {
+            art_html(out, at, item);
         } else if part.shape.pictured() {
             art_html(out, at, item);
             // The way to more titles is not a title: its name is said once.
@@ -611,6 +616,7 @@ fn card_html(out: &mut String, at: Position, shape: Shape, item: &Item) {
 fn sign(leads: &crate::page::Leads) -> &'static str {
     use crate::media::Control;
     match leads {
+        crate::page::Leads::Play(crate::games::Play::Computer(_)) => " machine",
         crate::page::Leads::Playback(control) => match control {
             Control::Toggle | Control::Pause | Control::Resume => " toggle",
             Control::Jump(by) if *by < 0 => " back",

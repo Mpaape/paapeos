@@ -40,6 +40,18 @@ stores saves nor pairs.
   is never fetched nor handed to a browser: it would tell a third party what
   the house plays.
 
+On a television ([issue 120](https://github.com/Mpaape/paapeos/issues/120))
+the games are the server's screens, drawn as the other places are. A
+computer is played with the streaming application named when the package is
+made: paapeOS wakes the computer first where the screen offers it, opens the
+application, and on a Samsung television passes it the id the streaming
+client knows the computer by, which one client reads. It passes no
+application of the computer: the server knows the names the owner declared,
+not the client's ids. A game of a library opens its page on Android TV; a
+Samsung television has nothing to open it with and says so. The covers come
+as text in groups (`GET /api/v1/games/{service}/covers`), since a television
+cannot point an image at the server ([ADR 47](0047-tizen-https.md)).
+
 ## Consequences
 
 Each product keeps doing what it is good at, and one that replaces another

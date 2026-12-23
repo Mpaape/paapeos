@@ -1,7 +1,7 @@
 //! TV title search, film details and explicit acquisition confirmation.
 use super::{
-    js, message, net, no_house, show as show_again, sign_out, tr, trouble, with, App, Ask, Band,
-    Leads, MediaTarget, Part, Place, Position,
+    js, message, net, no_house, show as show_again, sign_out, tr, with, App, Ask, Band, Leads,
+    MediaTarget, Part, Place, Position,
 };
 use crate::draw;
 use crate::focus::Key;
@@ -250,14 +250,18 @@ async fn search(shown: u32, server: String, query: String, token: Option<String>
         if matches!(reply, Err(net::Failure::Status(403, _))) {
             app.account.refuse(Entry::Request);
         }
+        if matches!(reply, Err(net::Failure::Status(401, _))) {
+            sign_out(app, &server);
+            return true;
+        }
         let bands = match reply {
             Ok(data) => rules::answers(&data, tr),
-            Err(net::Failure::Status(401, _)) => {
-                sign_out(app, &server);
-                return true;
-            }
             Err(net::Failure::Status(404, _)) => vec![rules::no_asking(tr)],
-            Err(error) => vec![trouble(&error)],
+            // Beside the letters, which stay to be written with.
+            Err(error) => {
+                let said = super::failure::line("search", &error);
+                vec![message("", &said, None, true)]
+            }
         };
         FOUND.set(bands);
         // While the field is written in, it is not drawn anew.

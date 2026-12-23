@@ -55,68 +55,34 @@ pub(super) enum Failure {
     /// answer. The browser tells a page no more than this.
     NoAnswer(String),
     /// The server answered with a status that is not a success, and this
-    /// body, which no household is shown.
-    Status(u16, #[allow(dead_code)] String),
+    /// body, which is shown under Details alone.
+    Status(u16, String),
     /// The answer is not what this build reads.
     Unreadable(String),
 }
 
 impl Failure {
-    /// The failure as a sentence for the household and, when there is
-    /// something to do about it, a second one. What went wrong underneath is
-    /// the diagnosis page's to say.
-    pub(super) fn words(&self) -> (String, Option<String>) {
-        let (sentence, what_to_do) = match self {
-            Failure::NoAnswer(_) => (
+    /// What the machine said, shown under Details. What a person reads
+    /// first is [`crate::failure`].
+    pub(super) fn said(&self) -> String {
+        match self {
+            Failure::NoAnswer(why) => format!(
+                "{} ({why})",
                 tr(
-                    "The house is not answering.",
-                    "A casa não está respondendo.",
-                ),
-                Some(tr(
-                    "See whether this television is on the network. If paapeOS does not open \
-                     on a phone either, tell whoever looks after the house.",
-                    "Veja se esta TV está conectada à rede. Se o paapeOS também não abre no \
-                     celular, avise quem cuida da casa.",
-                )),
+                    "The server gave no answer this application may read.",
+                    "O servidor não deu uma resposta que este aplicativo possa ler.",
+                )
             ),
-            Failure::Status(401, _) => (
-                tr(
-                    "This television is not signed in.",
-                    "Esta TV não está conectada a uma pessoa.",
-                ),
-                None,
-            ),
-            Failure::Status(403, _) => (
-                tr(
-                    "This is not open to you.",
-                    "Isto não está aberto para você.",
-                ),
-                Some(tr(
-                    "Whoever looks after the house can change that in the settings of \
-                     paapeOS, on a phone or a computer.",
-                    "Quem cuida da casa pode mudar isso nos ajustes do paapeOS, em um celular \
-                     ou computador.",
-                )),
-            ),
-            Failure::Status(..) => (
-                tr(
-                    "The house could not do this now.",
-                    "A casa não conseguiu fazer isto agora.",
-                ),
-                Some(tr("Try again in a moment.", "Tente de novo daqui a pouco.")),
-            ),
-            Failure::Unreadable(_) => (
-                tr(
-                    "This television and the house do not understand each other.",
-                    "Esta TV e a casa não estão se entendendo.",
-                ),
-                Some(tr(
-                    "paapeOS may need an update, here or in the house.",
-                    "O paapeOS pode precisar de uma atualização, aqui ou na casa.",
-                )),
-            ),
-        };
-        (sentence.to_owned(), what_to_do.map(str::to_owned))
+            Failure::Status(status, body) => {
+                let answered = tr(
+                    "The server answered {status}.",
+                    "O servidor respondeu {status}.",
+                )
+                .replace("{status}", &status.to_string());
+                format!("{answered} {}", crate::diagnosis::shortened(body, 200))
+            }
+            Failure::Unreadable(why) => why.clone(),
+        }
     }
 }
 
