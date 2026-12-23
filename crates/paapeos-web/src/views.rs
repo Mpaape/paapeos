@@ -53,6 +53,8 @@ pub struct Ctx<'a> {
     pub sections: &'a SectionCatalog,
     /// Whether the reader has films and series to open (ADR 64).
     pub titles: bool,
+    /// Whether the reader follows requests of films and series.
+    pub requests: bool,
 }
 
 impl Ctx<'_> {
@@ -187,10 +189,18 @@ fn section_link(cx: &Ctx, section: &SectionDeclaration) -> Html {
     }
 }
 
-/// The way to films and series, for whoever browses them: a member, too,
-/// who is not shown the media module.
+/// The ways to the requests and to films and series, for whoever browses
+/// them: a member, too, who is not shown the media module.
 fn titles_link(cx: &Ctx) -> Html {
     html! {
+        @if cx.requests {
+            li {
+                a class="nav-link" href="/media/requests" {
+                    (icon("download"))
+                    span { (cx.t("requests.title")) }
+                }
+            }
+        }
         @if cx.titles {
             li {
                 a class="nav-link" href="/media/titles" {

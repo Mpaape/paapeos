@@ -842,6 +842,11 @@
           "type": "string"
         },
         {
+          "const": "row",
+          "description": "Cards one under another, each a row: a small picture at its side, or a\ndrawn tile where there is none, and its words beside it.",
+          "type": "string"
+        },
+        {
           "const": "unknown",
           "description": "A style this build does not know, sent by a newer server; drawn as\n[`CardStyle::Panel`]. The kernel never uses it.",
           "type": "string"
@@ -3343,6 +3348,39 @@
             "kind": {
               "const": "topology",
               "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "What was asked of the request managers, followed to where each request\nis now (ADR 64).",
+          "properties": {
+            "kind": {
+              "const": "media_requests",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One search over the films and series the house has and what can be\nasked for (ADR 64).",
+          "properties": {
+            "kind": {
+              "const": "media_ask",
+              "type": "string"
+            },
+            "q": {
+              "description": "The text searched for; none before anything was typed.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
