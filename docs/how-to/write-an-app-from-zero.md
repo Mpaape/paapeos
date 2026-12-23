@@ -30,17 +30,31 @@ paapeos app new bookmarks
 cd bookmarks
 ```
 
-This writes four files, and checks the manifest before it writes:
+This writes a whole repository
+([ADR 67](../adr/0067-apps-live-in-repositories-of-their-own.md)), and
+checks the manifest before it writes:
 
 | File | What |
 |---|---|
-| `Cargo.toml` | a workspace of its own, depending on `paapeos-app-sdk` from this release's git tag |
+| `Cargo.toml` | a workspace of its own, depending on `paapeos-app-sdk` from this release's git tag; the oldest Rust, the licence, no `unsafe` |
 | `paapeos-app.toml` | the manifest: identity, section, levels, one widget |
 | `src/main.rs` | the app: one screen, served by the SDK's router |
-| `.gitignore` | `/target` |
+| `.gitignore` | `/target` and the secret of `deploy/compose.yaml` |
+| `README.md` | what the app is, how to run, check and release it, and a heading for the open programs you looked at |
+| `AGENTS.md` | the rules for whoever changes it |
+| `CHANGELOG.md`, `.gitattributes` | the changes of each version, merged without conflicts |
+| `rust-toolchain.toml` | the Rust that builds it |
+| `tests/manifest.rs` | the manifest is one paapeOS reads |
+| `.github/workflows/ci.yml` | format, lints, tests, then `paapeos app validate` and `app check` |
+| `.github/workflows/release.yml` | on a tag: the programs, the image, the index and the release |
+| `Dockerfile`, `deploy/compose.yaml` | the program in a container, with example values |
+| `LICENSE` | Apache-2.0 |
 
 `--id` names the app (the directory's name by default); `--sdk-path`
-points at a local checkout of the SDK instead of git.
+points at a local checkout of the SDK instead of git; `--license none`
+leaves the licence out; `--bare` writes `Cargo.toml`, `paapeos-app.toml`,
+`src/main.rs` and `.gitignore` alone. To release the app, see
+[publish an app from your own repository](publish-an-app-from-your-own-repository.md).
 
 ## 2. Say what the app offers
 

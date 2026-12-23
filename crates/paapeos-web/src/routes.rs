@@ -1657,7 +1657,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/api/v1/apps/installed/{id}/actions/{action}",
             Api,
-            "Run an app's action it was granted (params): an operator, whom a rule lets operate the app, or anyone it is shown to when the app declares it for members; audited",
+            "Run an app's action it was granted (params): an operator, whom a rule lets operate the app, or a viewer when the app declares it for members (a member runs it with `/api/v1/actions/{id}`); audited",
             || post(apps::action),
         )
         .with(Access::Act),

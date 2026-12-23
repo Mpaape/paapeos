@@ -28,7 +28,7 @@ a new status.
 | [18](0018-communications.md) | One outbound port for messages, a durable outbox, channels as adapters | 2026-12-16 | Proposed |
 | [19](0019-screens-are-the-front-end-contract.md) | Front ends open places and run commands as the screen carried them | 2026-12-17 | Proposed, amended by 65 |
 | [20](0020-binaries-install-themselves-as-services.md) | The binaries install themselves as services | 2026-12-17 | Proposed |
-| [21](0021-public-contract-and-extension.md) | A public contract that does not break silently, and extension by a separate process | 2026-12-17 | Proposed |
+| [21](0021-public-contract-and-extension.md) | A public contract that does not break silently, and extension by a separate process | 2026-12-17 | Proposed, amended by 67 |
 | [22](0022-credentials-and-audience.md) | Credentials of programs, and who sees what | 2026-12-17 | Proposed, amended by 49 and 52 |
 | [23](0023-action-catalog.md) | One action catalog, one execution path, operations that can be asked | 2026-12-17 | Proposed |
 | [24](0024-neutral-workloads.md) | Workloads in neutral words, from several sources, with their diagnosis | 2026-12-17 | Proposed |
@@ -73,6 +73,7 @@ a new status.
 | [64](0064-films-and-series-in-the-browser.md) | Films and series in the browser and the applications | 2026-12-22 | Proposed |
 | [65](0065-what-an-apps-screen-may-hold.md) | What an app's screen may hold: its own declared actions as buttons | 2026-12-23 | Proposed |
 | [66](0066-modules-are-neutral-apis.md) | Modules are neutral APIs, and the open program behind one is data | 2026-12-23 | Proposed |
+| [67](0067-apps-live-in-repositories-of-their-own.md) | Apps live in repositories of their own | 2026-12-23 | Proposed |
 
 ## Writing a new record
 

@@ -561,7 +561,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/api/v1/apps/installed/{id}/enable` | api | act | Enable an app; operators; audited |
 | `POST` | `/api/v1/apps/installed/{id}/disable` | api | act | Disable an app: kept, but never contacted nor shown; operators; audited |
 | `GET` | `/api/v1/apps/installed/{id}/screens/{widget}` | api | read | One widget of an app as blocks, read from the app as untrusted data |
-| `POST` | `/api/v1/apps/installed/{id}/actions/{action}` | api | act | Run an app's action it was granted (params): an operator, whom a rule lets operate the app, or anyone it is shown to when the app declares it for members; audited |
+| `POST` | `/api/v1/apps/installed/{id}/actions/{action}` | api | act | Run an app's action it was granted (params): an operator, whom a rule lets operate the app, or a viewer when the app declares it for members (a member runs it with `/api/v1/actions/{id}`); audited |
 | `GET` | `/api/v1/apps/search` | api | read | Ask every app that offers search (q) |
 | `GET` | `/api/v1/apps/self/capabilities/{capability}` | api | app | An app reads back a capability it was granted, with its own secret |
 | `GET` | `/api/v1/events` | api | read | A page of the event log (after, limit) |
@@ -1015,7 +1015,9 @@ The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
 `studio_build`, `reports_solve`, `notifications_read` and the fourteen `updates_*` actions
 (ADR 34, ADR 59), each listed while its module is on.
-An app's texts (title, confirmation, parameter labels) are untrusted.
+An app's texts (title, confirmation, parameter labels) are untrusted. An app's
+action [for members](app-manifest.md#actions-of-the-household) is listed only to
+who may run it.
 
 ### `POST /api/v1/actions/{id}`
 

@@ -1,0 +1,148 @@
+# Pushing a tag vX.Y.Z builds the program, pushes the container image, writes
+# the app's index and publishes the release with all of it. Every action is
+# pinned by its full commit SHA, with the version in a comment.
+name: release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+# Nothing by default; each job asks for what it needs.
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+  CROSS_VERSION: "0.2.5"
+  PAAPEOS_VERSION: "@paapeos@"
+
+jobs:
+  build:
+    name: program ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            target: x86_64-unknown-linux-musl
+            builder: cargo
+          - arch: arm64
+            target: aarch64-unknown-linux-musl
+            builder: cross
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal
+          rustup target add --toolchain "$channel" "$TARGET"
+      - name: Install musl tools
+        if: matrix.builder == 'cargo'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        if: matrix.builder == 'cross'
+        with:
+          tool: cross@${{ env.CROSS_VERSION }}
+      - name: Build
+        env:
+          BUILDER: ${{ matrix.builder }}
+          TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          "$BUILDER" build --release --locked --target "$TARGET"
+          mkdir -p dist
+          cp "target/$TARGET/release/@id@" "dist/@id@-$ARCH"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: program-${{ matrix.arch }}
+          path: dist/@id@-${{ matrix.arch }}
+          if-no-files-found: error
+
+  release:
+    name: image, index and release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release
+      packages: write # push the image
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag is the app's version, and the changelog says what is in it
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          said=$(sed -n 's/^version *= *"\(.*\)"/\1/p' paapeos-app.toml | head -n1)
+          [ "$said" = "$version" ] ||
+            { echo "::error::the tag $GITHUB_REF_NAME does not match app.version $said"; exit 1; }
+          awk -v head="## [$version]" '
+            index($0, head) == 1 { on = 1; next }
+            on && (/^## / || /^\[[^]]+\]: /) { exit }
+            on { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md" ||
+            { echo "::error::CHANGELOG.md says nothing under [$version]"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: program-*
+          path: dist
+          merge-multiple: true
+      - name: The paapeos command, checked against its release's sums
+        run: |
+          chmod 755 dist/* # artifacts do not keep the mode
+          name="paapeos-$PAAPEOS_VERSION-x86_64-unknown-linux-musl"
+          from="@repository@/releases/download/v$PAAPEOS_VERSION"
+          mkdir -p "$RUNNER_TEMP/paapeos"
+          cd "$RUNNER_TEMP/paapeos"
+          curl -sSfL --retry 3 -O "$from/$name.tar.gz" -O "$from/SHA256SUMS"
+          awk -v file="$name.tar.gz" '$2 == file' SHA256SUMS > wanted
+          sha256sum -c wanted
+          tar -xzf "$name.tar.gz"
+          echo "$RUNNER_TEMP/paapeos/$name" >> "$GITHUB_PATH"
+      - name: The app's index
+        run: |
+          releases="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases"
+          previous=()
+          status=$(curl -sSL --retry 3 -o "$RUNNER_TEMP/index.json" -w '%{http_code}' \
+            "$releases/latest/download/index.json")
+          case "$status" in
+            200) previous=(--previous "$RUNNER_TEMP/index.json") ;;
+            404) echo "::notice::no index is published yet: this is the first one" ;;
+            *) echo "::error::the previous index.json answered HTTP $status"; exit 1 ;;
+          esac
+          paapeos app index . --id @id@ --name "@name@" \
+            --base "$releases/download/$GITHUB_REF_NAME" --out dist "${previous[@]}"
+          (cd dist && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS")
+          mv "$RUNNER_TEMP/SHA256SUMS" dist/
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push the image of both architectures
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ env.VERSION }}
+            ${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
