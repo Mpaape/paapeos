@@ -522,7 +522,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/api/v1/apps/installed/{id}/enable` | api | act | Enable an app; operators; audited |
 | `POST` | `/api/v1/apps/installed/{id}/disable` | api | act | Disable an app: kept, but never contacted nor shown; operators; audited |
 | `GET` | `/api/v1/apps/installed/{id}/screens/{widget}` | api | read | One widget of an app as blocks, read from the app as untrusted data |
-| `POST` | `/api/v1/apps/installed/{id}/actions/{action}` | api | act | Run an app's action it was granted (params): an operator, or whom a rule lets operate the app; audited |
+| `POST` | `/api/v1/apps/installed/{id}/actions/{action}` | api | act | Run an app's action it was granted (params): an operator, whom a rule lets operate the app, or anyone it is shown to when the app declares it for members; audited |
 | `GET` | `/api/v1/apps/search` | api | read | Ask every app that offers search (q) |
 | `GET` | `/api/v1/apps/self/capabilities/{capability}` | api | app | An app reads back a capability it was granted, with its own secret |
 | `GET` | `/api/v1/events` | api | read | A page of the event log (after, limit) |

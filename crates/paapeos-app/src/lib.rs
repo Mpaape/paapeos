@@ -282,6 +282,17 @@ pub struct ActionLimit {
     pub window: Duration,
 }
 
+impl ActionLimit {
+    /// Of one person's personal actions in one app: 60 a minute, in a window
+    /// of their own. Somebody goes through a list ticking, untick included,
+    /// faster than ten a minute; one a second is still no flood, and it takes
+    /// nothing from their other actions.
+    pub const PERSONAL: ActionLimit = ActionLimit {
+        burst: 60,
+        window: Duration::from_secs(60),
+    };
+}
+
 impl Default for ActionLimit {
     /// 10 attempts a minute: far above what a person or an agent restarting
     /// workloads needs, and at most 11 audit events a minute per token.

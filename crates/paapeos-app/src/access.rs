@@ -683,9 +683,7 @@ impl Service {
     /// person or with a client they use; this one for anybody else.
     #[must_use]
     pub fn administered_by(&self, asker: &Asker) -> &Service {
-        let administers = asker.principal().is_some_and(|who| who.role.may_act())
-            && matches!(asker.kind, Some(ActorKind::Person | ActorKind::Client));
-        if administers {
+        if administers(asker) {
             self.whole()
         } else {
             self
@@ -696,7 +694,8 @@ impl Service {
     /// first, as `asker` may read them. The target of an action is free
     /// text that names services and apps, so who has any of them hidden
     /// reads only what they did themselves; an operator who administers
-    /// the server reads the whole log.
+    /// the server reads the whole log. That somebody ran a personal action of
+    /// an app is read by such an operator and by them, and by nobody else.
     pub async fn audit_for(
         &self,
         asker: &Asker,
@@ -704,12 +703,25 @@ impl Service {
         limit: usize,
     ) -> Section<Vec<AuditEvent>> {
         let service = self.administered_by(asker);
+        let personal = |event: &AuditEvent| {
+            crate::apps::is_personal(event)
+                && asker.principal().is_none_or(|who| who.name != event.actor)
+        };
         let hides = service
             .view
             .as_ref()
             .is_some_and(|view| view.visible.hides());
-        if !hides {
+        if !hides && administers(asker) {
             return service.audit_query(filter, limit).await;
+        }
+        if !hides {
+            // Cut before it is counted, or fewer than `limit` would tell.
+            let mut read = service.audit_query(filter, crate::audit::SCAN_MAX).await;
+            if let Section::Ready(events) = &mut read {
+                events.retain(|event| !personal(event));
+                events.truncate(limit);
+            }
+            return read;
         }
         let asked = filter.actor.as_deref().filter(|actor| !actor.is_empty());
         let own = asker.principal().map(|who| who.name.as_str());
@@ -790,6 +802,13 @@ impl Service {
             }
         })
     }
+}
+
+/// Whether `asker` administers the server: an operator, in person or with a
+/// client they use.
+fn administers(asker: &Asker) -> bool {
+    asker.principal().is_some_and(|who| who.role.may_act())
+        && matches!(asker.kind, Some(ActorKind::Person | ActorKind::Client))
 }
 
 #[cfg(test)]

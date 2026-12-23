@@ -11,6 +11,8 @@ use paapeos_core::sections::SectionDeclaration;
 use paapeos_store::MemoryStore;
 use serde_json::json;
 
+mod members;
+
 const LINK: &str = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/link.toml");
 const HTTP: &str = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/http.toml");
 const ENDPOINT: &str = "http://192.0.2.40:8080";
@@ -858,8 +860,15 @@ async fn actions_need_a_grant_valid_params_and_are_audited_around_the_call() {
     let run = |action: &'static str, value: Value| {
         let apps = &w.apps;
         async move {
-            apps.run_action(&operator(), "personal-finance", action, params(value), "en")
-                .await
+            apps.run_action(
+                &Asker::nobody(),
+                &operator(),
+                "personal-finance",
+                action,
+                params(value),
+                "en",
+            )
+            .await
         }
     };
     let not_granted = refusal(
@@ -936,6 +945,7 @@ async fn actions_need_a_grant_valid_params_and_are_audited_around_the_call() {
     let as_viewer = w
         .apps
         .run_action(
+            &Asker::nobody(),
             &viewer(),
             "personal-finance",
             "archive",
@@ -1523,7 +1533,7 @@ async fn an_app_hidden_by_a_rule_is_in_no_list_search_or_action() {
         hidden.detail(id, Some(&owner)).await.unwrap_err(),
         hidden.screen(id, "budget", &as_(&owner)).await.unwrap_err(),
         hidden
-            .run_action(&owner, id, &action, Map::new(), "en")
+            .run_action(&Asker::nobody(), &owner, id, &action, Map::new(), "en")
             .await
             .unwrap_err(),
     ] {
@@ -1564,7 +1574,7 @@ async fn an_app_hidden_by_a_rule_is_in_no_list_search_or_action() {
     );
     assert!(read.operable().await.unwrap().is_empty());
     let refused = read
-        .run_action(&owner, id, &action, Map::new(), "en")
+        .run_action(&Asker::nobody(), &owner, id, &action, Map::new(), "en")
         .await
         .unwrap_err();
     assert_eq!(refusal(refused).kind, AppRefusalKind::Forbidden);
@@ -1611,6 +1621,7 @@ async fn a_rule_says_who_runs_the_actions_of_an_app() {
         let before = calls();
         let ran = apps
             .run_action(
+                &Asker::nobody(),
                 &who,
                 id,
                 "archive",
@@ -1631,6 +1642,7 @@ async fn a_rule_says_who_runs_the_actions_of_an_app() {
         // nor the app itself.
         let other = apps
             .run_action(
+                &Asker::nobody(),
                 &who,
                 "wiki",
                 "archive",
@@ -1641,6 +1653,7 @@ async fn a_rule_says_who_runs_the_actions_of_an_app() {
         assert_eq!(refusal(other.unwrap_err()).kind, forbidden, "{name}");
         let ungranted = apps
             .run_action(
+                &Asker::nobody(),
                 &who,
                 id,
                 "mark_paid",

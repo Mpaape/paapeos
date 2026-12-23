@@ -62,9 +62,12 @@ pub(crate) fn person(caller: &Caller, headers: &HeaderMap) -> Result<Principal, 
 
 /// `GET /api/v1/actions`: every action the server offers now, with what
 /// each takes and the role it needs.
-pub(crate) async fn list(State(state): State<Shared>) -> Response {
+pub(crate) async fn list(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
     Json(ActionList {
-        actions: state.service.catalog().await,
+        actions: state.service.catalog_for(&caller.asker()).await,
     })
     .into_response()
 }

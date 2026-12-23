@@ -365,7 +365,14 @@ pub(crate) async fn action(
     let request: ActionRequest = body(&bytes)?;
     let lang = lang_from(&headers, state.server.default_lang);
     apps(&state)?
-        .run_action(&actor, &id, &action, request.params, lang.code())
+        .run_action(
+            &caller.asker(),
+            &actor,
+            &id,
+            &action,
+            request.params,
+            lang.code(),
+        )
         .await
         .map(ok)
         .map_err(failure)
