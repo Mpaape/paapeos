@@ -99,8 +99,8 @@ mod tests {
                         assert!(query.contains("includeGuids=1"), "{query}");
                         assert!(query.contains("title=A+Film"), "{query}");
                         let (kind, name) = match key.as_str() {
-                            "1" => ("type=1&", "films"),
-                            _ => ("type=2&", "series"),
+                            "1" => ("type=1&", "found-films"),
+                            _ => ("type=2&", "found-series"),
                         };
                         assert!(query.contains(kind), "{query}");
                         axum::Json(fixture(name))

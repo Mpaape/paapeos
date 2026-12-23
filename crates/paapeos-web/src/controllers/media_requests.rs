@@ -105,16 +105,21 @@ pub(crate) async fn submit(
             Json(json!({"id":selection.id,"state":status})),
         )
             .into_response(),
-        Err(RequestError::Forbidden) => error(StatusCode::FORBIDDEN, "requests not granted"),
-        Err(RequestError::Invalid) => {
-            error(StatusCode::BAD_REQUEST, "invalid or unconfirmed selection")
-        }
-        Err(RequestError::Missing) => error(StatusCode::NOT_FOUND, "unknown request source"),
-        Err(RequestError::Upstream) => {
+        Err(why) => refused(why),
+    }
+}
+
+/// The answer to a request that was not submitted.
+pub(super) fn refused(why: RequestError) -> Response {
+    match why {
+        RequestError::Forbidden => error(StatusCode::FORBIDDEN, "requests not granted"),
+        RequestError::Invalid => error(StatusCode::BAD_REQUEST, "invalid or unconfirmed selection"),
+        RequestError::Missing => error(StatusCode::NOT_FOUND, "unknown request source"),
+        RequestError::Upstream => {
             error(StatusCode::BAD_GATEWAY, "request not confirmed by provider")
         }
-        Err(RequestError::Action(ActionError::TooMany { retry_after })) => too_many(retry_after),
-        Err(RequestError::Action(_)) => {
+        RequestError::Action(ActionError::TooMany { retry_after }) => too_many(retry_after),
+        RequestError::Action(_) => {
             error(StatusCode::SERVICE_UNAVAILABLE, "request audit unavailable")
         }
     }

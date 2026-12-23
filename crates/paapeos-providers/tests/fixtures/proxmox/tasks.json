@@ -1,0 +1,5 @@
+{"data": [
+  {"upid": "UPID:pve1:00000A01:00000001:6A000000:qmshutdown:104:root@pam:", "node": "pve1", "type": "qmshutdown", "id": "104", "user": "root@pam", "starttime": 1797436800, "endtime": 1797436830, "status": "OK"},
+  {"upid": "UPID:pve1:00000A02:00000002:6A000001:qmstart:104:root@pam:", "node": "pve1", "type": "qmstart", "id": "104", "user": "root@pam", "starttime": 1797440400, "endtime": 1797440405, "status": "start failed: QEMU exited with code 1"},
+  {"upid": "UPID:pve1:00000A03:00000003:6A000002:vzdump:104:root@pam:", "node": "pve1", "type": "vzdump", "id": "104", "user": "root@pam", "starttime": 1797440500}
+]}

@@ -9,14 +9,22 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | Adapter | Capabilities | `url` | `token_file` | Options | Accounts |
 |---|---|---|---|---|---|
 | `prometheus` | machines (also pools and disks), bandwidth | required | optional, sent as `Authorization: Bearer` | – | none |
+| `truenas` | machines (also pools and disks), alerts | required, `https://` only | **required**, a user's API key (sent in the sign-in message) | `username` (required), `ca_file` | own |
 | `alertmanager` | alerts | required | optional, bearer | `filter`, `ignore` | none |
 | `gatus` | checks | required | optional, bearer | – | none |
+| `uptime-kuma` | checks | required | **required**, the password of HTTP Basic (an API key) | `username` | shared |
+| `node-list` | machines (also pools) | – | refused | `nodes` (required) | none |
 | `kubernetes` | cluster, volumes, routes | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `discover_ingresses`, `longhorn` | own |
 | `docker` | cluster (read only) | required | optional, bearer | – | none |
+| `proxmox` | cluster (read only), machines | required | **required**, `Authorization: PVEAPIToken=` | `ca_file`, `machines` | own |
+| `libvirt` | machines, cluster (read only) | optional (`tls://host[:16514]`; without it, this machine's socket) | refused | `uri`, `socket`, `ca_file`, `cert_file`, `key_file` | shared |
 | `cert-manager` | certificates | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `authority_file`, `authority_config_map` | own |
 | `certificate-files` | certificates | – | refused | `authority_file` (required), `issued_dir` | shared |
+| `acme` | certificates (obtains and renews one) | with `dns = "acme-dns"` only: that server | **required**, what writes the DNS record: the TSIG secret, the API token or the acme-dns password | `names` (required), `agree_terms` (required), `state_dir` (required), `resolver` (required), `dns` (required), `directory`, `contact`, and those of the `dns` chosen | shared |
 | `traefik` | routes | required | optional, bearer, or the password (with `username`), HTTP Basic | `addresses`, `sees_clients`, `dynamic_dir`, `username` | none |
 | `caddy` | routes | required | optional, bearer, or the password (with `username`), HTTP Basic | `addresses`, `sees_clients`, `username` | none |
+| `cloudflared` | routes (read only) | required | refused | `machine` | none |
+| `frp` | routes (read only) | required | optional, the password (with `username`), HTTP Basic | `username`, `machine` | shared |
 | `vaultwarden` | vault | required | refused | – | own |
 | `openai` | models | required | optional, bearer (API key) | – | unknown |
 | `hf-hub` | models | optional (`https://huggingface.co`) | optional, bearer | `author` | unknown |
@@ -24,7 +32,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `forgejo` | code, projects | required | optional, `Authorization: token` | `repositories`, `decision_label` | own |
 | `github` | projects | optional (`https://api.github.com`) | optional, `Authorization: Bearer` | `repositories` (required), `decision_label` | own |
 | `plex` | media | required | **required**, `X-Plex-Token` | `player_url`, `player_apps` | own |
-| `jellyfin` | media | required | **required**, `Authorization: MediaBrowser Token` (an API key) | – | own |
+| `jellyfin` | media | required | **required**, `Authorization: MediaBrowser Token` (an API key) | `user`, `player_apps` | own |
 | `sonarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
 | `radarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
 | `qbittorrent` | downloads | required | optional, the password (needs `username`) | `username` | shared |
@@ -56,8 +64,8 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 "Accounts" says whether the product itself tells people apart, from its own documentation and as it comes. A rule of `[access]` decides who sees the service in paapeOS; it never closes the service's own address:
 
 - `own`: the product has accounts of its own, so people can sign in separately there. In `wg-easy`, accounts created through a provider are all administrators.
-- `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers), or one that answers who asks without a sign-in (`sunshine`, whose streaming clients are paired one by one with the computer, not with a person), or no address of its own at all (`folder`, `certificate-files`, and `newpipe`, an application on a person's device). paapeOS reads it with one credential, or nothing at all, and shows only what is granted.
-- `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus, Bazarr and Traefik's API can be told to ask for a login, and Caddy's admin API needs something in front of it that asks; ComfyUI has none; whoever reaches a Docker Engine controls its machine.
+- `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers; libvirt gives the same to every certificate it accepts, unless it is set up otherwise), or one that answers who asks without a sign-in (`sunshine`, whose streaming clients are paired one by one with the computer, not with a person), or no address of its own at all (`folder`, `certificate-files`, and `newpipe`, an application on a person's device). frp's web server has one login too. paapeOS reads it with one credential, or nothing at all, and shows only what is granted.
+- `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus, Bazarr, Traefik's API and `node_exporter` can be told to ask for a login, and Caddy's admin API needs something in front of it that asks; ComfyUI and `cloudflared`'s metrics server have none; whoever reaches a Docker Engine controls its machine.
 - `unknown`: not known. `openai`, `hf-hub` and `web` talk to several products, which differ; for `hangar` it could not be confirmed.
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -85,6 +93,27 @@ Machines and filesystems from `node_exporter`, current interface throughput, and
 
 A pool that is not `online` and a disk whose SMART check failed (down), or that has reallocated or pending sectors (degraded), appear under "needs attention" on the overview.
 
+## truenas
+
+The machine, pools, disks, temperatures and alerts of a TrueNAS 25.04 or newer, read only. TrueNAS removed its REST API in 26, so this speaks JSON-RPC 2.0 over a WebSocket. **It has not been tried against a real TrueNAS**: it is tested against a local server that answers as the API's documentation and source say.
+
+| | |
+|---|---|
+| `url` | The NAS, `https://` only: it revokes an API key sent without TLS, so `http://` does not start |
+| `username` | Required: the user the API key belongs to |
+| `token_file` | That user's API key |
+| `ca_file` | CA of the certificate of the NAS, besides the web roots and `[http] extra_ca_files`. The certificate must name the host of `url` |
+| Reads | `auth.login_ex` (`API_KEY_PLAIN`), then `system.info`, `pool.query`, `disk.query`, `disk.temperatures` and `alert.list`, on `wss://host/api/current`; one connection per reading, at most 4 MiB per message |
+| Machine | Host name and size of the memory. No processor or memory use: `system.info` does not say |
+| Pools | Name, state (`online`, `degraded`, `faulted`...), size and free space. A pool the NAS calls unhealthy while `ONLINE` raises an alert of its own |
+| Disks | Device, model, capacity and temperature. No SMART result: `disk.query` does not say |
+| Alerts | Those not dismissed, `WARNING` and above (`ALERT` and `EMERGENCY` show as `critical`); the text of the alert's class with its arguments, never the HTML form |
+| Filesystems | None: datasets are not read |
+
+Create a user for paapeOS with the role **Read-Only Administrator** (`READONLY_ADMIN`), which covers every reading, and an API key for it. With narrower roles a reading the user may not do fails alone: `POOL_READ` (pools), `DISK_READ` (disks), `REPORTING_READ` (temperatures; without it the disks show without them), `ALERT_LIST_READ` (alerts). The machine itself needs `READONLY_ADMIN`; without it pools and disks are named by the host of `url`.
+
+The question of whether the service answers (`health_path`) trusts `[http] extra_ca_files`, not `ca_file`: with a private CA, list it there too.
+
 ## alertmanager
 
 | | |
@@ -98,6 +127,44 @@ A pool that is not `online` and a disk whose SMART check failed (down), or that 
 | | |
 |---|---|
 | Reads | `GET /api/v1/endpoints/statuses`; the newest result of each endpoint counts |
+
+## uptime-kuma
+
+The monitors of an Uptime Kuma, as health checks. It has no REST API: its Prometheus page is read. It has **not** been tried against a real Uptime Kuma: it is tested with fixtures and a local server.
+
+| | |
+|---|---|
+| Reads | `GET /metrics`: `monitor_status` and `monitor_response_time`, joined by `monitor_id` (before 2.0, by the monitor's name and type) |
+| `token_file` | An API key (Settings, API Keys), sent as the password of HTTP Basic with an empty user |
+| `username` | Default: empty. While no API key was ever created, Uptime Kuma takes the login instead: put the user here and its password in `token_file` |
+| Verdicts | `1` is healthy and `0` is not. A monitor that is pending (`2`) or under maintenance (`3`) has no verdict and is left out |
+| Versions | Tried on Uptime Kuma 2.5.13 |
+| Uptime Kuma 3 | `/metrics` answers 404 until the Prometheus setting is switched on |
+
+The address a monitor watches (`monitor_url`) is never kept nor logged: it can hold credentials. A check has no group and no time of its last run, which the page does not give. Uptime Kuma limits how often the page may be asked (60 times a minute).
+
+## node-list
+
+Machines from a list in the configuration, for a house with no Kubernetes and no Prometheus. It has **not** been tried against a real `node_exporter`: it is tested with fixtures and a local server.
+
+```toml
+[[services]]
+id = "nodes"
+adapter = "node-list"
+[services.options]
+nodes = ["nas=http://192.0.2.11:9100", "printer=tcp://192.0.2.20:631"]
+```
+
+| | |
+|---|---|
+| `nodes` | From 1 to 64 entries of the form `name=address`, each name and address once, with no user or password |
+| `http://`, `https://` | A `node_exporter`, read directly: `GET <address>/metrics` |
+| `tcp://host:port` | Only asked whether the port answers |
+| Machines | Named as in the list. `node_cpu_seconds_total`, `node_memory_MemTotal_bytes`, `node_memory_MemAvailable_bytes`, `node_filesystem_size_bytes`, `node_filesystem_avail_bytes` |
+| Pools | `node_zfs_zpool_state`, when the exporter has the ZFS collector |
+| Versions | Tried on `node_exporter` 1.13.1 |
+
+The machines are read together. One that does not answer, or answers with something that is not a `node_exporter`'s page, is shown as down; the others are not affected. Processor use is counted between two readings, so the first one after a start has none. No history is kept, and interface throughput and disk reports are read only through `prometheus`. A machine that is also read through Prometheus shows twice.
 
 ## kubernetes
 
@@ -150,6 +217,30 @@ Needs `list` on `certificates`, `issuers` and `clusterissuers` of `cert-manager.
 
 An internal authority kept as files: its certificate (`authority_file`, required) and, optionally, a directory of the public certificates it issued (`issued_dir`, `.pem`, `.crt` or `.cer`). A file that holds a private key is refused and its content dropped; paapeOS never reads, keeps or returns a key.
 
+## acme
+
+Obtains one certificate from a public authority and renews it, for a house without a certificate controller ([ADR 55](../adr/0055-certificates-and-proxies-outside-a-cluster.md)). It speaks ACME (RFC 8555) and proves the names with a DNS record, so nothing in the house is reachable from outside. One `[[services]]` entry is one certificate. How to use it, with the proxies: [trust the house](../how-to/trust-the-house.md#without-a-cluster-let-paapeos-obtain-it).
+
+| Option | |
+|---|---|
+| `names` | 1 to 100 names, such as `["home.example.org", "*.home.example.org"]` |
+| `directory` | The authority's ACME directory, over `https`. By default Let's Encrypt's **staging** one, whose certificates no device trusts, so that a first try that fails does not use up the limits of the real one: `https://acme-v02.api.letsencrypt.org/directory` |
+| `contact` | An e-mail address, given to the authority when the account is made |
+| `agree_terms` | `true` once you read the authority's terms of service |
+| `state_dir` | An existing directory the server can write, as an absolute path |
+| `resolver` | The DNS server asked, over TCP, whether the record can be seen before the authority is told to look: `address` or `address:port`, one that answers for the public zone |
+| `dns` | Who writes the record: `rfc2136`, `cloudflare` or `acme-dns` |
+
+| `dns` | Needs | `token_file` holds |
+|---|---|---|
+| `rfc2136` (BIND, Knot, PowerDNS and others) | `server` (address or name, port 53 when it has none), `zone`, `key_name`, `algorithm` (`hmac-sha256` by default, `hmac-sha384` or `hmac-sha512`) | The TSIG key's secret, in base64 |
+| `cloudflare` | nothing more | An API token that may read the zone and edit its DNS records |
+| `acme-dns` | `url` of the server, `username`, `subdomain`; at most two `names` | The account's password |
+
+It writes, under `state_dir`: `<id>/privkey.pem` (ECDSA P-384) and `<id>/fullchain.pem`, which change together, and in `.acme` its account and which directory issued the certificate. Every file has mode 0600 and its directories 0700, for the user the server runs as. Windows has no such modes: give `state_dir` an access list that lets only that user in, which the files inherit. The keys are in these files only, never in the store, a log, the API or the audit log.
+
+It renews when two thirds of the certificate's life have passed, when `names` gains a name and when `directory` changes, or when an operator asks (the action `certificates_renew`). After a failure it waits an hour, then twice as long each time, up to a day, a restart of the server included when `[state] path` is set: without it the waits are forgotten, and a server that restarts in a loop asks the authority each time. Each try is in the audit log as `certificates.renew`. It does not ask the authority for its suggested renewal window, nor use external account binding, which some authorities require.
+
 ## traefik
 
 A Traefik that runs outside a cluster ([ADR 55](../adr/0055-certificates-and-proxies-outside-a-cluster.md)): what it publishes and, when told where to write, applying a reach through its [file provider](https://doc.traefik.io/traefik/providers/file/). In a cluster, use `kubernetes`. Written for Traefik 3; a reach needs 2.11 or later, the first with `ipAllowList`.
@@ -188,6 +279,32 @@ Applying a reach (only with `[exposure] apply = true`) inserts one handler with 
 
 It refuses a host with a wildcard, a site that sends to several places or to one made from the request, a site with another name's own destination inside it, a service behind several sites (the same one on `http://` and `https://` counts as two), and a site another one before it answers for.
 
+## cloudflared
+
+A [Cloudflare tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) daemon outside a cluster ([ADR 55](../adr/0055-certificates-and-proxies-outside-a-cluster.md)): what it publishes. Read only, no reach is applied through it.
+
+| | |
+|---|---|
+| Reads | `GET /config` of its [metrics server](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/monitor-tunnels/metrics/): the ingress rules it runs, whether they came from a file or from Cloudflare. The product's documentation does not give this path; it was written from the source of 2026.12.2 |
+| `url` | Where the metrics server answers (`http://192.0.2.30:20241`), without `/config`. It listens where `--metrics` says |
+| `token_file` | Refused: the metrics server asks nobody to sign in |
+| `machine` | The IP address of the machine the daemon runs on: what its `localhost` means. Default: the address in `url`, when it is an IP and not `127.0.0.1`; otherwise a rule that sends to `localhost` is matched with no service by where it sends |
+
+Each host name of the rules is a route of a tunnel, published to the internet, with where its rules send (`http`, `https`, `ws`, `wss`, `tcp`, `ssh`, `rdp` and `smb` addresses; a socket or a built-in service has none). Sign-in is in front only when every rule of the name has `access.required`; otherwise it is not known, because Access can be set at Cloudflare alone, which paapeOS does not read. Rules that answer a status (`http_status:…`) are left out, and so is every rule without a host name: a tunnel started with `--url` alone, and no host name in its rules, is not listed. An answer of any other shape is an error, never an empty list.
+
+## frp
+
+The client of [frp](https://github.com/fatedier/frp) (`frpc`), outside a cluster: what it asks its server to publish. Read only, no reach is applied through it.
+
+| | |
+|---|---|
+| Reads | `GET /api/status` of the client's web server (`webServer` in its file), written from the source of 0.72.1. That server can also change the client's configuration and stop it: paapeOS asks nothing else of it |
+| `url` | Where it answers (`http://192.0.2.30:7400`), without `/api` |
+| `token_file`, `username` | The password and user of `webServer`, both or neither |
+| `machine` | As for [`cloudflared`](#cloudflared): what a `localIP` of `127.0.0.1`, the default, means |
+
+Each running proxy is a route of a tunnel, read as published to the internet: the client does not say where its server is reachable from. An `http`, `https` or `tcpmux` proxy has its host names, a `tcp` or `udp` one the server's address and port, and each the local address it sends to. A proxy with a plugin reports no local address, so it is matched by host name only. `stcp`, `sudp` and `xtcp` proxies are left out: only a visitor that holds their key reaches them. A proxy that did not start is left out, and a client that is not connected to its server has none. Sign-in in front is not known.
+
 ## docker
 
 | | |
@@ -207,6 +324,76 @@ The Engine API listens on a Unix socket; expose it read-only over HTTP with a so
 id = "nas"
 adapter = "docker"
 url = "http://192.0.2.20:2375"   # a read-only socket proxy on the storage box
+```
+
+## proxmox
+
+| | |
+|---|---|
+| Reads | The Proxmox VE API under `/api2/json`: `GET /cluster/resources` (one call for nodes, guests and machines), `/version` and, for a diagnosis, `/nodes/{node}/{qemu,lxc}/{vmid}/status/current` and `/nodes/{node}/tasks?vmid=&limit=50` |
+| Provides | `cluster` (its nodes, its virtual machines and containers as workloads) and their diagnosis, never a restart or any other change; `machines` (each node with its processor, memory and root disk) |
+| Needs | `url` (port 8006) and `token_file` |
+| Token | **Required**: an API token, sent as `Authorization: PVEAPIToken=` followed by what the file holds, `user@realm!name=secret` |
+| `ca_file` | The certificate authority of the cluster (PEM), trusted besides the public ones: on a node, `/etc/pve/pve-root-ca.pem`. The certificate must name the host `url` says |
+| `machines` | `true` by default. `false` when the nodes are already read from another source of machines, such as `prometheus`, so none is listed twice |
+
+Read-only: its workloads declare only `diagnose`. Give the token the role `PVEAuditor` on `/`; a token made with privilege separation needs that permission for itself, not only its user. The API leaves out what a token may not read without saying so, so an answer that lists no node is an error that names the role, never an empty lab. A token that may read only part of the cluster shows only that part.
+
+A QEMU guest is a `virtual_machine` and an LXC container a `unit`; its scope is its node, so a guest that moves changes its reference. Its name is the guest's, or its number (`vmid`) when the name has other characters than letters, digits, `-`, `_` and `.`, is only digits, or another guest of the node has it too. A running guest is 1 of 1; a stopped one is wanted by no one (0 of 0) unless high availability wants it `started`; a paused one, or one whose node is offline, is 0 of 1. Templates are left out. A diagnosis says when a guest has not started because its latest start task failed, with the error of the task, and lists the guest's tasks as its events. Proxmox keeps no log of a guest, so there is none to read.
+
+The shapes of the answers come from the product's documentation: this adapter has **not** been tried against a Proxmox server.
+
+```toml
+[[services]]
+id = "hypervisor"
+adapter = "proxmox"
+url = "https://pve.example.org:8006"
+token_file = "/etc/paapeos/secrets/proxmox-token"
+[services.options]
+ca_file = "/etc/paapeos/pve-root-ca.pem"
+# machines = false   # when Prometheus already reads the nodes
+```
+
+## libvirt
+
+| | |
+|---|---|
+| Reads | libvirt's own remote protocol, opened read-only: the host's name, version and memory, the list of virtual machines and the state of each |
+| Provides | `cluster` (the host as one node, its virtual machines as workloads) and `machines` (the host with its memory). It never starts, stops or changes one |
+| Needs | Nothing for the libvirt of paapeOS's own machine; `url` with `cert_file` and `key_file` for another one |
+| Token | Refused: libvirt knows paapeOS by the socket or by the certificate |
+
+| Option | Meaning |
+|---|---|
+| `uri` | The connection to open on that machine, as `driver:///path`. Default `qemu:///system` |
+| `socket` | The read-only socket of this machine, on Linux and other Unix systems. Default `/run/libvirt/libvirt-sock-ro`. Not with `url` |
+| `cert_file`, `key_file` | The client certificate and its key (PEM). Required with `url` |
+| `ca_file` | The authority that signed the server's certificate (PEM), trusted besides the public ones and `[http] extra_ca_files` |
+
+A virtual machine is a workload of kind `virtual_machine` in the scope `_`, by its name. One whose name has a space or another character a reference cannot hold is shown by its UUID. Its state reads as:
+
+| libvirt says | Ready of wanted |
+|---|---|
+| running, blocked | 1 of 1 |
+| paused, crashed, no state | 0 of 1 |
+| shutting down, shut off, suspended by its own system | 0 of 0 |
+
+The host's processor and memory use are not read; node_exporter gives them. The certificate files are read at each connection, so a renewed one needs no restart. A whole reading has the time limit of `[http] timeout_seconds`, and an answer above 4 MiB is refused. Why the client is paapeOS's own is in [ADR 57](../adr/0057-libvirt-remote-protocol.md).
+
+**On the same machine**, the read-only socket is enough. paapeOS's user needs to reach it, and polkit, if libvirt was built with it, must let that user watch (it does by default). In a container, mount the directory of the socket. Where libvirt runs as one daemon per driver, `virtproxyd` answers on the default socket; without it, name the driver's own, such as `/run/libvirt/virtqemud-sock-ro`.
+
+**From another machine**, libvirt listens on TLS, port 16514, and asks for a client certificate signed by the authority it knows ([libvirt's guide](https://libvirt.org/kbase/tlscerts.html)). The server's certificate must carry its name or address as a subject alternative name: the common name alone is not accepted. libvirt opens this port to whoever holds a certificate, for writing too, so keep the key as you would keep root's password, and limit the port to paapeOS's address. TCP without TLS and SASL sign-in are not supported.
+
+```toml
+[[services]]
+id = "vmhost"
+adapter = "libvirt"
+url = "tls://vmhost.homelab.example:16514"
+
+[services.options]
+ca_file = "/etc/paapeos/libvirt/ca.pem"
+cert_file = "/etc/paapeos/libvirt/client.pem"
+key_file = "/etc/paapeos/libvirt/client.key"
 ```
 
 ## vaultwarden
@@ -280,6 +467,7 @@ Projects on [GitHub](https://docs.github.com/en/rest), through its REST API (ver
 | | |
 |---|---|
 | Reads | `GET /library/sections`, `GET /library/sections/{key}/all` (count only) and `GET /status/sessions` |
+| Titles and pictures | For the [catalogue a television draws](api.md#the-catalogue-a-television-draws): `GET /library/onDeck`, `GET /library/recentlyAdded`, `GET /library/sections/{key}/all`, `GET /library/metadata/{item}` and its `/children`, and `GET /photo/:/transcode` for a picture at a width. Written from public descriptions of the API and not yet run against a server |
 | Players | `GET /clients`: the Plex applications that are open now and say they are players, with their name, product and kind of device. One takes commands when its `protocolCapabilities` hold `playback`; Plexamp, which plays music only, is listed as not taking them |
 | Plays on a player | `GET /library/metadata/{item}` (the point reached), `GET /identity`, `POST /playQueues`, `POST /security/token?type=delegation&scope=all`, then `GET /player/playback/playMedia` on the server, with the player in `X-Plex-Target-Client-Identifier`. The server hands the command on; paapeOS never calls a player's own address, nor plex.tv |
 | `token_file` | **Required.** The Plex token, sent as `X-Plex-Token` to the server only, never in an address and never to a player |
@@ -306,8 +494,24 @@ The defaults of `player_apps`, each found in two independent public sources. Nei
 | Reads | `GET /Library/VirtualFolders`; for each library `GET /Items?parentId=<id>&recursive=true&includeItemTypes=<type>&limit=0&enableTotalRecordCount=true` (count only); and `GET /Sessions`, of which the sessions with something playing are shown |
 | `token_file` | **Required.** An API key (Dashboard → API Keys), sent only as `Authorization: MediaBrowser Token="<key>"`. The older `X-Emby-Token` and `api_key` are off by default since Jellyfin 12.0 and are not used |
 | Counted | Films, series, albums, music videos, videos and photos, collections or books, by the kind of the library; films and series in a mixed one. A count that fails, or a library of another kind, shows no number |
-| Playing | Not from paapeOS: there is no direct play from Jellyfin |
-| Not confirmed | Written from the API description of Jellyfin 12.4.0 and not yet run against a server, so that an API key may count items without naming a user is still to be confirmed |
+| `user` | Whose catalogue this is, by name or id: what was watched, the point reached, what comes next and which libraries are seen belong to one person, and an API key is nobody. The server's only enabled user when absent; with several, the catalogue says to set it. The libraries, what is playing and the players do not need it |
+| Catalogue | As that user: `GET /UserViews` (libraries of films, of series, and of both), `GET /Items` (a library's films or series, in pages), `GET /Items/{id}` and its `/Ancestors`, `GET /Shows/{id}/Seasons`, `GET /Shows/{id}/Episodes`, `GET /Shows/NextUp`, `GET /UserItems/Resume`, `GET /Items/Latest`; `GET /Users` to find the user. An episode that is known of and not in the library is left out |
+| Pictures | `GET /Items/{id}/Images/{type}` as JPEG, made by the server at the width asked for, once the user may see the title |
+| Players | `GET /Sessions`: the applications signed in now that play something, with the name of the device, the application and the kind of device. One takes commands when it plays video and the server says `SupportsRemoteControl`, which it does while the application is open |
+| Plays on a player | `GET /Items/{id}` (the point `user` reached), `GET /Sessions` (that the player is still there), then `POST /Sessions/{id}/Playing` with `playCommand=PlayNow`, the title's id and `startPositionTicks`. The server hands it to the application, which plays with **its own** sign-in: the API key is never given to it, and what is watched there counts for the person signed in on it |
+| `player_apps` | The application to open on a kind of device, as `"tizen=<id>,android-tv=<id>"`; the platforms are `tizen`, `android-tv`, `android`, `webos` and `desktop`. It replaces the defaults of the platforms it names |
+| Playing here | paapeOS does not play this server's files itself: it has the title played in Jellyfin's application |
+| Versions | Jellyfin 10.9 or later: before it the catalogue's addresses were others. On 12.4 an API key counts items without naming a user |
+
+The defaults of `player_apps`, each found in two public sources:
+
+| Platform | Default | Read in |
+|---|---|---|
+| `tizen` | `AprZAARz4r.Jellyfin` | [jellyfin-tizen](https://github.com/jellyfin/jellyfin-tizen/blob/master/config.xml), [install-jellyfin-tizen](https://github.com/Georift/install-jellyfin-tizen) |
+| `webos` | `org.jellyfin.webos` | [jellyfin-webos](https://github.com/jellyfin/jellyfin-webos/blob/master/frontend/appinfo.json), [the webOS Homebrew repository](https://github.com/webosbrew/apps-repo/blob/main/packages/org.jellyfin.webos.yml) |
+| `android-tv` | `org.jellyfin.androidtv` | [jellyfin-androidtv](https://github.com/jellyfin/jellyfin-androidtv/blob/master/app/build.gradle.kts), [Google Play](https://play.google.com/store/apps/details?id=org.jellyfin.androidtv) |
+| `android` | `org.jellyfin.mobile` | [jellyfin-android](https://github.com/jellyfin/jellyfin-android/blob/master/app/build.gradle.kts), [Google Play](https://play.google.com/store/apps/details?id=org.jellyfin.mobile) |
+| `desktop` | none | Only with the option |
 
 ## sonarr, radarr
 
@@ -351,12 +555,16 @@ Indexers of a [Prowlarr](https://prowlarr.com/) indexer manager, written from it
 
 ## bazarr
 
-Missing subtitles of a [Bazarr](https://www.bazarr.media/) subtitle manager, written from its API (`bazarr/api` in [morpheus65535/bazarr](https://github.com/morpheus65535/bazarr)). `token_file` holds the API key (Settings → General → Security), sent as `X-API-KEY`.
+Missing subtitles of a [Bazarr](https://www.bazarr.media/) subtitle manager, what one title has and a search for one, written from its API (`bazarr/api` in [morpheus65535/bazarr](https://github.com/morpheus65535/bazarr)). `token_file` holds the API key (Settings → General → Security), sent as `X-API-KEY`.
 
 | | |
 |---|---|
-| Reads | `GET /api/badges` (the providers with problems), `GET /api/episodes/wanted?start=0&length=10`, `GET /api/movies/wanted?start=0&length=10` and `GET /api/system/health` |
+| Reads | `GET /api/badges` (the providers with problems), `GET /api/episodes/wanted?start=0&length=10`, `GET /api/movies/wanted?start=0&length=10` and `GET /api/system/health`. For one title: `GET /api/movies` or `GET /api/series` (which title is which, kept for five minutes), then `GET /api/movies?radarrid[]=N` or `GET /api/episodes?seriesid[]=N` |
 | Shows | The first 10 wanted episodes and 10 wanted films with the missing languages by name, the episode as Bazarr writes it (`1x2 — Title`); how many episodes and films are missing subtitles in all; how many providers have problems; the health issues, each with its object and issue |
+| Acts | `PATCH /api/movies/subtitles` or `PATCH /api/episodes/subtitles`, only when somebody [asks for a subtitle](api.md#subtitles): Bazarr searches its providers and saves the best one. From 1.5.6 the search is a job, followed in `GET /api/system/jobs`. Its answer does not say whether one was found, so the title is read again |
+| Finds a title by | A film by its IMDb id: no version of Bazarr up to 1.6.3 lists the TMDB id, so a film known only by that one answers an error. An episode by its series' TVDB id, or IMDb id, then season and number |
+| Languages | Missing are only those of the title's languages profile (Settings → Languages): add a language there for it to be listed |
+| Not tried | Written from Bazarr's source, 1.4.5 to 1.6.3, and tested with a stand-in; not yet against a real search |
 | Healthy | No wanted item and no health issue: a good notice |
 
 ## speedtest-tracker
@@ -441,6 +649,8 @@ One person's inbox on a Matrix homeserver, through the [Client-Server API](https
 
 ## romm
 
+[Play games](../how-to/play-games.md) says how to host it, keep each person's saves and back it up.
+
 A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/) (read for and tried against RomM 5.5.2; each server also serves its own reference at `/api/docs`). `token_file` holds a client API token (`rmm_` and 64 hex characters, made in RomM under your profile's API tokens), with only the scopes `platforms.read` and `roms.read`. Shown in the section `games` ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), at `GET /api/v1/games`, searched at `GET /api/v1/games/library` and with `paapeos games`.
 
 | | |
@@ -454,6 +664,8 @@ A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/)
 
 
 ## sunshine
+
+[Play games](../how-to/play-games.md) says how to register a computer, pair a device and wake it.
 
 A gaming computer that streams with [Sunshine](https://docs.lizardbyte.dev/projects/sunshine/), played on a person's device with [Moonlight](https://moonlight-stream.org) ([ADR 50](../adr/0050-playing-games.md)). One `[[services]]` entry is one computer; `url` is where its Sunshine answers over plain HTTP (`http://tower.example.org:47989`). paapeOS says whether it is off, free or busy, wakes it, waits and hands over: it neither streams nor pairs, and pairing is done in Moonlight, once per device.
 
@@ -620,7 +832,7 @@ An optional video application on the person's own device, [NewPipe](https://newp
 | Android television | handed over by the television's host application |
 | Tizen, iOS, desktop | not available, and said so; the ordinary link where there is a browser |
 
-This is the server's half: the clients' handover is not part of it yet. Subscriptions and playlists stay in the person's own application. The links themselves come from what paapeOS already shows, such as the headlines of a feed reader.
+The Android client hands the links over ([how to](../how-to/open-videos-in-an-application.md)); the television's handover is not there yet. Subscriptions and playlists stay in the person's own application. The links themselves come from what paapeOS already shows, such as the headlines of a feed reader.
 
 ## web
 
@@ -643,20 +855,25 @@ Every adapter is tested against answers written from its product's documentation
 
 | Adapter | Product version | Date | How |
 |---|---|---|---|
+| `acme` with `rfc2136` | Pebble 2.10.3, Knot DNS of Debian 12 | 2026-12-22 | [`reach/acme`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/acme.sh): a name and its wildcard issued, the chain checked against the authority's root, not renewed before its time, a renewal asked for that changes key and chain, a wrong TSIG key that leaves both as they were. `cloudflare` and `acme-dns` were not |
 | `adguard-home` | 1.0.3 | 2026-12-22 | [`network/adguard-home`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/adguard-home.sh): a local record added, answered over DNS and removed; a name blocked, counted, allowed and taken off, with the owner's own rule kept; a pause and its end; twenty calls in a row and five at once; a wrong password |
 | `caddy` | 2.11.9 | 2026-12-22 | [`reach/caddy`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/caddy.sh): a Caddyfile with a sign-in, `forward_auth`, a wildcard site and an allow-list; a reach applied to three sites: 200 from the house's network (401 where it asks to sign in), 403 from another; widened to the VPN; undone to the same configuration; the same through a password in front of the admin API; a stale `Etag` (412) and a plan from before another change write nothing; dropped by `caddy reload`. HTTPS sites were not |
 | `comfyui` | 0.49.3 | 2026-12-22 | [`studio/comfyui`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/comfyui.sh): built from its tag, on a processor alone; a job that saves an image, one that fails, one of another program, a workflow it refuses. No model was run |
 | `docker` | Docker Engine 29.10.2 | 2026-12-22 | [`network/docker`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/docker.sh): a healthy container and one that failed: the node, both workloads, the exit code, the events, the logs of both outputs |
 | `firefly-iii` | 6.7.23 | 2026-12-22 | [`personal/firefly-iii`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/firefly-iii.sh): 105 accounts on two pages, one closed, a balance after a payment, totals in two currencies, a wrong token |
+| `frp` | 0.72.1 | 2026-12-22 | [`reach/frp`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/frp.sh): a server and a client with its web server behind a password: a proxy by host name that answers through the server, one by port to the client's own machine, and an `stcp` one that is left out; a wrong password. `https`, `udp` and `tcpmux` proxies, plugins and a web server with TLS were not |
 | `headscale` | 0.29.9 | 2026-12-22 | [`access/headscale`](https://github.com/Mpaape/paapeos/blob/main/.github/live/access/headscale.sh): a Tailscale client joins with the command enrolling gives, is seen online, then offline, and is taken out; its used key lets nobody in again; a user that is not there, a wrong key |
 | `home-assistant` | 2026.12.3 | 2026-12-22 | [`house/home-assistant`](https://github.com/Mpaape/paapeos/blob/main/.github/live/house/home-assistant.sh): the `demo` integration; areas, devices and a battery; a light switched, dimmed and read back, a thermostat set, a scene run; a person who is not an administrator, a wrong token |
 | `immich` | 4.0.1 | 2026-12-22 | [`studio/immich`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/immich.sh): two photos, an album, a partner's newer photo and shared album that stay out, a thumbnail, and the search by file name with machine learning off. Smart search and videos were not |
+| `jellyfin` | 12.4 and 10.9.11 | 2026-12-22 | [`lab/jellyfin`](https://github.com/Mpaape/paapeos/blob/main/.github/live/lab/jellyfin.sh), on 12.4: four libraries, of films, series, music and no kind, scanned from clips made for it and counted with an API key that names no user; a film playing, an episode paused and a device that plays nothing; a wrong key. [`media/jellyfin`](https://github.com/Mpaape/paapeos/blob/main/.github/live/media/jellyfin.sh): a film, a series of two seasons, one watched and one begun, and a series nobody began, as one of two people sees them; a poster; the refusal without `user`; a session with an open connection told to start an episode where it was left and a film from the beginning, and one that is not there. A real television's application was not |
 | `kavita` | 0.9.2 | 2026-12-22 | [`personal/kavita`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/kavita.sh): a library scanned from one comic archive, two of its five pages read, wrong keys |
 | `matrix` | Synapse 1.167.1 | 2026-12-22 | [`house/matrix`](https://github.com/Mpaape/paapeos/blob/main/.github/live/house/matrix.sh): two people and three rooms; unread and mentions, a thread, a reply the other person receives, mark read, a renamed room; a reply to an encrypted room refused, a wrong token |
 | `miniflux` | 2.3.6 | 2026-12-22 | [`personal/miniflux`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/miniflux.sh): two feeds, three unread entries, a feed that fails to refresh, a wrong key |
+| `node-list` | node_exporter 1.13.1 | 2026-12-22 | [`lab/node-list`](https://github.com/Mpaape/paapeos/blob/main/.github/live/lab/node-list.sh): a machine's memory and root filesystem, equal to what the system itself says, and its processor use after two readings; a port that answers; an exporter and a port that do not, shown as down. ZFS pools were not |
 | `pihole` | Pi-hole 2026.12.0 (FTL 6.9.1) | 2026-12-22 | [`network/pihole`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/pihole.sh): a local record added, answered over DNS and removed; a name blocked, counted, allowed and taken off, with the owner's own rule kept; a pause and its end; twenty calls in a row and five at once; a wrong password |
 | `romm` | 5.5.2 | 2026-12-22 | [`studio/romm`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/romm.sh): two versions of a homebrew game and a file for Windows, without metadata providers; search, platform, pages, favourites and what a browser plays; an uploaded cover, a game without one |
 | `traefik` | 3.8.3 | 2026-12-22 | [`reach/traefik`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/traefik.sh): the file provider and two entry points; a reach applied to a plain router and to one with a sign-in on both entry points: 200 from the house's network, 403 from another, one route instead of two; widened to the VPN; undone to the first state, with the owner's file untouched. An API behind a sign-in, and other providers (Docker labels), were not |
+| `uptime-kuma` | 2.5.13 | 2026-12-22 | [`lab/uptime-kuma`](https://github.com/Mpaape/paapeos/blob/main/.github/live/lab/uptime-kuma.sh): a monitor that is up, one that is down and one with retries left, which stays out; a name with quotes, a comma and braces; an address with a password, which is not kept; the login refused once there is an API key |
 | `wg-easy` | 15.5.0 | 2026-12-22 | [`access/wg-easy`](https://github.com/Mpaape/paapeos/blob/main/.github/live/access/wg-easy.sh): a device brings its tunnel up with the configuration enrolling gives, the DNS line aside, is seen connected, and is taken out, after which nothing answers it; a device that is not there, a wrong password |
 | `wger` | 2.7 | 2026-12-22 | [`personal/wger`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/wger.sh): the 30 newest of 31 weighings and the 20 newest of 21 workouts, a wrong key. The same once on 2.6.0, whose workouts have a day instead of a start |
 
@@ -664,8 +881,9 @@ Not tried, and why:
 
 | Adapter | Why |
 |---|---|
+| `cloudflared` | A named tunnel needs an account at Cloudflare; its answer is read as its source writes it |
 | `opnsense` | OPNsense is a firewall on FreeBSD with no container image: it needs a virtual machine or a device of its own |
-| `jellyfin` | Not run against a server yet; the parsers follow the API description of 12.4.0 |
+| `libvirt` | Not run against a daemon yet; the messages follow the protocol's definition in libvirt's source |
 | `sunshine` | It needs a computer with a graphics card to stream and one that sleeps to wake; its answer is read as its source writes it |
 | `plex` | A Plex server answers only once an account at plex.tv has claimed it |
 | `tailscale` | It reads the API of a commercial service, which needs an account there |

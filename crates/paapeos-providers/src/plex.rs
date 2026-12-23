@@ -44,6 +44,7 @@ use std::sync::Arc;
 /// A [`MediaProvider`] that reads the libraries and the current playback of
 /// a Plex Media Server, authenticated by its `X-Plex-Token`.
 pub struct Plex {
+    series: titles::SeriesIds,
     client: Client,
     url: String,
     name: String,
@@ -57,6 +58,7 @@ impl Plex {
     /// read from `token_file` on every request.
     pub fn new(client: Client, url: &str, name: Option<&str>, token_file: PathBuf) -> Plex {
         Plex {
+            series: titles::SeriesIds::default(),
             client,
             url: base(url),
             name: name.unwrap_or("Plex").to_string(),
@@ -254,6 +256,39 @@ impl MediaProvider for Plex {
             }),
         })
     }
+
+    async fn catalog_shelf(
+        &self,
+        shelf: paapeos_core::media_catalog::ShelfKind,
+        limit: usize,
+    ) -> ProviderResult<Vec<paapeos_core::media_catalog::Title>> {
+        self.shelf(shelf, limit).await
+    }
+
+    async fn catalog_titles(
+        &self,
+        library: &str,
+        offset: usize,
+        limit: usize,
+    ) -> ProviderResult<paapeos_core::media_catalog::TitlePage> {
+        self.titles(library, offset, limit).await
+    }
+
+    async fn catalog_title(
+        &self,
+        item: &str,
+    ) -> ProviderResult<paapeos_core::media_catalog::TitleDetail> {
+        self.detail(item).await
+    }
+
+    async fn catalog_picture(
+        &self,
+        item: &str,
+        kind: paapeos_core::media_catalog::PictureKind,
+        width: u32,
+    ) -> ProviderResult<paapeos_core::media_catalog::Picture> {
+        self.picture(item, kind, width).await
+    }
 }
 
 mod find;
@@ -444,6 +479,8 @@ pub fn parse_sessions(body: &Value) -> ProviderResult<Vec<Playback>> {
         })
         .collect())
 }
+
+mod titles;
 
 #[cfg(test)]
 mod tests {

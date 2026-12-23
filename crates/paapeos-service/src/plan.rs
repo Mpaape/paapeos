@@ -3,7 +3,7 @@
 //! [`Facts`]. No I/O happens here; [`crate::exec`] runs a plan.
 
 use crate::facts::{AccountTool, Facts};
-use crate::layout::{with_upgrade_args, Description, Layout, Manager, Os, System};
+use crate::layout::{with_upgrade_args, Description, HelperLayout, Layout, Manager, Os, System};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -202,6 +202,8 @@ pub enum Upgrades {
 }
 
 /// The plan that installs `description`, or upgrades it when it is there.
+/// `updates` says whether it may ask for the system's security updates
+/// ([`crate::layout::UpdateUnits`]); `None` leaves that as it was.
 ///
 /// # Errors
 ///
@@ -213,6 +215,7 @@ pub fn install(
     facts: &Facts,
     setup: Option<&Setup>,
     upgrades: &Upgrades,
+    updates: Option<bool>,
 ) -> Result<Plan, Refusal> {
     let on = matches!(upgrades, Upgrades::On(_));
     if let Some(unit) = facts
@@ -234,6 +237,15 @@ pub fn install(
             "--upgrades works only with systemd on Linux in this version, and this system starts \
              {} with {}; nothing was changed. Leave --upgrades out, and upgrade by running \
              install with the new program",
+            description.name,
+            manager.name()
+        )));
+    }
+    if updates == Some(true) && layout.updates.is_none() {
+        return Err(Refusal::Other(format!(
+            "--security-updates works only with systemd on Linux in this version, and this system \
+             starts {} with {}; nothing was changed. Leave --security-updates out: the updates \
+             that wait are still reported",
             description.name,
             manager.name()
         )));
@@ -362,36 +374,35 @@ pub fn install(
         Manager::Systemd => {
             push_unit(&mut plan, layout, unit(description.systemd_unit), 0o644);
             if *upgrades == Upgrades::Off {
-                remove_upgrade_units(&mut plan, layout, facts);
+                remove_helper(&mut plan, layout.upgrade.as_ref(), facts.upgrade_exists);
             }
+            if updates == Some(false) {
+                remove_helper(&mut plan, layout.updates.as_ref(), facts.updates_exists);
+            }
+            // The path units to watch with, and whether they are there.
+            let mut watch = Vec::new();
             if let (Upgrades::On(args), Some(units), Some(paths)) =
                 (upgrades, description.upgrade, &layout.upgrade)
             {
-                for (path, contents) in [
-                    (&paths.path, unit(units.path)),
-                    (
-                        &paths.service,
-                        with_upgrade_args(&unit(units.service), args),
-                    ),
-                ] {
-                    plan.steps.push(Step::File {
-                        path: path.clone(),
-                        contents,
-                        mode: 0o644,
-                        owner: Owner::Root,
-                    });
-                }
+                let service = with_upgrade_args(&unit(units.service), args);
+                write_helper(&mut plan, paths, unit(units.path), service);
+                watch.push((unit_name(&paths.path), facts.upgrade_exists));
+            }
+            if let (Some(true), Some(units), Some(paths)) =
+                (updates, description.updates, &layout.updates)
+            {
+                write_helper(&mut plan, paths, unit(units.path), unit(units.service));
+                watch.push((unit_name(&paths.path), facts.updates_exists));
             }
             plan.steps
                 .push(command(&["systemctl", "daemon-reload"], None));
             plan.after_undo.push(argv(&["systemctl", "daemon-reload"]));
-            if on {
-                let path = upgrade_path_unit(name);
+            for (path, there) in watch {
                 // Never the one-shot itself: it may be what runs this.
                 for (verb, back) in [("enable", "disable"), ("restart", "stop")] {
                     plan.steps.push(command(
                         &["systemctl", verb, &path],
-                        (!facts.upgrade_exists).then(|| argv(&["systemctl", back, &path])),
+                        (!there).then(|| argv(&["systemctl", back, &path])),
                     ));
                 }
             }
@@ -496,7 +507,8 @@ pub fn uninstall(
                 undo: Some(argv(&["systemctl", "enable", "--now", name])),
                 may_fail: true,
             });
-            remove_upgrade_units(&mut plan, layout, facts);
+            remove_helper(&mut plan, layout.upgrade.as_ref(), facts.upgrade_exists);
+            remove_helper(&mut plan, layout.updates.as_ref(), facts.updates_exists);
             plan.steps
                 .extend(unit_file.map(|path| Step::Remove { path }));
             plan.steps
@@ -594,10 +606,10 @@ pub fn uninstall(
             _ => {}
         }
     }
-    let helper = layout.upgrade.as_ref().map(|units| &units.state);
+    let helpers = [&layout.upgrade, &layout.updates].into_iter().flatten();
     for path in std::iter::once(&layout.data)
         .chain(&layout.extra_state)
-        .chain(helper)
+        .chain(helpers.map(|units| &units.state))
     {
         let inside_config = layout.config_dir_default
             && layout
@@ -708,20 +720,32 @@ fn push_unit(plan: &mut Plan, layout: &Layout, contents: String, mode: u32) {
     }
 }
 
-fn upgrade_path_unit(name: &str) -> String {
-    format!("{name}-upgrade.path")
+/// The name systemd knows the unit file at `path` by.
+fn unit_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
-/// Stops watching for upgrade requests and removes both units, if they are
-/// there; the reload that follows is the caller's.
-fn remove_upgrade_units(plan: &mut Plan, layout: &Layout, facts: &Facts) {
-    let Some(paths) = layout.upgrade.as_ref().filter(|_| facts.upgrade_exists) else {
+/// Writes the two units of a helper of root; the reload that follows is the
+/// caller's.
+fn write_helper(plan: &mut Plan, paths: &HelperLayout, path: String, service: String) {
+    for (file, contents) in [(&paths.path, path), (&paths.service, service)] {
+        plan.steps.push(Step::File {
+            path: file.clone(),
+            contents,
+            mode: 0o644,
+            owner: Owner::Root,
+        });
+    }
+}
+
+/// Stops watching for a helper's requests and removes both units, if they
+/// are there; the reload that follows is the caller's.
+fn remove_helper(plan: &mut Plan, paths: Option<&HelperLayout>, exists: bool) {
+    let Some(paths) = paths.filter(|_| exists) else {
         return;
     };
-    let unit = paths
-        .path
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    let unit = unit_name(&paths.path);
     plan.steps.push(Step::Command {
         argv: argv(&["systemctl", "disable", "--now", &unit]),
         undo: Some(argv(&["systemctl", "enable", "--now", &unit])),

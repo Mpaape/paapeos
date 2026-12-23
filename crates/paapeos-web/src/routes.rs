@@ -4,9 +4,9 @@
 
 use crate::controllers::{
     actions, api, apps, catalog, comms, contract, credentials, device, files, games, gaming, home,
-    install, mcp, media_catalog, media_requests, media_watch, messages, network, pages, personal,
-    pool, projects, security, session, settings_pages, sso, study, system, topology, updates,
-    workloads,
+    install, mcp, media_catalog, media_requests, media_subtitles, media_titles, media_watch,
+    messages, network, pages, personal, pool, projects, security, session, settings_pages, sso,
+    study, system, topology, updates, workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -1269,12 +1269,19 @@ fn core_catalog() -> Vec<Route> {
         route("GET", "/api/v1/media/requests", Api, "The newest media requests, each followed to where it is now", || get(media_requests::followed)).with(Access::Act).for_members(),
         route("POST", "/api/v1/media/requests/{source}", Api, "Submit one confirmed media request", || post(media_requests::submit)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/catalog", Api, "Libraries available for direct playback", || get(media_catalog::catalog)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/home", Api, "The home screen of the media sources: continue watching, recently added and a shelf for each library", || get(media_titles::home)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/catalog/{source}/titles/{library}", Api, "A page of the films or series of a library", || get(media_titles::titles)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/catalog/{source}/title/{item}", Api, "A title with its seasons or episodes and the next to watch", || get(media_titles::title)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/catalog/{source}/picture/{item}", Api, "A picture of a title at a given width", || get(media_titles::picture)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/catalog/{source}/pictures", Api, "Up to 24 pictures of titles in one answer", || get(media_titles::pictures)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/catalog/{source}/{library}", Api, "A page of playable media", || get(media_catalog::items)).with(Access::Act).for_members(),
         route("POST", "/api/v1/media/catalog/{source}/play", Api, "Open a direct-play stream with a device-scoped authorization", || post(media_catalog::play)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/players", Api, "The devices that can play for each media source, and its applications", || get(media_watch::players)).with(Access::Act).for_members(),
         route("POST", "/api/v1/media/catalog/{source}/watch", Api, "Play a title in the media server's own application, on this device or another", || post(media_watch::watch)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/watch/{id}", Api, "Where a title asked for with watch stands, for whoever asked", || get(media_watch::status)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/stream/{id}", Api, "Media bytes; requires the stream-specific authorization cookie", || get(media_catalog::stream)).with(Access::Public),
+        route("GET", "/api/v1/media/subtitles", Api, "The subtitles a film or an episode has, misses and was asked for", || get(media_subtitles::list)).with(Access::Act).for_members(),
+        route("POST", "/api/v1/media/subtitles/{source}", Api, "Ask a subtitle manager for one subtitle", || post(media_subtitles::ask)).with(Access::Act).for_members(),
         route(
             "GET",
             "/api/v1/code",

@@ -42,6 +42,8 @@ pub mod household;
 pub mod media_catalog;
 mod media_follow;
 pub mod media_requests;
+pub mod media_subtitles;
+pub mod media_titles;
 pub mod media_watch;
 pub mod messages;
 pub mod network;
@@ -346,6 +348,8 @@ const TARGET_LIMIT: usize = 300;
 /// ```
 pub struct Service {
     providers: Providers,
+    /// Pictures of titles read last, shared with the views.
+    pictures: Arc<media_titles::PictureCache>,
     actions: Actions,
     audit_log: Option<Arc<dyn AuditLog>>,
     media_request_sessions: Vec<String>,
@@ -377,6 +381,8 @@ pub struct Service {
     follow: actions::Follow,
     /// The wake-ups of gaming computers being waited for (ADR 50).
     wakes: Arc<gaming::Wakes>,
+    /// The subtitles asked for lately.
+    subtitle_asks: Arc<media_subtitles::Asks>,
     apps: Option<Arc<apps::Apps>>,
     notifier: Option<Arc<events::Notifier>>,
     events: Option<Arc<dyn EventSink>>,
@@ -506,6 +512,7 @@ impl Service {
     pub fn new(providers: Providers, declared_apps: Vec<AppEntry>, limit: Duration) -> Service {
         Service {
             providers,
+            pictures: Arc::default(),
             actions: Actions::default(),
             audit_log: None,
             media_request_sessions: Vec::new(),
@@ -534,6 +541,7 @@ impl Service {
             operations: Arc::default(),
             follow: actions::Follow::default(),
             wakes: Arc::default(),
+            subtitle_asks: Arc::default(),
             apps: None,
             notifier: None,
             events: None,
@@ -574,6 +582,7 @@ impl Service {
         self.operations = previous.operations.clone();
         self.throttle = previous.throttle.clone();
         self.wakes = previous.wakes.clone();
+        self.subtitle_asks = previous.subtitle_asks.clone();
         if let (Ok(mut mine), Ok(theirs)) = (self.last_health.lock(), previous.last_health.lock()) {
             mine.clone_from(&theirs);
         }

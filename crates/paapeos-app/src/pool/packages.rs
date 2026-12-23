@@ -30,17 +30,19 @@ impl Pool {
         let (Some(state), Some(mut report)) = (&self.packages, report) else {
             return;
         };
+        if report.at == 0 {
+            report.at = self.now();
+        }
         let key = key(machine);
         if let Ok(Some(bytes)) = state.get(&key).await {
             if let Ok(mut kept) = serde_json::from_slice::<PackageReport>(&bytes) {
+                // Lists that grew old meanwhile are news too.
+                let runs = kept.runs() == report.runs();
                 kept.at = report.at;
-                if kept == report {
+                if runs && kept == report {
                     return;
                 }
             }
-        }
-        if report.at == 0 {
-            report.at = self.now();
         }
         if let Ok(bytes) = serde_json::to_vec(&report) {
             let _ = state.put(&key, bytes).await;

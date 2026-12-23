@@ -40,12 +40,19 @@ impl Service {
         self
     }
 
-    /// Whether `who` asks the service `source` for titles, as far as they
-    /// go; a source that is not given to them is `None`.
-    fn may_request(&self, who: &Principal, device: Option<&str>, source: Option<&str>) -> bool {
+    /// Whether `who` asks the service `source` for what `capability` brings
+    /// (titles, subtitles), as far as they go; a source that is not given to
+    /// them is `None`.
+    pub(crate) fn may_request(
+        &self,
+        who: &Principal,
+        device: Option<&str>,
+        source: Option<&str>,
+        capability: Capability,
+    ) -> bool {
         self.audit_log.is_some()
             && (who.role.may_act()
-                || source.is_some_and(|id| self.granted_to_act(id, Capability::Requests))
+                || source.is_some_and(|id| self.granted_to_act(id, capability))
                 || (who.role == Role::Viewer
                     && device
                         .is_some_and(|id| self.media_request_sessions.iter().any(|v| v == id))))
@@ -54,7 +61,7 @@ impl Service {
     /// Whether `who` may submit to any request manager.
     pub(crate) fn can_request(&self, who: &Principal, device: Option<&str>) -> bool {
         self.providers.requests.iter().any(|source| {
-            self.may_request(who, device, Some(&source.source))
+            self.may_request(who, device, Some(&source.source), Capability::Requests)
                 && self.operates(&source.source, Capability::Requests)
         })
     }
@@ -161,7 +168,8 @@ impl Service {
             .requests
             .iter()
             .find(|p| p.request_id() == Some(source));
-        if !self.may_request(who, device, provider.map(|p| p.source.as_str())) {
+        let id = provider.map(|p| p.source.as_str());
+        if !self.may_request(who, device, id, Capability::Requests) {
             record(AuditOutcome::Refused("requests not granted".into())).await?;
             return Err(RequestError::Forbidden);
         }

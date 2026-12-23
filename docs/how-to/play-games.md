@@ -1,0 +1,260 @@
+# Play games
+
+paapeOS lists the games of your library and the gaming computers of your
+lab, wakes a computer, and hands over. It does not emulate, stream, keep
+saves or pair: the products that do that well do it
+([ADR 50](../adr/0050-playing-games.md)).
+
+| You want | What plays it |
+|---|---|
+| A retro game on whatever screen is at hand | [RomM](https://romm.app), in the browser or a window of your device |
+| A game of a gaming computer, streamed | [Sunshine](https://docs.lizardbyte.dev/projects/sunshine/) on that computer, [Moonlight](https://moonlight-stream.org) on your device |
+
+Either one works without the other. [What was tried](#what-was-tried) says
+how far this has been proved, and
+[still to be seen by a person](#still-to-be-seen-by-a-person) what has not.
+
+## Host RomM
+
+Run RomM on a machine of the lab by following
+[its installation guide](https://docs.romm.app/latest/getting-started/quick-start/).
+RomM is a separate server under the AGPL: paapeOS calls its HTTP API, and
+neither includes it nor links to its code.
+
+Two things matter to paapeOS:
+
+- **The address.** Every title in paapeOS is a link to `<url>/rom/{id}`, so
+  `url` must be an address that both the paapeOS server and the reader's
+  device reach.
+- **HTTPS.** RomM's player runs in the browser, and
+  [some of its cores need a secure origin](https://docs.romm.app/latest/troubleshooting/in-browser-play/).
+
+### Storage
+
+RomM keeps what matters in places of its own
+([backup and restore](https://docs.romm.app/latest/install/backup-and-restore/)):
+
+| RomM's | Holds | Back it up |
+|---|---|---|
+| `/romm/library` | your game files (it can be mounted read only) | as your other files |
+| `/romm/assets` | saves, save states, uploads | yes |
+| `/romm/config` | its configuration | yes |
+| its database | accounts, collections, what it knows of each game and save | yes |
+| `/romm/resources` | covers and screenshots it fetched | it can fetch them again |
+
+paapeOS keeps none of this. Restoring paapeOS restores no save.
+
+### Give paapeOS a token
+
+In RomM, under your profile's API tokens, make a client API token with the
+scopes `platforms.read` and `roms.read`, and no other. Put it in a file the
+paapeOS server can read, and add the service and the Games section:
+
+```toml
+[[services]]
+id = "games"
+adapter = "romm"
+url = "https://romm.homelab.example"
+token_file = "/etc/paapeos/secrets/romm-token"
+
+[[sections]]
+id = "games"
+icon = "games"
+order = 15
+names = { en = "Games", es = "Juegos", pt = "Jogos" }
+```
+
+[Open the household to its people](open-the-household-to-its-people.md)
+says how members see the section. The library's health shows with the other
+services'. The keys are in the [adapter reference](../reference/adapters.md#romm).
+
+**Favourites shown by paapeOS are those of the account that owns the
+token**, for everyone who sees the section.
+
+### Saves: each person their own account
+
+Make each person an account in RomM. Saves belong to the RomM account that
+signs in inside RomM's window; paapeOS never sees them, and its token cannot
+read them. A browser opens RomM in a tab. The desktop and Android clients
+open it in a window of its own, which keeps its own sign-in, when your
+account sees the RomM service in its list of services (a member needs a
+[rule of access](../reference/configuration.md#access) for it); otherwise
+they open it in the device's browser. Two people who share one account share
+its saves.
+
+### Single sign-on
+
+RomM signs people in against an OpenID Connect provider by itself
+([RomM and OIDC](https://docs.romm.app/latest/administration/oidc/)), the
+same provider paapeOS may use. It matches accounts by e-mail, and refuses a
+first provider sign-in whose e-mail is that of an account with a password:
+read that page before making accounts. Prefer it to a sign-in the reverse
+proxy puts in front of RomM, which would also stand in front of the calls
+paapeOS makes with its token. See
+[put apps behind the same provider](put-apps-behind-the-same-provider.md).
+
+### Controllers
+
+paapeOS does nothing with controllers. In the browser they are the business
+of RomM's player and of the browser, which may notice a pad only after a
+button is pressed on the page. In a stream they are Moonlight's and
+Sunshine's.
+
+## Register a gaming computer
+
+Install Sunshine on the computer
+([its documentation](https://docs.lizardbyte.dev/projects/sunshine/)), then
+add one `[[services]]` entry per computer:
+
+```toml
+[[services]]
+id = "tower"
+adapter = "sunshine"
+url = "http://192.0.2.40:47989"    # plain HTTP: what it answers without sign-in
+health_path = "/serverinfo"
+[services.options]
+mac = "02:00:5e:10:00:01"          # without it, the computer cannot be woken
+broadcast = "192.0.2.255"          # 255.255.255.255:9 without it
+apps = ["Desktop", "Steam"]        # named as in Sunshine
+wake_seconds = 180                 # how long a wake-up is waited for
+```
+
+The computer then shows in the Games section, in
+`paapeos games computers` and to agents over MCP (`gaming_computers`):
+**off** (nothing answers: also asleep or out of reach), **free** or
+**busy**. paapeOS reads no app list from Sunshine, which would need the
+computer's administrator password: `apps` is what it offers.
+
+Waking takes the role operator, or a [rule of access](../reference/configuration.md#access)
+that lets a person operate the computer:
+
+```toml
+[access.services.tower]
+people = { ana = "operate" }
+```
+
+A rule also replaces what the role decides for that service, so name
+everyone who should still reach it.
+
+### Pair Moonlight with the computer
+
+Pairing is your step, in the streaming program, once per device: add the
+computer in Moonlight by the address of `url`, and type the PIN it shows
+into Sunshine's web page on the computer. paapeOS neither pairs nor can tell
+whether a device is paired.
+
+### The network rule for wake-up
+
+**A magic packet does not leave a container or pod network.** It is a
+broadcast of the local network: sent from a container with its own network,
+or from a pod, it never reaches the computer, and nothing answers to say so.
+Do one of these:
+
+- run the paapeOS server with host networking;
+- set `options.broadcast` to the directed broadcast of the computer's
+  network (such as `192.0.2.255`), and let your router pass it;
+- run the server on the computer's own network.
+
+Turn Wake-on-LAN on in the computer's firmware and on its network card.
+
+### Wake, wait, stop
+
+**Wake** sends the packet and waits until Sunshine answers, up to
+`wake_seconds`; then the wake-up fails and says so. **Stop waiting** ends
+the wait; a packet already sent cannot be withdrawn, so the computer may
+still start. Each attempt is in the audit log.
+
+```sh
+paapeos actions run gaming_wake computer=tower --wait
+paapeos actions run gaming_wake_cancel computer=tower
+```
+
+## What each client does
+
+Choosing an app beside a computer:
+
+| Client | What happens |
+|---|---|
+| A browser | A page says what to open on this device: the program, the app and the computer. It names no address and no command |
+| The desktop client | Starts Moonlight with the computer and the app, once the server shows that it answers; while it is being woken, the window waits ([how to](run-the-desktop-client.md#play-on-a-gaming-computer)) |
+| The Android client | Opens Moonlight (`com.limelight`) on the computer and app ([how to](install-android-client.md#play-a-gaming-computer)) |
+| The television client | Nothing: it has no Games page and hands nothing over. Moonlight, where it is installed on the television, is opened by you from the television's own list of applications |
+| The command line | Lists and wakes; it starts no program |
+
+No client wakes a computer on its own: press **Wake** first.
+
+## What was tried
+
+As of 2026-12-22. Nothing below used a real gaming computer, a real
+telephone or a real television.
+
+**The library adapter, against a real RomM 5.5.2** with its MariaDB and no
+metadata provider, in the workflow
+[`live`](https://github.com/Mpaape/paapeos/blob/main/.github/workflows/live.yml):
+the script
+[`studio/romm`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/romm.sh)
+puts there two versions of the freely licensed homebrew game _Libbet and the
+Magic Floor_ and a file for Windows, and the test `romm` of
+`crates/paapeos-providers/tests/live_studio.rs` asserts that:
+
+- the library counts 3 games, on Game Boy (2, their size) and Windows (1),
+  and the newest carry the date they were added;
+- a search for `paper` finds that file alone, with its page's address, and a
+  search for something absent finds nothing;
+- one platform is read a page at a time, with the next page's offset;
+- the favourites are the one game the token's account marked;
+- what a browser plays is the two Game Boy files, not the Windows one;
+- the uploaded cover comes back as a PNG of 120 by 160 pixels, and a game
+  without one, or an unknown one, is "not found".
+
+It reads through the adapter. It does not sign in as a person, open a
+game, save or restore. The screens, the API, MCP and the cover's route are
+tested by `crates/paaped/tests/games_end_to_end.rs` against a RomM the test
+plays itself.
+
+**Computers, against stand-ins.** `crates/paaped/tests/gaming_end_to_end.rs`
+runs the real server against computers whose Sunshine the test plays, on the
+same machine: all off; a viewer refused; the magic packet arriving at a
+socket of the test; a second wake-up of the same computer refused; the wait
+succeeding when the computer answers, failing at its limit, and ending when
+stopped; the play page naming the program and no address; each attempt
+audited.
+
+**The hand-over, by tests only.**
+
+- Browser: the text of the play page, in the test above.
+- Desktop: `crates/paapeos-desktop/tests/stream.rs` checks that a stand-in
+  program receives each value as one argument, when it is started and when it
+  is not, and what the window says when Moonlight is missing. Moonlight
+  itself was not run.
+- Android: unit tests check what would be asked of Moonlight. No telephone
+  and no emulator ran it.
+- Television: there is nothing to try.
+
+## Still to be seen by a person
+
+Each needs hardware and a person. Do the steps, then write the date, the
+devices with their versions and what happened in the table. A failure is a
+result: write it too.
+
+1. **A retro game, saved and restored.** Put a freely licensed homebrew game
+   in RomM, such as
+   [Libbet and the Magic Floor](https://github.com/pinobatch/libbet) (zlib),
+   and no other. Open it from paapeOS's Games screen, sign in to RomM, play,
+   save a state, close the window, open it again from paapeOS and restore
+   the state.
+2. **A sleeping computer woken.** Put a real computer to sleep, check that
+   paapeOS shows it off, press **Wake** and time it until it is free.
+3. **A paired stream.** With the device paired in Moonlight, choose an app in
+   paapeOS from the desktop client and from a telephone. Note whether the
+   picture, the sound and a controller work, and close the stream.
+4. **A controller on a television.** On a television, open a game in its
+   browser and a stream in Moonlight, and play each with a controller.
+
+| Check | Date | Devices and versions | Result |
+|---|---|---|---|
+| Retro game saved and restored | | | |
+| Sleeping computer woken | | | |
+| Paired stream, desktop | | | |
+| Paired stream, Android | | | |
+| Controller on a television | | | |

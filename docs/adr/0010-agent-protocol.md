@@ -32,6 +32,7 @@ and their bodies are `paapeos_core::api::pool`:
 | `POST /api/v1/pool/attempts/start` | machine | may it run now? |
 | `POST /api/v1/pool/attempts/logs` | machine | output, in numbered chunks |
 | `POST /api/v1/pool/attempts/report` | machine | how it ended |
+| `GET /api/v1/pool/attempts/bundles/{digest}` | machine | an input bundle its current attempt names |
 | `POST /api/v1/pool/enrolments` | operator | a new enrolment token |
 | `GET /api/v1/pool/machines` | viewer | machines, connectivity, free capacity |
 | `POST .../machines/{id}/drain`, `PUT .../labels`, `DELETE .../{id}` | operator | drain, label, remove |
@@ -160,6 +161,14 @@ The answer may name an agent version. An agent whose machine opted in
 finishes what it holds, takes no new work meanwhile, and asks a root helper
 of that machine for it ([ADR 53](0053-agent-upgrades.md)). Any other agent
 ignores it.
+
+## Amendment: the answer to a heartbeat may ask for security updates
+
+The answer may name a run of security updates (`maintenance`) for a machine
+whose report says its administrator allows it. The agent makes an empty
+request, which a root helper of that machine takes, and its next heartbeats
+say how the run stands ([ADR 56](0056-machine-packages.md)). The privileged
+part is not a task: it takes no input, and no task kind runs as root.
 
 ## Alternatives
 
