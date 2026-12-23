@@ -1021,7 +1021,8 @@ fn signing_out_of_a_house_that_does_not_answer(
             && document.contains("https://paapeos.example.org/device")
     };
     browser.press(ENTER);
-    browser.wait_for("the code", code);
+    let opened = browser.wait_for("the code", code);
+    assert!(!opened.contains("press Return twice"), "{opened}");
     browser.homely();
     browser.shot("tv-sign-in.png");
     browser.press(RETURN);
@@ -1034,7 +1035,9 @@ fn signing_out_of_a_house_that_does_not_answer(
     browser.go(UP, "item-0-2");
     browser.go(LEFT, "item-0-1");
     browser.press(ENTER);
-    browser.wait_for("the code before the search", code);
+    browser.wait_for("the code before the search", |document| {
+        code(document) && document.contains("To leave, press Return twice.")
+    });
     browser.press(RETURN);
     browser.wait_for("the way out", |document| {
         code(document) && document.contains("Press return again to leave paapeOS.")
@@ -1938,6 +1941,32 @@ fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
         browser.press(DOWN);
         browser.on(&format!("item-{row}-0"));
     }
+    // A search that takes its time does not take the focus from who writes on.
+    browser.evaluate(
+        "window.held = []; window.plain = window.fetch; window.fetch = (ask, how) => \
+         String(ask.url || ask).includes('/media/search') \
+         ? new Promise(go => held.push(() => go(plain.call(window, ask, how)))) \
+         : plain.call(window, ask, how); ''",
+    );
+    browser.press(ENTER);
+    eventually("the search under way", || {
+        (browser.evaluate("String(held.length)") == "1").then_some(())
+    });
+    browser.go(UP, "item-9-0");
+    browser.go(UP, "item-8-0");
+    browser.press(ENTER);
+    browser.evaluate("window.fetch = plain; held[0](); ''");
+    std::thread::sleep(Duration::from_secs(1));
+    browser.on("item-8-0");
+    assert!(!browser.document().contains("In the house</h2>"));
+    browser.go(DOWN, "item-9-0");
+    browser.go(RIGHT, "item-9-1");
+    browser.press(ENTER);
+    assert_eq!(
+        browser.evaluate("document.getElementById('request-query').value"),
+        "co"
+    );
+    browser.go(DOWN, "item-10-0");
     browser.press(ENTER);
     browser.wait_for("the answers", |document| {
         document.contains("The request includes every season.")

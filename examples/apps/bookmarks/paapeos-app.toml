@@ -32,7 +32,7 @@ placement = "section"
 title = "Bookmarks"
 titles = { es = "Marcadores", pt = "Favoritos" }
 screen = "bookmarks"
-blocks = ["table", "notice"]
+blocks = ["table", "notice", "chart"]
 
 [[actions]]
 id = "add"

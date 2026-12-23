@@ -10,9 +10,13 @@ use crate::views::{
 use axum::extract::Query;
 use axum::http::Uri;
 use maud::{html, Html};
-use paapeos_core::model::Health;
+use paapeos_core::model::{time, Health};
+use paapeos_core::presentation::chart::{height, scale, with_unit};
+use paapeos_core::presentation::format::timestamp;
+use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, Command, Field, FieldKind, LogLine, Screen, Stream, Target, Tone,
+    Block, Card, CardStyle, Cell, ChartStyle, Command, Field, FieldKind, LogLine, Screen, Series,
+    Stream, Target, Tone,
 };
 
 /// Where every command and form of a screen is posted, but a restart.
@@ -548,8 +552,127 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                 }
             }
         }
+        Block::Chart {
+            title,
+            note,
+            unit,
+            style,
+            start,
+            step,
+            series,
+            summary,
+        } => html! {
+            section class="shelf" {
+                (heading(title))
+                @if let Some(note) = note { p class="note" { (note) } }
+                // Never a picture without its numbers in words.
+                @if !summary.is_empty() {
+                    (plot(cx.lang, unit, *style, (*start, *step), series, summary))
+                    p class="note" { (summary) }
+                }
+            }
+        },
         // A kind of block this front end does not know yet draws nothing.
         _ => html! {},
+    }
+}
+
+/// The size of a chart's drawing, in the units of its `viewBox`; the page
+/// stretches it to its width.
+const PLOT: (f64, f64) = (300.0, 100.0);
+
+/// The path of the series `index` of `count`, whose times are `times`
+/// apart: a line, broken where nothing is known, or its bars.
+fn path(
+    points: &[Option<f64>],
+    (index, count): (usize, usize),
+    times: usize,
+    style: ChartStyle,
+    range: (f64, f64),
+) -> String {
+    use std::fmt::Write as _;
+    let (width, tall) = PLOT;
+    let y = |value: f64| tall - height(value, range) * tall;
+    // A chart has at most 360 points of 4 series.
+    #[allow(clippy::cast_precision_loss)]
+    let (index, count, times_f) = (index as f64, count as f64, times as f64);
+    let slot = width / times_f.max(1.0);
+    let mut out = String::new();
+    let mut run = 0;
+    for (at, point) in points.iter().enumerate() {
+        #[allow(clippy::cast_precision_loss)]
+        let at_f = at as f64;
+        let Some(value) = point.filter(|value| value.is_finite()) else {
+            run = 0;
+            continue;
+        };
+        if style == ChartStyle::Bars {
+            let bar = slot * 0.8 / count;
+            let x = slot * (at_f + 0.1) + bar * index;
+            let (top, base) = (y(value), y(0.0));
+            let _ = write!(out, "M{x:.2} {base:.2}V{top:.2}h{bar:.2}V{base:.2}Z");
+            continue;
+        }
+        let x = if times > 1 {
+            at_f * width / (times_f - 1.0)
+        } else {
+            width / 2.0
+        };
+        let letter = if run == 0 { 'M' } else { 'L' };
+        let _ = write!(out, "{letter}{x:.2} {:.2}", y(value));
+        // A value alone between two holes is a dot.
+        let next = points.get(at + 1).copied().flatten();
+        if run == 0 && !next.is_some_and(f64::is_finite) {
+            out.push_str("h0");
+        }
+        run += 1;
+    }
+    out
+}
+
+/// The drawing of a chart, all series on one scale, with the values at its
+/// top and bottom and its first and last time as text. Nothing when no
+/// value is known. No script and nothing from outside.
+fn plot(
+    lang: Lang,
+    unit: &str,
+    style: ChartStyle,
+    (start, step): (u64, u32),
+    series: &[Series],
+    summary: &str,
+) -> Html {
+    let Some(range) = scale(series, style) else {
+        return html! {};
+    };
+    let times = series.iter().map(|s| s.points.len()).max().unwrap_or(0);
+    let time_of = |at: usize| {
+        let seconds = (at as u64).saturating_mul(u64::from(step));
+        timestamp(&time::rfc3339(start.saturating_add(seconds)))
+    };
+    html! {
+        figure class="chart" {
+            @if series.len() > 1 {
+                ul class="chart-key" {
+                    @for (index, one) in series.iter().enumerate() {
+                        li class=(format!("ser{index}")) { span { (one.label) } }
+                    }
+                }
+            }
+            span { (with_unit(lang, range.1, unit)) }
+            svg class=(if style == ChartStyle::Bars { "plot bars" } else { "plot" })
+                viewBox=(format!("0 0 {} {}", PLOT.0, PLOT.1)) preserveAspectRatio="none"
+                role="img" aria-label=(summary) {
+                @for (index, one) in series.iter().enumerate() {
+                    path class=(format!("ser{index}"))
+                        d=(path(&one.points, (index, series.len()), times, style, range)) {}
+                }
+            }
+            span { (with_unit(lang, range.0, unit)) }
+            div class="chart-times" {
+                span { (time_of(0)) }
+                span { (time_of(times.saturating_sub(1))) }
+            }
+        }
     }
 }
 
@@ -814,6 +937,69 @@ mod tests {
         assert!(html.contains("<svg"), "{html}");
         assert!(html.contains("PrivateKey = KEY"));
         assert!(html.contains("Shown once"));
+    }
+
+    fn chart(style: ChartStyle, series: Vec<Series>) -> Block {
+        Block::Chart {
+            title: "Traffic".into(),
+            note: None,
+            unit: "Mbit/s".into(),
+            style,
+            start: 1_798_761_600,
+            step: 3600,
+            series,
+            summary: "Now 3 Mbit/s, average 2, peak 3.".into(),
+        }
+    }
+
+    #[test]
+    fn a_chart_is_an_svg_with_one_path_a_series_and_its_numbers_as_text() {
+        let series = vec![
+            Series {
+                label: "Down".into(),
+                points: vec![Some(1.0), None, Some(2.0), Some(3.0)],
+            },
+            Series {
+                label: "Up".into(),
+                points: vec![Some(0.0), Some(1.5)],
+            },
+        ];
+        let block = chart(ChartStyle::Line, series.clone());
+        let html = with_cx(None, |cx| super::block(cx, &block).into_string());
+        assert_eq!(html.matches("<svg").count(), 1, "{html}");
+        assert_eq!(html.matches("<path").count(), 2, "{html}");
+        // A hole breaks the line; the value left alone before it is a dot.
+        assert!(
+            html.contains(r#"d="M0.00 66.67h0M200.00 33.33L300.00 0.00""#),
+            "{html}"
+        );
+        assert!(html.contains(r#"aria-label="Now 3 Mbit/s, average 2, peak 3.""#));
+        assert!(html.contains(r#"<p class="note">Now 3 Mbit/s, average 2, peak 3.</p>"#));
+        for text in [
+            "<span>3 Mbit/s</span>",
+            "<span>0 Mbit/s</span>",
+            "2027-01-01 00:00 UTC",
+            "2027-01-01 03:00 UTC",
+            "Down",
+            "Up",
+        ] {
+            assert!(html.contains(text), "{text}: {html}");
+        }
+        assert!(
+            !html.contains("<script") && !html.contains("style="),
+            "{html}"
+        );
+
+        let bars = chart(ChartStyle::Bars, series[..1].to_vec());
+        let html = with_cx(None, |cx| super::block(cx, &bars).into_string());
+        assert_eq!(html.matches("<path").count(), 1, "{html}");
+        assert!(html.contains("plot bars") && !html.contains("chart-key"));
+        assert!(html.contains("M7.50 100.00V66.67h60.00V100.00Z"), "{html}");
+
+        // Nothing known: the words, and no picture.
+        let empty = chart(ChartStyle::Line, Vec::new());
+        let html = with_cx(None, |cx| super::block(cx, &empty).into_string());
+        assert!(!html.contains("<svg") && html.contains("Now 3 Mbit/s"));
     }
 
     fn with_cx<R>(csrf: Option<&str>, run: impl FnOnce(&Ctx) -> R) -> R {

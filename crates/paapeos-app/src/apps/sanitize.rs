@@ -9,8 +9,9 @@
 //! data, it never puts a button of the core on a screen.
 
 use paapeos_core::apps::{is_web_url, BlockKind};
+use paapeos_core::presentation::chart::{Chart, Words};
 use paapeos_core::presentation::ui::{
-    Action, Block, Card, CardStyle, Cell, Column, Fact, Meter, Status, Tone,
+    Action, Block, Card, CardStyle, Cell, ChartStyle, Column, Fact, Meter, Series, Status, Tone,
 };
 use serde_json::Value;
 
@@ -87,6 +88,7 @@ fn kind_of(block: &Block) -> Option<BlockKind> {
         Block::Table { .. } => Some(BlockKind::Table),
         Block::Cards { .. } => Some(BlockKind::Cards),
         Block::Notice { .. } => Some(BlockKind::Notice),
+        Block::Chart { .. } => Some(BlockKind::Chart),
         _ => None,
     }
 }
@@ -173,7 +175,7 @@ fn card(card: Card) -> Card {
 }
 
 /// One block, cleaned; `None` when its type is not allowed.
-fn block(block: Block, allowed: &[BlockKind]) -> Option<Block> {
+fn block(block: Block, allowed: &[BlockKind], tx: Words<'_>) -> Option<Block> {
     let kind = kind_of(&block)?;
     if !allowed.contains(&kind) {
         return None;
@@ -255,6 +257,35 @@ fn block(block: Block, allowed: &[BlockKind]) -> Option<Block> {
             detail: detail.as_deref().map(clean),
             code: code.as_deref().map(clean),
         },
+        Block::Chart {
+            title,
+            note,
+            unit,
+            style,
+            start,
+            step,
+            series,
+            summary,
+        } => Chart {
+            title: clean(&title),
+            note: note.as_deref().map(clean),
+            unit: clean_to(&unit, 32),
+            style: match style {
+                ChartStyle::Unknown => ChartStyle::Line,
+                known => known,
+            },
+            start,
+            step,
+            series: series
+                .into_iter()
+                .map(|one| Series {
+                    label: clean_to(&one.label, 128),
+                    points: one.points,
+                })
+                .collect(),
+            summary: clean(&summary),
+        }
+        .block(tx),
         _ => return None,
     })
 }
@@ -265,7 +296,8 @@ pub struct Unreadable(pub String);
 
 /// The blocks of an app's screen answer, cleaned and limited, keeping only
 /// the `allowed` types. A block that cannot be read is replaced by a
-/// notice saying so (`broken` is its text, in the reader's language).
+/// notice saying so (`broken` is its text, in the reader's language). A
+/// chart without a summary has one written with `tx`.
 ///
 /// # Errors
 ///
@@ -275,6 +307,7 @@ pub fn screen_blocks(
     bytes: &[u8],
     allowed: &[BlockKind],
     broken: &str,
+    tx: Words<'_>,
 ) -> Result<Vec<Block>, Unreadable> {
     if bytes.len() > SCREEN_MAX_BYTES {
         return Err(Unreadable(format!(
@@ -295,7 +328,7 @@ pub fn screen_blocks(
     let mut blocks = Vec::new();
     for value in incoming.into_iter().take(BLOCKS_MAX) {
         match serde_json::from_value::<Block>(value) {
-            Ok(parsed) => blocks.extend(block(parsed, allowed)),
+            Ok(parsed) => blocks.extend(block(parsed, allowed, tx)),
             Err(_) => blocks.push(Block::Notice {
                 title: String::new(),
                 tone: Tone::Failed,
@@ -311,17 +344,28 @@ pub fn screen_blocks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paapeos_core::presentation::i18n::{I18n, Lang};
     use serde_json::json;
 
-    const ALL: [BlockKind; 4] = [
+    fn parse(bytes: &[u8], allowed: &[BlockKind], broken: &str) -> Result<Vec<Block>, Unreadable> {
+        let i18n = I18n::load().unwrap();
+        let tx = Words {
+            i18n: &i18n,
+            lang: Lang::En,
+        };
+        screen_blocks(bytes, allowed, broken, tx)
+    }
+
+    const ALL: [BlockKind; 5] = [
         BlockKind::Hero,
         BlockKind::Table,
         BlockKind::Cards,
         BlockKind::Notice,
+        BlockKind::Chart,
     ];
 
     fn read(value: Value, allowed: &[BlockKind]) -> Vec<Block> {
-        screen_blocks(&serde_json::to_vec(&value).unwrap(), allowed, "broken").unwrap()
+        parse(&serde_json::to_vec(&value).unwrap(), allowed, "broken").unwrap()
     }
 
     #[test]
@@ -400,14 +444,14 @@ mod tests {
         }
         let bytes = serde_json::to_vec(&json!({"blocks": blocks})).unwrap();
         // Too large as a whole: refused.
-        assert!(screen_blocks(&bytes, &ALL, "broken").is_err());
+        assert!(parse(&bytes, &ALL, "broken").is_err());
         let mut small_rows: Vec<Value> = (0..300)
             .map(|_| json!([{"type": "text", "text": "x".repeat(500)}]))
             .collect();
         small_rows[0] = json!([{"type": "text", "text": "x".repeat(3000)}]);
         let screen = json!({"blocks": [{"type": "table", "title": "\u{0007}bell", "note": null,
             "columns": [{"label": "c", "numeric": false}], "rows": small_rows}]});
-        let blocks = screen_blocks(&serde_json::to_vec(&screen).unwrap(), &ALL, "broken").unwrap();
+        let blocks = parse(&serde_json::to_vec(&screen).unwrap(), &ALL, "broken").unwrap();
         let Block::Table { rows, title, .. } = &blocks[0] else {
             panic!("a table")
         };
@@ -442,10 +486,47 @@ mod tests {
             b"{\"blocks\": 3}",
             b"",
         ] {
-            assert!(screen_blocks(junk, &ALL, "broken").is_err(), "{junk:?}");
+            assert!(parse(junk, &ALL, "broken").is_err(), "{junk:?}");
         }
         let deep = format!("{{\"blocks\": [{}{}]}}", "[".repeat(5000), "]".repeat(5000));
-        assert!(screen_blocks(deep.as_bytes(), &ALL, "broken").is_err());
+        assert!(parse(deep.as_bytes(), &ALL, "broken").is_err());
+    }
+
+    #[test]
+    fn a_declared_chart_is_kept_and_cleaned() {
+        let points: Vec<Value> = (0..400).map(|i| json!(i)).collect();
+        let answer = json!({"blocks": [{"type": "chart", "title": "a\u{0007}", "note": null,
+            "unit": "u".repeat(100), "style": "spiral", "start": 10, "step": 0,
+            "series": [
+                {"label": "\u{202E}x", "points": points},
+                {"label": "b", "points": [1, null]},
+                {"label": "c", "points": []}, {"label": "d", "points": []},
+                {"label": "e", "points": []}
+            ],
+            "summary": "  \u{0007} "}]});
+        assert_eq!(read(answer.clone(), &[BlockKind::Table]), []);
+        let blocks = read(answer, &ALL);
+        let [Block::Chart {
+            title,
+            unit,
+            style,
+            start,
+            step,
+            series,
+            summary,
+            ..
+        }] = &blocks[..]
+        else {
+            panic!("a chart: {blocks:?}")
+        };
+        assert_eq!(title, "a ");
+        assert!(unit.len() <= 32);
+        assert_eq!(*style, ChartStyle::Line);
+        assert_eq!((*start, *step), (50, 1));
+        assert_eq!(series.len(), 4);
+        assert_eq!(series[0].label, "x");
+        assert_eq!(series[0].points.len(), 360);
+        assert!(summary.starts_with("x: Now 399 uuu"), "{summary}");
     }
 
     #[test]

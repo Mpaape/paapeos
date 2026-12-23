@@ -1,0 +1,26 @@
+# The manifest of this app: what paapeOS shows and grants. Check it with
+# `paapeos app validate .`; the reference is `paapeos docs app-manifest`.
+manifest_version = 1
+
+[app]
+id = "@id@"
+version = "0.1.0"
+name = "@name@"
+section = "apps"
+icon = "apps"
+levels = ["shortcut", "health", "screen"]
+paapeos = ">=0.10.0"
+@license@
+[entry]
+kind = "http"
+protocol = "paapeos-app/1"
+
+[health]
+path = "/healthz"
+
+[[widgets]]
+id = "hello"
+placement = "section"
+title = "@name@"
+screen = "hello"
+blocks = ["notice"]

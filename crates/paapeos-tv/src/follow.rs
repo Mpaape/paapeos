@@ -970,6 +970,10 @@ mod tests {
                 one("Espanhol", "Não tem", &["Pedir Espanhol"]),
             ]
         );
+        assert_eq!(
+            said(&subtitles(&listing, "es", crate::words::words(Lang::Es)))[1],
+            one("Español", "No están", &["Pedir Español"])
+        );
         listing.began("subs", "pt");
         assert!(listing.searching());
         let bands = subtitles(&listing, "en", en);
