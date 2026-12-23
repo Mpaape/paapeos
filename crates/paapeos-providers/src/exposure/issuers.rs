@@ -22,6 +22,22 @@ use std::path::{Path, PathBuf};
 /// The largest file read: a certificate is a few kilobytes.
 const FILE_MAX: u64 = 256 * 1024;
 
+/// Reads the file at `path` when it is no larger than certificates are.
+///
+/// # Errors
+///
+/// A message, with nothing of its content, when it cannot be read or is too
+/// large.
+pub(super) fn read_small_file(path: &Path) -> Result<Vec<u8>, String> {
+    let size = std::fs::metadata(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .len();
+    if size > FILE_MAX {
+        return Err(format!("{}: larger than a certificate", path.display()));
+    }
+    std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Reads a certificate file, refusing one that holds a private key. The
 /// content of a refused file is dropped at once.
 ///
@@ -29,13 +45,7 @@ const FILE_MAX: u64 = 256 * 1024;
 ///
 /// A message when it cannot be read, is too large, or holds a key.
 pub fn read_certificate_file(path: &Path) -> Result<Vec<u8>, String> {
-    let size = std::fs::metadata(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?
-        .len();
-    if size > FILE_MAX {
-        return Err(format!("{}: larger than a certificate", path.display()));
-    }
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let bytes = read_small_file(path)?;
     if holds_private_key(&bytes) {
         drop(bytes);
         return Err(format!(

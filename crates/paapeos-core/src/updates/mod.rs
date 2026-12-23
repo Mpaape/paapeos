@@ -458,6 +458,10 @@ pub struct Traits {
     /// cannot tell, which the policy reads as exposed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exposed: Option<bool>,
+    /// Whether what it runs is declared in a file beside it, which has to be
+    /// changed with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_a_file: bool,
     /// Why its adapter will not let it be updated alone, when it will not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caution: Option<Caution>,

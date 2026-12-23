@@ -1,13 +1,14 @@
 //! The shell's part in an update of the client: when it looks, what its
 //! pages ask, and the download.
 
-use super::{current, ShellEvent, State};
+use super::{current, Session, ShellEvent, State};
 use crate::authorities;
 use crate::installer;
 use crate::page::{Screen, UpdatePage};
 use crate::update::{self, Answer, Cancel, Failure, Found, Kept, Message};
 use crate::vault::AndroidVault;
 use paapeos_client::{Client, ClientError, Url};
+use paapeos_desktop::page::progress;
 use paapeos_desktop::vault::Vault;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -19,6 +20,15 @@ pub(super) struct Source {
     credential: Option<String>,
 }
 
+impl From<Session> for Source {
+    fn from(open: Session) -> Source {
+        Source {
+            server: open.server.to_string(),
+            credential: open.credential,
+        }
+    }
+}
+
 impl Source {
     /// The server the client remembers, when no shell is open.
     fn remembered(vault: &AndroidVault) -> Option<Source> {
@@ -27,7 +37,7 @@ impl Source {
         Some(Source { server, credential })
     }
 
-    fn client(&self) -> Result<Client, ClientError> {
+    pub(super) fn client(&self) -> Result<Client, ClientError> {
         let mut config = authorities::config(&self.server)?;
         if let Some(credential) = &self.credential {
             config = config.with_token(credential.clone());
@@ -84,10 +94,7 @@ impl State {
     /// the open shell, or at the one the client remembers. Without
     /// `by_hand`, only when it is time.
     pub(super) fn look(&self, by_hand: bool) {
-        let open = current(&self.session).map(|open| Source {
-            server: open.server.to_string(),
-            credential: open.credential,
-        });
+        let open = current(&self.session).map(Source::from);
         let (proxy, attempt, runtime) = (self.proxy.clone(), self.attempt, self.runtime.clone());
         std::thread::spawn(move || {
             let Ok(vault) = AndroidVault::from_android_context() else {
@@ -178,8 +185,8 @@ impl State {
         }
     }
 
-    /// Leaves the update's pages: to the shell, when one is open.
-    fn back(&mut self, webview: &wry::WebView) {
+    /// Leaves the client's own pages: to the shell, when one is open.
+    pub(super) fn back(&mut self, webview: &wry::WebView) {
         self.updating = Updating::default();
         match current(&self.session) {
             Some(open) => self.load_shell(webview, &open.local),
@@ -222,8 +229,7 @@ impl State {
                 let progress = {
                     let (proxy, cancel) = (proxy.clone(), cancel.clone());
                     move |done, total| {
-                        let script =
-                            format!("window.paapeosProgress&&paapeosProgress({done},{total})");
+                        let script = progress(done, Some(total));
                         let _ = proxy.send_event(ShellEvent::Script(cancel.clone(), script));
                     }
                 };

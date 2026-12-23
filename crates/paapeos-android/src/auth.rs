@@ -2,10 +2,11 @@
 
 use crate::authorities;
 use crate::links::Listing;
-use paapeos_client::{Client, ClientError};
+use paapeos_client::{Client, ClientError, Url};
 use paapeos_core::gaming::ComputersView;
 use paapeos_core::Section;
-use paapeos_desktop::{signin, vault::Vault};
+use paapeos_desktop::signin::SignedOut;
+use paapeos_desktop::{proxy, signin, vault::Vault};
 
 /// An authorization request ready to display in the Android shell.
 pub type Approval = signin::Pending;
@@ -55,6 +56,27 @@ pub fn logout(server: &str, vault: &impl Vault) -> Result<(), paapeos_desktop::v
     let config = authorities::config(server)
         .map_err(|error| paapeos_desktop::vault::VaultError::Failed(error.to_string()))?;
     vault.forget(config.base().as_str())
+}
+
+/// Signs this device out of `server`: ends its session there when the server
+/// can be told, and forgets the credential here in any case.
+///
+/// # Errors
+/// Returns a vault error when the credential could not be forgotten.
+pub async fn sign_out(
+    server: &str,
+    credential: Option<&str>,
+    vault: &impl Vault,
+) -> Result<SignedOut, paapeos_desktop::vault::VaultError> {
+    let told = match (credential, authorities::config(server)) {
+        (None, _) => SignedOut::Ended,
+        (Some(credential), Ok(config)) => {
+            signin::end_session(config.with_token(credential.to_owned())).await
+        }
+        (Some(_), Err(error)) => SignedOut::Untold(error.to_string()),
+    };
+    logout(server, vault)?;
+    Ok(told)
 }
 
 /// Checks the Android vault and server before starting sign-in.
@@ -154,6 +176,18 @@ pub async fn declared(server: &str, credential: Option<&str>) -> Result<Listing,
         _ => Vec::new(),
     };
     Ok(Listing { services, apps })
+}
+
+/// Whether `server`, which just accepted this device, leaves its visual
+/// shell off: there is nothing to open there yet. `ca` holds the authorities
+/// the person added to the phone. A server that answers anything else, or
+/// nothing, is opened, and says itself what is wrong.
+pub async fn shell_is_off(server: &Url, credential: Option<&str>, ca: Option<Vec<u8>>) -> bool {
+    let Ok(proxy) = crate::bridge::upstream(server.clone(), proxy::local_origin(), ca) else {
+        return false;
+    };
+    proxy.set_credential(credential.map(Into::into));
+    proxy.shell_is_off().await
 }
 
 /// Reads the gaming computers the server shows this device.
@@ -320,6 +354,113 @@ mod tests {
         // A person signing in again is asked for approval at once.
         vault.store(&server, "revoked").unwrap();
         assert_eq!(next(Some(&server), true, &vault).await, Next::Approve);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn signing_out_ends_this_devices_session_and_forgets_it() {
+        use axum::extract::Path;
+        use axum::http::HeaderMap;
+        use axum::routing::{delete, get};
+        use axum::{Json, Router};
+        use paapeos_core::model::{AuditEvent, AuditOutcome, Role};
+        use paapeos_core::session::{SessionInfo, SessionKind, SessionList};
+        use std::sync::{Arc, Mutex};
+
+        let ended = Arc::new(Mutex::new(Vec::new()));
+        let seen = ended.clone();
+        let session = |id: &str, current: bool| SessionInfo {
+            id: id.into(),
+            name: "owner/phone".into(),
+            role: Role::Operator,
+            kind: SessionKind::Device,
+            device: String::new(),
+            approved_from: None,
+            reads: Vec::new(),
+            remember: true,
+            created_at: "2026-12-01T00:00:00Z".into(),
+            last_used_at: "2026-12-01T00:00:00Z".into(),
+            expires_at: "2027-12-01T00:00:00Z".into(),
+            current,
+        };
+        let list = SessionList {
+            persistent: true,
+            sessions: Section::Ready(vec![session("other", false), session("own", true)]),
+        };
+        let event = AuditEvent {
+            id: String::new(),
+            at: "2026-12-01T00:00:00Z".into(),
+            actor: "owner/phone".into(),
+            action: "session.revoke".into(),
+            target: "owner/phone".into(),
+            outcome: AuditOutcome::Succeeded,
+            operation: None,
+            via: None,
+            reason: None,
+        };
+        let app = Router::new()
+            .route("/api/v1/sessions", get(move || async move { Json(list) }))
+            .route(
+                "/api/v1/sessions/{id}",
+                delete(
+                    move |Path(id): Path<String>, headers: HeaderMap| async move {
+                        let said = headers["authorization"].to_str().unwrap().to_owned();
+                        seen.lock().unwrap().push((id, said));
+                        Json(event)
+                    },
+                ),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}/", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let vault = MemoryVault::default();
+        vault.store(&server, "good").unwrap();
+        let told = sign_out(&server, Some("good"), &vault).await.unwrap();
+        assert_eq!(told, SignedOut::Ended);
+        assert_eq!(
+            *ended.lock().unwrap(),
+            [("own".to_owned(), "Bearer good".to_owned())]
+        );
+        assert_eq!(vault.load(&server).unwrap(), None);
+        task.abort();
+
+        // A server that cannot be told: forgotten here, and said so.
+        let away = nobody().await;
+        vault.store(&away, "good").unwrap();
+        let told = sign_out(&away, Some("good"), &vault).await.unwrap();
+        assert!(matches!(told, SignedOut::Untold(_)), "{told:?}");
+        assert_eq!(vault.load(&away).unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn only_a_server_without_the_shell_is_said_to_have_it_off() {
+        use axum::http::{HeaderMap, StatusCode};
+        use axum::{routing::get, Router};
+
+        // As the server does: nobody's page without a sign-in.
+        let shell = |status: StatusCode| {
+            get(move |headers: HeaderMap| async move {
+                if headers.contains_key("authorization") {
+                    status
+                } else {
+                    StatusCode::UNAUTHORIZED
+                }
+            })
+        };
+        let app = Router::new()
+            .route("/on/shell", shell(StatusCode::OK))
+            .route("/broken/shell", shell(StatusCode::INTERNAL_SERVER_ERROR));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let at = |path: &str| Url::parse(&format!("{base}/{path}/")).unwrap();
+        assert!(shell_is_off(&at("off"), Some("good"), None).await);
+        assert!(!shell_is_off(&at("on"), Some("good"), None).await);
+        assert!(!shell_is_off(&at("on"), None, None).await);
+        assert!(!shell_is_off(&at("broken"), Some("good"), None).await);
+        let away = Url::parse(&nobody().await).unwrap();
+        assert!(!shell_is_off(&away, Some("good"), None).await);
         task.abort();
     }
 

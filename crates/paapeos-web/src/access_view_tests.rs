@@ -477,6 +477,121 @@ async fn media_plays_from_a_view_and_not_from_one_without_it() {
     assert_eq!(refused.status, StatusCode::NOT_FOUND, "{}", refused.body);
 }
 
+/// `films`, a media server, as an entry of the file.
+const FILMS: &str = "[[services]]\nid = \"films\"\nadapter = \"plex\"\n\
+                     url = \"http://127.0.0.1:1/films\"\ntoken_file = \"/run/films\"\n";
+/// Who has the films: `phone`, and nobody else.
+const FILMS_RULE: &str = "[services.films]\npeople = { phone = \"read\" }\n";
+
+/// The state of a server of the file `file` with the rules `rules`, for the
+/// sign-ins of `auth`: the films play while the file has them.
+fn screening(store: &Arc<MemoryStore>, auth: &Auth, file: &str, rules: &str) -> AppState {
+    let config = Config::from_toml(file).unwrap();
+    let media = config
+        .services
+        .iter()
+        .filter(|entry| entry.id == "films")
+        .map(|entry| Sourced::new(entry.id.clone(), Arc::new(MediaFixture) as _))
+        .collect();
+    let providers = Providers {
+        media,
+        ..Providers::default()
+    };
+    AppState {
+        service: Arc::new(
+            Service::new(providers, Vec::new(), Duration::from_millis(200))
+                .with_access(toml::from_str(rules).unwrap()),
+        ),
+        config,
+        auth: auth.clone(),
+        ..state(store, "")
+    }
+}
+
+#[tokio::test]
+async fn a_film_ends_with_a_change_that_concerns_it_and_with_no_other() {
+    let other = "[[services]]\nid = \"notes\"\nadapter = \"web\"\nurl = \"http://127.0.0.1:1/n\"\n";
+    let unrelated = format!("[interface]\ntheme = \"cyberpunk\"\n{FILMS}{other}");
+    let elsewhere = format!("{FILMS_RULE}[services.notes]\npeople = {{ ana = \"read\" }}\n");
+    let moved = FILMS.replace("/films\"\ntoken", "/moved\"\ntoken");
+    let another_secret = FILMS.replace("/run/films", "/run/others");
+    let shared = FILMS_RULE.replace("phone = \"read\"", "phone = \"read\", ana = \"read\"");
+    let taken = FILMS_RULE.replace("read", "discover");
+    let named = format!("{FILMS_RULE}[services.notes]\npeople = {{ phone = \"read\" }}\n");
+    let cases = [
+        (
+            "an unrelated change",
+            unrelated.as_str(),
+            elsewhere.as_str(),
+            true,
+            true,
+        ),
+        ("the source removed", other, FILMS_RULE, true, false),
+        ("its address changed", &moved, FILMS_RULE, true, false),
+        (
+            "its secret changed",
+            &another_secret,
+            FILMS_RULE,
+            true,
+            false,
+        ),
+        ("its rule changed", FILMS, &shared, true, false),
+        ("its rule removed", FILMS, "", true, false),
+        ("the grant taken away", FILMS, &taken, true, false),
+        (
+            "another rule that names the person",
+            FILMS,
+            &named,
+            true,
+            false,
+        ),
+        ("the person removed", FILMS, FILMS_RULE, false, false),
+    ];
+    for (what, file, rules, stays, goes_on) in cases {
+        let store = Arc::new(MemoryStore::default());
+        let auth = state(&store, "").auth;
+        let first = screening(&store, &auth, FILMS, FILMS_RULE);
+        let before = Arc::downgrade(&first.service);
+        let (server, live) = live_router(first);
+        let token = television(&server).await;
+        let play = "/api/v1/media/catalog/media/play";
+        let film = json!({"library": "1", "item": "2"});
+        let ticket = device_post(&server, play, &token, film).await;
+        assert_eq!(ticket.status, StatusCode::OK, "{what}: {}", ticket.body);
+        let ticket = ticket.json();
+        let part = || {
+            let (path, cookie) = (&ticket["path"], &ticket["cookie"]);
+            let headers = [("cookie", cookie.as_str().unwrap()), ("range", "bytes=3-5")];
+            let server = &server;
+            async move { call(server, "GET", path.as_str().unwrap(), &headers, "").await }
+        };
+        assert_eq!(part().await.body, "def", "{what}");
+
+        if !stays {
+            auth.set_roster(Default::default());
+        }
+        live.replace(screening(&store, &auth, file, rules));
+        // Nothing holds the service that gave it: the new one serves it.
+        assert!(before.upgrade().is_none(), "{what}");
+        // And one more change, of the same settings.
+        for _ in 0..2 {
+            let part = part().await;
+            if goes_on {
+                assert_eq!(part.status, StatusCode::PARTIAL_CONTENT, "{what}");
+                assert_eq!(part.body, "def", "{what}");
+            } else {
+                assert_eq!(part.status, StatusCode::UNAUTHORIZED, "{what}");
+            }
+            live.replace(screening(&store, &auth, file, rules));
+        }
+        // What was over stays over when the settings are put back.
+        live.replace(screening(&store, &auth, FILMS, FILMS_RULE));
+        if !goes_on {
+            assert_eq!(part().await.status, StatusCode::UNAUTHORIZED, "{what}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn an_issued_agent_reaches_what_its_issuer_does_where_the_rule_says_agents() {
     for (agents, sees) in [("", false), ("agents = true\n", true)] {

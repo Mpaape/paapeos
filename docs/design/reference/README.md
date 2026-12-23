@@ -19,7 +19,7 @@ These references contain no private service addresses or personal library data.
 | Mobile group | [PNG](portal-mobile-group.png) |
 | TV home | [PNG](tv-home.png) |
 | TV title details | [PNG](tv-details.png) |
-| TV secondary menu | [PNG](tv-more.png) |
+| This television | [PNG](tv-this-tv.png) |
 
 ## Portal
 
@@ -38,14 +38,17 @@ and services. Every shortcut must lead to a working destination.
 
 ![Title details](tv-details.png)
 
-![More](tv-more.png)
+![This television](tv-this-tv.png)
 
 The owner replaced the television's look in December 2026
 ([#121](https://github.com/Mpaape/paapeos/issues/121)). What it fixes:
 
 - One bar of places on top, in words: Home, the libraries by their own names,
-  Search and More (Apps, Activity, System, Diagnosis). The place the person is
-  in is underlined in coral.
+  Games and Requests when the house has them, and Search. At its right end,
+  beside the clock, a gear: this television, named while it has the focus. The
+  place the person is in is underlined in coral.
+- Only what is done on a television. Services, apps of the platform, activity,
+  the system and the checks are in no place of the application.
 - One thing has the focus, always the brightest: white, inside a white ring
   5 px wide, 6 px away. Everything else stays quiet.
 - Type: Archivo (SIL OFL 1.1), packed with the application. Nothing under

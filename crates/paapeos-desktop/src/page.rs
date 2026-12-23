@@ -48,9 +48,45 @@ pub enum Screen {
         /// How far it got.
         state: Play,
     },
+    /// Whether to sign this device out.
+    SignOut {
+        /// It was confirmed, and is being done.
+        doing: bool,
+    },
+    /// Downloading a file.
+    Download {
+        /// The file's name.
+        name: String,
+        /// How far it got.
+        state: Download,
+    },
     /// Something went wrong.
     Problem {
         /// What, in a sentence.
+        message: String,
+    },
+}
+
+/// How far a download got.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Download {
+    /// It is on its way. The page's function `paapeosProgress(done, total)`
+    /// moves its bar.
+    Running,
+    /// It is in a folder of the person's.
+    Saved {
+        /// The folder.
+        folder: String,
+    },
+    /// It is in the program's own folder, from where another program opens
+    /// it or keeps it (on a phone).
+    Here {
+        /// No program could be opened for it.
+        unopened: bool,
+    },
+    /// There is no file.
+    Failed {
+        /// Why, in a sentence.
         message: String,
     },
 }
@@ -94,6 +130,16 @@ pub enum Message {
     Back,
     /// Try to play again.
     PlayAgain,
+    /// Sign this device out: the person confirmed it.
+    SignOut,
+    /// Stop the download.
+    DownloadCancel,
+    /// Download it again.
+    DownloadRetry,
+    /// Open the downloaded file in another program.
+    DownloadOpen,
+    /// Send the downloaded file to another program, to keep it.
+    DownloadSend,
 }
 
 #[derive(Deserialize)]
@@ -105,6 +151,11 @@ enum Wire {
     Continue,
     Back,
     PlayAgain,
+    SignOut,
+    DownloadCancel,
+    DownloadRetry,
+    DownloadOpen,
+    DownloadSend,
 }
 
 /// The message a page sent, or `None` for anything else.
@@ -117,6 +168,11 @@ pub fn read_message(text: &str) -> Option<Message> {
         Wire::Continue => Message::Continue,
         Wire::Back => Message::Back,
         Wire::PlayAgain => Message::PlayAgain,
+        Wire::SignOut => Message::SignOut,
+        Wire::DownloadCancel => Message::DownloadCancel,
+        Wire::DownloadRetry => Message::DownloadRetry,
+        Wire::DownloadOpen => Message::DownloadOpen,
+        Wire::DownloadSend => Message::DownloadSend,
     })
 }
 
@@ -283,6 +339,8 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
                 t("desktop.play.back"),
             )
         }
+        Screen::SignOut { doing } => sign_out(*doing, i18n, lang),
+        Screen::Download { name, state } => download(name, state, i18n, lang),
         Screen::Problem { message } => format!(
             "<h1>{}</h1><p class=\"problem\" role=\"alert\">{}</p>\
              <button data-send=\"retry\">{}</button> \
@@ -300,6 +358,94 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
          <body><main>{body}</main><script>{SCRIPT}</script></body></html>",
         lang.code()
     )
+}
+
+/// A button that sends the message `kind`, `plain` when it is not the first
+/// thing to do.
+fn button(kind: &str, plain: bool, text: &str) -> String {
+    let class = if plain { " class=\"plain\"" } else { "" };
+    format!(
+        "<button{class} data-send=\"{kind}\">{}</button> ",
+        escape(text)
+    )
+}
+
+/// What the page that asks whether to sign the device out shows, on a desktop
+/// and on a phone. `doing` is once it was confirmed.
+#[must_use]
+pub fn sign_out(doing: bool, i18n: &I18n, lang: Lang) -> String {
+    let t = |key: &'static str| i18n.t(lang, key);
+    if doing {
+        return format!(
+            "<p class=\"quiet\">{}</p>",
+            escape(t("desktop.signout.doing"))
+        );
+    }
+    format!(
+        "<h1>{}</h1><p>{}</p>{}{}",
+        escape(t("desktop.signout.title")),
+        escape(t("desktop.signout.lead")),
+        button("sign_out", false, t("shell.sign_out")),
+        button("back", true, t("desktop.play.back")),
+    )
+}
+
+/// What the page of a download shows, on a desktop and on a phone.
+#[must_use]
+pub fn download(name: &str, state: &Download, i18n: &I18n, lang: Lang) -> String {
+    let t = |key: &'static str| i18n.t(lang, key);
+    let said = |key: &'static str| escape(&t(key).replace("{name}", name));
+    let problem = |text: &str| {
+        let text = escape(text);
+        format!("<p class=\"problem\" role=\"alert\">{text}</p>")
+    };
+    let back = || button("back", true, t("desktop.play.back"));
+    match state {
+        Download::Running => format!(
+            "<h1 id=\"what\">{}</h1><progress id=\"progress\" style=\"width:100%\" \
+             aria-labelledby=\"what\"></progress><p>{}</p>{PROGRESS}",
+            said("desktop.download.running"),
+            button("download_cancel", true, t("android.update.cancel")),
+        ),
+        Download::Saved { folder } => format!(
+            "<h1>{}</h1><p>{}</p>{}",
+            said("desktop.download.done"),
+            escape(&t("desktop.download.folder").replace("{folder}", folder)),
+            button("back", false, t("desktop.play.back")),
+        ),
+        Download::Here { unopened } => format!(
+            "<h1>{}</h1>{}<p>{}</p>{}{}{}",
+            said("desktop.download.done"),
+            if *unopened {
+                problem(t("android.download.unopened"))
+            } else {
+                String::new()
+            },
+            escape(t("android.download.keep")),
+            button("download_open", false, t("shell.open")),
+            button("download_send", true, t("android.download.send")),
+            back(),
+        ),
+        Download::Failed { message } => format!(
+            "<h1>{}</h1>{}{}{}",
+            said("desktop.download.stopped"),
+            problem(message),
+            button("download_retry", false, t("desktop.problem.retry")),
+            back(),
+        ),
+    }
+}
+
+/// What moves the bar `#progress` of a page: `paapeosProgress(done, total)`,
+/// with a `total` of 0 when nobody knows it.
+pub const PROGRESS: &str = "<script>function paapeosProgress(done,total){\
+var bar=document.getElementById('progress');if(bar&&total>0){bar.max=total;bar.value=done;}}</script>";
+
+/// The script that moves the bar of a page with [`PROGRESS`].
+#[must_use]
+pub fn progress(done: u64, total: Option<u64>) -> String {
+    let total = total.unwrap_or_default();
+    format!("window.paapeosProgress&&paapeosProgress({done},{total})")
 }
 
 /// The style of the program's own pages, which the phone's client draws too.

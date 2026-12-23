@@ -132,7 +132,7 @@ fn may_change(tx: &Texts<'_>, basis: &Basis<'_>) -> bool {
 /// person, never a viewer or a program (ADR 44).
 #[must_use]
 pub fn reads_roster(tx: &Texts<'_>) -> bool {
-    tx.asker.is_person() && tx.caller.is_some_and(|caller| caller.role.may_act())
+    tx.asker.reads_roster()
 }
 
 /// What every part starts with: why the overlay is not applied, or that
