@@ -307,10 +307,17 @@ fn the_settings_name_no_hidden_service_but_to_who_administers_them() {
         .to_vec();
     let cut = shown.cut_settings(table.clone());
     assert_eq!(cut["services"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        shown.cut_version(version).keys,
-        ["services.cluster", "server.shell"]
-    );
+    let in_person = Asker::person(ops.clone());
+    let agents = Asker {
+        kind: Some(ActorKind::Agent),
+        ..in_person.clone()
+    };
+    for asker in [&in_person, &agents] {
+        assert_eq!(
+            shown.cut_version(asker, version.clone()).keys,
+            ["services.cluster", "server.shell"]
+        );
+    }
     let reason = |text: &str| shown.cut_reason(Some(text.into())).unwrap();
     assert!(!reason("service \"alarm\": no such adapter").contains("alarm"));
     assert_eq!(reason("[server] shell"), "[server] shell");
@@ -328,6 +335,128 @@ fn the_settings_name_no_hidden_service_but_to_who_administers_them() {
     assert!(!shown
         .administered_by(&viewer)
         .names_setting("services.alarm"));
+}
+
+/// Settings that take every change and build nothing.
+struct Kept;
+
+#[async_trait]
+impl crate::settings::Prepared for Kept {
+    fn notes(&self) -> Vec<String> {
+        Vec::new()
+    }
+    async fn swap(self: Box<Self>) {}
+}
+
+#[async_trait]
+impl crate::settings::Apply for Kept {
+    async fn prepare(
+        &self,
+        _: &toml::Table,
+    ) -> Result<Box<dyn crate::settings::Prepared>, String> {
+        Ok(Box::new(Kept))
+    }
+    async fn probe(&self, _: &toml::Table, _: &str) -> Result<crate::settings::Probe, String> {
+        Err("nobody asks".into())
+    }
+}
+
+/// A lab without rules, where `ops` changed `cluster` in Settings, and added
+/// `diary` for ana alone and took it out again: its rule went with it.
+async fn once_private() -> Arc<Service> {
+    use crate::settings::{Edit, Policy, Settings};
+    use paapeos_core::api::settings::ServiceRequest;
+    let store = Arc::new(paapeos_store::MemoryStore::default());
+    let file = "[[services]]\nid = \"cluster\"\nadapter = \"web\"\nurl = \"http://192.0.2.7\"\n";
+    let settings = Settings::new(
+        store.clone(),
+        store.clone(),
+        toml::from_str(file).unwrap(),
+        Policy::default(),
+        Arc::new(Kept),
+        Version::empty(),
+        None,
+    );
+    let diary = ServiceRequest {
+        id: "diary".into(),
+        adapter: Some("web".into()),
+        url: Some("http://192.0.2.8".into()),
+        private_to: Some("ana".into()),
+        ..ServiceRequest::default()
+    };
+    let cluster = ServiceRequest {
+        id: "cluster".into(),
+        name: Some("The rack".into()),
+        ..ServiceRequest::default()
+    };
+    let remove = Edit::Remove { id: "diary".into() };
+    let edits = [Edit::Service(cluster), Edit::Service(diary), remove];
+    for (version, edit) in (0..).zip(edits) {
+        settings
+            .save(&who("ops", Role::Operator), version, edit, false)
+            .await
+            .unwrap();
+    }
+    let service = Arc::into_inner(lab("")).unwrap();
+    Arc::new(service.with_audit(store).with_settings(Arc::new(settings)))
+}
+
+#[tokio::test]
+async fn a_private_service_that_is_gone_is_named_only_to_who_administers() {
+    use crate::screens::Texts;
+    use paapeos_core::presentation::i18n::{I18n, Lang};
+    use paapeos_core::settings::SettingsPart;
+    let house = once_private().await;
+    let i18n = I18n::load().unwrap();
+    let asker = |name, role, kind| Asker {
+        kind: Some(kind),
+        ..Asker::person(who(name, role))
+    };
+    for (asker, all) in [
+        (asker("vi", Role::Viewer, ActorKind::Person), false),
+        // One that `[settings] agents` may name.
+        (asker("helper", Role::Operator, ActorKind::Agent), false),
+        (asker("ops", Role::Operator, ActorKind::Person), true),
+        (asker("ops/phone", Role::Operator, ActorKind::Client), true),
+    ] {
+        // No rule is left, so nobody has a view of their own.
+        let service = house.administered_by(&asker);
+        let versions = house.settings().unwrap().history().await.unwrap();
+        let named: Vec<&String> = versions
+            .iter()
+            .flat_map(|version| &version.keys)
+            .filter(|key| service.tells_setting(&asker, key))
+            .collect();
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "Lab",
+            adapters: &[],
+            caller: asker.principal(),
+            asker: &asker,
+        };
+        let part = Some(SettingsPart::History);
+        let (status, screen) = house.settings_screen(&tx, part, None).await;
+        assert_eq!(status, 200);
+        let log = house.audit_for(&asker, &AuditFilter::default(), 100).await;
+        let log: Vec<String> = log
+            .ready()
+            .unwrap()
+            .iter()
+            .map(|event| event.target.clone())
+            .collect();
+        for (place, said) in [
+            ("history", format!("{named:?}")),
+            ("screen", serde_json::to_string(&screen).unwrap()),
+            ("audit log", format!("{log:?}")),
+        ] {
+            let who = format!("{:?}, {place}: {said}", asker.principal());
+            assert_eq!(said.contains("diary"), all, "{who}");
+            assert!(said.contains("services.cluster"), "{who}");
+        }
+        // Of what is gone, that a service changed.
+        assert_eq!(log.iter().any(|target| target.contains("services, ") || target == "services"), !all, "{log:?}");
+    }
 }
 
 #[tokio::test]

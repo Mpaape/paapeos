@@ -426,6 +426,33 @@ async fn told_until(stream: &mut reqwest::Response, subject: &str, health: &str)
     told
 }
 
+/// The events as `token` is told of them from now on.
+async fn events_of(lab: &Lab, token: &str) -> reqwest::Response {
+    let stream = reqwest::Client::new()
+        .get(format!("{}/api/v1/events/stream", lab.url()))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stream.status().as_u16(), 200);
+    stream
+}
+
+/// Waits for a sample of health taken since the last change of settings.
+async fn sampled(lab: &Lab) {
+    let samples = || async {
+        let path = format!("api/v1/history/{CINEMA}");
+        let (status, body) = get_as(lab, &path, OPERATOR_TOKEN).await;
+        assert_eq!(status, 200, "{body}");
+        body.matches("\"up\"").count()
+    };
+    let before = samples().await;
+    eventually("a sample of health", Duration::from_secs(30), || async {
+        (samples().await > before).then_some(())
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_service_that_fails_is_told_only_to_whom_it_is_granted() {
     // The health of services is told to viewers, not to members.
@@ -439,28 +466,10 @@ async fn a_service_that_fails_is_told_only_to_whom_it_is_granted() {
     }
     let mut streams = Vec::new();
     for token in [VIEWER_TOKEN, house.ana.as_str(), house.bo.as_str()] {
-        let stream = reqwest::Client::new()
-            .get(format!("{}/api/v1/events/stream", lab.url()))
-            .bearer_auth(token)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(stream.status().as_u16(), 200);
-        streams.push(stream);
+        streams.push(events_of(lab, token).await);
     }
-    // A sample taken since the last change of settings is where the
-    // changes are counted from.
-    let samples = || async {
-        let path = format!("api/v1/history/{CINEMA}");
-        let (status, body) = get_as(lab, &path, OPERATOR_TOKEN).await;
-        assert_eq!(status, 200, "{body}");
-        body.matches("\"up\"").count()
-    };
-    let before = samples().await;
-    eventually("a sample of health", Duration::from_secs(30), || async {
-        (samples().await > before).then_some(())
-    })
-    .await;
+    // It is where the changes are counted from.
+    sampled(lab).await;
 
     for id in [NOTES, CINEMA] {
         house.down.lock().unwrap().insert(id.to_string());
@@ -491,6 +500,37 @@ async fn a_service_that_fails_is_told_only_to_whom_it_is_granted() {
         assert!(events.contains(CINEMA), "{events}");
         assert!(!events.contains(NOTES), "{events}");
     }
+    house.unedited();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stream_that_is_open_follows_a_rule_that_is_saved() {
+    let house = House::start("access-stream", "viewer").await;
+    let lab = &house.lab;
+    grant(lab, "service", NOTES, "ana", "read").await;
+    let mut anas = events_of(lab, &house.ana).await;
+    let mut bos = events_of(lab, &house.bo).await;
+    sampled(lab).await;
+    let fail = |ids: &[&str]| {
+        let mut down = house.down.lock().unwrap();
+        *down = ids.iter().map(ToString::to_string).collect();
+    };
+    fail(&[NOTES]);
+    told_until(&mut bos, NOTES, "down").await;
+    fail(&[]);
+    told_until(&mut bos, NOTES, "up").await;
+
+    grant(lab, "service", NOTES, "bo", "none").await;
+    sampled(lab).await;
+    fail(&[NOTES, CINEMA]);
+    // Ana, who still has it, says when it was told that it failed again: the
+    // return of the other comes after that.
+    told_until(&mut anas, NOTES, "up").await;
+    told_until(&mut anas, NOTES, "down").await;
+    let mut told = told_until(&mut bos, CINEMA, "down").await;
+    fail(&[]);
+    told += &told_until(&mut bos, CINEMA, "up").await;
+    assert!(!told.contains(NOTES), "{told}");
     house.unedited();
 }
 
