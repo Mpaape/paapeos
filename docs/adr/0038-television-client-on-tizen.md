@@ -36,6 +36,10 @@ every "not confirmed" that matters with a photograph.
 
 ## Decision
 
+The application is for what is done on a television, watching, asking for a
+title and playing; everything else of paapeOS stays on its other clients
+(decided on 2026-12-23).
+
 ### 1. The web engine: build for Chromium 94
 
 - 2023 televisions (Tizen 7.0) have Chromium M94 and 2024 ones (Tizen 8.0)
@@ -273,10 +277,11 @@ Still not known:
   code: on other targets the crate is its rules and their tests.
 - `.cargo/config.toml` now sets a flag for `wasm32-unknown-unknown`. It
   applies to anything built for that target from this repository.
-- The television draws whatever the server sends, so a new service needs no
-  new package; forms, program output and secrets are not drawn yet.
-- The prototype's own few words (menu, checks) are English only. The
-  client's must come from the server's catalogs, like every other text.
+- The television draws the media, the requests and the games, each from the
+  server's own answers, and no other screen of the server: until 2026-12-23
+  it drew whatever screen the server sent.
+- The words of the checks are English only: only who develops the
+  application sees them.
 - The TV module signs in by device approval (ADR 12): the home screen
   asks for a code, shows it for a person to approve, collects the
   credential and keeps it in the page's storage, and sends it as a
