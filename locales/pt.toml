@@ -2111,6 +2111,7 @@
 "games.converter.resolution.downscale" = "Reduzida, para uma televisão antiga"
 "games.converter.resolution.passthrough" = "Como sai do console"
 "games.choice.title" = "Nos seus computadores de jogos"
+"games.choice.none" = "Nenhum computador de jogos declara um jogo"
 "games.choice.yours" = "No {computer}, onde você parou"
 "games.choice.free" = "No {computer}, que está livre"
 "games.choice.waking" = "{computer} está ligando: leva um ou dois minutos"

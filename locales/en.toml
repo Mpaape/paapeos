@@ -2111,6 +2111,7 @@
 "games.converter.resolution.downscale" = "Reduced, for an old television"
 "games.converter.resolution.passthrough" = "As it comes from the console"
 "games.choice.title" = "On your gaming computers"
+"games.choice.none" = "No gaming computer declares a game"
 "games.choice.yours" = "On {computer}, where you left it"
 "games.choice.free" = "On {computer}, which is free"
 "games.choice.waking" = "{computer} is being woken: it takes a minute or two"

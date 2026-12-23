@@ -105,6 +105,7 @@ pub fn opens(target: &Target) -> bool {
             | Target::GameLibrary { .. }
             | Target::Converter { .. }
             | Target::GameSend { .. }
+            | Target::GamePlay { .. }
             | Target::MediaHome
             | Target::MediaLibrary { .. }
             | Target::MediaTitle { .. }
