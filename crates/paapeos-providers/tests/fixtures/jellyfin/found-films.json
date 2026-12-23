@@ -1,0 +1,35 @@
+{
+ "Items": [
+  {
+   "Name": "A Film",
+   "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "Id": "00000000000000000000000000000601",
+   "ProductionYear": 1969,
+   "ProviderIds": {
+    "Tmdb": "601",
+    "Imdb": "tt0000601"
+   },
+   "IsFolder": false,
+   "Type": "Movie",
+   "LocationType": "FileSystem",
+   "MediaType": "Video"
+  },
+  {
+   "Name": "Um Filme",
+   "OriginalTitle": "A Film",
+   "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "Id": "00000000000000000000000000000603",
+   "ProductionYear": 2025,
+   "ProviderIds": {
+    "Tmdb": "603",
+    "Imdb": "tt0133093"
+   },
+   "IsFolder": false,
+   "Type": "Movie",
+   "LocationType": "FileSystem",
+   "MediaType": "Video"
+  }
+ ],
+ "TotalRecordCount": 2,
+ "StartIndex": 0
+}

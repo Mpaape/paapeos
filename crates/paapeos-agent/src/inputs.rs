@@ -34,6 +34,7 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(600);
 #[derive(Debug, Clone)]
 pub struct Inputs {
     bundles: PathBuf,
+    images: Option<PathBuf>,
     server: Option<Client>,
     git: Option<PathBuf>,
     local_git: bool,
@@ -46,10 +47,18 @@ impl Inputs {
     pub fn new(bundles: PathBuf, git: Option<PathBuf>) -> Inputs {
         Inputs {
             bundles,
+            images: None,
             server: None,
             git,
             local_git: false,
         }
+    }
+
+    /// Keeps the images of virtual machines in `images`.
+    #[must_use]
+    pub fn with_images(mut self, images: PathBuf) -> Inputs {
+        self.images = Some(images);
+        self
     }
 
     /// Downloads a bundle the bundle directory does not have from the
@@ -121,6 +130,43 @@ impl Inputs {
             }
         }
         Ok(())
+    }
+
+    /// The image `digest` of a virtual machine, checked: from the images
+    /// directory, or the bundle directory, or downloaded from the server
+    /// into the images directory, where it stays for the next task.
+    /// `scratch` is the attempt's.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`]: `input_mismatch` when the file is not what it is
+    /// named, `input_unavailable` when it cannot be had here.
+    pub async fn image(&self, digest: &Digest, scratch: &Path) -> Result<PathBuf, Refusal> {
+        let unavailable = |what: String| Refusal::new(RefusalKind::InputUnavailable, what);
+        let Some(images) = &self.images else {
+            return Err(unavailable("this agent keeps no images".into()));
+        };
+        let image = images.join(format!("sha256-{}.qcow2", digest.sha256_hex()));
+        for kept in [&image, &self.bundle_path(digest)] {
+            if kept.is_file() {
+                verify(kept.clone(), digest.clone()).await?;
+                return Ok(kept.clone());
+            }
+        }
+        let Some(server) = &self.server else {
+            return Err(unavailable(format!(
+                "image {digest} is not on this machine ({})",
+                image.display()
+            )));
+        };
+        let staging = staging_dir(scratch);
+        let _staged = Staged(staging.clone());
+        let downloaded = download(server, digest, &staging).await?;
+        verify(downloaded.clone(), digest.clone()).await?;
+        std::fs::create_dir_all(images)
+            .and_then(|()| std::fs::rename(&downloaded, &image))
+            .map_err(|error| unavailable(format!("cannot keep image {digest}: {error}")))?;
+        Ok(image)
     }
 
     async fn place_git(&self, url: &str, commit: &str, target: &Path) -> Result<(), Refusal> {
@@ -252,6 +298,34 @@ async fn download(server: &Client, digest: &Digest, staging: &Path) -> Result<Pa
             ))
         })?;
     Ok(path)
+}
+
+/// Checks that the content of `file` is what `digest` names.
+async fn verify(file: PathBuf, digest: Digest) -> Result<(), Refusal> {
+    let unavailable = |error: String| {
+        Refusal::new(
+            RefusalKind::InputUnavailable,
+            format!("cannot read an image: {error}"),
+        )
+    };
+    let actual = tokio::task::spawn_blocking(move || {
+        let mut file = std::fs::File::open(file)?;
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0u8; 1 << 20];
+        loop {
+            let read = file.read(&mut buffer)?;
+            if read == 0 {
+                return Ok::<_, std::io::Error>(hex(&hasher.finalize()));
+            }
+            hasher.update(&buffer[..read]);
+        }
+    })
+    .await
+    .map_err(|error| unavailable(error.to_string()))?
+    .map_err(|error| unavailable(error.to_string()))?;
+    digest
+        .verify_sha256(&actual)
+        .map_err(|mismatch| Refusal::new(RefusalKind::InputMismatch, mismatch.to_string()))
 }
 
 /// Copies the bundle at `source` to `staging` while hashing the copy,
@@ -447,6 +521,33 @@ mod tests {
         assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0);
     }
 
+    #[tokio::test]
+    async fn an_image_is_found_by_its_content_and_checked() {
+        let dir = TempDir::new("image");
+        let (images, bundles) = (dir.0.join("images"), dir.0.join("bundles"));
+        std::fs::create_dir_all(&images).unwrap();
+        std::fs::create_dir_all(&bundles).unwrap();
+        let scratch = dir.0.join("1-1-1");
+        let digest: Digest = format!("sha256:{}", hex(&Sha256::digest(b"a system")))
+            .parse()
+            .unwrap();
+        let inputs = Inputs::new(bundles, None).with_images(images.clone());
+        let missing = inputs.image(&digest, &scratch).await.unwrap_err();
+        assert_eq!(missing.kind, RefusalKind::InputUnavailable);
+        // Sent as a bundle, it is one file by its content too.
+        std::fs::write(inputs.bundle_path(&digest), b"a system").unwrap();
+        assert_eq!(
+            inputs.image(&digest, &scratch).await.unwrap(),
+            inputs.bundle_path(&digest)
+        );
+        let image = images.join(format!("sha256-{}.qcow2", digest.sha256_hex()));
+        std::fs::write(&image, b"another system").unwrap();
+        let changed = inputs.image(&digest, &scratch).await.unwrap_err();
+        assert_eq!(changed.kind, RefusalKind::InputMismatch);
+        std::fs::write(&image, b"a system").unwrap();
+        assert_eq!(inputs.image(&digest, &scratch).await.unwrap(), image);
+    }
+
     /// An input that makes a symbolic link out of the scratch directory
     /// cannot lead a later input, nor the working directory, through it:
     /// nothing is written outside.
@@ -510,6 +611,8 @@ mod tests {
             spec: paapeos_core::pool::TaskSpec::Process(spec),
             env: Vec::new(),
             scratch: scratch.clone(),
+            image: None,
+            artifacts: None,
             requirements: paapeos_core::pool::Requirements::default(),
             gpus: Vec::new(),
             machine_gpus: Vec::new(),

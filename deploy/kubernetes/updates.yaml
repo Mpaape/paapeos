@@ -23,7 +23,8 @@
 # With it, whoever holds an operator token of paapeOS can change the image
 # of the Deployments, StatefulSets and DaemonSets of these namespaces (only
 # the image: paaped patches nothing else, and pins every update to a
-# digest).
+# digest). With the rules for snapshots they can also create and delete
+# VolumeSnapshots there.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -45,6 +46,7 @@ type: kubernetes.io/service-account-token
 #                                           (the container's image only)
 #   pods                                    list: whether the new version
 #                                           starts, or cannot pull or crashes
+# and the two rules for snapshots, explained where they are.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -57,6 +59,19 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [list]
+  # For snapshots before the update of a workload that keeps data. Take these
+  # two rules out if you set `snapshots = false` for the cluster.
+  #   persistentvolumeclaims   get: that each claim to snapshot is there
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [get]
+  #   volumesnapshots          create (one of each claim, before the change),
+  #                            get (whether it is ready), list and delete
+  #                            (only the last three of each item are kept).
+  #                            Deleting one deletes the copy it stands for.
+  - apiGroups: [snapshot.storage.k8s.io]
+    resources: [volumesnapshots]
+    verbs: [create, get, list, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

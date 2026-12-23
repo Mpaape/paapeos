@@ -11,23 +11,20 @@ use crate::entry::Refusal;
 use crate::update::Failure;
 use paapeos_client::ClientError;
 use paapeos_core::apps::Version;
+use paapeos_core::failure::Client;
 use paapeos_core::presentation::format::bytes;
 use paapeos_core::presentation::i18n::{I18n, Lang};
-use paapeos_desktop::page::{escape, SCRIPT, STYLE};
-use paapeos_desktop::signin::SignInError;
+use paapeos_desktop::failure::{self, Failure as Failed, Sheet};
+use paapeos_desktop::page::{download, escape, sign_out, Download, PROGRESS, SCRIPT, STYLE};
+use paapeos_desktop::signin::{SignInError, SignedOut};
 
 /// Why the address page is shown again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Problem {
     /// What was typed cannot be used.
     Refused(Refusal),
-    /// The server did not answer.
-    Unreachable {
-        /// The server's address.
-        url: String,
-        /// What the connection said.
-        reason: String,
-    },
+    /// The server could not be used, and what can be done (ADR 60).
+    Failed(Failed),
     /// Nobody this phone trusts signed the server's certificate: the page
     /// says how to install the household's authority.
     Untrusted {
@@ -41,12 +38,19 @@ pub enum Problem {
         /// What it said.
         reason: String,
     },
-    /// The server no longer accepts this device.
-    Revoked,
+    /// The server accepts this device and leaves its visual shell off.
+    ShellOff,
     /// A person denied the sign-in.
     Denied,
     /// The code expired before it was approved.
     Expired,
+    /// This device signed out, and a person may still have something to do.
+    SignedOut(SignedOut),
+    /// The credential could not be forgotten.
+    Forget {
+        /// What the system said.
+        reason: String,
+    },
     /// The credential could not be kept.
     Vault {
         /// What the system said.
@@ -58,14 +62,22 @@ impl Problem {
     /// What to say about `error`, met while talking to `url`.
     #[must_use]
     pub fn client(url: &str, error: &ClientError) -> Problem {
-        let (url, reason) = (url.to_owned(), error.to_string());
-        match error {
-            _ if error.untrusted_authority() => Problem::Untrusted { url },
-            ClientError::Unreachable(_) | ClientError::Timeout(_) => {
-                Problem::Unreachable { url, reason }
-            }
-            _ => Problem::Server { url, reason },
+        if error.untrusted_authority() {
+            return Problem::Untrusted { url: url.into() };
         }
+        match Failed::met(Client::Phone, "connecting", url, error) {
+            Some(failure) => Problem::Failed(failure),
+            None => Problem::Server {
+                url: url.to_owned(),
+                reason: error.to_string(),
+            },
+        }
+    }
+
+    /// The server at `url` no longer accepts this device.
+    #[must_use]
+    pub fn revoked(url: &str) -> Problem {
+        Problem::Failed(Failed::signed_out(Client::Phone, "sign_in", url))
     }
 
     /// What to say about a sign-in at `url` that did not finish.
@@ -96,12 +108,15 @@ impl Problem {
             Problem::Refused(Refusal::Insecure) => t("android.refused.https"),
             Problem::Refused(Refusal::Ticket) => t("android.refused.ticket"),
             Problem::Refused(Refusal::Invitation) => t("android.refused.invitation"),
-            Problem::Unreachable { url, reason } => at("desktop.unreachable", url, reason),
+            // It has a page of its own.
+            Problem::Failed(_) => String::new(),
             Problem::Untrusted { url } => t("android.untrusted.lead").replace("{url}", url),
             Problem::Server { url, reason } => at("android.problem.server", url, reason),
-            Problem::Revoked => t("android.revoked"),
+            Problem::ShellOff => t("android.shell_off"),
             Problem::Denied => t("desktop.denied"),
             Problem::Expired => t("desktop.expired"),
+            Problem::SignedOut(told) => told.text(i18n, lang).unwrap_or_default(),
+            Problem::Forget { reason } => t("android.problem.forget").replace("{reason}", reason),
             Problem::Vault { reason } => t("android.problem.vault").replace("{reason}", reason),
         }
     }
@@ -131,8 +146,22 @@ pub enum Screen {
         /// Seconds until the code expires.
         expires_in: u64,
     },
+    /// The report of a failure, before and after it is sent.
+    Report(Sheet),
     /// About a newer version of this client.
     Update(UpdatePage),
+    /// Whether to sign this device out.
+    SignOut {
+        /// It was confirmed, and is being done.
+        doing: bool,
+    },
+    /// Downloading a file.
+    Download {
+        /// The file's name.
+        name: String,
+        /// How far it got.
+        state: Download,
+    },
 }
 
 /// A page about a newer version of this client.
@@ -174,9 +203,21 @@ ol{text-align:left;padding-left:1.5rem}li{margin:.5rem 0}\
 .go a{display:inline-block;padding:.6rem 1.25rem;border-radius:.5rem;\
 background:var(--accent);color:#fff;text-decoration:none}";
 
-/// What moves the bar of [`UpdatePage::Downloading`].
-const PROGRESS: &str = "<script>function paapeosProgress(done,total){\
-var bar=document.getElementById('progress');if(bar&&total>0){bar.max=total;bar.value=done;}}</script>";
+impl Screen {
+    /// The name of the page in a report: never what is on it.
+    #[must_use]
+    pub fn place(&self) -> &'static str {
+        match self {
+            Screen::Address { .. } => "address",
+            Screen::Connecting { .. } => "connecting",
+            Screen::Approval { .. } => "sign_in",
+            Screen::Report(_) => "report",
+            Screen::Update(_) => "update",
+            Screen::SignOut { .. } => "sign_out",
+            Screen::Download { .. } => "download",
+        }
+    }
+}
 
 /// The language of the system's locale tag, such as `pt-BR`; English when
 /// there is none or paapeOS does not speak it.
@@ -321,6 +362,21 @@ fn draw(screen: &Screen, i18n: &I18n, lang: Lang, remembering: bool) -> String {
             problem: Some(problem @ Problem::Untrusted { url }),
             ..
         } => untrusted(problem, url, i18n, lang),
+        Screen::Address {
+            problem: Some(Problem::Failed(failure)),
+            ..
+        } => failure::page(failure, i18n, lang),
+        Screen::Report(sheet) => failure::sheet(sheet, i18n, lang),
+        Screen::Address {
+            problem: Some(Problem::ShellOff),
+            ..
+        } => format!(
+            "<h1>{}</h1><p class=\"problem\" role=\"alert\">{}</p>{}{}",
+            t("android.shell_off.title"),
+            t("android.shell_off"),
+            button("retry", false, &t("desktop.problem.retry")),
+            button("change_address", true, &t("shell.client.server")),
+        ),
         Screen::Address { value, problem } => format!(
             "<h1>{}</h1><p>{}</p>\
              <form id=\"address\"><label for=\"url\">{}</label>\
@@ -373,6 +429,8 @@ fn draw(screen: &Screen, i18n: &I18n, lang: Lang, remembering: bool) -> String {
             )
         }
         Screen::Update(page) => update(page, i18n, lang),
+        Screen::SignOut { doing } => sign_out(*doing, i18n, lang),
+        Screen::Download { name, state } => download(name, state, i18n, lang),
     };
     format!(
         "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\">\
@@ -396,18 +454,18 @@ mod tests {
             Problem::Refused(Refusal::Insecure),
             Problem::Refused(Refusal::Ticket),
             Problem::Refused(Refusal::Invitation),
-            Problem::Unreachable {
-                url: url(),
-                reason: reason(),
-            },
             Problem::Untrusted { url: url() },
             Problem::Server {
                 url: url(),
                 reason: reason(),
             },
-            Problem::Revoked,
+            Problem::ShellOff,
+            Problem::revoked(&url()),
             Problem::Denied,
             Problem::Expired,
+            Problem::SignedOut(SignedOut::Unlisted),
+            Problem::SignedOut(SignedOut::Untold(reason())),
+            Problem::Forget { reason: reason() },
             Problem::Vault { reason: reason() },
         ]
         .into_iter()
@@ -417,6 +475,19 @@ mod tests {
         })
         .collect();
         screens.push(Screen::Connecting { url: url() });
+        screens.extend([false, true].map(|doing| Screen::SignOut { doing }));
+        screens.extend(
+            [
+                Download::Running,
+                Download::Here { unopened: false },
+                Download::Here { unopened: true },
+                Download::Failed { message: reason() },
+            ]
+            .map(|state| Screen::Download {
+                name: "film.mkv".into(),
+                state,
+            }),
+        );
         screens.push(Screen::Approval {
             user_code: "ABCD-EFGH".into(),
             verification_uri: url(),
@@ -557,7 +628,10 @@ mod tests {
             Problem::client(url, &ClientError::Unreachable(reason))
         };
         for why in ["NotValidForName", "BadSignature"] {
-            assert!(matches!(failed(why), Problem::Unreachable { .. }), "{why}");
+            let Problem::Failed(failure) = failed(why) else {
+                panic!("{why}")
+            };
+            assert_eq!(failure.code(), "P-NET-000");
         }
         let problem = failed("UnknownIssuer");
         assert_eq!(problem, Problem::Untrusted { url: url.into() });
@@ -596,6 +670,73 @@ mod tests {
         };
         let page = render(&screen(hostile), &i18n, Lang::En);
         assert!(!page.contains("<script>alert") && !page.contains("href="));
+    }
+
+    /// The page of a kind of failure is `paapeos_desktop::failure`'s, tested
+    /// there: here, that this client's problems are drawn with it.
+    #[test]
+    fn a_failure_says_what_to_do_and_its_code_in_every_language() {
+        let i18n = I18n::load().unwrap();
+        let url = "https://paapeos.example.org/";
+        let status = |status| ClientError::Status {
+            status,
+            message: "it is off".into(),
+        };
+        for (error, slug, code) in [
+            (
+                ClientError::Unreachable("refused".into()),
+                "unreachable",
+                "P-NET-000",
+            ),
+            (ClientError::Timeout("late".into()), "slow", "P-SLO-000"),
+            (
+                ClientError::Unauthorized("no".into()),
+                "sign_in",
+                "P-SIG-401",
+            ),
+            (ClientError::Forbidden("no".into()), "refused", "P-REF-403"),
+            (ClientError::NotFound("no".into()), "missing", "P-MIS-404"),
+            (status(502), "unreachable", "P-NET-502"),
+            (status(418), "unreadable", "P-ANS-418"),
+            (status(500), "inside", "P-APP-500"),
+        ] {
+            let screen = Screen::Address {
+                value: url.into(),
+                problem: Some(Problem::client(url, &error)),
+            };
+            for lang in Lang::ALL {
+                let page = render(&screen, &i18n, lang);
+                for part in ["title", "text"] {
+                    let key = format!("failure.{slug}.{part}");
+                    let text = escape(i18n.t(lang, &key));
+                    assert!(page.contains(&text), "{lang:?} {slug}: {page}");
+                }
+                assert!(page.contains(code), "{page}");
+                assert!(page.contains("data-send=\"retry\""));
+                assert!(page.contains("data-send=\"change_address\""));
+                assert!(!page.contains("<form"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_house_without_the_shell_is_told_what_to_do_about_it() {
+        let i18n = I18n::load().unwrap();
+        let screen = Screen::Address {
+            value: "https://paapeos.example.org/".into(),
+            problem: Some(Problem::ShellOff),
+        };
+        for lang in Lang::ALL {
+            let page = render(&screen, &i18n, lang);
+            assert!(page.contains("shell = true"), "{page}");
+            assert!(page.contains("[server]"), "{page}");
+            assert!(page.contains("data-send=\"retry\""));
+            assert!(page.contains("data-send=\"change_address\""));
+            // Nothing to type: the address is right.
+            assert!(!page.contains("<form"));
+        }
+        let page = render(&screen, &i18n, Lang::En);
+        assert!(page.contains(">Try again<") && page.contains(">Use another server<"));
     }
 
     #[test]

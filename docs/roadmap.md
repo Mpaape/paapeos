@@ -89,19 +89,15 @@ Not promises; the order the work makes sense in. What has shipped is in
 1. **Try `opnsense`, `plex` and `tailscale` against live products.** They
    need a virtual machine or an account
    ([what was tried](reference/adapters.md#tried-against-live-products)).
-2. **The pool, further.** Sending input bundles from the server, files a
-   task keeps after it ends, and more runners (virtual machines).
-3. **Certificates and reach, further.** Observing Caddy, Traefik
-   and tunnel daemons outside a cluster; applying a reach to a reverse
-   proxy's own allow-list; a profile for iPhone signed by the house.
-4. **More adapters behind the existing ports.** Uptime Kuma (checks), plain
+2. **The pool, further.** Virtual machines on Windows, and GPUs in them.
+3. **More adapters behind the existing ports.** Uptime Kuma (checks), plain
    node lists without Kubernetes, Proxmox and libvirt (virtual machines),
    Jellyfin (media), TrueNAS.
-5. **Native clients** (Android) in Rust, on top of
+4. **Native clients** (Android) in Rust, on top of
    `/api/v1/` and the block contract; the desktop and Android TV ones are
    in place. Next for the desktop: the shell's preferences of the person who
    approved it rather than its own, and notifications of the system.
-6. **paapeOS on Samsung TVs** (Tizen). One app installed
+5. **paapeOS on Samsung TVs** (Tizen). One app installed
    once, from which the household opens everything it watches:
    - **Its own media plays inside the app.** Libraries, what is being
      watched, requests and photos come from the services paapeOS already
@@ -130,10 +126,10 @@ Not promises; the order the work makes sense in. What has shipped is in
    long an installation made in developer mode lasts, and the installed
    app against a deployed server with a real library. The Android TV client
    (above) shares everything but the player and the packaging.
-7. **Updates, further.** Applying a machine's security packages through
-   its agent (one machine at a time, never two control planes together,
-   draining first), a snapshot adapter (CSI volume snapshots) so stateful
-   items can be updated alone, SBOM attestations and
-   language packages inside images, release notes from the images'
-   source, and more updaters (Docker Compose). paapeOS's own new
-   releases are already seen through `[updates] self_image`.
+6. **Updates, further.** SBOM attestations, and release notes from the
+   images' source.
+7. **Modules as data.** A module is a neutral API, and the open program
+   behind it can be changed, and later installed, without a release: what
+   each module has today and what is missing is in
+   [the map of the modules](explanation/modules.md)
+   ([ADR 66](adr/0066-modules-are-neutral-apis.md)).

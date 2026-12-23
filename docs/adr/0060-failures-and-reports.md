@@ -63,6 +63,27 @@ is kept beyond what the server's request log holds. The address of a new issue
 is written by the server and opened only by the operator's browser; it holds no
 note.
 
+**The clients of a computer and a phone** share one mapping from an error of
+the HTTP client to a kind, in `paapeos-client`. The desktop and the phone draw
+the same page from it before the shell opens. There only the server itself is
+asked, so a `502` or `503` comes from what stands in front of it and counts as
+`unreachable`. The proxy that draws the shell in those two applications marks
+the answer it makes when the server gave none, so that the shell says the same.
+The terminal quotes a server that explains a refusal in its own words, and
+otherwise says the same sentences, with its own on what to do, since a command
+does not try again by itself.
+
+**A program that ends by itself** leaves a report of its own, with
+`ended`: the file and line of paapeOS's source, from the crate's folder on. A
+panic hook writes it, with the version, the system, the time and the last ten
+places, in a buffer of fixed size, and then lets the usual message through. The
+panic's message is never kept: it may hold a title or an address. Its code is
+the kind `inside` with no status (`D-APP-000`), which nothing else has. The
+next start offers it; declining deletes it. A report the server did not answer
+is kept and offered in the same way, one for each application. The terminal
+keeps its last failure too, since a command has no page to report from, and
+sends it only through `paapeos report`.
+
 ## Consequences
 
 - A new kind, or a status that changes kind, is one change in the core.
@@ -71,9 +92,12 @@ note.
   is why the report is shown before it is sent.
 - A browser that never reached the server has no sentences yet, and shows the
   shell's one line until it does.
-- The shell and the television send reports. The desktop, the phone and the
-  terminal keep their own messages for now, and a panic is not yet kept for
-  the next start to offer as a report.
+- This decision comes with the model, the routes, the shell's report and the
+  operators' page; the television's screen, the pages of the desktop and the
+  phone, the terminal's messages and the reports of panics came after it.
+- A crash that is not a panic of Rust (the system's web view, a signal, the
+  system ending the application for memory) leaves nothing. Nor does a panic
+  that stops a task in the background while the program goes on.
 - Two applications that see the same failure have codes with different first
   letters, so they are two lines, one for each application.
 
@@ -85,5 +109,9 @@ note.
   server, and there is none when the server is off.
 - **A crash-reporting service.** It would send what happens in a house
   outside it.
+- **`human-panic`** for programs that end by themselves: it writes the panic's
+  message and a backtrace to the system's temporary folder, in place of the
+  usual message, and offers nothing at the next start. Crates that write a dump
+  of the memory (`minidumper`) keep far more than a report may hold.
 - **Refusing a report that holds something private**, in place of cleaning
   it: the person would lose the report and not know why.

@@ -61,7 +61,11 @@ API, is answered by the program, which forwards it to the server with
   on the shell's context could otherwise send requests the program would
   forward with the credential;
 - bodies are bounded both ways (64 MiB), and messages name an address by
-  its origin only, since a path or a query can carry a secret.
+  its origin only, since a path or a query can carry a secret;
+- it forwards a `Range` (and its `If-Range`) bounded to 8 MiB, giving an
+  open one an end, and refuses a part that is not the one asked for. The
+  engine asks for the next part by itself, so a film of any size plays
+  while one piece at most is held.
 
 The shell has one private webview profile per server address, under the
 user's local data directory. When the window changes server it clears
@@ -124,6 +128,17 @@ sign-in, paapeOS's own included. paapeOS never asks for a password or a
 token in a window, only for an approval on another device, and the how-to
 says so. Windows and browser tabs open at a bounded pace (five in ten
 seconds), counted separately for the shell and service windows.
+
+**What the shell asks of the program itself.** For a bearer credential the
+server draws, in place of the form that ends a browser's session, two links
+to fixed paths, `/shell/client/sign-out` and `/shell/client/server`. The
+server serves nothing there: the clients answer them, on the desktop and on
+the phone, and never forward them. An address of one of the server's
+downloads is not left to the engine either, since the engines differ in what
+they do with an attachment a program answers, and the proxy's bound would cut
+a large one: the program fetches the file itself, straight to the disk, under
+a cleaned name that never replaces a file. A redirect of a download is not
+followed. A service's window can ask for none of these.
 
 **The window is remembered.** Its size, position, maximised and full-screen
 state are kept in `desktop.toml` next to the configuration file of the

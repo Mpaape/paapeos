@@ -2691,6 +2691,7 @@ mod tests {
                         kind: "show".to_string(),
                     }],
                     error: None,
+                    plays_here: true,
                 }),
             }],
             downloads: Vec::new(),

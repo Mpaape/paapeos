@@ -295,6 +295,25 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("settings", "shell.settings"),
         ("call_hint", "action.confirm_call_hint"),
         ("call_yes", "action.confirm_call_yes"),
+        ("read_at", "shell.read_at"),
+        ("read_failed", "shell.read_failed"),
+        ("notice", "shell.notice"),
+        ("notify_how", "shell.notify_how"),
+        ("today", "shell.today"),
+        ("yesterday", "shell.yesterday"),
+        ("task_finished", "shell.task_finished"),
+        ("task_failed", "shell.task_failed"),
+        ("task_ended", "shell.task_ended"),
+        ("secret_once", "shell.secret.once"),
+        ("secret_once_hint", "shell.secret.once_hint"),
+        ("secret_done", "shell.secret.done"),
+        ("secret_here", "shell.secret.here"),
+        ("secret_copy", "shell.secret.copy"),
+        ("secret_show", "shell.secret.show"),
+        ("secret_hide", "shell.secret.hide"),
+        ("secret_leave", "shell.secret.leave"),
+        ("secret_stay", "shell.secret.stay"),
+        ("secret_go", "shell.secret.go"),
     ] {
         texts.insert(name.to_string(), serde_json::Value::String(tx.t(key)));
     }
@@ -309,6 +328,41 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
             "resume": ask("action.confirm_resume", "action.confirm_resume_hint", "action.confirm_resume_yes"),
         }),
     );
+    // What a network action does, in the words the classic page asks with.
+    texts.insert(
+        "net".into(),
+        json!({
+            "pause_filtering": tx.t("network.ask_pause"),
+            "resume_filtering": tx.t("network.ask_resume"),
+            "remove_record": tx.t("network.ask_remove_record"),
+            "unlist_name": tx.t("network.ask_unlist"),
+            "revoke_peer": tx.t("network.ask_revoke"),
+            "other": tx.t("network.ask_other"),
+            "hint": tx.t("network.confirm_hint"),
+            "yes": tx.t("network.confirm_yes"),
+        }),
+    );
+    let states: serde_json::Map<_, _> = [
+        "queued",
+        "reserved",
+        "dispatched",
+        "running",
+        "uncertain",
+        "cancelling",
+        "attempt_uncertain",
+        "succeeded",
+        "failed",
+        "attempts_exhausted",
+        "cancelled",
+        "cancel_uncertain",
+    ]
+    .into_iter()
+    .map(|state| {
+        let word = tx.t(&format!("cli.task_state.{state}"));
+        (state.to_string(), serde_json::Value::String(word))
+    })
+    .collect();
+    texts.insert("task_states".into(), serde_json::Value::Object(states));
     let mut pairs = serde_json::Map::new();
     for pair in [
         "text",
@@ -536,6 +590,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                                     button role="menuitem" type="submit" { span { (tx.t("shell.sign_out")) } (line("out")) }
                                 }
                             }
+                            @for (path, key, icon) in client_links(input) {
+                                a role="menuitem" href=(path) { span { (tx.t(key)) } (line(icon)) }
+                            }
                         }
                     }
                     template id="action-icons" {
@@ -546,6 +603,20 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
             }
         }
     }
+}
+
+/// The links a client with a credential of its own answers itself, in place of
+/// the form that ends a browser's session: signing the device out and using
+/// another server. Nothing is served at their paths, which are those of
+/// `paapeos_desktop::links`, and a browser never sees them.
+fn client_links(input: &PageInput<'_>) -> Vec<(&'static str, &'static str, &'static str)> {
+    if !input.bearer {
+        return Vec::new();
+    }
+    vec![
+        ("/shell/client/sign-out", "shell.client.sign_out", "out"),
+        ("/shell/client/server", "shell.client.server", "arrow"),
+    ]
 }
 
 /// The section a module's data shows in, by name.
@@ -843,6 +914,9 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                                     input type="hidden" name="csrf" value=(csrf);
                                     button class="btn" type="submit" { (tx.t("shell.sign_out")) }
                                 }
+                            }
+                            @for (path, key, _) in client_links(input) {
+                                a class="btn" href=(path) { (tx.t(key)) }
                             }
                         }
                     }

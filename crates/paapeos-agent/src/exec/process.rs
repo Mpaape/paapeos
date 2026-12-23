@@ -89,6 +89,7 @@ impl Executor for ProcessExecutor {
                 cwd,
             },
             stop: None,
+            console: None,
         })
     }
 }

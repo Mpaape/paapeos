@@ -437,6 +437,13 @@ url = "https://vault.example.internal"
 # key_name = "paapeos"
 # directory = "https://acme-v02.api.letsencrypt.org/directory"   # default: staging
 
+# The profile that makes an iPhone, iPad or Mac trust the house, signed with a
+# certificate (ADR 55): both files, or neither and it is served unsigned. One
+# from a public authority lets the device show it as verified; prefer RSA.
+# [exposure]
+# profile_certificate = "/etc/paapeos/profile/fullchain.pem"   # the chain after it
+# profile_key = "/etc/paapeos/profile/privkey.pem"
+
 # Video links open in NewPipe on the person's own Android device (ADR 54).
 # The server reads nothing: the entry tells the clients, and needs no address.
 # [[services]]
@@ -601,6 +608,7 @@ commands = ["cargo", "make"]
 max_cpu_millis = 8000            # 8 processors
 max_memory_bytes = 17179869184   # 16 GiB
 machine_labels = { trust = "builds" }
+# vm_images = ["sha256:0000000000000000000000000000000000000000000000000000000000000000"]   # virtual machines, by their image's digest
 # allowed_labels = ["zone", "self.tool.cargo"]   # labels its tasks may choose machines by
 # phones = "allowed"                              # "never" (the default), "allowed" or "only"
 
@@ -739,6 +747,13 @@ machine_labels = { trust = "builds" }
 # service = "cluster"
 # namespaces = ["web", "media"]
 # token_file = "/run/secrets/paapeos-updater-token"
+# snapshots = true                 # snapshot the claims of what keeps data, first
+# snapshot_class = "csi-class"     # the VolumeSnapshotClass; the cluster's default when not set
+# [[updates.compose]]              # a Compose project changed in its own files
+# service = "nas"                  # a [[services]] entry of adapter docker
+# project = "shop"
+# files = ["/srv/shop/compose.yaml"]
+# engine = "unix:///var/run/docker.sock" # when the service's address is read-only
 # [[updates.managed]]
 # pattern = "image:cluster/web/*"
 # forge = "forge"

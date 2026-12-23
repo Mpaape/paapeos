@@ -116,8 +116,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/schema` | `paapeos schema` | Gap | a reference, not a state |
 | `GET` | `/api/v1/docs` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
 | `GET` | `/api/v1/docs/{slug}` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
-| `GET` | `/api/v1/failures` | — | Gap | the words a graphical client shows for a failure; the terminal keeps its own messages |
-| `POST` | `/api/v1/reports` | — | Gap | sent by the application that failed, after the person saw what it holds |
+| `GET` | `/api/v1/failures` | — | Gap | the words a client shows for a failure; the terminal carries the same ones |
+| `POST` | `/api/v1/reports` | `paapeos report` | Gap | the interface keeps what failed; the command shows it and sends it |
 | `GET` | `/api/v1/reports` | `paapeos settings open` | TUI | tab **settings**: the Reports part |
 | `POST` | `/api/v1/reports/{key}/solved` | `paapeos actions run` | Gap | the settings tab only shows; the command runs the action |
 | `GET` | `/api/v1/whoami` | `paapeos whoami` | TUI | header |
@@ -186,6 +186,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/notifications/subscriptions` | `paapeos notifications subscriptions` | Gap | a person's own list, with the command |
 | `PUT` | `/api/v1/notifications/subscriptions` | `paapeos notifications subscribe` | Gap | a person's own list, with the command |
 | `POST` | `/api/v1/ui/open` | `paapeos open` | TUI | Enter on a conversation, a deck, a library of films or a title (a task opens from the Pool tab; other places with paapeos open) |
+| `POST` | `/api/v1/qr` | `paapeos command` | Gap | a terminal shows the text of a secret; it has no picture to draw |
 | `POST` | `/api/v1/commands` | `paapeos command` | Gap | the terminal interface runs the restart with its own dialog; any other command of a screen runs with paapeos command |
 | `GET` | `/api/v1/network/filters/{id}` | `paapeos net filter` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
 | `GET` | `/api/v1/network/firewalls/{id}` | `paapeos net firewall` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |

@@ -230,6 +230,9 @@ fn routes_over(shared: Shared) -> Router {
                 guard(state.clone(), access, kind, members, request, next)
             },
         ));
+        if kind == Kind::Page {
+            handler = handler.route_layer(middleware::from_fn(remember_page));
+        }
         if let Some(deprecation) = route.deprecated {
             handler =
                 handler.route_layer(middleware::from_fn(move |request: Request, next: Next| {
@@ -245,7 +248,8 @@ fn routes_over(shared: Shared) -> Router {
 
 /// A router whose state is replaced while it serves: settings applied live
 /// (ADR 30). Requests already running finish on the state they started
-/// with, but for streams of media, which end.
+/// with, but for streams of media, which end when the change concerns them
+/// (ADR 49).
 #[derive(Clone)]
 pub struct Live {
     current: Arc<std::sync::RwLock<Router>>,
@@ -254,13 +258,17 @@ pub struct Live {
 impl Live {
     /// Serves `state` from now on.
     pub fn replace(&self, state: AppState) {
-        let (service, playing) = (state.service.root(), state.auth.media_playback.clone());
+        let (service, config) = (state.service.root(), state.config.clone());
+        let auth = state.auth.clone();
         let next = router(state);
-        if let Ok(mut current) = self.current.write() {
-            *current = next;
-        }
-        // After the switch, so that nothing the old state gives is left.
-        playing.keep_only(&service);
+        let mut current = self
+            .current
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *current = next;
+        // Before the new state answers anything: a film it goes on with is
+        // already its own, and one it does not is over.
+        auth.media_playback.hand_over(&service, &config, &auth);
     }
 }
 
@@ -632,6 +640,18 @@ pub(crate) fn landing(state: &AppState, principal: Principal, next: &str) -> Str
         ..Caller::nobody(state.auth.mode())
     };
     home_of(state, &caller)
+}
+
+/// Keeps the page's address while it is drawn: a form on it comes back
+/// there, and what a command left to say is said on it.
+async fn remember_page(request: Request, next: Next) -> Response {
+    let asked = views::Asked::of(
+        request
+            .uri()
+            .path_and_query()
+            .map_or("/", |path| path.as_str()),
+    );
+    views::ASKED.scope(asked, next.run(request)).await
 }
 
 /// Applies one route's access rule to the caller `identify` found. A

@@ -1195,21 +1195,23 @@ impl Service {
 
     /// The last `limit` audited actions, newest first.
     pub async fn audit(&self, limit: usize) -> Section<Vec<AuditEvent>> {
-        self.audit_query(&paapeos_core::model::AuditFilter::default(), limit)
-            .await
+        let all = paapeos_core::model::AuditFilter::default();
+        self.audit_query(&all, limit, |event| event).await
     }
 
-    /// The newest `limit` events `filter` lets through, newest first
-    /// (see [`audit::query`]).
-    pub async fn audit_query(
+    /// The newest `limit` events `filter` lets through, newest first, each
+    /// as `told` tells it (see [`audit::query`]). A front end asks
+    /// [`audit_for`](Self::audit_for), which knows who reads.
+    pub(crate) async fn audit_query(
         &self,
         filter: &paapeos_core::model::AuditFilter,
         limit: usize,
+        told: impl Fn(AuditEvent) -> AuditEvent,
     ) -> Section<Vec<AuditEvent>> {
         section(
             self.audit_log
                 .as_ref()
-                .map(|log| audit::query(log.as_ref(), filter, limit)),
+                .map(|log| audit::query(log.as_ref(), filter, limit, told)),
             self.limit,
         )
         .await
@@ -2148,6 +2150,7 @@ impl Service {
                         name: provider.name(),
                         libraries: libraries.await.ok()?.ok()?,
                         error: None,
+                        plays_here: provider.plays_here(),
                     })
                 },
             );

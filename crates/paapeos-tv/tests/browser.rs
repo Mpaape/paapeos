@@ -36,6 +36,8 @@ type Posted = Arc<Mutex<Vec<String>>>;
 enum Media {
     /// The flat catalogue an older server has.
     Flat,
+    /// The same, whose source plays only in its own application.
+    FlatElsewhere,
     /// An older server with more libraries than the bar has room for, which
     /// has games and follows requests too.
     Libraries,
@@ -280,6 +282,10 @@ fn answer(
                 "id": "source-a", "name": "Media source", "libraries": libraries});
             Some(serde_json::json!({ "sources": [source] }).to_string())
         }
+        "/api/v1/media/catalog" if media == Media::FlatElsewhere => Some(
+            r#"{"sources":[{"id":"source-a","name":"Media source","plays_here":false,"libraries":[{"id":"library-a","title":"Films","kind":"movie"}]}]}"#
+                .to_owned(),
+        ),
         "/api/v1/media/catalog" => Some(
             r#"{"sources":[{"id":"source-a","name":"Media source","libraries":[{"id":"library-a","title":"Films","kind":"movie"}]}]}"#
                 .to_owned(),
@@ -2304,5 +2310,62 @@ fn handing_over(browser: &mut Browser, page: &str, server: &str, posted: &Posted
         )
     });
     assert!(!absent.contains("playing here"), "{absent}");
+    assert_eq!(posted.lock().expect("what was posted").len(), asked);
+}
+
+/// A server that says paapeOS cannot play a source's titles: whatever keeps
+/// the application from taking the film, "Play here" is not offered.
+#[test]
+fn a_source_that_plays_only_in_its_application_offers_no_play_here() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, posted) = serve(PathBuf::from(&dist), Media::FlatElsewhere);
+    let page = format!("http://127.0.0.1:{port}/index.html");
+    let server = format!("http://127.0.0.1:{port}");
+    let mut browser = Browser::start(&chromium, "elsewhere");
+
+    // A browser has no application.
+    to_the_first_film(&mut browser, &format!("{page}?server={server}"));
+    browser.press(ENTER);
+    // The house is at no secure address either, but that is not why.
+    let told = browser.wait_for("where the film plays", |document| {
+        document.contains(
+            "This plays only in Media source, which this television does not have. \
+             Watch it on a phone or a computer.",
+        )
+    });
+    assert!(!told.contains(INSECURE), "{told}");
+    assert!(told.contains("Play</h3>"), "on its details: {told}");
+
+    // A television: the application takes it, and comes back to Return alone.
+    browser.call("Page.enable", serde_json::json!({}));
+    browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        serde_json::json!({"source": TELEVISION}),
+    );
+    to_the_first_film(&mut browser, &format!("{page}?server={server}"));
+    browser.press(ENTER);
+    let opened = browser.wait_for("the application opened", |document| {
+        document.contains("Films app opened")
+    });
+    assert!(!opened.contains("Play here"), "{opened}");
+    browser.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+    let playing = browser.wait_for("what happened", |document| {
+        document.contains("<h1>It is playing in Films app.</h1>")
+    });
+    assert!(!playing.contains("Play here"), "{playing}");
+
+    // Not installed there: said, and nothing is asked or played.
+    let asked = posted.lock().expect("what was posted").len();
+    to_the_first_film(&mut browser, &format!("{page}?server={server}&absent=1"));
+    browser.press(ENTER);
+    let absent = browser.wait_for("why not, and where", |document| {
+        document.contains(
+            "Media source is not installed on this television. \
+             Install it from the television's store to watch.",
+        )
+    });
+    assert!(absent.contains("Play</h3>"), "on its details: {absent}");
     assert_eq!(posted.lock().expect("what was posted").len(), asked);
 }

@@ -4,9 +4,9 @@
 //!
 //! It finds the newer image and the exploited vulnerability it fixes by
 //! reading the images' layers; applies it pinned to a digest; puts back
-//! what got worse and stops; refuses to start in an unhealthy lab and on a
-//! stateful item without a snapshot; and finishes a run a killed server
-//! left in the middle. A real agent has its machine's security packages
+//! what got worse and stops; refuses to start in an unhealthy lab; changes a
+//! stateful item only once every claim of it has a ready snapshot; and
+//! finishes a run a killed server left in the middle. A real agent has its machine's security packages
 //! installed by root's helper, over a package manager the test plays.
 //! An app of an index somebody else publishes, served by the test, is
 //! installed, told of, refused when its bytes are not the ones listed, and
@@ -133,6 +133,12 @@ struct World {
     /// Whether the unrelated workload `other` is ready.
     other_ready: Mutex<bool>,
     patches: Mutex<Vec<(String, Value)>>,
+    /// The `VolumeSnapshot`s of the cluster, by name.
+    snapshots: Mutex<BTreeMap<String, Value>>,
+    /// Whether the snapshot controller makes them ready.
+    snapshots_ready: Mutex<bool>,
+    /// The claims snapshotted and the workloads patched, in order.
+    changes: Mutex<Vec<String>>,
     tokens_issued: Mutex<u32>,
     osv_queries: Mutex<u32>,
 }
@@ -150,6 +156,9 @@ impl World {
             behaviour: Mutex::new(BTreeMap::new()),
             other_ready: Mutex::new(true),
             patches: Mutex::new(Vec::new()),
+            snapshots: Mutex::new(BTreeMap::new()),
+            snapshots_ready: Mutex::new(true),
+            changes: Mutex::new(Vec::new()),
             tokens_issued: Mutex::new(0),
             osv_queries: Mutex::new(0),
         })
@@ -448,11 +457,73 @@ async fn patch(
         .lock()
         .unwrap()
         .push((format!("{namespace}/{resource}/{name}"), body));
+    world.changes.lock().unwrap().push(format!("patch {name}"));
     world.declared.lock().unwrap().insert(name.clone(), image);
     match workload(&world, &resource, &name) {
         Some(value) => Json(value).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+async fn claim(Path((namespace, name)): Path<(String, String)>) -> Response {
+    if namespace == "web" && ["data-db-0", "data-db-1"].contains(&name.as_str()) {
+        Json(json!({"metadata": {"namespace": namespace, "name": name}})).into_response()
+    } else {
+        StatusCode::NOT_FOUND.into_response()
+    }
+}
+
+async fn take_snapshot(
+    State(world): State<Arc<World>>,
+    headers: HeaderMap,
+    Json(mut body): Json<Value>,
+) -> Response {
+    assert_eq!(
+        headers.get("authorization").and_then(|v| v.to_str().ok()),
+        Some("Bearer the-updater-token")
+    );
+    let claim = body["spec"]["source"]["persistentVolumeClaimName"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut snapshots = world.snapshots.lock().unwrap();
+    let name = format!(
+        "{}{}",
+        body["metadata"]["generateName"].as_str().unwrap(),
+        snapshots.len()
+    );
+    body["metadata"]["name"] = json!(name);
+    snapshots.insert(name, body.clone());
+    world
+        .changes
+        .lock()
+        .unwrap()
+        .push(format!("snapshot {claim}"));
+    (StatusCode::CREATED, Json(body)).into_response()
+}
+
+async fn snapshot_list(State(world): State<Arc<World>>) -> Json<Value> {
+    let items: Vec<Value> = world.snapshots.lock().unwrap().values().cloned().collect();
+    Json(json!({"items": items, "metadata": {}}))
+}
+
+async fn snapshot_one(
+    State(world): State<Arc<World>>,
+    Path((_, name)): Path<(String, String)>,
+) -> Response {
+    let Some(mut found) = world.snapshots.lock().unwrap().get(&name).cloned() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    found["status"] = json!({"readyToUse": *world.snapshots_ready.lock().unwrap()});
+    Json(found).into_response()
+}
+
+async fn delete_snapshot(
+    State(world): State<Arc<World>>,
+    Path((_, name)): Path<(String, String)>,
+) -> Json<Value> {
+    world.snapshots.lock().unwrap().remove(&name);
+    Json(json!({}))
 }
 
 async fn fake(world: Arc<World>) -> u16 {
@@ -470,6 +541,18 @@ async fn fake(world: Arc<World>) -> u16 {
         .route(
             "/apis/apps/v1/namespaces/{namespace}/{resource}/{name}",
             get(one).patch(patch),
+        )
+        .route(
+            "/api/v1/namespaces/{namespace}/persistentvolumeclaims/{name}",
+            get(claim),
+        )
+        .route(
+            "/apis/snapshot.storage.k8s.io/v1/namespaces/{namespace}/volumesnapshots",
+            get(snapshot_list).post(take_snapshot),
+        )
+        .route(
+            "/apis/snapshot.storage.k8s.io/v1/namespaces/{namespace}/volumesnapshots/{name}",
+            get(snapshot_one).delete(delete_snapshot),
         )
         .with_state(world.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -660,7 +743,8 @@ async fn the_navigation_leads_to_updates_and_looking_now_comes_back(lab: &Lab) {
         matches!(
             ran.answer,
             CommandAnswer::Done {
-                target: Target::Updates
+                target: Target::Updates,
+                ..
             }
         ),
         "{ran:?}"
@@ -859,7 +943,7 @@ async fn an_update_is_applied_pinned_and_a_bad_one_is_put_back() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_unhealthy_lab_and_a_stateful_item_without_a_snapshot_are_refused() {
+async fn an_unhealthy_lab_is_refused_and_a_stateful_item_waits_for_its_snapshots() {
     let world = World::new();
     let secrets = TempDir::new("updates-refuse-secrets");
     let lab = lab("updates-refuse", &world, &secrets, true).await;
@@ -873,17 +957,41 @@ async fn an_unhealthy_lab_and_a_stateful_item_without_a_snapshot_are_refused() {
     assert_eq!(run.state, RunState::Skipped, "{run:?}");
     assert!(run.detail.unwrap().contains("not healthy"));
     *world.other_ready.lock().unwrap() = true;
-    // The database keeps data and nothing can snapshot it.
+    // The database keeps data, and its snapshots never become ready: after
+    // `health_minutes` the run fails, with nothing changed or left behind.
+    *world.snapshots_ready.lock().unwrap() = false;
     act(&lab, "updates_apply", json!({"item": DB}))
         .await
         .unwrap();
     let run = last_run(&lab, DB).await;
-    assert_eq!(run.state, RunState::Skipped, "{run:?}");
-    assert!(run.detail.unwrap().contains("snapshot"));
+    assert_eq!(run.state, RunState::Failed, "{run:?}");
+    let detail = run.detail.unwrap();
+    assert!(detail.contains("claim data-db-0"), "{detail}");
     assert!(
         world.patches.lock().unwrap().is_empty(),
         "nothing was changed"
     );
+    assert!(world.snapshots.lock().unwrap().is_empty());
+    assert!(lab.viewer.updates().await.unwrap().stopped.is_none());
+    // Once they do, every claim has one before the image changes.
+    *world.snapshots_ready.lock().unwrap() = true;
+    world.changes.lock().unwrap().clear();
+    act(&lab, "updates_apply", json!({"item": DB}))
+        .await
+        .unwrap();
+    let run = last_run(&lab, DB).await;
+    assert_eq!(
+        run.state,
+        RunState::Succeeded,
+        "{run:?}\n{}",
+        lab.server_log()
+    );
+    assert_eq!(
+        *world.changes.lock().unwrap(),
+        ["snapshot data-db-0", "snapshot data-db-1", "patch db"]
+    );
+    let taken: Vec<String> = world.snapshots.lock().unwrap().keys().cloned().collect();
+    assert_eq!(run.snapshot.unwrap(), taken.join(", "));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

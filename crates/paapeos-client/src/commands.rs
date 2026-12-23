@@ -88,7 +88,7 @@ impl Client {
     /// let client = Client::new(ClientConfig::new("http://192.0.2.10:8080")?.with_token("pe_..."))?;
     /// let ran = client.run_command(&Command::CreateEnrolment, &BTreeMap::new()).await?;
     /// match ran.answer {
-    ///     CommandAnswer::Done { target } => println!("go to {target:?}"),
+    ///     CommandAnswer::Done { target, .. } => println!("go to {target:?}"),
     ///     CommandAnswer::Screen { screen } => println!("draw {} blocks", screen.blocks.len()),
     ///     _ => println!("show the current screen again"),
     /// }

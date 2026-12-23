@@ -69,6 +69,9 @@ pub struct ReportGroup {
     pub versions: Vec<String>,
     /// The systems they run on.
     pub systems: Vec<String>,
+    /// Where in their source the applications ended by themselves, when that
+    /// is what happened: `paapeos-desktop/src/app.rs:120`.
+    pub ended: Vec<String>,
     /// What people wrote, the newest first, at most five.
     pub notes: Vec<String>,
     /// Whether an operator marked it solved, with nothing newer since.
@@ -149,6 +152,7 @@ fn within_bounds(report: &Report) -> Result<(), ReportError> {
     if fields
         .into_iter()
         .chain(&report.steps)
+        .chain(&report.ended)
         .any(|field| field.len() > FIELD_MAX)
     {
         return Err(ReportError::Invalid(
@@ -236,7 +240,7 @@ fn issue(tx: &Texts<'_>, group: &ReportGroup) -> String {
         }
         named
     };
-    let body = format!(
+    let mut body = format!(
         "- Code: {}\n- Application: {}\n- Place: {}\n- Versions: {}\n- Systems: {}\n- Reports: {}\n",
         group.code,
         serde_json::to_value(group.client)
@@ -249,6 +253,9 @@ fn issue(tx: &Texts<'_>, group: &ReportGroup) -> String {
         named(&group.systems),
         group.count,
     );
+    if !group.ended.is_empty() {
+        body.push_str(&format!("- Ended by itself at: {}\n", named(&group.ended)));
+    }
     format!(
         "{}/issues/new?title={}&body={}",
         env!("CARGO_PKG_REPOSITORY"),
@@ -435,6 +442,12 @@ impl Service {
                     last: time::rfc3339(last / 1000),
                     versions: unique(|report| &report.version),
                     systems: unique(|report| &report.system),
+                    ended: reports
+                        .iter()
+                        .filter_map(|(.., report)| report.ended.clone())
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect(),
                     notes: reports
                         .iter()
                         .filter_map(|(.., report)| report.note.clone())

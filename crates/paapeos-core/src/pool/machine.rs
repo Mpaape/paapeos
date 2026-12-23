@@ -302,12 +302,15 @@ pub struct Gpu {
 /// # Examples
 ///
 /// ```
-/// use paapeos_core::pool::{ContainerSpec, ProcessSpec, RunnerKind, TaskSpec};
+/// use paapeos_core::pool::{ContainerSpec, ProcessSpec, RunnerKind, TaskSpec, VmSpec};
 ///
 /// let build = TaskSpec::Process(ProcessSpec::new("cargo"));
 /// let web = TaskSpec::Container(ContainerSpec::new("registry.example.org/web:1"));
 /// assert!(RunnerKind::Process.runs(&build) && !RunnerKind::Process.runs(&web));
 /// assert!(RunnerKind::Container.runs(&web) && RunnerKind::Cluster.runs(&web));
+/// let image = format!("sha256:{}", "a".repeat(64)).parse().unwrap();
+/// let vm = TaskSpec::VirtualMachine(VmSpec::new(image, "make"));
+/// assert!(RunnerKind::VirtualMachine.runs(&vm) && !RunnerKind::Process.runs(&vm));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -322,6 +325,10 @@ pub enum RunnerKind {
     /// through a [`TaskRunner`](crate::ports::TaskRunner) adapter; the
     /// machine is the node.
     Cluster,
+    /// The agent on the machine starts a virtual machine for the task, and
+    /// throws it away afterwards.
+    #[serde(rename = "vm")]
+    VirtualMachine,
     /// A runner this build does not know, sent by a newer agent or server.
     /// It runs nothing, and a registration that announces it is refused.
     #[serde(other)]
@@ -330,10 +337,11 @@ pub enum RunnerKind {
 
 impl RunnerKind {
     /// Every known runner, in a stable order.
-    pub const ALL: [RunnerKind; 3] = [
+    pub const ALL: [RunnerKind; 4] = [
         RunnerKind::Process,
         RunnerKind::Container,
         RunnerKind::Cluster,
+        RunnerKind::VirtualMachine,
     ];
 
     /// The runner's name in the API.
@@ -343,6 +351,7 @@ impl RunnerKind {
             RunnerKind::Process => "process",
             RunnerKind::Container => "container",
             RunnerKind::Cluster => "cluster",
+            RunnerKind::VirtualMachine => "vm",
             RunnerKind::Unknown => "unknown",
         }
     }
@@ -353,6 +362,7 @@ impl RunnerKind {
         matches!(
             (self, spec),
             (RunnerKind::Process, TaskSpec::Process(_))
+                | (RunnerKind::VirtualMachine, TaskSpec::VirtualMachine(_))
                 | (
                     RunnerKind::Container | RunnerKind::Cluster,
                     TaskSpec::Container(_)
@@ -363,10 +373,16 @@ impl RunnerKind {
     /// Whether this runner can carry out `task`: its spec, and its inputs.
     /// The cluster runner fetches no inputs (a Job only gets its image)
     /// and collects no artifacts, so it takes only a task without either.
+    /// The virtual machine runner hands no GPU over, so it takes only a task
+    /// that needs none.
     #[must_use]
     pub fn takes(self, task: &Task) -> bool {
         self.runs(&task.spec)
-            && (self != RunnerKind::Cluster || (task.inputs.is_empty() && task.artifacts.is_none()))
+            && match self {
+                RunnerKind::Cluster => task.inputs.is_empty() && task.artifacts.is_none(),
+                RunnerKind::VirtualMachine => task.requirements.gpu_count() == 0,
+                _ => true,
+            }
     }
 }
 
@@ -1458,7 +1474,7 @@ mod tests {
             Os::Unknown
         );
         assert_eq!(
-            serde_json::from_value::<RunnerKind>(read("vm")).unwrap(),
+            serde_json::from_value::<RunnerKind>(read("unikernel")).unwrap(),
             RunnerKind::Unknown
         );
         assert_eq!(

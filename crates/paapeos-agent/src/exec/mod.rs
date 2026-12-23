@@ -14,13 +14,17 @@
 //!   answers, the machine does not announce this runner. The task's
 //!   environment reaches the container through a private file
 //!   ([`env_file`]), never the environment of the engine's own command.
+//! - [`VmExecutor`]: a virtual machine of the attempt's own, one QEMU
+//!   process. It enforces every limit. Offered where the emulator answers.
 
 mod container;
 mod process;
 pub mod tree;
+mod vm;
 
 pub use container::{engine_reads, find_program, ContainerExecutor, Engine, EngineKind};
 pub use process::{directory_inside, inside, ProcessExecutor};
+pub use vm::{Emulator, VmExecutor};
 
 use crate::logs::{self, SharedLog};
 use paapeos_core::pool::{
@@ -29,6 +33,7 @@ use paapeos_core::pool::{
 };
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::watch;
@@ -51,6 +56,11 @@ pub struct Job {
     pub gpus: Vec<String>,
     /// The GPUs of the machine.
     pub machine_gpus: Vec<Gpu>,
+    /// The image its virtual machine starts from, on this machine and
+    /// checked, when its spec names one.
+    pub image: Option<PathBuf>,
+    /// The directory of the scratch space whose files are kept.
+    pub artifacts: Option<String>,
 }
 
 impl std::fmt::Debug for Job {
@@ -144,13 +154,43 @@ pub struct StopCommands {
     pub cleanup: CommandLine,
 }
 
+/// The end of what a program said on its standard error, when that is not
+/// the task's output: the console of a virtual machine.
+#[derive(Debug, Clone, Default)]
+pub struct Console(Arc<Mutex<Vec<u8>>>);
+
+impl Console {
+    /// How much of it is kept.
+    const KEPT_BYTES: usize = 4096;
+
+    fn add(&self, bytes: &[u8]) {
+        if let Ok(mut kept) = self.0.lock() {
+            kept.extend_from_slice(bytes);
+            let extra = kept.len().saturating_sub(Console::KEPT_BYTES);
+            kept.drain(..extra);
+        }
+    }
+
+    /// What is kept, as text.
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.0
+            .lock()
+            .map(|kept| String::from_utf8_lossy(&kept).into_owned())
+            .unwrap_or_default()
+    }
+}
+
 /// What an executor prepared for a job.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Prepared {
     /// What to start.
     pub command: CommandLine,
     /// How to stop what it starts beyond its process tree.
     pub stop: Option<StopCommands>,
+    /// Where the end of its standard error is kept instead of going to the
+    /// attempt's log; `None` when that is the task's output too.
+    pub console: Option<Console>,
 }
 
 /// How the agent runs one kind of task.
@@ -167,6 +207,14 @@ pub trait Executor: Send + Sync {
     ///
     /// A [`Refusal`] when it cannot run the job; nothing ran.
     fn prepare(&self, job: &Job) -> Result<Prepared, Refusal>;
+
+    /// What `job` comes to once the command ended as `ended` says, before
+    /// its output and its files are reported: for an executor whose command
+    /// is not the task's program itself. The default changes nothing.
+    fn finish(&self, job: &Job, prepared: &Prepared, ended: Ended, log: &SharedLog) -> Ended {
+        let _ = (job, prepared, log);
+        ended
+    }
 
     /// The system and architecture its tasks run on when they are not the
     /// machine's own (a container engine that runs Linux in a virtual
@@ -337,6 +385,9 @@ pub enum Ended {
         /// The signal that ended it, on Unix.
         signal: Option<i32>,
     },
+    /// What was to run the program ended without doing it, or without
+    /// saying how it went, and why.
+    Broken(String),
     /// It ran past its time limit and was killed.
     TimedOut(Duration),
     /// The agent stopped it.
@@ -389,9 +440,10 @@ pub async fn supervise(
         child
             .take_stdout()
             .map(|out| tokio::spawn(pump(out, LogStream::Stdout, log.clone()))),
-        child
-            .take_stderr()
-            .map(|err| tokio::spawn(pump(err, LogStream::Stderr, log.clone()))),
+        child.take_stderr().map(|err| match &prepared.console {
+            Some(console) => tokio::spawn(keep_end(err, console.clone())),
+            None => tokio::spawn(pump(err, LogStream::Stderr, log.clone())),
+        }),
     ];
 
     let deadline = Instant::now() + timeout;
@@ -498,6 +550,14 @@ async fn pump(mut reader: impl AsyncRead + Unpin, stream: LogStream, log: Shared
     logs::flush(&log, stream);
 }
 
+/// Reads a stream to its end into `console`, which keeps the last of it.
+async fn keep_end(mut reader: impl AsyncRead + Unpin, console: Console) {
+    let mut buffer = vec![0u8; 16 * 1024];
+    while let Ok(read @ 1..) = reader.read(&mut buffer).await {
+        console.add(&buffer[..read]);
+    }
+}
+
 /// Runs a helper command (stopping a container) and waits at most
 /// `limit`; its output is not kept.
 async fn run_quietly(line: &CommandLine, limit: Duration) {
@@ -578,11 +638,23 @@ pub fn base_env(scratch: &std::path::Path) -> Vec<(String, String)> {
 /// directory.
 #[must_use]
 pub fn env_file(scratch: &std::path::Path) -> PathBuf {
+    beside(scratch, "env")
+}
+
+/// The directory beside `scratch` that holds the disks of the attempt's
+/// virtual machine, the task's environment among them. The agent removes it
+/// with the scratch directory.
+#[must_use]
+pub fn vm_dir(scratch: &std::path::Path) -> PathBuf {
+    beside(scratch, "vm")
+}
+
+fn beside(scratch: &std::path::Path, extension: &str) -> PathBuf {
     let name = scratch
         .file_name()
         .map_or_else(|| "attempt".into(), |name| name.to_string_lossy());
     let dir = scratch.parent().unwrap_or(scratch);
-    dir.join(format!("{name}.env"))
+    dir.join(format!("{name}.{extension}"))
 }
 
 /// `env` with each of `more` set, replacing a variable of the same name

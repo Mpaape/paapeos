@@ -281,8 +281,9 @@ Every task names a profile and gets only what it allows. A profile without
 |---|---|---|---|
 | `commands` | list of strings | `[]` | Programs a process task may run, compared exactly. A name without a path is looked up in the search path of the machine's agent, never the task's; such a task may not set `PATH`, `PATHEXT`, `ComSpec`, `GCONV_PATH` or a variable under `LD_` or `DYLD_`. An allowed program still does what its inputs say (a build runs the build scripts it is given), and may read other variables of its own. |
 | `images` | list of strings | `[]` | Images a container task may use: exact references, or prefixes ending in `*`. |
+| `vm_images` | list of strings | `[]` | Images a virtual machine task may start from, each by the digest of its file (`sha256:` and 64 hexadecimal digits). Any program may run inside. |
 | `free_form` | boolean | `false` | Any command or image. Only for profiles kept to trusted callers. |
-| `runners` | list of `"process"`, `"container"`, `"cluster"` | all | Runners its tasks may use. |
+| `runners` | list of `"process"`, `"container"`, `"cluster"`, `"vm"` | all | Runners its tasks may use. |
 | `max_cpu_millis`, `max_memory_bytes`, `max_disk_bytes` | integer | no limit | The most a task may ask for. |
 | `max_gpus` | integer | `0` | The most GPUs a task may ask for. |
 | `max_timeout_seconds` | integer | no limit | The longest time limit. |
@@ -290,7 +291,7 @@ Every task names a profile and gets only what it allows. A profile without
 | `allowed_labels` | list of strings | any | The label keys its tasks may require or prefer, besides its `machine_labels`. |
 | `secrets` | list of strings | `[]` | Secrets its tasks may refer to, by name. |
 | `isolation` | `"required"`, `"best_effort"` | the task's | `required` makes every task need its limits enforced by the runner. |
-| `network` | boolean | allowed | `false` forbids its tasks the network: they run only on a runner that cuts it (the container runner), whatever their isolation, and wait with the reason `isolation` where there is none. |
+| `network` | boolean | allowed | `false` forbids its tasks the network: they run only on a runner that cuts it (containers and virtual machines), whatever their isolation, and wait with the reason `isolation` where there is none. |
 | `phones` | `"never"`, `"allowed"`, `"only"` | `"never"` | Whether its tasks may run on phones. With `max_cpu_millis`, `max_memory_bytes` and `max_timeout_seconds`, a profile that says `allowed` gives phones only small tasks. |
 
 ### `[pool.kubernetes]`
@@ -454,7 +455,7 @@ How to: [send your first message](../tutorials/send-your-first-message.md), [set
 
 ## `[updates]`
 
-Updates ([ADR 34](../adr/0034-updates.md), [reference](updates.md)). Off by default. `enabled` alone is read-only and calls nothing outside the lab until a source of `[updates.sources]` is on; `apply` is the second switch. `paaped --check` builds every adapter, so a cluster or forge that is not a service of the right adapter stops the start. Times are UTC.
+Updates ([ADR 34](../adr/0034-updates.md), [reference](updates.md)). Off by default. `enabled` alone is read-only and calls nothing outside the lab until a source of `[updates.sources]` is on; `apply` is the second switch. `paaped --check` builds every adapter, so a cluster, an engine or a forge that is not a service of the right adapter stops the start. Times are UTC.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
@@ -521,6 +522,19 @@ A cluster whose workloads may be changed. Needs the opt-in manifest `deploy/kube
 | `service` | string | required | A `[[services]]` id of adapter `kubernetes`. |
 | `namespaces` | list of strings | required | The only namespaces changed. |
 | `token_file` | path | the service's | The updater's own token. |
+| `snapshots` | boolean | `true` | Before a workload that keeps data is updated, take a `VolumeSnapshot` of each of its claims, and update only once all are ready ([how](updates.md#snapshots-before-an-update)). |
+| `snapshot_class` | string | the cluster's default | The `VolumeSnapshotClass` of those snapshots. |
+
+### `[[updates.compose]]`
+
+A Docker Compose project whose files this server may change, and whose services it may bring up again. Used only with `apply = true`. The server needs the `docker` command with its Compose plugin (2.30 or later), and the files at the path the project was brought up from ([how](../how-to/keep-the-lab-patched.md#docker-compose), [what it does](updates.md#services-of-a-compose-project)).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `service` | string | required | A `[[services]]` id of adapter `docker`: the engine the project runs on. |
+| `project` | string | required | The project's name, as `docker compose ls` shows it. |
+| `files` | list of paths | required | Every file it is brought up with, in that order, by absolute path. |
+| `engine` | string | the service's `url` | The engine the `docker` command is given, written as `DOCKER_HOST` is (`unix:///var/run/docker.sock`). Needed when the service's address is read-only, `https://` or asks for a token. |
 
 ### `[[updates.managed]]`
 
@@ -899,6 +913,8 @@ Certificates the house trusts, and who may reach each service ([ADR 33](../adr/0
 | `allow_namespaces` | list of strings | `[]` | Namespaces let in to a service's pods, besides the ingress controller's and the service's own, when a reach is applied (a metrics scraper, a tunnel's connector). |
 | `apply` | boolean | `false` | Whether operators may apply a reach: write a cluster's network policy and an ingress's allow-list, or a file or a handler for a proxy outside a cluster (`traefik`, `caddy`). Off by default; every apply is shown first, checked afterwards and undone by itself when something stops answering. Needs `[server] public_url`. |
 | `probe` | boolean | `true` | Whether each service's page is asked once, without credentials, to see whether it asks for sign-in, is an administration page, or asks for a password over plain `http`. |
+| `profile_certificate` | path | none | A PEM file with the certificate that signs the profile for iPhone, iPad and Mac (`/trust/house.mobileconfig`) and its chain after it ([how to](../how-to/trust-the-house.md#sign-the-profile-for-iphone-ipad-and-mac)). Without it the profile is served unsigned. Refused: an authority's own certificate, one out of date, a file that holds a private key. |
+| `profile_key` | path | none | The PEM file of its private key: RSA, or ECDSA P-256 or P-384. Goes with `profile_certificate`: one without the other does not start. Read for each signature, so a renewed certificate needs no restart; its content never appears in logs, errors or answers. |
 
 ## `[context]`
 
@@ -928,7 +944,7 @@ Only in this file: nothing changed from paapeOS can change it.
 |---|---|---|---|
 | `enabled` | boolean | `true` | Whether the settings changed from paapeOS are read and new changes taken. Off, the server runs on the file with roster changes applied and the settings screens only read. |
 | `files_dir` | path | none | An absolute directory: a `token_file` or a `*_file` option set from paapeOS may name a file inside it. Unset, only the reference this file already gives the same service may be given again. |
-| `agents` | list of strings | `[]` | Names of agents' and apps' credentials that may change settings. Without it they read them only. |
+| `agents` | list of strings | `[]` | Names of agents' and apps' credentials that may change settings. Without it they read them only. What a rule of [`[access]`](#access) hides from one is not there for it to change. |
 
 ## `[people]`
 

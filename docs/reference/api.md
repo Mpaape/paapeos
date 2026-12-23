@@ -40,9 +40,13 @@ The media catalogue requires a signed-in person or their program: a viewer
 or an operator reads every source the [access rules](configuration.md#access)
 leave them, a member only those a rule grants them to read.
 `GET /api/v1/media/catalog` lists the configured direct-play
-sources and their libraries. `GET /api/v1/media/catalog/{source}/{library}`
-returns `items` with opaque ids and titles, and `next_offset` if another
-page is available. It accepts `offset` and `limit` (at most 100).
+sources and their libraries. Each source says in `plays_here` whether
+paapeOS can play its titles itself; when `false` (a Jellyfin) they play only
+in that server's own application, `play` below refuses them, and no client
+offers to play them here. A server that does not send it plays them.
+`GET /api/v1/media/catalog/{source}/{library}` returns `items` with opaque
+ids and titles, and `next_offset` if another page is available. It accepts
+`offset` and `limit` (at most 100).
 
 To open an item, an approved device sends `POST
 /api/v1/media/catalog/{source}/play` with `{"library":"…","item":"…"}` and
@@ -54,7 +58,9 @@ byte range, including suffix and open-ended ranges, and returns `206` or
 that a native player does not need the device bearer credential; only the
 separate playback cookie grants access to that one stream. The cookie
 expires after at most four hours, and stops authorizing bytes when the
-device session ends or another playback is started by the same device.
+device session ends or another playback is started by the same device. A
+change of settings ends it only when it concerns the entry of the source, the
+person, or a rule of access that names either.
 The source's credentials stay on the server. The initial implementation
 supports direct play of supported movie and episode files from Plex.
 
@@ -218,7 +224,7 @@ the answer of `requests/search`, without the titles the house lists: the same
 kind of work with the same TMDB or TVDB id, never by name alone. In both, a
 match that is `available` or `partial` says in `open` which catalogue item
 opens it, when a catalogue you may read has one with its id; `tmdb`, `tvdb`,
-`open` and `picture` are left out when unknown. Today only Plex searches and opens.
+`open` and `picture` are left out when unknown. Plex and Jellyfin search and open.
 
 `GET /api/v1/media/requests` follows the newest 50 requests of every request
 manager, newest first, for whoever may search them:
@@ -245,7 +251,7 @@ the request manager does not give that id, and also carries `reason`
 `reason` is `stalled`, `import_blocked`, `client_error`, `no_release`,
 `declined` or `manager_unreachable`. `open` is
 `{"source":"films","item":"123"}` when the title is available and a catalogue
-you may read has an item with its id; today only Plex answers that. A source
+you may read has an item with its id, which Plex and Jellyfin answer. A source
 that did not answer is listed in `errors` and the others still answer.
 `picture` is `null` when the request manager has no poster.
 
@@ -373,7 +379,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/security/services/{id}` | page | read | One service's reach: declared, seen, each finding with its correction; forms for operators |
 | `GET` | `/trust` | page | public | Trust this device: the house's authority, its fingerprint, the one right step for the reader's system |
 | `GET` | `/trust/house.crt` | page | public | The house's authority certificate (PEM); 404 when none is known |
-| `GET` | `/trust/house.mobileconfig` | page | public | A configuration profile with the house's authority, for iPhone, iPad and Mac |
+| `GET` | `/trust/house.mobileconfig` | page | public | A configuration profile with the house's authority, for iPhone, iPad and Mac; signed (CMS) when `[exposure] profile_certificate` is set |
 | `GET` | `/network/filters/{id}` | page | read | One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators |
 | `GET` | `/media/titles` | page | act | Films and series: what the caller was watching, then a row for each library (ADR 64) |
 | `GET` | `/media/titles/{source}/{library}` | page | act | The films or series of one library, a page at a time (offset=) |
@@ -445,8 +451,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/docs` | api | public | Every reference page compiled into this server: `{"pages": [{"slug", "title"}]}` |
 | `GET` | `/api/v1/docs/{slug}` | api | public | One reference page, as Markdown; 404 with the error envelope for a page it does not have |
 | `GET` | `/api/v1/failures` | api | public | What can go wrong and what to do about it, in the caller's language ([ADR 60](../adr/0060-failures-and-reports.md)): `kinds` (`kind`, `letters`, `remedies` with the one in front first, `recovers`, `title`, `text`, where `{service}` is the service's name), `statuses` (the kind of an HTTP status, by itself or by class such as `4xx`), `clients` (the letter each code begins with), the labels in `do`, `empty`, `slow`, `code`, `reports`: whether this server takes reports, `sent`: what to say once one is sent, and `version`: the server's |
-| `POST` | `/api/v1/reports` | api | act | Send a report of a failure to this server ([ADR 60](../adr/0060-failures-and-reports.md)): `client`, `version`, `system`, `place`, `code`, `at`, `steps` (at most ten), `note` (at most 500 characters); every person who signed in. Cleaned again here; answers `201` with `id` and `key` (`code@place`). A field over 200 bytes, or a report with no code or place, is `422`; too many at once is `429` |
-| `GET` | `/api/v1/reports` | api | act | The reports of the last 30 days (at most 500), grouped by `key`, newest first: `groups` (`key`, `code`, `client`, `place`, `count`, `first`, `last`, `versions`, `systems`, `notes` at most five, `solved`, `issue`: the address of a new issue of the project with the facts written, which the server never opens). Operators |
+| `POST` | `/api/v1/reports` | api | act | Send a report of a failure to this server ([ADR 60](../adr/0060-failures-and-reports.md)): `client`, `version`, `system`, `place`, `code`, `at`, `steps` (at most ten), `note` (at most 500 characters), `ended` (the file and line of the application's own source where it ended by itself, when it did); every person who signed in. Cleaned again here; answers `201` with `id` and `key` (`code@place`). A field over 200 bytes, or a report with no code or place, is `422`; too many at once is `429` |
+| `GET` | `/api/v1/reports` | api | act | The reports of the last 30 days (at most 500), grouped by `key`, newest first: `groups` (`key`, `code`, `client`, `place`, `count`, `first`, `last`, `versions`, `systems`, `ended`, `notes` at most five, `solved`, `issue`: the address of a new issue of the project with the facts written, which the server never opens). Operators |
 | `POST` | `/api/v1/reports/{key}/solved` | api | act | Mark the reports of one failure solved; a later report of it opens it again. Operators; audited as `reports.solve` |
 | `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the caller's name, role and kind |
 | `POST` | `/api/v1/device/invite` | api | act | Create a single-use device invitation with a personal operator token: of one's own ({name, role}), or of a person of the roster ({person}, ADR 44) |
@@ -577,9 +583,14 @@ A screen built for a caller who may act carries commands: a button in a table ce
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
 | `POST` | `/api/v1/ui/open` | api | read | The screen of a place a screen leads to ({kind, ...} as a card or cell carried it), as generic blocks, translated: for any front end |
+| `POST` | `/api/v1/qr` | api | act | The QR code of a text ({text}, at most 2 KiB) as {side, path}, for a front end that shows a secret once; nothing is logged or kept |
 | `POST` | `/api/v1/commands` | api | act | Run a screen's command or form ({command, fields?}) for any front end: answers where to go, or a screen to show (the form again, a result, a refusal); the use case checks the role and audits |
 
-The body is `{"command": <the command as the screen carried it>, "fields": {"<name>": "<value>"}}`. The answer is always `{"outcome": "done", "target": <a place>}` or `{"outcome": "screen", "screen": <a screen>}`, with a status that says how it went: `200`, `400` (a command this server does not know), `403` (the role may not), `404`, `409`, `422` (the form again, with what is wrong), `429` or `503`. A body that is not a request gets `400` and `{"error"}`.
+The body is `{"command": <the command as the screen carried it>, "fields": {"<name>": "<value>"}}`. The answer is always `{"outcome": "done", "target": <a place>, "message"?: "<sentence>"}` or `{"outcome": "screen", "screen": <a screen>}`, with a status that says how it went: `200`, `202` (asked for and still under way: a command that names a place goes there all the same), `400` (a command this server does not know), `403` (the role may not), `404`, `409`, `422` (the form again, with what is wrong), `429` or `503`. A body that is not a request gets `400` and `{"error"}`.
+
+`message` is what the action said of what it did, when it said something: a front end shows it once, at the place. A call that names no place answers a `screen` with a notice, which holds the operation's id; a call that makes something no screen could name, a study deck, answers `done` with its place.
+
+A `secret` block holds text shown once. `POST /api/v1/qr` with `{"text": "..."}` (at most 2 KiB, `413` above) answers its QR code as `{"side": <modules of one side, with the four of margin>, "path": "<the d of the dark squares>"}`: a front end draws a white square of `side` by `side` and that path in black. The answer is `no-store`, and the text is neither logged, audited nor kept.
 
 ### Visual shell
 

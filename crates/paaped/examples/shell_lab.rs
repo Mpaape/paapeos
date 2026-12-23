@@ -1336,6 +1336,20 @@ struct Resolvers {
     filter: String,
 }
 
+/// The certificate of the lab's own authority: what a device compares and
+/// installs on the page `/trust`. Its key is not kept.
+fn authority(dir: &Path) -> anyhow::Result<PathBuf> {
+    use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair};
+    let mut params = CertificateParams::new(Vec::<String>::new())?;
+    params
+        .distinguished_name
+        .push(DnType::CommonName, "Lab authority");
+    params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let file = dir.join("authority.pem");
+    std::fs::write(&file, params.self_signed(&KeyPair::generate()?)?.pem())?;
+    Ok(file)
+}
+
 fn config_toml(
     dir: &Path,
     listen: u16,
@@ -1593,6 +1607,11 @@ slots = {{ prompt = "/6/inputs/text", model = "/4/inputs/ckpt_name" }}
         text.push_str(more);
         text.push('\n');
     }
+    text.push_str(&format!(
+        "[[services]]\nid = \"house-ca\"\nname = \"House authority\"\n\
+         adapter = \"certificate-files\"\n[services.options]\nauthority_file = {}\n\n",
+        toml_path(&authority(dir)?)
+    ));
     text.push_str(&format!(
         "[access.services.player]\nhousehold = \"read\"\nagents = true\n\
          people = {{ {OPERATOR} = \"operate\" }}\n\n"
@@ -2087,6 +2106,7 @@ async fn machine(dir: &Path, url: &str, client: &Client) -> anyhow::Result<paape
     let options = RunOptions {
         grace: Duration::from_secs(2),
         engines: Vec::new(),
+        virtual_machines: false,
         ..RunOptions::default()
     };
     setup::agent(&paths, &state, options).await
