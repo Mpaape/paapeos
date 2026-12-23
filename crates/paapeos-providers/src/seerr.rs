@@ -189,8 +189,8 @@ impl RequestProvider for Seerr {
 
     async fn tracked(&self) -> ProviderResult<Vec<Tracked>> {
         let key = secret(&self.key_file, "API key").await?;
-        // Only what the oldest of the three products takes: the order is
-        // newest first without being asked.
+        // No sort direction is sent: the oldest of the three products does
+        // not take one, and newest first is what they all do without it.
         let list = self
             .get(
                 &key,
