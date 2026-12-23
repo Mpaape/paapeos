@@ -943,7 +943,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/credentials",
             Page,
-            "Issue form of the Programs page (name, kind, role, expires_in_days, reads_messages, reads_photos, reads_study, reads_files, csrf): shows the token once; audited",
+            "Issue form of the Programs page (name, kind, role, expires_in_days, reads_messages, reads_photos, reads_study, reads_files, reads_apps, csrf): shows the token once; audited",
             || post(credentials::page_issue),
         )
         .with(Access::Act)

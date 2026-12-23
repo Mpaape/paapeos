@@ -3009,7 +3009,7 @@ async fn a_program_reads_what_was_ticked_and_nothing_else_until_its_approver_goe
             "",
         )
         .await;
-        for own in ["messages", "photos", "study", "files"] {
+        for own in ["messages", "photos", "study", "files", "apps"] {
             let field = format!("name=\"reads_{own}\"");
             assert_eq!(page.body.contains(&field), offered, "{kind} {own}");
         }

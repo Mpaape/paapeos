@@ -798,7 +798,7 @@ impl Service {
                 return Err(off("[app_platform] enabled", "installing apps").into());
             };
             let done = apps
-                .run_action(actor, app, action, arguments, lang)
+                .run_action(asker, actor, app, action, arguments, lang)
                 .await
                 .map_err(app_error)?;
             let state = match done.event.outcome {
