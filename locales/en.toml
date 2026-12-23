@@ -1933,6 +1933,7 @@
 "credentials.unavailable" = "The credentials cannot be shown"
 "credentials.none" = "No program has a credential yet."
 "credentials.never" = "never"
+"credentials.sso_limit" = "A credential of somebody known only through the identity provider, and not a person of this house, lasts at most 30 days; signing in again extends it."
 "credentials.reads_hint" = "Nothing unless you tick it. The program reads it as you would, from your own accounts, until the credential is revoked or ends, or your own access changes. With Messages it can also reply as you."
 "device.program_name" = "Name of the program (optional)"
 "device.program_name_hint" = "It acts as {approver}/<name>, an actor of its own in the audit log. Letters, digits, - _ ."

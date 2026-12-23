@@ -666,6 +666,16 @@ async fn login_by_device(
     config: &Path,
     decision: &'static str,
 ) -> (Result<(), CliError>, String, u16) {
+    login_by_device_with(url, config, decision, None).await
+}
+
+/// [`login_by_device`], with `--ca-cert`.
+async fn login_by_device_with(
+    url: &str,
+    config: &Path,
+    decision: &'static str,
+    authority: Option<&Path>,
+) -> (Result<(), CliError>, String, u16) {
     let printed = Printed::default();
     let person = {
         let printed = printed.clone();
@@ -681,7 +691,11 @@ async fn login_by_device(
         })
     };
     let mut out = printed.clone();
-    let result = run_into(&["--url", url, "login", "--device"], config, &mut out).await;
+    let mut args = vec!["--url", url, "login", "--device"];
+    if let Some(path) = authority {
+        args.extend(["--ca-cert", path.to_str().unwrap()]);
+    }
+    let result = run_into(&args, config, &mut out).await;
     let decided = person.await.unwrap();
     (result, printed.text(), decided)
 }
@@ -880,7 +894,32 @@ async fn login_checks_the_token_and_saves_it_privately() {
     let file = UserConfig::load(&config).unwrap();
     assert!(file.token.is_none());
     assert_eq!(file.url.as_deref(), Some(url.as_str()));
+
+    // The authority of a house of one's own is kept beside the address, both
+    // by a token and by an approval from another device.
+    let authority = authority_file(&dir);
+    let with_it = ["--url", &url, "--ca-cert", authority.to_str().unwrap()];
+    run(
+        &[&with_it[..], &["--token", VIEWER, "login"]].concat(),
+        &config,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        UserConfig::load(&config).unwrap().ca_cert,
+        Some(authority.clone())
+    );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A certificate authority of one's own, in a PEM file of `dir`.
+fn authority_file(dir: &Path) -> PathBuf {
+    let key = rcgen::KeyPair::generate().unwrap();
+    let mut params = rcgen::CertificateParams::new(Vec::new()).unwrap();
+    params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    let path = dir.join("authority.pem");
+    std::fs::write(&path, params.self_signed(&key).unwrap().pem()).unwrap();
+    path
 }
 
 #[tokio::test]
@@ -929,9 +968,14 @@ async fn login_by_device_saves_the_credential_another_device_approved() {
     let url = serve().await;
     let dir = scratch("login-device");
     let config = dir.join("config.toml");
-    let (result, printed, decided) = login_by_device(&url, &config, "approve").await;
+    std::fs::create_dir_all(&dir).unwrap();
+    // The authority given by the flag, as for a house with one of its own.
+    let authority = authority_file(&dir);
+    let (result, printed, decided) =
+        login_by_device_with(&url, &config, "approve", Some(&authority)).await;
     result.unwrap();
     assert_eq!(decided, 200);
+    assert_eq!(UserConfig::load(&config).unwrap().ca_cert, Some(authority));
     assert!(printed.contains(&format!("{url}/device")), "{printed}");
     // The program acts as an actor of its own, under its approver (ADR 22).
     assert!(printed.contains("as laptop/program-"), "{printed}");

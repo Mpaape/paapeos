@@ -117,7 +117,12 @@ pub(crate) async fn api_create(
     };
     match state
         .auth
-        .issue_credential(&principal, in_person(&caller), request)
+        .issue_credential(
+            &principal,
+            in_person(&caller),
+            caller.session.as_deref(),
+            request,
+        )
         .await
     {
         Ok(issued) => (StatusCode::CREATED, Json(issued)).into_response(),
@@ -199,7 +204,7 @@ async fn render_page(
         None => Err(CredentialError::NotAllowed("sign in".into())),
     };
     let cx = state.ctx(headers, caller, None);
-    let markup = views::credentials(&cx, &list, &outcome);
+    let markup = views::credentials(&cx, &list, &outcome, state.auth.sso().is_some());
     (status, page(markup)).into_response()
 }
 
@@ -259,7 +264,12 @@ pub(crate) async fn page_issue(
     };
     match state
         .auth
-        .issue_credential(&principal, in_person(&caller), request)
+        .issue_credential(
+            &principal,
+            in_person(&caller),
+            caller.session.as_deref(),
+            request,
+        )
         .await
     {
         Ok(issued) => {

@@ -46,9 +46,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (Rust API):** `Providers` has the list `renewers`, `Certificates` has `renewals`, and `SecurityPart` has `renewals`.
 - **Breaking (Rust API):** `Service::may_act_on_network` and `Service::may_change_reach` take the service asked about ([#111](https://github.com/Mpaape/paapeos/issues/111)).
 - **Breaking (Rust API):** `Wait` of `paapeos_app::media_watch` has `confirm` in the place of `settle`, `WatchReason` has `Unconfirmed` and `Playing` has `product`.
+- A credential of somebody known only through single sign-on, not a person of the house, now lasts at most 30 days, whatever was asked, and their next sign-in extends it: the server cannot see when the identity provider lets them go ([#51](https://github.com/Mpaape/paapeos/issues/51), [ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)). Credentials issued before are unchanged.
+- **Breaking (Rust API):** `CredentialRecord` has the field `sso`, and `paapeos_app::credentials::Issue` has `sso`.
+- The Compose file keeps the server's state on a named volume at `/var/lib/paapeos`, and [the tutorial](docs/tutorials/first-deploy-compose.md)'s configuration sets `[state] path` there; before, people, devices and settings changed in the interface were lost when the container was made again. To get this on an installation you have, take the image of this version first (the one before has no such directory, so the volume would belong to root and the server could not write there), then add the volume to your `compose.yaml` and `[state] path` to your `config.toml`.
 
 ### Fixed
 
+- `paapeos tasks run --timeout` limits the task only. It was also taken for the time limit of each request, and `--timeout` given before `tasks` was taken for the task's.
+- `paapeos login --ca-cert` remembers the authority: the commands that follow no longer fail against a server with a certificate authority of its own.
+- A hot phone that misses one reading of its battery is no longer taken for a cool one: its agent reports the last temperature for three samples more ([#70](https://github.com/Mpaape/paapeos/issues/70)).
+- With `[pool.upgrade]` on, a release source that is away is asked again after 1, 5, 15 and then 60 minutes, and logged once for each, instead of once a minute. A machine removed from the pool frees its place among the upgrades at once ([#75](https://github.com/Mpaape/paapeos/issues/75)).
+- Documents that said what is not so: the command that hashes a token (`paaped token hash`), the systems whose packages a machine reports, the modules `paapeos ui` takes, the MCP tool `updates` in its table, the roadmap, and what happens to saved communication routes when the file drops their channel.
 - **A film never starts on the television of another room by itself** ([#121](https://github.com/Mpaape/paapeos/issues/121)): a player that was already there, and that nobody named, is no longer taken after ten seconds, even when it is the only one: the television asks which one it is. It remembers the answer only once a title played there, and forgets it when one does not.
 - A title for the television in front of you is sent again, up to three times, when its application was still opening; a Plex player no longer ignores every command after paapeOS restarts; and a refusal is said at once, without opening the application.
 - The television opens an application configured by its number in the store, which it does not recognise when only asked about it.

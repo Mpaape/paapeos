@@ -263,9 +263,14 @@ that allows.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `mode` | `"off"`, `"patch"`, `"minor"`, `"any"` | `"off"` | How far from the version it runs an agent may be taken: patches of its minor version, anything of its major version, or any newer release. |
-| `at_once` | integer, at least 1 | `1` | Most machines asked together. One that has not upgraded after 30 minutes gives up its place, and is asked again 20 hours after the first time. |
+| `at_once` | integer, at least 1 | `1` | Most machines asked together. One that has not upgraded after 30 minutes gives up its place, and is asked again 20 hours after the first time; a machine removed from the pool gives it up at once. |
 | `nights.start` | `HH:MM` (UTC) | `"02:00"` | From when a machine may be asked. |
 | `nights.end` | `HH:MM` (UTC) | `"05:00"` | Until when. An end before the start crosses midnight; equal to it, the whole day. |
+
+While the release cannot be read or checked, the server tries again 1, 5 and
+15 minutes later and then once an hour, and logs each longer wait once. A
+person who asks for an install script meanwhile is answered with a new try
+after a minute.
 
 ### `[pool.profiles.<name>]`
 
@@ -398,6 +403,15 @@ One channel. `<name>` is 1 to 64 letters, digits and `- _ .`. Every table has `a
 | `min_priority` | string | `"low"` | The lowest priority it takes. |
 | `channels` | list of strings | required | Channels of `[comms.channels]`. |
 | `digest` | boolean | `false` | Collect into the next digest instead of sending at once. |
+
+The routes can also be [changed from paapeOS](#settings-changed-here), and those saved
+there replace the file's whole list. If the file then drops a channel that a
+saved route names, the server still starts, but what was changed from paapeOS
+no longer passes the checks: it runs on the file alone, with only the changes
+to people and access kept, so the file's routes apply and every other saved
+setting waits. The log and the settings screens say why. Put the channel back
+in the file, or forget the changes with `paaped settings reset` (with the server
+stopped).
 
 ### `[comms.users.<name>]`
 

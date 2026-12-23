@@ -373,7 +373,7 @@ the kind: 3 for `unauthorized`, `forbidden` and `not_granted`, 4 for
 
 ### `paapeos login [--device | --prompt]`
 
-Saves the server's address and a credential in the configuration file (mode 600). Any other token setting in the file is removed.
+Saves the server's address and a credential in the configuration file (mode 600). Any other token setting in the file is removed. A certificate authority given with `--ca-cert` or `PAAPEOS_CA_CERT` is saved too, as an absolute path in `ca_cert`, so that the commands that follow trust the same server.
 
 **Approved from another device.** In a terminal, when no token is given, `paapeos login` asks the server for a code and shows it with the address to approve it, then waits:
 
