@@ -41,6 +41,7 @@ pub mod home;
 pub mod household;
 pub mod media_catalog;
 pub mod media_requests;
+pub mod media_titles;
 pub mod media_watch;
 pub mod messages;
 pub mod network;
@@ -345,6 +346,8 @@ const TARGET_LIMIT: usize = 300;
 /// ```
 pub struct Service {
     providers: Providers,
+    /// Pictures of titles read last, shared with the views.
+    pictures: Arc<media_titles::PictureCache>,
     actions: Actions,
     audit_log: Option<Arc<dyn AuditLog>>,
     media_request_sessions: Vec<String>,
@@ -503,6 +506,7 @@ impl Service {
     pub fn new(providers: Providers, declared_apps: Vec<AppEntry>, limit: Duration) -> Service {
         Service {
             providers,
+            pictures: Arc::default(),
             actions: Actions::default(),
             audit_log: None,
             media_request_sessions: Vec::new(),
