@@ -743,12 +743,17 @@ fn changes_nothing(args: &InstallArgs, state_file: &std::path::Path) -> Option<S
         1 => ("is", "it"),
         _ => ("are", "them"),
     };
+    // The server turns away a credential that comes with another identity.
+    let edit = format!("change {them} in {}", state_file.display());
+    let edit = match (options.contains(&"--identity"), options.len()) {
+        (true, 1) => String::new(),
+        (true, _) => format!("{edit} (not --identity), or "),
+        (false, _) => format!("{edit}, or "),
+    };
     Some(format!(
-        "{} {are} read only when joining, and this machine has joined already: change {them} in \
-         {}, or join again with --url and a new enrolment token (to only upgrade, leave {them} \
-         out)",
-        options.join(", "),
-        state_file.display()
+        "{} {are} read only when joining, and this machine has joined already: {edit}join again \
+         with --url and a new enrolment token (to only upgrade, leave {them} out)",
+        options.join(", ")
     ))
 }
 
@@ -1551,8 +1556,13 @@ mod tests {
             assert!(why.starts_with(&format!("{option} is read only")), "{why}");
             assert!(why.contains("has joined already"), "{why}");
             let file = paths.state_file().display().to_string();
-            assert!(why.contains(&file) && why.contains("join again"), "{why}");
+            assert!(why.contains("join again"), "{why}");
+            // Another identity in the state file locks the machine out.
+            assert_eq!(why.contains(&file), option != "--identity", "{why}");
         }
+        let args = install_args(&["--identity", "one", "--phone"]);
+        let why = refused(install_in_termux(&termux, agent, &paths, args).await);
+        assert!(why.contains("(not --identity), or join again"), "{why}");
         let args = install_args(&["--phone", "--label", "a=b", "--dry-run"]);
         let why = refused(install_in_termux(&termux, agent, &paths, args).await);
         assert!(why.starts_with("--label, --phone are read only"), "{why}");
