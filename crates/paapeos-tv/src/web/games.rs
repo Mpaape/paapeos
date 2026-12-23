@@ -11,11 +11,14 @@ use paapeos_core::api::actions::Operation;
 use paapeos_core::gaming::ComputersView;
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::service::{Capability, ServiceStatus};
+use std::cell::Cell;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::spawn_local;
 
-/// Whether the bar of places offers the entry.
-pub(super) const OFFERED: bool = true;
+thread_local! {
+    /// The server has games, or computers to play on, for this account.
+    static ANSWERS: Cell<bool> = const { Cell::new(false) };
+}
 
 /// Milliseconds between two looks at a wake-up.
 const LOOK_MS: i32 = 2_000;
@@ -25,6 +28,16 @@ const UNANSWERED: u32 = 5;
 
 /// The operation a Samsung television opens an application on something with.
 const OPEN_ON: &str = "http://samsung.com/appcontrol/operation/eden_resume";
+
+/// Whether the bar of places offers the entry.
+pub(super) fn offered() -> bool {
+    ANSWERS.get()
+}
+
+/// Another account may be shown other games.
+pub(super) fn forget() {
+    ANSWERS.set(false);
+}
 
 fn device() -> Device {
     if js::global(&["tizen", "application"]).is_some() {
@@ -104,6 +117,7 @@ async fn load(shown: u32, server: String, credential: Option<String>) {
             }
             Err(failure) => {
                 if matches!(failure, net::Failure::Status(403 | 404, _)) {
+                    ANSWERS.set(false);
                     app.account.refuse(Entry::Games);
                 } else if app.stays() {
                     return false;
@@ -120,17 +134,25 @@ async fn load(shown: u32, server: String, credential: Option<String>) {
     }
 }
 
-/// The row of the home screen; `None` when there is nothing to show. A
-/// server without games, or that shows this account none, is asked no more.
-pub(super) async fn home_row(server: &str, credential: Option<&str>) -> Option<Band> {
-    let games = match screen(server, "ui", credential).await {
-        Ok(games) if !rules::unset(&games) => games,
-        Ok(_) | Err(net::Failure::Status(403 | 404, _)) => {
-            with(|app| app.account.refuse(Entry::Games));
-            return None;
+/// Asks the server for its games, which says whether the bar offers them: a
+/// server without games, or that shows this account none, has no entry.
+pub(super) async fn look(server: &str, credential: Option<&str>) -> Option<Screen> {
+    match screen(server, "ui", credential).await {
+        Ok(games) if !rules::unset(&games) => {
+            ANSWERS.set(true);
+            Some(games)
         }
-        Err(_) => return None,
-    };
+        Ok(_) | Err(net::Failure::Status(403 | 404, _)) => {
+            ANSWERS.set(false);
+            None
+        }
+        Err(_) => None,
+    }
+}
+
+/// The row of the home screen; `None` when there is nothing to show.
+pub(super) async fn home_row(server: &str, credential: Option<&str>) -> Option<Band> {
+    let games = look(server, credential).await?;
     let playable = format!("library/ui?playable=true&limit={}", rules::ON_HOME);
     let playable = screen(server, &playable, credential).await.ok();
     rules::home_row(&games, playable.as_ref(), tr)
@@ -271,14 +293,28 @@ async fn play(
     shown: u32,
     server: String,
     credential: Option<String>,
-    computer: Computer,
+    mut computer: Computer,
     application: Option<String>,
 ) {
     let token = credential.as_deref();
+    let mut view = None;
+    if rules::begin(&computer) == Begin::Open {
+        view = computers(&server, token).await.ok();
+        if let Some(view) = &view {
+            computer = rules::now(view, computer);
+        }
+    }
     let woke = match rules::begin(&computer) {
-        Begin::NotAllowed => return,
+        Begin::NotAllowed => {
+            tell(shown, &computer, &Step::NotAllowed, false);
+            return;
+        }
         Begin::Open => false,
         begin => {
+            if !tell(shown, &computer, &Step::Waking, false) {
+                return;
+            }
+            view = None;
             let ask = begin == Begin::Wake;
             match woken(shown, &server, token, &computer.id, ask).await {
                 // The person left: nothing more is drawn.
@@ -305,10 +341,11 @@ async fn play(
     }
     // Only a Samsung television can be told which computer it is.
     let known = if device() == Device::Tizen {
-        computers(&server, token)
-            .await
-            .ok()
-            .and_then(|view| rules::client_id(&view, &computer.id).map(str::to_owned))
+        if view.is_none() {
+            view = computers(&server, token).await.ok();
+        }
+        view.as_ref()
+            .and_then(|view| rules::client_id(view, &computer.id).map(str::to_owned))
     } else {
         None
     };

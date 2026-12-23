@@ -628,16 +628,15 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     assert!(!home.contains(">System</div>"));
     assert!(!home.contains(">Diagnosis</div>"));
     // What later versions add is not offered before it is there.
-    assert!(home.contains("Games</div>") && !home.contains("Requests</div>"));
+    assert!(!home.contains("Games</div>") && !home.contains("Requests</div>"));
     browser.go(RIGHT, "item-0-1");
     browser.go(RIGHT, "item-0-2");
     browser.go(RIGHT, "item-0-3");
-    browser.go(RIGHT, "item-0-4");
     browser.press(ENTER);
     let more = browser.wait_for("the tools", |doc| doc.contains(">Diagnosis</div>"));
     assert!(more.contains(">Activity</div>") && more.contains(">System</div>"));
     assert!(more.contains(">Apps</div>") && more.contains("<h1>More</h1>"));
-    assert!(more.contains(r#"here" id="item-0-4">More</div>"#), "{more}");
+    assert!(more.contains(r#"here" id="item-0-3">More</div>"#), "{more}");
     browser.on("item-2-0");
     browser.go(RIGHT, "item-2-1");
     browser.go(RIGHT, "item-2-2");
@@ -656,7 +655,7 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     browser.wait_for("the home screen again", |document| {
         document.contains(r#"<span id="title">Home</span>"#)
     });
-    browser.on("item-0-4");
+    browser.on("item-0-3");
 
     // The diagnosis page: what a browser has is measured, and what only a
     // television has is said to be absent, not failed. What answers at the
@@ -1205,6 +1204,19 @@ fn games_and_their_computers_are_walked_with_the_remote_alone() {
         document.contains("Where to play")
     });
     browser.on("item-2-1");
+
+    // One that somebody else is waking is waited for, not opened.
+    browser.go(RIGHT, "item-2-2");
+    browser.go(RIGHT, "item-2-3");
+    browser.press(ENTER);
+    let waking = browser.wait_for("the wake-up of somebody else", |document| {
+        document.contains("<h1>Waking Cellar computer…</h1>")
+    });
+    assert!(!waking.contains("was opened"), "{waking}");
+    browser.press(RETURN);
+    browser.wait_for("the games again", |document| {
+        document.contains("Where to play")
+    });
 
     // The application is not on the television.
     let absent = format!("{page}&absent");

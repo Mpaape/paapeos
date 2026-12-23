@@ -367,7 +367,7 @@ impl App {
                         places.push((tab, Place::Media(library.target())));
                     }
                 }
-                Entry::Games if !games::OFFERED => {}
+                Entry::Games if !games::offered() => {}
                 Entry::Requests if !follow::offered() => {}
                 entry => {
                     let (name, place) = offer(entry);
@@ -968,6 +968,7 @@ fn sign_out(app: &mut App, server: &str) {
     app.settings.credential = None;
     app.account = Account::default();
     follow::forget();
+    games::forget();
     app.libraries.clear();
     app.kept.clear();
     forget_credential(server);

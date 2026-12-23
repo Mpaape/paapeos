@@ -109,6 +109,17 @@ pub fn cover(path: &str) -> Option<PictureRef> {
     })
 }
 
+/// The computer a row of the server's table leads to the page of.
+fn played(cells: &[Cell]) -> Option<&str> {
+    cells.iter().find_map(|cell| match cell {
+        Cell::Link { url, .. } => url
+            .strip_prefix(PLAY_PAGE)?
+            .split_once("/play")
+            .map(|(id, _)| id),
+        _ => None,
+    })
+}
+
 /// The computers of a games screen: the table whose cells lead to the page
 /// that says how to play on each, one row for each app of each.
 #[must_use]
@@ -119,13 +130,7 @@ pub fn computers(screen: &Screen) -> Vec<(Computer, String)> {
             continue;
         };
         for cells in rows {
-            let Some(id) = cells.iter().find_map(|cell| match cell {
-                Cell::Link { url, .. } => url
-                    .strip_prefix(PLAY_PAGE)?
-                    .split_once("/play")
-                    .map(|(id, _)| id),
-                _ => None,
-            }) else {
+            let Some(id) = played(cells) else {
                 continue;
             };
             // Further rows of a computer are only its further apps.
@@ -305,16 +310,25 @@ pub fn place(
         Shape::Computer,
         places,
     ));
-    // What else the screen holds: why a library is not there, and tiles
-    // that are not games.
+    // What else the screen holds: why a library is not there, tiles that
+    // are not games, and tables such as the consoles of the house. The
+    // platforms of a library, which come after its count, are left out.
+    let mut counted = false;
     let others = Screen {
         blocks: games
             .blocks
             .iter()
-            .filter(|block| match block {
-                Block::Notice { .. } => true,
-                Block::Cards { style, .. } => *style != CardStyle::Poster,
-                _ => false,
+            .filter(|block| {
+                let platforms = counted;
+                counted = matches!(block, Block::Hero { .. });
+                match block {
+                    Block::Notice { .. } => true,
+                    Block::Cards { style, .. } => *style != CardStyle::Poster,
+                    Block::Table { rows, .. } => {
+                        !platforms && !rows.iter().any(|cells| played(cells).is_some())
+                    }
+                    _ => false,
+                }
             })
             .cloned()
             .collect(),
@@ -418,6 +432,27 @@ pub enum Begin {
     Follow,
     /// It is off and this television may not wake it.
     NotAllowed,
+}
+
+/// `computer` as the computers' own answer has it now. The games screen may
+/// be minutes old, and does not say that one is waking to whoever may not
+/// wake it.
+#[must_use]
+pub fn now(view: &ComputersView, computer: Computer) -> Computer {
+    let Some(seen) = view.computers.iter().find(|one| one.id == computer.id) else {
+        return computer;
+    };
+    let power = match &seen.state {
+        _ if seen.waking => Power::Waking,
+        Section::Ready(state) if state.status == ComputerStatus::Off => Power::Off,
+        Section::Ready(_) => Power::On,
+        _ => Power::Unknown,
+    };
+    Computer {
+        power,
+        may_wake: seen.may_wake,
+        ..computer
+    }
 }
 
 /// Where choosing `computer` begins.
@@ -836,6 +871,14 @@ mod tests {
             )
         };
         assert!(unset(&hint("not_configured")) && !unset(&hint("failed")));
+        // The consoles, with the input each is on, are read here.
+        let consoles = screen(json!([
+            {"type": "table", "title": "Consoles", "columns": [], "rows": [
+                [text("Console"), state("up", "Chosen"), {"type": "empty"}, text("choose HDMI 2")]]},
+        ]));
+        assert!(!unset(&consoles));
+        let bands = place(&consoles, None, None, Device::Tizen, EN);
+        assert_eq!(rows(&bands), [("Consoles", vec!["Console"])]);
         // Why a library is not there is said; tiles that are not games stay.
         let other = screen(json!([
             {"type": "notice", "title": "Games", "tone": "failed", "text": "It did not answer.",
@@ -1012,6 +1055,18 @@ mod tests {
         ));
         assert_eq!(client_id(&view("free", false), "tower"), Some("abc"));
         assert_eq!(client_id(&view("free", false), "attic"), None);
+        // The screen shows one that is waking as on to whoever may not wake
+        // it, and may be old: the computers' own answer says how it is.
+        let begins =
+            |status: &str, waking| begin(&now(&view(status, waking), computer(Power::On, false)));
+        assert_eq!(begins("busy", false), Begin::Open);
+        assert_eq!(begins("off", true), Begin::Follow);
+        assert_eq!(begins("off", false), Begin::NotAllowed);
+        let other = Computer {
+            id: "den".into(),
+            ..computer(Power::On, false)
+        };
+        assert_eq!(now(&view("off", true), other.clone()), other);
         assert_eq!(payload("abc"), r#"{"values":"{\"serverUid\":\"abc\"}"}"#);
     }
 }

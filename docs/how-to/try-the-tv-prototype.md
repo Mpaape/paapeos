@@ -239,7 +239,8 @@ server without them, or that shows this account none, has neither.
 
 The place presents a favourite large (else what was added lately), then
 where to play, the favourites and the library, with the covers the server
-holds. The library shows its first sixty games.
+holds. The library shows its first sixty games. Consoles, when the server
+lists them, are only read here, with the input of the television each is on.
 
 Name the application that plays a computer's stream when you pack
 (`pack` and `pack-android` alike), by the television's own id for it:
