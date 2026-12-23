@@ -267,14 +267,20 @@ async fn a_refusal_forgets_the_credential_only_once_the_server_confirms_it() {
 
 #[tokio::test]
 async fn a_newer_sign_in_is_not_forgotten_for_the_one_that_was_asked_about() {
-    let url = serve(false).await;
-    let config = config(&url);
-    let vault = Arc::new(MemoryVault::default());
-    let keeper = Keeper::new(Box::new(SharedVault(vault.clone())));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let config = config(&format!("http://{}", listener.local_addr().unwrap()));
     let server = config.base().as_str().to_string();
-    // What the window was opened with, and what the person got since.
+    let vault = Arc::new(MemoryVault::default());
+    vault.store(&server, "paapeos_device_old").unwrap();
+    // The person signs in again while the server is being asked.
+    let again = (vault.clone(), server.clone());
+    let app = axum::Router::new().fallback(move || async move {
+        again.0.store(&again.1, "paapeos_device_new").unwrap();
+        axum::http::StatusCode::UNAUTHORIZED
+    });
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let keeper = Keeper::new(Box::new(SharedVault(vault.clone())));
     let old = Credential::new("paapeos_device_old");
-    vault.store(&server, "paapeos_device_new").unwrap();
     assert_eq!(
         signin::confirm_revoked(&config, Some(&old), &keeper)
             .await
