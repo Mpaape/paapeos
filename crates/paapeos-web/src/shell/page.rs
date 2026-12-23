@@ -232,6 +232,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("suggested", "shell.suggested"),
         ("no_data_since", "shell.no_data_since"),
         ("nothing_new", "shell.nothing_new"),
+        ("over", "shell.over"),
         ("show_more", "shell.show_more"),
         ("no_centre", "shell.no_centre"),
         ("close", "shell.close"),

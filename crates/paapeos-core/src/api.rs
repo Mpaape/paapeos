@@ -30,7 +30,7 @@ pub mod comms;
 pub mod pool;
 
 /// What kind of problem an [`Attention`] item is about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AttentionKind {
@@ -55,6 +55,8 @@ pub enum AttentionKind {
     /// A workload whose instances are not running well; the item points
     /// at what to do.
     Workload,
+    /// A certificate of the house that ended, or ends soon.
+    Certificate,
     /// A kind this build does not know, sent by a newer server. The kernel
     /// never uses it.
     #[serde(other)]
@@ -75,6 +77,7 @@ impl AttentionKind {
             AttentionKind::Job => "attention.job",
             AttentionKind::Storage => "attention.storage",
             AttentionKind::Workload => "attention.workload",
+            AttentionKind::Certificate => "attention.certificate",
             AttentionKind::Other => "attention.other",
         }
     }
@@ -96,6 +99,10 @@ pub struct Attention {
     /// For a workload: which one, why, and the suggested action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggestion: Option<WorkloadSuggestion>,
+    /// The id of the service it is about or that reported it, when there is
+    /// one: only who may read that service is told of it (ADR 49).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 /// How many health checks pass, out of how many.
@@ -395,7 +402,7 @@ mod tests {
     #[test]
     fn an_attention_kind_from_a_newer_server_is_other() {
         let item: Attention = serde_json::from_value(serde_json::json!({
-            "kind": "certificate",
+            "kind": "earthquake",
             "severity": "degraded",
             "title": "site",
             "detail": "expires in 3 days",

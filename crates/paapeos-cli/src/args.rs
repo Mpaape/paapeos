@@ -2172,8 +2172,8 @@ pub enum NotificationsCommand {
     },
     /// The topics you subscribed to.
     Subscriptions,
-    /// Subscribe to exactly these topics: health, actions, apps, tasks or
-    /// `app:<id>`. None to subscribe to nothing.
+    /// Subscribe to exactly these topics: health, actions, apps, tasks,
+    /// attention or `app:<id>`. None to subscribe to nothing.
     Subscribe {
         /// The topics.
         topics: Vec<String>,

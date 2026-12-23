@@ -1209,3 +1209,139 @@ async fn an_event_about_a_service_with_a_rule_goes_only_to_who_it_names() {
     let newest = lab.comms.outbox(Some(&operator()), None, None, 10).await;
     assert_eq!(newest.unwrap().entries.len(), everyone + 1);
 }
+
+#[tokio::test]
+async fn what_is_down_is_louder_than_what_came_back() {
+    let store = Arc::new(MemoryStore::default());
+    let mut rules = settings();
+    rules.routes = vec![Route {
+        channels: vec!["centre".into()],
+        ..rules.routes[0].clone()
+    }];
+    rules.routes[0].kinds.clear();
+    rules.routes[0].min_priority = Priority::Low;
+    rules.events = vec![paapeos_core::comms::EventRule {
+        topics: vec![Topic::Health, Topic::Attention, Topic::Tasks],
+        kind: MessageKind::Alert,
+        priority: Priority::Urgent,
+        to: vec!["ana".into()],
+    }];
+    let clock = Arc::new(ManualClock::new(NOW));
+    let lab = lab_with(store.clone(), rules, clock.clone(), Arc::default());
+    lab.comms.set_language(Lang::Pt);
+    let bus = Arc::new(Bus::new(store.clone(), clock, 1000, 8).await.unwrap());
+    let relay = EventRelay::new(lab.comms.clone(), bus.clone(), store.clone(), None);
+    relay.catch_up().await.unwrap();
+    let health = |from, to| EventKind::HealthChanged {
+        subject: "web".into(),
+        from,
+        to,
+    };
+    let disk = |severity, over| EventKind::AttentionChanged {
+        key: "storage-nas-sdb".into(),
+        what: paapeos_core::api::AttentionKind::Storage,
+        severity,
+        title: "nas · sdb".into(),
+        detail: "{at}\r\nDisk 8TB".into(),
+        module: paapeos_core::model::Module::Storage,
+        source: Some("metrics".into()),
+        over,
+    };
+    let task = EventKind::TaskFinished {
+        task: 7,
+        state: "failed".into(),
+    };
+    use Health::{Degraded, Down, Up};
+    use MessageKind::{Alert, Notice};
+    for (event, kind, priority, subject) in [
+        (health(Up, Down), Alert, Priority::Urgent, "web: Fora do ar"),
+        (health(Down, Degraded), Alert, Priority::High, "web: "),
+        (health(Down, Up), Notice, Priority::Low, "web: "),
+        (disk(Down, false), Alert, Priority::Urgent, "nas · sdb"),
+        (disk(Degraded, false), Alert, Priority::High, "nas · sdb"),
+        (
+            disk(Down, true),
+            Notice,
+            Priority::Low,
+            "Terminou: nas · sdb",
+        ),
+        (task, Alert, Priority::Urgent, "Tarefa 7"),
+    ] {
+        bus.publish(event).await.unwrap();
+        assert_eq!(relay.catch_up().await.unwrap(), 1);
+        let outbox = lab
+            .comms
+            .outbox(Some(&operator()), None, None, 1)
+            .await
+            .unwrap();
+        let sent = outbox.entries[0].summary.as_ref().unwrap();
+        assert_eq!((sent.kind, sent.priority), (kind, priority), "{sent:?}");
+        let written = sent.subject.as_deref().unwrap();
+        assert!(written.contains(subject), "{written}");
+    }
+}
+
+#[test]
+fn every_event_is_described_whole_in_every_language() {
+    let i18n = paapeos_core::presentation::i18n::I18n::load().unwrap();
+    let app = AppId::new("wiki").unwrap();
+    let kinds = [
+        EventKind::HealthChanged {
+            subject: "web".into(),
+            from: Health::Up,
+            to: Health::Down,
+        },
+        EventKind::ActionRan {
+            action: "workload.restart".into(),
+            target: "cluster/web/wiki".into(),
+            actor: "ana".into(),
+            outcome: AuditOutcome::Succeeded,
+        },
+        EventKind::AppInstalled {
+            app: app.clone(),
+            version: "1.0.0".parse().unwrap(),
+            actor: "ana".into(),
+        },
+        EventKind::AppUpdated {
+            app: app.clone(),
+            from: "1.0.0".parse().unwrap(),
+            to: "1.1.0".parse().unwrap(),
+            actor: "ana".into(),
+        },
+        EventKind::AppRemoved {
+            app: app.clone(),
+            actor: "ana".into(),
+        },
+        EventKind::AppStateChanged {
+            app,
+            enabled: false,
+            actor: "ana".into(),
+        },
+        EventKind::TaskFinished {
+            task: 7,
+            state: "failed".into(),
+        },
+        EventKind::AttentionChanged {
+            key: "dns-main".into(),
+            what: paapeos_core::api::AttentionKind::Dns,
+            severity: Health::Down,
+            title: "Main DNS".into(),
+            detail: String::new(),
+            module: paapeos_core::model::Module::Network,
+            source: None,
+            over: true,
+        },
+        bill(),
+    ];
+    for lang in Lang::ALL {
+        for (seq, kind) in (1..).zip(kinds.clone()) {
+            let at = "2026-12-23T10:00:00Z".to_string();
+            let event = paapeos_core::events::Event { seq, at, kind };
+            let (subject, text) = relay::describe(&event, &i18n, lang).unwrap();
+            for written in [&subject, &text] {
+                assert!(!written.contains(['{', '}']), "{lang:?}: {written}");
+                assert!(!written.contains("event."), "{lang:?}: {written}");
+            }
+        }
+    }
+}

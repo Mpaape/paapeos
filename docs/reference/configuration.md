@@ -164,7 +164,7 @@ admit them; the same for `games` and `projects`. Readers named there narrow view
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `path` | path | none | The redb file for what the server keeps: the audit log, the health history, the browser sessions, the event log, notifications and subscriptions, and, when they are on, the machine pool (machines, credentials, tasks) and installed apps (their secrets, grants and manifest revisions). Without it all of that is kept in memory and lost on restart; the server warns at start, once more for the pool and for the app platform. One process at a time may open it. A file from an earlier release gains the tables it lacks when it is opened. Back it up and keep it private: it holds credentials. |
-| `history_days` | integer | `7` | Days of health history to keep; `0` keeps none. Health is sampled in the background only while this is above `0` or `[app_platform] enabled` is on (for the `health` events). |
+| `history_days` | integer | `7` | Days of health history to keep; `0` keeps none. Health and what needs attention are sampled in the background only while this is above `0`, `[app_platform] enabled` is on, or a rule of [`[[comms.events]]`](#commsevents) sends `health` or `attention`. |
 | `sample_seconds` | integer | `60` | Seconds between two health samples of every service (at least 10). |
 
 The audit log in the file keeps every event: nothing prunes it. Each caller
@@ -356,6 +356,7 @@ The event log ([ADR 15](../adr/0015-event-bus.md)), kept in the `[state]` store.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `retention` | integer | `10000` | Events kept, from 100 to 1 000 000; the oldest are dropped beyond it. The audit log is separate and keeps everything. |
+| `confirm` | integer | `2` | Samples in a row, from 1 to 10, that must show a change of a service's health, or of what needs attention, before it is told ([ADR 63](../adr/0063-what-is-told-without-being-looked-at.md)). They are `[state] sample_seconds` apart. |
 
 ## `[comms]`
 
@@ -444,9 +445,9 @@ stopped).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `topics` | list of strings | required | `health`, `actions`, `apps`, `tasks` or `app:<id>`. |
+| `topics` | list of strings | required | `health`, `attention`, `actions`, `apps`, `tasks` or `app:<id>`. `paaped --check` warns about one that nothing here can publish. |
 | `kind` | string | `"notice"` | The messages' kind. |
-| `priority` | string | `"normal"` | Their priority. |
+| `priority` | string | `"normal"` | Their priority. For `health` and `attention`, the loudest: degraded goes one step below, and what recovered is a `notice` of priority `low` ([table](comms.md#events-into-messages)). |
 | `to` | list of strings | required | User names, or e-mail addresses (with `@`). An event about something with a rule of [`[access]`](#access) goes only to the users it is granted to, never to an address. |
 
 How to: [send your first message](../tutorials/send-your-first-message.md), [set up e-mail, push and webhooks](../how-to/set-up-communications.md).

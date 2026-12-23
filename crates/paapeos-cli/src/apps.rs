@@ -490,6 +490,25 @@ fn event_line(event: &Event) -> Line {
             (format!("{app} · {actor}"), Role::Plain)
         }
         EventKind::TaskFinished { task, state } => (format!("task {task} · {state}"), Role::Plain),
+        EventKind::AttentionChanged {
+            title,
+            detail,
+            severity,
+            over,
+            ..
+        } => (
+            format!(
+                "{}: {}{}",
+                clean(title),
+                clean(detail),
+                if *over { " ✓" } else { "" }
+            ),
+            match (over, severity) {
+                (true, _) => Role::Good,
+                (false, Health::Down) => Role::Bad,
+                (false, _) => Role::Warn,
+            },
+        ),
         EventKind::AppEvent {
             app,
             event,

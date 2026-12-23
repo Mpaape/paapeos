@@ -639,7 +639,7 @@ Your own notifications: the events of the topics you subscribed to. Nobody is su
 - `paapeos notifications` or `paapeos notifications list [--unread]`: newest first, with how many are unread.
 - `paapeos notifications read [<id>]`: marks one read, or every one.
 - `paapeos notifications subscriptions`: your topics.
-- `paapeos notifications subscribe [<topic>...]`: subscribes to exactly these: `health`, `actions`, `apps`, `tasks`, or `app:<id>` for an app's own events (delivered only while the app is enabled, was granted `notify`, and declares the event `opt_in`). None subscribes to nothing.
+- `paapeos notifications subscribe [<topic>...]`: subscribes to exactly these: `health`, `actions`, `apps`, `tasks`, `attention`, or `app:<id>` for an app's own events (delivered only while the app is enabled, was granted `notify`, and declares the event `opt_in`). None subscribes to nothing.
 
 ### `paapeos ui <module>`
 

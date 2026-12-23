@@ -510,7 +510,7 @@ impl Notifier {
         }
         if let Some(unknown) = topics.iter().find(|t| matches!(t, Topic::Unknown(_))) {
             return Err(SubscriptionError::Invalid(format!(
-                "\"{unknown}\" is not a topic: health, actions, apps, tasks or app:<app id>"
+                "\"{unknown}\" is not a topic: health, actions, apps, tasks, attention or app:<app id>"
             )));
         }
         if let Some(repeated) = topics
@@ -591,6 +591,7 @@ impl Notifier {
     }
 }
 
+pub(crate) mod confirm;
 mod pool;
 mod readers;
 #[cfg(test)]
