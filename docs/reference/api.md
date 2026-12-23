@@ -250,8 +250,8 @@ the request manager does not give that id, and also carries `reason`
 `manager_unreachable` when a queue did not answer.
 `reason` is `stalled`, `import_blocked`, `client_error`, `no_release`,
 `declined` or `manager_unreachable`. `open` is
-`{"source":"films","item":"123"}` when the title is available and a catalogue
-you may read has an item with its id, which Plex and Jellyfin answer. A source
+`{"source":"films","item":"123"}` when the title is `available` or `partial`
+and a catalogue you may read has an item with its id, which Plex and Jellyfin answer. A source
 that did not answer is listed in `errors` and the others still answer.
 `picture` is `null` when the request manager has no poster.
 
