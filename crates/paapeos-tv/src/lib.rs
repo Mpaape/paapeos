@@ -12,7 +12,8 @@
 //!   offer), [`page`] (a screen of the server as rows), [`catalog`] (what
 //!   the media servers hold, as shelves and pages), [`watch`] (handing a film
 //!   to the media server's application), [`player`] (the keys over a film
-//!   played here) and [`diagnosis`] (what is measured);
+//!   played here), [`failure`] (what went wrong, and the report of it) and
+//!   [`diagnosis`] (what is measured);
 //! - the half that draws and measures, compiled only for
 //!   `wasm32-unknown-unknown`, with `wasm-bindgen` and the standard Rust
 //!   toolchain.
@@ -23,6 +24,7 @@
 pub mod catalog;
 pub mod diagnosis;
 pub mod draw;
+pub mod failure;
 pub mod focus;
 pub mod media;
 pub mod nav;
