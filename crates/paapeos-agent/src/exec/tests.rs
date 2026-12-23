@@ -1,7 +1,9 @@
 use super::*;
 use crate::logs::LogBuffer;
 use crate::state::TempDir;
-use paapeos_core::pool::{ContainerSpec, EnvVar, MachineId, NetworkAccess, ProcessSpec, TaskId};
+use paapeos_core::pool::{
+    ContainerSpec, EnvVar, MachineId, NetworkAccess, ProcessSpec, TaskId, VmSpec,
+};
 use std::sync::{Arc, Mutex};
 
 fn attempt() -> AttemptRef {
@@ -27,6 +29,8 @@ fn job(scratch: &Path, spec: TaskSpec) -> Job {
         requirements: Requirements::default(),
         gpus: Vec::new(),
         machine_gpus: Vec::new(),
+        image: None,
+        artifacts: None,
     }
 }
 
@@ -402,6 +406,269 @@ async fn an_engine_says_what_its_containers_run_on() {
 
     let broken = fake("engine-broken", "exit 1");
     assert_eq!(detect(&broken).await, None);
+}
+
+const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+/// A virtual machine job in `dir`, from an image that is only a header, and
+/// its executor.
+fn vm(dir: &TempDir) -> (VmExecutor, Job) {
+    let scratch = dir.0.join("12-2-5");
+    std::fs::create_dir_all(scratch.join("src")).unwrap();
+    std::fs::write(scratch.join("src/input"), "the input").unwrap();
+    let image = dir.0.join("an,image.qcow2");
+    let mut header = vec![0u8; 512];
+    header[..8].copy_from_slice(b"QFI\xfb\0\0\0\x03");
+    std::fs::write(&image, header).unwrap();
+    let mut spec = VmSpec::new(IMAGE.parse().unwrap(), "/bin/make");
+    spec.args = vec!["it's".into(), "$HOME".into()];
+    spec.env = vec![
+        EnvVar::sensitive("TOKEN", "hunter22-value"),
+        EnvVar::plain("MULTI", "one\ntwo"),
+    ];
+    let mut job = job(&scratch, TaskSpec::VirtualMachine(spec));
+    job.image = Some(image);
+    job.artifacts = Some("out".into());
+    let executor = VmExecutor::new(Emulator {
+        program: "/usr/bin/qemu-system-x86_64".into(),
+        arch: paapeos_core::pool::Arch::Amd64,
+        firmware: None,
+    });
+    (executor, job)
+}
+
+#[test]
+fn a_virtual_machine_is_limited_and_never_shows_a_value_on_its_command_line() {
+    let dir = TempDir::new("vm");
+    let (executor, mut job) = vm(&dir);
+    job.requirements.cpu_millis = 1500;
+    job.requirements.memory_bytes = 1 << 30;
+    job.requirements.disk_bytes = 3 << 30;
+    job.requirements.network = NetworkAccess::None;
+    let prepared = executor.prepare(&job).unwrap();
+    let args = prepared.command.args.join(" ");
+    for wanted in [
+        "-name paapeos-12-2-5 ",
+        "-no-reboot",
+        "-accel kvm -accel tcg -cpu max -smp 2 -m 1024M ",
+        "an,,image.qcow2,if=none,id=root,format=qcow2,snapshot=on ",
+        "file=in.tar,if=none,id=in,format=raw,readonly=on ",
+    ] {
+        #[cfg(target_os = "macos")]
+        let wanted = &wanted.replace("kvm", "hvf");
+        assert!(args.contains(wanted), "{wanted} in {args}");
+    }
+    assert!(args.ends_with("-nic none"), "{args}");
+    assert!(!args.contains("netdev"), "{args}");
+    for hidden in ["hunter22", "TOKEN", "make"] {
+        assert!(!args.contains(hidden), "{hidden} in {args}");
+    }
+    let env = &prepared.command.env;
+    assert!(env.iter().all(|(name, _)| name != "TOKEN"));
+    assert!(prepared.stop.is_none(), "one process to kill");
+
+    let disks = vm_dir(&job.scratch);
+    assert_eq!(
+        disks,
+        dir.0.join("12-2-5.vm"),
+        "beside the scratch directory"
+    );
+    assert_eq!(prepared.command.cwd, std::path::absolute(&disks).unwrap());
+    let size = |name: &str| std::fs::metadata(disks.join(name)).unwrap().len();
+    assert_eq!(size("work.img"), 3 << 30);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&disks), 0o700);
+        assert_eq!(mode(&disks.join("seed.img")), 0o600);
+    }
+
+    job.requirements.network = NetworkAccess::Allowed;
+    let prepared = executor.prepare(&job).unwrap();
+    let args = prepared.command.args.join(" ");
+    assert!(args.contains("-netdev user,id=net"), "{args}");
+
+    let runner = executor.runner();
+    assert_eq!(runner.kind, RunnerKind::VirtualMachine);
+    assert_eq!(runner.enforces, Enforcement::all());
+    job.requirements.disk_bytes = 1;
+    std::fs::write(job.scratch.join("big"), vec![0u8; 17 << 20]).unwrap();
+    let refused = executor.prepare(&job).unwrap_err();
+    assert!(refused.reason.contains("disk"), "{}", refused.reason);
+    job.image = None;
+    assert!(executor.prepare(&job).is_err());
+}
+
+/// The guest finds what to do on a FAT volume with the label cloud-init
+/// looks for, and the task's files in a tar archive.
+#[test]
+fn a_virtual_machine_is_told_what_to_run_on_its_seed_volume() {
+    use std::io::Read as _;
+    let dir = TempDir::new("vm-seed");
+    let (executor, job) = vm(&dir);
+    executor.prepare(&job).unwrap();
+    let disks = vm_dir(&job.scratch);
+
+    let seed = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(disks.join("seed.img"))
+        .unwrap();
+    let seed = fatfs::FileSystem::new(seed, fatfs::FsOptions::new()).unwrap();
+    let label = seed.read_volume_label_from_root_dir_as_bytes().unwrap();
+    assert_eq!(label.as_ref(), Some(b"CIDATA     "));
+    let read = |name: &str| {
+        let mut text = String::new();
+        let mut file = seed.root_dir().open_file(name).unwrap();
+        file.read_to_string(&mut text).unwrap();
+        text
+    };
+    assert!(read("user-data").starts_with("#!/bin/sh\n"));
+    assert!(read("meta-data").contains("instance-id: paapeos-12-2-5\n"));
+    assert_eq!(read("keep"), "./out");
+    let task = read("task.sh");
+    for line in [
+        "export TOKEN='hunter22-value'\n",
+        "export MULTI='one\ntwo'\n",
+        "export PAAPEOS_SCRATCH='/work'\n",
+        "export PAAPEOS_TASK='12'\n",
+    ] {
+        assert!(task.contains(line), "{line} in {task}");
+    }
+    assert!(
+        task.ends_with("\nexec '/bin/make' 'it'\\''s' '$HOME'\n"),
+        "{task}"
+    );
+
+    let unpacked = dir.0.join("unpacked");
+    let input = std::fs::File::open(disks.join("in.tar")).unwrap();
+    tar::Archive::new(input).unpack(&unpacked).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(unpacked.join("src/input")).unwrap(),
+        "the input"
+    );
+}
+
+/// What the guest left on the output disk, as its script writes it.
+fn output(job: &Job, status: &str, files: &[(&str, tar::EntryType, &str)]) {
+    use std::io::{Seek as _, Write as _};
+    let mut archive = tar::Builder::new(Vec::new());
+    for (name, kind, text) in files {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(*kind);
+        header.set_mode(0o644);
+        header.set_size(text.len() as u64);
+        if *kind == tar::EntryType::Symlink {
+            header.set_link_name("/etc/passwd").unwrap();
+        }
+        header.set_cksum();
+        archive
+            .append_data(&mut header, name, text.as_bytes())
+            .unwrap();
+    }
+    let mut disk = std::fs::File::options()
+        .write(true)
+        .open(vm_dir(&job.scratch).join("out.img"))
+        .unwrap();
+    disk.write_all(format!("{status:<511}\n").as_bytes())
+        .unwrap();
+    disk.write_all(&archive.into_inner().unwrap()).unwrap();
+    disk.rewind().unwrap();
+}
+
+#[test]
+fn a_virtual_machine_ends_as_its_guest_says() {
+    use tar::EntryType::{Regular, Symlink};
+    let dir = TempDir::new("vm-end");
+    let (executor, job) = vm(&dir);
+    let clean = || Ended::Exited {
+        success: true,
+        code: Some(0),
+        signal: None,
+    };
+    let finish = |ended: Ended| {
+        let prepared = executor.prepare(&job).unwrap();
+        (prepared, ended)
+    };
+    let log = log(1 << 20, &["hunter22-value"]);
+
+    // The task's own code, not the emulator's.
+    let (prepared, ended) = finish(clean());
+    output(&job, "paapeos ended 3 kept", &[]);
+    assert_eq!(
+        executor.finish(&job, &prepared, ended, &log),
+        Ended::Exited {
+            success: false,
+            code: Some(3),
+            signal: None
+        }
+    );
+
+    // The machine stopped, or never began: said, with its console.
+    for status in ["", "paapeos started"] {
+        let (prepared, ended) = finish(clean());
+        output(&job, status, &[]);
+        let console = prepared.console.as_ref().unwrap();
+        console.add(&[b'.'; 5000]);
+        console.add(b"Kernel panic hunter22-value");
+        let ended = executor.finish(&job, &prepared, ended, &log);
+        assert!(matches!(ended, Ended::Broken(_)), "{ended:?}");
+        let said: String = log
+            .lock()
+            .unwrap()
+            .take()
+            .iter()
+            .map(|p| p.text.as_str())
+            .collect();
+        assert!(said.contains("Kernel panic"), "{said}");
+        assert!(!said.contains("hunter22-value"));
+        *log.lock().unwrap() = LogBuffer::new(vec!["hunter22-value".into()], 1 << 20);
+    }
+
+    let (prepared, _) = finish(clean());
+    let failed = Ended::Exited {
+        success: false,
+        code: Some(1),
+        signal: None,
+    };
+    let ended = executor.finish(&job, &prepared, failed, &log);
+    assert!(
+        matches!(&ended, Ended::Broken(why) if why.contains("code 1")),
+        "{ended:?}"
+    );
+
+    // Files it could not keep are not a success.
+    let (prepared, ended) = finish(clean());
+    output(&job, "paapeos ended 0 lost", &[]);
+    let ended = executor.finish(&job, &prepared, ended, &log);
+    assert!(matches!(ended, Ended::Broken(_)), "{ended:?}");
+
+    // A stop stays what it was.
+    let (prepared, _) = finish(clean());
+    assert_eq!(
+        executor.finish(&job, &prepared, Ended::Stopped(Stop::Cancel), &log),
+        Ended::Stopped(Stop::Cancel)
+    );
+
+    // Kept files come back as files, links do not, and nothing leaves the
+    // scratch directory.
+    let (prepared, ended) = finish(clean());
+    output(
+        &job,
+        "paapeos ended 0 kept",
+        &[
+            ("./out/result", Regular, "done"),
+            ("./out/link", Symlink, ""),
+        ],
+    );
+    let ended = executor.finish(&job, &prepared, ended, &log);
+    assert!(matches!(ended, Ended::Exited { success: true, .. }));
+    let kept = crate::artifacts::collect(&job.scratch, "out").unwrap();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0].0, "result");
+    assert_eq!(std::fs::read_to_string(&kept[0].1).unwrap(), "done");
+    assert!(!job.scratch.join("out/link").exists());
 }
 
 #[test]

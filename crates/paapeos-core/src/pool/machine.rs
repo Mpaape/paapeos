@@ -1474,7 +1474,7 @@ mod tests {
             Os::Unknown
         );
         assert_eq!(
-            serde_json::from_value::<RunnerKind>(read("vm")).unwrap(),
+            serde_json::from_value::<RunnerKind>(read("unikernel")).unwrap(),
             RunnerKind::Unknown
         );
         assert_eq!(

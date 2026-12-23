@@ -48,6 +48,8 @@ sysinfo = { version = "0.38", default-features = false, features = ["system", "d
 # The agent unpacks a task's input bundle (a tar archive) after checking its
 # digest. Without extended attributes.
 tar = { version = "0.4", default-features = false }
+# The volume a task's virtual machine reads what to do from (ADR 58).
+fatfs = { version = "0.3.6", default-features = false, features = ["std"] }
 # Image layers are gzip: the pure Rust backend.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 thiserror = "2"
