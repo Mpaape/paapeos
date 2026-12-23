@@ -154,7 +154,10 @@ fn outdated<'a>(item: &str, snapshots: &'a [Value], current: &[String]) -> Vec<&
     let mut sets: BTreeMap<(u64, &str), (bool, Vec<&str>)> = BTreeMap::new();
     for snapshot in snapshots {
         // Ours, and of this very item: the label may be shared, this not.
-        if text(snapshot, "annotations", ITEM) != Some(item) {
+        // One already being deleted is none of those kept.
+        if text(snapshot, "annotations", ITEM) != Some(item)
+            || snapshot.pointer("/metadata/deletionTimestamp").is_some()
+        {
             continue;
         }
         let (Some(name), Some(run), Some(taken)) = (
@@ -511,6 +514,13 @@ mod tests {
         })
     }
 
+    /// One a person deleted, still waiting for its finalizers.
+    fn going(name: &str, item: &str, taken: u64) -> Value {
+        let mut snapshot = old(name, item, taken, true);
+        snapshot["metadata"]["deletionTimestamp"] = json!("2026-12-23T00:00:00Z");
+        snapshot
+    }
+
     fn names(fake: &Fake) -> Vec<String> {
         let snapshots = fake.snapshots.lock().unwrap();
         snapshots
@@ -534,6 +544,7 @@ mod tests {
                 old("third", ITEM_REF, 3, true),
                 old("half", ITEM_REF, 4, false),
                 old("another-items", "image:cluster/web/wiki/app", 1, true),
+                going("going", ITEM_REF, 5),
                 json!({"metadata": {"name": "by-hand"}}),
             ]),
             ..Fake::default()
@@ -544,7 +555,7 @@ mod tests {
         let name = snapshots.snapshot(&item, "run-0000000007").await.unwrap();
         assert_eq!(
             name,
-            "site-data-run-0000000007-6, site-media-run-0000000007-7"
+            "site-data-run-0000000007-7, site-media-run-0000000007-8"
         );
         assert_eq!(
             names(&fake),
@@ -552,9 +563,10 @@ mod tests {
                 "second",
                 "third",
                 "another-items",
+                "going",
                 "by-hand",
-                "site-data-run-0000000007-6",
-                "site-media-run-0000000007-7"
+                "site-data-run-0000000007-7",
+                "site-media-run-0000000007-8"
             ]
         );
         let made = fake.snapshots.lock().unwrap().last().unwrap().clone();
