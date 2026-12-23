@@ -2035,6 +2035,7 @@
 "games.send.not_opened" = "Somebody said yes on {television}, but {game} did not open there. The television says why."
 "games.send.not_now" = "Not now, was the answer on {television}."
 "games.send.no_answer" = "Nobody answered on {television}. Is paapeOS open on the television?"
+"games.send.may_not_wake" = "Every computer that could play it is off, and whoever is signed in on {television} may not wake one: wake it first."
 "games.send.replaced" = "Another game was sent to {television} after {game}, so it no longer asks for this one."
 "games.send.not_shown" = "Whoever is signed in on {television} is not shown {game}."
 "games.send.unknown" = "Somebody said yes on {television}, but it did not say whether {game} opened."

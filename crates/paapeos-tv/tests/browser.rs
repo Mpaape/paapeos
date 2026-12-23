@@ -2622,11 +2622,7 @@ fn a_game_is_chosen_and_not_a_computer_with_the_remote_alone() {
     let choice = browser.wait_for("where it is played", |document| {
         document.contains("Attic computer is off: it will be woken")
     });
-    for words in [
-        "<h1>Rally</h1>",
-        "Change computer",
-        "In use",
-    ] {
+    for words in ["<h1>Rally</h1>", "Change computer", "In use"] {
         assert!(choice.contains(words), "{words}: {choice}");
     }
     browser.homely();

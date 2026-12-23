@@ -2035,6 +2035,7 @@
 "games.send.not_opened" = "Alguém disse sim em {television}, mas {game} não abriu lá. A televisão diz o motivo."
 "games.send.not_now" = "Agora não, foi a resposta em {television}."
 "games.send.no_answer" = "Ninguém respondeu em {television}. O paapeOS está aberto na televisão?"
+"games.send.may_not_wake" = "Todos os computadores que poderiam jogar isto estão desligados, e quem entrou em {television} não pode ligar nenhum: ligue um primeiro."
 "games.send.replaced" = "Outro jogo foi enviado para {television} depois de {game}, então ela não pergunta mais por este."
 "games.send.not_shown" = "Quem entrou em {television} não vê {game}."
 "games.send.unknown" = "Alguém disse sim em {television}, mas ela não disse se {game} abriu."
