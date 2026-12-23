@@ -31,7 +31,7 @@ use paapeos_core::network::Source;
 use paapeos_core::people::Asker;
 use paapeos_core::ports::Sourced;
 use paapeos_core::service::{modules_of, Capability, ServiceInfo, ServiceStatus};
-use paapeos_core::settings::{names_people, service_key, Change, Version};
+use paapeos_core::settings::{access_key, names_people, service_key, Change, Version};
 use paapeos_core::Section;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -407,6 +407,25 @@ impl Service {
     pub fn with_access(mut self, access: AccessPolicy) -> Service {
         self.access = Arc::new(access);
         self
+    }
+
+    /// The rules that name the service `id` or the person `name`, by their
+    /// keys: the ones that say what that person has of that service.
+    #[must_use]
+    pub fn rules_naming(&self, id: &str, name: &str) -> BTreeMap<String, Rule> {
+        let access = &self.access;
+        [
+            ("services", &access.services),
+            ("apps", &access.apps),
+            ("links", &access.links),
+        ]
+        .into_iter()
+        .flat_map(|(kind, rules)| rules.iter().map(move |(about, rule)| (kind, about, rule)))
+        .filter(|(kind, about, rule)| {
+            (*kind == "services" && *about == id) || rule.people.contains_key(name)
+        })
+        .map(|(kind, about, rule)| (access_key(kind, about), rule.clone()))
+        .collect()
     }
 
     /// What `subject` may see of this service.

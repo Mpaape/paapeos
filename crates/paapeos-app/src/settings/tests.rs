@@ -1180,7 +1180,10 @@ async fn a_program_cannot_tell_what_is_hidden_from_it_from_what_is_not_there() {
             "settings_service_set",
             json!({"id": "ID", "adapter": "web", "url": "http://192.0.2.9"}),
         ),
-        ("settings_service_disable", json!({"id": "ID"})),
+        (
+            "settings_service_disable",
+            json!({"id": "ID", "disabled": true}),
+        ),
         (
             "settings_service_disable",
             json!({"id": "ID", "disabled": false}),
@@ -1237,12 +1240,12 @@ async fn a_program_cannot_tell_what_is_hidden_from_it_from_what_is_not_there() {
     assert_eq!(settings.current().version, version, "nothing was changed");
 
     // What it sees it changes, and an operator in person changes it all.
-    let wiki = json!({"id": "wiki", "version": version});
+    let wiki = json!({"id": "wiki", "disabled": true, "version": version});
     asked(&settings, HELPER, "settings_service_disable", &wiki, true)
         .await
         .unwrap();
     for id in ["films", "notes"] {
-        let one = json!({"id": id, "version": version});
+        let one = json!({"id": id, "disabled": true, "version": version});
         for kind in [ActorKind::Person, ActorKind::Client] {
             asked(
                 &settings,
