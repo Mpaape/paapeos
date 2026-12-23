@@ -251,6 +251,11 @@ pub struct Report {
     /// What the person wrote, when they did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Where in its source the application ended by itself, when that is
+    /// what happened: `paapeos-desktop/src/app.rs:120`. Never what it said
+    /// as it ended, which may hold anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<String>,
 }
 
 /// How many steps a report keeps: the last ones.
@@ -261,6 +266,8 @@ pub const NOTE_MAX: usize = 500;
 const SYSTEM_MAX: usize = 80;
 /// How long the name of a place may be.
 const PLACE_MAX: usize = 24;
+/// How many bytes the place in the source where an application ended may have.
+const SITE_MAX: usize = 120;
 /// What stands where something was taken out.
 const REMOVED: &str = "[removed]";
 
@@ -289,6 +296,7 @@ impl Report {
                 .note
                 .map(|note| cut(&scrub(&note), NOTE_MAX))
                 .filter(|note| !note.is_empty()),
+            ended: self.ended.map(|site| kept_if(site, is_site)),
         }
     }
 
@@ -328,6 +336,27 @@ fn is_place(text: &str) -> bool {
         && text
             .bytes()
             .all(|b| b.is_ascii_lowercase() || matches!(b, b'-' | b'_'))
+}
+
+/// A line of a source file: `app.rs:120`, or with the folders from its
+/// crate's own on, `paapeos-desktop/src/app.rs:120`. The folders above it
+/// would name the computer it was built on.
+fn is_site(text: &str) -> bool {
+    let Some((file, line)) = text.rsplit_once(':') else {
+        return false;
+    };
+    let parts: Vec<&str> = file.split('/').collect();
+    text.len() <= SITE_MAX
+        && (1..=6).contains(&line.len())
+        && line.bytes().all(|b| b.is_ascii_digit())
+        && file.ends_with(".rs")
+        && (parts.len() == 1 || parts.get(1) == Some(&"src"))
+        && parts.iter().all(|part| {
+            part.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+        })
 }
 
 /// The version's three numbers, and its pre-release when it is a usual one.
@@ -560,6 +589,7 @@ mod tests {
             at: "2026-01-31T20:15:00Z".to_string(),
             steps: vec!["home".to_string(), "requests".to_string()],
             note: Some("It stopped at 10:30, and I don't know why.".to_string()),
+            ended: Some("paapeos-tv/src/web/mod.rs:120".to_string()),
         }
     }
 
@@ -682,7 +712,7 @@ mod tests {
                 format!("it said {secret}"),
                 format!("it said\n{secret}\nthen"),
             ] {
-                let fields: [fn(&mut Report, String); 7] = [
+                let fields: [fn(&mut Report, String); 9] = [
                     |r, t| r.version = t,
                     |r, t| r.system = t,
                     |r, t| r.place = t,
@@ -690,6 +720,8 @@ mod tests {
                     |r, t| r.at = t,
                     |r, t| r.steps.insert(1, t),
                     |r, t| r.note = Some(t),
+                    |r, t| r.ended = Some(t),
+                    |r, t| r.ended = Some(format!("{t}:120")),
                 ];
                 for (n, put) in fields.into_iter().enumerate() {
                     let mut dirty = report();
@@ -720,6 +752,35 @@ mod tests {
             let mut dirty = report();
             dirty.place = wrong.to_string();
             assert_eq!(dirty.cleaned().place, REMOVED, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn failure_only_a_line_of_a_source_file_is_where_an_application_ended() {
+        for kept in [
+            "app.rs:7",
+            "paapeos-desktop/src/app.rs:120",
+            "wry-0.58.0/src/webview2/mod.rs:1042",
+        ] {
+            let mut ended = report();
+            ended.ended = Some(kept.to_string());
+            assert_eq!(ended.cleaned().ended.as_deref(), Some(kept));
+        }
+        for wrong in [
+            "/home/ana/paapeos/src/app.rs:120",
+            "C:/Users/ana/src/app.rs:120",
+            r"src\app.rs:120",
+            "../src/app.rs:120",
+            "films/ana/app.rs:120",
+            "app.rs",
+            "app.rs:",
+            "app.rs:12:it said",
+            "A Great Film.rs:1",
+            "film.mkv:1",
+        ] {
+            let mut dirty = report();
+            dirty.ended = Some(wrong.to_string());
+            assert_eq!(dirty.cleaned().ended.as_deref(), Some(REMOVED), "{wrong}");
         }
     }
 

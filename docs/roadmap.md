@@ -89,8 +89,7 @@ Not promises; the order the work makes sense in. What has shipped is in
 1. **Try `opnsense`, `plex` and `tailscale` against live products.** They
    need a virtual machine or an account
    ([what was tried](reference/adapters.md#tried-against-live-products)).
-2. **The pool, further.** Sending input bundles from the server, files a
-   task keeps after it ends, and more runners (virtual machines).
+2. **The pool, further.** Virtual machines on Windows, and GPUs in them.
 3. **More adapters behind the existing ports.** Uptime Kuma (checks), plain
    node lists without Kubernetes, Proxmox and libvirt (virtual machines),
    Jellyfin (media), TrueNAS.
@@ -129,3 +128,8 @@ Not promises; the order the work makes sense in. What has shipped is in
    (above) shares everything but the player and the packaging.
 6. **Updates, further.** SBOM attestations, and release notes from the
    images' source.
+7. **Modules as data.** A module is a neutral API, and the open program
+   behind it can be changed, and later installed, without a release: what
+   each module has today and what is missing is in
+   [the map of the modules](explanation/modules.md)
+   ([ADR 66](adr/0066-modules-are-neutral-apis.md)).

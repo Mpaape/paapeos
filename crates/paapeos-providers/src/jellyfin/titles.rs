@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 pub(super) const TICKS_PER_SECOND: u64 = 10_000_000;
 
 /// What a list is asked to say beyond names, numbers and what was watched.
-const FIELDS: &str = "Overview,ProviderIds,DateCreated,ChildCount";
+pub(super) const FIELDS: &str = "Overview,ProviderIds,DateCreated,ChildCount";
 
 /// How long the answer to "which user is it" is believed.
 const USER_KEPT: Duration = Duration::from_secs(300);
@@ -224,6 +224,9 @@ impl Jellyfin {
     pub(super) async fn detail(&self, item: &str) -> ProviderResult<TitleDetail> {
         let user = self.user().await?;
         let entry = self.item(&user, item).await?;
+        if let Some(server) = entry["ServerId"].as_str().filter(|id| is_id(id)) {
+            let _ = self.server_id.set(server.to_owned());
+        }
         let mut found = title(&entry, None).ok_or_else(unavailable)?;
         let (path, season, series) = match found.kind {
             TitleKind::Film | TitleKind::Episode => {
@@ -455,11 +458,11 @@ fn parse_views(body: &Value) -> ProviderResult<Vec<CatalogLibrary>> {
 }
 
 /// The list of an answer that comes in pages.
-fn items(body: &Value) -> ProviderResult<&Vec<Value>> {
+pub(super) fn items(body: &Value) -> ProviderResult<&Vec<Value>> {
     expect(body.get("Items"), "jellyfin", "title")
 }
 
-fn titles(entries: &[Value], library: Option<&str>) -> Vec<Title> {
+pub(super) fn titles(entries: &[Value], library: Option<&str>) -> Vec<Title> {
     entries
         .iter()
         .filter_map(|entry| title(entry, library))

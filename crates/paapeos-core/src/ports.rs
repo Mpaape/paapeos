@@ -420,9 +420,22 @@ pub trait MediaProvider: Send + Sync {
         Vec::new()
     }
 
+    /// The address of the page of the title `item` in the source's own web
+    /// application, for a person's browser. `None` when no address for people
+    /// is known: it is never the one paapeOS reaches the source at.
+    fn title_page(&self, _item: &str) -> Option<String> {
+        None
+    }
+
     /// Source id if the provider supports direct playback.
     fn catalog_id(&self) -> Option<&str> {
         None
+    }
+
+    /// Whether [`MediaProvider::open_media`] can serve this source's titles.
+    /// A source that answers `false` plays them only in its own application.
+    fn plays_here(&self) -> bool {
+        true
     }
 
     /// Libraries available for direct playback.

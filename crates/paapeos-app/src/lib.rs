@@ -2158,6 +2158,7 @@ impl Service {
                         name: provider.name(),
                         libraries: libraries.await.ok()?.ok()?,
                         error: None,
+                        plays_here: provider.plays_here(),
                     })
                 },
             );

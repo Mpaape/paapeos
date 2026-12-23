@@ -1,0 +1,53 @@
+{
+ "Items": [
+  {
+   "Name": "A Film",
+   "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "Id": "00000000000000000000000000000603",
+   "Overview": "One evening.",
+   "RunTimeTicks": 60000000001,
+   "ProductionYear": 2025,
+   "ProviderIds": {
+    "Tmdb": "603",
+    "Imdb": "tt0133093"
+   },
+   "IsFolder": false,
+   "Type": "Movie",
+   "UserData": {
+    "PlaybackPositionTicks": 6000000000,
+    "PlayCount": 0,
+    "IsFavorite": false,
+    "Played": false,
+    "Key": "k"
+   },
+   "ImageTags": {
+    "Primary": "fp"
+   },
+   "BackdropImageTags": [],
+   "LocationType": "FileSystem",
+   "MediaType": "Video"
+  },
+  {
+   "Name": "A Series",
+   "ServerId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "Id": "00000000000000000000000000000800",
+   "ProductionYear": 2023,
+   "ProviderIds": {
+    "Tvdb": "12345",
+    "Tmdb": "678"
+   },
+   "IsFolder": true,
+   "Type": "Series",
+   "UserData": {
+    "PlaybackPositionTicks": 0,
+    "Played": false,
+    "Key": "k",
+    "UnplayedItemCount": 2
+   },
+   "ChildCount": 2,
+   "LocationType": "FileSystem"
+  }
+ ],
+ "TotalRecordCount": 2,
+ "StartIndex": 0
+}

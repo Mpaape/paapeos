@@ -64,6 +64,7 @@ a new status.
 | [55](0055-certificates-and-proxies-outside-a-cluster.md) | Certificates paapeOS obtains itself, and proxies outside a cluster | 2026-12-22 | Proposed |
 | [56](0056-machine-packages.md) | A machine's security packages, installed by a small root helper | 2026-12-22 | Proposed |
 | [57](0057-libvirt-remote-protocol.md) | Virtual machines of libvirt, read with a small client of our own | 2026-12-22 | Proposed |
+| [58](0058-virtual-machine-runner.md) | A virtual machine for a task, as one process of QEMU | 2026-12-23 | Proposed |
 | [59](0059-updates-of-apps-and-programs.md) | Updates of apps and programs: an index, and items of the updates engine | 2026-12-22 | Proposed |
 | [60](0060-failures-and-reports.md) | One way to say what went wrong, and reports that stay in the house | 2026-12-23 | Proposed |
 | [61](0061-consoles-through-a-converter.md) | Consoles through a video converter: a device without a sign-in, only at a private address | 2026-12-23 | Proposed |
@@ -71,6 +72,7 @@ a new status.
 | [63](0063-what-is-told-without-being-looked-at.md) | What is told without being looked at: confirmed, remembered, and as loud as it is bad | 2026-12-23 | Proposed |
 | [64](0064-films-and-series-in-the-browser.md) | Films and series in the browser and the applications | 2026-12-22 | Proposed |
 | [65](0065-what-an-apps-screen-may-hold.md) | What an app's screen may hold: its own declared actions as buttons | 2026-12-23 | Proposed |
+| [66](0066-modules-are-neutral-apis.md) | Modules are neutral APIs, and the open program behind one is data | 2026-12-23 | Proposed |
 
 ## Writing a new record
 

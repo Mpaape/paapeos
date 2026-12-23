@@ -40,9 +40,13 @@ The media catalogue requires a signed-in person or their program: a viewer
 or an operator reads every source the [access rules](configuration.md#access)
 leave them, a member only those a rule grants them to read.
 `GET /api/v1/media/catalog` lists the configured direct-play
-sources and their libraries. `GET /api/v1/media/catalog/{source}/{library}`
-returns `items` with opaque ids and titles, and `next_offset` if another
-page is available. It accepts `offset` and `limit` (at most 100).
+sources and their libraries. Each source says in `plays_here` whether
+paapeOS can play its titles itself; when `false` (a Jellyfin) they play only
+in that server's own application, `play` below refuses them, and no client
+offers to play them here. A server that does not send it plays them.
+`GET /api/v1/media/catalog/{source}/{library}` returns `items` with opaque
+ids and titles, and `next_offset` if another page is available. It accepts
+`offset` and `limit` (at most 100).
 
 To open an item, an approved device sends `POST
 /api/v1/media/catalog/{source}/play` with `{"library":"…","item":"…"}` and
@@ -220,7 +224,7 @@ the answer of `requests/search`, without the titles the house lists: the same
 kind of work with the same TMDB or TVDB id, never by name alone. In both, a
 match that is `available` or `partial` says in `open` which catalogue item
 opens it, when a catalogue you may read has one with its id; `tmdb`, `tvdb`,
-`open` and `picture` are left out when unknown. Today only Plex searches and opens.
+`open` and `picture` are left out when unknown. Plex and Jellyfin search and open.
 
 `GET /api/v1/media/requests` follows the newest 50 requests of every request
 manager, newest first, for whoever may search them:
@@ -247,7 +251,7 @@ the request manager does not give that id, and also carries `reason`
 `reason` is `stalled`, `import_blocked`, `client_error`, `no_release`,
 `declined` or `manager_unreachable`. `open` is
 `{"source":"films","item":"123"}` when the title is available and a catalogue
-you may read has an item with its id; today only Plex answers that. A source
+you may read has an item with its id, which Plex and Jellyfin answer. A source
 that did not answer is listed in `errors` and the others still answer.
 `picture` is `null` when the request manager has no poster.
 
@@ -398,6 +402,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/settings/{part}` | page | act | One part of the settings, with where each value comes from and, for operators, its forms |
 | `GET` | `/settings/{part}/{item}` | page | act | One item of the settings: a service, or the form that adds one of an adapter |
 | `GET` | `/pool/tasks/{id}` | page | read | One task of the pool: its attempts, how the scheduler saw each machine, its output |
+| `GET` | `/files/search` | page | act | What a search of the caller's folders by name found (`?q=`, `&source=` for one of them), with the search form to go on (ADR 36) |
 | `GET` | `/files/{source}` | page | act | A folder or a file of the caller's source (?path=, &offset=): its entries, or opening and downloading it (ADR 36) |
 | `GET` | `/messages/{inbox}/thread` | page | act | One conversation of the caller's own inbox (?conversation=): its messages, mark read, reply (ADR 32) |
 | `GET` | `/study/decks/{deck}` | page | act | One of the caller's study decks: what is due, add a card, remove it (ADR 32) |
@@ -443,8 +448,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/docs` | api | public | Every reference page compiled into this server: `{"pages": [{"slug", "title"}]}` |
 | `GET` | `/api/v1/docs/{slug}` | api | public | One reference page, as Markdown; 404 with the error envelope for a page it does not have |
 | `GET` | `/api/v1/failures` | api | public | What can go wrong and what to do about it, in the caller's language ([ADR 60](../adr/0060-failures-and-reports.md)): `kinds` (`kind`, `letters`, `remedies` with the one in front first, `recovers`, `title`, `text`, where `{service}` is the service's name), `statuses` (the kind of an HTTP status, by itself or by class such as `4xx`), `clients` (the letter each code begins with), the labels in `do`, `empty`, `slow`, `code`, `reports`: whether this server takes reports, `sent`: what to say once one is sent, and `version`: the server's |
-| `POST` | `/api/v1/reports` | api | act | Send a report of a failure to this server ([ADR 60](../adr/0060-failures-and-reports.md)): `client`, `version`, `system`, `place`, `code`, `at`, `steps` (at most ten), `note` (at most 500 characters); every person who signed in. Cleaned again here; answers `201` with `id` and `key` (`code@place`). A field over 200 bytes, or a report with no code or place, is `422`; too many at once is `429` |
-| `GET` | `/api/v1/reports` | api | act | The reports of the last 30 days (at most 500), grouped by `key`, newest first: `groups` (`key`, `code`, `client`, `place`, `count`, `first`, `last`, `versions`, `systems`, `notes` at most five, `solved`, `issue`: the address of a new issue of the project with the facts written, which the server never opens). Operators |
+| `POST` | `/api/v1/reports` | api | act | Send a report of a failure to this server ([ADR 60](../adr/0060-failures-and-reports.md)): `client`, `version`, `system`, `place`, `code`, `at`, `steps` (at most ten), `note` (at most 500 characters), `ended` (the file and line of the application's own source where it ended by itself, when it did); every person who signed in. Cleaned again here; answers `201` with `id` and `key` (`code@place`). A field over 200 bytes, or a report with no code or place, is `422`; too many at once is `429` |
+| `GET` | `/api/v1/reports` | api | act | The reports of the last 30 days (at most 500), grouped by `key`, newest first: `groups` (`key`, `code`, `client`, `place`, `count`, `first`, `last`, `versions`, `systems`, `ended`, `notes` at most five, `solved`, `issue`: the address of a new issue of the project with the facts written, which the server never opens). Operators |
 | `POST` | `/api/v1/reports/{key}/solved` | api | act | Mark the reports of one failure solved; a later report of it opens it again. Operators; audited as `reports.solve` |
 | `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the caller's name, role and kind |
 | `POST` | `/api/v1/device/invite` | api | act | Create a single-use device invitation with a personal operator token: of one's own ({name, role}), or of a person of the roster ({person}, ADR 44) |
@@ -649,6 +654,7 @@ The game libraries, read only ([ADR 26](../adr/0026-smart-home-actions-and-priva
 | `GET` | `/api/v1/games/consoles` | api | read | The consoles behind each video converter: the one chosen, the television's input of each, how the converter draws and whether the caller may change it ([ADR 61](../adr/0061-consoles-through-a-converter.md)) |
 | `GET` | `/api/v1/games/computers` | api | read | The gaming computers: off, free or busy, the apps declared, whether one is being woken and whether the caller may wake it (ADR 50) |
 | `GET` | `/api/v1/games/computers/ui` | api | read | The gaming computers as a screen of generic blocks, with Wake and Play |
+| `GET` | `/games/library` | page | read | What the game libraries hold that matches (`?search=`, `&platform=`, `&favourites=true`, `&playable=true`, `&offset=`): the search, posters and the way on (ADR 50) |
 | `GET` | `/games/computers/{id}/play` | page | read | What to open on this device to play `?app=N` of a gaming computer: it names the program, and no address or command (ADR 50) |
 
 The parameters of `/api/v1/games/library` all hold together. `search` is text the library searches its names for; `platform` is a platform's short name, such as `snes`; `favourites=true` keeps the favourites of the account that owns the library's token, and `playable=true` what the library can play in a browser. A page holds 30 games unless `limit` says otherwise, and never more than 60; `next_offset` is the `offset` of the following one. A text with control characters or longer than 100 characters answers `422`, an unknown parameter `400`. Each game carries `url`, its page in the library, where it is played; `favourite` and `playable` are `null` when the library was not asked about them. When `has_cover` is true, `/api/v1/games/{service}/{id}/cover` serves the small cover the library itself holds, with `service` the library's `id` and `id` the game's: a JPEG, WebP, PNG, AVIF, JPEG XL or GIF of at most 2 MiB, `Cache-Control: private`. No game, cover or library answers `404`, and so does a reader without the games section; a file of another type or too large, `502`. paapeOS never fetches a cover from the address of a third party.
@@ -676,7 +682,7 @@ A person's own folders and the folders shared with them ([ADR 36](../adr/0036-fi
 |---|---|---|---|---|
 | `GET` | `/api/v1/files` | api | act | The caller's roots of files: their own folders, then the ones shared with them, each with whether it answered (ADR 36) |
 | `GET` | `/api/v1/files/ui` | api | act | The caller's roots of files as a screen of generic blocks, translated |
-| `GET` | `/api/v1/files/search` | api | act | Search the caller's folders by name (q=...; view=ui for a screen), within depth, entries, results and time |
+| `GET` | `/api/v1/files/search` | api | act | Search the caller's folders by name (q=...; source= for one of them; view=ui for a screen), within depth, entries, results and time |
 | `GET` | `/api/v1/files/{source}` | api | act | One page of a folder of the caller's source (path=, offset=, limit=; view=ui for a screen); someone else's is 404 |
 | `GET` | `/api/v1/files/{source}/item` | api | act | One entry of the caller's source (path=), and for a file how it is served, read from its bytes (view=ui for a screen) |
 | `GET` | `/api/v1/files/{source}/content` | api | act | A file of the caller's source (path=), streamed with one Range; shown only for a short list of types, else downloaded (download=1 always) |

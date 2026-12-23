@@ -8,7 +8,7 @@ use paapeos_core::config::Config;
 use paapeos_core::presentation::i18n::I18n;
 use paapeos_core::presentation::ui::Command;
 use paapeos_desktop::links::{CHANGE_SERVER, SIGN_OUT};
-use paapeos_desktop::proxy::{local_origin, Incoming, Proxy};
+use paapeos_desktop::proxy::{local_origin, Incoming, Proxy, SERVER_HEADER};
 use paapeos_store::MemoryStore;
 use paapeos_web::auth::{hash_token, Auth, AuthSettings};
 use paapeos_web::{router, AppState, ServerSettings};
@@ -140,6 +140,9 @@ async fn writes_carry_their_body() {
     let gone = self::proxy("http://127.0.0.1:9/", None);
     let answer = gone.forward(get("/shell")).await;
     assert_eq!(answer.status, 502);
+    // And the shell can tell it from a service the server could not reach.
+    let away = (SERVER_HEADER.to_string(), "away".to_string());
+    assert!(answer.headers.contains(&away), "{:?}", answer.headers);
 }
 
 #[tokio::test]

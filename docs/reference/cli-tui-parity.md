@@ -53,6 +53,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/network/filters/{id}` | `paapeos net filter` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
 | `GET` | `/network/access/{id}` | `paapeos net access` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
 | `GET` | `/network/firewalls/{id}` | `paapeos net firewall` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
+| `GET` | `/games/library` | `paapeos games` | TUI | Enter on a platform of tab **games** |
 | `GET` | `/games/computers/{id}/play` | `paapeos games computers` | Gap | the page says what to open on the device that shows it |
 | `GET` | `/projects` | `paapeos projects` | TUI | tab **projects** |
 | `GET` | `/projects/{service}/{owner}/{name}` | `paapeos projects show` | Gap | the tab lists the projects; paapeos projects show opens one |
@@ -71,6 +72,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/pool/tasks/new` | `paapeos tasks run` | Gap | the interface only reads the pool; the command acts, and asks first where it is destructive |
 | `GET` | `/studio/{part}` | `paapeos studio` | TUI | tab **studio**: every part, one after the other |
 | `GET` | `/messages/{inbox}/thread` | `paapeos messages show` | TUI | Enter on a conversation of tab **messages** |
+| `GET` | `/files/search` | `paapeos files find` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
 | `GET` | `/files/{source}` | `paapeos files ls` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
 | `GET` | `/study/decks/{deck}` | `paapeos study cards` | TUI | Enter on a deck of tab **study** |
 | `GET` | `/study/decks/{deck}/review` | `paapeos study review` | TUI | Start on an opened deck, one card at a time |
@@ -112,8 +114,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/schema` | `paapeos schema` | Gap | a reference, not a state |
 | `GET` | `/api/v1/docs` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
 | `GET` | `/api/v1/docs/{slug}` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
-| `GET` | `/api/v1/failures` | — | Gap | the words a graphical client shows for a failure; the terminal keeps its own messages |
-| `POST` | `/api/v1/reports` | — | Gap | sent by the application that failed, after the person saw what it holds |
+| `GET` | `/api/v1/failures` | — | Gap | the words a client shows for a failure; the terminal carries the same ones |
+| `POST` | `/api/v1/reports` | `paapeos report` | Gap | the interface keeps what failed; the command shows it and sends it |
 | `GET` | `/api/v1/reports` | `paapeos settings open` | TUI | tab **settings**: the Reports part |
 | `POST` | `/api/v1/reports/{key}/solved` | `paapeos actions run` | Gap | the settings tab only shows; the command runs the action |
 | `GET` | `/api/v1/whoami` | `paapeos whoami` | TUI | header |
@@ -203,8 +205,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/games/consoles` | `paapeos games` | TUI | tab **games** |
 | `GET` | `/api/v1/games/computers` | `paapeos games computers` | TUI | tab **games** |
 | `GET` | `/api/v1/games/computers/ui` | `paapeos games computers` | TUI | tab **games** |
-| `GET` | `/api/v1/games/library` | `paapeos games` | Gap | the tab shows the games section; searching is the command |
-| `GET` | `/api/v1/games/library/ui` | `paapeos games` | Gap | the tab shows the games section; searching is the command |
+| `GET` | `/api/v1/games/library` | `paapeos games` | TUI | Enter on a platform of tab **games** |
+| `GET` | `/api/v1/games/library/ui` | `paapeos games` | TUI | Enter on a platform of tab **games** |
 | `GET` | `/api/v1/games/{service}/{id}/cover` | — | Gap | a terminal draws no images; the games screens of a browser do |
 | `GET` | `/api/v1/games/{service}/covers` | — | Gap | a terminal draws no images; a television asks for them in groups |
 | `GET` | `/api/v1/files` | `paapeos files` | TUI | tab **files** |

@@ -10,7 +10,7 @@ use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
-use paapeos_app::actions::catalog::{RESTART, STUDY_NEW_DECK};
+use paapeos_app::actions::catalog::{MEDIA_WATCH, RESTART, STUDY_NEW_DECK};
 use paapeos_app::actions::{CallError, Called};
 use paapeos_app::pool::PoolError;
 use paapeos_app::screens::pool::{self as screens, FormState, PoolOverview};
@@ -370,7 +370,8 @@ pub(crate) async fn run_command(
         let then = then.map(|then| *then);
         return call_from_screen(state, tx, &action, arguments, values, then).await;
     }
-    if matches!(command, Command::Unknown) {
+    // A place to open is not run: a front end opens it itself.
+    if matches!(command, Command::Unknown | Command::Open { .. }) {
         return Ran::Screen(
             StatusCode::BAD_REQUEST,
             notice(tx, Module::Pool, Tone::Failed, "action.refused", None),
@@ -627,8 +628,9 @@ async fn call_from_screen(
             };
             let stays = then.is_none();
             // Done or under way: where the screen said to go next, or to
-            // what the action made.
-            if said != Said::Failed {
+            // what the action made. A watch comes back also when it failed
+            // at once: the title's page says what came of it.
+            if said != Said::Failed || (action == MEDIA_WATCH && operation.result.is_some()) {
                 if let Some(target) = then.or_else(|| made(action, operation.result.as_ref())) {
                     return Ran::Done {
                         target,

@@ -7,7 +7,7 @@ use clap_complete::Shell;
 use paapeos_core::credentials::ActorKind;
 use paapeos_core::model::Role as CoreRole;
 use paapeos_core::model::{Module, WorkloadKind, WorkloadRef};
-use paapeos_core::pool::{Arch, Input, MachineId, Os, TaskId};
+use paapeos_core::pool::{Arch, Digest, Input, MachineId, Os, TaskId};
 use paapeos_core::presentation::i18n::Lang;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -141,6 +141,13 @@ pub struct Global {
     /// output is not a terminal.
     #[arg(long, global = true)]
     pub no_color: bool,
+    /// When a command fails, also say what the machine said about it.
+    #[arg(long, global = true)]
+    pub verbose: bool,
+    /// Where reports of failures wait to be sent [default: paapeos/ in the
+    /// user's state directory].
+    #[arg(long, global = true, env = "PAAPEOS_STATE_DIR", value_name = "PATH")]
+    pub state_dir: Option<PathBuf>,
 }
 
 fn parse_lang(text: &str) -> Result<Lang, String> {
@@ -516,6 +523,20 @@ pub enum Command {
         /// What to do; nothing to list them.
         #[command(subcommand)]
         command: Option<NotificationsCommand>,
+    },
+    /// Reports of failures that wait on this computer: see what each one
+    /// holds and send it to your own server. Nothing is sent before you say
+    /// so.
+    Report {
+        /// A line of your own to go with it.
+        #[arg(long, value_name = "TEXT")]
+        note: Option<String>,
+        /// Send without asking.
+        #[arg(long)]
+        yes: bool,
+        /// Throw away what waits instead of sending it.
+        #[arg(long, conflicts_with_all = ["yes", "note"])]
+        discard: bool,
     },
     /// The interactive terminal interface.
     Tui {
@@ -978,11 +999,11 @@ pub enum PoolCommand {
 /// What `paapeos pool bundles` does.
 #[derive(Debug, Clone, Subcommand)]
 pub enum BundleCommand {
-    /// Send a tar archive to the server, which keeps it under the SHA-256
-    /// of its content; run it again to go on after an interruption
-    /// (operator; audited).
+    /// Send a tar archive, or the image of a virtual machine, to the
+    /// server, which keeps it under the SHA-256 of its content; run it again
+    /// to go on after an interruption (operator; audited).
     Add {
-        /// The tar archive.
+        /// The tar archive, or the image.
         file: PathBuf,
     },
     /// Remove a bundle that no unfinished task names. Asks first
@@ -1044,6 +1065,29 @@ pub enum AppCommand {
         /// Fail when no button of the app is left on any screen.
         #[arg(long)]
         expect_buttons: bool,
+    },
+    /// Write the index of your own app, to publish beside its manifest
+    /// (ADR 59): `index.json` and `app-<id>-<version>.toml`. No server
+    /// needed.
+    Index {
+        /// The app's directory or its manifest file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The index's own id, such as `home`.
+        #[arg(long, value_name = "ID")]
+        id: String,
+        /// The index's name, in English.
+        #[arg(long, value_name = "NAME")]
+        name: String,
+        /// The `https` address the files will be served from.
+        #[arg(long, value_name = "URL")]
+        base: String,
+        /// The directory the two files are written into.
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+        /// The index published before, whose other entries are kept.
+        #[arg(long, value_name = "FILE")]
+        previous: Option<PathBuf>,
     },
     /// Every installed app: version, state, section, health.
     #[command(visible_alias = "ls")]
@@ -2360,7 +2404,7 @@ pub struct RunArgs {
     /// tie-break; repeatable.
     #[arg(long = "prefer", value_parser = parse::key_value, value_name = "KEY=VALUE")]
     pub preferred: Vec<(String, String)>,
-    /// A runner it accepts: process, container or cluster; repeatable
+    /// A runner it accepts: process, container, cluster or vm; repeatable
     /// [default: any that can run it].
     #[arg(long = "runner", value_enum)]
     pub runners: Vec<RunnerArg>,
@@ -2375,6 +2419,10 @@ pub struct RunArgs {
     /// `--` is then the program and its arguments, instead of the image's.
     #[arg(long)]
     pub image: Option<String>,
+    /// Run what follows `--` in a virtual machine started from this image, a
+    /// file named by its content, sha256:HEX.
+    #[arg(long, value_name = "DIGEST", conflicts_with = "image")]
+    pub vm_image: Option<Digest>,
     /// An environment variable, NAME=VALUE; repeatable.
     #[arg(long = "env", value_parser = parse::key_value, value_name = "NAME=VALUE")]
     pub env: Vec<(String, String)>,
@@ -2429,6 +2477,8 @@ pub enum RunnerArg {
     Container,
     /// A container on a node of a cluster.
     Cluster,
+    /// A virtual machine of its own, on the machine.
+    Vm,
 }
 
 /// Whether a task may run again on its own.

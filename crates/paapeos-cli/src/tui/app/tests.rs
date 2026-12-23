@@ -230,10 +230,16 @@ fn y_copies_the_module_command_and_r_reloads() {
 fn a_failed_load_keeps_the_old_lines_and_says_why() {
     let mut app = app();
     app.update(Msg::Refresh);
-    app.update(Msg::Screen(Module::Infra, Err("timed out".into())));
+    app.update(Msg::Screen(
+        Module::Infra,
+        Err(ClientError::Timeout("late".into())),
+    ));
     assert!(!app.page().unwrap().lines.is_empty());
     let (text, role) = app.status.clone().unwrap();
-    assert!(text.contains("timed out"));
+    assert_eq!(
+        text,
+        "✖ This is taking longer than it should. · C-SLO-000 · enter: what to do"
+    );
     assert_eq!(role, Role::Bad);
 }
 
@@ -318,7 +324,13 @@ fn enter_on_a_machine_opens_it() {
 fn a_failed_pool_load_says_why() {
     let mut app = pool_app();
     app.update(Msg::Refresh);
-    app.update(Msg::Pool(Err("refused (disabled): the pool is off".into())));
+    app.update(Msg::Pool(Err(ClientError::Refused {
+        status: 404,
+        refusal: paapeos_core::api::pool::PoolRefusal {
+            kind: paapeos_core::api::pool::PoolRefusalKind::Disabled,
+            message: "the pool is off".into(),
+        },
+    })));
     let (text, role) = app.status.clone().unwrap();
     assert!(text.contains("the pool is off"), "{text}");
     assert_eq!(role, Role::Bad);
@@ -585,7 +597,11 @@ fn a_late_answer_for_a_place_left_is_ignored() {
     highlight(&mut app, "Ana");
     app.update(key(KeyCode::Enter));
     app.update(key(KeyCode::Esc));
-    app.update(Msg::Opened(0, chat("a"), Err("late".into())));
+    app.update(Msg::Opened(
+        0,
+        chat("a"),
+        Err(ClientError::Timeout("late".into())),
+    ));
     assert!(app.status.is_none());
     assert!(!app.pages.contains_key(&View::Opened(0)));
     highlight(&mut app, "Bia");

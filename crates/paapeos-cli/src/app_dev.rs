@@ -1,10 +1,11 @@
 //! Writing an app: `paapeos app new` starts one, `paapeos app validate`
 //! checks its manifest without a server, and `paapeos app check` asks a
 //! running app every route of the protocol and reads each answer as the
-//! core would. None of them needs a paapeOS server.
+//! core would; `paapeos app index` writes the app's own index
+//! ([`crate::app_index`]). None of them needs a paapeOS server.
 
 use crate::args::AppCommand;
-use crate::CliError;
+use crate::{app_index, CliError};
 use paapeos_app_sdk::{
     paths, EventsAnswer, Manifest, ScreenAnswer, SearchAnswer, HEADER_ACTOR, HEADER_PERSON,
     HEADER_ROLE,
@@ -14,6 +15,7 @@ use paapeos_core::apps::{
 };
 use paapeos_core::model::{Principal, Role};
 use paapeos_core::presentation::ui::{Block, Cell, Command};
+use paapeos_core::updates::index::Index;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -31,11 +33,14 @@ const ANSWER_MAX: usize = 256 * 1024;
 pub fn is_offline(command: &AppCommand) -> bool {
     matches!(
         command,
-        AppCommand::New { .. } | AppCommand::Validate { .. } | AppCommand::Check { .. }
+        AppCommand::New { .. }
+            | AppCommand::Validate { .. }
+            | AppCommand::Check { .. }
+            | AppCommand::Index { .. }
     )
 }
 
-/// Runs `paapeos app new`, `validate` or `check`.
+/// Runs `paapeos app new`, `validate`, `check` or `index`.
 ///
 /// # Errors
 ///
@@ -103,6 +108,60 @@ pub async fn run(command: &AppCommand, json: bool, out: &mut dyn Write) -> Resul
                 )))
             }
         }
+        AppCommand::Index {
+            path,
+            id,
+            name,
+            base,
+            out: into,
+            previous,
+        } => {
+            let (file, text) = read_manifest(path)?;
+            let previous = previous
+                .as_deref()
+                .map(|previous| {
+                    Index::from_json(read(previous)?.as_bytes()).map_err(|error| {
+                        CliError::NotDone(format!("{}: {error}", previous.display()))
+                    })
+                })
+                .transpose()?;
+            let written = app_index::write(&app_index::Inputs {
+                manifest: &text,
+                id,
+                name,
+                base,
+                previous: previous.as_ref(),
+            })
+            .map_err(|refusal| CliError::NotDone(format!("{}: {refusal}", file.display())))?;
+            std::fs::create_dir_all(into)?;
+            // The manifest first: the index never lists a file that is not there.
+            let files = [into.join(&written.file), into.join("index.json")];
+            std::fs::write(&files[0], &written.text)?;
+            std::fs::write(&files[1], &written.json)?;
+            let files = files.map(|file| file.display().to_string());
+            if json {
+                let answer = json!({
+                    "app": written.app,
+                    "version": written.version.to_string(),
+                    "files": files,
+                });
+                writeln!(out, "{answer}")?;
+            } else {
+                writeln!(
+                    out,
+                    "Wrote the index {id} with {} {}:",
+                    written.app, written.version
+                )?;
+                for file in &files {
+                    writeln!(out, "  {file}")?;
+                }
+                writeln!(
+                    out,
+                    "Publish both at {base}, the manifest first. Next time give --previous with this index.json."
+                )?;
+            }
+            Ok(())
+        }
         _ => Err(CliError::Usage("this command needs a server".into())),
     }
 }
@@ -129,15 +188,26 @@ fn secret_for_check(file: Option<&Path>) -> Result<Option<String>, CliError> {
 /// [`CliError::Usage`] when the file cannot be read, [`CliError::NotDone`]
 /// with the field and the rule when the manifest breaks one.
 pub fn validate(path: &Path) -> Result<Manifest, CliError> {
+    let (file, text) = read_manifest(path)?;
+    Manifest::from_toml(&text)
+        .map_err(|error| CliError::NotDone(format!("{}: {error}", file.display())))
+}
+
+/// The manifest at `path` (a file, or a directory that holds one) and what
+/// it holds.
+fn read_manifest(path: &Path) -> Result<(PathBuf, String), CliError> {
     let file = if path.is_dir() {
         path.join(MANIFEST_FILE)
     } else {
         path.to_path_buf()
     };
-    let text = std::fs::read_to_string(&file)
-        .map_err(|error| CliError::Usage(format!("cannot read {}: {error}", file.display())))?;
-    Manifest::from_toml(&text)
-        .map_err(|error| CliError::NotDone(format!("{}: {error}", file.display())))
+    let text = read(&file)?;
+    Ok((file, text))
+}
+
+fn read(file: &Path) -> Result<String, CliError> {
+    std::fs::read_to_string(file)
+        .map_err(|error| CliError::Usage(format!("cannot read {}: {error}", file.display())))
 }
 
 fn summary(manifest: &Manifest) -> String {

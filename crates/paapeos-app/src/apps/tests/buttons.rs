@@ -195,6 +195,10 @@ async fn anything_that_is_not_the_apps_own_declared_action_is_dropped() {
             ),
         ),
         ("a form's", command(json!({ "action": "submit_task" }))),
+        (
+            "a place of the core",
+            command(json!({ "action": "open", "target": { "kind": "task_form" } })),
+        ),
         ("one of tomorrow", command(json!({ "action": "tomorrow" }))),
         ("undeclared", own("fly", json!({}))),
         ("not granted", own("water", json!({}))),

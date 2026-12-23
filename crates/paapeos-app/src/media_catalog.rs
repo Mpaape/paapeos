@@ -47,6 +47,7 @@ impl Service {
                     name: provider.name(),
                     libraries,
                     error,
+                    plays_here: provider.plays_here(),
                 }
             })
         });

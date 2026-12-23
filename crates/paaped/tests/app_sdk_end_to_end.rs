@@ -14,7 +14,7 @@ mod support;
 
 use paapeos_cli::app_dev::{self, Seen};
 use paapeos_core::api::apps::{ActionRequest, InstallRequest};
-use paapeos_core::api::commands::{CommandAnswer, CommandRequest};
+use paapeos_core::api::commands::CommandAnswer;
 use paapeos_core::apps::{Grants, LocalId};
 use paapeos_core::model::{AuditOutcome, Role};
 use paapeos_core::presentation::ui::{Block, Cell, Command as Press, Screen};
@@ -316,17 +316,14 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
         .await
         .unwrap();
     assert!(buttons_of(&read_only).1.is_empty(), "{read_only:?}");
-    let press = CommandRequest {
-        command: press.clone(),
-        fields: Default::default(),
-    };
+    let no_fields = std::collections::BTreeMap::new();
 
     // Pressed by who was not shown it, it does nothing.
-    let refused = lab.viewer.run_command(&press).await.unwrap();
+    let refused = lab.viewer.run_command(press, &no_fields).await.unwrap();
     assert_eq!(refused.status, 403, "{refused:?}");
 
     // Pressed, the app's sentence comes back and the row is gone.
-    let pressed = lab.operator.run_command(&press).await.unwrap();
+    let pressed = lab.operator.run_command(press, &no_fields).await.unwrap();
     assert_eq!(pressed.status, 200, "{pressed:?}");
     let CommandAnswer::Screen { screen } = &pressed.answer else {
         panic!("what was said: {pressed:?}")

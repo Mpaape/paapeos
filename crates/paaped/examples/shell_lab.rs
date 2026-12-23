@@ -778,6 +778,13 @@ fn plex(asked: &Asked) -> Option<Reply> {
         _ => vec![plex_series()],
     };
     let reply = match asked.path {
+        "/identity" => json!({ "MediaContainer": {
+            "machineIdentifier": "0123456789abcdef0123456789abcdef" } }),
+        // One television with the application open.
+        "/clients" => json!({ "MediaContainer": { "size": 1, "Server": [
+            { "name": "Living room", "machineIdentifier": "tv0living0room",
+              "product": "Plex for Samsung", "protocolCapabilities": "timeline,playback" }
+        ]}}),
         "/library/sections" => json!({ "MediaContainer": { "size": 3, "Directory": [
             { "key": "1", "title": "Films", "type": "movie" },
             { "key": "2", "title": "Shows", "type": "show" },
@@ -1436,7 +1443,13 @@ fn config_toml(
         ("films", "radarr", "radarr", true, ""),
         ("torrents", "qbittorrent", "qbittorrent", false, ""),
         ("requests", "seerr", "seerr", true, ""),
-        ("player", "plex", "plex", true, ""),
+        (
+            "player",
+            "plex",
+            "plex",
+            true,
+            "[services.options]\npublic_url = \"https://films.example.org\"\n",
+        ),
         ("money", "firefly-iii", "firefly", true, ""),
         ("health", "wger", "wger", true, ""),
         ("books", "kavita", "kavita", true, ""),
@@ -2166,6 +2179,7 @@ async fn machine(dir: &Path, url: &str, client: &Client) -> anyhow::Result<paape
     let options = RunOptions {
         grace: Duration::from_secs(2),
         engines: Vec::new(),
+        virtual_machines: false,
         ..RunOptions::default()
     };
     setup::agent(&paths, &state, options).await

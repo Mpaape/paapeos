@@ -81,6 +81,7 @@ fn row(tx: &Texts<'_>, group: &ReportGroup) -> Vec<Cell> {
                 .versions
                 .iter()
                 .chain(&group.systems)
+                .chain(&group.ended)
                 .cloned()
                 .collect(),
         },
