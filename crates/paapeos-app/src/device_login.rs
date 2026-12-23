@@ -23,7 +23,9 @@
 //! hold the device code. Both codes are kept only as digests, and compared
 //! in constant time. A request lasts [`REQUEST_TTL`] seconds; at most
 //! [`MAX_PENDING`] wait at once, at most [`MAX_PENDING_PER_PLACE`] from one
-//! place, and each place may ask a few times a minute. Requests live in
+//! place: one more takes the place of the oldest of the place that holds
+//! most, so nobody waits for what somebody else gave up. Each place may ask
+//! a few times a minute. Requests live in
 //! memory: a restart of the server cancels them, and the device asks again.
 //! Every request, approval, denial and expiry is audited.
 
@@ -46,7 +48,8 @@ pub const APPROVE_ACTION: &str = "device.approve";
 pub const DENY_ACTION: &str = "device.deny";
 /// What the audit log calls letting a device in for a person (ADR 44).
 pub const ADMIT_ACTION: &str = "device.admit";
-/// The audit name of a request that expired before it was collected.
+/// The audit name of a request that expired before it was collected, or was
+/// given up or replaced.
 pub const EXPIRE_ACTION: &str = "device.expire";
 /// The audit name of an operator inviting a device.
 pub const INVITE_ACTION: &str = "device.invite";
@@ -385,8 +388,7 @@ pub enum DeviceError {
         /// When to try again.
         retry_after: Duration,
     },
-    /// [`MAX_PENDING`] requests wait already, or [`MAX_PENDING_PER_PLACE`]
-    /// from the same place.
+    /// [`MAX_PENDING`] invitations wait already.
     Full,
     /// No request waits with that user code.
     NotFound,
@@ -407,14 +409,14 @@ impl std::fmt::Display for DeviceError {
                 retry_after.as_secs().max(1)
             ),
             DeviceError::Full => f.write_str(
-                "too many devices are waiting for approval: try again when one is approved or expires",
+                "too many invitations wait to be used: try again when one is used or expires",
             ),
             DeviceError::NotFound => {
                 f.write_str("no device is waiting with this code: it may have expired")
             }
-            DeviceError::NotAllowed(message) | DeviceError::NotAudited(message) | DeviceError::NoticeUnavailable(message) => {
-                f.write_str(message)
-            }
+            DeviceError::NotAllowed(message)
+            | DeviceError::NotAudited(message)
+            | DeviceError::NoticeUnavailable(message) => f.write_str(message),
         }
     }
 }
@@ -934,8 +936,7 @@ impl DeviceLogins {
     /// # Errors
     ///
     /// [`DeviceError::TooMany`] beyond the limit of requests from one place
-    /// (the first one over is recorded); [`DeviceError::Full`] when
-    /// [`MAX_PENDING`] requests wait; [`DeviceError::NotAudited`] when the
+    /// (the first one over is recorded); [`DeviceError::NotAudited`] when the
     /// request cannot be recorded, in which case it is dropped.
     pub async fn request(&self, new: DeviceRequest, now: u64) -> Result<Ticket, DeviceError> {
         let place = if new.place.is_empty() {
@@ -965,12 +966,17 @@ impl DeviceLogins {
         }
         let mut requests = self.requests.lock().await;
         self.expire(&mut requests, now).await;
-        let waiting = requests.iter().filter(|pending| pending.waiting(now));
-        let (all, here) = waiting.fold((0, 0), |(all, here), pending| {
-            (all + 1, here + usize::from(pending.place == place))
-        });
-        if all >= MAX_PENDING || here >= MAX_PENDING_PER_PLACE {
-            return Err(DeviceError::Full);
+        while let Some(index) = one_too_many(&requests, &place, now) {
+            let replaced = event(
+                ANONYMOUS,
+                EXPIRE_ACTION,
+                requests[index].describe(),
+                AuditOutcome::Failed("replaced by a newer request".into()),
+                now,
+            );
+            self.record(replaced, "the request could not be recorded")
+                .await?;
+            requests.remove(index);
         }
         let hint = new.user_code.chars().skip(4).collect();
         let pending = Pending {
@@ -1031,12 +1037,17 @@ impl DeviceLogins {
             )));
         }
         self.admit_lookup(viewer, now).await?;
-        let Some(code) = normalize_user_code(code) else {
-            return Ok(None);
-        };
+        Ok(self.found_again(code, now).await)
+    }
+
+    /// The request waiting with `code`, uncounted: for the front end to draw
+    /// the approval again after a refusal, whose attempt was counted already.
+    /// Never for a code nobody looked up: [`DeviceLogins::lookup`] is.
+    pub async fn found_again(&self, code: &str, now: u64) -> Option<Waiting> {
+        let code = normalize_user_code(code)?;
         let mut requests = self.requests.lock().await;
         self.expire(&mut requests, now).await;
-        Ok(find(&requests, &code, now).map(|index| {
+        find(&requests, &code, now).map(|index| {
             let pending = &requests[index];
             Waiting {
                 user_code: format_user_code(&code),
@@ -1046,7 +1057,7 @@ impl DeviceLogins {
                 requested_at: pending.requested_at,
                 expires_at: pending.expires_at,
             }
-        }))
+        })
     }
 
     /// Approves or denies the request waiting with the user code `code`,
@@ -1093,13 +1104,6 @@ impl DeviceLogins {
         name: Option<&str>,
         now: u64,
     ) -> Result<(), DeviceError> {
-        if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
-            if !paapeos_core::credentials::valid_name(name) {
-                return Err(DeviceError::NotAllowed(format!(
-                    "\"{name}\" is not a valid name for a program: 1 to 64 letters, digits, - _ ."
-                )));
-            }
-        }
         if !by.principal.role.for_people() {
             return Err(DeviceError::NotAllowed(format!(
                 "a {} may not approve or deny a device",
@@ -1107,6 +1111,13 @@ impl DeviceLogins {
             )));
         }
         self.admit_lookup(&by.principal, now).await?;
+        if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
+            if !paapeos_core::credentials::valid_name(name) {
+                return Err(DeviceError::NotAllowed(format!(
+                    "\"{name}\" is not a valid name for a program: 1 to 64 letters, digits, - _ ."
+                )));
+            }
+        }
         let mut reads = Vec::new();
         if let Decision::Approve {
             role, reads: asked, ..
@@ -1125,7 +1136,14 @@ impl DeviceLogins {
         let code = normalize_user_code(code).ok_or(DeviceError::NotFound)?;
         let mut requests = self.requests.lock().await;
         self.expire(&mut requests, now).await;
-        let index = find(&requests, &code, now).ok_or(DeviceError::NotFound)?;
+        let index = find(&requests, &code, now)
+            .or_else(|| match decision {
+                // An approval nobody collected yet is taken back by whoever
+                // gave it.
+                Decision::Deny => approved_by(&requests, &code, by, now),
+                Decision::Approve { .. } => None,
+            })
+            .ok_or(DeviceError::NotFound)?;
         let pending = &mut requests[index];
         if !reads.is_empty() && pending.kind != SessionKind::Device {
             return Err(DeviceError::NotAllowed(
@@ -1400,6 +1418,86 @@ impl DeviceLogins {
         }
     }
 
+    /// Whether the request `id` of a device presenting the secret whose
+    /// digest is `presented` still waits at `now`: a browser that asks again
+    /// is shown the code it already has. Not a poll: nothing is counted.
+    pub async fn still_waiting(&self, id: &str, presented: &SecretDigest, now: u64) -> bool {
+        let requests = self.requests.lock().await;
+        requests.iter().any(|pending| {
+            pending.id == id && pending.secret.matches(presented) && pending.waiting(now)
+        })
+    }
+
+    /// Forgets the request `id`, given up by the device that made it, which
+    /// presents the secret whose digest is `presented`.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::NotAudited`] when that cannot be recorded; the request
+    /// then waits until it expires.
+    pub async fn withdraw(
+        &self,
+        id: &str,
+        presented: &SecretDigest,
+        now: u64,
+    ) -> Result<(), DeviceError> {
+        let mut requests = self.requests.lock().await;
+        let Some(index) = requests
+            .iter()
+            .position(|pending| pending.id == id && pending.secret.matches(presented))
+        else {
+            return Ok(());
+        };
+        let given_up = event(
+            ANONYMOUS,
+            EXPIRE_ACTION,
+            requests[index].describe(),
+            AuditOutcome::Failed("given up by the device that asked".into()),
+            now,
+        );
+        self.record(given_up, "the request could not be recorded")
+            .await?;
+        requests.remove(index);
+        Ok(())
+    }
+
+    /// The approver `session` signed out. Signing out is no revocation: what
+    /// it approved, collected or not yet, no longer rests on it.
+    pub async fn signed_out(&self, session: &str) {
+        let mut requests = self.requests.lock().await;
+        for pending in requests.iter_mut() {
+            if let State::Approved(grant) | State::Collecting(grant) = &mut pending.state {
+                if grant.approved_by.as_deref() == Some(session) {
+                    grant.approved_by = None;
+                }
+            }
+        }
+    }
+
+    /// Refuses the approval of the request `id`, handed out to be collected,
+    /// because the session that gave it was revoked or ended meanwhile.
+    pub async fn approver_gone(&self, id: &str, now: u64) {
+        let mut requests = self.requests.lock().await;
+        let Some(index) = requests.iter().position(|pending| pending.id == id) else {
+            return;
+        };
+        let pending = requests.remove(index);
+        let (State::Approved(grant) | State::Collecting(grant)) = &pending.state else {
+            return;
+        };
+        let refused = event(
+            &grant.principal.name,
+            APPROVE_ACTION,
+            pending.describe(),
+            AuditOutcome::Refused(
+                "the session that approved it ended before the device collected it".into(),
+            ),
+            now,
+        );
+        // Refused all the same when it cannot be recorded.
+        let _ = self.audit.record(refused).await;
+    }
+
     /// How many requests wait for approval at `now`.
     pub async fn waiting(&self, now: u64) -> usize {
         let requests = self.requests.lock().await;
@@ -1493,6 +1591,48 @@ fn find(requests: &[Pending], code: &str, now: u64) -> Option<usize> {
         }
     }
     found
+}
+
+/// The index of the request with the user code `code` that `by` approved and
+/// whose device has not collected it.
+fn approved_by(requests: &[Pending], code: &str, by: &Approver, now: u64) -> Option<usize> {
+    let digest = code_digest(code);
+    requests.iter().position(|pending| {
+        pending.user_code.matches(&digest)
+            && now < pending.expires_at
+            && matches!(&pending.state, State::Approved(grant)
+                if by.session.is_some() && grant.approved_by == by.session)
+    })
+}
+
+/// The index of the request that has to go before `place` may ask: its own
+/// oldest when it holds as many as one place may, or the oldest of the place
+/// that holds most when no more may wait. `None` when there is room.
+fn one_too_many(requests: &[Pending], place: &str, now: u64) -> Option<usize> {
+    let waiting = || {
+        requests
+            .iter()
+            .enumerate()
+            .filter(|(_, pending)| pending.waiting(now))
+    };
+    let held = |place: &str| {
+        waiting()
+            .filter(|(_, pending)| pending.place == place)
+            .count()
+    };
+    // The oldest is the first: requests are kept as they come.
+    if held(place) >= MAX_PENDING_PER_PLACE {
+        return waiting()
+            .find(|(_, pending)| pending.place == place)
+            .map(|(index, _)| index);
+    }
+    if waiting().count() < MAX_PENDING {
+        return None;
+    }
+    waiting()
+        .rev()
+        .max_by_key(|(_, pending)| held(&pending.place))
+        .map(|(index, _)| index)
 }
 
 fn event(actor: &str, action: &str, target: String, outcome: AuditOutcome, now: u64) -> AuditEvent {
@@ -1854,7 +1994,16 @@ mod tests {
             .unwrap();
         assert_eq!(
             lab.logins
-                .decide(&phone, "BCDF-GHJK", Decision::Deny, 4)
+                .decide(
+                    &phone,
+                    "BCDF-GHJK",
+                    Decision::Approve {
+                        role: Role::Viewer,
+                        remember: false,
+                        reads: Vec::new(),
+                    },
+                    4
+                )
                 .await,
             Err(DeviceError::NotFound),
             "a code is used once"
@@ -2247,11 +2396,12 @@ mod tests {
         let mut one_more = ask("last", 1, "BCDFGHJK", SessionKind::Device);
         one_more.from = "198.51.100.1".to_string();
         one_more.place = one_more.from.clone();
-        assert_eq!(
-            lab.logins.request(one_more.clone(), 0).await,
-            Err(DeviceError::Full)
-        );
+        // The oldest gives its place: the one more is not refused for it.
+        lab.logins.request(one_more.clone(), 0).await.unwrap();
         assert_eq!(lab.logins.waiting(0).await, MAX_PENDING);
+        assert!(!lab.logins.still_waiting("p0", &digest(1), 0).await);
+        assert!(lab.logins.still_waiting("p1", &digest(1), 0).await);
+        assert!(lab.logins.still_waiting("last", &digest(1), 0).await);
         // Once they expire, there is room again.
         lab.logins.request(one_more, REQUEST_TTL).await.unwrap();
         assert_eq!(lab.logins.waiting(REQUEST_TTL).await, 1);
@@ -2260,34 +2410,90 @@ mod tests {
     #[tokio::test]
     async fn one_place_cannot_hold_every_waiting_request() {
         let lab = lab();
-        for index in 0..MAX_PENDING_PER_PLACE {
-            lab.logins
-                .request(
-                    ask(&format!("r{index}"), 1, "BCDFGHJK", SessionKind::Device),
-                    0,
-                )
-                .await
-                .unwrap();
+        let from = |id: &str, place: &str| {
+            let mut request = ask(id, 1, "BCDFGHJK", SessionKind::Device);
+            request.from = place.to_string();
+            request.place = place.to_string();
+            request
+        };
+        // Somebody who asks from many places holds every one that waits.
+        for index in 0..MAX_PENDING {
+            let place = format!("198.51.100.{}", index / MAX_PENDING_PER_PLACE);
+            let request = from(&format!("r{index}"), &place);
+            lab.logins.request(request, 0).await.unwrap();
         }
-        assert_eq!(
-            lab.logins
-                .request(ask("one-more", 1, "BCDFGHJK", SessionKind::Device), 1)
-                .await,
-            Err(DeviceError::Full),
-            "a place waits for {MAX_PENDING_PER_PLACE} at most"
-        );
-        let mut elsewhere = ask("elsewhere", 1, "BCDFGHJK", SessionKind::Device);
-        elsewhere.from = "198.51.100.1".to_string();
-        elsewhere.place = elsewhere.from.clone();
-        lab.logins.request(elsewhere, 1).await.unwrap();
-        // Once one of them expires, the place may ask again.
+        // One place holds no more than its own.
+        let again = from("again", "198.51.100.0");
+        lab.logins.request(again, 1).await.unwrap();
+        assert!(!lab.logins.still_waiting("r0", &digest(1), 1).await);
+        assert_eq!(lab.logins.waiting(1).await, MAX_PENDING);
+        // Whoever asks from elsewhere waits too, and stays when those who
+        // hold most ask on.
         lab.logins
-            .request(
-                ask("later", 1, "BCDFGHJK", SessionKind::Device),
-                REQUEST_TTL,
-            )
+            .request(from("elsewhere", "192.0.2.77"), 1)
             .await
             .unwrap();
+        for index in 0..MAX_PENDING_PER_PLACE {
+            let request = from(&format!("more{index}"), "203.0.113.5");
+            lab.logins.request(request, 2).await.unwrap();
+        }
+        assert!(lab.logins.still_waiting("elsewhere", &digest(1), 2).await);
+        assert_eq!(lab.logins.waiting(2).await, MAX_PENDING);
+        assert!(actions(&lab.audit)
+            .await
+            .iter()
+            .any(|(_, action, _)| action == EXPIRE_ACTION));
+    }
+
+    #[tokio::test]
+    async fn a_request_is_given_up_by_the_device_that_made_it_only() {
+        let lab = lab();
+        let request = ask("r", 1, "BCDFGHJK", SessionKind::Browser);
+        lab.logins.request(request, 0).await.unwrap();
+        lab.logins.withdraw("r", &digest(2), 1).await.unwrap();
+        assert!(lab.logins.still_waiting("r", &digest(1), 1).await);
+        lab.logins.withdraw("r", &digest(1), 1).await.unwrap();
+        assert!(!lab.logins.still_waiting("r", &digest(1), 1).await);
+        assert_eq!(
+            lab.logins
+                .lookup(&approver(Role::Viewer).principal, "BCDFGHJK", 1)
+                .await,
+            Ok(None)
+        );
+    }
+
+    #[tokio::test]
+    async fn an_approval_not_collected_yet_is_taken_back_by_who_gave_it() {
+        let lab = lab();
+        let request = ask("r", 1, "BCDFGHJK", SessionKind::Device);
+        lab.logins.request(request, 0).await.unwrap();
+        let viewer = Decision::Approve {
+            role: Role::Viewer,
+            remember: false,
+            reads: Vec::new(),
+        };
+        let phone = approver(Role::Operator);
+        lab.logins
+            .decide(&phone, "BCDFGHJK", viewer, 1)
+            .await
+            .unwrap();
+        let mut other = approver(Role::Operator);
+        other.session = Some("s2".to_string());
+        assert_eq!(
+            lab.logins
+                .decide(&other, "BCDFGHJK", Decision::Deny, 2)
+                .await,
+            Err(DeviceError::NotFound)
+        );
+        lab.logins
+            .decide(&phone, "BCDFGHJK", Decision::Deny, 2)
+            .await
+            .unwrap();
+        let polled = lab
+            .logins
+            .poll("r", &digest(1), SessionKind::Device, 3)
+            .await;
+        assert_eq!(polled.unwrap(), Poll::Denied);
     }
 
     #[tokio::test]
@@ -2481,7 +2687,8 @@ mod tests {
         }
         let mut fourth = ask("r3", 1, "BCDFGHJK", SessionKind::Device);
         fourth.from = "198.51.100.4".to_string();
-        assert_eq!(lab.logins.request(fourth, 0).await, Err(DeviceError::Full));
+        lab.logins.request(fourth, 0).await.unwrap();
+        assert_eq!(lab.logins.waiting(0).await, MAX_PENDING_PER_PLACE);
     }
 
     #[tokio::test]
