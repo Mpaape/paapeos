@@ -52,6 +52,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Android, several links opened at once read the server's list of services once, and a gaming computer that answers without what Moonlight needs is no longer said to be off.
 - **A person's own telephone sends a game to their own television** ([how to](docs/how-to/play-games.md#send-a-game-to-the-television)): a viewer could do it from a browser and not from a program signed in as them, such as the telephone's application or the terminal. Another person's television takes what it took before.
 - **`paapeos-agent install` no longer takes an option it does not use** ([reference](docs/reference/agent.md#install)): on a machine that had joined, `--phone`, `--label`, `--virtual-machines` and the others that are read only when joining changed nothing without a word. They are now refused, with where to change them; so is `--url` with another address than the one joined.
+- **A tunnel that sends every name to a service no longer hides it**: a `cloudflared` started with `--url`, or whose last rule sends the rest to a service, showed no route on the Security page. It is now one route named `any host name`, published to the internet.
+- **An alarm panel that asks for a code says so**: paapeOS sends none, so **Arm** and **Disarm** could do nothing without a word. The home now says it under the devices, and a refusal says to set a default code for the panel in Home Assistant.
+- A cluster (`kubernetes`), cert-manager and Headscale are no longer said to have accounts you can give people there.
+- A machine of `node-list` shown as down says why in the server's log, with its name and not its address.
+- A Proxmox guest's diagnosis includes the tasks that run now, not only the finished ones.
+- On Plex, a title with a comma in its name is found, and a series the server matched after paapeOS read it gets its ids without a restart.
+- The desktop client installed from a network share gets a Start menu shortcut with the ordinary `\\server\share` path.
+- The lists of devices show **Installed apps** where they showed the whole sentence of its box.
+- A gaming computer that another program answers for, when its wake-up ends, says what answered instead of `no answer`.
+- The line of configuration for games without a link is shown only to whoever may act, no longer to members.
 
 ### Security
 

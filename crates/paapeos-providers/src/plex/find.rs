@@ -3,7 +3,7 @@
 //! searched and only an item whose own ids (`Guid`, asked with
 //! `includeGuids`) hold the one asked for is accepted.
 
-use super::{list, numeric_id, parse_sections, Plex};
+use super::{list, numeric_id, parse_sections, search::filter, Plex};
 use crate::http::text;
 use paapeos_core::ports::ProviderResult;
 use serde_json::Value;
@@ -24,6 +24,11 @@ impl Plex {
             (Some(id), _) => ("show", "2", format!("tvdb://{id}")),
             (None, Some(id)) => ("movie", "1", format!("tmdb://{id}")),
             (None, None) => return Ok(None),
+        };
+        // A comma in the filter means "or": the search is for a part of the
+        // name, and the id then says which item it is.
+        let Some(title) = filter(title) else {
+            return Ok(None);
         };
         let sections = parse_sections(&self.get("/library/sections", &[]).await?)?;
         for (section, _, _) in sections
@@ -97,7 +102,11 @@ mod tests {
                     |Path(key): Path<String>, RawQuery(query): RawQuery| async move {
                         let query = query.unwrap_or_default();
                         assert!(query.contains("includeGuids=1"), "{query}");
-                        assert!(query.contains("title=A+Film"), "{query}");
+                        assert!(
+                            query.contains("title=A+Film&")
+                                || query.contains("title=Death+and+Things&"),
+                            "{query}"
+                        );
                         let (kind, name) = match key.as_str() {
                             "1" => ("type=1&", "found-films"),
                             _ => ("type=2&", "found-series"),
@@ -130,6 +139,16 @@ mod tests {
             .unwrap();
         assert_eq!(series.as_deref(), Some("800"));
         assert_eq!(plex.catalog_find("A Film", None, None).await.unwrap(), None);
+        // A comma would ask for either side of it: the longest part is asked,
+        // and the id says which of what answers it is.
+        let comma = plex
+            .catalog_find("Love, Death and Things", None, Some(377_543))
+            .await
+            .unwrap();
+        assert_eq!(comma.as_deref(), Some("800"));
+        // Nothing left to ask for.
+        let nothing = plex.catalog_find(" , ", Some(603), None).await.unwrap();
+        assert_eq!(nothing, None);
         server.abort();
         std::fs::remove_file(token_file).unwrap();
     }

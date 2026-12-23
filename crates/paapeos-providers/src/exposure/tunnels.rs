@@ -32,6 +32,10 @@ use std::net::IpAddr;
 const CLOUDFLARED: &str = "cloudflared";
 const FRP: &str = "frp";
 
+/// The name of the one route of the rules of `cloudflared` that have no host
+/// name.
+const ANY_HOST: &str = "any host name";
+
 fn unexpected(provider: &str, what: &str) -> ProviderError {
     ProviderError::Invalid(format!("{provider}: unexpected response, no {what}"))
 }
@@ -65,8 +69,10 @@ fn origin(service: &str, machine: Option<IpAddr>) -> Option<String> {
 }
 
 /// Reads `GET /config` of `cloudflared`: one route for each host name of
-/// its ingress rules. Rules without a host name and rules that only answer
-/// a status are left out.
+/// its ingress rules, and one, of no host, for the rules that send every
+/// name somewhere (no host name, or `*`): a way in all the same. Rules that
+/// only answer a status are left out, and so is one of no host that sends to
+/// no address.
 ///
 /// # Errors
 ///
@@ -83,31 +89,43 @@ pub fn parse_cloudflared(body: &Value, machine: Option<IpAddr>) -> ProviderResul
     // Of each host name: where it sends, and whether every rule asks for
     // Access.
     let mut hosts: BTreeMap<String, (Vec<String>, bool)> = BTreeMap::new();
+    // The same of the rules that take any host name.
+    let mut any: Option<(Vec<String>, bool)> = None;
     for rule in rules {
         let host = text(rule, "/hostname").ok_or_else(|| unexpected(CLOUDFLARED, "hostname"))?;
         let service = text(rule, "/service").ok_or_else(|| unexpected(CLOUDFLARED, "service"))?;
-        if matches!(host.as_str(), "" | "*") || service.starts_with("http_status:") {
+        if service.starts_with("http_status:") {
             continue;
         }
         let access = rule
             .pointer("/originRequest/access/required")
             .and_then(Value::as_bool)
             == Some(true);
-        let entry = hosts
-            .entry(host.to_ascii_lowercase())
-            .or_insert_with(|| (Vec::new(), true));
-        entry.0.extend(origin(&service, machine));
+        let origin = origin(&service, machine);
+        let entry = if matches!(host.as_str(), "" | "*") {
+            if origin.is_none() {
+                continue;
+            }
+            any.get_or_insert_with(|| (Vec::new(), true))
+        } else {
+            hosts
+                .entry(host.to_ascii_lowercase())
+                .or_insert_with(|| (Vec::new(), true))
+        };
+        entry.0.extend(origin);
         entry.1 &= access;
     }
-    let routes = hosts
+    let published = |name: String, hosts, (backends, access): (Vec<String>, bool)| Route {
+        public: Some(true),
+        // Without it, Access may still be set at the provider.
+        sign_in: access.then_some(true),
+        ..route(name, hosts, backends)
+    };
+    let mut routes: Vec<Route> = hosts
         .into_iter()
-        .map(|(host, (backends, access))| Route {
-            public: Some(true),
-            // Without it, Access may still be set at the provider.
-            sign_in: access.then_some(true),
-            ..route(host.clone(), vec![host], backends)
-        })
+        .map(|(host, seen)| published(host.clone(), vec![host], seen))
         .collect();
+    routes.extend(any.map(|seen| published(ANY_HOST.to_string(), Vec::new(), seen)));
     Ok(Published {
         routes,
         listeners: Vec::new(),

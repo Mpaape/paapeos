@@ -93,8 +93,18 @@ fn each_host_name_of_cloudflared_is_a_route_to_the_internet() {
             "app.example.org",
             "files.example.org",
             "sock.example.org",
-            "wiki.example.org"
+            "wiki.example.org",
+            "any host name"
         ]
+    );
+    // The rule without a host name sends every other name to a service;
+    // the one that answers a status is none of its own.
+    let any = named(&published, "any host name");
+    assert!(any.hosts.is_empty());
+    assert_eq!(any.backends, ["192.0.2.99:80"]);
+    assert_eq!(
+        (any.kind, any.public, any.sign_in),
+        (RouteKind::Tunnel, Some(true), None)
     );
     let wiki = named(&published, "wiki.example.org");
     assert_eq!(wiki.hosts, ["wiki.example.org"]);
@@ -118,6 +128,36 @@ fn each_host_name_of_cloudflared_is_a_route_to_the_internet() {
         named(&elsewhere, "app.example.org").backends,
         ["192.0.2.22:22", "localhost:8080"]
     );
+}
+
+#[test]
+fn a_tunnel_that_sends_every_name_somewhere_is_a_way_in() {
+    // `--url`: one rule of no host, and a version of its own.
+    let mut body = config(&[rule("", None, "http://localhost:8080", true)]);
+    body["version"] = json!(-1);
+    let published = parse_cloudflared(&body, "192.0.2.10".parse().ok()).unwrap();
+    assert_eq!(names(&published), ["any host name"]);
+    let any = named(&published, "any host name");
+    assert_eq!(any.backends, ["192.0.2.10:8080"]);
+    assert_eq!((any.public, any.sign_in), (Some(true), Some(true)));
+
+    // Several such rules are one route; one without Access opens it.
+    let body = config(&[
+        rule("*", Some("^/a"), "http://192.0.2.21:80", true),
+        rule("", None, "http://192.0.2.22:80", false),
+    ]);
+    let published = parse_cloudflared(&body, None).unwrap();
+    assert_eq!(names(&published), ["any host name"]);
+    let any = named(&published, "any host name");
+    assert_eq!(any.backends, ["192.0.2.21:80", "192.0.2.22:80"]);
+    assert_eq!(any.sign_in, None);
+
+    // A status, a socket and the built-in page send nowhere.
+    for service in ["http_status:404", "unix:/run/app.sock", "hello_world"] {
+        let body = config(&[rule("", None, service, false)]);
+        let published = parse_cloudflared(&body, None).unwrap();
+        assert!(published.routes.is_empty(), "{service}");
+    }
 }
 
 #[test]

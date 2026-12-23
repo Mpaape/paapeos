@@ -848,13 +848,19 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
 /// What of one's own things a program may read, to tick: nothing is by
 /// default (ADR 52).
 fn reads_boxes(cx: &Ctx, hint: &str, ticked: &[Own]) -> Html {
+    // A box to tick says what ticking it does; a list of devices has the
+    // shorter name.
+    let reads_key = |own: Own| match own {
+        Own::Apps => "own.apps_ask".to_string(),
+        _ => format!("own.{}", own.slug()),
+    };
     html! {
         fieldset aria-describedby="reads-hint" {
             legend { (cx.t("device.reads")) }
             @for own in Own::ALL {
                 div class="remember" {
                     input id=(format!("reads-{}", own.slug())) name=(format!("reads_{}", own.slug())) type="checkbox" value="on" checked[ticked.contains(&own)];
-                    label for=(format!("reads-{}", own.slug())) { (cx.t(&format!("own.{}", own.slug()))) }
+                    label for=(format!("reads-{}", own.slug())) { (cx.t(&reads_key(own))) }
                 }
             }
             p id="reads-hint" class="hint" { (cx.t(hint)) }

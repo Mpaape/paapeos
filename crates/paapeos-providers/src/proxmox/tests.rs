@@ -206,7 +206,7 @@ async fn a_guest_that_failed_to_start_says_so_with_its_tasks() {
         .any(|line| line.contains("/nodes/pve1/qemu/104/status/current ")));
     assert!(asked
         .iter()
-        .any(|line| line.contains("/nodes/pve1/tasks?vmid=104&limit=50 ")));
+        .any(|line| line.contains("/nodes/pve1/tasks?vmid=104&limit=50&source=all ")));
 }
 
 #[tokio::test]
@@ -303,4 +303,23 @@ fn a_running_guest_says_since_when_and_a_paused_one_that_it_is() {
     assert!(!paused.ready);
     assert_eq!(paused.phase, Phase::Stopped);
     assert_eq!(paused.detail.as_deref(), Some("paused"));
+}
+
+#[test]
+fn a_start_that_runs_now_has_not_failed() {
+    let resources = parse_resources(&fixture(RESOURCES)["data"]).unwrap();
+    let files = resources.guests.iter().find(|g| g.name == "files").unwrap();
+    let tasks = [
+        json!({"type": "qmstart", "starttime": 1_797_440_400, "endtime": 1_797_440_405,
+               "status": "start failed: QEMU exited with code 1"}),
+        json!({"type": "qmstart", "starttime": 1_797_440_500, "status": "RUNNING"}),
+    ];
+    let starting = instance(files, &json!({"status": "stopped"}), &tasks, 1_797_440_501);
+    assert_ne!(starting.phase, Phase::Failed);
+    assert_ne!(starting.detail.as_deref(), Some("RUNNING"));
+    let events = events(&tasks, "files");
+    assert_eq!(
+        (events[0].message.as_str(), events[0].warning),
+        ("qmstart: running", false)
+    );
 }

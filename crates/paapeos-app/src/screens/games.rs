@@ -112,9 +112,12 @@ fn search_blocks(tx: &Texts, query: &GameQuery) -> Vec<Block> {
 }
 
 /// Where to set the address a game is opened at, when a library's games have
-/// no link (a `url` only the server reaches is never one).
+/// no link (a `url` only the server reaches is never one). It is a line of
+/// configuration, so it is told only to whoever may act, on whatever device.
 fn no_link(tx: &Texts, service: &str, name: &str, games: &[Game]) -> Option<Block> {
-    (!games.is_empty() && games.iter().all(|game| game.url.is_none())).then(|| Block::Notice {
+    let may_set = tx.caller.is_some_and(|caller| caller.role.may_act());
+    let none_opens = !games.is_empty() && games.iter().all(|game| game.url.is_none());
+    (may_set && none_opens).then(|| Block::Notice {
         title: name.to_string(),
         tone: Tone::NotConfigured,
         text: tx.t("games.no_link"),
@@ -852,7 +855,67 @@ pub fn games_library(tx: &Texts, view: &GameBrowse, query: &GameQuery, sends: bo
 mod tests {
     use super::*;
     use paapeos_core::games::{Game, GamePage, Library, LibraryEntry, LibraryPage, Platform};
+    use paapeos_core::model::{Principal, Role};
     use paapeos_core::presentation::i18n::{I18n, Lang};
+
+    #[test]
+    fn games_without_a_link_are_explained_only_to_who_may_act() {
+        let i18n = I18n::load().unwrap();
+        let game = Game {
+            id: 7,
+            name: "Tetris".into(),
+            platform: "Game Boy".into(),
+            bytes: 32,
+            added: None,
+            platform_slug: None,
+            favourite: None,
+            playable: None,
+            url: None,
+            has_cover: false,
+            last_played: None,
+        };
+        let view = GameBrowse {
+            libraries: vec![LibraryPage {
+                id: "romm".into(),
+                name: "RomM".into(),
+                page: Section::Ready(GamePage {
+                    games: vec![game],
+                    total: 1,
+                    offset: 0,
+                    next_offset: None,
+                }),
+            }],
+        };
+        let blocks = |role: Role| {
+            let caller = Principal {
+                name: "ana".into(),
+                role,
+            };
+            let tx = Texts {
+                i18n: &i18n,
+                lang: Lang::En,
+                site: "lab",
+                adapters: &[],
+                caller: Some(&caller),
+                asker: &paapeos_core::people::NOBODY,
+            };
+            games_library(&tx, &view, &GameQuery::default(), false).blocks
+        };
+        let told = |blocks: &[Block]| {
+            blocks
+                .iter()
+                .any(|block| matches!(block, Block::Notice { code: Some(code), .. } if code.contains("public_url")))
+        };
+        let games = |blocks: &[Block]| {
+            blocks
+                .iter()
+                .any(|block| matches!(block, Block::Cards { cards, .. } if cards.len() == 1))
+        };
+        let operator = blocks(Role::Operator);
+        assert!(told(&operator) && games(&operator));
+        let member = blocks(Role::Member);
+        assert!(!told(&member) && games(&member), "{member:?}");
+    }
 
     #[test]
     fn a_library_leads_with_its_count() {
@@ -1002,7 +1065,15 @@ mod tests {
                 game.url = None;
             }
         }
-        let screen = games_library(&tx, &unlinked, &query, false);
+        let caller = Principal {
+            name: "ana".into(),
+            role: Role::Operator,
+        };
+        let operator = Texts {
+            caller: Some(&caller),
+            ..tx
+        };
+        let screen = games_library(&operator, &unlinked, &query, false);
         assert!(screen.blocks.iter().any(|block| matches!(
             block,
             Block::Notice { detail: Some(detail), .. } if detail.contains("public_url")

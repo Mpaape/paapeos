@@ -143,8 +143,15 @@ impl HomeProvider for HomeAssistant {
         if (200..300).contains(&status) {
             Ok(())
         } else if status == 400 {
+            let why = if device.needs_code {
+                "the panel asks for a code, which paapeOS does not send: set a default code for \
+                 it in Home Assistant, or use it there"
+                    .to_string()
+            } else {
+                format!("the server refused {domain}.{service} for this device")
+            };
             Err(ProviderError::Invalid(format!(
-                "{PROVIDER}: HTTP 400, the server refused {domain}.{service} for this device"
+                "{PROVIDER}: HTTP 400, {why}"
             )))
         } else {
             Err(status_error(PROVIDER, status))
@@ -257,6 +264,16 @@ fn number(attributes: &Map<String, Value>, key: &str) -> Option<f64> {
     }
 }
 
+/// Whether an alarm panel asks for a code: it says in which form one is
+/// typed, or that arming needs one (`AlarmControlPanelEntity` of Home
+/// Assistant). Its state does not tell whether the owner set a default code.
+fn asks_for_a_code(attributes: &Map<String, Value>) -> bool {
+    attributes
+        .get("code_format")
+        .is_some_and(|format| !format.is_null())
+        || attributes.get("code_arm_required").and_then(Value::as_bool) == Some(true)
+}
+
 /// Builds the home from `GET /api/states` and the areas template.
 ///
 /// # Errors
@@ -315,6 +332,7 @@ pub fn parse_home(states: &Value, places: &Places) -> ProviderResult<HomeState> 
                     unit: None,
                     battery: Some(level),
                     sensitive: false,
+                    needs_code: false,
                     actions: Vec::new(),
                 },
             ));
@@ -344,6 +362,7 @@ pub fn parse_home(states: &Value, places: &Places) -> ProviderResult<HomeState> 
                     .map(str::to_string),
                 battery: number(attributes, "battery_level").and_then(percent),
                 sensitive: kind.always_sensitive(),
+                needs_code: kind == DeviceKind::Alarm && asks_for_a_code(attributes),
                 actions: Vec::new(),
             },
         ));
@@ -501,6 +520,61 @@ mod tests {
         assert!(home.devices.iter().all(|d| d.id != "sun.sun"));
         // Ordered by the server's areas, devices without one last.
         assert_eq!(home.devices[0].id, "light.kitchen");
+    }
+
+    #[test]
+    fn an_alarm_panel_that_asks_for_a_code_says_so() {
+        let panel = |id: &str, attributes: Value| json!({"entity_id": id, "state": "disarmed", "attributes": attributes});
+        let states = json!([
+            panel(
+                "alarm_control_panel.typed",
+                json!({"code_format": "number", "code_arm_required": false})
+            ),
+            panel(
+                "alarm_control_panel.arm",
+                json!({"code_format": null, "code_arm_required": true})
+            ),
+            panel(
+                "alarm_control_panel.none",
+                json!({"code_format": null, "code_arm_required": false})
+            ),
+            // Only an alarm panel is asked.
+            {"entity_id": "lock.door", "state": "locked", "attributes": {"code_format": "number"}},
+        ]);
+        let home = parse_home(&states, &Places::default()).unwrap();
+        let needs = |id: &str| home.devices.iter().find(|d| d.id == id).unwrap().needs_code;
+        assert!(needs("alarm_control_panel.typed"));
+        assert!(needs("alarm_control_panel.arm"));
+        assert!(!needs("alarm_control_panel.none"));
+        assert!(!needs("lock.door"));
+    }
+
+    #[tokio::test]
+    async fn a_refusal_of_a_panel_that_asks_for_a_code_says_what_to_do() {
+        let app = axum::Router::new().route(
+            "/api/services/{domain}/{service}",
+            axum::routing::post(|| async { axum::http::StatusCode::BAD_REQUEST }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let token = std::env::temp_dir().join(format!("paapeos-ha-code-{}", std::process::id()));
+        std::fs::write(&token, "a-token").unwrap();
+        let house = HomeAssistant::new(Client::new(), &url, None, token.clone());
+        for (needed, said) in [
+            (true, "set a default code"),
+            (false, "refused alarm_control_panel.alarm_arm_away"),
+        ] {
+            let states = json!([{"entity_id": "alarm_control_panel.hall", "state": "disarmed",
+                                 "attributes": {"code_arm_required": needed}}]);
+            let home = parse_home(&states, &Places::default()).unwrap();
+            let refused = house.act(&home.devices[0], &HomeCommand::On).await;
+            let Err(ProviderError::Invalid(message)) = refused else {
+                panic!("{refused:?}");
+            };
+            assert!(message.contains(said), "{message}");
+        }
+        std::fs::remove_file(token).ok();
     }
 
     /// What Home Assistant 2026.12.3 answered about its `demo` integration
