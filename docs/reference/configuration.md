@@ -164,7 +164,7 @@ admit them; the same for `games` and `projects`. Readers named there narrow view
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `path` | path | none | The redb file for what the server keeps: the audit log, the health history, the browser sessions, the event log, notifications and subscriptions, and, when they are on, the machine pool (machines, credentials, tasks) and installed apps (their secrets, grants and manifest revisions). Without it all of that is kept in memory and lost on restart; the server warns at start, once more for the pool and for the app platform. One process at a time may open it. A file from an earlier release gains the tables it lacks when it is opened. Back it up and keep it private: it holds credentials. |
-| `history_days` | integer | `7` | Days of health history to keep; `0` keeps none. Health is sampled in the background only while this is above `0` or `[app_platform] enabled` is on (for the `health` events). |
+| `history_days` | integer | `7` | Days of health history to keep; `0` keeps none. Health and what needs attention are sampled in the background only while this is above `0`, `[app_platform] enabled` is on, or a rule of [`[[comms.events]]`](#commsevents) sends `health` or `attention`. |
 | `sample_seconds` | integer | `60` | Seconds between two health samples of every service (at least 10). |
 
 The audit log in the file keeps every event: nothing prunes it. Each caller
@@ -357,6 +357,7 @@ The event log ([ADR 15](../adr/0015-event-bus.md)), kept in the `[state]` store.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `retention` | integer | `10000` | Events kept, from 100 to 1 000 000; the oldest are dropped beyond it. The audit log is separate and keeps everything. |
+| `confirm` | integer | `2` | Samples in a row, from 1 to 10, that must show a change of a service's health, or of what needs attention, before it is told ([ADR 63](../adr/0063-what-is-told-without-being-looked-at.md)). They are `[state] sample_seconds` apart. |
 
 ## `[comms]`
 
@@ -445,16 +446,16 @@ stopped).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `topics` | list of strings | required | `health`, `actions`, `apps`, `tasks` or `app:<id>`. |
+| `topics` | list of strings | required | `health`, `attention`, `actions`, `apps`, `tasks` or `app:<id>`. `paaped --check` warns about one that nothing here can publish. |
 | `kind` | string | `"notice"` | The messages' kind. |
-| `priority` | string | `"normal"` | Their priority. |
+| `priority` | string | `"normal"` | Their priority. For `health` and `attention`, the loudest: degraded goes one step below, and what recovered is a `notice` of priority `low` ([table](comms.md#events-into-messages)). |
 | `to` | list of strings | required | User names, or e-mail addresses (with `@`). An event about something with a rule of [`[access]`](#access) goes only to the users it is granted to, never to an address. |
 
 How to: [send your first message](../tutorials/send-your-first-message.md), [set up e-mail, push and webhooks](../how-to/set-up-communications.md).
 
 ## `[updates]`
 
-Updates ([ADR 34](../adr/0034-updates.md), [reference](updates.md)). Off by default. `enabled` alone is read-only and calls nothing outside the lab until a source of `[updates.sources]` is on; `apply` is the second switch. `paaped --check` builds every adapter, so a cluster or forge that is not a service of the right adapter stops the start. Times are UTC.
+Updates ([ADR 34](../adr/0034-updates.md), [reference](updates.md)). Off by default. `enabled` alone is read-only and calls nothing outside the lab until a source of `[updates.sources]` is on; `apply` is the second switch. `paaped --check` builds every adapter, so a cluster, an engine or a forge that is not a service of the right adapter stops the start. Times are UTC.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
@@ -521,6 +522,19 @@ A cluster whose workloads may be changed. Needs the opt-in manifest `deploy/kube
 | `service` | string | required | A `[[services]]` id of adapter `kubernetes`. |
 | `namespaces` | list of strings | required | The only namespaces changed. |
 | `token_file` | path | the service's | The updater's own token. |
+| `snapshots` | boolean | `true` | Before a workload that keeps data is updated, take a `VolumeSnapshot` of each of its claims, and update only once all are ready ([how](updates.md#snapshots-before-an-update)). |
+| `snapshot_class` | string | the cluster's default | The `VolumeSnapshotClass` of those snapshots. |
+
+### `[[updates.compose]]`
+
+A Docker Compose project whose files this server may change, and whose services it may bring up again. Used only with `apply = true`. The server needs the `docker` command with its Compose plugin (2.30 or later), and the files at the path the project was brought up from ([how](../how-to/keep-the-lab-patched.md#docker-compose), [what it does](updates.md#services-of-a-compose-project)).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `service` | string | required | A `[[services]]` id of adapter `docker`: the engine the project runs on. |
+| `project` | string | required | The project's name, as `docker compose ls` shows it. |
+| `files` | list of paths | required | Every file it is brought up with, in that order, by absolute path. |
+| `engine` | string | the service's `url` | The engine the `docker` command is given, written as `DOCKER_HOST` is (`unix:///var/run/docker.sock`). Needed when the service's address is read-only, `https://` or asks for a token. |
 
 ### `[[updates.managed]]`
 
@@ -899,6 +913,8 @@ Certificates the house trusts, and who may reach each service ([ADR 33](../adr/0
 | `allow_namespaces` | list of strings | `[]` | Namespaces let in to a service's pods, besides the ingress controller's and the service's own, when a reach is applied (a metrics scraper, a tunnel's connector). |
 | `apply` | boolean | `false` | Whether operators may apply a reach: write a cluster's network policy and an ingress's allow-list, or a file or a handler for a proxy outside a cluster (`traefik`, `caddy`). Off by default; every apply is shown first, checked afterwards and undone by itself when something stops answering. Needs `[server] public_url`. |
 | `probe` | boolean | `true` | Whether each service's page is asked once, without credentials, to see whether it asks for sign-in, is an administration page, or asks for a password over plain `http`. |
+| `profile_certificate` | path | none | A PEM file with the certificate that signs the profile for iPhone, iPad and Mac (`/trust/house.mobileconfig`) and its chain after it ([how to](../how-to/trust-the-house.md#sign-the-profile-for-iphone-ipad-and-mac)). Without it the profile is served unsigned. Refused: an authority's own certificate, one out of date, a file that holds a private key. |
+| `profile_key` | path | none | The PEM file of its private key: RSA, or ECDSA P-256 or P-384. Goes with `profile_certificate`: one without the other does not start. Read for each signature, so a renewed certificate needs no restart; its content never appears in logs, errors or answers. |
 
 ## `[context]`
 
@@ -928,7 +944,7 @@ Only in this file: nothing changed from paapeOS can change it.
 |---|---|---|---|
 | `enabled` | boolean | `true` | Whether the settings changed from paapeOS are read and new changes taken. Off, the server runs on the file with roster changes applied and the settings screens only read. |
 | `files_dir` | path | none | An absolute directory: a `token_file` or a `*_file` option set from paapeOS may name a file inside it. Unset, only the reference this file already gives the same service may be given again. |
-| `agents` | list of strings | `[]` | Names of agents' and apps' credentials that may change settings. Without it they read them only. |
+| `agents` | list of strings | `[]` | Names of agents' and apps' credentials that may change settings. Without it they read them only. What a rule of [`[access]`](#access) hides from one is not there for it to change. |
 
 ## `[people]`
 

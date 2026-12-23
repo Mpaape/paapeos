@@ -18,9 +18,18 @@ const QUIET_ZONE: i32 = 4;
 /// Medium error correction: a phone held at an angle, or a screen with a
 /// glare, still reads it.
 pub(crate) fn svg(text: &str, label: &str) -> Option<String> {
+    let (side, path) = squares(text)?;
+    Some(format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" class="qr" viewBox="0 0 {side} {side}" role="img" aria-label="{label}" shape-rendering="crispEdges"><rect width="{side}" height="{side}" fill="#ffffff"/><path d="{path}" fill="#000000"/></svg>"##,
+        label = escape(label),
+    ))
+}
+
+/// The code of `text` as a front end draws it: how many modules one side
+/// has, quiet zone included, and the `d` of the path of its dark squares.
+pub(crate) fn squares(text: &str) -> Option<(i32, String)> {
     let code = QrCode::encode_text(text, QrCodeEcc::Medium).ok()?;
     let size = code.size();
-    let side = size + 2 * QUIET_ZONE;
     let mut path = String::new();
     for y in 0..size {
         for x in 0..size {
@@ -29,10 +38,7 @@ pub(crate) fn svg(text: &str, label: &str) -> Option<String> {
             }
         }
     }
-    Some(format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" class="qr" viewBox="0 0 {side} {side}" role="img" aria-label="{label}" shape-rendering="crispEdges"><rect width="{side}" height="{side}" fill="#ffffff"/><path d="{path}" fill="#000000"/></svg>"##,
-        label = escape(label),
-    ))
+    Some((size + 2 * QUIET_ZONE, path))
 }
 
 /// `text` safe inside a double-quoted XML attribute.

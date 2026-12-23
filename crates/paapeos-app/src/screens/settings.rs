@@ -1,5 +1,5 @@
 //! The settings screens (ADR 30): Services, Network, Certificates, People,
-//! Communications, Interface and History, each a list first and one item in detail. Every
+//! Communications, Interface, Reports and History, each a list first and one item in detail. Every
 //! button and form is an action of the catalog that carries the version
 //! the screen was built from, so a save over a newer one is refused.
 
@@ -24,10 +24,12 @@ use std::collections::BTreeMap;
 mod access;
 mod comms;
 mod people;
+mod reports;
 
 pub use access::{access, who_may_use, Thing, ACCESS_ITEM};
 pub use comms::{comms, comms_route};
 pub use people::{people, person, People};
+pub use reports::reports;
 
 /// What every settings screen is built from.
 pub struct Basis<'a> {
@@ -130,7 +132,7 @@ fn may_change(tx: &Texts<'_>, basis: &Basis<'_>) -> bool {
 /// person, never a viewer or a program (ADR 44).
 #[must_use]
 pub fn reads_roster(tx: &Texts<'_>) -> bool {
-    tx.asker.is_person() && tx.caller.is_some_and(|caller| caller.role.may_act())
+    tx.asker.reads_roster()
 }
 
 /// What every part starts with: why the overlay is not applied, or that
@@ -238,6 +240,10 @@ pub fn index(tx: &Texts<'_>, basis: &Basis<'_>) -> Screen {
     let mut blocks = header(tx, basis);
     let rows = SettingsPart::ALL
         .iter()
+        // Reports are read by operators alone.
+        .filter(|part| {
+            **part != SettingsPart::Reports || tx.caller.is_some_and(|caller| caller.role.may_act())
+        })
         .map(|part| {
             vec![
                 open(tx.t(&format!("settings.part.{}", part.slug())), *part, None),

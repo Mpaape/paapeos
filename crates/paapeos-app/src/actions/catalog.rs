@@ -54,6 +54,10 @@ pub const STUDIO_BUILD: &str = "studio_build";
 pub const HOME_ACT: &str = "home_act";
 /// Play a title on a player of a media source (ADR 62).
 pub const MEDIA_WATCH: &str = "media_watch";
+/// Ask the request manager for a film or a series (ADR 62).
+pub const MEDIA_REQUEST: &str = "media_request";
+/// Ask the subtitle manager for a subtitle (ADR 62).
+pub const MEDIA_SUBTITLE: &str = "media_subtitle";
 /// Wakes a gaming computer and waits for its streaming service (ADR 50).
 pub const GAMING_WAKE: &str = "gaming_wake";
 /// Stops waiting for a gaming computer (ADR 50).
@@ -108,6 +112,8 @@ pub const UPDATES_INDEX_ADD: &str = "updates_index_add";
 pub const UPDATES_INDEX_REMOVE: &str = "updates_index_remove";
 /// Install an app an index lists.
 pub const UPDATES_INSTALL: &str = "updates_install";
+/// Mark the reports of one failure solved (ADR 60).
+pub const REPORTS_SOLVE: &str = "reports_solve";
 /// Add a service, or change one (ADR 30).
 pub const SETTINGS_SERVICE: &str = "settings_service_set";
 /// Leave a service out, or take it back.
@@ -543,6 +549,19 @@ pub fn native() -> Vec<ActionSpec> {
         }
         .spec(),
         Native {
+            params: vec![text(
+                "key",
+                64,
+                "The failure's code and place, as GET /api/v1/reports names it: W-SVC-502@media",
+            )],
+            ..Native::operator(
+                REPORTS_SOLVE,
+                "Mark a report solved",
+                "Mark the reports of one failure solved; a later report of the same code and place opens it again. Audited.",
+            )
+        }
+        .spec(),
+        Native {
             params: vec![
                 number("ttl_seconds", "How long the token can be used").optional(),
                 text("note", 128, "What the token is for").optional(),
@@ -867,6 +886,41 @@ pub fn native() -> Vec<ActionSpec> {
                 MEDIA_WATCH,
                 "Watch on a player",
                 "Tell the media server's own application on a television or another device to play a title. If the player is not there yet, the server looks for it for a short while, and the operation ends when the title was seen playing there or the time is over; its detail says which, and a player that took the command without playing leaves its application open for the person to choose the title in. It interrupts what that device shows: use it only when the person asked. A rule of access may grant it on one source to who is not an operator. Audited without the title's name, and limited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("source", 64, "The request manager's id, as media_find lists it under ask.sources"),
+                choice("kind", &["movie", "tv"], "The kind media_find gives with the id"),
+                number("id", "The id media_find gives for this title"),
+                ActionParam::new("all_seasons", ParamKind::Boolean, "true for a series, whose every season is asked for; left out for a film").optional(),
+                ActionParam::new("confirm", ParamKind::Boolean, "true once the person agreed to this exact title: nothing is asked without it").optional(),
+            ],
+            ..Native::own(
+                MEDIA_REQUEST,
+                "Ask for a film or a series",
+                "Ask the request manager to get a film or a series the house lacks. Search first with `media_find`; ask only for what the person named; one title per call. Read how far it got with `media_requests`. Audited and limited.",
+            )
+        }
+        .spec(),
+        Native {
+            follows: true,
+            params: vec![
+                text("source", 64, "The subtitle manager's id, as media_subtitles lists it"),
+                choice("kind", &["film", "episode"], "A film, or one episode of a series"),
+                number("tmdb", "TMDB id of the film, or of the episode's series").optional(),
+                number("tvdb", "TVDB id of the film, or of the episode's series").optional(),
+                text("imdb", 20, "IMDb id (tt0133093) of the film, or of the episode's series; give it for a film whenever it is known").optional(),
+                from(0, "season", "The episode's season; 0 holds the specials").optional(),
+                number("episode", "The episode's number in its season").optional(),
+                text("language", 3, "The language's code, such as es or pt"),
+                ActionParam::new("confirm", ParamKind::Boolean, "true once the person agreed: nothing is asked without it").optional(),
+            ],
+            ..Native::own(
+                MEDIA_SUBTITLE,
+                "Ask for a subtitle",
+                "Ask the subtitle manager for a subtitle of a film or an episode the house has. Search first with `media_find`; ask only for what the person named; one title per call. Give every id you have. The operation runs until the search ends: found or not_found. Audited and limited.",
             )
         }
         .spec(),

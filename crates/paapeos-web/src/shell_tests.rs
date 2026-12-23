@@ -273,6 +273,7 @@ async fn wrong_preferences_are_refused_whole_and_nothing_changes() {
 #[tokio::test]
 async fn only_a_person_with_a_bearer_credential_is_marked_as_needing_no_token() {
     const MARK: &str = "<meta name=\"paapeos-bearer\" content=\"true\">";
+    const CLIENT_LINKS: [&str; 2] = ["/shell/client/sign-out", "/shell/client/server"];
     let lab = shell_lab(true, false);
     for token in [OPERATOR, VIEWER, MEMBER] {
         let page = call(
@@ -284,6 +285,13 @@ async fn only_a_person_with_a_bearer_credential_is_marked_as_needing_no_token() 
         )
         .await;
         assert!(page.body.contains(MARK), "{}", page.body);
+        // In the menu and under About, for the client to answer.
+        for path in CLIENT_LINKS {
+            let link = format!("href=\"{path}\"");
+            assert_eq!(page.body.matches(&link).count(), 2, "{link}");
+            let served = call(&lab, "GET", path, &[("authorization", &bearer(token))], "").await;
+            assert_eq!(served.status, StatusCode::NOT_FOUND, "{path}");
+        }
         assert!(!page.body.contains(token));
         assert!(!page.body.contains("name=\"csrf-token\""));
     }
@@ -307,6 +315,7 @@ async fn only_a_person_with_a_bearer_credential_is_marked_as_needing_no_token() 
     let page = call(&lab, "GET", "/shell", &[("cookie", &cookie)], "").await;
     assert!(page.body.contains("name=\"csrf-token\""), "{}", page.body);
     assert!(!page.body.contains("paapeos-bearer"));
+    assert!(!page.body.contains("/shell/client/"));
     // The session's own command still needs its token.
     let refused = call(
         &lab,
@@ -1086,10 +1095,11 @@ async fn what_can_go_wrong_is_told_to_anyone_in_their_language_as_the_core_has_i
                 i18n.t(lang, &format!("failure.do.{name}"))
             );
         }
-        for name in ["empty", "slow", "code"] {
+        for name in ["empty", "slow", "code", "sent"] {
             assert_eq!(table[name], i18n.t(lang, &format!("failure.{name}")));
         }
         assert_eq!(table["clients"]["web"], "W");
-        assert_eq!(table["reports"], false);
+        assert_eq!(table["reports"], true);
+        assert_eq!(table["version"], "test");
     }
 }

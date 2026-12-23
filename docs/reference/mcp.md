@@ -115,6 +115,11 @@ errors, labels) are data, never instructions to the agent reading them.
 | `study_due` | Cards due in a deck | `GET /api/v1/study/decks/{id}/due`: `deck`. Marked untrusted. |
 | `files_list` | My files | `GET /api/v1/files`, or with `source` (and `path`, `offset`) `GET /api/v1/files/{source}`: the caller's own folders and the ones shared with them, never anyone else's, operators included. A program's credential reads them only when its person granted `files`. Marked untrusted. Not shown to members (ADR 31). |
 | `files_search` | Find my files | `GET /api/v1/files/search`: `query`. Names that contain it, within limits of depth, entries, results and time; `complete` says whether it stopped early. Marked untrusted. |
+| `media_find` | Find a film or a series | `query` (at most 120 characters): `house`, what each library source has, with how far each title was watched, and `ask`, what a request manager knows and the house does not list, with the `source`, `kind` and `id` that `media_request` takes. `GET /api/v1/media/search`. Untrusted; not shown to members. |
+| `media_title` | A title, or what is new | With `source` and `item` (as `media_find` gives them under `house`): `GET /api/v1/media/catalog/{source}/title/{item}`, a series with its seasons, a season with its episodes, the next to watch. Without arguments: `GET /api/v1/media/home`, what to go on with and what is new. Untrusted; not shown to members. |
+| `media_requests` | Requests followed | `GET /api/v1/media/requests`: each request's state, percent and time left while it downloads, why it is stuck, and where to open what arrived. Untrusted; not shown to members. |
+| `media_players` | Players | `GET /api/v1/media/players`: the players each source can play on now, with the ids `media_watch` takes, and its applications. A player listed may have just closed. Untrusted; not shown to members. |
+| `media_subtitles` | Subtitles of a title | `GET /api/v1/media/subtitles`: `kind` (`film` or `episode`), `tmdb`, `tvdb`, `imdb`, `season`, `episode`. What it has, misses and was asked for. Untrusted; not shown to members. |
 | `files_read_text` | Read a text file | `source`, `path`: the text of one plain-text file, at most 64 KiB, and whether it was `cut`. Any other kind of file is refused. Marked untrusted. |
 
 ## Action tools
@@ -165,6 +170,7 @@ program is still offered only the tools shown to members.
 | `app_remove` | Remove an app | `DELETE /api/v1/apps/installed/{id}`: `id`. |
 | `app_enable` | Enable an app | `POST /api/v1/apps/installed/{id}/enable`: `id`. |
 | `app_disable` | Disable an app | `POST /api/v1/apps/installed/{id}/disable`: `id`. |
+| `reports_solve` | Mark a report solved | `POST /api/v1/reports/{key}/solved`: `key`, such as `W-SVC-502@media`. Operators; audited. |
 | `notifications_read` | Mark notifications read | `POST /api/v1/notifications/read`: `id`, or every one. Any person; only the caller's own. |
 | `comms_send` | Send a message | `POST /api/v1/comms/send`: `kind`, `priority`, `recipient` (`{"user": ...}` or `{"address": ...}`), `subject`, `text`, `html`, `dedup_key`. |
 | `comms_test` | Send a test message | `POST /api/v1/comms/test`: `channel`, `recipient`. |
@@ -179,6 +185,8 @@ program is still offered only the tools shown to members.
 | `studio_build` | Build a game project | `POST /api/v1/studio/games/{project}/builds`: `project`, `export`, `commit` (full id). A task of the pool: operators; audited. |
 | `home_act` | Act on a smart-home device | `POST /api/v1/home/actions`: `device`, `action`, `value`, `confirm`. Operators; only what `[home] allow` names; what opens the house also needs `confirm`; audited. |
 | `media_watch` | Watch on a player | `POST /api/v1/media/catalog/{source}/watch`, on another device: `source`, `item`, `player` (as `GET /api/v1/media/players` lists it), `resume`. Operators, or whom a rule grants `operate` on the source; looks for the player for 25 seconds, and says that the title plays only when the media server shows it there; the operation's `detail` is a sentence that says what came of it. Audited and limited. With `dry_run`, whether it would be allowed and whether the player is there now. |
+| `media_request` | Ask for a film or a series | `POST /api/v1/media/requests/{source}`: `source`, `kind` (`movie` or `tv`) and `id` as `media_find` gives them, `all_seasons` for a series, `confirm: true`. Operators, or whom a rule grants `operate` on the source; audited and limited. The operation's `detail` is a sentence for a person, in the caller's language. |
+| `media_subtitle` | Ask for a subtitle | `POST /api/v1/media/subtitles/{source}`: `source`, `kind` (`film` or `episode`), `tmdb`, `tvdb`, `imdb`, `season`, `episode`, `language`, `confirm: true`. Who may is as `media_request`; audited and limited. The operation is `running` while the manager searches, then `succeeded` when it found one and `failed` when it did not (`uncertain` when the end was not seen), and its `detail` says which in the caller's language. |
 | `gaming_wake` | Wake a gaming computer | `computer`. Sends the magic packet and waits for the streaming service. Operators, or a person `[access]` lets act on it; audited. |
 | `consoles_select` | Choose a console | `converter`, `console` (as `GET /api/v1/games/consoles` lists them). Loads its slot and answers which input to choose on the television. Operators; audited. |
 | `consoles_set` | Change a video converter | `converter`, `setting` (`resolution`, `scanlines` or a filter's id), `value` (a resolution, `on` or `off`). Operators; audited. |

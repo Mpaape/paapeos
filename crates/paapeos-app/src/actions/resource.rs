@@ -47,6 +47,8 @@ pub(crate) fn about(id: &str) -> Option<About> {
         UPDATES_APPLY | UPDATES_POSTPONE | UPDATES_SKIP | UPDATES_PIN | UPDATES_RESTORE
         | UPDATES_AUTO => About::Item,
         MEDIA_WATCH => About::Service("source", Some(Capability::Media)),
+        MEDIA_REQUEST => About::Service("source", Some(Capability::Requests)),
+        MEDIA_SUBTITLE => About::Service("source", Some(Capability::Subtitles)),
         GAMING_WAKE | GAMING_WAKE_CANCEL => {
             About::Service("computer", Some(Capability::GamingComputers))
         }
@@ -63,6 +65,8 @@ pub(crate) fn about(id: &str) -> Option<About> {
         // They name a converter, and are an operator's (ADR 61); a rule may
         // still take it from one, which the use case asks.
         CONSOLES_SELECT | CONSOLES_SET | CONSOLES_RESTORE => About::Nothing,
+        // The failures people reported to the server: its operators read them.
+        REPORTS_SOLVE => About::Nothing,
         // A person's own things: the use case decides whose they are.
         MESSAGES_READ | MESSAGES_REPLY | STUDY_NEW_DECK | STUDY_ADD | STUDY_REVIEW
         | STUDY_DELETE_DECK | STUDY_DELETE_CARD | NOTIFICATIONS_READ => About::Nothing,

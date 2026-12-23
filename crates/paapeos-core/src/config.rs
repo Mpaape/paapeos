@@ -182,18 +182,27 @@ pub struct Events {
     /// keeps everything.
     #[serde(default = "default_retention")]
     pub retention: u64,
+    /// How many samples in a row must show a change of health, or of what
+    /// needs attention, before it is told: from 1 to 10, 2 by default.
+    #[serde(default = "default_confirm")]
+    pub confirm: u32,
 }
 
 impl Default for Events {
     fn default() -> Events {
         Events {
             retention: default_retention(),
+            confirm: default_confirm(),
         }
     }
 }
 
 fn default_retention() -> u64 {
     10_000
+}
+
+fn default_confirm() -> u32 {
+    2
 }
 
 /// `[actions]`: what an operator may do. Everything is off by default.
@@ -915,12 +924,18 @@ impl Config {
             .map_err(ConfigError::Invalid)?;
         self.studio.validate().map_err(ConfigError::Invalid)?;
         self.access.validate().map_err(ConfigError::Invalid)?;
+        self.exposure.validate().map_err(ConfigError::Invalid)?;
         self.interface
             .validate(&self.sections)
             .map_err(ConfigError::Invalid)?;
         if !(100..=1_000_000).contains(&self.events.retention) {
             return Err(ConfigError::Invalid(
                 "events.retention must be from 100 to 1000000".to_string(),
+            ));
+        }
+        if !(1..=10).contains(&self.events.confirm) {
+            return Err(ConfigError::Invalid(
+                "events.confirm must be from 1 to 10".to_string(),
             ));
         }
         for (index, host) in self.app_platform.allowed_hosts.iter().enumerate() {
@@ -1177,6 +1192,7 @@ mod tests {
         assert!(config.sections.is_empty());
         assert!(!config.app_platform.enabled && config.app_platform.allowed_hosts.is_empty());
         assert_eq!(config.events.retention, 10_000);
+        assert_eq!(config.events.confirm, 2);
     }
 
     #[test]
@@ -1189,6 +1205,7 @@ mod tests {
         let builtin = section.replace("finance", "vault");
         assert!(Config::from_toml(&builtin).is_err());
         assert!(Config::from_toml("[events]\nretention = 5\n").is_err());
+        assert!(Config::from_toml("[events]\nconfirm = 0\n").is_err());
         for bad in ["http://192.0.2.1", "192.0.2.1/x", "", "a b"] {
             let text = format!("[app_platform]\nallowed_hosts = [{bad:?}]\n");
             let error = Config::from_toml(&text).unwrap_err().to_string();

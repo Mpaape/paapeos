@@ -54,9 +54,28 @@ fn every_command_named_exists() {
             let mut command = cli.find_subcommand(first).unwrap_or_else(|| {
                 panic!("{first} is not a command ({} {})", entry.method, entry.path)
             });
+            let mut words: Vec<&str> = words.take_while(|word| !word.starts_with('-')).collect();
+            // `call <tool>` and `actions run <action>` name what the server
+            // offers, not a subcommand.
+            if first == "call" && !words.is_empty() {
+                let tool = words.remove(0);
+                assert!(
+                    document("mcp.md").contains(&format!("| `{tool}` |")),
+                    "{tool} is not a tool of docs/reference/mcp.md"
+                );
+            }
+            if first == "actions" && words.len() > 1 && words[0] == "run" {
+                let action = words.remove(1);
+                assert!(
+                    paapeos_app::actions::catalog::native()
+                        .iter()
+                        .any(|spec| spec.id == action),
+                    "{action} is not an action of the catalog"
+                );
+            }
             // `pool machines`: every word that is not an option is a
             // subcommand of the one before.
-            for word in words.take_while(|word| !word.starts_with('-')) {
+            for word in words {
                 command = command.find_subcommand(word).unwrap_or_else(|| {
                     panic!(
                         "{} is not a command ({} {})",

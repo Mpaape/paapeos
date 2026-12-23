@@ -1,11 +1,13 @@
 //! Fetches catalogue pages and plays an authorized stream through `AVPlay`.
 use super::{js, net, tr};
-use crate::catalog::{self, TitlePage};
+use crate::catalog::{self, Asked, Home, Kind, Shelf, Title, TitlePage};
 use crate::draw::Band;
 use crate::focus::Position;
 use crate::media::{Catalog, Control, Items, Target, Ticket};
+use crate::nav::LIBRARIES;
 use crate::page::{Item, Leads, Part, Row, Shape};
 use crate::player;
+use crate::watch::insecure;
 use js_sys::{Array, Function, Object, Reflect};
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::closure::Closure;
@@ -35,49 +37,121 @@ pub(super) fn segment(value: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The libraries every server lists.
+pub(super) async fn catalogue(server: &str, token: Option<&str>) -> Result<Catalog, net::Failure> {
+    let url = format!("{server}/api/v1/media/catalog");
+    net::json("GET", &url, None, token).await
+}
+
+/// A catalogue without libraries.
+pub(super) fn nothing() -> Catalog {
+    Catalog {
+        sources: Vec::new(),
+    }
+}
+
+/// The libraries as tiles, a row for each media server.
+pub(super) fn listed(catalogue: Catalog) -> Vec<Band> {
+    let mut bands = Vec::new();
+    for source in catalogue.sources {
+        if source.error.is_some() {
+            let words = tr("It is not answering now.", "Não está respondendo agora.");
+            bands.push(super::message(&source.name, words, None, false));
+        }
+        if source.libraries.is_empty() {
+            continue;
+        }
+        let tiles = source.libraries.into_iter().map(|library| {
+            let mut item = link(
+                library.title.clone(),
+                Leads::Media(Target::Library {
+                    source: source.id.clone(),
+                    library: library.id,
+                    title: library.title,
+                    offset: 0,
+                }),
+            );
+            item.subtitle = match library.kind.as_str() {
+                "movie" => Some(tr("Films", "Filmes").into()),
+                "show" => Some(tr("TV", "Séries").into()),
+                _ => None,
+            };
+            item
+        });
+        bands.push(row(source.name, tiles.collect()));
+    }
+    bands
+}
+
+/// The first `count` titles of each library that has a place in the bar, as
+/// the shelves a newer server answers. The other libraries have only their
+/// names.
+pub(super) async fn shelves(
+    server: &str,
+    catalogue: &Catalog,
+    count: usize,
+    token: Option<&str>,
+) -> Home {
+    let mut home = Home::default();
+    for source in &catalogue.sources {
+        home.sources.push(Asked {
+            id: source.id.clone(),
+            name: source.name.clone(),
+            error: source.error.clone(),
+        });
+        for library in &source.libraries {
+            let mut shelf = Shelf {
+                kind: "library".to_owned(),
+                source: source.id.clone(),
+                title: Some(library.title.clone()),
+                library: Some(library.id.clone()),
+                ..Shelf::default()
+            };
+            if home.shelves.len() < LIBRARIES {
+                if let Ok(page) = titles(server, &source.id, &library.id, 0, token).await {
+                    shelf.more = page.next_offset.is_some() || page.items.len() > count;
+                    let titles = page.items.into_iter().take(count).map(|film| Title {
+                        id: film.id,
+                        kind: Kind::Film,
+                        title: film.title,
+                        library: Some(library.id.clone()),
+                        year: film.year,
+                        summary: film.summary,
+                        minutes: film.minutes,
+                        ..Title::default()
+                    });
+                    shelf.items = titles.collect();
+                }
+            }
+            home.shelves.push(shelf);
+        }
+    }
+    home
+}
+
+/// A page of the flat list every server has of a library.
+async fn titles(
+    server: &str,
+    source: &str,
+    library: &str,
+    offset: u64,
+    token: Option<&str>,
+) -> Result<Items, net::Failure> {
+    let url = format!(
+        "{server}/api/v1/media/catalog/{}/{}?offset={offset}&limit=30",
+        segment(source),
+        segment(library)
+    );
+    net::json("GET", &url, None, token).await
+}
+
 pub(super) async fn browse(
     server: &str,
     target: &Target,
     token: Option<&str>,
 ) -> Result<Vec<Band>, net::Failure> {
-    let base = format!("{server}/api/v1/media/catalog");
     match target {
-        Target::Catalog => {
-            let catalog = net::json::<Catalog>("GET", &base, None, token).await?;
-            let mut bands = Vec::new();
-            for source in catalog.sources {
-                if let Some(error) = source.error {
-                    bands.push(super::message(&source.name, &error, None, true));
-                }
-                if !source.libraries.is_empty() {
-                    bands.push(row(
-                        source.name,
-                        source
-                            .libraries
-                            .into_iter()
-                            .map(|library| {
-                                let mut item = link(
-                                    library.title.clone(),
-                                    Leads::Media(Target::Library {
-                                        source: source.id.clone(),
-                                        library: library.id,
-                                        title: library.title,
-                                        offset: 0,
-                                    }),
-                                );
-                                item.subtitle = Some(match library.kind.as_str() {
-                                    "movie" => tr("Films", "Filmes").into(),
-                                    "show" => tr("TV", "Séries").into(),
-                                    _ => library.kind,
-                                });
-                                item
-                            })
-                            .collect(),
-                    ));
-                }
-            }
-            Ok(bands)
-        }
+        Target::Catalog => Ok(listed(catalogue(server, token).await?)),
         Target::Library {
             source,
             library,
@@ -87,7 +161,7 @@ pub(super) async fn browse(
             // Films and series with their pictures, from a server that has
             // them; else the flat list every server has.
             let url = format!(
-                "{base}/{}/titles/{}?offset={offset}&limit=30",
+                "{server}/api/v1/media/catalog/{}/titles/{}?offset={offset}&limit=30",
                 segment(source),
                 segment(library)
             );
@@ -96,12 +170,7 @@ pub(super) async fn browse(
                 Err(net::Failure::Status(404 | 422, _)) => {}
                 Err(failure) => return Err(failure),
             }
-            let url = format!(
-                "{base}/{}/{}?offset={offset}&limit=30",
-                segment(source),
-                segment(library)
-            );
-            let page = net::json::<Items>("GET", &url, None, token).await?;
+            let page = titles(server, source, library, *offset, token).await?;
             let mut films: Vec<_> = page
                 .items
                 .into_iter()
@@ -151,37 +220,6 @@ pub(super) async fn browse(
     }
 }
 
-/// Offer only server-backed play targets. A missing catalogue on older
-/// servers leaves the signed, read-only package as a browsing fallback.
-pub(super) async fn home(server: &str, token: Option<&str>) -> Result<Vec<Band>, net::Failure> {
-    let mut bands = browse(server, &Target::Catalog, token).await?;
-    let first = bands
-        .iter()
-        .filter_map(|b| match b {
-            Band::Part(Part::Row(r)) => Some(r),
-            _ => None,
-        })
-        .flat_map(|r| &r.items)
-        .find_map(|item| match &item.leads {
-            Leads::Media(target @ Target::Library { .. })
-                if item.subtitle.as_deref() == Some(tr("Films", "Filmes")) =>
-            {
-                Some(target.clone())
-            }
-            _ => None,
-        });
-    if let Some(target) = first {
-        if let Ok(rows) = browse(server, &target, token).await {
-            bands.extend(rows.into_iter().take(1));
-        }
-    }
-    Ok(if bands.iter().any(|band| band.length() > 0) {
-        bands
-    } else {
-        Vec::new()
-    })
-}
-
 pub(super) async fn ticket(
     server: &str,
     target: &Target,
@@ -194,12 +232,10 @@ pub(super) async fn ticket(
         ..
     } = target
     else {
-        return Err(net::Failure::Unreadable("Select a film first.".into()));
+        return Err(unstarted());
     };
     if !server.starts_with("https://") {
-        return Err(net::Failure::Unreadable(
-            "An HTTPS server is required for playback.".into(),
-        ));
+        return Err(net::Failure::Unreadable(insecure(tr).to_owned()));
     }
     let url = format!("{server}/api/v1/media/catalog/{}/play", segment(source));
     let browser = avplay().is_err()
@@ -208,18 +244,32 @@ pub(super) async fn ticket(
             .as_deref()
             == Some(server);
     let body = serde_json::json!({"library": library, "item": item,"browser":browser}).to_string();
-    let ticket: Ticket = net::json("POST", &url, Some(&body), token).await?;
+    let ticket: Ticket = match net::json("POST", &url, Some(&body), token).await {
+        // What is wrong with the answer is nothing a household can use.
+        Err(net::Failure::Unreadable(_)) => return Err(unstarted()),
+        answer => answer?,
+    };
     if !ticket.valid(browser) {
-        return Err(net::Failure::Unreadable(
-            "The server returned an invalid playback ticket.".into(),
-        ));
+        return Err(unstarted());
     }
     Ok(ticket)
 }
 
-fn avplay() -> Result<JsValue, String> {
-    js::global(&["webapis", "avplay"])
-        .ok_or_else(|| "AVPlay is unavailable on this device.".to_owned())
+fn unstarted() -> net::Failure {
+    net::Failure::Unreadable(not_started())
+}
+
+fn not_started() -> String {
+    tr(
+        "The player could not start the film.",
+        "O player não conseguiu iniciar o filme.",
+    )
+    .to_owned()
+}
+
+/// The player of the television, where there is one.
+pub(super) fn avplay() -> Result<JsValue, String> {
+    js::global(&["webapis", "avplay"]).ok_or_else(not_started)
 }
 
 struct Listener {
@@ -264,8 +314,8 @@ fn listen(player: &JsValue, shown: u32) -> Result<(), String> {
         ended(
             shown,
             Some(tr(
-                "The film stopped: the television's player reported an error.",
-                "O filme parou: o player da TV informou um erro.",
+                "The film stopped: the television could not go on with it.",
+                "O filme parou: a TV não conseguiu continuar.",
             )),
         );
     });
@@ -304,11 +354,9 @@ fn listen(player: &JsValue, shown: u32) -> Result<(), String> {
         ("onerror", error.as_ref()),
         ("onsubtitlechange", subtitle.as_ref()),
     ] {
-        Reflect::set(&callbacks, &name.into(), callback)
-            .map_err(|_| "Cannot register player callbacks.".to_owned())?;
+        Reflect::set(&callbacks, &name.into(), callback).map_err(|_| not_started())?;
     }
-    js::call(player, "setListener", &[callbacks.into()])
-        .map_err(|_| "Cannot register player callbacks.".to_owned())?;
+    js::call(player, "setListener", &[callbacks.into()]).map_err(|_| not_started())?;
     LISTENER.with(|listener| {
         *listener.borrow_mut() = Some(Listener {
             _completed: completed,
@@ -589,7 +637,7 @@ fn cancelled() -> String {
 }
 
 async fn browser_play(ticket: &Ticket, shown: u32) -> Result<Vec<Band>, String> {
-    let video = video_element().ok_or_else(|| "Missing video surface.".to_owned())?;
+    let video = video_element().ok_or_else(not_started)?;
     video.set_src(&ticket.path);
     let failed = || {
         tr(
@@ -619,7 +667,9 @@ pub(super) async fn start(server: &str, ticket: Ticket, shown: u32) -> Result<Ve
     }
     let here = || super::with(|app| app.shown == shown).unwrap_or(false);
     let player = avplay()?;
-    let stream = net::playback_stream(server, &ticket.path, &ticket.cookie).await?;
+    let stream = net::playback_stream(server, &ticket.path, &ticket.cookie)
+        .await
+        .map_err(|_| not_started())?;
     if !here() {
         return Err(cancelled());
     }
@@ -640,19 +690,21 @@ pub(super) async fn start(server: &str, ticket: Ticket, shown: u32) -> Result<Ve
             "setStreamingProperty",
             &["COOKIE".into(), cookie.into()],
         )
-        .map_err(|_| "The player could not accept the playback credential.".to_owned())?;
+        .map_err(|_| not_started())?;
         // The whole screen, with the picture in its own shape: without a
         // method the player stretches it to the rectangle.
         js::call(
             &player,
             "setDisplayRect",
             &player::WHOLE_SCREEN.map(JsValue::from),
-        )?;
+        )
+        .map_err(|_| not_started())?;
         js::call(
             &player,
             "setDisplayMethod",
             &["PLAYER_DISPLAY_MODE_LETTER_BOX".into()],
-        )?;
+        )
+        .map_err(|_| not_started())?;
         js::within(
             20_000,
             js::answered(|ok, fail| {
@@ -682,13 +734,7 @@ pub(super) async fn start(server: &str, ticket: Ticket, shown: u32) -> Result<Ve
         if !here() {
             return Err(cancelled());
         }
-        js::call(&player, "play", &[]).map_err(|_| {
-            tr(
-                "The player could not start the film.",
-                "O player não conseguiu iniciar o filme.",
-            )
-            .to_owned()
-        })?;
+        js::call(&player, "play", &[]).map_err(|_| not_started())?;
         // The picture comes a moment after the call.
         for _ in 0..50 {
             if moment().is_some_and(|moment| moment.at > 0.0) || !here() {
@@ -734,7 +780,19 @@ fn jump(player: JsValue, by: i32) {
     });
 }
 
+/// Does what a control says; when the player refuses, a sentence that says
+/// so, whatever its own error was.
 pub(super) fn control(control: Control) -> Result<(), String> {
+    told_to(control).map_err(|_| {
+        tr(
+            "The television could not do that now.",
+            "A TV não conseguiu fazer isso agora.",
+        )
+        .to_owned()
+    })
+}
+
+fn told_to(control: Control) -> Result<(), String> {
     if let Some(video) = video_element().filter(|v| !v.hidden()) {
         let play = match control {
             Control::Toggle => video.paused(),

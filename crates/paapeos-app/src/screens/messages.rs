@@ -121,7 +121,7 @@ pub fn messages_blocks(tx: &Texts, view: &MessagesView) -> Vec<Block> {
             }
             Section::Ready(inbox) => blocks.push(Block::Table {
                 title: entry.name.clone(),
-                note: Some(tx.t("messages.note").replace("{inbox}", &entry.id)),
+                note: Some(tx.t("messages.note")),
                 columns: vec![
                     Column::text(tx.t("messages.col.conversation")),
                     Column::number(tx.t("messages.col.unread")),

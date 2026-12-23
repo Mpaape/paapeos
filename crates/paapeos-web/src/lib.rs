@@ -90,6 +90,7 @@ impl AppState {
             active,
             caller,
             sections: &self.sections,
+            titles: self.service.has_titles(&caller.asker()),
         }
     }
 
@@ -131,9 +132,19 @@ impl AppState {
     }
 
     /// The document for agents: the owner's rules, then the live state.
-    pub(crate) async fn context_document(&self, detail: context::Detail) -> String {
+    /// The requests that are stuck are told to `who` may follow requests.
+    pub(crate) async fn context_document(
+        &self,
+        who: Option<&Principal>,
+        detail: context::Detail,
+    ) -> String {
         let mut live = context::Live::default();
-        context::modules(&mut live, &self.service.snapshot().await);
+        let snapshot = self.service.snapshot().await;
+        let following = match who.filter(|_| !snapshot.media.requests.is_empty()) {
+            Some(who) => self.service.media_requests_followed(who, None).await.ok(),
+            None => None,
+        };
+        context::modules(&mut live, &snapshot, following.as_ref());
         context::pool(&mut live, self.pool()).await;
         let notes = match &self.config.context.notes_file {
             Some(path) => Some(match tokio::fs::read_to_string(path).await {
@@ -218,6 +229,9 @@ fn routes_over(shared: Shared) -> Router {
                 guard(state.clone(), access, kind, members, request, next)
             },
         ));
+        if kind == Kind::Page {
+            handler = handler.route_layer(middleware::from_fn(remember_page));
+        }
         if let Some(deprecation) = route.deprecated {
             handler =
                 handler.route_layer(middleware::from_fn(move |request: Request, next: Next| {
@@ -233,7 +247,8 @@ fn routes_over(shared: Shared) -> Router {
 
 /// A router whose state is replaced while it serves: settings applied live
 /// (ADR 30). Requests already running finish on the state they started
-/// with, but for streams of media, which end.
+/// with, but for streams of media, which end when the change concerns them
+/// (ADR 49).
 #[derive(Clone)]
 pub struct Live {
     current: Arc<std::sync::RwLock<Router>>,
@@ -242,13 +257,17 @@ pub struct Live {
 impl Live {
     /// Serves `state` from now on.
     pub fn replace(&self, state: AppState) {
-        let (service, playing) = (state.service.root(), state.auth.media_playback.clone());
+        let (service, config) = (state.service.root(), state.config.clone());
+        let auth = state.auth.clone();
         let next = router(state);
-        if let Ok(mut current) = self.current.write() {
-            *current = next;
-        }
-        // After the switch, so that nothing the old state gives is left.
-        playing.keep_only(&service);
+        let mut current = self
+            .current
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *current = next;
+        // Before the new state answers anything: a film it goes on with is
+        // already its own, and one it does not is over.
+        auth.media_playback.hand_over(&service, &config, &auth);
     }
 }
 
@@ -622,6 +641,18 @@ pub(crate) fn landing(state: &AppState, principal: Principal, next: &str) -> Str
     home_of(state, &caller)
 }
 
+/// Keeps the page's address while it is drawn: a form on it comes back
+/// there, and what a command left to say is said on it.
+async fn remember_page(request: Request, next: Next) -> Response {
+    let asked = views::Asked::of(
+        request
+            .uri()
+            .path_and_query()
+            .map_or("/", |path| path.as_str()),
+    );
+    views::ASKED.scope(asked, next.run(request)).await
+}
+
 /// Applies one route's access rule to the caller `identify` found. A
 /// caller who is known but may not use the route (a machine on any other
 /// route, a person on a machine's route, a member on a route that is not
@@ -879,9 +910,13 @@ mod comms_tests;
 #[cfg(test)]
 mod files_tests;
 #[cfg(test)]
+mod media_tools_tests;
+#[cfg(test)]
 mod network_tests;
 #[cfg(test)]
 mod personal_tests;
+#[cfg(test)]
+mod reports_tests;
 #[cfg(test)]
 mod studio_tests;
 #[cfg(test)]
@@ -1033,6 +1068,7 @@ mod tests {
             mcp::TOOLS.len()
                 + mcp::PERSON_READS.len()
                 + mcp::WORKLOAD_TOOLS.len()
+                + mcp::MEDIA_READS.len()
                 + mcp_studio::STUDIO_READS.len()
                 + mcp_personal::PERSONAL_READS.len()
                 + mcp::CREDENTIAL_TOOLS.len()
@@ -1207,7 +1243,7 @@ mod tests {
         let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(50));
         let snapshot = service.snapshot().await;
         let mut live = context::Live::default();
-        context::modules(&mut live, &snapshot);
+        context::modules(&mut live, &snapshot, None);
         let notes = Some("Never reboot the NAS.\n\n");
         let body = context::render("Lab", "9.9.9", notes, &[], context::Detail::Full, &live);
         let notes = body
@@ -1239,7 +1275,7 @@ mod tests {
             }]
         })).unwrap();
         let mut live = context::Live::default();
-        context::modules(&mut live, &snapshot);
+        context::modules(&mut live, &snapshot, None);
         let body = context::render("Lab", "9.9.9", None, &[], context::Detail::Summary, &live);
         assert!(body.contains("latest 12.0 Mbps down, unknown up"));
         assert!(body.contains("latest failed (timeout)"));

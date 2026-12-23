@@ -1,0 +1,800 @@
+//! What needs attention, for the overview and to be told without anybody
+//! looking (ADR 63).
+//!
+//! The overview shows the items. Telling a change needs more: which part of
+//! which source said it, when that part was read, whether it answered, and a
+//! name of the condition that stays the same while it lasts. [`List`] gathers
+//! both from the same answers, so no service is asked twice.
+
+use crate::workloads::Unhealthy;
+use crate::{same_address, Attention, AttentionKind, Dns, Overview};
+use paapeos_core::exposure::certs::{Issued, IssuedState, ENDS_SOON};
+use paapeos_core::exposure::Certificates;
+use paapeos_core::model::{
+    time, Agent, Alert, App, AppSource, Check, Disk, DnsOutcome, Health, Jobs, Machine, Module,
+    Pool,
+};
+use paapeos_core::section::SourceOutcome;
+use paapeos_core::service::ServiceInfo;
+use paapeos_core::Section;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+/// What each source gave for one part, before the answers are joined.
+pub(crate) type Asked<T> = Vec<(String, Section<T>)>;
+
+/// One part of one source at one reading.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Part {
+    /// Which, such as `disks@metrics`.
+    pub id: String,
+    /// When it was read: a reading that is reused is one sample, not two.
+    pub at: Instant,
+    /// Whether it answered.
+    pub answered: bool,
+}
+
+/// One condition a part spoke of.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Found {
+    /// The condition's name, the same while it lasts.
+    pub key: String,
+    /// The [`Part`] that reported it.
+    pub part: String,
+    /// The item, or `None` when the part answered but cannot say how this
+    /// one is: then what was told of it stays as it is.
+    pub item: Option<Attention>,
+    /// The service whose outage this is, when it is one.
+    pub outage_of: Option<String>,
+}
+
+/// The overview, and what telling its changes needs.
+#[derive(Clone)]
+pub(crate) struct Looked {
+    pub overview: Overview,
+    pub found: std::sync::Arc<Vec<Found>>,
+    pub parts: std::sync::Arc<Vec<Part>>,
+}
+
+/// The name of a condition: words a person recognises, and enough of a hash
+/// of all that tells it apart (two alerts of one name, a title with no
+/// letter a slug keeps).
+fn key(kind: AttentionKind, title: &str, part: &str, apart: &str) -> String {
+    let kind = kind.text_key().trim_start_matches("attention.");
+    let mut slug = String::new();
+    for c in title.chars().take(60) {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c.to_ascii_lowercase());
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let digest = Sha256::digest([kind, part, title, apart].join("\0").as_bytes());
+    let hash: String = digest[..4].iter().map(|b| format!("{b:02x}")).collect();
+    match slug.trim_end_matches('-') {
+        "" => format!("{kind}-{hash}"),
+        slug => format!("{kind}-{slug}-{hash}"),
+    }
+}
+
+fn part_id(part: &str, source: &str) -> String {
+    format!("{part}@{source}")
+}
+
+/// The items of the overview's list and the conditions behind them.
+pub(crate) struct List<'a> {
+    services: &'a [ServiceInfo],
+    pub items: Vec<Attention>,
+    pub found: Vec<Found>,
+    pub parts: Vec<Part>,
+    /// The sources an item says are failing, with why.
+    failing: BTreeMap<String, String>,
+}
+
+/// Where a condition comes from, besides its item.
+struct Origin<'a> {
+    part: String,
+    /// What tells it from another with the same title.
+    apart: &'a str,
+    outage_of: Option<String>,
+}
+
+impl<'a> List<'a> {
+    pub fn new(services: &'a [ServiceInfo]) -> List<'a> {
+        List {
+            services,
+            items: Vec::new(),
+            found: Vec::new(),
+            parts: Vec::new(),
+            failing: BTreeMap::new(),
+        }
+    }
+
+    fn part(&mut self, id: String, at: Instant, answered: bool) {
+        self.parts.push(Part { id, at, answered });
+    }
+
+    /// Every source of `asked` as a part read at `at`.
+    fn parts_of<T>(&mut self, part: &str, asked: &Asked<T>, at: Instant) {
+        for (source, section) in asked {
+            self.part(part_id(part, source), at, section.ready().is_some());
+        }
+    }
+
+    fn add(&mut self, item: Attention, origin: Origin<'_>) {
+        self.found.push(Found {
+            key: key(item.kind, &item.title, &origin.part, origin.apart),
+            part: origin.part,
+            item: Some(item.clone()),
+            outage_of: origin.outage_of,
+        });
+        self.items.push(item);
+    }
+
+    /// A condition its source cannot say anything of now: named as
+    /// [`add`](Self::add) would.
+    fn cannot_tell(&mut self, kind: AttentionKind, title: &str, origin: Origin<'_>) {
+        self.found.push(Found {
+            key: key(kind, title, &origin.part, origin.apart),
+            part: origin.part,
+            item: None,
+            outage_of: None,
+        });
+    }
+
+    /// A part that failed altogether, named by the part.
+    pub fn failed_part<T>(
+        &mut self,
+        part: &str,
+        error: Option<&str>,
+        module: Module,
+        of: &Asked<T>,
+    ) {
+        let Some(error) = error else {
+            return;
+        };
+        let failed: Vec<&(String, Section<T>)> = of
+            .iter()
+            .filter(|(_, section)| section.failure().is_some())
+            .collect();
+        for (source, section) in &failed {
+            let why = section.error().unwrap_or(error).to_string();
+            self.failing.entry(source.clone()).or_insert(why);
+        }
+        self.items.push(Attention {
+            kind: AttentionKind::Provider,
+            severity: Health::Degraded,
+            title: part.to_string(),
+            detail: error.to_string(),
+            module,
+            suggestion: None,
+            source: match failed.as_slice() {
+                [(only, _)] => Some(only.clone()),
+                _ => None,
+            },
+        });
+    }
+
+    /// Apps that could not be read at all, from their `sources`.
+    pub fn failed_apps<'s>(
+        &mut self,
+        apps: &Section<Vec<App>>,
+        sources: impl Iterator<Item = &'s str>,
+    ) {
+        let Some(error) = apps.error() else {
+            return;
+        };
+        let sources: Vec<&str> = sources.collect();
+        for source in &sources {
+            self.failing
+                .entry((*source).to_string())
+                .or_insert_with(|| error.to_string());
+        }
+        self.items.push(Attention {
+            kind: AttentionKind::Provider,
+            severity: Health::Degraded,
+            title: "apps".to_string(),
+            detail: error.to_string(),
+            module: Module::Apps,
+            suggestion: None,
+            source: match sources.as_slice() {
+                [only] => Some((*only).to_string()),
+                _ => None,
+            },
+        });
+    }
+
+    /// Items for the sources that failed while others answered: a part that
+    /// failed altogether is reported by the part itself.
+    pub fn partial_failures(
+        &mut self,
+        outcomes: &[SourceOutcome],
+        module_of: impl Fn(&str) -> Module,
+    ) {
+        for outcome in outcomes {
+            let Some(failure) = outcome.section.failure() else {
+                continue;
+            };
+            let others_answered = outcomes
+                .iter()
+                .any(|other| other.part == outcome.part && other.section.ready().is_some());
+            if !others_answered {
+                continue;
+            }
+            self.failing
+                .entry(outcome.source.clone())
+                .or_insert_with(|| failure.message.clone());
+            self.items.push(Attention {
+                kind: AttentionKind::Provider,
+                severity: Health::Degraded,
+                title: format!("{} · {}", outcome.source, outcome.part),
+                detail: failure.message.clone(),
+                module: module_of(&outcome.part),
+                suggestion: None,
+                source: Some(outcome.source.clone()),
+            });
+        }
+    }
+
+    /// The failing sources as conditions: one for each source, however many
+    /// of its parts the list names. A source with a failure the list does
+    /// not name is not told as well again.
+    pub fn failing_sources(&mut self, outcomes: &[SourceOutcome], at: Instant) {
+        let mut sources: BTreeMap<&str, bool> = BTreeMap::new();
+        for outcome in outcomes {
+            *sources.entry(&outcome.source).or_default() |= outcome.section.failure().is_some();
+        }
+        for (source, failed) in sources {
+            let part = part_id("provider", source);
+            self.part(part.clone(), at, true);
+            let named = self.failing.get(source);
+            if !failed && named.is_none() {
+                continue;
+            }
+            let module = self
+                .services
+                .iter()
+                .find(|service| service.id == source)
+                .and_then(|service| service.modules.first().copied())
+                .unwrap_or(Module::Services);
+            let item = named.map(|why| Attention {
+                kind: AttentionKind::Provider,
+                severity: Health::Degraded,
+                title: source.to_string(),
+                detail: why.clone(),
+                module,
+                suggestion: None,
+                source: Some(source.to_string()),
+            });
+            self.found.push(Found {
+                key: key(AttentionKind::Provider, source, &part, ""),
+                part,
+                item,
+                outage_of: Some(source.to_string()),
+            });
+        }
+    }
+
+    pub fn alerts(&mut self, asked: &Asked<Vec<Alert>>, at: Instant) {
+        self.parts_of("alerts", asked, at);
+        for (source, alerts) in asked {
+            for alert in alerts.ready().into_iter().flatten() {
+                // One name fires for many things: its labels say which.
+                let labels: Vec<String> = alert
+                    .labels
+                    .iter()
+                    .map(|(name, value)| format!("{name}={value}"))
+                    .collect();
+                self.add(
+                    Attention {
+                        kind: AttentionKind::Alert,
+                        severity: match alert.severity.as_str() {
+                            "critical" | "error" => Health::Down,
+                            _ => Health::Degraded,
+                        },
+                        title: alert.name.clone(),
+                        detail: alert.summary.clone(),
+                        module: Module::Monitoring,
+                        suggestion: None,
+                        source: Some(source.clone()),
+                    },
+                    Origin {
+                        part: part_id("alerts", source),
+                        apart: &labels.join("\0"),
+                        outage_of: None,
+                    },
+                );
+            }
+        }
+    }
+
+    pub fn machines(&mut self, asked: &Asked<Vec<Machine>>, at: Instant) {
+        self.parts_of("machines", asked, at);
+        for (source, machines) in asked {
+            for machine in machines.ready().into_iter().flatten().filter(|m| !m.up) {
+                self.add(
+                    Attention {
+                        kind: AttentionKind::Machine,
+                        severity: Health::Down,
+                        title: machine.name.clone(),
+                        detail: machine.instance.clone(),
+                        module: Module::Infra,
+                        suggestion: None,
+                        source: Some(source.clone()),
+                    },
+                    Origin {
+                        part: part_id("machines", source),
+                        apart: &machine.instance,
+                        outage_of: None,
+                    },
+                );
+            }
+        }
+    }
+
+    pub fn checks(&mut self, asked: &Asked<Vec<Check>>, at: Instant) {
+        self.parts_of("checks", asked, at);
+        for (source, checks) in asked {
+            for check in checks.ready().into_iter().flatten().filter(|c| !c.healthy) {
+                self.add(
+                    Attention {
+                        kind: AttentionKind::Check,
+                        severity: Health::Down,
+                        title: check.name.clone(),
+                        detail: check.group.clone(),
+                        module: Module::Monitoring,
+                        suggestion: None,
+                        source: Some(source.clone()),
+                    },
+                    Origin {
+                        part: part_id("checks", source),
+                        apart: &check.group,
+                        outage_of: None,
+                    },
+                );
+            }
+        }
+    }
+
+    /// The service at the address `url`: the one named `name` there, or
+    /// whichever is.
+    fn service_at(&self, name: &str, url: &str) -> Option<&'a ServiceInfo> {
+        let at = |service: &&ServiceInfo| {
+            let own = service.url.as_deref();
+            own.is_some_and(|own| same_address(own, url))
+        };
+        self.services
+            .iter()
+            .find(|service| service.name == name && service.url.as_deref() == Some(url))
+            .or_else(|| self.services.iter().find(at))
+    }
+
+    /// The apps that do not answer. `discovered` says whether every source
+    /// of apps answered; `ruled` whether a link has a rule of its own, which
+    /// the service's does not stand for.
+    pub fn apps(
+        &mut self,
+        apps: &Section<Vec<App>>,
+        discovered: bool,
+        found_by: Option<&str>,
+        at: Instant,
+        ruled: impl Fn(&str) -> bool,
+    ) {
+        if apps.is_configured() {
+            self.part("apps".to_string(), at, apps.ready().is_some());
+            self.part("apps.discovered".to_string(), at, discovered);
+        }
+        for app in apps.ready().into_iter().flatten() {
+            let service = self.service_at(&app.name, &app.url).map(|s| s.id.clone());
+            let origin = Origin {
+                part: match app.source {
+                    AppSource::Discovered => "apps.discovered".to_string(),
+                    _ => "apps".to_string(),
+                },
+                apart: &app.url,
+                outage_of: service.clone(),
+            };
+            let source = match app.source {
+                _ if ruled(&app.name) => None,
+                AppSource::Discovered => service.or_else(|| found_by.map(str::to_string)),
+                _ => service,
+            };
+            match app.health {
+                Health::Down => self.add(
+                    Attention {
+                        kind: AttentionKind::App,
+                        severity: Health::Degraded,
+                        title: app.name.clone(),
+                        detail: app.url.clone(),
+                        module: Module::Apps,
+                        suggestion: None,
+                        source,
+                    },
+                    origin,
+                ),
+                Health::Unknown => self.cannot_tell(AttentionKind::App, &app.name, origin),
+                _ => {}
+            }
+        }
+    }
+
+    pub fn agents(&mut self, agents: &Section<Vec<Agent>>, at: Instant) {
+        if agents.is_configured() {
+            self.part("agents".to_string(), at, agents.ready().is_some());
+        }
+        if let Some(error) = agents.error() {
+            self.items.push(Attention {
+                kind: AttentionKind::Provider,
+                severity: Health::Degraded,
+                title: "agents".to_string(),
+                detail: error.to_string(),
+                module: Module::Agents,
+                suggestion: None,
+                source: None,
+            });
+        }
+        for agent in agents.ready().into_iter().flatten() {
+            let service = agent
+                .url
+                .as_deref()
+                .and_then(|url| self.service_at(&agent.name, url))
+                .map(|service| service.id.clone());
+            let runs_on = agent
+                .workload
+                .as_ref()
+                .map(|w| w.source.clone())
+                .or_else(|| {
+                    let reference = agent.workload_ref.as_deref()?;
+                    let (source, _, _) = paapeos_core::config::agent_workload(reference)?;
+                    source.map(str::to_string)
+                });
+            let origin = Origin {
+                part: "agents".to_string(),
+                apart: "",
+                outage_of: service.clone(),
+            };
+            // Who is told must read both; one source cannot say two, so
+            // then only who has nothing hidden is.
+            let source = match (service, runs_on) {
+                (Some(service), Some(runs_on)) if service != runs_on => None,
+                (service, runs_on) => service.or(runs_on),
+            };
+            match agent.health {
+                Health::Down | Health::Degraded => self.add(
+                    Attention {
+                        kind: AttentionKind::Agent,
+                        severity: agent.health,
+                        title: agent.name.clone(),
+                        detail: agent.workload_ref.clone().unwrap_or_default(),
+                        module: Module::Agents,
+                        suggestion: None,
+                        source,
+                    },
+                    origin,
+                ),
+                // Its workload's source is away, so nobody knows.
+                Health::Unknown => self.cannot_tell(AttentionKind::Agent, &agent.name, origin),
+                Health::Up => {}
+            }
+        }
+    }
+
+    pub fn dns(&mut self, dns: &Section<Dns>, at: Instant) {
+        if dns.is_configured() {
+            self.part("dns".to_string(), at, dns.ready().is_some());
+        }
+        let Some(dns) = dns.ready() else {
+            return;
+        };
+        let origin = |apart| Origin {
+            part: "dns".to_string(),
+            apart,
+            outage_of: None,
+        };
+        for resolver in &dns.resolvers {
+            match resolver.health {
+                Health::Down => self.add(
+                    Attention {
+                        kind: AttentionKind::Dns,
+                        severity: Health::Down,
+                        title: resolver.name.clone(),
+                        detail: resolver.address.clone(),
+                        module: Module::Network,
+                        suggestion: None,
+                        source: None,
+                    },
+                    origin("resolver"),
+                ),
+                Health::Unknown => {
+                    self.cannot_tell(AttentionKind::Dns, &resolver.name, origin("resolver"));
+                }
+                _ => {}
+            }
+        }
+        for name in &dns.names {
+            if !matches!(name.health, Health::Down | Health::Degraded) {
+                continue;
+            }
+            // A server that is down is reported once, not once per name.
+            let missing: Vec<&str> = name
+                .answers
+                .iter()
+                .filter(|answer| !matches!(answer.outcome, DnsOutcome::Addresses(_)))
+                .filter(|answer| {
+                    dns.resolvers
+                        .iter()
+                        .any(|r| r.name == answer.resolver && r.health != Health::Down)
+                })
+                .map(|answer| answer.resolver.as_str())
+                .collect();
+            if name.health == Health::Down && missing.is_empty() {
+                self.cannot_tell(AttentionKind::Dns, &name.name, origin("name"));
+                continue;
+            }
+            self.add(
+                Attention {
+                    kind: AttentionKind::Dns,
+                    severity: Health::Degraded,
+                    title: name.name.clone(),
+                    detail: missing.join(", "),
+                    module: Module::Network,
+                    suggestion: None,
+                    source: None,
+                },
+                origin("name"),
+            );
+        }
+    }
+
+    /// Scheduled jobs whose latest run failed, and failed runs no scheduled
+    /// job stands for. A failing source is not repeated here: the Infra
+    /// screen shows it.
+    pub fn jobs(&mut self, asked: &Asked<Jobs>, at: Instant) {
+        self.parts_of("jobs", asked, at);
+        for (source, jobs) in asked {
+            let Some(jobs) = jobs.ready() else {
+                continue;
+            };
+            let scheduled = jobs
+                .scheduled
+                .iter()
+                .filter(|job| job.health() == Health::Down)
+                .map(|job| ("scheduled", &job.namespace, &job.name, &job.last_failure));
+            let runs = jobs
+                .failed
+                .iter()
+                .filter(|job| job.owner.is_none())
+                .map(|job| ("run", &job.namespace, &job.name, &job.reason));
+            for (apart, namespace, name, detail) in scheduled.chain(runs) {
+                self.add(
+                    Attention {
+                        kind: AttentionKind::Job,
+                        severity: Health::Degraded,
+                        title: format!("{namespace}/{name}"),
+                        detail: detail.clone().unwrap_or_default(),
+                        module: Module::Infra,
+                        suggestion: None,
+                        source: Some(source.clone()),
+                    },
+                    Origin {
+                        part: part_id("jobs", source),
+                        apart,
+                        outage_of: None,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Pools that are not online.
+    pub fn pools(&mut self, asked: &Asked<Vec<Pool>>, at: Instant) {
+        self.parts_of("pools", asked, at);
+        for (source, pools) in asked {
+            for pool in pools.ready().into_iter().flatten() {
+                let title = format!("{} · {}", pool.machine, pool.name);
+                self.stored("pools", source, title, pool.health(), pool.state.clone());
+            }
+        }
+    }
+
+    /// Disks that are not healthy.
+    pub fn disks(&mut self, asked: &Asked<Vec<Disk>>, at: Instant) {
+        self.parts_of("disks", asked, at);
+        for (source, disks) in asked {
+            for disk in disks.ready().into_iter().flatten() {
+                let title = format!("{} · {}", disk.machine, disk.device);
+                let model = disk.model.clone().unwrap_or_default();
+                self.stored("disks", source, title, disk.health(), model);
+            }
+        }
+    }
+
+    fn stored(&mut self, part: &str, source: &str, title: String, health: Health, detail: String) {
+        let origin = Origin {
+            part: part_id(part, source),
+            apart: part,
+            outage_of: None,
+        };
+        match health {
+            Health::Up => {}
+            Health::Unknown => self.cannot_tell(AttentionKind::Storage, &title, origin),
+            Health::Down | Health::Degraded => self.add(
+                Attention {
+                    kind: AttentionKind::Storage,
+                    severity: health,
+                    title,
+                    detail,
+                    module: Module::Storage,
+                    suggestion: None,
+                    source: Some(source.to_string()),
+                },
+                origin,
+            ),
+        }
+    }
+
+    /// The workloads that are not running well: `suggestion` for those whose
+    /// source said why.
+    pub fn workloads(
+        &mut self,
+        unhealthy: Vec<Unhealthy>,
+        parts: Vec<(String, bool)>,
+        at: Instant,
+    ) {
+        for (source, answered) in parts {
+            self.part(part_id("workloads", &source), at, answered);
+        }
+        for one in unhealthy {
+            let Unhealthy {
+                source,
+                severity,
+                title,
+                suggestion,
+            } = one;
+            let origin = Origin {
+                part: part_id("workloads", &source),
+                apart: "",
+                outage_of: None,
+            };
+            match suggestion {
+                Some(suggestion) => self.add(
+                    Attention {
+                        kind: AttentionKind::Workload,
+                        severity,
+                        title,
+                        detail: suggestion.action.english().to_string(),
+                        module: Module::Infra,
+                        suggestion: Some(suggestion),
+                        source: Some(source),
+                    },
+                    origin,
+                ),
+                None => self.cannot_tell(AttentionKind::Workload, &title, origin),
+            }
+        }
+    }
+
+    /// The certificates that ended or end within [`ENDS_SOON`] with nothing
+    /// that renews them in time.
+    pub fn certificates(&mut self, certificates: &Certificates, now: u64, at: Instant) {
+        for issuer in &certificates.sources {
+            let part = part_id("certificates", &issuer.id);
+            self.part(part.clone(), at, issuer.view.ready().is_some());
+            for issued in issuer.view.ready().iter().flat_map(|view| &view.issued) {
+                let title = match &issued.scope {
+                    Some(scope) => format!("{scope}/{}", issued.name),
+                    None => issued.name.clone(),
+                };
+                let origin = Origin {
+                    part: part.clone(),
+                    apart: &issued.issuer,
+                    outage_of: None,
+                };
+                let Some(end) = issued.not_after else {
+                    self.cannot_tell(AttentionKind::Certificate, &title, origin);
+                    continue;
+                };
+                let Some(severity) = ends(issued, end, now) else {
+                    continue;
+                };
+                // The names and the day it ends: nothing to translate.
+                let day = time::rfc3339(end).chars().take(10).collect::<String>();
+                let detail = match issued.hosts.as_slice() {
+                    [] => day,
+                    hosts => format!("{} · {day}", hosts.join(", ")),
+                };
+                self.add(
+                    Attention {
+                        kind: AttentionKind::Certificate,
+                        severity,
+                        title,
+                        detail,
+                        module: Module::Security,
+                        suggestion: None,
+                        source: Some(issuer.id.clone()),
+                    },
+                    origin,
+                );
+            }
+        }
+    }
+}
+
+/// How bad the end of a certificate is; `None` while it is in order. One
+/// whose renewal is planned and not late is, however close its end.
+fn ends(issued: &Issued, end: u64, now: u64) -> Option<Health> {
+    match issued.state(now) {
+        IssuedState::Expired => Some(Health::Down),
+        IssuedState::Fine | IssuedState::NotKnown => None,
+        _ => (end <= now.saturating_add(ENDS_SOON)).then_some(Health::Degraded),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_condition_has_a_name_of_its_own_and_keeps_it() {
+        let disk = |title, source| key(AttentionKind::Storage, title, source, "disks");
+        let one = disk("nas · sdb", "metrics");
+        assert!(one.starts_with("storage-nas-sdb-"), "{one}");
+        assert_eq!(one, disk("nas · sdb", "metrics"));
+        assert_ne!(one, disk("nas · sdb", "other"));
+        assert_ne!(
+            one,
+            disk("nas - sdb", "metrics"),
+            "the same slug, not the same disk"
+        );
+        assert!(disk("データ", "metrics").starts_with("storage-"));
+        assert!(!one.contains(['/', '.', ' ']));
+    }
+
+    #[test]
+    fn a_certificate_needs_attention_only_when_nothing_renews_it_in_time() {
+        let day = 86_400;
+        let now = 1_000 * day;
+        let issued = |end: u64, renew_at: Option<u64>| Issued {
+            name: "wiki".into(),
+            scope: Some("web".into()),
+            hosts: vec!["wiki.example.org".into()],
+            issuer: "house".into(),
+            not_after: Some(end),
+            renew_at,
+            ready: None,
+        };
+        let sources = |list: Vec<Issued>| Certificates {
+            sources: vec![paapeos_core::exposure::IssuerSource {
+                id: "issuer".into(),
+                name: "Issuer".into(),
+                view: Section::Ready(paapeos_core::exposure::certs::IssuerView {
+                    issuers: Vec::new(),
+                    issued: list,
+                }),
+            }],
+            ..Certificates::default()
+        };
+        let seen = |one: Issued| {
+            let mut list = List::new(&[]);
+            list.certificates(&sources(vec![one]), now, Instant::now());
+            list.items.pop()
+        };
+        assert_eq!(seen(issued(now + 30 * day, None)), None);
+        assert_eq!(seen(issued(now + 3 * day, Some(now + day))), None);
+        let soon = seen(issued(now + 3 * day, None)).unwrap();
+        assert_eq!(soon.kind, AttentionKind::Certificate);
+        assert_eq!(soon.severity, Health::Degraded);
+        assert_eq!(soon.title, "web/wiki");
+        assert_eq!(soon.source.as_deref(), Some("issuer"));
+        assert!(
+            soon.detail.starts_with("wiki.example.org · 19"),
+            "{}",
+            soon.detail
+        );
+        let late = seen(issued(now + 3 * day, Some(now - day))).unwrap();
+        assert_eq!(late.severity, Health::Degraded);
+        let ended = seen(issued(now - day, None)).unwrap();
+        assert_eq!(ended.severity, Health::Down);
+    }
+}

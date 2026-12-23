@@ -7,6 +7,7 @@ use paapeos_client::Url;
 use paapeos_core::config::Config;
 use paapeos_core::presentation::i18n::I18n;
 use paapeos_core::presentation::ui::Command;
+use paapeos_desktop::links::{CHANGE_SERVER, SIGN_OUT};
 use paapeos_desktop::proxy::{local_origin, Incoming, Proxy};
 use paapeos_store::MemoryStore;
 use paapeos_web::auth::{hash_token, Auth, AuthSettings};
@@ -81,6 +82,10 @@ async fn the_shell_and_the_api_come_through_with_the_credential() {
     assert_eq!(page.status, 200);
     let body = String::from_utf8(page.body).unwrap();
     assert!(body.contains("/shell/assets/shell.js"), "{body}");
+    // The two links the program answers itself.
+    for path in [SIGN_OUT, CHANGE_SERVER] {
+        assert!(body.contains(&format!("href=\"{path}\"")), "{path}");
+    }
     assert!(page
         .headers
         .iter()

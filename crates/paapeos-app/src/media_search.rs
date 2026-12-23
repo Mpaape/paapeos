@@ -48,12 +48,13 @@ impl Service {
                 })
             })
         }));
-        let (house, ask) = join(house, self.search_media_requests(who, device, query)).await;
+        let (house, ask) = join(house, self.find_wanted(who, device, query)).await;
         let house: Vec<Held> = house.into_iter().flatten().collect();
         let mut ask = ask?;
         for source in &mut ask.sources {
             source.items.retain(|found| !listed(&house, found));
         }
+        self.show_wanted(who, &mut ask);
         Ok(Everywhere { house, ask })
     }
 }

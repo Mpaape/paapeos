@@ -102,6 +102,7 @@ impl Runtime {
             .with_network(config.network.clone())
             .with_networking(config.networking.clone())
             .with_state(self.state.clone())
+            .with_confirmation(config.events.confirm, self.state_settings.path.is_some())
             .with_speedtest_handle(self.speedtest.clone())
             .with_services(services)
             .with_access(config.access.clone())
@@ -130,6 +131,17 @@ impl Runtime {
         security.prober = Some(Arc::new(
             paapeos_providers::exposure::probe::HttpProbe::new(&self.http),
         ));
+        if let (Some(certificate), Some(key)) = (
+            &config.exposure.profile_certificate,
+            &config.exposure.profile_key,
+        ) {
+            security.profile_signer = Some(Arc::new(
+                paapeos_providers::exposure::profile::PemSigner::new(
+                    certificate.clone(),
+                    key.clone(),
+                ),
+            ));
+        }
         security.store = Some(self.state.clone());
         security.renewals = self.renewals.clone();
         security.own_url = settings.server.public_url.clone();
@@ -201,6 +213,7 @@ impl Prepared for Ready {
         // Here and never in `assemble`, which dry runs call too.
         if let Some(comms) = &self.runtime.comms {
             comms.set_routes(self.routes);
+            comms.set_language(self.state.server.default_lang);
         }
         self.runtime.serve(self.state);
         self.runtime.auth.reconcile_roster_access("settings").await;

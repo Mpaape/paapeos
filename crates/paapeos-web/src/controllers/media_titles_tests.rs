@@ -1,5 +1,5 @@
 //! The five routes of the richer catalogue: their answers, statuses and
-//! headers.
+//! headers; and the pages and places of films and series over it (ADR 64).
 
 use crate::auth::{self, Auth};
 use crate::{router, AppState, Config, I18n, ServerSettings, Service};
@@ -11,7 +11,8 @@ use paapeos_core::media_catalog::{
     CatalogLibrary, Picture, PictureKind, ShelfKind, Title, TitleDetail, TitleIds, TitleKind,
     TitlePage,
 };
-use paapeos_core::ports::{MediaProvider, ProviderError, ProviderResult, Sourced};
+use paapeos_core::media_requests::{Availability, Kind, Match, Progress, Tracked};
+use paapeos_core::ports::{MediaProvider, ProviderError, ProviderResult, RequestProvider, Sourced};
 use paapeos_store::MemoryStore;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -110,6 +111,69 @@ impl MediaProvider for Titles {
     }
 }
 
+/// A request manager whose search finds a film and which has a request for
+/// another; of the film with the number 7 it serves no picture.
+struct Asks;
+
+#[paapeos_core::async_trait]
+impl RequestProvider for Asks {
+    fn name(&self) -> String {
+        "Requests".into()
+    }
+    fn request_id(&self) -> Option<&str> {
+        Some("asks")
+    }
+    async fn requests(&self) -> ProviderResult<paapeos_core::model::Requests> {
+        unreachable!()
+    }
+    async fn search_titles(&self, _: &str) -> ProviderResult<Vec<Match>> {
+        Ok([6, 7]
+            .map(|id| Match {
+                id,
+                kind: Kind::Movie,
+                title: "A Film to Ask For".into(),
+                year: String::new(),
+                summary: String::new(),
+                state: Availability::Missing,
+                tmdb: Some(id),
+                tvdb: None,
+                open: None,
+                poster: true,
+                picture: None,
+            })
+            .into())
+    }
+    async fn tracked(&self) -> ProviderResult<Vec<Tracked>> {
+        Ok(vec![Tracked {
+            id: "1".into(),
+            kind: Kind::Tv,
+            title: "A Series on Its Way".into(),
+            year: String::new(),
+            tmdb: Some(1399),
+            tvdb: None,
+            state: Progress::Approved,
+            asked_by: None,
+            asked_at: None,
+            poster: true,
+        }])
+    }
+    async fn wanted_picture(
+        &self,
+        _: Kind,
+        id: u64,
+        _: PictureKind,
+        _: u32,
+    ) -> ProviderResult<Picture> {
+        if id == 7 {
+            return Err(ProviderError::Unsupported("no image proxy".into()));
+        }
+        Ok(Picture {
+            content_type: "image/jpeg".into(),
+            bytes: b"jpg".to_vec(),
+        })
+    }
+}
+
 fn server() -> Router {
     let settings: auth::AuthSettings = toml::from_str(&format!(
         "mode = \"token\"\n[[tokens]]\nname = \"tv\"\nrole = \"viewer\"\nsha256 = \"{}\"\n",
@@ -118,6 +182,7 @@ fn server() -> Router {
     .unwrap();
     let providers = Providers {
         media: vec![Sourced::new("films", Arc::new(Titles))],
+        requests: vec![Sourced::new("asks", Arc::new(Asks))],
         ..Providers::default()
     };
     let service = Service::new(providers, Vec::new(), Duration::from_secs(5))
@@ -157,12 +222,13 @@ async fn answer(server: &Router, path: &str) -> (StatusCode, Value) {
     (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 
-const ROUTES: [&str; 5] = [
+const ROUTES: [&str; 6] = [
     "/api/v1/media/home",
     "/api/v1/media/catalog/films/titles/1",
     "/api/v1/media/catalog/films/title/5",
     "/api/v1/media/catalog/films/picture/5?kind=poster&width=320",
     "/api/v1/media/catalog/films/pictures?kind=poster&width=320&items=5",
+    "/api/v1/media/requests/asks/picture/tv-1399?kind=poster&width=320",
 ];
 
 #[tokio::test]
@@ -203,6 +269,53 @@ async fn the_home_the_titles_and_a_title_answer_in_their_shapes() {
     let (status, detail) = answer(&server, ROUTES[2]).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail, json!({"title": title, "children": []}));
+}
+
+#[tokio::test]
+async fn a_title_the_house_lacks_has_its_picture_once_it_was_shown() {
+    let server = server();
+    let (status, headers, body) = get(&server, ROUTES[5], true).await;
+    assert_eq!((status, body.as_slice()), (StatusCode::OK, &b"jpg"[..]));
+    assert_eq!(headers[header::CONTENT_TYPE], "image/jpeg");
+    assert_eq!(headers[header::CACHE_CONTROL], "private, max-age=86400");
+
+    let picture = "/api/v1/media/requests/asks/picture/movie-6?kind=poster&width=320";
+    let group = "/api/v1/media/catalog/asks/pictures?kind=poster&width=320&items=movie-6,movie-7,movie-8,tv-1399";
+    let (status, _) = answer(&server, picture).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "nobody was shown it");
+    let (_, before) = answer(&server, group).await;
+    assert_eq!(before["missing"], json!(["movie-6", "movie-7", "movie-8"]));
+
+    let (_, found) = answer(&server, "/api/v1/media/search?q=film").await;
+    assert_eq!(found["ask"]["sources"][0]["items"][0]["picture"], picture);
+    let (status, _, body) = get(&server, picture, true).await;
+    assert_eq!((status, body.as_slice()), (StatusCode::OK, &b"jpg"[..]));
+    let (_, after) = answer(&server, group).await;
+    assert_eq!(
+        after,
+        json!({"pictures": [{"item": "movie-6", "type": "image/jpeg", "data": "anBn"},
+                            {"item": "tv-1399", "type": "image/jpeg", "data": "anBn"}],
+               "missing": ["movie-7", "movie-8"]})
+    );
+    for (path, expected) in [
+        (
+            "movie-7?kind=poster&width=320",
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        ("movie-8?kind=poster&width=320", StatusCode::NOT_FOUND),
+        ("6?kind=poster&width=320", StatusCode::NOT_FOUND),
+        (
+            "movie-6?kind=banner&width=320",
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "movie-6?kind=poster&width=321",
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let path = format!("/api/v1/media/requests/asks/picture/{path}");
+        assert_eq!(answer(&server, &path).await.0, expected, "{path}");
+    }
 }
 
 #[tokio::test]
@@ -264,4 +377,96 @@ async fn refusals_have_their_statuses() {
     }
     let (status, _) = answer(&server, "/api/v1/media/catalog/other/title/5").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn the_pages_of_films_answer_with_the_status_of_what_was_asked() {
+    let server = server();
+    for (path, expected, reads) in [
+        ("/media/titles", StatusCode::OK, "in Films"),
+        (
+            "/media/titles/films/1",
+            StatusCode::OK,
+            "/media/titles/films/1?offset=30",
+        ),
+        (
+            "/media/titles/films/1?offset=30",
+            StatusCode::OK,
+            "Kilometre Ninety-Four",
+        ),
+        (
+            "/media/title/films/5",
+            StatusCode::OK,
+            "Stopped at 42:00, 48 min left",
+        ),
+        (
+            "/media/title/films/404",
+            StatusCode::NOT_FOUND,
+            "This is not here.",
+        ),
+        (
+            "/media/title/other/5",
+            StatusCode::NOT_FOUND,
+            "This is not here.",
+        ),
+        (
+            "/media/title/films/a.b",
+            StatusCode::NOT_FOUND,
+            "This is not here.",
+        ),
+        (
+            "/media/titles/films/9",
+            StatusCode::NOT_FOUND,
+            "This is not here.",
+        ),
+        (
+            "/media/title/films/7",
+            StatusCode::BAD_GATEWAY,
+            "Films did not answer.",
+        ),
+    ] {
+        let (status, _, body) = get(&server, path, true).await;
+        let body = String::from_utf8(body).unwrap();
+        assert_eq!(status, expected, "{path}: {body}");
+        assert!(body.contains(reads), "{path}, {reads}: {body}");
+        assert!(!body.contains("the server is off"), "{path}: {body}");
+        assert!(!body.contains("style="), "{path}: {body}");
+    }
+    let (status, _, _) = get(&server, "/media/titles", false).await;
+    assert_ne!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_place_of_films_opens_from_what_a_screen_carries() {
+    let server = server();
+    for (place, expected) in [
+        (json!({"kind": "media_home"}), StatusCode::OK),
+        (
+            json!({"kind": "media_library", "source": "films", "library": "1"}),
+            StatusCode::OK,
+        ),
+        (
+            json!({"kind": "media_title", "source": "films", "item": "5"}),
+            StatusCode::OK,
+        ),
+        (
+            json!({"kind": "media_title", "source": "films", "item": "../5"}),
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/v1/ui/open")
+            .header(header::AUTHORIZATION, format!("Bearer {VIEWER}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(place.to_string()))
+            .unwrap();
+        let response = server.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), expected, "{place}");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let screen: Value = serde_json::from_slice(&body).unwrap();
+        assert!(screen["blocks"].is_array(), "{place}: {screen}");
+    }
 }

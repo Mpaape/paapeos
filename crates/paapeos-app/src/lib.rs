@@ -8,9 +8,9 @@ use paapeos_core::config::{
 };
 use paapeos_core::events::EventKind;
 use paapeos_core::model::{
-    time, Agent, Alert, App, AppSource, AuditEvent, AuditOutcome, Check, Disk, DnsAnswer, DnsName,
-    DnsOutcome, DnsResolver, Health, HealthSample, Jobs, Machine, Module, NetHealthStatus, Pool,
-    PortStatus, Principal, ProbeOutcome, Workload, WorkloadKind, WorkloadRef,
+    time, Agent, App, AppSource, AuditEvent, AuditOutcome, DnsAnswer, DnsName, DnsOutcome,
+    DnsResolver, Health, HealthSample, Module, NetHealthStatus, PortStatus, Principal,
+    ProbeOutcome, Workload, WorkloadKind, WorkloadRef,
 };
 use paapeos_core::ports::{
     AuditLog, EventSink, HealthHistory, ProviderError, ProviderResult, Sourced, StateStore,
@@ -29,6 +29,7 @@ use tokio::sync::Mutex;
 pub mod access;
 pub mod actions;
 pub mod apps;
+mod attention;
 pub mod audit;
 pub mod comms;
 pub mod consoles;
@@ -43,10 +44,12 @@ pub mod home;
 pub mod household;
 pub mod media_catalog;
 mod media_follow;
+pub mod media_page;
 pub mod media_requests;
 pub mod media_search;
 pub mod media_subtitles;
 pub mod media_titles;
+mod media_wanted;
 pub mod media_watch;
 pub mod messages;
 pub mod network;
@@ -54,6 +57,7 @@ pub mod people;
 pub mod personal;
 pub mod pool;
 pub mod projects;
+pub mod reports;
 pub mod screens;
 pub mod security;
 pub mod sessions;
@@ -86,6 +90,9 @@ const DNS_TTL: Duration = Duration::from_secs(30);
 /// How long a module's data is reused when it comes from providers that
 /// answer fast and change often (metrics, the cluster, alerts).
 const DATA_TTL: Duration = Duration::from_secs(10);
+/// How old a reading may be to count as a new sample of the health: a page
+/// opened a moment ago is not asked for again, and two samples are two.
+const SAMPLE_AGE: Duration = Duration::from_secs(5);
 /// How long slow-changing data is reused: media, repositories, models, the vault.
 const SLOW_TTL: Duration = Duration::from_secs(30);
 /// How many health samples a service's sparkline shows.
@@ -114,22 +121,22 @@ impl<T: Clone> Cached<T> {
         }
     }
 
-    /// The value, if one was loaded within `max_age`.
-    fn peek(&self, max_age: Option<Duration>) -> Option<T> {
+    /// The value, if one was loaded within `max_age`, and when it was.
+    fn peek_at(&self, max_age: Option<Duration>) -> Option<(Instant, T)> {
         let slot = self
             .slot
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         slot.as_ref()
             .filter(|(loaded_at, _)| max_age.is_none_or(|age| loaded_at.elapsed() < age))
-            .map(|(_, value)| value.clone())
+            .cloned()
     }
 
-    fn store(&self, value: T) {
+    fn store(&self, at: Instant, value: T) {
         *self
             .slot
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((Instant::now(), value));
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((at, value));
     }
 
     async fn get<F, Fut>(&self, load: F) -> T
@@ -137,25 +144,36 @@ impl<T: Clone> Cached<T> {
         F: FnOnce() -> Fut,
         Fut: Future<Output = T>,
     {
-        if let Some(fresh) = self.peek(Some(self.ttl)) {
+        self.get_at(self.ttl, load).await.1
+    }
+
+    /// The value and when it was loaded, loading it when it is older than
+    /// `max_age`.
+    async fn get_at<F, Fut>(&self, max_age: Duration, load: F) -> (Instant, T)
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = T>,
+    {
+        if let Some(fresh) = self.peek_at(Some(max_age)) {
             return fresh;
         }
         let _guard = match self.loading.try_lock() {
             Ok(guard) => guard,
             Err(_) => {
-                if let Some(stale) = self.peek(None) {
+                if let Some(stale) = self.peek_at(None) {
                     return stale;
                 }
                 let guard = self.loading.lock().await;
-                if let Some(fresh) = self.peek(Some(self.ttl)) {
+                if let Some(fresh) = self.peek_at(Some(max_age)) {
                     return fresh;
                 }
                 guard
             }
         };
         let value = load().await;
-        self.store(value.clone());
-        value
+        let at = Instant::now();
+        self.store(at, value.clone());
+        (at, value)
     }
 
     /// Forgets the value, so the next reader loads it again.
@@ -171,7 +189,7 @@ impl<T: Clone> Cached<T> {
 /// API, the context for agents and the MCP tools share one load instead of
 /// asking every provider once per request.
 struct Caches {
-    overview: Cached<Overview>,
+    overview: Cached<attention::Looked>,
     infra: Cached<Infra>,
     relations: Cached<Vec<topology::Batch>>,
     storage: Cached<Storage>,
@@ -323,6 +341,17 @@ pub const RESTART_READY_ACTION: &str = "workload.restart.ready";
 /// Longest target text written to the audit log.
 const TARGET_LIMIT: usize = 300;
 
+/// How many samples in a row tell a change, unless the configuration says.
+const CONFIRM: u32 = 2;
+
+/// The apps as probed, and whether every source of apps answered: one that
+/// did not leaves its apps out without a word.
+#[derive(Clone)]
+struct Probed {
+    apps: Section<Vec<App>>,
+    discovered: bool,
+}
+
 /// The use cases of paapeOS: one method per module, over the configured
 /// [`Providers`].
 ///
@@ -353,6 +382,9 @@ pub struct Service {
     providers: Providers,
     /// Pictures of titles read last, shared with the views.
     pictures: Arc<media_titles::PictureCache>,
+    /// Which titles the house does not have were shown, and to whom; shared
+    /// with the views.
+    wanted: Arc<media_wanted::Wanteds>,
     actions: Actions,
     audit_log: Option<Arc<dyn AuditLog>>,
     media_request_sessions: Vec<String>,
@@ -370,7 +402,7 @@ pub struct Service {
     state_store: Option<Arc<dyn StateStore>>,
     speedtest_handle: Arc<speedtest::SpeedTestHandle>,
     limit: Duration,
-    apps_cache: Cached<Section<Vec<App>>>,
+    apps_cache: Cached<Probed>,
     agents_cache: Cached<Section<Vec<Agent>>>,
     dns_cache: Cached<Section<Dns>>,
     services: Vec<ServiceInfo>,
@@ -390,10 +422,13 @@ pub struct Service {
     subtitle_asks: Arc<media_subtitles::Asks>,
     apps: Option<Arc<apps::Apps>>,
     notifier: Option<Arc<events::Notifier>>,
+    /// One change of the reports at a time (ADR 60), shared with the views.
+    report_writes: Arc<Mutex<()>>,
     events: Option<Arc<dyn EventSink>>,
     shell: Option<Arc<shell::Shell>>,
-    /// Each service's health at the last sample, to publish changes.
-    last_health: std::sync::Mutex<HashMap<String, Health>>,
+    /// What was told of each service and of what needs attention, and the
+    /// samples since that say otherwise (ADR 63).
+    confirm: Arc<Mutex<events::confirm::Confirm>>,
     /// The smart home: `[home]` and the last read (ADR 26).
     home: home::HomePart,
     /// Where study decks and cards are kept (ADR 26).
@@ -457,12 +492,25 @@ where
     F: Fn(&'a Sourced<P>) -> Fut,
     Fut: Future<Output = ProviderResult<T>>,
 {
-    let results = join_all(list.iter().map(|source| {
+    join(part, asked(list, limit, call).await)
+}
+
+/// Asks as [`joined`] does, and keeps what each source gave apart.
+async fn asked<'a, P, T, F, Fut>(
+    list: &'a [Sourced<P>],
+    limit: Duration,
+    call: F,
+) -> attention::Asked<T>
+where
+    P: ?Sized,
+    F: Fn(&'a Sourced<P>) -> Fut,
+    Fut: Future<Output = ProviderResult<T>>,
+{
+    join_all(list.iter().map(|source| {
         let call = call(source);
         async move { (source.source.clone(), section(Some(call), limit).await) }
     }))
-    .await;
-    join(part, results)
+    .await
 }
 
 /// Every workload of every source, each with the id of the source it came
@@ -486,31 +534,6 @@ async fn all_workloads(
     .await
 }
 
-/// Attention items for the sources that failed while others answered: a
-/// part that failed altogether is reported by the part itself.
-fn partial_failures(
-    outcomes: &[SourceOutcome],
-    module_of: impl Fn(&str) -> Module,
-) -> Vec<Attention> {
-    outcomes
-        .iter()
-        .filter_map(|outcome| {
-            let failure = outcome.section.failure()?;
-            let others_answered = outcomes
-                .iter()
-                .any(|other| other.part == outcome.part && other.section.ready().is_some());
-            others_answered.then(|| Attention {
-                kind: AttentionKind::Provider,
-                severity: Health::Degraded,
-                title: format!("{} · {}", outcome.source, outcome.part),
-                detail: failure.message.clone(),
-                module: module_of(&outcome.part),
-                suggestion: None,
-            })
-        })
-        .collect()
-}
-
 impl Service {
     /// A service over `providers`, with the apps declared in `[[apps]]` and a
     /// time `limit` for every call to a provider.
@@ -518,6 +541,7 @@ impl Service {
         Service {
             providers,
             pictures: Arc::default(),
+            wanted: Arc::default(),
             actions: Actions::default(),
             audit_log: None,
             media_request_sessions: Vec::new(),
@@ -550,9 +574,10 @@ impl Service {
             subtitle_asks: Arc::default(),
             apps: None,
             notifier: None,
+            report_writes: Arc::default(),
             events: None,
             shell: None,
-            last_health: std::sync::Mutex::new(HashMap::new()),
+            confirm: Arc::new(Mutex::new(events::confirm::Confirm::new(CONFIRM, false))),
             home: home::HomePart::default(),
             study: None,
             studio: studio::Studio::default(),
@@ -580,19 +605,17 @@ impl Service {
     }
 
     /// Keeps what `previous` remembers across a rebuild (ADR 30): the
-    /// operations of the catalog, the throttle of actions, and the last
-    /// health of each service, so applying settings live neither forgets an
+    /// operations of the catalog, the throttle of actions, and what was
+    /// told of each service, so applying settings live neither forgets an
     /// operation nor lets anyone act again sooner.
     #[must_use]
     pub fn carried_from(mut self, previous: &Service) -> Service {
         self.operations = previous.operations.clone();
         self.throttle = previous.throttle.clone();
         self.wakes = previous.wakes.clone();
+        self.confirm = previous.confirm.clone();
         self.converters = previous.converters.clone();
         self.subtitle_asks = previous.subtitle_asks.clone();
-        if let (Ok(mut mine), Ok(theirs)) = (self.last_health.lock(), previous.last_health.lock()) {
-            mine.clone_from(&theirs);
-        }
         self
     }
 
@@ -670,6 +693,20 @@ impl Service {
     pub fn with_notifier(mut self, notifier: Arc<events::Notifier>) -> Service {
         self.events = Some(notifier.bus().clone());
         self.notifier = Some(notifier);
+        self
+    }
+
+    /// How many samples in a row tell a change of health or of what needs
+    /// attention (`[events] confirm`), and whether the state store given with
+    /// [`with_state`](Self::with_state) outlives a restart: then what was
+    /// told is remembered there, and a start tells what changed while the
+    /// server was off (ADR 63).
+    #[must_use]
+    pub fn with_confirmation(mut self, samples: u32, persistent: bool) -> Service {
+        let remembers = persistent && self.state_store.is_some();
+        self.confirm = Arc::new(Mutex::new(events::confirm::Confirm::new(
+            samples, remembers,
+        )));
         self
     }
 
@@ -1158,21 +1195,23 @@ impl Service {
 
     /// The last `limit` audited actions, newest first.
     pub async fn audit(&self, limit: usize) -> Section<Vec<AuditEvent>> {
-        self.audit_query(&paapeos_core::model::AuditFilter::default(), limit)
-            .await
+        let all = paapeos_core::model::AuditFilter::default();
+        self.audit_query(&all, limit, |event| event).await
     }
 
-    /// The newest `limit` events `filter` lets through, newest first
-    /// (see [`audit::query`]).
-    pub async fn audit_query(
+    /// The newest `limit` events `filter` lets through, newest first, each
+    /// as `told` tells it (see [`audit::query`]). A front end asks
+    /// [`audit_for`](Self::audit_for), which knows who reads.
+    pub(crate) async fn audit_query(
         &self,
         filter: &paapeos_core::model::AuditFilter,
         limit: usize,
+        told: impl Fn(AuditEvent) -> AuditEvent,
     ) -> Section<Vec<AuditEvent>> {
         section(
             self.audit_log
                 .as_ref()
-                .map(|log| audit::query(log.as_ref(), filter, limit)),
+                .map(|log| audit::query(log.as_ref(), filter, limit, told)),
             self.limit,
         )
         .await
@@ -1201,8 +1240,9 @@ impl Service {
     /// the samples older than the retention. Returns how many were taken.
     ///
     /// Without a history or a retention it keeps nothing and returns 0.
-    /// With an event bus ([`Service::with_notifier`]) it also publishes every
-    /// service whose health changed since the last sample.
+    /// With an event bus ([`Service::with_notifier`]) it also reads what needs
+    /// attention, and publishes what changed since it was last told, once
+    /// enough samples agree ([`Service::with_confirmation`]).
     ///
     /// # Errors
     ///
@@ -1213,13 +1253,27 @@ impl Service {
         if history.is_none() && self.events.is_none() {
             return Ok(0);
         }
-        let samples: Vec<(String, Health)> = self
-            .services()
-            .await
+        let services = self
+            .services_cache
+            .get_at(SAMPLE_AGE, || self.probe_services());
+        let ((at, statuses), looked) = if self.events.is_some() {
+            let overview = self
+                .caches
+                .overview
+                .get_at(SAMPLE_AGE, || self.load_overview());
+            let (services, (_, looked)) = tokio::join!(services, overview);
+            (services, Some(looked))
+        } else {
+            (services.await, None)
+        };
+        let samples: Vec<(String, Health)> = statuses
             .into_iter()
             .map(|status| (status.service.id, status.health))
             .collect();
-        self.publish_changes(&samples).await;
+        self.publish_changes(at, &samples).await;
+        if let Some(looked) = looked {
+            self.publish_attention(&looked).await;
+        }
         let Some((history, retention)) = history else {
             return Ok(0);
         };
@@ -1230,85 +1284,193 @@ impl Service {
         Ok(samples.len())
     }
 
-    /// Publishes every service whose health differs from the last sample.
-    /// The first sample of a service only sets where it starts.
-    async fn publish_changes(&self, samples: &[(String, Health)]) {
-        let changes: Vec<EventKind> = {
-            let mut last = self
-                .last_health
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            last.retain(|id, _| samples.iter().any(|(sampled, _)| sampled == id));
-            samples
-                .iter()
-                .filter_map(|(id, health)| match last.insert(id.clone(), *health) {
-                    Some(from) if from != *health => Some(EventKind::HealthChanged {
-                        subject: id.clone(),
-                        from,
-                        to: *health,
-                    }),
-                    _ => None,
-                })
-                .collect()
+    /// Publishes every service whose health, read at `at`, is confirmed to
+    /// differ from what was last told.
+    async fn publish_changes(&self, at: Instant, samples: &[(String, Health)]) {
+        let mut confirm = self.confirm.lock().await;
+        if self.recall(&mut confirm).await {
+            let tellings = confirm.health(at, samples);
+            self.tell(&mut confirm, tellings).await;
+        }
+    }
+
+    /// Publishes what is confirmed to need attention, or to be over. The
+    /// outage of a service whose health is sampled is told as that, once.
+    async fn publish_attention(&self, looked: &attention::Looked) {
+        let sampled = |id: &String| {
+            let service = self.services.iter().find(|service| &service.id == id);
+            service.is_some_and(|service| self.is_sampled(service))
         };
-        for change in changes {
-            self.publish(change).await;
+        let mut found = looked.found.as_ref().clone();
+        for one in &mut found {
+            if one.outage_of.as_ref().is_some_and(sampled) {
+                one.item = None;
+            }
+        }
+        let mut confirm = self.confirm.lock().await;
+        if self.recall(&mut confirm).await {
+            let tellings = confirm.attention(&looked.parts, &found);
+            self.tell(&mut confirm, tellings).await;
+        }
+    }
+
+    /// Reads what was told before the start, once; `false` while the store
+    /// cannot say, and then nothing is compared with it.
+    async fn recall(&self, confirm: &mut events::confirm::Confirm) -> bool {
+        use events::confirm::{Told, TOLD};
+        if confirm.restored() {
+            return true;
+        }
+        let Some(store) = &self.state_store else {
+            return false;
+        };
+        let read = async {
+            let mut told = HashMap::new();
+            for key in store.keys(TOLD).await? {
+                let bytes = store.get(&key).await?.unwrap_or_default();
+                // One this build cannot read is as if it was never told.
+                if let Ok(one) = serde_json::from_slice::<Told>(&bytes) {
+                    told.insert(key[TOLD.len()..].to_string(), one);
+                }
+            }
+            ProviderResult::Ok(told)
+        };
+        match read.await {
+            Ok(told) => {
+                confirm.restore(told);
+                true
+            }
+            Err(error) => {
+                tracing::warn!(%error, "what was told before the start cannot be read, so no change is told yet");
+                false
+            }
+        }
+    }
+
+    /// Publishes each telling, then remembers it as told. One that cannot be
+    /// published is not settled: the next sample tells it.
+    async fn tell(
+        &self,
+        confirm: &mut events::confirm::Confirm,
+        tellings: Vec<events::confirm::Telling>,
+    ) {
+        use events::confirm::TOLD;
+        for telling in tellings {
+            if let (Some(event), Some(events)) = (&telling.event, &self.events) {
+                if events.publish(event.clone()).await.is_err() {
+                    continue;
+                }
+            }
+            if let (true, Some(store)) = (confirm.remembers(), &self.state_store) {
+                let key = format!("{TOLD}{}", telling.subject);
+                let kept = match telling.told.as_ref().map(serde_json::to_vec) {
+                    Some(Ok(bytes)) => store.put(&key, bytes).await,
+                    Some(Err(error)) => Err(ProviderError::Invalid(error.to_string())),
+                    None => store.delete(&key).await,
+                };
+                if let Err(error) = kept {
+                    tracing::warn!(%error, "what was told could not be kept: a restart may tell it again");
+                }
+            }
+            confirm.settle(telling);
         }
     }
 
     /// The overview module, reused for a few seconds so that every reader shares one load.
     pub async fn overview(&self) -> Overview {
-        self.caches.overview.get(|| self.load_overview()).await
+        self.caches
+            .overview
+            .get(|| self.load_overview())
+            .await
+            .overview
     }
 
-    async fn load_overview(&self) -> Overview {
+    async fn load_overview(&self) -> attention::Looked {
         let p = &self.providers;
         let limit = self.limit;
         let (
-            (machines, from_machines),
-            (alerts, from_alerts),
-            (checks, from_checks),
-            apps,
-            agents,
-            network,
-            (jobs, from_jobs),
-            (pools, from_pools),
-            (disks, from_disks),
-            workloads,
+            machines,
+            alerts,
+            checks,
+            (apps_at, probed),
+            (agents_at, agents),
+            (dns_at, dns),
+            jobs,
+            pools,
+            disks,
+            (workloads_at, workloads, workload_parts),
+            (issuers_at, issuers),
         ) = tokio::join!(
-            joined(&p.machines, "machines", limit, |m| m.machines()),
-            joined(&p.alerts, "alerts", limit, |a| a.alerts()),
-            joined(&p.checks, "checks", limit, |c| c.checks()),
-            self.apps(),
-            self.agents(),
-            self.network(),
-            joined(&p.cluster, "jobs", limit, |c| c.jobs()),
-            joined(&p.machines, "pools", limit, |m| m.pools()),
-            joined(&p.machines, "disks", limit, |m| m.disks()),
-            self.workload_attention(),
+            asked(&p.machines, limit, |m| m.machines()),
+            asked(&p.alerts, limit, |a| a.alerts()),
+            asked(&p.checks, limit, |c| c.checks()),
+            self.apps_cache.get_at(PROBE_TTL, || self.probe_apps()),
+            self.agents_cache.get_at(PROBE_TTL, || self.load_agents()),
+            self.dns_cache.get_at(DNS_TTL, || self.compare_dns()),
+            asked(&p.cluster, limit, |c| c.jobs()),
+            asked(&p.machines, limit, |m| m.pools()),
+            asked(&p.machines, limit, |m| m.disks()),
+            self.unhealthy_workloads(),
+            self.issuers_at(),
         );
-        let mut sources = from_machines;
+        let at = Instant::now();
+        let apps = probed.apps;
+        let discoverer = match p.cluster.as_slice() {
+            [only] => Some(only.source.as_str()),
+            _ => None,
+        };
+        let ruled = |name: &str| {
+            let link = paapeos_core::access::Resource::Link(name);
+            self.access.rule(&link).is_some()
+        };
+
+        let mut list = attention::List::new(&self.services);
+        let (joined_machines, mut sources) = join("machines", machines.clone());
+        let (joined_alerts, from_alerts) = join("alerts", alerts.clone());
+        let (joined_checks, from_checks) = join("checks", checks.clone());
         sources.extend(from_alerts);
         sources.extend(from_checks);
-        sources.extend(from_jobs);
-        sources.extend(from_pools);
-        sources.extend(from_disks);
-        let mut attention = attention(&machines, &alerts, &checks, &apps);
-        attention.extend(partial_failures(&sources, |part| match part {
+        sources.extend(join("jobs", jobs.clone()).1);
+        sources.extend(join("pools", pools.clone()).1);
+        sources.extend(join("disks", disks.clone()).1);
+
+        list.failed_part(
+            "machines",
+            joined_machines.error(),
+            Module::Infra,
+            &machines,
+        );
+        list.failed_part("alerts", joined_alerts.error(), Module::Monitoring, &alerts);
+        list.failed_part("checks", joined_checks.error(), Module::Monitoring, &checks);
+        list.failed_apps(&apps, p.cluster.iter().map(|one| one.source.as_str()));
+        list.alerts(&alerts, at);
+        list.machines(&machines, at);
+        list.checks(&checks, at);
+        list.apps(&apps, probed.discovered, discoverer, apps_at, ruled);
+        list.partial_failures(&sources, |part| match part {
             "alerts" | "checks" => Module::Monitoring,
             "pools" | "disks" => Module::Storage,
             _ => Module::Infra,
-        }));
-        attention.extend(workloads);
-        attention.extend(agent_attention(&agents));
-        attention.extend(dns_attention(&network.dns));
-        attention.extend(job_attention(&jobs));
-        attention.extend(storage_attention(&pools, &disks));
+        });
+        list.failing_sources(&sources, at);
+        list.workloads(workloads, workload_parts, workloads_at);
+        list.agents(&agents, agents_at);
+        list.dns(&dns, dns_at);
+        list.jobs(&jobs, at);
+        list.pools(&pools, at);
+        list.disks(&disks, at);
+        list.certificates(&issuers, time::now_unix(), issuers_at);
+        let attention::List {
+            items: mut attention,
+            found,
+            parts,
+            ..
+        } = list;
         sort_by_severity(&mut attention);
         let health = attention
             .iter()
             .fold(Health::Up, |worst, item| worst.worst(item.severity));
-        let checks = match checks {
+        let checks = match joined_checks {
             Section::Ready(list) => Section::Ready(CheckSummary {
                 healthy: list.iter().filter(|check| check.healthy).count(),
                 total: list.len(),
@@ -1316,19 +1478,23 @@ impl Service {
             Section::NotConfigured => Section::NotConfigured,
             Section::Failed(error) => Section::Failed(error),
         };
-        Overview {
-            health,
-            attention,
-            checks,
-            machines,
-            apps,
-            sources,
+        attention::Looked {
+            overview: Overview {
+                health,
+                attention,
+                checks,
+                machines: joined_machines,
+                apps,
+                sources,
+            },
+            found: Arc::new(found),
+            parts: Arc::new(parts),
         }
     }
 
     /// The apps and whether each answers, probed at most once every `PROBE_TTL`.
     pub async fn apps(&self) -> Section<Vec<App>> {
-        self.apps_cache.get(|| self.probe_apps()).await
+        self.apps_cache.get(|| self.probe_apps()).await.apps
     }
 
     /// The declared agents, each with its workload and whether its URL answers.
@@ -1558,7 +1724,7 @@ impl Service {
     }
 
     /// Declared apps first, then the ones providers discover, each probed once.
-    async fn probe_apps(&self) -> Section<Vec<App>> {
+    async fn probe_apps(&self) -> Probed {
         let mut apps: Vec<App> = self
             .declared_apps
             .iter()
@@ -1582,10 +1748,14 @@ impl Service {
             health: Health::Unknown,
         }));
         let named = opened..apps.len();
-        let (discovered, _) = joined(&self.providers.cluster, "apps", self.limit, |c| {
+        let (discovered, outcomes) = joined(&self.providers.cluster, "apps", self.limit, |c| {
             c.exposed_apps()
         })
         .await;
+        let probed = |apps| Probed {
+            apps,
+            discovered: outcomes.iter().all(|one| one.section.ready().is_some()),
+        };
         match discovered {
             Section::Ready(found) => {
                 for app in found {
@@ -1597,8 +1767,8 @@ impl Service {
                     }
                 }
             }
-            Section::Failed(error) if apps.is_empty() => return Section::Failed(error),
-            Section::NotConfigured if apps.is_empty() => return Section::NotConfigured,
+            Section::Failed(error) if apps.is_empty() => return probed(Section::Failed(error)),
+            Section::NotConfigured if apps.is_empty() => return probed(Section::NotConfigured),
             _ => {}
         }
         if let Some(prober) = &self.providers.prober {
@@ -1615,7 +1785,7 @@ impl Service {
         for app in &mut apps[named] {
             app.url.clear();
         }
-        Section::Ready(apps)
+        probed(Section::Ready(apps))
     }
 
     /// The infra module, reused for a few seconds so that every reader shares one load.
@@ -1852,6 +2022,14 @@ impl Service {
         bounded(reads, PARALLEL).await.into_iter().collect()
     }
 
+    /// Whether somebody is asked how `service` is: a source of files, or a
+    /// service with a health address and a prober to ask it.
+    fn is_sampled(&self, service: &ServiceInfo) -> bool {
+        let files = &self.providers.files;
+        files.iter().any(|source| source.service == service.id)
+            || (service.health_url.is_some() && self.providers.prober.is_some())
+    }
+
     async fn probe_services(&self) -> Vec<ServiceStatus> {
         if let Some(read) = self.viewed_statuses() {
             return read.await;
@@ -1958,14 +2136,25 @@ impl Service {
         let limit = self.limit * 2;
         let p = &self.providers;
         let servers = join_all(p.media.iter().map(|provider| async move {
-            let (libraries, playing) = tokio::join!(
+            let (libraries, playing, catalog) = tokio::join!(
                 section(Some(provider.libraries()), limit),
                 section(Some(provider.playing()), limit),
+                async {
+                    let id = provider.catalog_id()?.to_owned();
+                    let libraries = tokio::time::timeout(limit, provider.catalog_libraries());
+                    Some(paapeos_core::media_catalog::CatalogSource {
+                        id,
+                        name: provider.name(),
+                        libraries: libraries.await.ok()?.ok()?,
+                        error: None,
+                    })
+                },
             );
             MediaServer {
                 name: provider.name(),
                 libraries,
                 playing,
+                catalog,
             }
         }));
         let downloads = join_all(p.downloads.iter().map(|provider| async move {
@@ -2110,141 +2299,6 @@ fn resolver_health<'a>(answers: impl Iterator<Item = &'a DnsAnswer>) -> Health {
     }
 }
 
-fn agent_attention(agents: &Section<Vec<Agent>>) -> Vec<Attention> {
-    let mut items = Vec::new();
-    if let Some(error) = agents.error() {
-        items.push(Attention {
-            kind: AttentionKind::Provider,
-            severity: Health::Degraded,
-            title: "agents".to_string(),
-            detail: error.to_string(),
-            module: Module::Agents,
-            suggestion: None,
-        });
-    }
-    for agent in agents.ready().into_iter().flatten() {
-        if matches!(agent.health, Health::Down | Health::Degraded) {
-            items.push(Attention {
-                kind: AttentionKind::Agent,
-                severity: agent.health,
-                title: agent.name.clone(),
-                detail: agent.workload_ref.clone().unwrap_or_default(),
-                module: Module::Agents,
-                suggestion: None,
-            });
-        }
-    }
-    items
-}
-
-fn dns_attention(dns: &Section<Dns>) -> Vec<Attention> {
-    let mut items = Vec::new();
-    let Some(dns) = dns.ready() else {
-        return items;
-    };
-    for resolver in dns.resolvers.iter().filter(|r| r.health == Health::Down) {
-        items.push(Attention {
-            kind: AttentionKind::Dns,
-            severity: Health::Down,
-            title: resolver.name.clone(),
-            detail: resolver.address.clone(),
-            module: Module::Network,
-            suggestion: None,
-        });
-    }
-    for name in &dns.names {
-        if !matches!(name.health, Health::Down | Health::Degraded) {
-            continue;
-        }
-        // A server that is down is reported once, not once per name.
-        let missing: Vec<&str> = name
-            .answers
-            .iter()
-            .filter(|answer| !matches!(answer.outcome, DnsOutcome::Addresses(_)))
-            .filter(|answer| {
-                dns.resolvers
-                    .iter()
-                    .any(|r| r.name == answer.resolver && r.health != Health::Down)
-            })
-            .map(|answer| answer.resolver.as_str())
-            .collect();
-        if name.health == Health::Down && missing.is_empty() {
-            continue;
-        }
-        items.push(Attention {
-            kind: AttentionKind::Dns,
-            severity: Health::Degraded,
-            title: name.name.clone(),
-            detail: missing.join(", "),
-            module: Module::Network,
-            suggestion: None,
-        });
-    }
-    items
-}
-
-/// Scheduled jobs whose latest run failed, and failed runs no scheduled job
-/// stands for. A failing source is not repeated here: the Infra screen shows it.
-fn job_attention(jobs: &Section<Jobs>) -> Vec<Attention> {
-    let mut items = Vec::new();
-    let Some(jobs) = jobs.ready() else {
-        return items;
-    };
-    for job in jobs.scheduled.iter().filter(|j| j.health() == Health::Down) {
-        items.push(Attention {
-            kind: AttentionKind::Job,
-            severity: Health::Degraded,
-            title: format!("{}/{}", job.namespace, job.name),
-            detail: job.last_failure.clone().unwrap_or_default(),
-            module: Module::Infra,
-            suggestion: None,
-        });
-    }
-    for job in jobs.failed.iter().filter(|j| j.owner.is_none()) {
-        items.push(Attention {
-            kind: AttentionKind::Job,
-            severity: Health::Degraded,
-            title: format!("{}/{}", job.namespace, job.name),
-            detail: job.reason.clone().unwrap_or_default(),
-            module: Module::Infra,
-            suggestion: None,
-        });
-    }
-    items
-}
-
-/// Pools that are not online and disks that are not healthy.
-fn storage_attention(pools: &Section<Vec<Pool>>, disks: &Section<Vec<Disk>>) -> Vec<Attention> {
-    let mut items = Vec::new();
-    for pool in pools.ready().into_iter().flatten() {
-        let health = pool.health();
-        if matches!(health, Health::Down | Health::Degraded) {
-            items.push(Attention {
-                kind: AttentionKind::Storage,
-                severity: health,
-                title: format!("{} · {}", pool.machine, pool.name),
-                detail: pool.state.clone(),
-                module: Module::Storage,
-                suggestion: None,
-            });
-        }
-    }
-    for disk in disks.ready().into_iter().flatten() {
-        let health = disk.health();
-        if matches!(health, Health::Down | Health::Degraded) {
-            items.push(Attention {
-                kind: AttentionKind::Storage,
-                severity: health,
-                title: format!("{} · {}", disk.machine, disk.device),
-                detail: disk.model.clone().unwrap_or_default(),
-                module: Module::Storage,
-                suggestion: None,
-            });
-        }
-    }
-    items
-}
-
 fn sort_by_severity(items: &mut [Attention]) {
     items.sort_by_key(|item| match item.severity {
         Health::Down => 0,
@@ -2262,88 +2316,13 @@ fn same_address(a: &str, b: &str) -> bool {
     host(a).eq_ignore_ascii_case(host(b))
 }
 
-/// Everything that is wrong right now, most severe first.
-fn attention(
-    machines: &Section<Vec<Machine>>,
-    alerts: &Section<Vec<Alert>>,
-    checks: &Section<Vec<Check>>,
-    apps: &Section<Vec<App>>,
-) -> Vec<Attention> {
-    let mut items = Vec::new();
-    let mut provider_failed = |name: &str, error: Option<&str>, module: Module| {
-        if let Some(error) = error {
-            items.push(Attention {
-                kind: AttentionKind::Provider,
-                severity: Health::Degraded,
-                title: name.to_string(),
-                detail: error.to_string(),
-                module,
-                suggestion: None,
-            });
-        }
-    };
-    provider_failed("machines", machines.error(), Module::Infra);
-    provider_failed("alerts", alerts.error(), Module::Monitoring);
-    provider_failed("checks", checks.error(), Module::Monitoring);
-    provider_failed("apps", apps.error(), Module::Apps);
-
-    for alert in alerts.ready().into_iter().flatten() {
-        items.push(Attention {
-            kind: AttentionKind::Alert,
-            severity: match alert.severity.as_str() {
-                "critical" | "error" => Health::Down,
-                _ => Health::Degraded,
-            },
-            title: alert.name.clone(),
-            detail: alert.summary.clone(),
-            module: Module::Monitoring,
-            suggestion: None,
-        });
-    }
-    for machine in machines.ready().into_iter().flatten().filter(|m| !m.up) {
-        items.push(Attention {
-            kind: AttentionKind::Machine,
-            severity: Health::Down,
-            title: machine.name.clone(),
-            detail: machine.instance.clone(),
-            module: Module::Infra,
-            suggestion: None,
-        });
-    }
-    for check in checks.ready().into_iter().flatten().filter(|c| !c.healthy) {
-        items.push(Attention {
-            kind: AttentionKind::Check,
-            severity: Health::Down,
-            title: check.name.clone(),
-            detail: check.group.clone(),
-            module: Module::Monitoring,
-            suggestion: None,
-        });
-    }
-    for app in apps
-        .ready()
-        .into_iter()
-        .flatten()
-        .filter(|app| app.health == Health::Down)
-    {
-        items.push(Attention {
-            kind: AttentionKind::App,
-            severity: Health::Degraded,
-            title: app.name.clone(),
-            detail: app.url.clone(),
-            module: Module::Apps,
-            suggestion: None,
-        });
-    }
-    items
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use async_trait::async_trait;
     use paapeos_core::model::{
-        ClusterNode, Filesystem, Role, VaultStatus, VolumeClaim, WorkloadVerb,
+        Check, ClusterNode, Disk, Filesystem, Jobs, Machine, Pool, Role, VaultStatus, VolumeClaim,
+        WorkloadVerb,
     };
     use paapeos_core::ports::{
         AppProber, CheckProvider, ClusterProvider, DnsClient, MachineProvider, ProviderError,
@@ -2370,7 +2349,7 @@ mod tests {
         let (a, b) = tokio::join!(cache.get(load), cache.get(load));
         assert_eq!((a, b), (2, 1));
         cache.clear();
-        assert_eq!(cache.peek(None), None);
+        assert!(cache.peek_at(None).is_none());
     }
 
     #[tokio::test]
@@ -3039,17 +3018,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_change_of_health_is_published_and_the_first_sample_is_not() {
+    async fn a_confirmed_change_of_health_is_published_and_the_start_is_not() {
         let store = Arc::new(MemoryStore::default());
         let service = with_bus(
             Service::new(Providers::default(), Vec::new(), Duration::from_millis(200)),
             &store,
         )
         .await;
-        let sample = |health| vec![("wiki".to_string(), health)];
-        service.publish_changes(&sample(Health::Up)).await;
-        service.publish_changes(&sample(Health::Up)).await;
-        service.publish_changes(&sample(Health::Down)).await;
+        let start = Instant::now();
+        let sample = |minute: u64, health| {
+            let (service, samples) = (&service, [("wiki".to_string(), health)]);
+            async move {
+                let at = start + Duration::from_secs(60 * minute);
+                service.publish_changes(at, &samples).await;
+            }
+        };
+        for (minute, health) in [Health::Up, Health::Up, Health::Down, Health::Up]
+            .into_iter()
+            .enumerate()
+        {
+            sample(minute as u64, health).await;
+        }
+        assert!(published(&store).await.is_empty(), "one failed probe");
+        sample(4, Health::Down).await;
+        sample(5, Health::Down).await;
         assert_eq!(
             published(&store).await,
             [EventKind::HealthChanged {
@@ -3058,10 +3050,187 @@ mod tests {
                 to: Health::Down
             }]
         );
-        // A service that disappeared and comes back starts afresh.
-        service.publish_changes(&[]).await;
-        service.publish_changes(&sample(Health::Up)).await;
-        assert_eq!(published(&store).await.len(), 1);
+    }
+
+    /// Machines whose disks answer as the test says now.
+    #[derive(Default)]
+    struct Disks(std::sync::Mutex<Option<Vec<Disk>>>);
+
+    #[async_trait]
+    impl MachineProvider for Disks {
+        async fn machines(&self) -> ProviderResult<Vec<Machine>> {
+            Ok(Vec::new())
+        }
+        async fn filesystems(&self) -> ProviderResult<Vec<Filesystem>> {
+            Ok(Vec::new())
+        }
+        async fn disks(&self) -> ProviderResult<Vec<Disk>> {
+            let disks = self.0.lock().unwrap().clone();
+            disks.ok_or_else(|| ProviderError::Unreachable("away".into()))
+        }
+    }
+
+    fn failing_disk() -> Disk {
+        Disk {
+            machine: "nas".to_string(),
+            device: "sdb".to_string(),
+            model: Some("Disk 8TB".to_string()),
+            capacity_bytes: None,
+            smart_passed: Some(false),
+            temperature_celsius: None,
+            reallocated_sectors: None,
+            pending_sectors: None,
+            power_on_hours: None,
+        }
+    }
+
+    /// One sample that asks every source again.
+    async fn sample_now(service: &Service) {
+        service.caches.overview.clear();
+        service.services_cache.clear();
+        service.apps_cache.clear();
+        service.agents_cache.clear();
+        // Two readings are never of the same instant.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        service.sample_health(1).await.unwrap();
+    }
+
+    fn info(id: &str, health_url: Option<&str>) -> ServiceInfo {
+        ServiceInfo {
+            id: id.into(),
+            name: id.into(),
+            adapter: "prometheus".into(),
+            capabilities: Vec::new(),
+            modules: vec![Module::Infra],
+            url: health_url.map(str::to_string),
+            runs_on: None,
+            health_url: health_url.map(str::to_string),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failing_disk_is_told_once_through_a_restart_and_an_absent_source() {
+        let store = Arc::new(MemoryStore::default());
+        let source = Arc::new(Disks::default());
+        let build = || async {
+            let providers = Providers {
+                machines: vec![Sourced::new("metrics", source.clone())],
+                ..Providers::default()
+            };
+            let service = Service::new(providers, Vec::new(), Duration::from_millis(200))
+                .with_services(vec![info("metrics", None)])
+                .with_state(store.clone())
+                .with_confirmation(2, true);
+            with_bus(service, &store).await
+        };
+        let answers = |disks: Option<Vec<Disk>>| *source.0.lock().unwrap() = disks;
+        let told = || async {
+            let mut out = Vec::new();
+            for kind in published(&store).await {
+                match kind {
+                    EventKind::AttentionChanged {
+                        what,
+                        title,
+                        source,
+                        over,
+                        ..
+                    } => out.push((what, title, source, over)),
+                    other => panic!("{other:?}"),
+                }
+            }
+            out
+        };
+        let of_disk = |over| {
+            let title = "nas · sdb".to_string();
+            (AttentionKind::Storage, title, Some("metrics".into()), over)
+        };
+
+        let mut service = build().await;
+        answers(Some(vec![failing_disk()]));
+        sample_now(&service).await;
+        assert!(told().await.is_empty(), "seen once");
+        sample_now(&service).await;
+        assert_eq!(told().await, [of_disk(false)]);
+        // Away for three samples, a restart, and still failing.
+        answers(None);
+        for _ in 0..3 {
+            sample_now(&service).await;
+        }
+        service = build().await;
+        sample_now(&service).await;
+        sample_now(&service).await;
+        answers(Some(vec![failing_disk()]));
+        sample_now(&service).await;
+        sample_now(&service).await;
+        assert_eq!(told().await, [of_disk(false)], "one message in all");
+        answers(Some(Vec::new()));
+        sample_now(&service).await;
+        assert_eq!(told().await.len(), 1, "one answer is no all-clear");
+        sample_now(&service).await;
+        assert_eq!(told().await, [of_disk(false), of_disk(true)]);
+    }
+
+    #[tokio::test]
+    async fn the_outage_of_a_sampled_service_is_told_as_its_health_alone() {
+        let failing = || {
+            let error = ProviderError::Unreachable("connection failed".into());
+            Sourced::new("metrics", Arc::new(FixedMachines(Err(error))) as Arc<_>)
+        };
+        let url = "http://192.0.2.9:9090";
+        let app = AppEntry {
+            name: "metrics".into(),
+            url: url.into(),
+            category: "lab".into(),
+        };
+        let told = |service: ServiceInfo, app: AppEntry| async move {
+            let store = Arc::new(MemoryStore::default());
+            let providers = Providers {
+                machines: vec![failing()],
+                prober: Some(Arc::new(DownProber)),
+                ..Providers::default()
+            };
+            let service = Service::new(providers, vec![app], Duration::from_millis(200))
+                .with_services(vec![service])
+                .with_state(store.clone())
+                .with_confirmation(2, true);
+            let service = with_bus(service, &store).await;
+            for _ in 0..3 {
+                sample_now(&service).await;
+            }
+            let shown = service.overview().await.attention;
+            assert_eq!(shown.len(), 2, "the list still shows both: {shown:?}");
+            published(&store).await
+        };
+        assert_eq!(
+            told(info("metrics", Some(url)), app.clone()).await,
+            [EventKind::HealthChanged {
+                subject: "metrics".into(),
+                from: Health::Unknown,
+                to: Health::Down
+            }]
+        );
+        // A service nobody can ask how it is, and an app that is no service.
+        let other = AppEntry {
+            name: "Wiki".into(),
+            url: "https://wiki.example.org".into(),
+            category: "docs".into(),
+        };
+        let mut whats: Vec<(AttentionKind, Option<String>)> = told(info("metrics", None), other)
+            .await
+            .into_iter()
+            .map(|kind| match kind {
+                EventKind::AttentionChanged { what, source, .. } => (what, source),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        whats.sort_by_key(|(what, _)| what.text_key());
+        assert_eq!(
+            whats,
+            [
+                (AttentionKind::App, None),
+                (AttentionKind::Provider, Some("metrics".into()))
+            ]
+        );
     }
 
     #[tokio::test]

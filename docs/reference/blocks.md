@@ -227,8 +227,9 @@ A set of cards in one style.
 
 | Front end | Drawing |
 |---|---|
-| Web | `poster` in a `posters` grid, `panel` in a `grid`, `alert` in an `alerts` list. An unknown style draws as `panel`. |
-| Text and TUI | Heading, then each card. Panels and alerts are separated by a blank line; posters are not. |
+| Web | `poster` in a `posters` grid, `panel` in a `grid`, `alert` in an `alerts` list; a `feature` large, with its picture wide; `shelf` and `still` in one row that slides sideways. An unknown style draws as `panel`. |
+| Shell | The same, by the class `c-<style>`. A poster of a film or a series that has its picture is not named in words under it: the title is its accessible name, and shows when the picture does not load. The card of a row that leads to all of it stands at the end of the row's heading. |
+| Text and TUI | Heading, then each card. Cards are separated by a blank line, except the ones of `poster` and `shelf`. |
 
 ### `notice`
 
@@ -372,6 +373,11 @@ with its private key ([ADR 28](../adr/0028-network-services.md)). A front
 end shows it, offers to copy it, draws it as a QR code when `qr` is set,
 and stores it nowhere: no cache, no history, no log.
 
+A front end that draws screens itself asks the server for the code
+(`POST /api/v1/qr`, [the API](api.md)) and draws the squares it answers;
+it needs no library for it. It never reads such a screen again by itself,
+and drops it when the person leaves it.
+
 | Field | Type | Meaning |
 |---|---|---|
 | `title` | `String` | The heading. |
@@ -386,7 +392,16 @@ and stores it nowhere: no cache, no history, no log.
 | Front end | Drawing |
 |---|---|
 | Web | `<section class="shelf">`, `<h2>` title, the note, the QR code (an SVG drawn by the server, dark on light whatever the theme) and the text with a copy button. The page is served `Cache-Control: no-store`, as every page. |
+| Visual shell | The title, the note, the QR code on white, a warning that it shows only now, and the text with a copy button, folded when it is a whole file. A screen that is only a secret ends with one button, and leaving it before that button or a copy asks first. |
 | Text and TUI | The heading, the note as a warning, then the text indented. |
+
+## A command's sentence
+
+A command that names a place to go to (`then`) is answered `done` with that
+place and, when the action said something of what it did, `message`
+([the API](api.md)). A front end goes to the place and says the sentence
+once; without one it says that it was done. It does so for an action still
+under way too (`202`): the place shows how it goes.
 
 ## `Tone`
 
@@ -405,6 +420,9 @@ What a `notice` stands for.
 |---|---|---|---|
 | `"poster"` | A tile to open or recognise: an app, a library. | `poster` with a monogram and a colour from the title | `title`, `eyebrow`, `subtitle`, `status`, and `image` behind them; the whole tile links to `url` or `module`. |
 | `"panel"` | A panel with text and numbers: a machine, an agent. | `article.card` | Every field. |
+| `"feature"` | One thing presented large: its picture wide, its words where the picture ends. | `article.card` in a `feature` | Every field. |
+| `"shelf"` | Posters in one row that slides sideways: a few of many. | `poster` | As `poster`. |
+| `"still"` | Wide pictures in one row that slides sideways: a frame of a film, with how much of it was watched. | `article.card` | Every field. |
 | `"alert"` | Something that needs a person; `status` says how serious. | `card attention <health>` with an alert icon | `title`, `eyebrow`, `subtitle`, `lines`; `status` sets the colour. |
 
 The terminal draws every field of every style (see `Card` below).
@@ -589,6 +607,9 @@ never writes a route.
 | `trust` | none | Trust this device: the house's authority and the step for each system ([ADR 33](../adr/0033-certificates-and-reach.md)). Members too. | `/trust` |
 | `programs` | none | Get the applications: the program for the device that asks, by its `User-Agent`, then every one the server keeps ([ADR 59](../adr/0059-updates-of-apps-and-programs.md)). Members too. | `/get` |
 | `project` | `project: String` (`service/owner/name`) | One project: what waits for the owner, its roadmap, what is in progress and to do, its pull requests and releases ([ADR 37](../adr/0037-projects.md)). | `/projects/{service}/{owner}/{name}` |
+| `media_home` | none | Films and series: what the reader was watching, then a row for each library of the media sources they browse ([ADR 64](../adr/0064-films-and-series-in-the-browser.md)). | `/media/titles` |
+| `media_library` | `source: String`, `library: String`, `offset: usize?` | One library, a page at a time. | `/media/titles/{source}/{library}[?offset=]` |
+| `media_title` | `source: String`, `item: String` | One film, series, season or episode. | `/media/title/{source}/{item}` |
 | `conversation` | `inbox: String`, `conversation: String` | One conversation of the reader's own inbox: its messages, mark read, reply ([ADR 32](../adr/0032-outbox-and-section-buttons.md)). | `/messages/{inbox}/thread?conversation=` |
 | `study_deck` | `deck: u64` | One of the reader's decks: what is due, add a card, remove it. | `/study/decks/{deck}` |
 | `study_review` | `deck: u64`, `card: u64?` | Reviewing: the next due card's front; with `card`, its answer and the grades. | `/study/decks/{deck}/review[?card=]` |

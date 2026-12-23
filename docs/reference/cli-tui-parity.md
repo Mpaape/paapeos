@@ -26,6 +26,8 @@ Your own messages map to `paapeos messages`, with a tab that lists your conversa
 
 The smart home maps to `paapeos home`, and has a tab of its own in the terminal interface, after the modules; a device's button acts from the tab (Enter, and a yes for what opens the house), and `paapeos home act` does the rest (dimming, temperatures) ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
 
+Films and series are asked for and played with the actions `media_request`, `media_subtitle` and `media_watch` (`paapeos actions run`), and read with the tools `media_find`, `media_title`, `media_requests`, `media_players` and `media_subtitles` (`paapeos call`, whose arguments are one JSON object). The television and the shell have their own screens for them.
+
 Installed apps, sections, events and notifications map to `paapeos app`, `paapeos sections`, `paapeos events` and `paapeos notifications`. The terminal interface does not manage them: it draws the modules, as before, and adds no action of its own. Each declared section the server lets the reader see is a tab after the modules': what it shows first (a personal section's data, [ADR 25](../adr/0025-personal-modules.md)), then its apps; a private one is not listed. The route where an installed app reads back what it was granted has no command: the app calls it, with its own secret.
 
 Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) map to the same command: without `--json` it draws the page's screen (`/api/v1/ui/{module}`), with `--json` it prints the JSON API's answer.
@@ -54,6 +56,9 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/games/computers/{id}/play` | `paapeos games computers` | Gap | the page says what to open on the device that shows it |
 | `GET` | `/projects` | `paapeos projects` | TUI | tab **projects** |
 | `GET` | `/projects/{service}/{owner}/{name}` | `paapeos projects show` | Gap | the tab lists the projects; paapeos projects show opens one |
+| `GET` | `/media/titles` | `paapeos open` | TUI | module **media**: its libraries |
+| `GET` | `/media/titles/{source}/{library}` | `paapeos open` | TUI | Enter on a library of module **media** |
+| `GET` | `/media/title/{source}/{item}` | `paapeos open` | TUI | Enter on a title of a library |
 | `GET` | `/updates` | `paapeos updates` | TUI | tab **updates** |
 | `GET` | `/updates/items/{*item}` | `paapeos updates show` | Gap | the tab lists the items; paapeos updates show opens one |
 | `GET` | `/monitoring` | `paapeos monitoring` | TUI | module **monitoring** |
@@ -108,6 +113,9 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/docs` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
 | `GET` | `/api/v1/docs/{slug}` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
 | `GET` | `/api/v1/failures` | — | Gap | the words a graphical client shows for a failure; the terminal keeps its own messages |
+| `POST` | `/api/v1/reports` | — | Gap | sent by the application that failed, after the person saw what it holds |
+| `GET` | `/api/v1/reports` | `paapeos settings open` | TUI | tab **settings**: the Reports part |
+| `POST` | `/api/v1/reports/{key}/solved` | `paapeos actions run` | Gap | the settings tab only shows; the command runs the action |
 | `GET` | `/api/v1/whoami` | `paapeos whoami` | TUI | header |
 | `POST` | `/api/v1/device/invite` | `paapeos devices invite` | Gap | show a single-use link and QR code on the terminal |
 | `POST` | `/api/v1/device/enrol` | — | Gap | native clients exchange the ticket directly |
@@ -173,7 +181,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/notifications/read` | `paapeos notifications read` | Gap | a person's own list, with the command |
 | `GET` | `/api/v1/notifications/subscriptions` | `paapeos notifications subscriptions` | Gap | a person's own list, with the command |
 | `PUT` | `/api/v1/notifications/subscriptions` | `paapeos notifications subscribe` | Gap | a person's own list, with the command |
-| `POST` | `/api/v1/ui/open` | `paapeos open` | TUI | Enter on a conversation or a deck (a task opens from the Pool tab; other places with paapeos open) |
+| `POST` | `/api/v1/ui/open` | `paapeos open` | TUI | Enter on a conversation, a deck, a library of films or a title (a task opens from the Pool tab; other places with paapeos open) |
+| `POST` | `/api/v1/qr` | `paapeos command` | Gap | a terminal shows the text of a secret; it has no picture to draw |
 | `POST` | `/api/v1/commands` | `paapeos command` | Gap | the terminal interface runs the restart with its own dialog; any other command of a screen runs with paapeos command |
 | `GET` | `/api/v1/network/filters/{id}` | `paapeos net filter` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
 | `GET` | `/api/v1/network/firewalls/{id}` | `paapeos net firewall` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
@@ -274,24 +283,25 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/mcp` | `paapeos call` | Gap | a bridge for agents |
 | `GET` | `/healthz` | `paapeos ping` | TUI | header |
 | `GET` | `/assets/{file}` | — | Gap | the web interface's files |
-| `GET` | `/api/v1/media/requests/search` | — | Gap | the television request screen |
-| `GET` | `/api/v1/media/requests` | — | Gap | the television request screen |
-| `GET` | `/api/v1/media/search` | — | Gap | the television search screen |
-| `POST` | `/api/v1/media/requests/{source}` | — | Gap | the television request screen |
+| `GET` | `/api/v1/media/requests/search` | `paapeos call media_find` | Gap | the television and the shell have their own screens; a command finds what the house has and what can be asked for |
+| `GET` | `/api/v1/media/requests` | `paapeos call media_requests` | Gap | the television and the shell have their own screens; a command follows the requests |
+| `GET` | `/api/v1/media/search` | `paapeos call media_find` | Gap | the television and the shell have their own screens; a command finds what the house has and what can be asked for |
+| `POST` | `/api/v1/media/requests/{source}` | `paapeos actions run media_request` | Gap | the television and the shell have their own screens; a command asks for a title |
+| `GET` | `/api/v1/media/requests/{source}/picture/{item}` | — | Gap | the television request screen |
 | `GET` | `/api/v1/media/catalog` | — | Gap | the television catalogue and native media decoder |
-| `GET` | `/api/v1/media/home` | — | Gap | the television catalogue and native media decoder |
+| `GET` | `/api/v1/media/home` | `paapeos call media_title` | Gap | the television and the shell have their own screens; a command reads the shelves |
 | `GET` | `/api/v1/media/catalog/{source}/titles/{library}` | — | Gap | the television catalogue and native media decoder |
-| `GET` | `/api/v1/media/catalog/{source}/title/{item}` | — | Gap | the television catalogue and native media decoder |
+| `GET` | `/api/v1/media/catalog/{source}/title/{item}` | `paapeos call media_title` | Gap | the television and the shell have their own screens; a command reads a title |
 | `GET` | `/api/v1/media/catalog/{source}/picture/{item}` | — | Gap | the television catalogue and native media decoder |
 | `GET` | `/api/v1/media/catalog/{source}/pictures` | — | Gap | the television catalogue and native media decoder |
 | `GET` | `/api/v1/media/catalog/{source}/{library}` | — | Gap | the television catalogue and native media decoder |
 | `POST` | `/api/v1/media/catalog/{source}/play` | — | Gap | the television catalogue and native media decoder |
-| `GET` | `/api/v1/media/players` | — | Gap | a device of the house that is about to play |
-| `POST` | `/api/v1/media/catalog/{source}/watch` | `paapeos call` | Gap | a device of the house that is about to play |
-| `GET` | `/api/v1/media/watch/{id}` | — | Gap | a device of the house that is about to play |
+| `GET` | `/api/v1/media/players` | `paapeos call media_players` | Gap | the television and the shell have their own screens; a command lists the players |
+| `POST` | `/api/v1/media/catalog/{source}/watch` | `paapeos actions run media_watch` | Gap | the television and the shell have their own screens; a command plays on another device |
+| `GET` | `/api/v1/media/watch/{id}` | `paapeos actions operation` | Gap | the television and the shell have their own screens; the operation of media_watch says how it ended |
 | `GET` | `/api/v1/media/stream/{id}` | — | Gap | the television catalogue and native media decoder |
-| `GET` | `/api/v1/media/subtitles` | — | Gap | the television page of a title |
-| `POST` | `/api/v1/media/subtitles/{source}` | — | Gap | the television page of a title |
+| `GET` | `/api/v1/media/subtitles` | `paapeos call media_subtitles` | Gap | the television and the shell have their own screens; a command reads the subtitles of a title |
+| `POST` | `/api/v1/media/subtitles/{source}` | `paapeos actions run media_subtitle` | Gap | the television and the shell have their own screens; a command asks for a subtitle |
 | `GET` | `/tv/` | — | Gap | optional television application, when configured |
 | `GET` | `/tv/{file}` | — | Gap | optional television assets, when configured |
 | `GET` | `/shell` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |

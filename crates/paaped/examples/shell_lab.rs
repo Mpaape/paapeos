@@ -630,15 +630,157 @@ fn seerr(asked: &Asked) -> Option<Reply> {
     }
 }
 
+/// The films of the media server: key, title, year, minutes and the minutes
+/// watched; the last has no picture.
+const FILMS: [(u32, &str, u32, u32, u32); 7] = [
+    (11, "Satellite 12", 2024, 118, 0),
+    (12, "The Fox and the Clock", 2019, 96, 40),
+    (13, "Kilometre Ninety-Four", 2021, 104, 56),
+    (14, "Lightning in August", 2023, 131, 0),
+    (15, "The Cloud Post", 2024, 88, 0),
+    (16, "Echo Valley", 2018, 109, 0),
+    (17, "A Film Without a Picture", 2002, 95, 0),
+];
+
+fn plex_film(film: &(u32, &str, u32, u32, u32)) -> Value {
+    let (key, title, year, minutes, watched) = film;
+    let mut entry = json!({
+        "ratingKey": key.to_string(), "type": "movie", "title": title, "year": year,
+        "summary": "Somebody finds a map behind the wardrobe. A piece of it is missing, \
+                    and one of the neighbours knows where it is.",
+        "duration": minutes * 60_000, "viewOffset": watched * 60_000, "librarySectionID": 1,
+    });
+    if *key != 17 {
+        entry["thumb"] = format!("/library/metadata/{key}/thumb/1").into();
+        entry["art"] = format!("/library/metadata/{key}/art/1").into();
+    }
+    entry
+}
+
+/// An episode of the second season: the first was watched, the second begun.
+fn plex_episode(number: u32) -> Value {
+    json!({
+        "ratingKey": (820 + number).to_string(), "type": "episode",
+        "title": format!("The map on the wall, part {number}"),
+        "summary": "Behind the wardrobe there is a map. A piece of it is missing.",
+        "grandparentTitle": "Three Glass Moons", "grandparentRatingKey": "800",
+        "parentRatingKey": "802", "parentIndex": 2, "index": number, "librarySectionID": 2,
+        "duration": 48 * 60_000, "viewCount": u32::from(number == 1),
+        "viewOffset": if number == 2 { 1_512_000 } else { 0 },
+        "thumb": format!("/library/metadata/{}/thumb/1", 820 + number),
+        "grandparentArt": "/library/metadata/800/art/1",
+    })
+}
+
+fn plex_season(number: u32) -> Value {
+    json!({
+        "ratingKey": (800 + number).to_string(), "type": "season",
+        "title": format!("Season {number}"), "index": number, "parentRatingKey": "800",
+        "parentTitle": "Three Glass Moons", "leafCount": 8,
+        "viewedLeafCount": if number == 1 { 8 } else { 1 },
+        "thumb": format!("/library/metadata/{}/thumb/1", 800 + number),
+        "art": "/library/metadata/800/art/1",
+    })
+}
+
+fn plex_series() -> Value {
+    json!({
+        "ratingKey": "800", "type": "show", "title": "Three Glass Moons", "year": 2024,
+        "summary": "Nina moves to a village where nobody lights the lighthouse.",
+        "childCount": 2, "leafCount": 16, "viewedLeafCount": 9, "librarySectionID": 2,
+        "thumb": "/library/metadata/800/thumb/1", "art": "/library/metadata/800/art/1",
+        "OnDeck": { "Metadata": plex_episode(2) },
+    })
+}
+
+/// A picture of the title `key`, from the ones drawn for the television's
+/// tests.
+fn plex_picture(key: u32, backdrop: bool) -> &'static [u8] {
+    macro_rules! drawn {
+        ($name:literal) => {
+            include_bytes!(concat!("../../paapeos-tv/tests/house/", $name, ".webp"))
+        };
+    }
+    match (key, backdrop) {
+        (12, true) => drawn!("raposa-1-7.still"),
+        (13, true) => drawn!("km94.backdrop"),
+        (14, true) => drawn!("trem-1-3.still"),
+        (16, true) => drawn!("vale-4-1.still"),
+        (_, true) => drawn!("luas.backdrop"),
+        (11, _) => drawn!("satelite.poster"),
+        (12, _) => drawn!("raposa.poster"),
+        (13, _) => drawn!("km94.poster"),
+        (14, _) => drawn!("trem.poster"),
+        (15, _) => drawn!("nuvens.poster"),
+        (16, _) => drawn!("vale.poster"),
+        (821 | 823, _) => drawn!("luas-2-3.still"),
+        (822 | 824, _) => drawn!("luas-2-4.still"),
+        (825, _) => drawn!("luas-2-5.still"),
+        (826, _) => drawn!("luas-2-6.still"),
+        (827, _) => drawn!("luas-2-7.still"),
+        (828, _) => drawn!("luas-2-8.still"),
+        _ => drawn!("luas.poster"),
+    }
+}
+
+/// The titles of the media server, or a picture of one.
+fn plex_titles(asked: &Asked) -> Option<Reply> {
+    let films = || FILMS.iter().map(plex_film);
+    let entries: Vec<Value> = match asked.path {
+        "/photo/:/transcode" => {
+            let path = asked.param("url")?;
+            let key: u32 = path.split('/').nth(3)?.parse().ok()?;
+            let bytes = plex_picture(key, path.contains("/art/"));
+            return Some(Reply {
+                content_type: "image/webp",
+                body: bytes.to_vec(),
+                ..Reply::raw("")
+            });
+        }
+        "/library/onDeck" => std::iter::once(plex_episode(2))
+            .chain(films().filter(|film| film["viewOffset"] != 0))
+            .collect(),
+        "/library/recentlyAdded" => std::iter::once(plex_series()).chain(films()).collect(),
+        "/library/metadata/800" => vec![plex_series()],
+        "/library/metadata/800/children" => vec![plex_season(1), plex_season(2)],
+        "/library/metadata/801" => vec![plex_season(1)],
+        "/library/metadata/802" => vec![plex_season(2)],
+        "/library/metadata/801/children" => Vec::new(),
+        "/library/metadata/802/children" => (1..=8).map(plex_episode).collect(),
+        path => {
+            let key = path.strip_prefix("/library/metadata/")?;
+            let episode = (1..=8).map(plex_episode);
+            films()
+                .chain(episode)
+                .filter(|entry| entry["ratingKey"] == key)
+                .collect()
+        }
+    };
+    (!entries.is_empty() || asked.path.ends_with("/children")).then(|| {
+        Reply::json(&json!({ "MediaContainer": {
+            "size": entries.len(), "totalSize": entries.len(), "Metadata": entries
+        }}))
+    })
+}
+
 fn plex(asked: &Asked) -> Option<Reply> {
+    // Asked for no title, a library tells how many it holds.
+    let counted = asked.param("X-Plex-Container-Size").as_deref() == Some("0");
+    let titles = |library: &str| match library {
+        _ if counted => Vec::new(),
+        "1" => FILMS.iter().map(plex_film).collect(),
+        _ => vec![plex_series()],
+    };
     let reply = match asked.path {
         "/library/sections" => json!({ "MediaContainer": { "size": 3, "Directory": [
             { "key": "1", "title": "Films", "type": "movie" },
             { "key": "2", "title": "Shows", "type": "show" },
             { "key": "3", "title": "Music", "type": "artist" }
         ]}}),
-        "/library/sections/1/all" => json!({ "MediaContainer": { "size": 0, "totalSize": 412 } }),
-        "/library/sections/2/all" => json!({ "MediaContainer": { "size": 0, "totalSize": 57 } }),
+        "/library/sections/1/all" => json!({ "MediaContainer": {
+            "totalSize": 412, "Metadata": titles("1") } }),
+        "/library/sections/2/all" => json!({ "MediaContainer": {
+            "totalSize": 57, "Metadata": titles("2") } }),
         "/library/sections/3/all" => json!({ "MediaContainer": { "size": 0, "totalSize": 1290 } }),
         "/status/sessions" => json!({ "MediaContainer": { "size": 2, "Metadata": [
             { "title": "Pilot", "grandparentTitle": "Some Series",
@@ -646,7 +788,7 @@ fn plex(asked: &Asked) -> Option<Reply> {
             { "title": "A Film", "User": { "title": "bo" },
               "Player": { "title": "Phone", "state": "paused" } }
         ]}}),
-        _ => return None,
+        _ => return plex_titles(asked),
     };
     Some(Reply::json(&reply))
 }

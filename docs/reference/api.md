@@ -54,7 +54,9 @@ byte range, including suffix and open-ended ranges, and returns `206` or
 that a native player does not need the device bearer credential; only the
 separate playback cookie grants access to that one stream. The cookie
 expires after at most four hours, and stops authorizing bytes when the
-device session ends or another playback is started by the same device.
+device session ends or another playback is started by the same device. A
+change of settings ends it only when it concerns the entry of the source, the
+person, or a rule of access that names either.
 The source's credentials stay on the server. The initial implementation
 supports direct play of supported movie and episode files from Plex.
 
@@ -95,7 +97,9 @@ caller may keep for a day. The widths are 160, 320, 480, 1280 and 1920.
 returns up to 24 of them as `{"pictures": [{"item", "type", "data"}],
 "missing": [...]}`, `data` in base64; an item the source could not be asked
 about is in neither list, to be asked again. No answer holds an address or a
-token of the media server.
+token of the media server. The same route gives the pictures of titles the
+house does not have, with a request manager as `source` and `movie-<id>` or
+`tv-<id>` as items ([below](#pictures-of-what-the-house-does-not-have)).
 
 ### Watching in the media server's own application
 
@@ -182,6 +186,17 @@ selected `id` and `kind` with `confirm: true`. For a series, explicitly
 confirm all seasons with `all_seasons: true`. Submission is audited and
 rate limited. A new device session needs its own authorization.
 
+The action `media_request` of the [catalog](#action-catalog) asks the same way
+with no device, so a button, an MCP tool and `paapeos actions run` can ask:
+who may by their role or by a rule, with the same `confirm`. Its operation's
+`detail` is a sentence for a person, in the caller's language ("Asked for A
+Film.", or why nothing was asked), and it is audited once, as `media.request`.
+`media_subtitle` does the same for [subtitles](#subtitles), and its operation
+ends when the search does.
+
+A title found, or asked for, whose poster the request manager has says in
+`picture` where paapeOS serves it (below).
+
 `GET /api/v1/media/search?q=…` is one search over what the house has and what
 can be asked for, for whoever signed in (a member in their view), with the same
 text rules (`400` otherwise):
@@ -192,7 +207,8 @@ text rules (`400` otherwise):
    "error":null}],
  "ask":{"sources":[{"id":"asks","name":"Requests","url":null,"error":null,
    "items":[{"id":550,"kind":"movie","title":"Another Film","year":"1999","summary":"",
-     "state":"available","tmdb":550,"open":{"source":"films","item":"200"}}]}],
+     "state":"available","tmdb":550,"open":{"source":"films","item":"200"},
+     "picture":"/api/v1/media/requests/asks/picture/movie-550?kind=poster&width=320"}]}],
    "can_request":true}}
 ```
 
@@ -203,8 +219,8 @@ entry with `error`, and one whose adapter does not search has none. `ask` is
 the answer of `requests/search`, without the titles the house lists: the same
 kind of work with the same TMDB or TVDB id, never by name alone. In both, a
 match that is `available` or `partial` says in `open` which catalogue item
-opens it, when a catalogue you may read has one with its id; `tmdb`, `tvdb`
-and `open` are left out when unknown. Today only Plex searches and opens.
+opens it, when a catalogue you may read has one with its id; `tmdb`, `tvdb`,
+`open` and `picture` are left out when unknown. Today only Plex searches and opens.
 
 `GET /api/v1/media/requests` follows the newest 50 requests of every request
 manager, newest first, for whoever may search them:
@@ -214,7 +230,8 @@ manager, newest first, for whoever may search them:
  "items":[{"id":"asks/42","source":"asks","kind":"movie","title":"A Film","year":"2024",
    "state":"downloading","percent":37,"eta_secs":1260,"reason":null,"detail":null,
    "asked_by":"ana","asked_at":"2026-12-20T18:00:00Z","tmdb":603,"tvdb":null,
-   "open":null}],
+   "open":null,
+   "picture":"/api/v1/media/requests/asks/picture/movie-603?kind=poster&width=320"}],
  "errors":[{"source":"series-manager","error":"queue unavailable"}]}
 ```
 
@@ -232,6 +249,21 @@ the request manager does not give that id, and also carries `reason`
 `{"source":"films","item":"123"}` when the title is available and a catalogue
 you may read has an item with its id; today only Plex answers that. A source
 that did not answer is listed in `errors` and the others still answer.
+`picture` is `null` when the request manager has no poster.
+
+#### Pictures of what the house does not have
+
+`GET /api/v1/media/requests/{source}/picture/{item}?kind=poster&width=320`
+returns the picture of a title a request manager knows, with the kinds
+`poster` and `backdrop`, the widths, the limits and the headers of the
+[catalogue's pictures](#the-catalogue-a-television-draws). `item` is
+`movie-<id>` or `tv-<id>`. paapeOS asks the request manager alone for it, never
+the site the picture comes from.
+
+It answers only for a title that a search showed the same person in the last
+hour, or that is in a request they may read; any other is `404`, whether or not
+the manager knows it and whoever else searched for it. `422` is a manager that
+serves no pictures: the client keeps its own tile.
 
 ### Subtitles
 
@@ -293,7 +325,9 @@ for the people `[home] people` names), their own messages, study decks and
 photos (`/api/v1/messages...`, `/api/v1/study...`,
 `/api/v1/studio/photos...`), the places of a conversation and a deck
 (`GET /messages/{inbox}/thread`, `GET /study/decks/{deck}` and
-`.../review`), and the routes that press a screen's buttons
+`.../review`), the pages of films and series (`GET /media/titles`,
+`GET /media/titles/{source}/{library}` and `GET /media/title/{source}/{item}`,
+over the sources of their view), and the routes that press a screen's buttons
 (`POST /actions/command`, `POST /api/v1/actions/{id}`,
 `GET /api/v1/operations/{id}`). Whose things each shows is decided in its
 use case: a person's own, never anyone else's. And what a rule of access
@@ -305,7 +339,8 @@ media catalogue (`GET /api/v1/media/catalog`,
 players (`GET /api/v1/media/players`,
 `POST /api/v1/media/catalog/{source}/watch` and
 `GET /api/v1/media/watch/{id}`), the media requests
-(`GET /api/v1/media/requests`, `GET /api/v1/media/requests/search` and
+(`GET /api/v1/media/requests`, `GET /api/v1/media/requests/search`,
+`GET /api/v1/media/requests/{source}/picture/{item}` and
 `POST /api/v1/media/requests/{source}`), the one
 [search](#media-requests) (`GET /api/v1/media/search`) and the subtitles
 (`GET /api/v1/media/subtitles` and
@@ -339,8 +374,11 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/security/services/{id}` | page | read | One service's reach: declared, seen, each finding with its correction; forms for operators |
 | `GET` | `/trust` | page | public | Trust this device: the house's authority, its fingerprint, the one right step for the reader's system |
 | `GET` | `/trust/house.crt` | page | public | The house's authority certificate (PEM); 404 when none is known |
-| `GET` | `/trust/house.mobileconfig` | page | public | A configuration profile with the house's authority, for iPhone, iPad and Mac |
+| `GET` | `/trust/house.mobileconfig` | page | public | A configuration profile with the house's authority, for iPhone, iPad and Mac; signed (CMS) when `[exposure] profile_certificate` is set |
 | `GET` | `/network/filters/{id}` | page | read | One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators |
+| `GET` | `/media/titles` | page | act | Films and series: what the caller was watching, then a row for each library (ADR 64) |
+| `GET` | `/media/titles/{source}/{library}` | page | act | The films or series of one library, a page at a time (offset=) |
+| `GET` | `/media/title/{source}/{item}` | page | act | One film, series, season or episode |
 | `GET` | `/projects` | page | read | Projects: one sentence, what waits for the owner, one line per project (ADR 37) |
 | `GET` | `/projects/{service}/{owner}/{name}` | page | read | One project: what waits, its roadmap, what is in progress and to do, pull requests with their checks, releases |
 | `GET` | `/updates` | page | read | Updates: one sentence, what is available, everything installed and whether it was checked |
@@ -356,7 +394,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/pool/phone` | page | public | The page a phone's enrolment code opens (its token in the fragment): the same for everyone, with the line for the terminal app; spends and reveals nothing |
 | `GET` | `/pool/tasks/new` | page | read | Form that submits a task to the pool (operators) |
 | `GET` | `/studio/{part}` | page | read | One part of the Studio (photos, images, videos, games), with its details (ADR 29) |
-| `GET` | `/settings` | page | act | Settings: services, network, certificates, people, communications, interface and history, changed here over the configuration file (ADR 30) |
+| `GET` | `/settings` | page | act | Settings: services, network, certificates, people, communications, interface and history, changed here over the configuration file (ADR 30), and the failures reported (ADR 60) |
 | `GET` | `/settings/{part}` | page | act | One part of the settings, with where each value comes from and, for operators, its forms |
 | `GET` | `/settings/{part}/{item}` | page | act | One item of the settings: a service, or the form that adds one of an adapter |
 | `GET` | `/pool/tasks/{id}` | page | read | One task of the pool: its attempts, how the scheduler saw each machine, its output |
@@ -404,7 +442,10 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/schema` | api | public | JSON Schema (draft 2020-12) of the public JSON types: screens, events, sections, the error envelope |
 | `GET` | `/api/v1/docs` | api | public | Every reference page compiled into this server: `{"pages": [{"slug", "title"}]}` |
 | `GET` | `/api/v1/docs/{slug}` | api | public | One reference page, as Markdown; 404 with the error envelope for a page it does not have |
-| `GET` | `/api/v1/failures` | api | public | What can go wrong and what to do about it, in the caller's language ([ADR 60](../adr/0060-failures-and-reports.md)): `kinds` (`kind`, `letters`, `remedies` with the one in front first, `recovers`, `title`, `text`, where `{service}` is the service's name), `statuses` (the kind of an HTTP status, by itself or by class such as `4xx`), `clients` (the letter each code begins with), the labels in `do`, `empty`, `slow`, `code`, and `reports`: whether this server takes reports |
+| `GET` | `/api/v1/failures` | api | public | What can go wrong and what to do about it, in the caller's language ([ADR 60](../adr/0060-failures-and-reports.md)): `kinds` (`kind`, `letters`, `remedies` with the one in front first, `recovers`, `title`, `text`, where `{service}` is the service's name), `statuses` (the kind of an HTTP status, by itself or by class such as `4xx`), `clients` (the letter each code begins with), the labels in `do`, `empty`, `slow`, `code`, `reports`: whether this server takes reports, `sent`: what to say once one is sent, and `version`: the server's |
+| `POST` | `/api/v1/reports` | api | act | Send a report of a failure to this server ([ADR 60](../adr/0060-failures-and-reports.md)): `client`, `version`, `system`, `place`, `code`, `at`, `steps` (at most ten), `note` (at most 500 characters); every person who signed in. Cleaned again here; answers `201` with `id` and `key` (`code@place`). A field over 200 bytes, or a report with no code or place, is `422`; too many at once is `429` |
+| `GET` | `/api/v1/reports` | api | act | The reports of the last 30 days (at most 500), grouped by `key`, newest first: `groups` (`key`, `code`, `client`, `place`, `count`, `first`, `last`, `versions`, `systems`, `notes` at most five, `solved`, `issue`: the address of a new issue of the project with the facts written, which the server never opens). Operators |
+| `POST` | `/api/v1/reports/{key}/solved` | api | act | Mark the reports of one failure solved; a later report of it opens it again. Operators; audited as `reports.solve` |
 | `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the caller's name, role and kind |
 | `POST` | `/api/v1/device/invite` | api | act | Create a single-use device invitation with a personal operator token: of one's own ({name, role}), or of a person of the roster ({person}, ADR 44) |
 | `POST` | `/api/v1/device/enrol` | api | public | Redeem a single-use invitation for a native device credential |
@@ -434,6 +475,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/media/requests` | api | act | The newest media requests, each followed to where it is now |
 | `GET` | `/api/v1/media/search` | api | act | Find films and series in the house's catalogues and among those that may be requested |
 | `POST` | `/api/v1/media/requests/{source}` | api | act | Submit one confirmed media request |
+| `GET` | `/api/v1/media/requests/{source}/picture/{item}` | api | act | A picture of a title that may be requested or was |
 | `GET` | `/api/v1/media/catalog` | api | act | Libraries available for direct playback |
 | `GET` | `/api/v1/media/home` | api | act | The home screen of the media sources: continue watching, recently added and a shelf for each library |
 | `GET` | `/api/v1/media/catalog/{source}/titles/{library}` | api | act | A page of the films or series of a library |
@@ -533,9 +575,14 @@ A screen built for a caller who may act carries commands: a button in a table ce
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
 | `POST` | `/api/v1/ui/open` | api | read | The screen of a place a screen leads to ({kind, ...} as a card or cell carried it), as generic blocks, translated: for any front end |
+| `POST` | `/api/v1/qr` | api | act | The QR code of a text ({text}, at most 2 KiB) as {side, path}, for a front end that shows a secret once; nothing is logged or kept |
 | `POST` | `/api/v1/commands` | api | act | Run a screen's command or form ({command, fields?}) for any front end: answers where to go, or a screen to show (the form again, a result, a refusal); the use case checks the role and audits |
 
-The body is `{"command": <the command as the screen carried it>, "fields": {"<name>": "<value>"}}`. The answer is always `{"outcome": "done", "target": <a place>}` or `{"outcome": "screen", "screen": <a screen>}`, with a status that says how it went: `200`, `400` (a command this server does not know), `403` (the role may not), `404`, `409`, `422` (the form again, with what is wrong), `429` or `503`. A body that is not a request gets `400` and `{"error"}`.
+The body is `{"command": <the command as the screen carried it>, "fields": {"<name>": "<value>"}}`. The answer is always `{"outcome": "done", "target": <a place>, "message"?: "<sentence>"}` or `{"outcome": "screen", "screen": <a screen>}`, with a status that says how it went: `200`, `202` (asked for and still under way: a command that names a place goes there all the same), `400` (a command this server does not know), `403` (the role may not), `404`, `409`, `422` (the form again, with what is wrong), `429` or `503`. A body that is not a request gets `400` and `{"error"}`.
+
+`message` is what the action said of what it did, when it said something: a front end shows it once, at the place. A call that names no place answers a `screen` with a notice, which holds the operation's id; a call that makes something no screen could name, a study deck, answers `done` with its place.
+
+A `secret` block holds text shown once. `POST /api/v1/qr` with `{"text": "..."}` (at most 2 KiB, `413` above) answers its QR code as `{"side": <modules of one side, with the four of margin>, "path": "<the d of the dark squares>"}`: a front end draws a white square of `side` by `side` and that path in black. The answer is `no-store`, and the text is neither logged, audited nor kept.
 
 ### Visual shell
 
@@ -950,17 +997,17 @@ a new build.
 | `confirm` | The question a person answers first, with `{param}` placeholders |
 | `destructive` | Whether it changes or removes something not easily put back |
 | `dry_run` | Whether it can be tried without changing anything |
-| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready; `media_watch`, until the title was seen playing or the time is over) |
+| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready; `media_watch`, until the title was seen playing or the time is over; `media_subtitle`, until the search ends) |
 | `source` | `{"kind": "native"}` or `{"kind": "app", "app": "<id>"}` |
 
 The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `pool_cancel`, `pool_retry`, `pool_drain`, `app_install`, `app_update`,
 `app_remove`, `app_enable`, `app_disable`, `comms_send`, `comms_test`,
 `certificates_renew`,
-`comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `gaming_wake`, `gaming_wake_cancel`, `consoles_select`, `consoles_set`, `consoles_restore`, `messages_read`, `messages_reply`,
+`comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `media_request`, `media_subtitle`, `gaming_wake`, `gaming_wake_cancel`, `consoles_select`, `consoles_set`, `consoles_restore`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
-`studio_build`, `notifications_read` and the fourteen `updates_*` actions
+`studio_build`, `reports_solve`, `notifications_read` and the fourteen `updates_*` actions
 (ADR 34, ADR 59), each listed while its module is on.
 An app's texts (title, confirmation, parameter labels) are untrusted.
 
@@ -1421,9 +1468,25 @@ by itself with its `Last-Event-ID`. At most 64 streams are open at once,
 and at most 8 for one caller (callers without a name, in open mode, share
 one share), so no caller can take them all.
 
+The kinds are `health_changed`, `action_ran`, `app_installed`, `app_updated`,
+`app_removed`, `app_state_changed`, `task_finished`, `attention_changed` and
+`app_event`. An `attention_changed` says that an item of the overview's
+`attention` began, got worse, or is `over`:
+
+```json
+{ "seq": 41, "at": "2026-12-23T03:12:00Z", "kind": "attention_changed",
+  "key": "storage-nas-sdb-5f0c21aa", "what": "storage", "severity": "down",
+  "title": "nas · sdb", "detail": "Disk 8TB", "module": "storage",
+  "source": "metrics", "over": false }
+```
+
+`key` stays the same until the condition is over. `source` is the service that
+reported it, absent when no one service did; an item of `/api/v1/overview`
+carries it too.
+
 **Notifications** belong to the caller (a token or a session): nobody is
 subscribed to anything until they `PUT` their topics: `health`, `actions`,
-`apps`, `tasks` or `app:<id>`. An app's events notify only while it is
+`apps`, `tasks`, `attention` or `app:<id>`. An app's events notify only while it is
 enabled, granted `notify`, and the event is declared `notify = "opt_in"`.
 
 ## Errors
