@@ -293,7 +293,7 @@ fn what_came_of_a_watch_is_said_and_never_more_than_that() {
             "",
         );
         assert_eq!(sentences(&ended), [say(Tone::Failed, text, detail), other]);
-        assert_eq!(buttons(&ended), [again.clone()]);
+        assert_eq!(buttons(&ended), std::slice::from_ref(&again));
     }
     // The device left: the players there now are offered again.
     let gone = drawn(status(WatchState::Open, Some(WatchReason::NoPlayer), None));
