@@ -940,7 +940,10 @@ fn signing_out_of_a_house_that_does_not_answer(
     // Who signs in next, on the way to the search, finds nothing written.
     browser.go(RIGHT, "item-0-1");
     browser.press(ENTER);
-    browser.wait_for("the code before the search", code);
+    eventually("the code before the search", || {
+        let here = browser.evaluate("document.querySelector('.place.here').textContent");
+        (here == "Search" && code(&browser.document())).then_some(())
+    });
     get(port, "/approve").expect("the television is approved");
     browser.wait_for("the search of somebody else", |document| {
         document.contains(r#"data-place="search""#)

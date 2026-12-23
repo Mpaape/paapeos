@@ -41,11 +41,16 @@ pub(super) fn draw(app: &mut App) {
 }
 
 /// Asks the server whose the credential is. What it said before stands when
-/// it does not answer.
+/// it does not answer, and an answer about a credential that was given up
+/// meanwhile is nobody's.
 pub(super) async fn ask_who(server: &str, credential: Option<&str>) {
     let url = format!("{server}/api/v1/whoami");
     if let Ok(who) = net::json::<Whoami>("GET", &url, None, credential).await {
-        with(|app| app.account.signed_in_as(who));
+        with(|app| {
+            if app.settings.credential.as_deref() == credential {
+                app.account.signed_in_as(who);
+            }
+        });
     }
 }
 
