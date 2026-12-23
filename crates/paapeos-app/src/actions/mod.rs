@@ -576,6 +576,8 @@ impl Service {
             self.studio.games.configured() && self.pool().is_some()
         } else if id == NOTIFICATIONS_READ {
             self.notifier().is_some()
+        } else if id == REPORTS_SOLVE {
+            self.state_store.is_some()
         } else {
             true
         }
@@ -818,6 +820,7 @@ impl Service {
             NETWORKING_SPEEDTEST => self.run_networking_speedtest(actor).await,
             HOME_ACT => self.run_home(asker, actor, arguments).await,
             MEDIA_WATCH => self.run_watch(asker, arguments, lang).await,
+            REPORTS_SOLVE => self.run_reports_solve(actor, &arguments).await,
             GAMING_WAKE | GAMING_WAKE_CANCEL => self.run_gaming(asker, &spec.id, arguments).await,
             CONSOLES_SELECT | CONSOLES_SET | CONSOLES_RESTORE => {
                 self.run_consoles(asker, &spec.id, arguments).await
@@ -1227,6 +1230,40 @@ impl Service {
             state,
             detail,
             result,
+        })
+    }
+
+    /// Marks the reports of one failure solved (ADR 60): the use case
+    /// checks the role and audits.
+    async fn run_reports_solve(
+        &self,
+        actor: &Principal,
+        arguments: &Map<String, Value>,
+    ) -> Result<Ran, Refused> {
+        use crate::reports::ReportError;
+        let key = arguments
+            .get("key")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        self.solve_report(actor, key)
+            .await
+            .map_err(|error| match error {
+                ReportError::Forbidden => {
+                    ErrorBody::new(ErrorKind::Forbidden, error.to_string()).needs("role operator")
+                }
+                ReportError::Invalid(why) => ErrorBody::new(ErrorKind::Invalid, why),
+                ReportError::NotFound => {
+                    ErrorBody::new(ErrorKind::NotFound, error.to_string()).needs("key")
+                }
+                ReportError::TooMany { retry_after } => {
+                    self.not_carried_out(ActionError::TooMany { retry_after })
+                }
+                ReportError::Unavailable(why) => ErrorBody::new(ErrorKind::Unavailable, why),
+            })?;
+        Ok(Ran {
+            state: OperationState::Succeeded,
+            detail: None,
+            result: None,
         })
     }
 

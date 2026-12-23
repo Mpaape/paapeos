@@ -97,6 +97,9 @@ pub fn opens(target: &Target) -> bool {
         Target::Conversation { .. }
             | Target::StudyDeck { .. }
             | Target::StudyReview { .. }
+            | Target::MediaHome
+            | Target::MediaLibrary { .. }
+            | Target::MediaTitle { .. }
             | Target::Programs
     )
 }
@@ -523,7 +526,7 @@ pub fn blocks(blocks: &[Block]) -> Vec<Line> {
             } => {
                 heading(title, &mut out);
                 for (index, item) in cards.iter().enumerate() {
-                    if index > 0 && *style != CardStyle::Poster {
+                    if index > 0 && !matches!(style, CardStyle::Poster | CardStyle::Shelf) {
                         out.push(Line::blank());
                     }
                     card(item, *style, &mut out);
