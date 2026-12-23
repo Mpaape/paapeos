@@ -214,11 +214,14 @@ fn segmented(label: &str, options: Html) -> Html {
 /// Theme, language and refresh: links that set a cookie and come back.
 fn preferences(cx: &Ctx, with_refresh: bool) -> Html {
     let refresh_on = !cx.prefs.refresh_off;
+    // The server comes back to the page the link was on, also on one that
+    // tells nobody else where the person was.
+    let back = "same-origin";
     html! {
         div class="prefs" {
             (segmented(cx.t("theme.label"), html! {
                 @for theme in Theme::ALL {
-                    a href=(format!("/theme/{}", theme.slug()))
+                    a href=(format!("/theme/{}", theme.slug())) referrerpolicy=(back)
                         aria-current=[(theme == cx.prefs.theme).then_some("true")]
                         title=(cx.t(&format!("theme.{}", theme.slug()))) {
                         (icon(theme.icon()))
@@ -228,7 +231,7 @@ fn preferences(cx: &Ctx, with_refresh: bool) -> Html {
             }))
             (segmented(cx.t("lang.label"), html! {
                 @for lang in Lang::ALL {
-                    a href=(format!("/lang/{}", lang.code())) hreflang=(lang.code()) lang=(lang.code())
+                    a href=(format!("/lang/{}", lang.code())) hreflang=(lang.code()) lang=(lang.code()) referrerpolicy=(back)
                         aria-current=[(lang == cx.lang).then_some("true")] {
                         (lang.code().to_uppercase())
                     }

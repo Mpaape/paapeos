@@ -70,7 +70,7 @@
   let failures = null;
   try { const kept = JSON.parse(localStorage.getItem(FAILURES)); if (kept && kept.lang === DATA.lang) failures = kept.table; } catch (e) { }
   function readFailures() {
-    return api('GET', '/api/v1/failures').then(r => {
+    return api('GET', '/api/v1/failures', undefined, 10000).then(r => {
       if (!r.ok || !r.body || !Array.isArray(r.body.kinds)) return;
       failures = r.body;
       try { localStorage.setItem(FAILURES, JSON.stringify({ lang: DATA.lang, table: failures })); } catch (e) { }
@@ -854,9 +854,10 @@
       }
       /* what is in it when the question is answered, not when it was asked */
       const send = () => run(b.command, read(), ctx, submit);
-      if (b.command.action === 'call' && b.command.confirm) question(ask(b.command, b.submit), f, submit, send);
+      if (b.command.action === 'call' && b.command.confirm) question(ask(b.command, b.submit), f, submit, send, ctx);
       else send();
     });
+    if (b.command.action !== 'open') submit.addEventListener('click', e => { if (strayed(ctx, submit, JSON.stringify(b.command), e)) e.preventDefault(); });
     return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, f);
   }
   /* ---------- a secret: shown once, read by a camera or copied, never read again ---------- */
@@ -959,7 +960,8 @@
   /* ---------- commands: asked first, with the consequence written ---------- */
   function ask(cmd, label, subject) {
     const A = T.ask || {};
-    if (cmd.action === 'call' && cmd.confirm) return { q: cmd.confirm, hint: T.call_hint || '', yes: T.call_yes || T.confirm, danger: true };
+    /* only what ends something warns: the rest is asked in the button's own word */
+    if (cmd.action === 'call' && cmd.confirm) return cmd.danger ? { q: cmd.confirm, hint: T.call_hint || '', yes: T.call_yes || T.confirm, danger: true } : { q: cmd.confirm, hint: '', yes: label, danger: false };
     const N = T.net;
     /* a network action says what it does, in the words of the classic page */
     if (N && ((cmd.action === 'network' && cmd.act) || cmd.action === 'network_form')) {
@@ -973,19 +975,36 @@
     if (pick && A[pick]) return { q: A[pick][0].replace('{target}', target).replace('{task}', cmd.task), hint: A[pick][1], yes: A[pick][2], danger: pick !== 'resume' };
     return { q: label + (subject ? ' ' + subject : '') + '?', hint: '', yes: T.confirm, danger: false };
   }
+  /* A press draws the window anew, and the second tap of a double tap then
+     lands on whatever came under the finger. For HELD after that, a pointer's
+     press sends nothing but what was pressed, in the place it was pressed.
+     Keys and screen readers are not held back: they press what they are on. */
+  const HELD = 1000;
+  function strayed(win, button, what, e) {
+    if (!win || !e.detail) return false;
+    const { left, top } = button.getBoundingClientRect(), last = win.pressed;
+    if (last && last.drawn && performance.now() - last.drawn < HELD
+      && !(last.what === what && Math.abs(last.left - left) < 8 && Math.abs(last.top - top) < 8)) return true;
+    win.pressed = { what, left, top, drawn: 0 };
+    return false;
+  }
+  /* what was pressed drew the window anew */
+  const redrawn = win => { if (win && win.pressed) win.pressed.drawn = performance.now(); };
   function command(cmd, label, ctx, subject) {
     if (!cmd || cmd.action === 'unknown') return document.createTextNode(label);
     const b = h('button', { class: 'btn sm', type: 'button', 'aria-label': subject ? `${label} ${subject}` : label }, label);
-    b.addEventListener('click', () => {
+    const what = JSON.stringify(cmd);
+    b.addEventListener('click', e => {
+      if (strayed(ctx, b, what, e)) return;
       // A call of the catalog without a question is sent at once (ADR 32).
       if (cmd.action === 'call' && !cmd.confirm) { run(cmd, {}, ctx, b); return; }
-      question(ask(cmd, label, subject), b.closest('td,th,.blk') || b.parentElement, b, () => run(cmd, {}, ctx, b));
+      question(ask(cmd, label, subject), b.closest('td,th,.blk') || b.parentElement, b, () => run(cmd, {}, ctx, b), ctx);
     });
     return b;
   }
-  /* the question `a` at the end of `host`; its answer yes does `go`, and
-     either gives the focus back to `from` */
-  function question(a, host, from, go) {
+  /* the question `a` at the end of `host`, in the window `win`; its answer
+     yes does `go`, and either gives the focus back to `from` */
+  function question(a, host, from, go, win) {
     const old = host.querySelector(':scope > .confirm');
     if (old) old.remove();
     const yes = h('button', { class: 'btn ' + (a.danger ? 'danger' : 'acc'), type: 'button' }, a.yes);
@@ -993,7 +1012,7 @@
     const box = h('div', { class: 'confirm', role: 'alertdialog', 'aria-label': a.q }, h('p', { class: 'cq' }, a.q), a.hint ? h('p', { class: 'note' }, a.hint) : null, h('div', { class: 'acts' }, yes, no));
     host.append(box);
     no.addEventListener('click', () => { box.remove(); from.focus(); });
-    yes.addEventListener('click', () => { box.remove(); from.focus({ preventScroll: true }); go(); });
+    yes.addEventListener('click', e => { if (strayed(win, yes, a.q, e)) return; box.remove(); from.focus({ preventScroll: true }); go(); });
     yes.focus();
   }
   /* a call that names no place ran where the person is: its sentence, without
@@ -1011,12 +1030,13 @@
     if (!r || !r.body) { S.toast(S.wrong(r, ctx && ctx.name)); return; }
     /* what was typed was sent */
     const sent = () => { const f = from && from.closest && from.closest('form'); if (f) delete f.dataset.touched; };
-    if (r.body.outcome === 'done') { sent(); S.toast(r.body.message || T.done); openPlace(r.body.target, ctx, true); return; }
+    if (r.body.outcome === 'done') { sent(); S.toast(r.body.message || T.done); await openPlace(r.body.target, ctx, true); redrawn(ctx); return; }
     const said = r.body.outcome === 'screen' && r.body.screen && stayed(cmd, fields, r);
     if (said) { sent(); S.toast(said); if (ctx) reread(ctx); return; }
     if (r.body.outcome === 'screen' && r.body.screen) {
       const from = r.status === 422 && cmd.action === 'call' && ctx && topView(ctx);
       show(ctx, r.body.screen.title, screen(r.body.screen, ctx), r.status === 422);
+      redrawn(ctx);
       /* a call's form to fill in again: nothing is read over it, and once it
          is sent, the screen it was on is */
       if (from && from.ask) {
@@ -1118,7 +1138,7 @@
     if (!v.lost) {
       v.at = Date.now();
       const sig = JSON.stringify(r.body);
-      if (sig !== v.sig) { v.sig = sig; redraw(win, v, r.body); }
+      if (sig !== v.sig) { v.sig = sig; redraw(win, v, r.body); if (!age) redrawn(win); }
     }
     foot(win);
   }
@@ -1161,8 +1181,12 @@
     const late = unasked ? 0 : setTimeout(() => { if (win.turn === turn && S.failures()) quietLine(win, S.failures().slow); }, SLOW);
     const r = await ask();
     clearTimeout(late);
-    if (win.turn !== turn || W.get(win.key) !== win) return;
-    if (r.body && Array.isArray(r.body.blocks)) {
+    const gone = () => win.turn !== turn || W.get(win.key) !== win;
+    if (gone()) return;
+    const drawn = r.body && Array.isArray(r.body.blocks);
+    /* a browser that never had the words for failures asks for them first */
+    if (!drawn && r.status && !S.failures()) { await S.readFailures(); if (gone()) return; }
+    if (drawn) {
       const was = win.broken;
       show(win, r.body.title, screen(r.body, win), replace, unasked);
       // How it was read, to read it again.
@@ -1175,7 +1199,7 @@
   }
   function failed(win, r, tries, unasked, again) {
     const f = S.failure(r, win.name);
-    if (f ? f.recovers : !r.status) win.again = setTimeout(() => { if (W.get(win.key) === win) again(tries + 1, true); }, AGAIN[Math.min(tries, AGAIN.length - 1)]);
+    if (f ? f.recovers : !r.status || [502, 503, 504].includes(r.status)) win.again = setTimeout(() => { if (W.get(win.key) === win) again(tries + 1, true); }, AGAIN[Math.min(tries, AGAIN.length - 1)]);
     const mark = f ? f.code : 'unnamed';
     if (unasked && win.broken === mark) return;
     const under = win.views.length > 0;
@@ -1184,7 +1208,7 @@
     win.broken = mark;
     win.back.hidden = !S.phone() && !under;
     if (!r.status) S.poll();
-    if (!f) { S.readFailures(); win.body.replaceChildren(h('p', { class: 'note', role: 'alert' }, T.failed)); return; }
+    if (!f) { if (!r.status) S.readFailures(); win.body.replaceChildren(h('p', { class: 'note', role: 'alert' }, T.failed)); return; }
     const words = S.failures().do;
     const at = new Date().toISOString();
     const does = {

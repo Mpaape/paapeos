@@ -82,6 +82,7 @@ mod fixtures {
     fixture!(QBT_TORRENTS, "qbittorrent/torrents.json");
     fixture!(SEERR_COUNT, "seerr/count.json");
     fixture!(SEERR_REQUESTS, "seerr/requests.json");
+    fixture!(SEERR_SEARCH, "seerr/search.json");
     fixture!(SEERR_MOVIE, "seerr/movie.json");
     fixture!(SEERR_TV, "seerr/tv.json");
     fixture!(FIREFLY_ACCOUNTS_1, "firefly-iii/accounts-1.json");
@@ -638,6 +639,7 @@ fn seerr(asked: &Asked) -> Option<Reply> {
     match asked.path {
         "/api/v1/request/count" => Some(Reply::raw(fixtures::SEERR_COUNT)),
         "/api/v1/request" => Some(Reply::raw(fixtures::SEERR_REQUESTS)),
+        "/api/v1/search" => Some(Reply::raw(fixtures::SEERR_SEARCH)),
         "/api/v1/movie/603" => Some(Reply::raw(fixtures::SEERR_MOVIE)),
         "/api/v1/tv/1399" => Some(Reply::raw(fixtures::SEERR_TV)),
         // Its image proxy, with the caching of pictures turned on.
