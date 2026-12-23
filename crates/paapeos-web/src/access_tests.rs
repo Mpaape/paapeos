@@ -418,6 +418,21 @@ async fn open_mode_reads_freely_warns_and_still_needs_a_token_to_act() {
     assert_eq!(who.json()["mode"], "open");
 }
 
+/// How a television tells that the address written on it is a paapeOS, before
+/// anybody signed in there (`house::recognised` of `paapeos-tv`).
+#[tokio::test]
+async fn a_house_that_lets_nobody_in_still_says_it_is_there() {
+    let lab = lab("token");
+    let alive = call(&lab, "GET", "/healthz", &[], "").await;
+    assert_eq!((alive.status, alive.body.as_str()), (StatusCode::OK, "ok"));
+    let forgotten = bearer("a-credential-that-was-ended");
+    for headers in [&[][..], &[("authorization", forgotten.as_str())][..]] {
+        let who = call(&lab, "GET", "/api/v1/whoami", headers, "").await;
+        assert_eq!(who.status, StatusCode::UNAUTHORIZED);
+        assert!(who.json()["error"].is_string(), "{}", who.body);
+    }
+}
+
 /// Signs in with a token; returns the `name=value` of the session cookie.
 async fn sign_in(lab: &Lab, token: &str) -> String {
     let answer = call(

@@ -29,6 +29,8 @@ paapeos-client.workspace = true
 paapeos-core.workspace = true
 # The app protocol's answers, for `paapeos app check`.
 paapeos-app-sdk.workspace = true
+# The television's module of a release, once the release is proven signed.
+paapeos-provenance = { workspace = true, features = ["download"] }
 # The reference pages, for `paapeos docs` without a server.
 paapeos-docs.workspace = true
 qrcodegen = "1.8"
@@ -42,16 +44,21 @@ sha2.workspace = true
 # The input bundle `tasks run --input-dir` packs from a directory.
 tar.workspace = true
 rpassword = "7.4"
+# Where the module file of the television is unpacked.
+tempfile = "3"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 toml.workspace = true
 unicode-width = "0.2"
+# That module file. MIT; deflate alone, with flate2.
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
 
 [dev-dependencies]
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }
 axum.workspace = true
+paapeos-provenance = { workspace = true, features = ["download", "testing"] }
 paapeos-app.workspace = true
 # An app for `paapeos app check` to ask.
 paapeos-app-sdk = { workspace = true, features = ["router"] }

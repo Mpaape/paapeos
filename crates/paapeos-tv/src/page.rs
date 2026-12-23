@@ -211,6 +211,10 @@ pub enum Leads {
     Search,
     /// Search for what is written.
     Results,
+    /// Write the address of the house.
+    House,
+    /// Go to the house at the address that is written.
+    Connect,
     /// Return to the previous view.
     Back,
     /// Sign this television in, or ask for another code there.

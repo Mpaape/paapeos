@@ -11,6 +11,7 @@ mod failure;
 mod follow;
 mod games;
 mod home;
+mod house;
 mod js;
 mod media;
 mod net;
@@ -65,6 +66,8 @@ enum Place {
     ThisTv,
     /// The same, with the question of signing out open.
     SigningOut,
+    /// Writing the address of the house.
+    House,
     Search,
     /// The titles asked for that are on their way.
     Requests,
@@ -234,6 +237,8 @@ enum Act {
     Search,
     /// Search for what is written.
     Results,
+    /// Go to the house at the address that is written.
+    Connect,
     /// A letter of the search, or what takes some away.
     Write(Leads),
     /// A subtitle to ask of a manager, in a language.
@@ -484,7 +489,9 @@ impl App {
         let place = self.history.current();
         if matches!(
             place,
-            Place::Play(_)
+            // A house not chosen yet has no places.
+            Place::House
+                | Place::Play(_)
                 | Place::Console(_)
                 | Place::Media(MediaTarget::Film { .. } | MediaTarget::Here { .. })
         ) {
@@ -517,6 +524,7 @@ impl App {
         match self.history.current() {
             Place::Home => "home",
             Place::ThisTv | Place::SigningOut => "this-tv",
+            Place::House => "house",
             Place::Search => "search",
             Place::Requests => "requests",
             Place::Games => "games",
@@ -775,6 +783,8 @@ impl App {
             Leads::Search if *self.history.current() != Place::Search => Act::Go(Place::Search),
             Leads::Search => Act::Search,
             Leads::Results => Act::Results,
+            Leads::House => Act::Go(Place::House),
+            Leads::Connect => Act::Connect,
             write @ (Leads::Type(_) | Leads::Erase | Leads::Clear) => Act::Write(write.clone()),
             Leads::Subtitle { source, language } => Act::Subtitle(source.clone(), language.clone()),
             Leads::Back => Act::Back,
@@ -832,6 +842,12 @@ fn no_house() -> Band {
 fn show() {
     let ask = with(|app| {
         app.shown += 1;
+        // Nothing but its address can be asked of a house nobody named.
+        if app.settings.server.is_none()
+            && !matches!(app.history.current(), Place::Diagnosis | Place::House)
+        {
+            app.history = History::new(Place::House);
+        }
         app.waiting = false;
         app.recalled = false;
         if !app.quiet {
@@ -848,6 +864,10 @@ fn show() {
             Place::SigningOut => {
                 this_tv::draw(app);
                 app.say("");
+                return None;
+            }
+            Place::House => {
+                house::show(app);
                 return None;
             }
             Place::Search => return requests::show(app),
@@ -1460,6 +1480,11 @@ fn ask_for_the_players_keys() {
     }
 }
 
+/// Whether the address of the house is being written.
+fn at_the_address() -> bool {
+    with(|app| *app.history.current() == Place::House).unwrap_or(false)
+}
+
 fn on_key(event: &KeyboardEvent) {
     if event
         .target()
@@ -1468,7 +1493,11 @@ fn on_key(event: &KeyboardEvent) {
         match event.key_code() {
             13 | 65376 => {
                 event.prevent_default();
-                requests::submit_search();
+                if at_the_address() {
+                    house::submit();
+                } else {
+                    requests::submit_search();
+                }
             }
             10009 | 27 => {
                 event.prevent_default();
@@ -1621,7 +1650,14 @@ fn activate(at: Position) {
         Some(Act::Back) => back(),
         Some(Act::Search) => requests::edit(),
         Some(Act::Results) => requests::see_results(),
-        Some(Act::Write(key)) => requests::write(&key),
+        Some(Act::Connect) => house::connect(),
+        Some(Act::Write(key)) => {
+            if at_the_address() {
+                house::write(&key);
+            } else {
+                requests::write(&key);
+            }
+        }
         Some(Act::Subtitle(source, language)) => follow::ask_subtitle(source, language),
         Some(Act::Request(request)) => requests::submit(request),
         Some(Act::Retry) => show(),
@@ -1789,6 +1825,10 @@ fn start() {
         .unwrap_or_default();
     let mut settings = Settings::read(meta, &query);
     speak(&document, settings.lang.as_deref());
+    if settings.server.is_none() && settings.server_error.is_none() {
+        settings.server = house::stored();
+        settings.chosen_here = settings.server.is_some();
+    }
     settings.credential = settings.server.as_deref().and_then(stored_credential);
     let mut history = History::new(Place::Home);
     if settings.start_at_diagnosis {

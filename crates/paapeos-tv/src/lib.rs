@@ -15,7 +15,8 @@
 //!   for, and the subtitles of a title), [`watch`] (handing a film
 //!   to the media server's application), [`games`] (the games of the house
 //!   and its computers), [`consoles`] (its consoles), [`player`] (the keys over a film
-//!   played here), [`this_tv`] (who is signed in, and signing out),
+//!   played here), [`house`] (the address of the house, written here),
+//!   [`this_tv`] (who is signed in, and signing out),
 //!   [`failure`] (what went wrong, and the report of it) and
 //!   [`diagnosis`] (what is measured);
 //! - the half that draws and measures, compiled only for
@@ -23,7 +24,7 @@
 //!   toolchain.
 //!
 //! Nothing is made up: the rows come from the server's API, and without a
-//! server the screen says so.
+//! server the screen asks for its address.
 
 pub mod catalog;
 pub mod consoles;
@@ -33,6 +34,7 @@ pub mod failure;
 pub mod focus;
 pub mod follow;
 pub mod games;
+pub mod house;
 pub mod media;
 pub mod nav;
 pub mod page;

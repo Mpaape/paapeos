@@ -12,9 +12,9 @@ use crate::state::AgentPaths;
 use flate2::read::GzDecoder;
 use paapeos_core::model::time::now_unix;
 use paapeos_core::pool::{valid_version, UpgradeMode, UpgradeSettings};
+use paapeos_provenance::download::{self, Source};
 use paapeos_provenance::sigstore::Trust;
 use serde::Deserialize;
-use sha2::{Digest as _, Sha256};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -61,8 +61,6 @@ pub(crate) fn ask(paths: &AgentPaths, version: &str) -> std::io::Result<()> {
 const REQUEST_MAX: u64 = 128;
 /// Most bytes read of the agent's `status.json`.
 const STATUS_MAX: u64 = 4 << 20;
-/// Most bytes of `SHA256SUMS` and of its bundle.
-const SUMS_MAX: usize = 1 << 20;
 /// Most bytes of the archive.
 const ARCHIVE_MAX: usize = 128 << 20;
 /// Most bytes of the program inside it.
@@ -219,50 +217,22 @@ impl Helper<'_> {
     /// Downloads the program of `version` into `work`, once the release is
     /// proven signed and the archive is the one it lists.
     async fn fetch(&self, version: &str, work: &Path) -> Result<PathBuf, UpgradeError> {
-        // Release files are often served from another host after a redirect;
-        // an https source never goes on to http.
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(30))
-            .timeout(Duration::from_secs(300))
-            .redirect(reqwest::redirect::Policy::limited(10))
-            .https_only(self.source.starts_with("https://"))
-            .user_agent(concat!("paapeos-agent/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|error| refused(format!("cannot build the HTTP client: {error}")))?;
-        let base = format!("{}/v{version}", self.source);
-        let sums = read(&http, &format!("{base}/SHA256SUMS"), SUMS_MAX).await?;
-        let bundle = read(&http, &format!("{base}/SHA256SUMS.sigstore.json"), SUMS_MAX).await?;
-        let release = paapeos_provenance::check_with(
-            &self.trust,
-            // The release of everything: one of a program alone, signed for
-            // another tag, never proves an agent.
-            &paapeos_provenance::Tag::Release(version.into()),
-            &self.source,
-            &self.repository,
-            &sums,
-            &bundle,
-        )
-        .map_err(|error| refused(error.to_string()))?;
+        let source = Source {
+            url: self.source.clone(),
+            repository: self.repository.clone(),
+            trust: self.trust.clone(),
+        };
+        let http = source
+            .client(concat!("paapeos-agent/", env!("CARGO_PKG_VERSION")))
+            .map_err(refused)?;
+        let release = source.release(&http, version).await.map_err(refused)?;
         println!("SHA256SUMS is signed by {}", release.signer);
 
         let name = format!("paapeos-agent-{version}-{}", self.target);
         let archive = format!("{name}.tar.gz");
-        let listed = release
-            .sums
-            .iter()
-            .find(|sum| sum.name == archive)
-            .ok_or_else(|| refused(format!("release {version} has no {archive}")))?;
-        let bytes = read(&http, &format!("{base}/{archive}"), ARCHIVE_MAX).await?;
-        let sum: String = Sha256::digest(&bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        if sum != listed.sha256 {
-            return Err(refused(format!(
-                "{archive} does not match its checksum in SHA256SUMS (it lists {}, this is {sum})",
-                listed.sha256
-            )));
-        }
+        let bytes = download::file(&http, &release, &archive, ARCHIVE_MAX)
+            .await
+            .map_err(refused)?;
         let program = work.join("paapeos-agent");
         unpack(&bytes, &format!("{name}/paapeos-agent"), &program)
             .map_err(|error| refused(format!("{archive}: {error}")))?;
@@ -354,31 +324,6 @@ fn fresh_dir(path: &Path) -> std::io::Result<()> {
         crate::state::create_private_dir(parent)?;
     }
     crate::state::create_private_dir(path)
-}
-
-/// The body at `url`, given up as soon as it passes `max` bytes.
-async fn read(http: &reqwest::Client, url: &str, max: usize) -> Result<Vec<u8>, UpgradeError> {
-    let unreadable = |error: String| refused(format!("{url} could not be read: {error}"));
-    let mut response = http
-        .get(url)
-        .send()
-        .await
-        .map_err(|error| unreadable(error.to_string()))?;
-    if !response.status().is_success() {
-        return Err(unreadable(format!("answered {}", response.status())));
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|error| unreadable(error.to_string()))?
-    {
-        if body.len() + chunk.len() > max {
-            return Err(unreadable(format!("longer than {max} bytes")));
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
 }
 
 /// Writes the file `entry` of a `.tar.gz` to `to`, as a program. Nothing
