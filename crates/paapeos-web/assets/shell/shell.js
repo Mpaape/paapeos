@@ -34,6 +34,12 @@
   /* a copy of a line icon already on the page (drawn by the server) */
   const glyph = sel => { const g = $(sel); return g ? g.cloneNode(true) : document.createTextNode(''); };
 
+  /* an invitation redeemed in this tab is forgotten, as /assets/pwa.js does
+     on the other pages */
+  try {
+    if ((JSON.parse(sessionStorage.getItem('paapeos.invitation')) || {}).sent) sessionStorage.removeItem('paapeos.invitation');
+  } catch { /* no storage: nothing was kept */ }
+
   function api(method, path, body) {
     const headers = { accept: 'application/json' };
     if (body !== undefined) headers['content-type'] = 'application/json';
@@ -278,7 +284,7 @@
     if (id.startsWith('place:') && SHELL.open && SHELL.open(id, null, from)) return;
     if (id === 'settings') { location.href = '/shell#settings'; return; }
     if (id === 'services') { location.href = '/services'; return; }
-    if (id.startsWith('place:')) { location.href = { 'place:task_form': '/pool/tasks/new', 'place:outbox': '/outbox', 'place:topology': '/infra/topology' }[id] || '/pool/enrol'; return; }
+    if (id.startsWith('place:')) { location.href = { 'place:task_form': '/pool/tasks/new', 'place:outbox': '/outbox', 'place:topology': '/infra/topology', 'place:programs': '/get' }[id] || '/pool/enrol'; return; }
   }
 
   /* ---------- preferences: kept on the server, per person ---------- */

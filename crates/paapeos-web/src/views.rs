@@ -82,6 +82,7 @@ fn account(cx: &Ctx) -> Html {
                         }
                     }
                     a class="chip" href="/sessions" { (icon("devices")) span { (cx.t("sessions.title")) } }
+                    a class="chip" href="/get" { (icon("apps")) span { (cx.t("programs.title")) } }
                     // Members open no Settings: their programs are reached
                     // from here, as everyone's are.
                     a class="chip" href="/credentials" { (icon("key")) span { (cx.t("credentials.title")) } }
@@ -850,8 +851,16 @@ pub(crate) enum EnrolView {
     Offer,
     /// The invitation is unknown, spent or expired.
     Gone,
-    /// This browser is signed in already.
-    SignedIn,
+    /// This browser is signed in already; `from_browser` on a device that
+    /// installs paapeOS from its browser.
+    SignedIn {
+        /// Whether to show those steps.
+        from_browser: bool,
+    },
+    /// No application for this ticket: it is not live, or none is kept.
+    NoApplication,
+    /// Too many tries at the application from this address.
+    Busy,
     /// Invitations cannot be read now.
     Unavailable,
 }
@@ -860,39 +869,118 @@ pub(crate) enum EnrolView {
 /// hands it to.
 const ANDROID_PACKAGE: &str = "org.paapeos.android";
 
+/// The option that hands the invitation to the application, which the script
+/// shows on Android, over HTTPS, while it holds the ticket.
+fn enrol_in_application(cx: &Ctx) -> Html {
+    html! {
+        div data-enrol-app=(ANDROID_PACKAGE) hidden {
+            a class="button wide" { (icon("apps")) span { (cx.t("device.enrol_app")) } }
+            p class="hint" { (cx.t("device.enrol_app_note")) }
+        }
+    }
+}
+
+/// One Android file to download with the invitation. A form, because its
+/// ticket goes in a body and never in an address.
+fn enrol_download(platform: &str, label: &str) -> Html {
+    html! {
+        form method="post" action=(crate::controllers::device::ENROL_APP_PATH) class="login" autocomplete="off" {
+            input type="hidden" name="ticket" value="";
+            input type="hidden" name="platform" value=(platform);
+            button type="submit" class="button wide" disabled { (icon("download")) span { (label) } }
+        }
+    }
+}
+
+/// The button that signs this browser in, and on Android the application:
+/// to open it, or to get it first.
+fn enrol_offer(cx: &Ctx) -> Html {
+    html! {
+        form method="post" action=(crate::controllers::device::ENROL_PATH) class="login" autocomplete="off" data-enrol="" {
+            input type="hidden" name="ticket" value="";
+            button type="submit" class="button primary wide" disabled { (icon("devices")) span { (cx.t("device.enrol_button")) } }
+        }
+        (enrol_in_application(cx))
+        div data-enrol-get="" hidden {
+            (enrol_download("android-arm64", cx.t("device.enrol_get")))
+            p class="hint" { (cx.t("device.enrol_get_note")) }
+            details {
+                summary { (cx.t("device.enrol_get_other")) }
+                p class="hint" { (cx.t("device.enrol_get_other_note")) }
+                (enrol_download("android-x86_64", cx.t("device.enrol_get")))
+            }
+        }
+        p class="hint" data-enrol-missing="" { (cx.t("device.enrol_missing")) }
+    }
+}
+
 /// The page of an invitation: it asks before signing this browser in. It
 /// is the same for every invitation: the ticket is in the link's fragment,
-/// which the server never sees. `pwa.js` copies it into the form's hidden
-/// field, takes it off the address and enables the button; without the
-/// script, or without a ticket, the button stays off and a hint says why.
-/// On Android the script also shows the option that hands the invitation
-/// to the application.
+/// which the server never sees, and the page never says what this house
+/// keeps. `pwa.js` copies the ticket into the forms' hidden fields, takes it
+/// off the address, keeps it in this tab for the ten minutes it lasts and
+/// enables the buttons; without the script, or without a ticket, they stay
+/// off and a hint says why. On Android the script also shows the options
+/// that open the application and that download it.
 pub(crate) fn device_enrol(cx: &Ctx, view: &EnrolView) -> Html {
     let title = cx.t("device.enrol_title");
+    let failed = |key: &str| {
+        html! {
+            p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t(key)) } }
+        }
+    };
+    // What the script does with the ticket this tab holds: `gone` drops it.
+    let state = if matches!(view, EnrolView::Gone) {
+        "gone"
+    } else {
+        "held"
+    };
     let body = html! {
         h1 { (title) }
-        @match view {
-            EnrolView::Offer => {
-                p class="lead" { (cx.t("device.enrol_lead")) }
-                form method="post" action=(crate::controllers::device::ENROL_PATH) class="login" autocomplete="off" data-enrol="" {
-                    input type="hidden" name="ticket" value="";
-                    button type="submit" class="button primary wide" disabled { (icon("devices")) span { (cx.t("device.enrol_button")) } }
-                }
-                div data-enrol-app=(ANDROID_PACKAGE) hidden {
-                    a class="button wide" { (icon("apps")) span { (cx.t("device.enrol_app")) } }
-                    p class="hint" { (cx.t("device.enrol_app_note")) }
-                }
-                p class="hint" data-enrol-missing="" { (cx.t("device.enrol_missing")) }
-            },
-            EnrolView::Gone => {
-                p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t("device.enrol_gone")) } }
-            },
-            EnrolView::SignedIn => {
-                p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t("device.enrol_signed_in")) } }
-            },
-            EnrolView::Unavailable => {
-                p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t("device.unavailable")) } }
-            },
+        div class="enrolment" data-enrolment=(state) data-enrolment-path=(crate::controllers::device::ENROL_PATH) {
+            @match view {
+                EnrolView::Offer => {
+                    p class="lead" { (cx.t("device.enrol_lead")) }
+                    (enrol_offer(cx))
+                },
+                EnrolView::NoApplication => {
+                    (failed("device.enrol_get_refused"))
+                    p {
+                        a href=(concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/latest")) target="_blank" rel="noopener noreferrer" {
+                            (cx.t("device.enrol_get_releases"))
+                        }
+                    }
+                    (enrol_offer(cx))
+                },
+                EnrolView::Busy => {
+                    (failed("device.enrol_get_busy"))
+                    (enrol_offer(cx))
+                },
+                EnrolView::Gone => {
+                    (failed("device.enrol_gone"))
+                },
+                EnrolView::SignedIn { from_browser } => {
+                    p class="lead" { (cx.t("device.enrol_signed_in")) }
+                    (enrol_in_application(cx))
+                    @if *from_browser {
+                        p { (cx.t("programs.apple_note")) }
+                        ol {
+                            @for key in ["programs.apple.1", "programs.apple.2", "programs.apple.3"] {
+                                li { (cx.t(key)) }
+                            }
+                        }
+                    }
+                    p { a class="button wide" href="/get" { (icon("download")) span { (cx.t("programs.title")) } } }
+                },
+                EnrolView::Unavailable => {
+                    (failed("device.unavailable"))
+                    (enrol_offer(cx))
+                },
+            }
+            p class="hint" data-enrol-left=(cx.t("device.enrol_left")) hidden {}
+            div data-enrol-over="" role="status" hidden[!matches!(view, EnrolView::Gone)] {
+                p { strong { (cx.t("device.enrol_over")) } }
+            }
         }
     };
     bare(cx, title, body)

@@ -25,6 +25,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
 use paapeos_app::device_login::Redeemer;
 use paapeos_app::device_login::{AdmissionNotice, Decision, DeviceError};
+use paapeos_app::screens::programs::{Reader, ANDROID_KEY, ANDROID_PLATFORMS};
 use paapeos_app::sessions::SessionError;
 use paapeos_core::model::{time, Principal, Role};
 use paapeos_core::people::Own;
@@ -123,6 +124,48 @@ fn user_agent(headers: &HeaderMap) -> &str {
         .unwrap_or_default()
 }
 
+/// What a page is read on, as far as its browser says: `None` when that is
+/// no device an application is made for. A new iPad says it is a Mac.
+pub(crate) fn reader(headers: &HeaderMap) -> Option<Reader> {
+    let agent = user_agent(headers);
+    let says = |word: &str| agent.contains(word);
+    if says("Android") {
+        Some(Reader::Android)
+    } else if says("iPad") {
+        Some(Reader::IPad)
+    } else if says("iPhone") || says("iPod") {
+        Some(Reader::IPhone)
+    } else if says("Macintosh") {
+        Some(Reader::Mac)
+    } else if says("Windows NT") {
+        Some(Reader::Windows)
+    } else if says("Tizen") || says("Web0S") || says("SMART-TV") {
+        // Televisions, which run Linux and install nothing of these.
+        None
+    } else if says("Linux") {
+        Some(if says("aarch64") || says("armv") {
+            Reader::LinuxArm
+        } else {
+            Reader::Linux
+        })
+    } else {
+        None
+    }
+}
+
+/// Whether `base` is an address only this computer reaches itself at.
+pub(crate) fn is_this_computer(base: &str) -> bool {
+    base.parse::<axum::http::Uri>().is_ok_and(|uri| {
+        uri.host().is_some_and(|host| {
+            host == "localhost"
+                || host
+                    .trim_matches(['[', ']'])
+                    .parse::<IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+        })
+    })
+}
+
 /// The approval link, with the user code in it for a link or a QR code.
 fn approval_links(base: &str, user_code: &str) -> (String, String) {
     let uri = format!("{base}{APPROVE_PATH}");
@@ -218,17 +261,10 @@ fn invitation_base(state: &Shared, headers: &HeaderMap) -> Result<String, &'stat
         return Err("device.invite_unremembered");
     }
     let base = base_url(state, headers);
-    let safe = base.parse::<axum::http::Uri>().is_ok_and(|uri| {
-        uri.scheme_str() == Some("https")
-            || uri.host().is_some_and(|host| {
-                host == "localhost"
-                    || host
-                        .trim_matches(['[', ']'])
-                        .parse::<IpAddr>()
-                        .is_ok_and(|ip| ip.is_loopback())
-            })
-    });
-    if safe {
+    let https = base
+        .parse::<axum::http::Uri>()
+        .is_ok_and(|uri| uri.scheme_str() == Some("https"));
+    if https || is_this_computer(&base) {
         Ok(base)
     } else {
         Err("device.invite_needs_https")
@@ -521,9 +557,16 @@ pub(crate) async fn enrol(
 ) -> Response {
     let cx = state.ctx(&headers, &caller, None);
     if caller.principal.is_some() {
-        return enrol_page(&cx, StatusCode::CONFLICT, &EnrolView::SignedIn);
+        return enrol_page(&cx, StatusCode::CONFLICT, &signed_in(&headers));
     }
     enrol_page(&cx, StatusCode::OK, &EnrolView::Offer)
+}
+
+/// The view of a browser that is signed in already.
+fn signed_in(headers: &HeaderMap) -> EnrolView {
+    EnrolView::SignedIn {
+        from_browser: reader(headers).is_some_and(Reader::installs_from_browser),
+    }
 }
 
 fn enrol_page(cx: &views::Ctx<'_>, status: StatusCode, view: &EnrolView) -> Response {
@@ -555,7 +598,7 @@ pub(crate) async fn enrol_redeem(
     }
     let cx = state.ctx(&headers, &caller, None);
     if caller.principal.is_some() {
-        return enrol_page(&cx, StatusCode::CONFLICT, &EnrolView::SignedIn);
+        return enrol_page(&cx, StatusCode::CONFLICT, &signed_in(&headers));
     }
     let by = redeemer(&state, &request, SessionKind::Browser);
     let ticket = match Form::<Redemption>::from_request(request, &state).await {
@@ -579,6 +622,53 @@ pub(crate) async fn enrol_redeem(
             StatusCode::SERVICE_UNAVAILABLE,
             &EnrolView::Unavailable,
         ),
+    }
+}
+
+/// Where a live invitation downloads the Android application.
+pub(crate) const ENROL_APP_PATH: &str = "/device/enrol/app";
+
+/// What asks for the application: the ticket, in the body only, and which
+/// of the Android files.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ApplicationForm {
+    #[serde(default)]
+    ticket: String,
+    #[serde(default)]
+    platform: String,
+}
+
+/// `POST /device/enrol/app`: the kept Android application, for whoever
+/// holds a live invitation (ADR 59), who is not signed in yet. It spends
+/// and records nothing: the invitation still signs the phone in. A ticket
+/// that is not live, a request from another site, another file and a house
+/// that keeps none all get the same page, so it tells nothing. Too many
+/// tries from one address are refused before the ticket is looked at.
+pub(crate) async fn enrol_app(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    request: Request,
+) -> Response {
+    let headers = request.headers().clone();
+    let cx = state.ctx(&headers, &caller, None);
+    let refused = || enrol_page(&cx, StatusCode::GONE, &EnrolView::NoApplication);
+    if !from_this_site(&headers) {
+        return refused();
+    }
+    let place = origin_of(&state, &request).1;
+    let form = match Form::<ApplicationForm>::from_request(request, &state).await {
+        Ok(Form(form)) => form,
+        Err(_) => ApplicationForm::default(),
+    };
+    match state.auth.invited(form.ticket.trim(), &place).await {
+        Some(true) if form.platform.starts_with(ANDROID_PLATFORMS) => {
+            super::updates::send_program(&state, ANDROID_KEY, &form.platform)
+                .await
+                .unwrap_or_else(|_| refused())
+        }
+        Some(_) => refused(),
+        None => enrol_page(&cx, StatusCode::TOO_MANY_REQUESTS, &EnrolView::Busy),
     }
 }
 

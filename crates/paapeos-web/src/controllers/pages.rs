@@ -2,6 +2,7 @@
 
 use crate::auth::{AuthMode, Caller};
 use crate::controllers::actions::server_url;
+use crate::controllers::device;
 use crate::prefs::{self, Theme, REFRESH_COOKIE, THEME_COOKIE};
 use crate::{page, render, views, Shared, LANG_COOKIE};
 use axum::extract::{Path, State};
@@ -10,6 +11,7 @@ use axum::response::{IntoResponse, Json, Redirect, Response};
 use axum::Extension;
 use paapeos_app::pool::install::{line, sh_quote, Action, System};
 use paapeos_app::screens::pool::{self as screens, FormState, PoolOverview, TaskPage};
+use paapeos_app::screens::programs::Reader;
 use paapeos_core::api::pool::PoolRefusalKind;
 use paapeos_core::model::{time, Module};
 use paapeos_core::pool::TaskId;
@@ -221,6 +223,13 @@ pub(crate) async fn place_screen(
             StatusCode::OK,
             paapeos_app::screens::topology::screen(tx, &map, false),
         ));
+    }
+    if let Target::Programs = target {
+        // What the reader reads it on is in the request, not here: `/get`
+        // and `POST /api/v1/ui/open` ask with it.
+        let shell = state.server.shell;
+        let screen = state.service.programs_screen(tx, None, shell).await;
+        return Some((StatusCode::OK, screen));
     }
     if let Target::Project { project } = target {
         return Some(match state.service.project_screen(project, tx).await {
@@ -611,6 +620,35 @@ pub(crate) async fn project(
     let cx = state.ctx(&headers, &caller, None);
     let project = format!("{service}/{owner}/{name}");
     place_page(&state, &caller, &cx, &Target::Project { project }, false).await
+}
+
+/// `GET /get`: the applications this server keeps for the house's devices
+/// (ADR 59), the one for the reader's own first. On a computer it adds its
+/// own address as a QR code, to go on with the phone.
+pub(crate) async fn programs(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let asker = caller.asker();
+    let tx = state.texts_as(cx.lang, &asker);
+    let reader = device::reader(&headers);
+    let shell = state.server.shell;
+    let mut screen = state.service.programs_screen(&tx, reader, shell).await;
+    let base = device::base_url(&state, &headers);
+    // This computer's own name for itself leads a phone nowhere.
+    if !reader.is_some_and(Reader::is_handheld) && !device::is_this_computer(&base) {
+        screen
+            .blocks
+            .push(paapeos_core::presentation::ui::Block::Secret {
+                title: tx.t("programs.qr"),
+                note: tx.t("programs.qr_note"),
+                text: format!("{base}/get"),
+                qr: true,
+            });
+    }
+    page(render::screen(&cx, &screen)).into_response()
 }
 
 /// `GET /updates`: updates of the lab (ADR 34).

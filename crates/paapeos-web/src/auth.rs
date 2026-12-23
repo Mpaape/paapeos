@@ -1274,6 +1274,29 @@ impl Auth {
         Ok(Self::collected(record, secret, now))
     }
 
+    /// Whether `ticket` is of a live invitation, asked from `place`. It
+    /// stays good, and nothing is written. `None` when `place` has asked too
+    /// often, which is said before the ticket is looked at.
+    pub(crate) async fn invited(&self, ticket: &str, place: &str) -> Option<bool> {
+        let Some(devices) = &self.devices else {
+            return Some(false);
+        };
+        if !devices.may_ask_for_application(place) {
+            return None;
+        }
+        if !Self::ticket_shape(ticket) {
+            return Some(false);
+        }
+        let roster = self.roster();
+        let standing = |name: &str| {
+            roster
+                .get(name)
+                .map(|person| (person.role, person.access_generation))
+        };
+        let secret = SecretDigest(digest(ticket));
+        Some(devices.invited(&secret, &standing, time::now_unix()).await)
+    }
+
     async fn open_grant(
         &self,
         grant: device_login::Grant,

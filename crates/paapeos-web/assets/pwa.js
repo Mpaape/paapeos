@@ -1,6 +1,6 @@
 // paapeOS: the only script a page loads; every page works the same without
 // it, but for the page of a device invitation, which needs it to read the
-// link. It does three small things:
+// link. It does four small things:
 //
 // 1. Installs the service worker, so the interface can be installed as an
 //    app and shows a page of its own when the server cannot be reached
@@ -14,7 +14,10 @@
 //    form, takes it off the address and enables the button
 //    (docs/adr/0040-device-enrolment.md). Nothing is sent until the button
 //    is pressed. On Android it also offers to hand the ticket to the
-//    paapeOS application (docs/adr/0041-android-client.md).
+//    paapeOS application (docs/adr/0041-android-client.md) and to download
+//    the application (docs/adr/0059-updates-of-apps-and-programs.md). The
+//    ticket stays in this tab's session storage until it is redeemed or
+//    ten minutes have passed, so that a reload does not lose it.
 // 4. On the page a phone's enrolment code opens (/pool/phone), puts the
 //    token of the link's fragment into the line to copy, takes it off the
 //    address and enables the copy button. The token is never sent.
@@ -101,35 +104,142 @@ if ("serviceWorker" in navigator) {
 })();
 
 (function () {
-  var form = document.querySelector("form[data-enrol]");
-  if (!form) {
+  // The ticket of an invitation, kept for this tab while the application is
+  // downloaded and installed. It leaves the tab only in the body of the
+  // page's forms, and on Android in the address the application reads.
+  var KEY = "paapeos.invitation";
+  var LASTS = 10 * 60 * 1000;
+
+  function read() {
+    try {
+      return JSON.parse(window.sessionStorage.getItem(KEY));
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function write(held) {
+    try {
+      if (held) {
+        window.sessionStorage.setItem(KEY, JSON.stringify(held));
+      } else {
+        window.sessionStorage.removeItem(KEY);
+      }
+    } catch (error) {
+      // No storage: the ticket is good until the page is left.
+    }
+  }
+
+  // What this tab holds, from what it kept, what its address brought and
+  // the time: a ticket and when it was first seen here, that one is over
+  // (without it), or nothing.
+  function holds(kept, brought, now) {
+    var shape = /^[0-9a-fA-F]{64}$/;
+    if (shape.test(brought) && !(kept && kept.ticket === brought)) {
+      return { ticket: brought, seen: now };
+    }
+    if (kept && kept.over) {
+      return { over: true };
+    }
+    if (!kept || !shape.test(kept.ticket) || typeof kept.seen !== "number") {
+      return null;
+    }
+    return now - kept.seen < LASTS
+      ? { ticket: kept.ticket, seen: Math.min(kept.seen, now) }
+      : { over: true };
+  }
+
+  var page = document.querySelector("[data-enrolment]");
+  if (!page) {
+    // The button was pressed and led to another page: it was redeemed.
+    var before = read();
+    if (before && before.sent && window.location.pathname.indexOf("/device/enrol") !== 0) {
+      write(null);
+    }
     return;
   }
-  var ticket = window.location.hash.replace(/^#/, "");
+
+  function each(selector, change) {
+    Array.prototype.forEach.call(page.querySelectorAll(selector), change);
+  }
+
+  function hide(selector, hidden) {
+    each(selector, function (element) {
+      element.hidden = hidden;
+    });
+  }
+
+  var brought = window.location.hash.replace(/^#/, "");
+  var path = page.getAttribute("data-enrolment-path");
   if (window.history && window.history.replaceState) {
-    // Off the address and the history entry, whatever the fragment held.
-    window.history.replaceState(null, "", window.location.pathname);
+    // Off the address and the history entry, whatever the fragment held; a
+    // reload then asks for the page again, and sends no form twice.
+    window.history.replaceState(null, "", path);
   }
-  if (!/^[0-9a-fA-F]{64}$/.test(ticket)) {
-    return;
-  }
-  form.querySelector("input[name=ticket]").value = ticket;
-  form.querySelector("button[type=submit]").disabled = false;
-  var missing = document.querySelector("[data-enrol-missing]");
-  if (missing) {
-    missing.hidden = true;
-  }
-  // An address only Android understands, and only for the package it names:
-  // the browser opens the application with it and asks no server for it. Its
-  // fragment is the instruction to Android, so the ticket goes in the path.
+  var held =
+    page.getAttribute("data-enrolment") === "gone"
+      ? { over: true }
+      : holds(read(), brought, Date.now());
+  write(held);
+
   // The application takes servers over HTTPS only.
-  var app = document.querySelector("[data-enrol-app]");
-  if (app && /Android/.test(navigator.userAgent) && window.location.protocol === "https:") {
-    app.querySelector("a").href =
-      "intent://" + window.location.host + window.location.pathname + "/" + ticket +
-      "#Intent;scheme=paapeos;package=" + app.getAttribute("data-enrol-app") + ";end";
-    app.hidden = false;
+  var android = /Android/.test(navigator.userAgent) && window.location.protocol === "https:";
+
+  function show() {
+    held = holds(held, "", Date.now());
+    var ticket = (held && held.ticket) || "";
+    each("input[name=ticket]", function (input) {
+      input.value = ticket;
+    });
+    each("button[type=submit]", function (button) {
+      if (ticket) {
+        button.disabled = false;
+      } else {
+        button.disabled = true;
+      }
+    });
+    hide("[data-enrol-missing]", !!held);
+    hide("[data-enrol-over]", !(held && held.over));
+    hide("[data-enrol-get]", !(ticket && android));
+    each("[data-enrol-left]", function (left) {
+      var minutes = ticket ? Math.ceil((held.seen + LASTS - Date.now()) / 60000) : 0;
+      left.textContent = left.getAttribute("data-enrol-left").replace("{minutes}", minutes);
+      left.hidden = !ticket;
+    });
+    // An address only Android understands, and only for the package it names:
+    // the browser opens the application with it and asks no server for it. Its
+    // fragment is the instruction to Android, so the ticket goes in the path.
+    each("[data-enrol-app]", function (app) {
+      var link = app.querySelector("a");
+      if (ticket && android) {
+        link.href =
+          "intent://" + window.location.host + path + "/" + ticket +
+          "#Intent;scheme=paapeos;package=" + app.getAttribute("data-enrol-app") + ";end";
+      } else {
+        link.removeAttribute("href");
+      }
+      app.hidden = !(ticket && android);
+    });
+    if (!ticket) {
+      write(held);
+      window.clearInterval(clock);
+    }
   }
+
+  var clock = window.setInterval(show, 5000);
+  show();
+
+  each("form[data-enrol]", function (form) {
+    form.addEventListener("submit", function () {
+      if (held && held.ticket) {
+        write({ ticket: held.ticket, seen: held.seen, sent: true });
+      }
+    });
+  });
+  // Another invitation opened in this tab changes the fragment alone.
+  window.addEventListener("hashchange", function () {
+    window.location.reload();
+  });
 })();
 
 (function () {

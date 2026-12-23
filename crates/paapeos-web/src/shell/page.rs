@@ -312,6 +312,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         json!({ "id": "theme-light", "icon": "sun", "name": tx.t("shell.theme_light"), "words": "light day theme" }),
         json!({ "id": "edit", "icon": "pen", "name": tx.t("shell.edit_home"), "words": "edit arrange home" }),
         json!({ "id": "settings", "icon": "sliders", "name": tx.t("shell.settings"), "words": "settings appearance theme" }),
+        json!({ "id": "place:programs", "icon": "grid", "name": tx.t("programs.title"), "words": "applications programs android iphone phone desktop download install get" }),
         json!({ "id": "services", "icon": "grid", "name": tx.t("shell.services"), "words": "services" }),
         json!({ "id": "classic", "icon": "arrow", "name": tx.t("shell.classic"), "words": "classic" }),
     ];
@@ -502,6 +503,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             button role="menuitem" data-act="theme-toggle" { span { (tx.t("shell.theme_dark")) } (line("moon")) }
                             button role="menuitem" data-act="edit" { span { (tx.t("shell.edit_home")) } (line("pen")) }
                             button role="menuitem" data-act="settings" { span { (tx.t("shell.settings")) } (line("chev")) }
+                            button role="menuitem" data-act="place:programs" data-key="place:programs" data-name=(tx.t("programs.title")) { span { (tx.t("programs.title")) } (line("chev")) }
                             a role="menuitem" href="/" { span { (tx.t("shell.classic")) } (line("arrow")) }
                             @if input.csrf.is_some() {
                                 a role="menuitem" href="/credentials" { span { (tx.t("credentials.title")) } (line("arrow")) }
