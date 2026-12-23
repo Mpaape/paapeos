@@ -34,7 +34,7 @@ pub const FILES_MAX: usize = 32;
 /// The platforms programs and apps are published for. A file of an app is
 /// `any`. A name outside this list is read and never chosen, so that a
 /// platform added later does not make an older reader refuse the index.
-pub const PLATFORMS: [&str; 8] = [
+pub const PLATFORMS: [&str; 10] = [
     "any",
     "linux-x86_64",
     "linux-aarch64",
@@ -43,6 +43,10 @@ pub const PLATFORMS: [&str; 8] = [
     "windows-x86_64",
     "android-arm64",
     "android-x86_64",
+    // An application for Android TV, whatever the processor.
+    "android-tv",
+    // What a television's package is made from, on a computer.
+    "television",
 ];
 
 /// The longest name, in characters.

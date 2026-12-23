@@ -145,6 +145,13 @@ Apple ([how-to](../how-to/run-the-desktop-client.md#download-and-install-it)).
 |---|---|---|---|
 | Android 9 or later, 64 bits | open the release's `paapeos-android-<version>-arm64-v8a.apk` on the phone (`-x86_64.apk` for Intel and AMD) ([how-to](../how-to/install-android-client.md)) | the application paapeOS | as any application; its sign-in goes too |
 
+## The television
+
+| System | What to run | What it installs | How to remove it |
+|---|---|---|---|
+| Android TV 8 or later | `adb install` with the release's `paapeos-android-tv-<version>.apk` ([how-to](../how-to/try-the-tv-prototype.md#on-a-television-with-android-tv)) | the application paapeOS, which asks for the server's address | as any application; its sign-in goes too |
+| Samsung (Tizen 6 or later) | `paapeos tv pack --server <address>`, which takes the release's `paapeos-tv-module-<version>.zip`, then sign and install with your own certificate ([how-to](../how-to/try-the-tv-prototype.md#on-a-samsung-television)) | the application paapeOS, for the television the certificate names | as any application; its sign-in goes too |
+
 ## Not yet
 
 Planned separately (ADR 43), and not done by this release:

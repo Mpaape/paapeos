@@ -389,13 +389,72 @@ jobs:
           path: unsigned/*.apk
           if-no-files-found: error
 
+  tv-module:
+    # The television's module as one file (ADR 38, ADR 46): `paapeos tv pack`
+    # makes a Samsung television's package from it, on its owner's computer.
+    name: television module
+    needs: [meta, checks]
+    if: needs.meta.outputs.program == 'all'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: wasm32-unknown-unknown
+          cache-key: release
+      - name: Build
+        run: packaging/tv/build.sh "$VERSION" dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-tv-module
+          path: dist/*.zip
+          if-no-files-found: error
+
+  android-tv:
+    # The Android TV application, from that same module file: no server in it,
+    # and left unsigned as the phone's client is.
+    name: application for Android TV
+    needs: [meta, tv-module]
+    if: needs.meta.outputs.program == 'all'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-tv-module
+          path: module
+      - name: Build
+        run: packaging/android-tv/build.sh "$VERSION" "module/paapeos-tv-module-$VERSION.zip" unsigned
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-tv-unsigned
+          path: unsigned/*.apk
+          if-no-files-found: error
+
   android-sign:
     # Holds the key every installed client is held to, so it builds nothing
     # and restores no cache (crates/paapeos-release/tests/workflow.rs). A
     # repository without the key publishes its release without the packages,
     # and no release of the client alone.
     name: sign the client for Android
-    needs: [meta, android]
+    needs: [meta, android, android-tv]
+    # The television's job is skipped for a release of the phone's client.
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -408,6 +467,11 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: android-unsigned
+          path: unsigned
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.meta.outputs.program == 'all'
+        with:
+          name: android-tv-unsigned
           path: unsigned
       - name: Install the pinned build tools
         run: |
@@ -659,7 +723,7 @@ jobs:
     name: winget and Homebrew files
     # The update index too (ADR 59): it lists the Android packages, so it
     # waits for them to be signed.
-    needs: [meta, server, cli, agent-android, android-sign, desktop, debian, rpm, image]
+    needs: [meta, server, cli, agent-android, android-sign, tv-module, desktop, debian, rpm, image]
     # The jobs of the other programs are skipped for a release of one.
     if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
@@ -747,7 +811,7 @@ jobs:
     # Signs and publishes: downloads, checksums, cosign and the upload, and
     # nothing that builds or restores a cache while it holds the token.
     name: GitHub release
-    needs: [meta, server, cli, agent-android, android-sign, desktop, debian, rpm, repositories, image, manifests]
+    needs: [meta, server, cli, agent-android, android-tv, android-sign, tv-module, desktop, debian, rpm, repositories, image, manifests]
     if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     permissions:
@@ -811,9 +875,10 @@ jobs:
           compgen -G 'dist/app-*.toml' >> "$GITHUB_OUTPUT" || true
           if [ "$SIGNED" = true ]; then
             for abi in arm64-v8a x86_64; do echo "dist/paapeos-android-$VERSION-$abi.apk" >> "$GITHUB_OUTPUT"; done
-            echo "The Android packages (\`paapeos-android-*.apk\`) are signed with the project's own key. SHA-256 of its certificate: \`$(cat dist/android-certificate.txt)\`." >> notes.md
+            echo "dist/paapeos-android-tv-$VERSION.apk" >> "$GITHUB_OUTPUT"
+            echo "The Android packages (\`paapeos-android-*.apk\`, the one of Android TV included) are signed with the project's own key. SHA-256 of its certificate: \`$(cat dist/android-certificate.txt)\`." >> notes.md
           else
-            echo "This release has no Android package: the repository has no key to sign it with." >> notes.md
+            echo "This release has no Android package, for phones or for Android TV: the repository has no key to sign it with." >> notes.md
           fi
           echo END >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6

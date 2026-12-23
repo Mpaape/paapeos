@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod index;
+pub mod tv_module;
 
 use paapeos_core::pool::{parse_sums, valid_version, FileSum};
 

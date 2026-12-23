@@ -305,6 +305,16 @@ table! {
     get_a_new_code: "Get a new code", "Pedir otro código", "Pedir outro código";
     sign_in_to_ask: "Titles are asked for by somebody signed in: see This television.", "Solo quien entró puede pedir títulos: mira en Esta TV.", "Só quem entrou pode pedir títulos: veja em Esta TV.";
     to_ask_for: "To ask for", "Para pedir", "Para pedir";
+    where_is_your_house: "Where is your house?", "¿Dónde está tu casa?", "Onde fica a sua casa?";
+    write_the_address: "Write the address you open paapeOS at, such as paapeos.example.org, and choose Connect.", "Escribe la dirección con la que abres paapeOS, como paapeos.example.org, y elige Conectar.", "Escreva o endereço em que você abre o paapeOS, como paapeos.example.org, e escolha Conectar.";
+    that_is_no_address: "That is not an address. One looks like https://paapeos.example.org, with nothing after the name.", "Eso no es una dirección. Una es como https://paapeos.example.org, sin nada después del nombre.", "Isso não é um endereço. Um deles é assim: https://paapeos.example.org, sem nada depois do nome.";
+    nothing_answers_there: "Nothing answers at {address}. Check each letter, and that the house is on.", "Nada responde en {address}. Revisa cada letra, y que la casa esté encendida.", "Nada responde em {address}. Confira cada letra, e se a casa está ligada.";
+    that_is_not_paapeos: "Something answers at {address}, but it is not paapeOS.", "Algo responde en {address}, pero no es paapeOS.", "Algo responde em {address}, mas não é o paapeOS.";
+    the_address_can_come_inside: "Easier: whoever looks after the house can make this application with the address already in it, with {command}.", "Más fácil: quien cuida la casa puede hacer esta aplicación con la dirección ya dentro, con {command}.", "Mais fácil: quem cuida da casa pode fazer este aplicativo com o endereço já dentro, com {command}.";
+    only_a_public_certificate: "On this television, an address written here works only over https and with a public certificate. A house that signs its own needs the application made for it.", "En esta TV, una dirección escrita aquí funciona solo con https y un certificado público. Una casa que firma los suyos necesita la aplicación hecha para ella.", "Nesta TV, um endereço escrito aqui só funciona com https e um certificado público. Uma casa que assina os próprios precisa do aplicativo feito para ela.";
+    connect: "Connect", "Conectar", "Conectar";
+    looking_for_the_house: "Looking for the house...", "Buscando la casa...", "Procurando a casa...";
+    change_the_address: "Change the address of the house", "Cambiar la dirección de la casa", "Mudar o endereço da casa";
     see_the_results: "See the results", "Ver resultados", "Ver resultados";
     every_season_is_asked: "The request includes every season. Follow it in Requests.", "El pedido incluye todas las temporadas. Síguelo en Pedidos.", "O pedido inclui todas as temporadas. Acompanhe em Pedidos.";
     follow_it_in_requests: "Follow it in Requests.", "Síguelo en Pedidos.", "Acompanhe em Pedidos.";
@@ -434,13 +444,14 @@ mod tests {
     /// application, and says English.
     #[test]
     fn no_drawing_file_shows_a_sentence_from_outside_the_table() {
-        const DRAWING: [(&str, &str); 14] = [
+        const DRAWING: [(&str, &str); 15] = [
             ("consoles", include_str!("web/consoles.rs")),
             ("detail", include_str!("web/detail.rs")),
             ("failure", include_str!("web/failure.rs")),
             ("follow", include_str!("web/follow.rs")),
             ("games", include_str!("web/games.rs")),
             ("home", include_str!("web/home.rs")),
+            ("house", include_str!("web/house.rs")),
             ("js", include_str!("web/js.rs")),
             ("media", include_str!("web/media.rs")),
             ("mod", include_str!("web/mod.rs")),
