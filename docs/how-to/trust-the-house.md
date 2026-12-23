@@ -169,6 +169,41 @@ It shows the one right step for that system first:
   `sudo paapeos trust install`. Firefox keeps its own list: turn on
   `security.enterprise_roots.enabled` or import it there.
 
+### Sign the profile for iPhone, iPad and Mac
+
+The profile is served unsigned unless you name a certificate to sign it:
+
+```toml
+[exposure]
+profile_certificate = "/etc/paapeos/profile/fullchain.pem"   # the certificate, then its chain
+profile_key = "/etc/paapeos/profile/privkey.pem"             # its key, which only the server's user can read
+```
+
+What a device shows depends on who issued that certificate:
+
+- **A public authority** the device already trusts: this is what lets it
+  show the profile as verified. The files of the
+  [`acme` adapter](#without-a-cluster-let-paapeos-obtain-it) work, but not
+  while they come from the staging directory, which no device trusts.
+- **The house's own authority**: the device cannot show it as verified
+  before it trusts that authority, which is what this profile is for. If you
+  do it, use a certificate the authority issued: its own is refused.
+
+RSA keys and ECDSA keys (P-256, P-384) are both taken. **Prefer RSA**: we
+found no source that confirms iOS accepts a profile signed with ECDSA. The
+`acme` adapter makes ECDSA keys, so an RSA one comes from another client.
+
+The files are read each time, so a renewed certificate needs no restart. When
+the profile cannot be signed (the certificate ended, the key is another
+one's), it is served unsigned and Settings, Certificates says why. The page
+`/trust` says whether it is signed, and by whom.
+
+A signature says who made the profile. It does not replace the comparison
+below: whoever can hand a device another certificate can hand it another
+profile too.
+
+### Compare the fingerprint
+
 **Compare the fingerprint before you install.** The device fetched the
 certificate over a connection it cannot check yet, so someone on the path
 could have handed it another one. The page shows the SHA-256 fingerprint

@@ -4,7 +4,7 @@
 
 use crate::catalog::Title;
 use crate::draw::Band;
-use crate::follow::Open;
+use crate::follow::{wanted, Open};
 use crate::page::{Item, Leads, Part, Row, Shape, Standing};
 use crate::words::Tr;
 use serde::Deserialize;
@@ -76,6 +76,9 @@ pub struct Found {
     pub summary: String,
     /// `available`, `requested`, `partial`, `missing` or `unknown`.
     pub state: String,
+    /// Where the server serves its poster.
+    #[serde(default)]
+    pub picture: Option<String>,
     /// What opens it, when it is in the house and the server knows.
     #[serde(default)]
     pub open: Option<Open>,
@@ -198,6 +201,7 @@ fn card(source: &str, entry: &Found, can_request: bool, tr: Tr) -> Item {
         } else {
             Leads::Nowhere
         },
+        picture: wanted(source, entry.picture.as_deref(), "poster", 320),
         standing: Some(Box::new(Standing {
             meta: meta.join(" · "),
             button: match open {
@@ -420,6 +424,23 @@ mod tests {
             Some("The request includes every season. Follow it in Requests.")
         );
         assert_eq!(tops(&bands), [2.0, 36.0]);
+    }
+
+    #[test]
+    fn a_title_to_ask_for_has_the_managers_poster() {
+        let mut with = entry(7, "movie", "missing", Value::Null);
+        with["picture"] =
+            json!("/api/v1/media/requests/asks/picture/movie-7?kind=poster&width=320");
+        let without = entry(8, "movie", "missing", Value::Null);
+        let bands = found(json!([]), true, asks(vec![with, without]));
+        let key = |band| {
+            card_of(band)
+                .picture
+                .as_ref()
+                .map(crate::page::PictureRef::key)
+        };
+        assert_eq!(key(&bands[0]).as_deref(), Some("asks|movie-7|poster|320"));
+        assert_eq!(key(&bands[1]), None);
     }
 
     #[test]

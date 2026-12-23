@@ -1714,6 +1714,9 @@ fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
         assert!(requests.contains(words), "{words}: {requests}");
     }
     browser.on("item-2-0");
+    eventually("the posters of what is on its way", || {
+        (pictures(&mut browser) == 3).then_some(())
+    });
     browser.homely();
     browser.shot("tv-requests.png");
 
@@ -1743,6 +1746,9 @@ fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
         why.contains("Stuck: the download stopped.") && !why.contains("The download has no peers."),
         "{why}"
     );
+    eventually("its poster beside the words", || {
+        (pictures(&mut browser) == 1).then_some(())
+    });
     browser.homely();
     browser.press(RETURN);
     browser.wait_for("the requests once more", |document| {
@@ -1825,6 +1831,11 @@ fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
     });
     // The first of them takes the focus.
     browser.on("item-11-0");
+    // Five of the six to ask for have a poster, and the other none.
+    eventually("the posters of the answers", || {
+        let filled = browser.evaluate("String(document.querySelectorAll('.best .filled').length)");
+        (filled == "5").then_some(())
+    });
     browser.homely();
     browser.shot("tv-search-answers.png");
     // What the house has opens on its own page.
@@ -1843,6 +1854,10 @@ fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
         document.contains("Request all seasons")
     });
     assert!(confirm.contains("Cancel</h3>"), "{confirm}");
+    eventually("the poster of what is asked for", || {
+        (pictures(&mut browser) == 1).then_some(())
+    });
+    browser.shot("tv-asking.png");
     browser.press(RETURN);
     browser.wait_for("the answers again", |document| {
         document.contains("The request includes every season.")

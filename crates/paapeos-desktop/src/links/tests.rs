@@ -703,3 +703,60 @@ mod command_plan {
         }
     }
 }
+
+#[test]
+fn the_clients_own_links_and_the_downloads_are_never_pages_of_the_server() {
+    let (server, local, declared) = lab();
+    let film = "/api/v1/files/home/content?path=films%2Fa.mkv";
+    for origin in [&server, &local, &url("http://paapeos.localhost/")] {
+        let at = |path: &str| {
+            let origin = origin.as_str().trim_end_matches('/');
+            let local = if origin.contains("homelab") {
+                &local
+            } else {
+                &url(&format!("{origin}/"))
+            };
+            decide(&format!("{origin}{path}"), &server, local, &declared)
+        };
+        assert_eq!(at(SIGN_OUT), Destination::SignOut);
+        assert_eq!(at(&format!("{SIGN_OUT}?x=1#y")), Destination::SignOut);
+        assert_eq!(at(CHANGE_SERVER), Destination::ChangeServer);
+        let download = format!("{film}&download=1");
+        assert_eq!(at(&download), Destination::Download(download.clone()));
+        // Opened in place, and pages that only look like the links.
+        for page in [film, "/shell", "/shell/client", "/shell/client/sign-outs"] {
+            assert_eq!(at(page), Destination::Shell(page.into()), "{page}");
+        }
+    }
+    // On another site they are that site's pages.
+    let elsewhere = format!("https://example.org{SIGN_OUT}");
+    assert_eq!(
+        decide(&elsewhere, &server, &local, &declared),
+        Destination::Browser(url(&elsewhere))
+    );
+}
+
+#[test]
+fn a_service_signs_nobody_out_and_downloads_nothing() {
+    let (server, local, declared) = lab();
+    let grafana = declared
+        .find(&url("https://grafana.homelab.example/"))
+        .unwrap()
+        .clone();
+    let click = Ask::NewWindow(Gesture::Person);
+    for path in [
+        SIGN_OUT,
+        CHANGE_SERVER,
+        "/api/v1/files/home/content?path=a&download=1",
+    ] {
+        let step = |origin: &Url| {
+            let address = format!("{}{path}", origin.as_str().trim_end_matches('/'));
+            in_service(&grafana, &address, click, &server, &local, &declared)
+        };
+        assert_eq!(step(&local), Step::Open(Destination::Refused), "{path}");
+        assert!(
+            matches!(step(&server), Step::Open(Destination::Browser(_))),
+            "{path}"
+        );
+    }
+}

@@ -66,7 +66,7 @@ pub(crate) async fn certificate(State(state): State<Shared>) -> Response {
 }
 
 /// `GET /trust/house.mobileconfig`: a configuration profile for iPhone,
-/// iPad and Mac.
+/// iPad and Mac, signed when a certificate is configured for it (ADR 55).
 pub(crate) async fn profile(State(state): State<Shared>) -> Response {
     let Some(authority) = state.service.house_authority().await else {
         return StatusCode::NOT_FOUND.into_response();
@@ -82,7 +82,10 @@ pub(crate) async fn profile(State(state): State<Shared>) -> Response {
                 "attachment; filename=\"house.mobileconfig\"",
             ),
         ],
-        apple_profile(&state.server.title, &der),
+        state
+            .service
+            .signed_profile(apple_profile(&state.server.title, &der))
+            .await,
     )
         .into_response()
 }

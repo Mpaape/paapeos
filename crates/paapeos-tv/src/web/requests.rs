@@ -6,7 +6,7 @@ use super::{
 use crate::draw;
 use crate::focus::Key;
 use crate::nav::{Entry, Whoami};
-use crate::page::{Item, Row, Shape};
+use crate::page::{Item, PictureRef, Row, Shape};
 use crate::search::{self as rules, Asking, Everywhere};
 use crate::watch::insecure;
 use std::cell::{Cell, RefCell};
@@ -72,19 +72,25 @@ pub(super) fn details(app: &mut App, item: Item) {
         actions.push(action(tr().back, Leads::Back));
     }
     app.say("");
-    app.put(
-        vec![
-            message(
-                &item.title,
-                &meta.join("    /    "),
-                Some(description),
-                false,
-            ),
-            buttons(actions),
-        ],
-        true,
-        true,
-    );
+    let mut bands = vec![
+        message(
+            &item.title,
+            &meta.join("    /    "),
+            Some(description),
+            false,
+        ),
+        buttons(actions),
+    ];
+    // The poster, whatever picture the tile had.
+    bands.extend(item.picture.map(|picture| Band::Portrait {
+        title: item.title,
+        picture: PictureRef {
+            kind: "poster",
+            width: 320,
+            ..picture
+        },
+    }));
+    app.put(bands, true, true);
     // Under the bar of places.
     if let Some(words) = app.element("band-1") {
         let _ = words.class_list().add_1("synopsis");

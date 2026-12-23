@@ -89,6 +89,8 @@ pub struct Followed {
     pub asked_by: Option<String>,
     /// What opens it.
     pub open: Option<Open>,
+    /// Where the server serves its poster, while the house does not have it.
+    pub picture: Option<String>,
 }
 
 impl Open {
@@ -308,8 +310,30 @@ fn tile(item: &Followed, tr: Tr) -> Item {
     }
 }
 
+/// The picture of a title the house does not have, by the address the server
+/// gave of its poster: `.../picture/<item>?...`. It is asked for in a group,
+/// from the request manager, as the catalogue's are.
+pub(crate) fn wanted(
+    source: &str,
+    address: Option<&str>,
+    kind: &'static str,
+    width: u32,
+) -> Option<PictureRef> {
+    let path = address?.split('?').next()?;
+    let (_, item) = path.rsplit_once("/picture/")?;
+    Some(PictureRef {
+        source: source.to_owned(),
+        item: item.to_owned(),
+        kind,
+        width,
+    })
+}
+
 fn picture(item: &Followed, kind: &'static str, width: u32) -> Option<PictureRef> {
-    let open = item.open.as_ref().filter(|_| item.arrived())?;
+    let Some(open) = item.open.as_ref().filter(|_| item.arrived()) else {
+        let (source, _) = item.id.split_once('/')?;
+        return wanted(source, item.picture.as_deref(), kind, width);
+    };
     Some(PictureRef {
         source: open.source.clone(),
         item: open.item.clone(),
@@ -755,6 +779,48 @@ mod tests {
         let mut many = following.clone();
         many.items = vec![many.items[3].clone(); 14];
         assert_eq!(rows(&many).arrived.len(), 10);
+    }
+
+    #[test]
+    fn a_title_on_its_way_has_the_managers_poster_until_the_house_has_it() {
+        let address = "/api/v1/media/requests/asks/picture/tv-1399?kind=poster&width=320";
+        let open = json!({"source":"films","item":"123"});
+        let house = following(vec![
+            request("1", "searching", json!({ "picture": address })),
+            request("2", "available", json!({"picture": address, "open": open})),
+            request("3", "available", json!({ "picture": address })),
+            request("4", "asked", json!({})),
+            request("5", "asked", json!({"picture": "https://192.0.2.7/x.jpg"})),
+        ]);
+        let of = |source: &str, item: &str, kind, width| {
+            Some(PictureRef {
+                source: source.into(),
+                item: item.into(),
+                kind,
+                width,
+            })
+        };
+        let bands = place(&house, &[], en);
+        let mut found: Vec<_> = cards(&bands)
+            .into_iter()
+            .map(|card| (card.title.as_str(), card.picture.clone()))
+            .collect();
+        found.sort_by_key(|(title, _)| *title);
+        assert_eq!(
+            found,
+            [
+                ("Title 1", of("asks", "tv-1399", "poster", 320)),
+                ("Title 2", of("films", "123", "poster", 320)),
+                ("Title 3", of("asks", "tv-1399", "poster", 320)),
+                ("Title 4", None),
+                ("Title 5", None),
+            ]
+        );
+        let home = home_row(&house, &[], en).expect("a row");
+        assert_eq!(
+            home.items()[0].picture,
+            of("asks", "tv-1399", "backdrop", 480)
+        );
     }
 
     #[test]

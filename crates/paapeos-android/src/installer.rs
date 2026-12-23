@@ -1,6 +1,7 @@
-//! What Android says about this application and a downloaded package, and
-//! the system's installer.
+//! What Android says about this application and a downloaded package, the
+//! system's installer, and the applications a downloaded file is handed to.
 
+use crate::intent::DOWNLOADS;
 use crate::update::{hex, Failure, Package};
 use jni::errors::Result;
 use jni::objects::{JByteArray, JObject, JObjectArray, JString, JValue};
@@ -12,7 +13,8 @@ use std::path::{Path, PathBuf};
 const GET_SIGNATURES: i32 = 0x40;
 /// `PackageManager.GET_SIGNING_CERTIFICATES`.
 const GET_SIGNING_CERTIFICATES: i32 = 0x0800_0000;
-/// `Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK`.
+/// `Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK`:
+/// whoever opens the file may read that one, while it shows it.
 const VIEW_FLAGS: i32 = 0x1 | 0x1000_0000;
 
 /// Runs `operation` with the application's context. An exception a platform
@@ -185,24 +187,92 @@ fn archive<'local>(
 /// `updates` of the application's cache, the only one the manifest's
 /// `FileProvider` shares from there.
 pub(crate) fn directory() -> Option<PathBuf> {
-    let cache = with_context(|env, context| {
-        let cache = env
-            .call_method(context, "getCacheDir", "()Ljava/io/File;", &[])?
+    Some(own_directory("getCacheDir")?.0.join("updates"))
+}
+
+/// Where the files a person downloads wait for the application that opens
+/// them, which the manifest's `FileProvider` shares too, and how many bytes
+/// are free there.
+pub(crate) fn downloads() -> Option<(PathBuf, Option<u64>)> {
+    let (files, space) = own_directory("getFilesDir")?;
+    Some((files.join(DOWNLOADS), space))
+}
+
+/// The directory of the application that `method` of its context names, and
+/// how many bytes are free there, when Android tells.
+fn own_directory(method: &str) -> Option<(PathBuf, Option<u64>)> {
+    let (path, space) = with_context(|env, context| {
+        let directory = env
+            .call_method(context, method, "()Ljava/io/File;", &[])?
             .l()?;
-        text(env, &cache, "getAbsolutePath")
+        let space = env.call_method(&directory, "getUsableSpace", "()J", &[])?;
+        Ok((text(env, &directory, "getAbsolutePath")?, space.j()?))
     })?;
-    let cache = PathBuf::from(cache);
-    cache.is_absolute().then(|| cache.join("updates"))
+    let path = PathBuf::from(path);
+    // Zero is also what Android says when it cannot tell.
+    let space = u64::try_from(space).ok().filter(|space| *space > 0);
+    path.is_absolute().then_some((path, space))
 }
 
 /// Opens Android's installer on the package at `path`.
 pub(crate) fn open(path: &Path) -> std::result::Result<(), Failure> {
     path.to_str()
-        .and_then(|path| with_context(|env, context| view(env, context, path)))
+        .and_then(|path| {
+            with_context(|env, context| {
+                let uri = shared(env, context, path)?;
+                let kind = env.new_string("application/vnd.android.package-archive")?;
+                view(env, context, &uri, &kind)
+            })
+        })
         .ok_or(Failure::Installer)
 }
 
-fn view(env: &mut JNIEnv<'_>, context: &JObject<'_>, path: &str) -> Result<()> {
+/// What another application is to do with a downloaded file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Hand {
+    /// Open it.
+    Open,
+    /// Take it, to keep it or to send it on.
+    Send,
+}
+
+/// Hands the downloaded file at `path` to another application, as what its
+/// name's extension says it is. Returns whether one was started.
+pub(crate) fn hand(path: &Path, how: Hand) -> bool {
+    let started = path.to_str().and_then(|path| {
+        with_context(|env, context| {
+            let uri = shared(env, context, path)?;
+            let resolver = env
+                .call_method(
+                    context,
+                    "getContentResolver",
+                    "()Landroid/content/ContentResolver;",
+                    &[],
+                )?
+                .l()?;
+            let kind = env
+                .call_method(
+                    &resolver,
+                    "getType",
+                    "(Landroid/net/Uri;)Ljava/lang/String;",
+                    &[JValue::Object(&uri)],
+                )?
+                .l()?;
+            match how {
+                Hand::Open => view(env, context, &uri, &kind),
+                Hand::Send => send(env, context, &uri, &kind),
+            }
+        })
+    });
+    started.is_some()
+}
+
+/// The address at which another application may read the file at `path`.
+fn shared<'local>(
+    env: &mut JNIEnv<'local>,
+    context: &JObject<'_>,
+    path: &str,
+) -> Result<JObject<'local>> {
     let path = env.new_string(path)?;
     let file = env.new_object(
         "java/io/File",
@@ -225,33 +295,33 @@ fn view(env: &mut JNIEnv<'_>, context: &JObject<'_>, path: &str) -> Result<()> {
             &[JValue::Object(&name)],
         )?
         .l()?;
-    let uri = env
-        .call_static_method(
-            jni::objects::JClass::from(provider),
-            "getUriForFile",
-            "(Landroid/content/Context;Ljava/lang/String;Ljava/io/File;)Landroid/net/Uri;",
-            &[
-                JValue::Object(context),
-                JValue::Object(&authority),
-                JValue::Object(&file),
-            ],
-        )?
-        .l()?;
-    let action = env.new_string("android.intent.action.VIEW")?;
-    let intent = env.new_object(
+    env.call_static_method(
+        jni::objects::JClass::from(provider),
+        "getUriForFile",
+        "(Landroid/content/Context;Ljava/lang/String;Ljava/io/File;)Landroid/net/Uri;",
+        &[
+            JValue::Object(context),
+            JValue::Object(&authority),
+            JValue::Object(&file),
+        ],
+    )?
+    .l()
+}
+
+/// An `Intent` of the action `name`.
+fn action<'local>(env: &mut JNIEnv<'local>, name: &str) -> Result<JObject<'local>> {
+    let name = env.new_string(name)?;
+    env.new_object(
         "android/content/Intent",
         "(Ljava/lang/String;)V",
-        &[JValue::Object(&action)],
-    )?;
-    let kind = env.new_string("application/vnd.android.package-archive")?;
+        &[JValue::Object(&name)],
+    )
+}
+
+/// Starts `intent`, which may read what it was given.
+fn start(env: &mut JNIEnv<'_>, context: &JObject<'_>, intent: &JObject<'_>) -> Result<()> {
     env.call_method(
-        &intent,
-        "setDataAndType",
-        "(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;",
-        &[JValue::Object(&uri), JValue::Object(&kind)],
-    )?;
-    env.call_method(
-        &intent,
+        intent,
         "addFlags",
         "(I)Landroid/content/Intent;",
         &[JValue::Int(VIEW_FLAGS)],
@@ -260,7 +330,63 @@ fn view(env: &mut JNIEnv<'_>, context: &JObject<'_>, path: &str) -> Result<()> {
         context,
         "startActivity",
         "(Landroid/content/Intent;)V",
-        &[JValue::Object(&intent)],
+        &[JValue::Object(intent)],
     )?;
     Ok(())
+}
+
+/// Opens the file at `uri`, of the type `kind`.
+fn view(
+    env: &mut JNIEnv<'_>,
+    context: &JObject<'_>,
+    uri: &JObject<'_>,
+    kind: &JObject<'_>,
+) -> Result<()> {
+    let intent = action(env, "android.intent.action.VIEW")?;
+    env.call_method(
+        &intent,
+        "setDataAndType",
+        "(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;",
+        &[JValue::Object(uri), JValue::Object(kind)],
+    )?;
+    start(env, context, &intent)
+}
+
+/// Lets the person choose who takes the file at `uri`, of the type `kind`.
+fn send(
+    env: &mut JNIEnv<'_>,
+    context: &JObject<'_>,
+    uri: &JObject<'_>,
+    kind: &JObject<'_>,
+) -> Result<()> {
+    let intent = action(env, "android.intent.action.SEND")?;
+    env.call_method(
+        &intent,
+        "setType",
+        "(Ljava/lang/String;)Landroid/content/Intent;",
+        &[JValue::Object(kind)],
+    )?;
+    let stream = env.new_string("android.intent.extra.STREAM")?;
+    env.call_method(
+        &intent,
+        "putExtra",
+        "(Ljava/lang/String;Landroid/os/Parcelable;)Landroid/content/Intent;",
+        &[JValue::Object(&stream), JValue::Object(uri)],
+    )?;
+    // The permission to read, which the chooser passes on to who is chosen.
+    env.call_method(
+        &intent,
+        "addFlags",
+        "(I)Landroid/content/Intent;",
+        &[JValue::Int(VIEW_FLAGS)],
+    )?;
+    let chooser = env
+        .call_static_method(
+            "android/content/Intent",
+            "createChooser",
+            "(Landroid/content/Intent;Ljava/lang/CharSequence;)Landroid/content/Intent;",
+            &[JValue::Object(&intent), JValue::Object(&JObject::null())],
+        )?
+        .l()?;
+    start(env, context, &chooser)
 }

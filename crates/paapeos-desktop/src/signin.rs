@@ -10,6 +10,7 @@
 
 use crate::vault::{Keeper, Kept};
 use paapeos_client::{Client, ClientConfig, ClientError, DevicePoll};
+use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::session::DeviceRefusal;
 use std::future::Future;
 use std::time::Duration;
@@ -163,6 +164,65 @@ pub async fn confirm_revoked(config: &ClientConfig, keeper: &Keeper) -> Result<b
         }
         Err(error) => Err(error),
     }
+}
+
+/// What the server was told about a device that signed out. It forgets its
+/// credential in any case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignedOut {
+    /// The server no longer accepts the credential.
+    Ended,
+    /// The server lists no session of this device to end.
+    Unlisted,
+    /// The server could not be told, for this reason.
+    Untold(String),
+}
+
+impl SignedOut {
+    /// What a person still has to do, in `lang`, if anything.
+    #[must_use]
+    pub fn text(&self, i18n: &I18n, lang: Lang) -> Option<String> {
+        match self {
+            SignedOut::Ended => None,
+            SignedOut::Unlisted => Some(i18n.t(lang, "desktop.signout.unlisted").to_string()),
+            SignedOut::Untold(reason) => Some(
+                i18n.t(lang, "desktop.signout.untold")
+                    .replace("{reason}", reason),
+            ),
+        }
+    }
+}
+
+/// Ends, on the server `config` names, the session of the device whose
+/// credential it carries.
+pub async fn end_session(config: ClientConfig) -> SignedOut {
+    let ended = async {
+        let client = Client::new(config)?;
+        let paapeos_core::Section::Ready(sessions) = client.sessions().await?.sessions else {
+            return Ok(false);
+        };
+        match sessions.iter().find(|session| session.current) {
+            Some(own) => client.revoke_session(&own.id).await.map(|_| true),
+            None => Ok(false),
+        }
+    };
+    match ended.await {
+        // Refused already: it was revoked, or has expired.
+        Ok(true) | Err(ClientError::Unauthorized(_)) => SignedOut::Ended,
+        Ok(false) => SignedOut::Unlisted,
+        Err(error) => SignedOut::Untold(error.to_string()),
+    }
+}
+
+/// Signs this device out of the server `config` names: ends its session there
+/// when the server can be told, and forgets its credential here in any case.
+/// `None` when there was no credential.
+pub async fn sign_out(config: &ClientConfig, keeper: &Keeper) -> Option<SignedOut> {
+    let server = config.base().as_str();
+    let credential = keeper.load(server)?;
+    let told = end_session(config.clone().with_token(credential)).await;
+    keeper.forget(server);
+    Some(told)
 }
 
 /// Asks the server for a code, as `device_name`.

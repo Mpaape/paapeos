@@ -51,6 +51,14 @@ pub enum Band {
         /// Whether it reports something wrong.
         wrong: bool,
     },
+    /// The poster of the title a page is about, beside its words. It takes no
+    /// focus.
+    Portrait {
+        /// The title, which stands there until the picture comes.
+        title: String,
+        /// The picture.
+        picture: PictureRef,
+    },
 }
 
 /// A place in the bar of places.
@@ -191,12 +199,18 @@ pub fn pictures(bands: &[Band]) -> Vec<(String, PictureRef)> {
         _ => None,
     });
     let tiles = bands.iter().enumerate().flat_map(|(row, band)| {
-        band.items()
-            .iter()
-            .enumerate()
-            .filter_map(move |(column, item)| {
+        let alone = match band {
+            Band::Portrait { picture, .. } => {
+                Some((art_id(Position { row, column: 0 }), picture.clone()))
+            }
+            _ => None,
+        };
+        let items = band.items().iter().enumerate();
+        alone
+            .into_iter()
+            .chain(items.filter_map(move |(column, item)| {
                 Some((art_id(Position { row, column }), item.picture.clone()?))
-            })
+            }))
     });
     behind.take(1).chain(tiles).collect()
 }
@@ -365,6 +379,16 @@ pub fn html(bands: &[Band]) -> String {
                 tag(&mut out, "p", "text", text);
                 tag(&mut out, "p", "detail", detail.as_deref().unwrap_or(""));
                 out.push_str("</section>");
+            }
+            Band::Portrait { title, picture } => {
+                let _ = write!(out, r#"<aside class="band portrait" id="{id}">"#);
+                let item = Item {
+                    title: title.clone(),
+                    picture: Some(picture.clone()),
+                    ..Item::default()
+                };
+                art_html(&mut out, Position { row, column: 0 }, &item);
+                out.push_str("</aside>");
             }
         }
     }
@@ -549,7 +573,7 @@ fn card_html(out: &mut String, at: Position, shape: Shape, item: &Item) {
     let empty = Standing::default();
     let standing = item.standing.as_deref().unwrap_or(&empty);
     let subtitle = item.subtitle.as_deref().unwrap_or("");
-    if shape == Shape::Request {
+    if shape == Shape::Request || item.picture.is_some() {
         art_html(out, at, item);
     }
     out.push_str(r#"<div class="words">"#);
@@ -941,6 +965,33 @@ mod tests {
         );
         let page = Band::Hero(Hero { page: true, ..hero });
         assert!(html(&[page]).contains(r#"class="band hero page""#));
+    }
+
+    #[test]
+    fn a_portrait_and_the_best_answer_have_their_picture_and_no_focus_of_its_own() {
+        let bands = vec![
+            Band::Portrait {
+                title: "A <Film>".into(),
+                picture: seen("movie-7", "poster"),
+            },
+            Band::Part(Part::Row(Row {
+                title: String::new(),
+                note: None,
+                shape: Shape::Best,
+                items: vec![Item {
+                    picture: Some(seen("movie-8", "poster")),
+                    ..item("Another")
+                }],
+            })),
+        ];
+        assert_eq!(lengths(&bands), [0, 1]);
+        let ids: Vec<_> = pictures(&bands).into_iter().map(|(id, _)| id).collect();
+        assert_eq!(ids, ["art-0-0", "art-1-0"]);
+        let html = html(&bands);
+        assert!(html.contains(
+            r#"<aside class="band portrait" id="band-0"><div class="art" id="art-0-0" data-picture="films|movie-7|poster|480"><span class="name">A &lt;Film&gt;</span></div></aside>"#
+        ), "{html}");
+        assert!(html.contains(r#"id="art-1-0" data-picture="films|movie-8|poster|480""#));
     }
 
     #[test]

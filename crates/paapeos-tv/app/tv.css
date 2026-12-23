@@ -225,7 +225,9 @@ html.failing.sheet[data-place] #bands > .notice { max-width: 66rem; padding-top:
 .sheet .notice .text, .sheet .notice.failed .text { max-width: 60rem; font-size: 1.4rem; line-height: 2.05rem; }
 
 /* A title with only words, and what can be done with it. */
-#bands .synopsis { margin-top: 5rem; }
+#bands .synopsis { margin-top: 5rem; max-width: 62rem; }
+.portrait { position: absolute; right: 0; top: 1.5rem; width: 20rem; }
+.portrait .art { height: 30rem; margin: 0; }
 #bands .synopsis h2 { font-size: 4.3rem; line-height: 4.5rem; }
 #bands .synopsis .text { font-size: 1.35rem; color: var(--dim); }
 #bands .synopsis .detail { font-size: 1.45rem; line-height: 2.05rem; color: var(--ink); max-width: 50rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 7; overflow: hidden; }
@@ -319,6 +321,9 @@ html:not(.failing)[data-place="search"] .heading { height: 2rem; padding: 0; vis
 .best h3 { grid-area: 1 / 1; font-size: 1.8rem; line-height: 2.2rem; font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .best .meta { grid-area: 2 / 1; font-size: 1.3rem; line-height: 1.7rem; }
 .best .summary { display: none; }
+.best .art { position: absolute; left: 0; top: 0; bottom: 0; width: 5.1rem; margin: 0; border-radius: 0.7rem 0 0 0.7rem; }
+.best .art .name { display: none; }
+.best .art + .words { margin-left: 5rem; }
 .best .does { display: contents; }
 .best .open { grid-area: 1 / 2 / 4 / 3; }
 .best .open:empty { display: none; }

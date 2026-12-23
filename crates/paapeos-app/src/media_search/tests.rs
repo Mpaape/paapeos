@@ -103,6 +103,8 @@ fn found(id: u64, kind: Kind, tvdb: Option<u64>, state: Availability) -> Match {
         tmdb: Some(id),
         tvdb,
         open: None,
+        poster: id != 604,
+        picture: None,
     }
 }
 
