@@ -219,6 +219,9 @@ fn routes_over(shared: Shared) -> Router {
                 guard(state.clone(), access, kind, members, request, next)
             },
         ));
+        if kind == Kind::Page {
+            handler = handler.route_layer(middleware::from_fn(remember_page));
+        }
         if let Some(deprecation) = route.deprecated {
             handler =
                 handler.route_layer(middleware::from_fn(move |request: Request, next: Next| {
@@ -621,6 +624,18 @@ pub(crate) fn landing(state: &AppState, principal: Principal, next: &str) -> Str
         ..Caller::nobody(state.auth.mode())
     };
     home_of(state, &caller)
+}
+
+/// Keeps the page's address while it is drawn: a form on it comes back
+/// there, and what a command left to say is said on it.
+async fn remember_page(request: Request, next: Next) -> Response {
+    let asked = views::Asked::of(
+        request
+            .uri()
+            .path_and_query()
+            .map_or("/", |path| path.as_str()),
+    );
+    views::ASKED.scope(asked, next.run(request)).await
 }
 
 /// Applies one route's access rule to the caller `identify` found. A

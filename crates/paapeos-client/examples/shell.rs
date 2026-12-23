@@ -91,7 +91,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let ran = client.run_command(&command, &fields).await?;
             println!("-- answer (HTTP {}) --", ran.status);
             match ran.answer {
-                CommandAnswer::Done { target } => {
+                CommandAnswer::Done { target, .. } => {
                     // Done: show the place that shows what changed.
                     draw(&client.open(&target).await?.screen);
                 }
