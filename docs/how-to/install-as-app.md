@@ -20,7 +20,7 @@ on the phone.
 2. Open the browser menu (`⋮`) and choose **Install app** (or **Add to home
    screen**).
 3. Confirm. The paapeOS icon appears on the home screen and in the app
-   drawer; long-press it for shortcuts to modules.
+   drawer; with the shell off, long-press it for shortcuts to modules.
 
 ## iPhone and iPad (Safari)
 
@@ -31,10 +31,21 @@ on the phone.
 There is no package for them: this is the application on an iPhone and an
 iPad. The page `/get` of your server shows the same steps there.
 
+On an iPhone or iPad this is the only paapeOS application there is.
+
 ## Desktop (Chrome, Edge)
 
 Click the install icon at the right of the address bar, or **Install
 paapeOS** in the browser menu.
+
+## What is installed
+
+With the [visual shell](../adr/0027-visual-shell.md) on (`[server] shell`),
+the installed application opens on the shell, from any page you installed it
+from, and has no shortcuts. With it off it opens on the overview, and a
+long press offers the modules. Either way it is the same application: an
+installation made before the shell was turned on starts at the shell the
+next time the browser reads the manifest again.
 
 ## What the app keeps
 

@@ -1,4 +1,5 @@
-//! Authenticated discovery and submission for request managers.
+//! Authenticated discovery, submission and following of media requests, and
+//! the one search over them and the house's catalogues.
 use super::pool::person;
 use crate::auth::{Caller, Via};
 use crate::Shared;
@@ -9,8 +10,8 @@ use axum::{Extension, Json};
 use paapeos_app::{media_requests::RequestError, ActionError};
 use paapeos_core::media_requests::Selection;
 use paapeos_core::model::time;
-use paapeos_core::ports::ProviderError;
-use serde::Deserialize;
+use paapeos_core::ports::{ProviderError, ProviderResult};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 pub(super) fn error(status: StatusCode, message: &str) -> Response {
@@ -53,16 +54,55 @@ pub(crate) async fn search(
     let Some(who) = caller.principal.as_ref() else {
         return error(StatusCode::UNAUTHORIZED, "sign in first");
     };
-    match state
-        .service
-        .search_media_requests(who, device(&state, &caller).await, &search.q)
-        .await
-    {
+    searched(
+        state
+            .service
+            .search_media_requests(who, device(&state, &caller).await, &search.q)
+            .await,
+    )
+}
+
+pub(crate) async fn everywhere(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    Query(search): Query<Search>,
+) -> Response {
+    let Some(who) = caller.principal.as_ref() else {
+        return error(StatusCode::UNAUTHORIZED, "sign in first");
+    };
+    searched(
+        state
+            .service
+            .media_search(who, device(&state, &caller).await, &search.q)
+            .await,
+    )
+}
+
+/// What a search found, or why there is no answer.
+fn searched<T: Serialize>(found: ProviderResult<T>) -> Response {
+    match found {
         Ok(found) => ([(header::CACHE_CONTROL, "no-store")], Json(found)).into_response(),
         Err(ProviderError::Invalid(_)) => error(
             StatusCode::BAD_REQUEST,
             "enter a title of up to 120 characters",
         ),
+        Err(_) => error(StatusCode::FORBIDDEN, "sign in first"),
+    }
+}
+
+pub(crate) async fn followed(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    let Some(who) = caller.principal.as_ref() else {
+        return error(StatusCode::UNAUTHORIZED, "sign in first");
+    };
+    match state
+        .service
+        .media_requests_followed(who, device(&state, &caller).await)
+        .await
+    {
+        Ok(followed) => ([(header::CACHE_CONTROL, "no-store")], Json(followed)).into_response(),
         Err(_) => error(StatusCode::FORBIDDEN, "sign in first"),
     }
 }

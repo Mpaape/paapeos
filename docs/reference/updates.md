@@ -161,16 +161,35 @@ What `coverage` says about an item's vulnerabilities:
 
 | State | Means |
 |---|---|
-| `checked` | its system packages were checked (`scope: os_packages`); libraries inside applications are not read yet |
+| `checked` | what is read of it was checked: a machine's system packages (`scope: os_packages`), or an image's system packages and Python, Node and Rust libraries (`scope: os_packages_and_libraries`). Go, Java and other libraries are not read |
 | `not_checked` | the source that would check it is off |
-| `unsupported` | nothing this build reads can tell: no package database (a static image), a system OSV does not cover, or a digest it does not know |
+| `unsupported` | nothing this build reads can tell: no package database and no library it reads (a static image), a system OSV does not cover with no library beside it, or a digest it does not know |
 | `too_large` | the image is above `[updates.limits]` |
 | `failed` | checking failed, with the reason |
-| `partial` | checked, but the source had more than one scan reads (more than ten pages of one package, or 2000 advisories): what is listed is true, and there may be more |
+| `partial` | checked, but not all of it, with the reason: the source had more than one scan reads (more than ten pages of one package, or 2000 advisories), a file of the image was too large to read, its system's packages could not be read or are not covered. What is listed is true, and there may be more |
 
 Only `checked` with no advisory means "none known". What an image holds
-is kept by digest (`updates.contents/<digest>` in the state store) and read
+is kept by digest (`updates.contents/v2/<digest>` in the state store) and read
 once; it is forgotten when no item runs or could become that digest.
+
+### What is read of an image
+
+With `[updates.sources] image_contents`, the layers of the image are read,
+in order and with their whiteouts:
+
+| What | Read from | Asked of OSV as |
+|---|---|---|
+| system packages | `etc/os-release`, `var/lib/dpkg/status`, `var/lib/dpkg/status.d/*`, `lib/apk/db/installed` | the distribution |
+| Python libraries | each `*.dist-info/METADATA`, except those of Debian's own packages (`usr/lib/python3/dist-packages`), which are checked as system packages | `PyPI` |
+| Node libraries | the `package.json` of each package under `node_modules` with a name and a version; not the application's own | `npm` |
+| Rust crates | executables built with [`cargo auditable`](https://github.com/rust-secure-code/cargo-auditable): the crates of crates.io inside them | `crates.io` |
+
+Go, Java and other libraries, a Python package installed without
+`dist-info`, and a Rust program built without `cargo auditable` are not
+seen. A `METADATA` or `package.json` over 4 MiB, an executable over 256 MiB,
+a list of crates over 8 MiB, more than 100 000 libraries in the files of one
+image or more than 20 000 packages in all are left out, and the coverage is
+`partial` and says so.
 
 Systems OSV is asked about: Debian, Ubuntu, Alpine, Rocky Linux and
 AlmaLinux, by `os-release` `ID` and `VERSION_ID`.

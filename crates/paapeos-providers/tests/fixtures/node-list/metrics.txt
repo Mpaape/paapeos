@@ -1,21 +1,47 @@
+# node_exporter 1.13.1 on a machine with ext4, the first two processors only.
+# That machine has no ZFS: the pool is written from the collector's source.
+# HELP node_cpu_seconds_total Seconds the CPUs spent in each mode.
+# TYPE node_cpu_seconds_total counter
+node_cpu_seconds_total{cpu="0",mode="idle"} 21.92
+node_cpu_seconds_total{cpu="0",mode="iowait"} 4.86
+node_cpu_seconds_total{cpu="0",mode="irq"} 0
+node_cpu_seconds_total{cpu="0",mode="nice"} 0
+node_cpu_seconds_total{cpu="0",mode="softirq"} 0.3
+node_cpu_seconds_total{cpu="0",mode="steal"} 0
+node_cpu_seconds_total{cpu="0",mode="system"} 2.73
+node_cpu_seconds_total{cpu="0",mode="user"} 9.93
+node_cpu_seconds_total{cpu="1",mode="idle"} 26.13
+node_cpu_seconds_total{cpu="1",mode="iowait"} 4.56
+node_cpu_seconds_total{cpu="1",mode="irq"} 0
+node_cpu_seconds_total{cpu="1",mode="nice"} 0
+node_cpu_seconds_total{cpu="1",mode="softirq"} 0.34
+node_cpu_seconds_total{cpu="1",mode="steal"} 0
+node_cpu_seconds_total{cpu="1",mode="system"} 2.56
+node_cpu_seconds_total{cpu="1",mode="user"} 6.04
+# HELP node_filesystem_avail_bytes Filesystem space available to non-root users in bytes.
+# TYPE node_filesystem_avail_bytes gauge
+node_filesystem_avail_bytes{device="/dev/root",device_error="",fstype="ext4",mountpoint="/"} 9.1455770624e+10
+node_filesystem_avail_bytes{device="/dev/sda13",device_error="",fstype="ext4",mountpoint="/boot"} 8.82176e+08
+node_filesystem_avail_bytes{device="/dev/sda15",device_error="",fstype="vfat",mountpoint="/boot/efi"} 1.02828032e+08
+node_filesystem_avail_bytes{device="tmpfs",device_error="",fstype="tmpfs",mountpoint="/run"} 3.350556672e+09
+node_filesystem_avail_bytes{device="tmpfs",device_error="",fstype="tmpfs",mountpoint="/run/user/1001"} 1.675825152e+09
+# HELP node_filesystem_size_bytes Filesystem size in bytes.
+# TYPE node_filesystem_size_bytes gauge
+node_filesystem_size_bytes{device="/dev/root",device_error="",fstype="ext4",mountpoint="/"} 1.54993672192e+11
+node_filesystem_size_bytes{device="/dev/sda13",device_error="",fstype="ext4",mountpoint="/boot"} 1.03643136e+09
+node_filesystem_size_bytes{device="/dev/sda15",device_error="",fstype="vfat",mountpoint="/boot/efi"} 1.09395456e+08
+node_filesystem_size_bytes{device="tmpfs",device_error="",fstype="tmpfs",mountpoint="/run"} 3.351670784e+09
+node_filesystem_size_bytes{device="tmpfs",device_error="",fstype="tmpfs",mountpoint="/run/user/1001"} 1.675833344e+09
+# HELP node_memory_MemAvailable_bytes Memory information field MemAvailable_bytes.
+# TYPE node_memory_MemAvailable_bytes gauge
+node_memory_MemAvailable_bytes 1.518876672e+10
+# HELP node_memory_MemTotal_bytes Memory information field MemTotal_bytes.
+# TYPE node_memory_MemTotal_bytes gauge
+node_memory_MemTotal_bytes 1.675835392e+10
 # HELP node_uname_info Labeled system information as provided by the uname system call.
 # TYPE node_uname_info gauge
-node_uname_info{domainname="(none)",machine="x86_64",nodename="example-host",release="6.8.0",sysname="Linux",version="#1 SMP"} 1
-# TYPE node_cpu_seconds_total counter
-node_cpu_seconds_total{cpu="0",mode="idle"} 1000
-node_cpu_seconds_total{cpu="0",mode="user"} 200
-node_cpu_seconds_total{cpu="1",mode="idle"} 1000
-node_cpu_seconds_total{cpu="1",mode="system"} 100
-# TYPE node_memory_MemTotal_bytes gauge
-node_memory_MemTotal_bytes 8.589934592e+09
-node_memory_MemAvailable_bytes 6.442450944e+09
-# TYPE node_filesystem_size_bytes gauge
-node_filesystem_size_bytes{device="/dev/sda1",fstype="ext4",mountpoint="/"} 1e+11
-node_filesystem_size_bytes{device="tmpfs",fstype="tmpfs",mountpoint="/dev/shm"} 4e+09
-node_filesystem_size_bytes{device="/dev/sda2",fstype="ext4",mountpoint="/boot"} 1e+09
-node_filesystem_avail_bytes{device="/dev/sda1",fstype="ext4",mountpoint="/"} 6e+10
-node_filesystem_avail_bytes{device="tmpfs",fstype="tmpfs",mountpoint="/dev/shm"} 4e+09
-node_filesystem_avail_bytes{device="/dev/sda2",fstype="ext4",mountpoint="/boot"} 5e+08
+node_uname_info{domainname="(none)",machine="x86_64",nodename="example-host",release="7.0.0-1024-azure",sysname="Linux",version="#25-Ubuntu SMP PREEMPT Wed Dec  2 14:21:04 UTC 2026"} 1
+# HELP node_zfs_zpool_state kstat.zfs.misc.state
 # TYPE node_zfs_zpool_state gauge
 node_zfs_zpool_state{state="degraded",zpool="tank"} 1
 node_zfs_zpool_state{state="online",zpool="tank"} 0

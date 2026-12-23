@@ -129,13 +129,13 @@ mod tests {
         assert_eq!(
             seen,
             [
-                ("Mail", false, None),
-                ("Web \"main\", {eu}", true, Some(42)),
+                ("Nobody home", false, None),
+                ("Web \"main\", {eu}", true, Some(15)),
             ]
         );
         let json = serde_json::to_string(&checks).unwrap();
         assert!(
-            !json.contains("example.com") && !json.contains("hunter2"),
+            !json.contains("127.0.0.1") && !json.contains("hunter2"),
             "{json}"
         );
     }

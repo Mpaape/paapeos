@@ -744,6 +744,10 @@ impl Advisory {
     }
 }
 
+/// The `scope` of a [`Coverage::Checked`] that read a system's packages and
+/// the Python, Node and Rust libraries beside them.
+pub const SCOPE_LIBRARIES: &str = "os_packages_and_libraries";
+
 /// Whether, and how far, an item's vulnerabilities were looked at.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -752,11 +756,12 @@ pub enum Coverage {
     Checked {
         /// When.
         at: u64,
-        /// What was read: `os_packages` for a system's packages only.
+        /// What was read: `os_packages` for a system's packages only, or
+        /// [`SCOPE_LIBRARIES`].
         scope: String,
     },
-    /// Its system packages were checked, but not every advisory could be
-    /// read (the source had more than one scan reads): what is listed is
+    /// It was checked, but not all of it (a file too large to read, or a
+    /// source with more advisories than one scan reads): what is listed is
     /// true, and there may be more.
     Partial {
         /// When.
@@ -767,7 +772,7 @@ pub enum Coverage {
     /// The source that would check it is off.
     NotChecked,
     /// Nothing this build reads can tell (an image with no package database
-    /// it knows, a system its sources do not cover).
+    /// or library it knows, a system its sources do not cover).
     Unsupported {
         /// Why.
         reason: String,

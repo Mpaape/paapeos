@@ -263,6 +263,34 @@ person = "ana"
     assert_eq!(get_as(&lab, "api/v1/home", ANA_TOKEN).await.0, 200);
     assert_eq!(get_as(&lab, "api/v1/games", ANA_TOKEN).await.0, 200);
 
+    // ---- A member who opens the overview is taken home, and reads in
+    // words that a page of the lab is not theirs.
+    let browser = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let asks = |path: &str| {
+        browser
+            .get(format!("{}/{path}", lab.url()))
+            .bearer_auth(BO_TOKEN)
+            .send()
+    };
+    let root = asks("").await.unwrap();
+    assert_eq!(root.status().as_u16(), 303);
+    let to = root.headers()["location"].to_str().unwrap();
+    assert!(to.starts_with("/sections/"), "{to}");
+    assert_eq!(asks(&to[1..]).await.unwrap().status().as_u16(), 200, "{to}");
+    let refused = asks("infra").await.unwrap();
+    assert_eq!(refused.status().as_u16(), 403);
+    let refused = refused.text().await.unwrap();
+    assert!(
+        refused.contains("This page is not one of yours"),
+        "{refused}"
+    );
+    let (status, refused) = get_as(&lab, "api/v1/infra", BO_TOKEN).await;
+    assert_eq!(status, 403);
+    assert!(refused.contains("\"error\""), "{refused}");
+
     // ---- bo, another member, reaches none of it, by any route.
     let (status, theirs) = get_as(&lab, "api/v1/messages", BO_TOKEN).await;
     assert_eq!(status, 200);

@@ -446,7 +446,12 @@ pub(crate) async fn invite_make(
     let (Some(principal), Some(session), true) =
         (caller.principal.clone(), caller.session.clone(), session_ok)
     else {
-        return (StatusCode::FORBIDDEN, "this form has expired").into_response();
+        // Without its person the page has no form to try again with.
+        let back = format!(
+            "{INVITE_PATH}?for={}",
+            crate::percent_encode(form.person.trim())
+        );
+        return crate::controllers::pages::expired(&state, &caller, &headers, &back);
     };
     let cx = state.ctx(&headers, &caller, None);
     let problem = |status, key| invite_view(&cx, status, &InviteView::Problem(key));
@@ -619,7 +624,8 @@ pub(crate) async fn enrol_redeem(
         .await
     {
         Ok(Collected::Cookie(cookie)) => {
-            with_cookie(Redirect::to("/").into_response(), &cookie.header())
+            let to = home_of_cookie(&state, &cookie).await;
+            with_cookie(Redirect::to(&to).into_response(), &cookie.header())
         }
         Err(DeviceLoginError::Refused(DeviceError::NotFound)) | Ok(_) => {
             enrol_page(&state, &cx, StatusCode::GONE, &EnrolView::Gone)
@@ -677,6 +683,14 @@ pub(crate) async fn enrol_app(
         }
         Some(_) => refused(),
         None => enrol_page(&state, &cx, StatusCode::TOO_MANY_REQUESTS, &EnrolView::Busy),
+    }
+}
+
+/// The home of whoever a browser session just opened belongs to.
+async fn home_of_cookie(state: &Shared, cookie: &SessionCookie) -> String {
+    match state.auth.resume(&cookie.value, time::now_unix()).await {
+        Some(session) => crate::landing(state, session.principal, "/"),
+        None => "/".to_string(),
     }
 }
 
@@ -962,7 +976,8 @@ pub(crate) async fn waiting_page(
             if let (Via::Session, Some(old)) = (caller.via, &caller.session) {
                 state.auth.end_session(old).await;
             }
-            let response = with_cookie(Redirect::to("/").into_response(), &session.header());
+            let to = home_of_cookie(&state, &session).await;
+            let response = with_cookie(Redirect::to(&to).into_response(), &session.header());
             with_cookie(response, &SessionCookie::clear_device_login())
         }
         Ok(Collected::Waiting { expires_at }) => {
@@ -1206,10 +1221,10 @@ pub(crate) async fn decide(
         caller.via == Via::Session && same_origin(&headers) && caller.csrf_matches(&form.csrf);
     let (Some(principal), Some(session)) = (caller.principal.clone(), caller.session.clone())
     else {
-        return (StatusCode::FORBIDDEN, "this form has expired").into_response();
+        return crate::controllers::pages::expired(&state, &caller, &headers, "/device");
     };
     if !session_ok {
-        return (StatusCode::FORBIDDEN, "this form has expired").into_response();
+        return crate::controllers::pages::expired(&state, &caller, &headers, "/device");
     }
     let remember = form.remember.is_some();
     let decision = match (form.decision.as_str(), form.role.as_str()) {
