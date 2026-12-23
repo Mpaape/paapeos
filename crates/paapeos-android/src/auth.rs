@@ -382,11 +382,13 @@ mod tests {
             .route("/api/v1/sessions", get(move || async move { Json(list) }))
             .route(
                 "/api/v1/sessions/{id}",
-                delete(move |Path(id): Path<String>, headers: HeaderMap| async move {
-                    let said = headers["authorization"].to_str().unwrap().to_owned();
-                    seen.lock().unwrap().push((id, said));
-                    Json(serde_json::json!({}))
-                }),
+                delete(
+                    move |Path(id): Path<String>, headers: HeaderMap| async move {
+                        let said = headers["authorization"].to_str().unwrap().to_owned();
+                        seen.lock().unwrap().push((id, said));
+                        Json(serde_json::json!({}))
+                    },
+                ),
             );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let server = format!("http://{}/", listener.local_addr().unwrap());

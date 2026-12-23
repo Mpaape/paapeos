@@ -28,7 +28,8 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 /// Whether `path`, a path and query of the server, is one of its downloads:
 /// the content of a file asked with `download=1` (without it the same address
 /// shows the file), a file a task left, a program kept for the house's
-/// devices.
+/// devices, the house's certificate, the drawing of its topology. No engine
+/// says beforehand that an answer is an attachment, so they are named here.
 ///
 /// # Examples
 ///
@@ -41,17 +42,24 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 #[must_use]
 pub fn is_download(path: &str) -> bool {
     let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let asked = |name: &str| {
+        query
+            .split('&')
+            .any(|pair| matches!(pair.split_once('='), Some((n, "1" | "true")) if n == name))
+    };
     let Some(rest) = path.strip_prefix("/api/v1/") else {
-        return false;
+        return match path {
+            "/trust/house.crt" | "/trust/house.mobileconfig" => true,
+            "/infra/topology" => asked("svg"),
+            _ => false,
+        };
     };
     let parts: Vec<&str> = rest.split('/').collect();
     if parts.iter().any(|part| part.is_empty()) {
         return false;
     }
     match parts[..] {
-        ["files", _, "content"] => query
-            .split('&')
-            .any(|pair| matches!(pair, "download=1" | "download=true")),
+        ["files", _, "content"] => asked("download"),
         ["tasks", _, "artifacts", _, _, ..] | ["updates", "programs", _, "files", _] => true,
         _ => false,
     }
@@ -89,7 +97,12 @@ fn name_said(disposition: &str) -> Option<String> {
     let value = &disposition[lowered.find("filename=")? + "filename=".len()..];
     Some(match value.strip_prefix('"') {
         Some(quoted) => quoted.split('"').next().unwrap_or_default().to_string(),
-        None => value.split(';').next().unwrap_or_default().trim().to_string(),
+        None => value
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
     })
 }
 

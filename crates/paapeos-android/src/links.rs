@@ -435,7 +435,8 @@ mod tests {
         let download = format!("{film}&download=1");
         let kept = "/api/v1/tasks/4/artifacts/1/report.pdf";
         for origin in [SERVER, LOCAL] {
-            let at = |path: &str| in_shell(&format!("{}{path}", origin.trim_end_matches('/')), None);
+            let at =
+                |path: &str| in_shell(&format!("{}{path}", origin.trim_end_matches('/')), None);
             assert_eq!(at(SIGN_OUT), Step::SignOut);
             assert_eq!(at(CHANGE_SERVER), Step::ChangeServer);
             assert_eq!(at(&download), Step::Download(download.clone()));

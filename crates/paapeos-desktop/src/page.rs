@@ -364,14 +364,17 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
 /// thing to do.
 fn button(kind: &str, plain: bool, text: &str) -> String {
     let class = if plain { " class=\"plain\"" } else { "" };
-    format!("<button{class} data-send=\"{kind}\">{}</button> ", escape(text))
+    format!(
+        "<button{class} data-send=\"{kind}\">{}</button> ",
+        escape(text)
+    )
 }
 
 /// What the page that asks whether to sign the device out shows, on a desktop
 /// and on a phone. `doing` is once it was confirmed.
 #[must_use]
 pub fn sign_out(doing: bool, i18n: &I18n, lang: Lang) -> String {
-    let t = |key: &str| i18n.t(lang, key);
+    let t = |key: &'static str| i18n.t(lang, key);
     if doing {
         return format!(
             "<p class=\"quiet\">{}</p>",
@@ -390,7 +393,7 @@ pub fn sign_out(doing: bool, i18n: &I18n, lang: Lang) -> String {
 /// What the page of a download shows, on a desktop and on a phone.
 #[must_use]
 pub fn download(name: &str, state: &Download, i18n: &I18n, lang: Lang) -> String {
-    let t = |key: &str| i18n.t(lang, key);
+    let t = |key: &'static str| i18n.t(lang, key);
     let said = |key: &str| escape(&t(key).replace("{name}", name));
     let problem = |text: &str| {
         let text = escape(text);

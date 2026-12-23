@@ -214,10 +214,7 @@ mod tests {
             }
         }
         for address in ["https://example.org/", "https://example.org/watch/abc"] {
-            assert!(
-                matches!(handed([address]), Handed::Address(_)),
-                "{address}"
-            );
+            assert!(matches!(handed([address]), Handed::Address(_)), "{address}");
         }
         for other in [
             // As Android hands over text that is no address.

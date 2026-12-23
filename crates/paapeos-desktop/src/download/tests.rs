@@ -14,6 +14,9 @@ fn only_the_servers_downloads_are_downloads() {
         "/api/v1/tasks/42/artifacts/1/report.pdf",
         "/api/v1/tasks/42/artifacts/1/out/report.pdf",
         "/api/v1/updates/programs/android/files/android-arm64",
+        "/trust/house.crt",
+        "/trust/house.mobileconfig",
+        "/infra/topology?svg=true&view=network",
     ] {
         assert!(is_download(path), "{path}");
     }
@@ -28,6 +31,8 @@ fn only_the_servers_downloads_are_downloads() {
         "/api/v1/tasks/42/artifacts/1",
         "/api/v1/tasks/42/artifacts/1/",
         "/api/v1/updates/programs/android",
+        "/trust",
+        "/infra/topology?view=network",
         "/shell",
         "/",
         "",
@@ -239,10 +244,17 @@ async fn a_download_that_does_not_end_leaves_nothing() {
 
     // Cancelled by the person as soon as something arrives.
     let stop = cancel.clone();
-    let failed = fetch(&client, "/stalled", &to.0, None, &cancel, move |done, of| {
-        assert_eq!((done, of), (5, Some(1_000_000)));
-        stop.cancel();
-    })
+    let failed = fetch(
+        &client,
+        "/stalled",
+        &to.0,
+        None,
+        &cancel,
+        move |done, of| {
+            assert_eq!((done, of), (5, Some(1_000_000)));
+            stop.cancel();
+        },
+    )
     .await;
     assert_eq!(failed, Err(Failure::Cancelled));
     assert!(to.files().is_empty(), "{:?}", to.files());
