@@ -1,0 +1,300 @@
+//! What an app may ask for from its own screens: one of the actions its
+//! manifest declares, with arguments that match their declaration. The core
+//! reads an app's screen with this, and `paapeos app check` tells an author
+//! what the core would drop with the same answer (ADR 65).
+
+use super::{ActionDeclaration, LocalId, Manifest, ParamKind};
+use crate::presentation::ui::Command;
+use crate::sections::is_hidden_format;
+use serde_json::{Map, Value};
+use std::fmt;
+
+/// The catalog id of the action `action` of the app `app`.
+#[must_use]
+pub fn app_action_id(app: &str, action: &str) -> String {
+    format!("app.{app}.{action}")
+}
+
+/// Which parameters are given: all of them, or only those a screen fixes,
+/// while a form's fields bring the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Given {
+    /// A required one that is missing is a problem.
+    All,
+    /// A required one may still be missing.
+    Fixed,
+}
+
+/// What is wrong with an action's parameters; each names the parameter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParamProblem {
+    /// The action declares no such parameter.
+    Undeclared(String),
+    /// It is required and was not given.
+    Missing(String),
+    /// Its value is not of its type or not within its bounds.
+    NotValid(String),
+}
+
+impl ParamProblem {
+    /// The parameter's name, as it was sent.
+    #[must_use]
+    pub fn param(&self) -> &str {
+        match self {
+            ParamProblem::Undeclared(name)
+            | ParamProblem::Missing(name)
+            | ParamProblem::NotValid(name) => name,
+        }
+    }
+}
+
+impl fmt::Display for ParamProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ParamProblem::Undeclared(name) => {
+                write!(f, "the action has no parameter \"{name}\"")
+            }
+            ParamProblem::Missing(name) => write!(f, "{name} is required"),
+            ParamProblem::NotValid(name) => {
+                write!(f, "{name} is not a valid value for its type")
+            }
+        }
+    }
+}
+
+/// Why a command on an app's screen is not one of the app's own actions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotOwnCall {
+    /// It does not call an action of the catalog.
+    NotACall,
+    /// It names something that is not an action of this manifest: a native
+    /// action, another app's, or one that was never declared.
+    Undeclared(String),
+    /// Its arguments do not match their declaration.
+    Param(ParamProblem),
+    /// This argument holds a character a person cannot see.
+    Unseen(String),
+}
+
+impl fmt::Display for NotOwnCall {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NotOwnCall::NotACall => {
+                f.write_str("it is not a call of an action: an app may only name its own")
+            }
+            NotOwnCall::Undeclared(id) => {
+                write!(f, "\"{id}\" is not an action this manifest declares")
+            }
+            NotOwnCall::Param(problem) => problem.fmt(f),
+            NotOwnCall::Unseen(name) => {
+                write!(f, "{name} holds a character that cannot be seen")
+            }
+        }
+    }
+}
+
+impl ActionDeclaration {
+    /// `given`, checked against the declaration: no name it does not
+    /// declare, each value of its type and within its bounds and, for
+    /// [`Given::All`], every required one. A `null` is one not given.
+    ///
+    /// # Errors
+    ///
+    /// The first [`ParamProblem`].
+    pub fn check_params(
+        &self,
+        mut given: Map<String, Value>,
+        which: Given,
+    ) -> Result<Map<String, Value>, ParamProblem> {
+        if let Some(unknown) = given
+            .keys()
+            .find(|name| !self.params.iter().any(|p| p.name.as_str() == **name))
+        {
+            return Err(ParamProblem::Undeclared(unknown.clone()));
+        }
+        let mut checked = Map::new();
+        for param in &self.params {
+            let name = param.name.as_str();
+            let Some(value) = given.remove(name).filter(|value| !value.is_null()) else {
+                if param.required && which == Given::All {
+                    return Err(ParamProblem::Missing(name.to_string()));
+                }
+                continue;
+            };
+            let valid = match param.kind {
+                ParamKind::String => value.as_str().is_some_and(|text| {
+                    text.chars().count() <= param.max_length() as usize
+                        && !text.chars().any(char::is_control)
+                }),
+                ParamKind::Integer => value.as_i64().is_some_and(|number| {
+                    param.minimum.is_none_or(|min| number >= min)
+                        && param.maximum.is_none_or(|max| number <= max)
+                }),
+                ParamKind::Boolean => value.is_boolean(),
+                ParamKind::Choice => value
+                    .as_str()
+                    .is_some_and(|text| param.choices.iter().any(|c| c.as_str() == text)),
+                // An installed manifest never has one: validation refuses it.
+                ParamKind::Object | ParamKind::Unknown => false,
+            };
+            if !valid {
+                return Err(ParamProblem::NotValid(name.to_string()));
+            }
+            checked.insert(name.to_string(), value);
+        }
+        Ok(checked)
+    }
+
+    /// Whether it runs without a question: an action for members about the
+    /// caller's own data, not dangerous, whose [`undo`](Self::undo) `granted`
+    /// says was granted too.
+    #[must_use]
+    pub fn at_one_tap(&self, granted: impl Fn(&LocalId) -> bool) -> bool {
+        self.for_members()
+            && self.personal
+            && !self.danger
+            && self.undo.as_ref().is_some_and(granted)
+    }
+}
+
+impl Manifest {
+    /// The action of this manifest that `command` calls, and its arguments
+    /// as declared. Who may run it is for the core to say, and so are the
+    /// words of a button: nothing else of the command is read.
+    ///
+    /// # Errors
+    ///
+    /// [`NotOwnCall`]: the core drops such a command.
+    pub fn own_call(
+        &self,
+        command: &Command,
+        which: Given,
+    ) -> Result<(&ActionDeclaration, Map<String, Value>), NotOwnCall> {
+        let Command::Call {
+            action, arguments, ..
+        } = command
+        else {
+            return Err(NotOwnCall::NotACall);
+        };
+        let app = self.app.id.as_str();
+        let declared = self
+            .actions
+            .iter()
+            .find(|declared| *action == app_action_id(app, declared.id.as_str()))
+            .ok_or_else(|| NotOwnCall::Undeclared(action.clone()))?;
+        let arguments = declared
+            .check_params(arguments.clone(), which)
+            .map_err(NotOwnCall::Param)?;
+        // Changing the value could make it name another thing.
+        if let Some((name, _)) = arguments.iter().find(|(_, value)| {
+            value
+                .as_str()
+                .is_some_and(|text| text.chars().any(is_hidden_format))
+        }) {
+            return Err(NotOwnCall::Unseen(name.clone()));
+        }
+        Ok((declared, arguments))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn manifest() -> Manifest {
+        Manifest::from_toml(include_str!("manifest/fixtures/http.toml")).unwrap()
+    }
+
+    fn call(id: &str, arguments: Value) -> Command {
+        serde_json::from_value(json!({ "action": "call", "id": id, "arguments": arguments }))
+            .unwrap()
+    }
+
+    #[test]
+    fn only_a_declared_action_of_the_same_app_is_its_own() {
+        let manifest = manifest();
+        let own = |command: &Command| {
+            manifest
+                .own_call(command, Given::All)
+                .map(|(declared, arguments)| (declared.id.to_string(), arguments))
+        };
+        let paid = own(&call(
+            "app.personal-finance.mark_paid",
+            json!({ "bill": "power" }),
+        ))
+        .unwrap();
+        assert_eq!(paid.0, "mark_paid");
+        assert_eq!(Value::Object(paid.1), json!({ "bill": "power" }));
+        for id in [
+            "app.other.mark_paid",
+            "app.personal-finance.fly",
+            "app.personal-finance.mark_paid.x",
+            "app.personal-finance.",
+            "mark_paid",
+            "restart_workload",
+            "",
+        ] {
+            assert_eq!(
+                own(&call(id, json!({ "bill": "power" }))),
+                Err(NotOwnCall::Undeclared(id.into()))
+            );
+        }
+        assert_eq!(own(&Command::SubmitTask), Err(NotOwnCall::NotACall));
+        assert_eq!(own(&Command::Unknown), Err(NotOwnCall::NotACall));
+    }
+
+    #[test]
+    fn arguments_match_their_declaration_or_the_call_is_dropped() {
+        let manifest = manifest();
+        let problem = |action: &str, arguments: Value, which| {
+            manifest
+                .own_call(
+                    &call(&format!("app.personal-finance.{action}"), arguments),
+                    which,
+                )
+                .unwrap_err()
+        };
+        let missing = NotOwnCall::Param(ParamProblem::Missing("bill".into()));
+        let not_valid = |name: &str| NotOwnCall::Param(ParamProblem::NotValid(name.into()));
+        assert_eq!(problem("mark_paid", json!({}), Given::All), missing);
+        assert_eq!(
+            problem("mark_paid", json!({ "bill": null }), Given::All),
+            missing
+        );
+        for bad in [
+            json!("x".repeat(65)),
+            json!("a\nb"),
+            json!(3),
+            json!(["power"]),
+            json!({ "id": "power" }),
+        ] {
+            for which in [Given::All, Given::Fixed] {
+                assert_eq!(
+                    problem("mark_paid", json!({ "bill": bad }), which),
+                    not_valid("bill")
+                );
+            }
+        }
+        assert_eq!(
+            problem("archive", json!({ "month": "next" }), Given::All),
+            not_valid("month")
+        );
+        assert_eq!(
+            problem(
+                "mark_paid",
+                json!({ "bill": "a", "force": true }),
+                Given::All
+            ),
+            NotOwnCall::Param(ParamProblem::Undeclared("force".into()))
+        );
+        assert_eq!(
+            problem("mark_paid", json!({ "bill": "a\u{202E}b" }), Given::All),
+            NotOwnCall::Unseen("bill".into())
+        );
+        // A form's fields bring the rest.
+        let some = call("app.personal-finance.archive", json!({ "note": "n" }));
+        assert!(manifest.own_call(&some, Given::All).is_err());
+        assert!(manifest.own_call(&some, Given::Fixed).is_ok());
+    }
+}

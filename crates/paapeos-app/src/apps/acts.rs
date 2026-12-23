@@ -117,11 +117,7 @@ impl Question<'_> {
 /// say so in `grants`.
 #[must_use]
 pub fn asks<'a>(declared: &'a ActionDeclaration, grants: &Grants) -> Option<Question<'a>> {
-    let taken_back = declared
-        .undo
-        .as_ref()
-        .is_some_and(|undo| grants.may_run(undo.as_str()));
-    if declared.for_members() && declared.personal && taken_back && !declared.danger {
+    if declared.at_one_tap(|undo| grants.may_run(undo.as_str())) {
         return None;
     }
     Some(if declared.confirm.is_empty() {
