@@ -28,6 +28,7 @@ pub mod kavita;
 pub mod kubernetes;
 pub mod kubernetes_jobs;
 pub mod legacy;
+pub mod libvirt;
 pub mod matrix;
 pub mod miniflux;
 pub mod models;
