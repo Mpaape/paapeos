@@ -28,8 +28,9 @@ fills them. A module shows data only when a provider supplies it.
 ## Media: "What can we watch, and what is playing?"
 
 - **Shows:** each library of the media server with how many titles it holds, and what is playing right now, for whom and on which player; download queues and speeds; what the media managers are missing; requests waiting for approval.
-- **Needs** a token the server accepts, kept in a file. paapeOS reads libraries and sessions with it and nothing else.
-- **Does not** play, transcode or control playback yet.
+- **Films and series**, for whoever may browse a media server, members included: a place of its own that opens with what that person was watching, then a row for each shelf and library with its pictures; a library a page at a time; a series with its seasons and episodes, how far each was watched and which comes next. It is on the home of the shell and in the navigation of the pages, and draws the same on a phone, a computer and in the applications ([ADR 64](../adr/0064-films-and-series-in-the-browser.md)).
+- **Needs** a token the server accepts, kept in a file. No page and no answer holds it, nor the address of the server: pictures are served by paapeOS.
+- **Does not** play in a browser, nor transcode anywhere. A television or a phone of the house plays in the media server's own application ([ADR 62](../adr/0062-the-house-around-the-players.md)).
 
 ## Code: "Where are my repositories?"
 

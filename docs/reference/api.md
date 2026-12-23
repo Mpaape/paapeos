@@ -200,7 +200,9 @@ for the people `[home] people` names), their own messages, study decks and
 photos (`/api/v1/messages...`, `/api/v1/study...`,
 `/api/v1/studio/photos...`), the places of a conversation and a deck
 (`GET /messages/{inbox}/thread`, `GET /study/decks/{deck}` and
-`.../review`), and the routes that press a screen's buttons
+`.../review`), the pages of films and series (`GET /media/titles`,
+`GET /media/titles/{source}/{library}` and `GET /media/title/{source}/{item}`,
+over the sources of their view), and the routes that press a screen's buttons
 (`POST /actions/command`, `POST /api/v1/actions/{id}`,
 `GET /api/v1/operations/{id}`). Whose things each shows is decided in its
 use case: a person's own, never anyone else's. And what a rule of access
@@ -245,6 +247,9 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/trust/house.crt` | page | public | The house's authority certificate (PEM); 404 when none is known |
 | `GET` | `/trust/house.mobileconfig` | page | public | A configuration profile with the house's authority, for iPhone, iPad and Mac |
 | `GET` | `/network/filters/{id}` | page | read | One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators |
+| `GET` | `/media/titles` | page | read | Films and series: what the caller was watching, then a row for each library (ADR 64) |
+| `GET` | `/media/titles/{source}/{library}` | page | read | The films or series of one library, a page at a time (offset=) |
+| `GET` | `/media/title/{source}/{item}` | page | read | One film, series, season or episode |
 | `GET` | `/projects` | page | read | Projects: one sentence, what waits for the owner, one line per project (ADR 37) |
 | `GET` | `/projects/{service}/{owner}/{name}` | page | read | One project: what waits, its roadmap, what is in progress and to do, pull requests with their checks, releases |
 | `GET` | `/updates` | page | read | Updates: one sentence, what is available, everything installed and whether it was checked |

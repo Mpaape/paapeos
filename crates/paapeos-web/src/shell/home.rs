@@ -36,6 +36,8 @@ pub(crate) enum Open {
     Settings,
     /// The lab's topology, in a window.
     Topology,
+    /// Films and series, in a window.
+    Titles,
     /// Nothing: a service or a link known by its name and state alone, with
     /// no address to open (ADR 49).
     Nothing,
@@ -124,6 +126,9 @@ pub(crate) struct Sources<'a> {
     pub installed: &'a [InstalledApp],
     /// The translated name of the infrastructure map.
     pub topology_name: &'a str,
+    /// The translated name of films and series, for whoever has some to open
+    /// (ADR 64).
+    pub titles_name: Option<&'a str>,
     /// The names of the shell's own apps: Services and Settings.
     pub own_names: (&'a str, &'a str),
     /// Who looks (ADR 22): sections and installed apps outside their
@@ -182,6 +187,12 @@ fn words_of(module: Module) -> Vec<String> {
         _ => "",
     };
     vec![module.slug().to_string(), more.to_string()]
+}
+
+/// What else a person may call films and series, in the languages of the
+/// interface. Never shown.
+fn words_of_titles() -> Vec<String> {
+    vec!["watch film movie series episode ver pelicula serie episodio assistir filme".into()]
 }
 
 /// The section a category the owner wrote means: by id, or by its name in
@@ -274,6 +285,19 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             name,
             icon: section.icon.as_str().to_string(),
             items: Vec::new(),
+        });
+    }
+    if let Some(name) = src.titles_name {
+        items.push(Item {
+            key: "sys:titles".into(),
+            name: name.to_owned(),
+            icon: icons::Icon::Glyph("media".into()),
+            // A member who is not shown the media section finds it among
+            // all apps and in the search.
+            section: group_of_module(src.sections, Module::Media).filter(|id| shown(id)),
+            health: None,
+            open: Open::Titles,
+            words: words_of_titles(),
         });
     }
     // The services of the registry: the real apps, with their logos. A
@@ -522,6 +546,7 @@ mod tests {
                 apps,
                 installed: &[],
                 topology_name: "Topologia do lab",
+                titles_name: None,
                 own_names: ("Serviços", "Ajustes"),
                 caller: None,
             },
@@ -663,6 +688,7 @@ mod tests {
                 apps: &apps,
                 installed: &[],
                 topology_name: "Topology",
+                titles_name: Some("Films and series"),
                 own_names: ("Services", "Settings"),
                 caller: Some(&kid),
             },

@@ -290,6 +290,18 @@ fn poster(card: &Card) -> Html {
 }
 
 fn panel(cx: &Ctx, card: &Card) -> Html {
+    panel_with(card, |item| meter(cx, &item.label, item.percent))
+}
+
+/// A title that is watched (ADR 64): a panel whose bars say how far it was,
+/// which is never too full.
+fn watched(card: &Card) -> Html {
+    panel_with(card, |item| {
+        crate::views::progress(&item.label, item.percent)
+    })
+}
+
+fn panel_with(card: &Card, bar: impl Fn(&paapeos_core::presentation::ui::Meter) -> Html) -> Html {
     html! {
         article class="card" {
             @if let Some(image) = card.own_image() { img class="card-art" src=(image) alt="" loading="lazy" decoding="async"; }
@@ -307,7 +319,7 @@ fn panel(cx: &Ctx, card: &Card) -> Html {
             @for line in &card.lines { p { (line) } }
             @if !card.meters.is_empty() {
                 div class="meters" {
-                    @for item in &card.meters { (meter(cx, &item.label, item.percent)) }
+                    @for item in &card.meters { (bar(item)) }
                 }
             }
             @if let Some(footer) = &card.footer { p class="card-foot" { (footer) } }
@@ -451,12 +463,20 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
         } => html! {
             section class="shelf" {
                 (heading(title))
-                div class=(match style { CardStyle::Poster => "posters", CardStyle::Alert => "alerts", _ => "grid" }) {
+                div class=(match style {
+                    CardStyle::Poster => "posters",
+                    CardStyle::Alert => "alerts",
+                    CardStyle::Feature => "feature",
+                    CardStyle::Shelf => "posters slide",
+                    CardStyle::Still => "grid slide",
+                    _ => "grid",
+                }) {
                     @for item in cards {
                         @match style {
-                            CardStyle::Poster => { (poster(item)) },
+                            CardStyle::Poster | CardStyle::Shelf => { (poster(item)) },
                             CardStyle::Panel => { (panel(cx, item)) },
                             CardStyle::Alert => { (alert(item)) },
+                            CardStyle::Feature | CardStyle::Still => { (watched(item)) },
                             _ => { (panel(cx, item)) },
                         }
                     }
@@ -732,6 +752,7 @@ mod tests {
             active: None,
             caller: &caller,
             sections: &sections,
+            titles: false,
         };
         run(&cx)
     }

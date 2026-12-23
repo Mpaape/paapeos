@@ -94,7 +94,12 @@ pub enum LineAction {
 pub fn opens(target: &Target) -> bool {
     matches!(
         target,
-        Target::Conversation { .. } | Target::StudyDeck { .. } | Target::StudyReview { .. }
+        Target::Conversation { .. }
+            | Target::StudyDeck { .. }
+            | Target::StudyReview { .. }
+            | Target::MediaHome
+            | Target::MediaLibrary { .. }
+            | Target::MediaTitle { .. }
     )
 }
 
@@ -520,7 +525,7 @@ pub fn blocks(blocks: &[Block]) -> Vec<Line> {
             } => {
                 heading(title, &mut out);
                 for (index, item) in cards.iter().enumerate() {
-                    if index > 0 && *style != CardStyle::Poster {
+                    if index > 0 && !matches!(style, CardStyle::Poster | CardStyle::Shelf) {
                         out.push(Line::blank());
                     }
                     card(item, *style, &mut out);

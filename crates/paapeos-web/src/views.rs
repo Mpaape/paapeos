@@ -49,6 +49,8 @@ pub struct Ctx<'a> {
     pub caller: &'a Caller,
     /// The sections of the navigation, in order.
     pub sections: &'a SectionCatalog,
+    /// Whether the reader has films and series to open (ADR 64).
+    pub titles: bool,
 }
 
 impl Ctx<'_> {
@@ -176,6 +178,21 @@ fn section_link(cx: &Ctx, section: &SectionDeclaration) -> Html {
     }
 }
 
+/// The way to films and series, for whoever browses them: a member, too,
+/// who is not shown the media module.
+fn titles_link(cx: &Ctx) -> Html {
+    html! {
+        @if cx.titles {
+            li {
+                a class="nav-link" href="/media/titles" {
+                    (icon("play"))
+                    span { (cx.t("titles.title")) }
+                }
+            }
+        }
+    }
+}
+
 fn brand(cx: &Ctx) -> Html {
     html! {
         a class="brand" href="/" {
@@ -246,6 +263,7 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
                 (brand(cx))
                 ul class="nav-list" {
                     @for section in &cx.sections.shown_to(cx.caller.principal.as_ref()) { li { (section_link(cx, section)) } }
+                    (titles_link(cx))
                 }
                 div class="rail-foot" {
                     (preferences(cx, true))
@@ -294,6 +312,7 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
                                         li { (section_link(cx, section)) }
                                     }
                                 }
+                                (titles_link(cx))
                             }
                             (preferences(cx, true))
                             (account(cx))
@@ -1367,6 +1386,22 @@ pub(crate) fn meter(cx: &Ctx, label: &str, percent: Option<f64>) -> Html {
                 }
             }
             @if let Some(value) = percent { (bar(value)) }
+        }
+    }
+}
+
+/// How much of something was done, with its label: a bar of one colour,
+/// since the end is no alarm.
+pub(crate) fn progress(label: &str, percent: Option<f64>) -> Html {
+    let width = format!("{:.1}", percent.unwrap_or(0.0).clamp(0.0, 100.0));
+    html! {
+        div class="meter" {
+            div class="meter-head" { span { (label) } }
+            svg class="bar" viewBox="0 0 100 8" preserveAspectRatio="none"
+                aria-hidden="true" focusable="false" {
+                rect class="track" width="100" height="8" {}
+                rect class="fill" width=(width) height="8" {}
+            }
         }
     }
 }
