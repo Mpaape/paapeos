@@ -1645,6 +1645,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn asking_whether_an_invitation_is_live_spends_and_records_nothing() {
+        let Lab { logins, audit } = lab();
+        let person = NewInvitation {
+            role: Role::Member,
+            person: Some(InvitedPerson {
+                name: "ana".into(),
+                generation: 3,
+                identity_generation: 3,
+            }),
+            ..invitation("p1", 2)
+        };
+        logins
+            .invite(&issuer(), invitation("i1", 1), 1)
+            .await
+            .unwrap();
+        logins
+            .invite(&approver(Role::Operator), person, 1)
+            .await
+            .unwrap();
+        let before = actions(&audit).await;
+        let ana = |name: &str| (name == "ana").then_some((Role::Member, 3));
+        for _ in 0..2 {
+            assert!(logins.invited(&digest(1), &|_| None, 2).await);
+            assert!(logins.invited(&digest(2), &ana, REQUEST_TTL).await);
+        }
+        assert!(!logins.invited(&digest(9), &ana, 2).await, "unknown");
+        assert!(
+            !logins.invited(&digest(1), &ana, 1 + REQUEST_TTL).await,
+            "expired"
+        );
+        for changed in [None, Some((Role::Viewer, 3)), Some((Role::Member, 4))] {
+            assert!(!logins.invited(&digest(2), &move |_| changed, 2).await);
+        }
+        assert_eq!(actions(&audit).await, before);
+        logins
+            .redeem(&digest(1), &browser(), &alone(), 3)
+            .await
+            .unwrap();
+        assert!(!logins.invited(&digest(1), &ana, 3).await, "spent");
+
+        for _ in 0..10 {
+            assert!(logins.may_ask_for_application("192.0.2.20"));
+        }
+        assert!(!logins.may_ask_for_application("192.0.2.20"));
+        assert!(logins.may_ask_for_application("192.0.2.21"));
+    }
+
+    #[tokio::test]
     async fn an_invitation_records_which_it_was_and_who_redeemed_it() {
         let Lab { logins, audit } = lab();
         logins

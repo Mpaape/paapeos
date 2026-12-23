@@ -414,6 +414,15 @@ async fn what_a_member_reaches_is_cut_to_their_audience() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+    // The applications, and trusting the device, are for everybody.
+    for (kind, title) in [
+        ("programs", "Get the applications"),
+        ("trust", "Trust this device"),
+    ] {
+        let place = Some(json!({ "kind": kind }));
+        let (status, screen) = call(&lab, "POST", "/api/v1/ui/open", MEMBER, place).await;
+        assert_eq!((status, &screen["title"]), (StatusCode::OK, &json!(title)));
+    }
     // A command is carried out for an operator only; a member's is refused.
     let (status, _) = call(
         &lab,

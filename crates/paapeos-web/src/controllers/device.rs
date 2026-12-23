@@ -1327,6 +1327,66 @@ mod tests {
     }
 
     #[test]
+    fn a_browser_says_what_it_runs_on() {
+        const SAFARI: &str = "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1";
+        const CHROME: &str = "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0";
+        for (agent, expected) in [
+            (
+                format!("Mozilla/5.0 (Linux; Android 10; K) {CHROME} Mobile Safari/537.36"),
+                Some(Reader::Android),
+            ),
+            (
+                "Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0".into(),
+                Some(Reader::Android),
+            ),
+            (
+                format!("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) {SAFARI} Mobile/15E148 Safari/604.1"),
+                Some(Reader::IPhone),
+            ),
+            (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1".into(),
+                Some(Reader::IPhone),
+            ),
+            (
+                format!("Mozilla/5.0 (iPad; CPU OS 12_5 like Mac OS X) {SAFARI} Mobile/15E148 Safari/604.1"),
+                Some(Reader::IPad),
+            ),
+            // A Mac, and an iPad since iPadOS 13: the same words.
+            (
+                format!("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) {SAFARI} Safari/605.1.15"),
+                Some(Reader::Mac),
+            ),
+            (
+                format!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) {CHROME} Safari/537.36"),
+                Some(Reader::Windows),
+            ),
+            (
+                "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0".into(),
+                Some(Reader::Linux),
+            ),
+            (
+                format!("Mozilla/5.0 (X11; Linux aarch64) {CHROME} Safari/537.36"),
+                Some(Reader::LinuxArm),
+            ),
+            (
+                format!("Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) {CHROME} Safari/537.36"),
+                None,
+            ),
+            (
+                "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36".into(),
+                None,
+            ),
+            ("curl/8.5.0".into(), None),
+            (String::new(), None),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::USER_AGENT, agent.parse().unwrap());
+            assert_eq!(reader(&headers), expected, "{agent}");
+        }
+        assert_eq!(reader(&HeaderMap::new()), None);
+    }
+
+    #[test]
     fn only_trusted_proxies_say_where_a_client_is() {
         let proxy: IpAddr = "192.0.2.1".parse().unwrap();
         let headers = |values: &[&str]| {
