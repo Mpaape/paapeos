@@ -1004,7 +1004,11 @@ pub(crate) fn artifact_cell(task: TaskId, file: &ArtifactInfo, text: String) -> 
     if !file.complete() {
         return Cell::text(text);
     }
-    let name: Vec<String> = file.name.split('/').map(path_part).collect();
+    let name: Vec<String> = file
+        .name
+        .split('/')
+        .map(super::files::query_value)
+        .collect();
     Cell::Link {
         text,
         url: format!(
@@ -1013,19 +1017,6 @@ pub(crate) fn artifact_cell(task: TaskId, file: &ArtifactInfo, text: String) -> 
             name.join("/")
         ),
     }
-}
-
-/// `text` as one part of a path, percent-encoded.
-fn path_part(text: &str) -> String {
-    text.bytes()
-        .map(|byte| {
-            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-                char::from(byte).to_string()
-            } else {
-                format!("%{byte:02X}")
-            }
-        })
-        .collect()
 }
 
 /// What a page shows in place of a task that cannot be read.

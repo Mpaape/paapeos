@@ -47,8 +47,8 @@ pub fn content_url(service: &str, path: &RelPath, download: bool) -> String {
     url
 }
 
-/// `text` percent-encoded for a query string.
-fn query_value(text: &str) -> String {
+/// `text` percent-encoded for a value of a query or one part of a path.
+pub(super) fn query_value(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
@@ -131,6 +131,8 @@ fn row(service: &str, entry: &Entry, label: String) -> Vec<Cell> {
 fn search_form(tx: &Texts, q: &str, source: Option<&str>) -> Block {
     let mut field = Field::new("q", tx.t("files.search_label"), FieldKind::Text);
     field.value = q.to_string();
+    // A search for nothing is refused.
+    field.required = true;
     Block::Form {
         title: String::new(),
         note: None,
