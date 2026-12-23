@@ -404,6 +404,17 @@ pub trait MediaProvider: Send + Sync {
         Err(ProviderError::Unsupported("players unavailable".into()))
     }
 
+    /// Whether `player` has a session on `item` now: on that title itself,
+    /// or on an episode of the season or series it names. A player that
+    /// accepts a command may still play nothing.
+    ///
+    /// # Errors
+    ///
+    /// A provider error if the source does not say what its players play.
+    async fn plays(&self, _player: &str, _item: &str) -> ProviderResult<bool> {
+        Err(ProviderError::Unsupported("sessions unavailable".into()))
+    }
+
     /// The source's own application on each kind of device.
     fn player_apps(&self) -> Vec<crate::media_players::PlayerApp> {
         Vec::new()
