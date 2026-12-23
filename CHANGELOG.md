@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A version with a `-`, such as `1.0.0-rc.1`, is a pre-release** ([how to](docs/how-to/publish-a-release.md#each-release)): it is published as one, and is the latest of nothing. Servers go on reading the index of the latest release, the image tag `latest` stays where it was, and the package repositories keep the newest full release. The Android client released alone has no pre-releases.
 - **Breaking (Rust API):** `CredentialError` has the variant `TooMany`, and `Service::cut_version` takes who asks.
+- **Red means that something ends**: asking for a film or a subtitle, or any other action that only asks first, is confirmed with a button that says the action's own name; red and the line about the audit log are kept for what is not easily put back, and for an app's action with `danger = true` ([reference](docs/reference/blocks.md#command)).
+- **Breaking (Rust API):** `Command::Call` has the field `danger`. In `paapeos_desktop`, `Screen::SignIn` has `now`, `Answer` has `refused` in the place of `revoked`, and `signin::confirm_revoked` takes the credential asked about and gives a `Standing`.
 
 ### Fixed
 
@@ -29,6 +31,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A source that refuses every question is told, though its health page answers** ([ADR 63](docs/adr/0063-what-is-told-without-being-looked-at.md)): a metrics server with a wrong token was told to nobody, and what had been told of its disks and machines stayed as it was. It is now one message about the source; one that is down is still told as its health alone.
 - **A failing disk is not "over" because its machine went down**: its disks and pools left the answer with it, and two samples later people read that the problem had ended. The condition now stays as it was told until the machine is back and says how it is.
 - The live test of the desktop client's installer checks its winget manifests with `winget validate`, and the guide has the same command for whoever sends them.
+- **The desktop and Android applications no longer stay on "Connecting" for good** when something of their own fails on the way: the page says so and offers **Try again**.
+- An application that is open when its server begins to ask for a sign-in says so and shows the code to approve, instead of failing at every press until it is closed.
+- Signing in again while the server was still being asked about the old sign-in no longer loses the new one.
+- A browser that opens paapeOS for the first time while the server is away says what happened and what to do, and comes back by itself.
+- The page a phone opens to join the pool keeps its code for 15 minutes in its tab, through a reload and another language, and changing its language or theme no longer leads elsewhere.
+- In the shell, the second tap of a double tap no longer presses the button that came under the finger after the first.
+- On Android, several links opened at once read the server's list of services once, and a gaming computer that answers without what Moonlight needs is no longer said to be off.
 
 ### Security
 
@@ -37,21 +46,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An app that was removed is told only to operators**, unless a rule of `[access]` still names it ([ADR 49](docs/adr/0049-access-to-services.md)): the events of an app only operators saw, its removal included, could be read by every viewer from the moment it was gone.
 - **A private service that is gone is not named**: once it and its rule were removed, its name came back in the history of the settings, their list and the audit log for whoever could not see it. Only who administers the server reads it there now: for anybody else the history and the list leave it out, and the audit log says that a service changed.
 - **The keys that sign a release are out of a branch's reach** ([how to](docs/how-to/publish-a-release.md#once-where-the-keys-that-sign-are-kept)): the release workflow reads them from GitHub environments that only the tags of a release reach. Whoever publishes from a copy of this repository makes the two environments and moves the secrets there; until then a release signs as before.
-
-### Changed
-
-- **Red means that something ends**: asking for a film or a subtitle, or any other action that only asks first, is confirmed with a button that says the action's own name; red and the line about the audit log are kept for what is not easily put back, and for an app's action with `danger = true` ([reference](docs/reference/blocks.md#command)).
-- **Breaking (Rust API):** `Command::Call` has the field `danger`. In `paapeos_desktop`, `Screen::SignIn` has `now`, `Answer` has `refused` in the place of `revoked`, and `signin::confirm_revoked` takes the credential asked about and gives a `Standing`.
-
-### Fixed
-
-- **The desktop and Android applications no longer stay on "Connecting" for good** when something of their own fails on the way: the page says so and offers **Try again**.
-- An application that is open when its server begins to ask for a sign-in says so and shows the code to approve, instead of failing at every press until it is closed.
-- Signing in again while the server was still being asked about the old sign-in no longer loses the new one.
-- A browser that opens paapeOS for the first time while the server is away says what happened and what to do, and comes back by itself.
-- The page a phone opens to join the pool keeps its code for 15 minutes in its tab, through a reload and another language, and changing its language or theme no longer leads elsewhere.
-- In the shell, the second tap of a double tap no longer presses the button that came under the finger after the first.
-- On Android, several links opened at once read the server's list of services once, and a gaming computer that answers without what Moonlight needs is no longer said to be off.
 
 ## [0.15.0] - 2026-12-23
 
