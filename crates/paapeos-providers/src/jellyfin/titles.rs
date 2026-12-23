@@ -224,6 +224,9 @@ impl Jellyfin {
     pub(super) async fn detail(&self, item: &str) -> ProviderResult<TitleDetail> {
         let user = self.user().await?;
         let entry = self.item(&user, item).await?;
+        if let Some(server) = entry["ServerId"].as_str().filter(|id| is_id(id)) {
+            let _ = self.server_id.set(server.to_owned());
+        }
         let mut found = title(&entry, None).ok_or_else(unavailable)?;
         let (path, season, series) = match found.kind {
             TitleKind::Film | TitleKind::Episode => {
