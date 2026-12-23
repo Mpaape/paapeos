@@ -757,7 +757,7 @@ impl fmt::Display for ManifestRule {
                 f.write_str("has a {placeholder} that names no parameter, or unmatched braces")
             }
             ManifestRule::UnknownSection => {
-                f.write_str("is not a section of this installation (see GET /api/v1/sections)")
+                f.write_str("is not a section of this installation that takes apps: it does once it is declared in [[sections]], as do \"updates\" and \"projects\", which the server adds by itself (see GET /api/v1/sections)")
             }
             ManifestRule::UnknownAdapter => {
                 f.write_str("is not an adapter of this build (see paaped --adapters)")

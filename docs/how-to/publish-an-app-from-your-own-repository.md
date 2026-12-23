@@ -52,7 +52,8 @@ version or has no section in the changelog. Otherwise it:
   [`paapeos app index`](../reference/update-index.md#making-the-index-of-your-own-app),
   keeping the one of the release before, and refusing a version that is not
   newer;
-- pushes the container image to `ghcr.io/OWNER/notes`;
+- pushes the container image to `ghcr.io/OWNER/notes`, by the app's id
+  whatever the repository is called;
 - publishes the release with the programs, `index.json`,
   `app-notes-0.1.0.toml` and `SHA256SUMS`.
 
@@ -62,7 +63,7 @@ server to pull it without signing in.
 ## 3. Run it
 
 `deploy/compose.yaml` of the repository is an example: copy it to where the
-app runs, set the image and the address there, and create the file of the
+app runs, set the owner in the image's name and the address there, and create the file of the
 secret, empty for now. The app refuses every call until the secret is in it.
 
 ## 4. Add the index to the server
@@ -97,6 +98,6 @@ The workflows run in a private repository, but its release files can only be
 downloaded with a credential, and **paapeOS sends none** when it reads an
 index: `index add` fails. Until it can, publish the index somewhere a server
 can read it (any static host over HTTPS, with `--base` changed to that
-address in the workflow), or keep the repository public. The workflow also
-reads the previous `index.json` without a credential, so in a private
-repository each release writes its index anew.
+address in the workflow), or keep the repository public. The workflow itself
+reads the previous `index.json` with its own token, so each release keeps the
+versions before it in a private repository too.

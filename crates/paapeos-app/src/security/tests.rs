@@ -8,7 +8,8 @@ use paapeos_core::exposure::enforce::Change;
 use paapeos_core::exposure::reach::{PageProbe, PageProber, PublishedRoutes, RouteKind};
 use paapeos_core::exposure::Network;
 use paapeos_core::model::Role;
-use paapeos_core::ports::{AuditLog, ProviderResult};
+use paapeos_core::network::firewall::{Firewall, FirewallRule, PortForward, Zone};
+use paapeos_core::ports::{AuditLog, ProviderError, ProviderResult};
 use paapeos_core::service::ServiceInfo;
 use paapeos_store::MemoryStore;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -453,13 +454,20 @@ async fn a_caller_that_gives_up_does_not_stop_the_check_or_the_undo() {
         ..Pages::default()
     });
     let lab = lab(true, route(Some(true), None), pages, true);
-    // The caller gives up while the change is being checked.
-    let gave_up = tokio::time::timeout(
-        Duration::from_millis(120),
-        lab.service.apply_reach(&who(Role::Operator), &apply(true)),
-    )
-    .await;
-    assert!(gave_up.is_err(), "the caller gave up");
+    // The caller gives up once the change is being written.
+    let writing = async {
+        while lab.enforcer.calls.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let (operator, request) = (who(Role::Operator), apply(true));
+    tokio::select! {
+        biased;
+        () = writing => {}
+        answer = lab.service.apply_reach(&operator, &request) => {
+            panic!("it answered before the caller gave up: {answer:?}")
+        }
+    }
     // What the undo needs is forgotten only after the undo, so waiting for
     // the call alone would sometimes find it still there.
     let settled = async {
@@ -663,6 +671,116 @@ async fn a_rule_says_who_changes_the_reach_of_a_service() {
         assert_eq!(answer.err(), applies, "{what} applies");
         let after = enforcer.calls.lock().unwrap().len();
         assert_eq!(after > before, applies.is_none(), "{what} wrote");
+    }
+}
+
+/// A proxy that does not answer.
+struct Silent;
+
+#[async_trait]
+impl PublishedRoutes for Silent {
+    async fn published(&self) -> ProviderResult<Published> {
+        Err(ProviderError::Unreachable("no answer".into()))
+    }
+}
+
+#[async_trait]
+impl Firewall for Silent {
+    async fn zones(&self) -> ProviderResult<Vec<Zone>> {
+        Err(ProviderError::Unreachable("no answer".into()))
+    }
+    async fn rules(&self) -> ProviderResult<Vec<FirewallRule>> {
+        Err(ProviderError::Unreachable("no answer".into()))
+    }
+    async fn forwards(&self) -> ProviderResult<Vec<PortForward>> {
+        Err(ProviderError::Unreachable("no answer".into()))
+    }
+}
+
+fn routes_not_known() -> ApplyOutcome {
+    ApplyOutcome::Refused {
+        refusal: Refusal::RoutesNotKnown,
+    }
+}
+
+/// The proxy that answers would be closed while the service may stay open
+/// through the one that does not.
+#[tokio::test]
+async fn a_proxy_that_does_not_answer_refuses_an_apply_and_a_firewall_does_not() {
+    let mut proxies = lab(true, route(Some(true), None), Arc::default(), false);
+    proxies.service.providers.routes.push(Source::new(
+        "edge",
+        "Edge",
+        Arc::new(Silent) as Arc<dyn PublishedRoutes>,
+    ));
+    for confirm in [false, true] {
+        let answer = proxies
+            .service
+            .apply_reach(&who(Role::Operator), &apply(confirm))
+            .await
+            .unwrap();
+        assert_eq!(answer.outcome, routes_not_known());
+        assert!(answer.plan.changes.is_empty(), "no plan was asked for");
+    }
+    let audited = actions(&proxies.store).await;
+    assert!(
+        audited.len() == 2 && audited[0].contains("Not every way into this service is known"),
+        "{audited:?}"
+    );
+    assert!(proxies.enforcer.calls.lock().unwrap().is_empty());
+
+    let mut firewall = lab(true, route(Some(true), None), Arc::default(), false);
+    firewall.service.providers.firewalls.push(Source::new(
+        "gate",
+        "Gate",
+        Arc::new(Silent) as Arc<dyn Firewall>,
+    ));
+    let view = firewall.service.security().await;
+    assert!(
+        view.reach.service("player").unwrap().unknown.iter().any(
+            |unknown| matches!(unknown, Unknown::RoutesUnreadable { source, .. } if source == "gate")
+        ),
+        "the firewall reads as not known"
+    );
+    let answer = firewall
+        .service
+        .apply_reach(&who(Role::Operator), &apply(true))
+        .await
+        .unwrap();
+    assert_eq!(answer.outcome, ApplyOutcome::Applied);
+}
+
+/// Whoever a rule keeps from seeing a proxy is refused as soon as it leads
+/// to the service or does not answer, without being told of it.
+#[tokio::test]
+async fn a_way_in_the_caller_does_not_see_refuses_an_apply_and_is_not_named() {
+    use paapeos_core::access::Subject;
+    let leads = || Arc::new(Routes(vec![route(Some(true), None)])) as Arc<dyn PublishedRoutes>;
+    let other = || Arc::new(Routes(vec![elsewhere()])) as Arc<dyn PublishedRoutes>;
+    let silent = || Arc::new(Silent) as Arc<dyn PublishedRoutes>;
+    for (hidden, outcome) in [
+        (leads(), routes_not_known()),
+        (silent(), routes_not_known()),
+        (other(), ApplyOutcome::Applied),
+    ] {
+        let mut lab = lab(true, route(Some(true), None), Arc::default(), false);
+        let providers = &mut lab.service.providers;
+        providers.routes.push(Source::new("edge", "Edge", hidden));
+        let rules = "[services.player.people]\nbo = \"operate\"\n\
+             [services.cluster.people]\nbo = \"operate\"\n\
+             [services.edge.people]\nbo = \"none\"\n";
+        let house = Arc::new(lab.service.with_access(toml::from_str(rules).unwrap()));
+        let bo = Principal {
+            name: "bo".into(),
+            role: Role::Member,
+        };
+        let view = house.viewed(&house.visible_to(&Subject::person(&bo)));
+        let answer = view.apply_reach(&bo, &apply(true)).await.unwrap();
+        assert_eq!(answer.outcome, outcome);
+        let said = serde_json::to_string(&(&answer, &*view.security().await)).unwrap();
+        assert!(!said.to_lowercase().contains("edge"), "{said}");
+        let wrote = !lab.enforcer.calls.lock().unwrap().is_empty();
+        assert_eq!(wrote, outcome == ApplyOutcome::Applied);
     }
 }
 
@@ -945,6 +1063,94 @@ impl ProfileSigner for Marks {
             },
         })
     }
+}
+
+/// Counts the signatures it makes, each a little slow.
+#[derive(Default)]
+struct Counts {
+    made: std::sync::atomic::AtomicUsize,
+    fails: AtomicBool,
+    ends: Option<u64>,
+}
+
+#[async_trait]
+impl ProfileSigner for Counts {
+    async fn sign(
+        &self,
+        profile: &[u8],
+        now: u64,
+    ) -> ProviderResult<paapeos_core::exposure::certs::SignedProfile> {
+        let count = self.made.fetch_add(1, Ordering::SeqCst) + 1;
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        let mut signed = Marks(!self.fails.load(Ordering::SeqCst))
+            .sign(profile, now)
+            .await?;
+        signed.bytes.extend(format!(":{count}").into_bytes());
+        signed.by.not_after = self.ends;
+        Ok(signed)
+    }
+}
+
+fn signs(signer: &Arc<Counts>) -> Service {
+    let mut part = SecurityPart::new(Settings::default());
+    part.profile_signer = Some(signer.clone() as Arc<dyn ProfileSigner>);
+    Service::new(Providers::default(), Vec::new(), Duration::from_millis(500)).with_security(part)
+}
+
+#[tokio::test]
+async fn the_profile_is_signed_once_an_hour_however_many_ask() {
+    let signer = Arc::new(Counts::default());
+    let service = Arc::new(signs(&signer));
+    let made = || signer.made.load(Ordering::SeqCst);
+    // At once, and through the view of whoever a rule restricts.
+    let nobody = service
+        .viewed(&service.visible_to(&paapeos_core::access::Subject::person(&who(Role::Member))));
+    let ask = |n: usize| {
+        let service = if n.is_multiple_of(2) {
+            &service
+        } else {
+            &nobody
+        };
+        service.signed_profile_at("profile".into(), 1_000)
+    };
+    for served in futures::future::join_all((0..100).map(ask)).await {
+        assert_eq!(served, b"signed:profile:1");
+    }
+    assert_eq!(made(), 1);
+    let at = |text: &str, now| service.signed_profile_at(text.into(), now);
+    assert_eq!(at("profile", 1_000 + 3_599).await, b"signed:profile:1");
+    // Another authority is another profile; an hour later it is made again.
+    assert_eq!(at("other", 1_001).await, b"signed:other:2");
+    assert_eq!(at("other", 1_001 + 3_600).await, b"signed:other:3");
+    assert_eq!(made(), 3);
+}
+
+#[tokio::test]
+async fn a_signed_profile_is_not_served_past_its_certificate() {
+    let signer = Arc::new(Counts {
+        ends: Some(1_010),
+        ..Counts::default()
+    });
+    let service = signs(&signer);
+    let at = |now| service.signed_profile_at("profile".into(), now);
+    assert_eq!(at(1_000).await, b"signed:profile:1");
+    assert_eq!(at(1_009).await, b"signed:profile:1");
+    assert_eq!(at(1_010).await, b"signed:profile:2");
+}
+
+#[tokio::test]
+async fn a_profile_that_was_not_signed_is_tried_again_after_a_minute() {
+    let signer = Arc::new(Counts::default());
+    signer.fails.store(true, Ordering::SeqCst);
+    let service = signs(&signer);
+    let at = |now| service.signed_profile_at("profile".into(), now);
+    for now in [1_000, 1_001, 1_059] {
+        assert_eq!(at(now).await, b"profile");
+    }
+    // A line in the log for each try, and one try in the minute.
+    assert_eq!(signer.made.load(Ordering::SeqCst), 1);
+    signer.fails.store(false, Ordering::SeqCst);
+    assert_eq!(at(1_060).await, b"signed:profile:2");
 }
 
 #[tokio::test]

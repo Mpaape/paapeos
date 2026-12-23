@@ -3,12 +3,36 @@
 //! `PAAPEOS_APP_SECRET` (or `PAAPEOS_APP_SECRET_FILE`) is the secret
 //! paapeOS printed at install; `PAAPEOS_APP_ADDRESS` is where it listens.
 
-use paapeos_app_sdk::ui::{Block, Tone};
-use paapeos_app_sdk::{App, AppError, Caller, Manifest, ScreenAnswer, Secret};
+use paapeos_app_sdk::serde_json::Map;
+use paapeos_app_sdk::ui::{Block, Column, Tone};
+use paapeos_app_sdk::{
+    button, ActionAnswer, ActionRequest, App, AppError, Caller, Manifest, ScreenAnswer, Secret,
+};
+use std::collections::HashSet;
 use std::process::ExitCode;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 struct Hello {
     manifest: Manifest,
+    /// Who waved, by the key paapeOS gives each person. Forgotten when the
+    /// program stops: an app that keeps something writes it to a file.
+    waved: Mutex<HashSet<String>>,
+}
+
+impl Hello {
+    fn waved(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.waved.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn notice(text: String) -> Block {
+    Block::Notice {
+        title: String::new(),
+        tone: Tone::Good,
+        text,
+        detail: None,
+        code: None,
+    }
 }
 
 impl App for Hello {
@@ -16,15 +40,51 @@ impl App for Hello {
         &self.manifest
     }
 
-    async fn screen(&self, _: &Caller, screen: &str) -> Result<ScreenAnswer, AppError> {
-        match screen {
-            "hello" => Ok(ScreenAnswer::new(vec![Block::Notice {
-                title: String::new(),
-                tone: Tone::Good,
-                text: "Hello from @name@.".to_string(),
-                detail: None,
-                code: None,
-            }])),
+    async fn screen(&self, caller: &Caller, screen: &str) -> Result<ScreenAnswer, AppError> {
+        if screen != "hello" {
+            return Err(AppError::NotFound);
+        }
+        // The person's key: the same on all their devices, never their name.
+        // Without one, nothing of anybody is shown.
+        let Some(person) = &caller.person else {
+            let text = "Hello from @name@. paapeOS did not say which person asks.";
+            return Ok(ScreenAnswer::new(vec![notice(text.to_string())]));
+        };
+        let short: String = person.chars().take(8).collect();
+        let (text, action) = if self.waved().contains(person) {
+            (format!("You waved, person {short}."), "unwave")
+        } else {
+            (format!("Hello from @name@, person {short}."), "wave")
+        };
+        // paapeOS writes the button's words from the manifest, and keeps it
+        // only for who may press it.
+        let press = Block::Table {
+            title: String::new(),
+            note: None,
+            columns: vec![Column::text("")],
+            rows: vec![vec![button(&self.manifest, action, Map::new())?]],
+        };
+        Ok(ScreenAnswer::new(vec![notice(text), press]))
+    }
+
+    async fn action(
+        &self,
+        caller: &Caller,
+        action: &str,
+        _: ActionRequest,
+    ) -> Result<ActionAnswer, AppError> {
+        let Some(person) = caller.person.clone() else {
+            return Ok(ActionAnswer::failed("paapeOS did not say which person"));
+        };
+        match action {
+            "wave" => {
+                self.waved().insert(person);
+                Ok(ActionAnswer::succeeded("You waved"))
+            }
+            "unwave" => {
+                self.waved().remove(&person);
+                Ok(ActionAnswer::succeeded("You took it back"))
+            }
             _ => Err(AppError::NotFound),
         }
     }
@@ -37,8 +97,11 @@ fn main() -> ExitCode {
         let secret = Secret::from_env()?;
         let address =
             std::env::var("PAAPEOS_APP_ADDRESS").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
-        paapeos_app_sdk::run(Hello { manifest }, secret, &address)
-            .map_err(|error| error.to_string())
+        let app = Hello {
+            manifest,
+            waved: Mutex::default(),
+        };
+        paapeos_app_sdk::run(app, secret, &address).map_err(|error| error.to_string())
     };
     match start() {
         Ok(()) => ExitCode::SUCCESS,

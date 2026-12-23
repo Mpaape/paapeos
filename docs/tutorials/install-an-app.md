@@ -80,7 +80,7 @@ refusal reads: change `section = "docs"` to `section = "games"` and install
 again.
 
 ```text
-refused (invalid): manifest field app.section is not a section of this installation (see GET /api/v1/sections)
+refused (invalid): manifest field app.section is not a section of this installation that takes apps: it does once it is declared in [[sections]], as do "updates" and "projects", which the server adds by itself (see GET /api/v1/sections)
 ```
 
 ## 4. See it

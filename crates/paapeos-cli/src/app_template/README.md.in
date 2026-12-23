@@ -19,11 +19,11 @@ cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 paapeos app validate .
-PAAPEOS_APP_SECRET=dev paapeos app check http://127.0.0.1:8080
+PAAPEOS_APP_SECRET=dev paapeos app check http://127.0.0.1:8080 --person me --expect-buttons
 ```
 
 The last two use the `paapeos` command of paapeOS @paapeos@; `check` asks the
-running app. `.github/workflows/ci.yml` runs all of them on every push to
+running app, as a person of the house. `.github/workflows/ci.yml` runs all of them on every push to
 `main` and every pull request.
 
 ## Release it
@@ -35,7 +35,7 @@ running app. `.github/workflows/ci.yml` runs all of them on every push to
 4. Tag it and push the tag: `git tag v0.1.0 && git push origin v0.1.0`.
 
 `.github/workflows/release.yml` builds the program for x86_64 and aarch64
-Linux, pushes the container image to `ghcr.io`, writes the app's index with
+Linux, pushes the container image to `ghcr.io/OWNER/@id@`, writes the app's index with
 `paapeos app index`, and publishes the release with the programs, the index,
 the manifest and `SHA256SUMS`.
 

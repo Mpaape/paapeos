@@ -562,6 +562,97 @@ fn chart(
     }
 }
 
+/// The least room a wrapped line leaves beside its column: with less, what
+/// follows starts near the edge instead.
+const HANG_ROOM: usize = 20;
+
+/// Where the rows a line continues on start: under its last column, or
+/// after the mark or the spaces it begins with.
+fn hang(line: &Line, columns: usize) -> usize {
+    let spaces = |text: &str| text.chars().take_while(|c| *c == ' ').count();
+    let start = |spans: &[Span]| spans.iter().map(|span| width(&span.text)).sum::<usize>();
+    let own = match line.spans.as_slice() {
+        [before @ .., gap, last] if gap.text == "  " && !before.is_empty() => {
+            start(before) + 2 + spaces(&last.text)
+        }
+        [mark, last] if width(&mark.text) <= 2 => width(&mark.text) + spaces(&last.text),
+        spans => spans.first().map_or(0, |first| spaces(&first.text)),
+    };
+    if own + HANG_ROOM <= columns {
+        own
+    } else if own > 0 && 2 + HANG_ROOM <= columns {
+        2
+    } else {
+        0
+    }
+}
+
+/// A line as the rows it takes in a panel `columns` wide: broken between
+/// words, a word longer than a row in pieces. The first row keeps what Enter
+/// does.
+#[must_use]
+pub fn wrap(line: &Line, columns: usize) -> Vec<Line> {
+    if columns == 0 || width(&line.plain()) <= columns {
+        return vec![line.clone()];
+    }
+    let text: Vec<(char, Role)> = line
+        .spans
+        .iter()
+        .flat_map(|span| span.text.chars().map(|c| (c, span.role)))
+        .collect();
+    let indent = hang(line, columns);
+    let mut rows = Vec::new();
+    let mut from = 0;
+    while from < text.len() {
+        let before = if rows.is_empty() { 0 } else { indent };
+        let room = columns - before;
+        let mut row = String::new();
+        let mut end = from;
+        while let Some((c, _)) = text.get(end) {
+            row.push(*c);
+            if width(&row) > room && end > from {
+                break;
+            }
+            end += 1;
+        }
+        // Back to the last space after a word, unless a word ends here.
+        if text.get(end).is_some_and(|(c, _)| *c != ' ') {
+            let words = text[from..end]
+                .iter()
+                .rposition(|(c, _)| *c == ' ')
+                .filter(|at| text[from..from + at].iter().any(|(c, _)| *c != ' '));
+            if let Some(at) = words {
+                end = from + at;
+            }
+        }
+        let mut one = Line::default();
+        if before > 0 {
+            one.spans.push(Span::new(" ".repeat(before), Role::Plain));
+        }
+        let kept = text[from..end]
+            .iter()
+            .rposition(|(c, _)| *c != ' ')
+            .map_or(from, |last| from + last + 1);
+        let mut role = None;
+        for (c, own) in &text[from..kept] {
+            match one.spans.last_mut().filter(|_| role == Some(*own)) {
+                Some(span) => span.text.push(*c),
+                None => one.spans.push(Span::new(*c, *own)),
+            }
+            role = Some(*own);
+        }
+        if rows.is_empty() {
+            one.action.clone_from(&line.action);
+        }
+        rows.push(one);
+        from = end;
+        while text.get(from).is_some_and(|(c, _)| *c == ' ') {
+            from += 1;
+        }
+    }
+    rows
+}
+
 /// The width of the terminal, or 80 when there is none.
 fn terminal_columns() -> usize {
     crossterm::terminal::size().map_or(80, |(columns, _)| usize::from(columns))
@@ -1121,5 +1212,62 @@ Vault
         assert_eq!(meter(Some(80.0)).1, Role::Warn);
         assert_eq!(meter(None).0, "–");
         assert_eq!(meter(Some(f64::NAN)).0, "–");
+    }
+
+    #[test]
+    fn a_long_line_is_wrapped_between_words_and_keeps_its_action_first() {
+        let rows = |line: &Line, columns| -> Vec<String> {
+            let rows = wrap(line, columns);
+            assert!(rows.iter().all(|row| width(&row.plain()) <= columns));
+            assert!(rows[1..].iter().all(|row| row.action.is_none()));
+            assert_eq!(rows[0].action, line.action);
+            rows.iter().map(Line::plain).collect()
+        };
+        let mut line = Line::of("one two three four", Role::Plain);
+        line.action = Some(LineAction::Task(TaskId(7)));
+        assert_eq!(rows(&line, 9), ["one two", "three", "four"]);
+        assert_eq!(rows(&line, 18), ["one two three four"]);
+        // A word longer than a row, and characters two columns wide.
+        assert_eq!(
+            rows(&Line::of("see abcdefghij end", Role::Plain), 4),
+            ["see", "abcd", "efgh", "ij", "end"]
+        );
+        assert_eq!(
+            rows(&Line::of("日本語です", Role::Plain), 5),
+            ["日本", "語で", "す"]
+        );
+        // Under its own column when there is room for it, near the edge
+        // when there is not.
+        let message = Line {
+            spans: vec![
+                Span::new("10:02", Role::Muted),
+                Span::new("  ", Role::Plain),
+                Span::new("Ana", Role::Plain),
+                Span::new("  ", Role::Plain),
+                Span::new("the bridge is closed until Monday at noon", Role::Strong),
+            ],
+            action: None,
+        };
+        assert_eq!(
+            rows(&message, 34),
+            [
+                "10:02  Ana  the bridge is closed",
+                "            until Monday at noon"
+            ]
+        );
+        assert_eq!(
+            rows(&message, 24),
+            [
+                "10:02  Ana  the bridge",
+                "  is closed until Monday",
+                "  at noon"
+            ]
+        );
+        assert_eq!(wrap(&message, 34)[1].spans[1].role, Role::Strong);
+        assert_eq!(
+            wrap(&message, 0),
+            std::slice::from_ref(&message),
+            "not drawn yet"
+        );
     }
 }

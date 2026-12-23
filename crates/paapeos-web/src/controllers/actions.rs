@@ -10,16 +10,18 @@ use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
-use paapeos_app::actions::catalog::{MEDIA_WATCH, RESTART, STUDY_NEW_DECK};
-use paapeos_app::actions::{CallError, Called};
+use paapeos_app::actions::catalog::{EXPOSURE_APPLY, MEDIA_WATCH, RESTART, STUDY_NEW_DECK};
+use paapeos_app::actions::{confirmed, CallError, Called};
 use paapeos_app::apps::{clean_to, sent_values, Filled};
 use paapeos_app::pool::PoolError;
 use paapeos_app::screens::pool::{self as screens, FormState, PoolOverview};
+use paapeos_app::screens::security::plan_blocks;
 use paapeos_app::screens::Texts;
 use paapeos_app::ActionError;
 use paapeos_core::api::actions::ErrorKind;
 use paapeos_core::api::commands::{CommandAnswer, CommandRequest};
 use paapeos_core::api::pool::DrainRequest;
+use paapeos_core::exposure::enforce::ApplyAnswer;
 use paapeos_core::model::{
     time, AuditEvent, AuditOutcome, Module, Principal, WorkloadKind, WorkloadRef,
 };
@@ -307,7 +309,7 @@ pub(crate) enum Ran {
         said: Option<Said>,
     },
     /// A call that ran and names no place: the API shows the notice, a
-    /// form goes back to the page it was sent from.
+    /// form goes back to the page it was sent from, unless it failed.
     Stayed {
         status: StatusCode,
         screen: Screen,
@@ -555,8 +557,10 @@ async fn call_from_screen(state: &Shared, tx: &Texts<'_>, command: Command, valu
     let spec = state.service.action(action).await;
     let mut arguments = arguments.clone();
     let mut values = values;
-    // A form may ask to try the action first, changing nothing.
-    let dry_run = values.remove("dry_run").is_some_and(|text| text == "true");
+    // A form may ask to try the action first, changing nothing. A reach that
+    // is not confirmed is only shown whoever asks, so it is a try too.
+    let dry_run = values.remove("dry_run").is_some_and(|text| text == "true")
+        || (action == EXPOSURE_APPLY && !confirmed(&arguments));
     // The names of an app's fields are the core's; what they are of an
     // action of the app is read back here and nowhere else.
     let own = is_app_action(action);
@@ -687,16 +691,23 @@ async fn call_from_screen(state: &Shared, tx: &Texts<'_>, command: Command, valu
                 Ran::Screen(status, screen)
             }
         }
-        Ok(Called::DryRun(tried)) => Ran::Screen(
-            StatusCode::OK,
-            notice(
-                tx,
-                module,
-                Tone::Good,
-                "action.call_tried",
-                Some(tried.reason),
-            ),
-        ),
+        Ok(Called::DryRun(tried)) => {
+            let reach = tried
+                .plan
+                .filter(|_| action == EXPOSURE_APPLY)
+                .and_then(|plan| serde_json::from_value::<ApplyAnswer>(plan).ok());
+            let refused = reach.as_ref().is_some_and(|r| r.plan.refusal.is_some());
+            let (tone, key) = if refused {
+                (Tone::Failed, "action.call_refused")
+            } else {
+                (Tone::Good, "action.call_tried")
+            };
+            let mut screen = notice(tx, module, tone, key, Some(tried.reason));
+            if let Some(answer) = &reach {
+                screen.blocks.extend(plan_blocks(tx, answer));
+            }
+            Ran::Screen(StatusCode::OK, screen)
+        }
         Err(CallError { body, .. }) => {
             if let Some(apps) = state.service.installed_apps() {
                 if body.kind == ErrorKind::Invalid && !written.is_empty() {
@@ -840,7 +851,10 @@ pub(crate) async fn form_command(
                 .unwrap_or_else(|| crate::routes::page_path(Module::Overview).to_string());
             see(&said.map_or_else(|| path.clone(), |said| said.on(&path)))
         }
-        Ran::Stayed { said, .. } if !back.is_empty() => see(&said.on(&back)),
+        // One that failed keeps its own screen: only that one says why.
+        Ran::Stayed { said, .. } if said != Said::Failed && !back.is_empty() => {
+            see(&said.on(&back))
+        }
         Ran::Stayed { status, screen, .. } | Ran::Screen(status, screen) => answer(status, screen),
     }
 }

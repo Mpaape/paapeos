@@ -587,6 +587,17 @@ fn the_installation_decides_section_core_and_adapter() {
         .field,
         "app.section"
     );
+    // A section the server only adds by itself is listed and takes no app:
+    // the refusal says what makes it take one.
+    let added = installation_check(
+        &edit(HTTP, "section = \"finance\"", "section = \"updates\""),
+        "0.10.0",
+    );
+    let said = added.unwrap_err().to_string();
+    assert!(
+        said.contains("declared in [[sections]]") && said.contains("\"updates\""),
+        "{said}"
+    );
     assert_eq!(
         installation_check(&edit(NATIVE, "prometheus", "plex"), "0.10.0").unwrap_err(),
         ManifestError::new("entry.adapter", ManifestRule::UnknownAdapter)

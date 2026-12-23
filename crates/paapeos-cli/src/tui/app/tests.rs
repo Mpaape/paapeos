@@ -422,6 +422,10 @@ fn a_call_runs_at_once_or_after_a_yes_when_it_asks() {
         "{effects:?}"
     );
     assert!(app.asking.is_none());
+    let [Effect::Call(call)] = effects.as_slice() else {
+        unreachable!();
+    };
+    app.update(Msg::Called(call.clone(), Ok(None)));
     highlight(&mut app, "Unlock");
     assert!(app.update(key(KeyCode::Enter)).is_empty());
     assert_eq!(
@@ -636,4 +640,78 @@ fn a_deck_deleted_from_its_own_screen_goes_back_to_the_list() {
     assert_eq!(effects, vec![Effect::Load(View::Place(Place::Study))]);
     assert_eq!(app.view(), View::Place(Place::Study));
     assert!(app.opened.is_empty());
+}
+
+/// The call an effect asks for, when it is the only one.
+fn sent(effects: &[Effect]) -> Option<Call> {
+    match effects {
+        [Effect::Call(call)] => Some(call.clone()),
+        [] => None,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_button_is_sent_once_however_often_enter_is_pressed() {
+    for question in [None, Some("Good?")] {
+        let mut app = list_app(Place::Study, vec![link("Verbs", answer(7))]);
+        highlight(&mut app, "Verbs");
+        app.update(key(KeyCode::Enter));
+        let command = Command::call("study_review", serde_json::json!({ "card": 7 }));
+        let grade = Cell::Command {
+            label: "Good".into(),
+            command: match question {
+                Some(question) => command.then(front()).confirmed(question),
+                None => command.then(front()),
+            },
+        };
+        let screen = || table(vec![vec![grade.clone()], link("Elsewhere", DECK)]);
+        app.update(Msg::Opened(0, answer(7), Ok(screen())));
+        let press = |app: &mut App| {
+            highlight(app, "Good");
+            let mut effects = app.update(key(KeyCode::Enter));
+            if app.asking.is_some() {
+                assert!(effects.is_empty());
+                effects = app.update(key(KeyCode::Enter));
+            }
+            sent(&effects)
+        };
+        let call = press(&mut app).expect("the first press sends it");
+        assert_eq!(press(&mut app), None, "the second does not");
+        assert!(app.asking.is_none(), "nor asks again");
+        // The rest goes on: loading, moving and going back.
+        assert_eq!(
+            app.update(key(KeyCode::Char('r'))),
+            vec![Effect::Load(View::Opened(0))]
+        );
+        // Refused, it may be pressed again.
+        app.update(Msg::Called(call, Err("no".into())));
+        let call = press(&mut app).expect("after a failure it sends again");
+        // Leaving and coming back does not make it another button.
+        app.update(key(KeyCode::Esc));
+        highlight(&mut app, "Verbs");
+        app.update(key(KeyCode::Enter));
+        app.update(Msg::Opened(0, answer(7), Ok(screen())));
+        assert_eq!(press(&mut app), None);
+        app.update(Msg::Called(call, Ok(None)));
+        app.update(Msg::Opened(0, front(), Ok(screen())));
+        assert!(press(&mut app).is_some(), "after the answer too");
+    }
+}
+
+#[test]
+fn a_restart_is_sent_once_too() {
+    let mut app = app();
+    app.focus = Focus::Panel;
+    highlight(&mut app, "web/site");
+    app.update(key(KeyCode::Enter));
+    let effects = app.update(key(KeyCode::Enter));
+    let [Effect::Restart(dialog)] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    assert!(app.update(key(KeyCode::Enter)).is_empty());
+    assert!(app.dialog.is_none(), "it does not ask again meanwhile");
+    app.update(Msg::Restarted(dialog.clone(), Err("no".into())));
+    app.update(key(KeyCode::Enter));
+    assert!(app.dialog.is_some());
 }
