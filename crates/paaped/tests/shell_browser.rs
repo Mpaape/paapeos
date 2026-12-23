@@ -1177,18 +1177,21 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     }
 }
 
-/// The page that is open fits the width of the screen. What sticks out is
-/// named, so that the repair starts there.
-fn fits(browser: &mut Browser, what: &str) {
+/// What sticks out of the screen on the page that is open, if anything: the
+/// outermost elements, so that the repair starts there.
+fn sticking_out(browser: &mut Browser) -> String {
     let out = browser.eval(
-        "(() => { const w = document.documentElement.clientWidth; \
+        "(() => { const w = document.documentElement.clientWidth, \
+         out = e => { const r = e.getBoundingClientRect(); return r.height > 0 && r.right > w + 1; }; \
          if (document.documentElement.scrollWidth <= w + 1) return ''; \
          return [...document.querySelectorAll('body *')] \
-           .filter(e => { const r = e.getBoundingClientRect(); return r.height && r.right > w + 1; }) \
-           .slice(-3).map(e => e.tagName + '.' + e.getAttribute('class') + ' ' + e.textContent.trim().slice(0, 60)) \
+           .filter(e => out(e) && (e.parentElement === document.body || !out(e.parentElement))) \
+           .slice(0, 4).map(e => e.tagName.toLowerCase() + '.' + (e.getAttribute('class') || '') + ' in ' \
+             + e.parentElement.tagName.toLowerCase() + '.' + (e.parentElement.getAttribute('class') || '') \
+             + ' to ' + Math.round(e.getBoundingClientRect().right) + ' px: ' + e.textContent.trim().slice(0, 50)) \
            .join(' | ') || 'something not seen'; })()",
     );
-    assert_eq!(out, "", "{what}: wider than the screen");
+    out.as_str().unwrap_or_default().to_owned()
 }
 
 /// No page is wider than a phone: those a device sees before it is let in
@@ -1204,6 +1207,13 @@ fn no_page_is_wider_than_a_phone() {
     let mut browser = Browser::start(&chromium);
     let base = &lab.url;
     let ready = "document.readyState === 'complete'";
+    let mut wide = Vec::new();
+    let mut look = |browser: &mut Browser, what: String| {
+        let out = sticking_out(browser);
+        if !out.is_empty() {
+            wide.push(format!("{what}: {out}"));
+        }
+    };
     for (width, height) in [(360, 740), (390, 844)] {
         browser.emulate(width, height, true, false);
         browser.call("Network.clearBrowserCookies", serde_json::json!({}));
@@ -1217,7 +1227,7 @@ fn no_page_is_wider_than_a_phone() {
                 path,
                 &format!("document.querySelector('{shown}') && {ready}"),
             );
-            fits(&mut browser, &format!("{path} at {width}"));
+            look(&mut browser, format!("{path} at {width}"));
             browser.shot(&format!("{width}{}", path.replace('/', "-")));
         }
         sign_in(&mut browser, base, &lab.token);
@@ -1239,7 +1249,7 @@ fn no_page_is_wider_than_a_phone() {
                 path,
                 &format!("location.pathname !== '/sessions' && {ready}"),
             );
-            fits(&mut browser, &format!("{path} at {width}, signed in"));
+            look(&mut browser, format!("{path} at {width}, signed in"));
         }
         let site = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site");
         for page in ["index.html", "es/index.html", "pt/index.html"] {
@@ -1250,9 +1260,14 @@ fn no_page_is_wider_than_a_phone() {
                 file.trim_start_matches("//?/").trim_start_matches('/')
             ));
             browser.wait_for(page, &format!("location.protocol === 'file:' && document.querySelector('.install') && {ready}"));
-            fits(&mut browser, &format!("the site's {page} at {width}"));
+            look(&mut browser, format!("the site's {page} at {width}"));
         }
     }
+    assert!(
+        wide.is_empty(),
+        "wider than the screen:\n  {}",
+        wide.join("\n  ")
+    );
 }
 
 /// What the tab holds of an invitation.
