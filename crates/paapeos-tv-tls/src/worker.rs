@@ -113,6 +113,23 @@ struct Server {
 }
 
 impl Server {
+    /// The server of the package's settings. A package made for none has the
+    /// one `url` names, trusted by the public authorities alone.
+    fn of(settings: &str, url: &str) -> Result<Server, JsError> {
+        if let Some(server) = serde_json::from_str(settings)? {
+            return Ok(server);
+        }
+        let (origin, host, port) = http::server_of(url)?;
+        Ok(Server {
+            origin,
+            host,
+            port,
+            ca: None,
+        })
+    }
+}
+
+impl Server {
     fn connect(&self) -> Result<StreamOwned<ClientConnection, Tcp>, JsError> {
         let mut roots = RootCertStore::empty();
         if let Some(ca) = &self.ca {
@@ -159,7 +176,8 @@ struct Request<'a> {
     language: Option<&'a str>,
 }
 
-/// Serve the signed origin only. Rejected redirects are returned as statuses.
+/// Serve the signed origin only, or the one the page asks when the package is
+/// for no server. Rejected redirects are returned as statuses.
 ///
 /// # Errors
 ///
@@ -167,8 +185,8 @@ struct Request<'a> {
 /// socket, or a response outside the TV client's supported formats.
 #[wasm_bindgen]
 pub fn exchange(settings: &str, args: &str) -> Result<String, JsError> {
-    let server: Server = serde_json::from_str(settings)?;
     let ask: Request<'_> = serde_json::from_str(args)?;
+    let server = Server::of(settings, &ask.url)?;
     if ask.relay {
         return playback(server, ask);
     }

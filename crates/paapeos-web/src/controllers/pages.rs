@@ -244,6 +244,26 @@ pub(crate) async fn place_screen(
             ),
         });
     }
+    if let Target::Notifications = target {
+        let subject = caller
+            .subject()
+            .unwrap_or_else(paapeos_core::access::Subject::nobody);
+        let screen = state.service.notifications_screen(tx, &subject).await;
+        return Some(screen.map_or_else(
+            || {
+                let (status, key) = if caller.is_person() {
+                    (StatusCode::NOT_FOUND, "notices.off")
+                } else {
+                    (StatusCode::UNAUTHORIZED, "notices.sign_in")
+                };
+                (
+                    status,
+                    refused_screen(tx.t("shell.notifications"), tx.t(key)),
+                )
+            },
+            |screen| (StatusCode::OK, screen),
+        ));
+    }
     if let Some(answer) = media_place(state, tx, target).await {
         return Some(answer);
     }
@@ -540,14 +560,15 @@ async fn household_place(
                 limit: None,
             };
             let title = tx.t("games.library");
-            match state
-                .service
-                .browse_games_for(tx.asker, query.clone())
-                .await
-            {
+            let (found, sends) = futures::future::join(
+                state.service.browse_games_for(tx.asker, query.clone()),
+                state.service.sends_games(tx.asker, None),
+            )
+            .await;
+            match found {
                 Some(Ok(view)) => (
                     StatusCode::OK,
-                    paapeos_app::screens::games::games_library(tx, &view, &query),
+                    paapeos_app::screens::games::games_library(tx, &view, &query, sends),
                 ),
                 Some(Err(why)) => (
                     StatusCode::UNPROCESSABLE_ENTITY,
@@ -574,6 +595,23 @@ async fn household_place(
                 None => (
                     StatusCode::NOT_FOUND,
                     refused_screen(tx.t("games.consoles"), tx.t("games.converter.not_shown")),
+                ),
+            }
+        }
+        Target::GameSend { source, game, app } => {
+            match state
+                .service
+                .game_send_page(tx.asker, source, *game, *app)
+                .await
+            {
+                Ok(found) => (
+                    StatusCode::OK,
+                    paapeos_app::screens::games::game_send(tx, &found),
+                ),
+                Err((kind, why)) => (
+                    StatusCode::from_u16(kind.status())
+                        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                    refused_screen(tx.t("games.title"), why),
                 ),
             }
         }
@@ -709,6 +747,17 @@ pub(crate) struct OutboxQuery {
     state: Option<String>,
 }
 
+/// `GET /notifications`: the caller's own, and what they choose to be told of
+/// (ADR 63). It holds a form, so it does not reload by itself.
+pub(crate) async fn notifications(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    place_page(&state, &caller, &cx, &Target::Notifications, true).await
+}
+
 /// `GET /outbox?state=`: the outbox (ADR 32).
 pub(crate) async fn outbox(
     State(state): State<Shared>,
@@ -735,6 +784,34 @@ pub(crate) async fn games_library(
         favourites: query.favourites,
         playable: query.playable,
         offset: (query.offset > 0).then_some(query.offset),
+    };
+    place_page(&state, &caller, &cx, &target, false).await
+}
+
+/// What to play, of `?source=`.
+#[derive(serde::Deserialize)]
+pub(crate) struct SendQuery {
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    game: Option<u64>,
+    #[serde(default)]
+    app: Option<usize>,
+}
+
+/// `GET /games/send?source=&game=&app=`: one thing to play, here or on a
+/// television of the house (ADR 50).
+pub(crate) async fn games_send(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<SendQuery>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Apps));
+    let target = Target::GameSend {
+        source: query.source,
+        game: query.game,
+        app: query.app,
     };
     place_page(&state, &caller, &cx, &target, false).await
 }

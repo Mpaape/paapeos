@@ -978,9 +978,13 @@ impl Auth {
             .session(id)
             .await
             .map_err(|error| store(error.to_string()))?;
-        let Some(record) = record.filter(|record| record.kind == SessionKind::Browser) else {
-            return Ok(true);
+        let Some(record) = record else {
+            // Revoked while it asked: it proves nothing any more.
+            return Ok(false);
         };
+        if record.kind != SessionKind::Browser {
+            return Ok(true);
+        }
         let now = time::now_unix();
         if self.confirmed(&record, proof, now) {
             return Ok(true);
@@ -2508,6 +2512,42 @@ impl paapeos_app::people::Directory for Auth {
         self.revoke(by, id).await.map_err(|error| error.to_string())
     }
 
+    async fn televisions(&self) -> Result<Vec<SessionRecord>, String> {
+        let Some(sessions) = &self.sessions else {
+            return Ok(Vec::new());
+        };
+        let now = time::now_unix();
+        let mut found = sessions
+            .televisions(now)
+            .await
+            .map_err(|error| error.to_string())?;
+        found.retain(|record| self.still_valid(record, now).is_ok());
+        Ok(found)
+    }
+
+    async fn mark_television(&self, id: &str) -> Result<(), String> {
+        match &self.sessions {
+            Some(sessions) => sessions
+                .mark_television(id)
+                .await
+                .map_err(|error| error.to_string()),
+            None => Ok(()),
+        }
+    }
+
+    fn shown_name(&self, name: &str) -> String {
+        let holder = paapeos_core::credentials::holder(name);
+        if let Some(display) = self
+            .roster()
+            .get(holder)
+            .and_then(|person| person.display.clone())
+        {
+            return display;
+        }
+        // Who signs in with a provider may be known by an e-mail address.
+        holder.split('@').next().unwrap_or(holder).to_string()
+    }
+
     async fn credentials(&self, by: &Principal) -> Result<Vec<CredentialRecord>, String> {
         if self.credentials.is_none() {
             return Ok(Vec::new());
@@ -2569,6 +2609,33 @@ mod tests {
         assert_eq!(hash_token(&format!(" {one}\n")), hash, "spaces are trimmed");
     }
 
+    #[tokio::test]
+    async fn a_session_revoked_meanwhile_issues_nothing_that_acts() {
+        let store: Arc<MemoryStore> = Arc::default();
+        let auth = with_store(&entry("phone", "operator", PHONE), &store)
+            .with_credentials(store.clone(), store.clone());
+        let by = Principal {
+            name: "phone".to_string(),
+            role: Role::Operator,
+        };
+        let issue = |session: Option<&'static str>| {
+            let request = NewCredential {
+                name: "helper".to_string(),
+                kind: paapeos_core::credentials::ActorKind::Agent,
+                role: Role::Operator,
+                expires_in_days: None,
+                reads: Vec::new(),
+            };
+            auth.issue_credential(&by, true, session, "", request)
+        };
+        assert!(matches!(
+            issue(Some("gone")).await,
+            Err(CredentialError::NeedsProof)
+        ));
+        // A token that came with the request is its own proof.
+        assert!(issue(None).await.is_ok());
+    }
+
     #[test]
     fn what_was_granted_ends_when_the_approvers_access_changes() {
         let auth = with_store(&entry("phone", "operator", PHONE), &Arc::default());
@@ -2591,6 +2658,7 @@ mod tests {
             approved_by: None,
             reads: vec![Own::Messages],
             owner_generation: Some(1),
+            television: false,
             remember: true,
             created_at: 0,
             last_used_at: 0,

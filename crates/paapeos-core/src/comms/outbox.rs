@@ -379,6 +379,8 @@ pub struct CentreNotice {
     pub text: String,
     /// Who handed the message over.
     pub source: String,
+    /// The place it leads to.
+    pub place: Option<crate::presentation::ui::Target>,
     /// When it is listed, as unix seconds.
     pub at: u64,
     /// How many notifications the person keeps; older ones are dropped.
@@ -482,6 +484,7 @@ pub struct DigestMerge {
 ///     text: "3 GB".into(),
 ///     html: None,
 ///     dedup_key: None,
+///     place: None,
 /// };
 /// let (subject, text) = digest_text(&[one.clone(), one]);
 /// assert_eq!(subject, "Digest: 2 messages");
@@ -557,6 +560,7 @@ mod tests {
             text: "x".repeat(20_000),
             html: None,
             dedup_key: None,
+            place: None,
         };
         let (_, text) = digest_text(&vec![big; 10]);
         assert!(text.len() <= super::super::message::TEXT_MAX);

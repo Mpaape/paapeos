@@ -31,15 +31,16 @@ impl Service {
             "messages" => {
                 crate::screens::messages::messages_blocks(tx, &self.messages(tx.asker).await)
             }
-            "games" => match futures::future::join3(
+            "games" => match futures::future::join4(
                 self.game_libraries_for(tx.asker),
                 self.gaming_computers_for(tx.asker),
                 self.converters_for(tx.asker),
+                self.sends_games(tx.asker, None),
             )
             .await
             {
-                (Some(games), Some(computers), Some(consoles)) => {
-                    crate::screens::games::section_blocks(tx, &games, &computers, &consoles)
+                (Some(games), Some(computers), Some(consoles), sends) => {
+                    crate::screens::games::section_blocks(tx, &games, &computers, &consoles, sends)
                 }
                 _ => Vec::new(),
             },

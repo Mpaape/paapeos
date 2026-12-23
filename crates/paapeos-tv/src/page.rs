@@ -211,6 +211,10 @@ pub enum Leads {
     Search,
     /// Search for what is written.
     Results,
+    /// Write the address of the house.
+    House,
+    /// Go to the house at the address that is written.
+    Connect,
     /// Return to the previous view.
     Back,
     /// Sign this television in, or ask for another code there.
@@ -232,6 +236,8 @@ pub enum Leads {
     Erase,
     /// Empty the search.
     Clear,
+    /// Play the game that was sent here and is asked about.
+    Sent,
     /// A gaming computer, a console or a game of a library.
     Play(crate::games::Play),
     /// Nowhere: it is only read.

@@ -591,12 +591,18 @@ pub enum TvCommand {
     /// It is not signed: sign it with the television owner's certificates
     /// before installing.
     Pack {
-        /// The directory of the page, the manifest and the style sheet.
-        #[arg(long, value_name = "DIR", default_value = "crates/paapeos-tv/app")]
-        app: PathBuf,
-        /// The directory wasm-bindgen wrote the module and its glue into.
+        /// The directory of the page, the manifest and the style sheet; the
+        /// module file's own, or `crates/paapeos-tv/app`, when not given.
         #[arg(long, value_name = "DIR")]
-        module: PathBuf,
+        app: Option<PathBuf>,
+        /// The module: `paapeos-tv-module-X.Y.Z.zip` of a release, or the
+        /// directory wasm-bindgen wrote it into. Without it, the file of this
+        /// version is downloaded, after asking, and checked.
+        #[arg(long, value_name = "FILE|DIR")]
+        module: Option<PathBuf>,
+        /// Download the module without asking.
+        #[arg(short, long, conflicts_with = "module")]
+        yes: bool,
         /// The package to write.
         #[arg(long, value_name = "FILE", default_value = "paapeos-tv.wgt")]
         out: PathBuf,
@@ -680,15 +686,22 @@ pub enum TvCommand {
     /// launcher entry. Needs the Android SDK build tools and a JDK.
     /// Signed with the keystore given, or with a generated debug one.
     PackAndroid {
-        /// The directory of the page and the style sheet.
-        #[arg(long, value_name = "DIR", default_value = "crates/paapeos-tv/app")]
-        app: PathBuf,
-        /// The directory wasm-bindgen wrote the module and its glue into.
+        /// The directory of the page and the style sheet; the module file's
+        /// own, or `crates/paapeos-tv/app`, when not given.
         #[arg(long, value_name = "DIR")]
-        module: PathBuf,
-        /// The directory of the host sources and the manifest template.
-        #[arg(long, value_name = "DIR", default_value = "crates/paapeos-tv/android")]
-        android: PathBuf,
+        app: Option<PathBuf>,
+        /// The module: `paapeos-tv-module-X.Y.Z.zip` of a release, or the
+        /// directory wasm-bindgen wrote it into. Without it, the file of this
+        /// version is downloaded, after asking, and checked.
+        #[arg(long, value_name = "FILE|DIR")]
+        module: Option<PathBuf>,
+        /// Download the module without asking.
+        #[arg(short, long, conflicts_with = "module")]
+        yes: bool,
+        /// The directory of the host sources and the manifest template; the
+        /// module file's own, or `crates/paapeos-tv/android`, when not given.
+        #[arg(long, value_name = "DIR")]
+        android: Option<PathBuf>,
         /// The package to write.
         #[arg(long, value_name = "FILE", default_value = "paapeos-tv.apk")]
         out: PathBuf,
@@ -727,6 +740,10 @@ pub enum TvCommand {
         /// The signing key's alias in the keystore.
         #[arg(long, value_name = "ALIAS")]
         key_alias: Option<String>,
+        /// Leave the application unsigned, for a key kept elsewhere: nothing
+        /// installs it like that.
+        #[arg(long, conflicts_with_all = ["keystore", "key_alias"])]
+        unsigned: bool,
     },
 }
 
@@ -1306,6 +1323,10 @@ pub enum GamesCommand {
     /// The computers that stream games: off, free or busy, and the apps on
     /// each. Wake one with `paapeos actions run gaming_wake computer=ID`.
     Computers,
+    /// The televisions you may send a game to. Send one with
+    /// `paapeos actions run games_send source=ID television=ID`, and
+    /// `game=N` of a library or `app=N` of a computer.
+    Televisions,
 }
 
 /// What `paapeos projects` does.
@@ -2269,7 +2290,7 @@ pub enum NotificationsCommand {
     },
     /// The topics you subscribed to.
     Subscriptions,
-    /// Subscribe to exactly these topics: health, actions, apps, tasks,
+    /// Subscribe to exactly these topics: health, actions, apps, tasks, media,
     /// attention or `app:<id>`. None to subscribe to nothing.
     Subscribe {
         /// The topics.

@@ -212,6 +212,12 @@ package in releases, the desktop and television clients saying that a newer
 version exists, signatures for other people's indexes, and whatever only a
 real phone can show.
 
+**The television has two programs.** `android-tv` is the Android TV
+application, of platform `android-tv`, and `tv-module` the file `paapeos tv
+pack` makes a package from, of platform `television`: neither name is one a
+computer or a phone looks for, so neither is offered as the file for the device
+that asks. Both belong to a full release.
+
 ## Consequences
 
 - A person sees one list, with one set of decisions, for everything that can

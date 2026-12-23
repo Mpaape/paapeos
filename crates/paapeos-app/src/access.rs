@@ -420,6 +420,7 @@ impl Service {
             ("services", &access.services),
             ("apps", &access.apps),
             ("links", &access.links),
+            ("televisions", &access.televisions),
         ]
         .into_iter()
         .flat_map(|(kind, rules)| rules.iter().map(move |(about, rule)| (kind, about, rule)))
@@ -522,6 +523,7 @@ impl Service {
             declared_apps: open,
             declared_agents,
             actions,
+            language: root.language,
             access: root.access.clone(),
             audit_log: root.audit_log.clone(),
             media_request_sessions: root.media_request_sessions.clone(),
@@ -548,6 +550,7 @@ impl Service {
             follow: root.follow,
             wakes: root.wakes.clone(),
             converters: root.converters.clone(),
+            sends: root.sends.clone(),
             subtitle_asks: root.subtitle_asks.clone(),
             apps: root.apps.as_ref().map(|apps| {
                 if visible.rules_apps() {

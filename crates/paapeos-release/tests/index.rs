@@ -1,6 +1,6 @@
 //! The project's update index, as a release writes it (ADR 59).
 
-use paapeos_core::updates::index::{Entry, EntryKind, Index};
+use paapeos_core::updates::index::{Entry, EntryKind, Index, PLATFORMS};
 use paapeos_release::index::{write, AppManifest, Inputs, ReleaseFile, Written};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -180,6 +180,41 @@ fn the_other_targets_have_their_platforms() {
         .map(|f| f.platform.as_str())
         .collect();
     assert_eq!(desktop, ["linux-x86_64", "windows-x86_64"]);
+}
+
+#[test]
+fn the_television_has_two_programs_and_the_phone_neither() {
+    let names = [
+        "paapeos-android-0.14.0-arm64-v8a.apk",
+        "paapeos-android-tv-0.14.0.apk",
+        "paapeos-tv-module-0.14.0.zip",
+        // Of another version, or not signed.
+        "paapeos-android-tv-0.13.0.apk",
+        "paapeos-android-tv-0.14.0-unsigned.apk",
+    ];
+    let index = release("0.14.0", &names.map(file), &[], None)
+        .unwrap()
+        .index;
+    assert_eq!(keys(&index), ["android", "android-tv", "tv-module"]);
+    for (key, platform, name) in [
+        ("android", "android-arm64", names[0]),
+        ("android-tv", "android-tv", names[1]),
+        ("tv-module", "television", names[2]),
+    ] {
+        let files = &entry(&index, key).files;
+        assert_eq!(files.len(), 1, "{key}");
+        assert_eq!(files[0].platform, platform);
+        assert!(files[0].url.ends_with(&format!("/v0.14.0/{name}")));
+        assert!(PLATFORMS.contains(&platform), "{platform}");
+    }
+    // The phone's client alone has no television in it.
+    let phone = android_files("0.14.1");
+    let next = alone("0.14.1", &phone, &[], Some(&index)).unwrap().index;
+    assert_eq!(entry(&next, "android-tv").version.to_string(), "0.14.0");
+    let mut both = phone;
+    both.push(file("paapeos-android-tv-0.14.1.apk"));
+    let why = alone("0.14.1", &both, &[], Some(&index)).unwrap_err();
+    assert!(why.contains("files of android-tv"), "{why}");
 }
 
 #[test]

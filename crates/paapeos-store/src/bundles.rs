@@ -47,8 +47,8 @@ fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-/// What of a piece at `offset` a bundle of `have` bytes does not have yet.
-fn missing_part(offset: u64, have: u64, bytes: &[u8]) -> &[u8] {
+/// What of a piece at `offset` a file of `have` bytes does not have yet.
+pub(crate) fn missing_part(offset: u64, have: u64, bytes: &[u8]) -> &[u8] {
     usize::try_from(have.saturating_sub(offset))
         .ok()
         .and_then(|known| bytes.get(known..))

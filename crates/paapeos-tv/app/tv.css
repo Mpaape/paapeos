@@ -312,6 +312,14 @@ html:not(.failing)[data-place="search"] .heading { height: 2rem; padding: 0; vis
 #request-query:focus { background: #fff; outline-color: #fff; }
 /* The answers stand beside the letters; the script says how far down. */
 [data-place="search"] #bands > .row:not(.keys), html:not(.failing)[data-place="search"] #bands > .notice { position: absolute; left: 31rem; width: 55.4rem; top: 2rem; padding-bottom: 0; }
+/* The address of the house: as the search, with a wider field for it, and no
+   bar over it. */
+[data-place="house"] #places, [data-place="house"] #clock { display: none; }
+[data-place="house"] .keys.input .track { width: 38rem; }
+[data-place="house"] .keys .track { width: 32rem; }
+[data-place="house"] #bands { padding-top: 1.5rem; }
+[data-place="house"] #bands > .notice { position: absolute; left: 43rem; top: 1.5rem; width: 41rem; padding: 0; }
+[data-place="house"] .notice .detail { margin-top: 2.2rem; }
 /* What the house has: three posters fill the row. */
 [data-place="search"] .cover { width: 17.2rem; height: auto; }
 [data-place="search"] .cover .art { height: 25.8rem; }
@@ -378,6 +386,9 @@ html:not(.failing)[data-place="this-tv"] .heading { display: none; }
 .ask h2 { font-size: 3.1rem; line-height: 3.4rem; font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; text-wrap: balance; }
 .ask .text { font-size: 1.55rem; line-height: 2.2rem; margin-top: 1.1rem; }
 .ask .actions { gap: 1.3rem; margin-top: 2.2rem; }
+/* A game sent here: the question over a still picture of the screen. */
+#under { display: none; }
+[data-place="sent"] #under { display: block; position: absolute; left: 4.8rem; top: 0; right: 4.8rem; opacity: 0.28; }
 .about + .row .panel { width: auto; min-height: 4.4rem; padding: 0 1.8rem; background: var(--glass); }
 .about + .row .panel h3 { font-size: 1.45rem; line-height: 1; white-space: nowrap; }
 .about + .row .item.panel.focus { background: #fff; }

@@ -42,6 +42,8 @@ pub(crate) use tagging::current as operation_now;
 pub use tagging::{tagged, within};
 
 use crate::access::Decision;
+use crate::events::SubscriptionError;
+use crate::updates::told_app;
 use crate::{ActionError, Service};
 use catalog::*;
 use paapeos_core::api::actions::{
@@ -578,6 +580,8 @@ impl Service {
                 .any(|provider| provider.subtitle_id().is_some())
         } else if id.starts_with("gaming_") {
             !self.providers.gaming.is_empty()
+        } else if id == GAMES_SEND {
+            !self.providers.games.is_empty() || !self.providers.gaming.is_empty()
         } else if id.starts_with("consoles_") {
             !self.providers.converters.is_empty()
         } else if id.starts_with("messages_") {
@@ -592,7 +596,7 @@ impl Service {
             self.studio.videos.configured() && self.pool().is_some()
         } else if id == STUDIO_BUILD {
             self.studio.games.configured() && self.pool().is_some()
-        } else if id == NOTIFICATIONS_READ {
+        } else if id == NOTIFICATIONS_READ || id == NOTIFICATIONS_CHOOSE {
             self.notifier().is_some()
         } else if id == REPORTS_SOLVE {
             self.state_store.is_some()
@@ -846,6 +850,7 @@ impl Service {
             MEDIA_SUBTITLE => self.run_media_subtitle(actor, arguments, lang).await,
             REPORTS_SOLVE => self.run_reports_solve(actor, &arguments).await,
             GAMING_WAKE | GAMING_WAKE_CANCEL => self.run_gaming(asker, &spec.id, arguments).await,
+            GAMES_SEND => self.run_games_send(asker, arguments, lang).await,
             CONSOLES_SELECT | CONSOLES_SET | CONSOLES_RESTORE => {
                 self.run_consoles(asker, &spec.id, arguments).await
             }
@@ -931,12 +936,11 @@ impl Service {
                             manifest: update.manifest,
                             grants: update.grants,
                         };
-                        json_of(
-                            &apps
-                                .update(actor, &update.id, request)
-                                .await
-                                .map_err(app_error)?,
-                        )
+                        let app = apps
+                            .update(actor, &update.id, request)
+                            .await
+                            .map_err(app_error)?;
+                        json_of(&told_app(app, true))
                     }
                     APP_REMOVE => {
                         let app: IdArgument = read(&arguments)?;
@@ -946,12 +950,11 @@ impl Service {
                     _ => {
                         let app: IdArgument = read(&arguments)?;
                         let enable = id == APP_ENABLE;
-                        json_of(
-                            &apps
-                                .set_enabled(actor, &app.id, enable)
-                                .await
-                                .map_err(app_error)?,
-                        )
+                        let app = apps
+                            .set_enabled(actor, &app.id, enable)
+                            .await
+                            .map_err(app_error)?;
+                        json_of(&told_app(app, true))
                     }
                 };
                 Ok(done(result))
@@ -987,7 +990,8 @@ impl Service {
                     return Err(off("[events]", "the notification centre").into());
                 };
                 let mark: paapeos_core::api::apps::MarkRead = read(&arguments)?;
-                if !asker.is_person() || !actor.role.may_read() {
+                // A member too: it is their own list (ADR 63).
+                if !asker.is_person() {
                     return Err(ErrorBody::new(
                         ErrorKind::Forbidden,
                         "only a person reads notifications",
@@ -1000,6 +1004,21 @@ impl Service {
                     .await
                     .map_err(|error| ErrorBody::new(ErrorKind::Unavailable, error.to_string()))?;
                 Ok(done(json!({ "marked": marked })))
+            }
+            NOTIFICATIONS_CHOOSE => {
+                let chosen = arguments
+                    .iter()
+                    .map(|(topic, on)| (topic.clone(), on == "yes"))
+                    .collect();
+                let topics = self.choose_notices(asker, &chosen).await.map_err(|error| {
+                    let kind = match &error {
+                        SubscriptionError::Invalid(_) => ErrorKind::Invalid,
+                        SubscriptionError::NotTheirs(_) => ErrorKind::Forbidden,
+                        SubscriptionError::Unavailable(_) => ErrorKind::Unavailable,
+                    };
+                    ErrorBody::new(kind, error.to_string())
+                })?;
+                Ok(done(json!({ "topics": topics })))
             }
             id if is_settings(id) => self.run_settings_call(asker, actor, id, &arguments).await,
             PEOPLE_END_SESSION | PEOPLE_REVOKE => {
@@ -1383,6 +1402,40 @@ impl Service {
             state,
             detail,
             result,
+        })
+    }
+
+    /// Sends a game to a television (ADR 50): the use case decides who may,
+    /// audits, and moves the operation on as the television answers.
+    async fn run_games_send(
+        &self,
+        asker: &Asker,
+        arguments: Map<String, Value>,
+        lang: &str,
+    ) -> Result<Ran, Refused> {
+        let request: crate::games_send::SendRequest = read(&arguments)?;
+        let lang = Lang::parse(lang).unwrap_or(Lang::En);
+        let (answer, waiting) = self
+            .games_send(asker, &request, lang)
+            .await
+            .map_err(|error| self.not_carried_out(error))?;
+        if let AuditOutcome::Refused(reason) = &answer.event.outcome {
+            let (kind, needs) = answer.refusal.unwrap_or((ErrorKind::Forbidden, ""));
+            let body = ErrorBody::new(kind, reason.clone());
+            return Err(Refused {
+                body: if needs.is_empty() {
+                    body
+                } else {
+                    body.needs(needs)
+                },
+                result: Some(json_of(&answer.event)),
+            });
+        }
+        Ok(Ran {
+            state: OperationState::Running,
+            detail: Some(waiting),
+            // What the page of the game knows its own last sending by.
+            result: Some(json_of(&request)),
         })
     }
 

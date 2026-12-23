@@ -333,7 +333,7 @@
     if (id.startsWith('place:') && SHELL.open && SHELL.open(id, null, from)) return;
     if (id === 'settings') { location.href = '/shell#settings'; return; }
     if (id === 'services') { location.href = '/services'; return; }
-    if (id.startsWith('place:')) { location.href = { 'place:task_form': '/pool/tasks/new', 'place:outbox': '/outbox', 'place:topology': '/infra/topology', 'place:programs': '/get' }[id] || '/pool/enrol'; return; }
+    if (id.startsWith('place:')) { location.href = { 'place:task_form': '/pool/tasks/new', 'place:outbox': '/outbox', 'place:topology': '/infra/topology', 'place:programs': '/get', 'place:notifications': '/notifications' }[id] || '/pool/enrol'; return; }
   }
 
   /* ---------- preferences: kept on the server, per person ---------- */
@@ -424,6 +424,7 @@
       }
       case 'attention_changed': return [e.title, e.detail].filter(Boolean).join(': ') + (e.over ? ` · ${T.over}` : '');
       case 'app_event': return `${e.app}: ${e.text || e.event}`;
+      case 'request_changed': return ((T.requests || {})[e.state] || '{title} · ' + e.state).replace('{title}', e.title);
       case 'message': return e.subject || e.text || '';
       case 'device_admitted': return e.text || e.subject || '';
       default: return e.kind || '';
@@ -446,6 +447,7 @@
     if (!place) return null;
     if (e.place && e.place.kind !== 'unknown') return from => place(e.place, from);
     const section = app => { const el = app && tile('section:' + app); return el ? from => SHELL.open('section:' + app, el, from) : null; };
+    if (e.kind === 'request_changed') return from => place({ kind: 'media_requests' }, from);
     if (e.kind === 'task_finished') return from => place({ kind: 'task', task: e.task }, from);
     if (e.kind === 'health_changed') {
       const subject = String(e.subject || '');
@@ -456,7 +458,7 @@
     return String(e.kind).startsWith('app_') ? section(e.app) : null;
   }
   /* what needs somebody is marked with more than a dot */
-  const needs = e => (e.kind === 'attention_changed' && !e.over) || (e.kind === 'health_changed' && (e.to === 'down' || e.to === 'degraded')) || (e.kind === 'task_finished' && e.state !== 'succeeded' && e.state !== 'cancelled');
+  const needs = e => (e.kind === 'attention_changed' && !e.over) || (e.kind === 'health_changed' && (e.to === 'down' || e.to === 'degraded')) || (e.kind === 'task_finished' && e.state !== 'succeeded' && e.state !== 'cancelled') || (e.kind === 'request_changed' && ['stuck', 'declined', 'failed'].includes(e.state));
   function notice(n, opener) {
     const e = n.event || {};
     const go = leads(e);
@@ -483,7 +485,9 @@
   }
   async function openBell(from) {
     const list = h('div', { class: 'nl' }, h('p', { class: 'none' }, T.loading));
-    const box = layer('panel glass', h('div', {}, h('h2', {}, $('#b-bell').getAttribute('aria-label')), list), from, { label: $('#b-bell').getAttribute('aria-label') });
+    const choose = h('button', { class: 'lnk' }, T.choose_notices);
+    choose.addEventListener('click', () => { closeLayer(false); action('place:notifications', from); });
+    const box = layer('panel glass', h('div', {}, h('h2', {}, $('#b-bell').getAttribute('aria-label')), list, T.its_own ? h('p', { class: 'none' }, T.its_own) : null, choose), from, { label: $('#b-bell').getAttribute('aria-label') });
     box.setAttribute('tabindex', '-1'); box.focus();
     let limit = 5;
     async function load() {
@@ -491,7 +495,7 @@
       list.replaceChildren();
       if (!r || !r.ok) { list.append(h('p', { class: 'none' }, r && r.status === 404 ? T.no_centre : wrong(r))); return; }
       const all = (r.body.notifications || []);
-      if (!all.length) { list.append(h('p', { class: 'none' }, T.nothing_new), h('p', { class: 'none' }, T.notify_how)); return; }
+      if (!all.length) { list.append(h('p', { class: 'none' }, T.nothing_new)); return; }
       let under = null;
       all.slice(0, limit).forEach(n => {
         const when = day(n.event.at);
@@ -505,8 +509,11 @@
       }
     }
     await load();
-    if (unread) { api('POST', '/api/v1/notifications/read', {}).catch(() => null); unread = 0; bellDot(); }
+    seen();
   }
+  /* what was shown is no longer new */
+  function seen() { if (unread) { api('POST', '/api/v1/notifications/read', {}).catch(() => null); unread = 0; bellDot(); } }
+  SHELL.seen = seen;
   function bellDot() { const d = $('#b-bell .dot'); if (d) d.hidden = !unread; }
 
   /* ---------- staying current: health and notifications; "no data since HH:MM" when the server is silent ---------- */
@@ -814,20 +821,23 @@
       if (k.type === 'hidden') { f.append(h('input', { type: 'hidden', name: field.name, value: field.value })); continue; }
       const id = 'f-' + Math.random().toString(36).slice(2);
       let input;
-      if (k.type === 'lines') input = h('textarea', { id, name: field.name, rows: 4 }, field.value);
+      const options = k.options || [];
+      /* yes or no: both in sight, one of them pressed */
+      const either = k.type === 'choice' && options.length === 2 && options.every(o => o.value === 'yes' || o.value === 'no') && options.some(o => o.value === field.value);
+      if (either) input = h('div', { id, class: 'seg', role: 'radiogroup', 'aria-labelledby': id + '-l' }, options.map(o => { const one = h('input', { type: 'radio', name: field.name, value: o.value }); one.checked = o.value === field.value; return h('label', {}, one, o.label); }));
+      else if (k.type === 'lines') input = h('textarea', { id, name: field.name, rows: 4 }, field.value);
       else if (k.type === 'choice') {
-        const options = k.options || [];
         /* a value no option has is nothing chosen: said, not the first option by itself */
         input = h('select', { id, name: field.name }, options.some(o => o.value === field.value) ? null : h('option', { value: '' }, '–'),
           options.map(o => { const opt = h('option', { value: o.value }, o.label); if (o.value === field.value) opt.selected = true; return opt; }));
       }
       else input = h('input', { id, name: field.name, type: k.type === 'number' ? 'number' : 'text', value: field.value, min: k.min, max: k.max, inputmode: k.type === 'number' ? 'numeric' : null });
-      if (field.required) input.required = true;
+      if (field.required && !either) input.required = true;
       if (field.error) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', id + '-e'); }
       if (!field.group) set = null;
       else if (!set || field.group !== grouped) { set = h('fieldset', {}, h('legend', {}, field.group)); f.append(set); }
       grouped = field.group;
-      (set || f).append(h('div', { class: 'fl' }, h('label', { for: id }, field.label), input,
+      (set || f).append(h('div', { class: 'fl' }, either ? h('span', { class: 'lb', id: id + '-l' }, field.label) : h('label', { for: id }, field.label), input,
         field.hint ? h('small', {}, field.hint) : null, field.error ? h('small', { class: 'err', id: id + '-e' }, field.error) : null));
     }
     const submit = h('button', { class: 'btn acc', type: 'submit' }, b.submit);
@@ -1028,6 +1038,8 @@
     if (!S.csrf && !S.bearer) { S.toast(T.no_session); return; }
     const r = await api('POST', '/api/v1/commands', { command: cmd, fields }).catch(() => null);
     if (!r || !r.body) { S.toast(S.wrong(r, ctx && ctx.name)); return; }
+    // What the server took and has not finished is looked at again soon.
+    if (r.status === 202 && ctx) ctx.soon = Date.now() + SOON;
     /* what was typed was sent */
     const sent = () => { const f = from && from.closest && from.closest('form'); if (f) delete f.dataset.touched; };
     if (r.body.outcome === 'done') { sent(); S.toast(r.body.message || T.done); await openPlace(r.body.target, ctx, true); redrawn(ctx); return; }
@@ -1054,6 +1066,7 @@
     if (target.kind === 'module' && target.module && !replace) { S.open('module:' + target.module, null, null); return; }
     if (!ctx) return;
     await fill(ctx, () => read('POST', '/api/v1/ui/open', target), replace);
+    if (target.kind === 'notifications') S.seen();
   }
 
   /* ---------- a window: a stack of views, back goes up one ---------- */
@@ -1109,10 +1122,11 @@
     if (head && focus) head.focus({ preventScroll: true });
   }
   /* A view read from the server is read again: when its window comes to the
-     front and it is older than STALE, every EVERY while it is in front, and
+     front and it is older than STALE, every EVERY while it is in front (OFTEN
+     for SOON after a command that goes on by itself), and
      after a command that names no place. Never over what a person is doing: a
      form they touched or are typing in, a question, a secret. */
-  const STALE = 15000, EVERY = 30000;
+  const STALE = 15000, EVERY = 30000, OFTEN = 3000, SOON = 180000;
   function still(win, v) {
     const at = document.activeElement;
     return W.get(win.key) === win && !win.el.hidden && !win.broken && document.visibilityState === 'visible'
@@ -1165,7 +1179,10 @@
   const front = () => [...W.values()].find(w => w.el.classList.contains('on') && !w.el.hidden);
   /* a moment later, so that the click that brought it forward lands first */
   const came = win => setTimeout(() => reread(win, STALE), 300);
-  setInterval(() => { const win = front(), v = win && topView(win); if (v && Date.now() - (v.tried || v.at) >= EVERY) reread(win, EVERY); }, 5000);
+  setInterval(() => {
+    const win = front(), v = win && topView(win), every = win && win.soon > Date.now() ? OFTEN : EVERY;
+    if (v && Date.now() - (v.tried || v.at) >= every) reread(win, every);
+  }, OFTEN);
   document.addEventListener('visibilitychange', () => { const win = front(); if (win && document.visibilityState === 'visible') came(win); });
   /* ---------- what a window shows is asked for here, and so is what went wrong ---------- */
   const PATIENCE = 45000, SLOW = 6000, AGAIN = [5000, 10000, 30000];

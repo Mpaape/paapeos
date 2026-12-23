@@ -111,7 +111,9 @@ of platform `any`.
 ## Platforms
 
 `any`, `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`,
-`windows-x86_64`, `android-arm64`, `android-x86_64`.
+`windows-x86_64`, `android-arm64`, `android-x86_64`, `android-tv` (a
+television with Android, whatever its processor), `television` (what a
+television's package is made from, on a computer).
 
 A reader takes the file of its own platform, and else the one of `any`.
 Another name of lowercase letters, digits, `-` and `_` (at most 32) is read
@@ -177,6 +179,8 @@ One entry per program, when the release has files of it:
 | `agent` | `paapeos-agent-<version>-<target>.tar.gz` and `.zip` | Linux, macOS, Windows, `android-arm64` |
 | `desktop` | `paapeos-desktop-<version>-<target>.tar.gz` and `.zip` | as the release has them |
 | `android` | `paapeos-android-<version>-<abi>.apk` | `android-arm64` (`arm64-v8a`), `android-x86_64` (`x86_64`) |
+| `android-tv` | `paapeos-android-tv-<version>.apk` | `android-tv` |
+| `tv-module` | `paapeos-tv-module-<version>.zip`, for [`paapeos tv pack`](cli.md) | `television` |
 
 A system's package (`.deb`, `.rpm`, `.msi`, an image archive) wraps one of
 these and is not listed. A program's entry has the release's version,
@@ -225,7 +229,9 @@ app served over HTTP is given at install.
 
 ## What a reader checks
 
-In this order; the first mistake refuses the whole index, naming the field
+In this order; the first mistake refuses the whole index. What cannot be read
+as JSON of that shape (up to step 3) is told with the parser's line and
+column; only the rules after it name the field
 (`entries[3].files[0].sha256`):
 
 1. the file is at most 1 MiB;

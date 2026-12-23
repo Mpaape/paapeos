@@ -40,8 +40,11 @@ update from a security archive counts as a security one, and `apk version` on
 Alpine, which marks none, so advisories decide there. The answer is only as
 new as the package lists, which `apt-get update` or `apk update` refreshes
 with root: the agent's report says when that was (`lists_refreshed_at`, `0`
-when there are none), and no screen shows it yet. The agent does not refresh
-them; an update of the machine does ([below](#packages-of-a-machine)).
+when there are none), and the machine's page says so when they are more than a
+day old. An agent that starts tells what is installed before it asks, so what
+waits is then what was last known, or unknown when the packages changed. The
+agent does not refresh the lists; an update of the machine does
+([below](#packages-of-a-machine)).
 `can_apply` in the report says whether the machine's administrator lets paapeOS
 install them. When the package manager fails or has no lists, the item says that newer
 versions could not be looked for, and what waits is unknown.
@@ -122,7 +125,15 @@ before its time, and the last good read stays. So does it when the index says
 it is another one, lowers a version or changes the files of one; the reason
 names the entry. Each index is a source of the scan, `index:<id>`. Why it
 could not be read may name an address inside the network, so only operators
-see it.
+see it. Neither is anybody else told where an index other than the project's
+is read from: its address, and those of its files, are empty for them, here
+and in what `GET /api/v1/apps/installed` says of an app's `origin`, and why an
+update failed is told to them without the addresses in it. Operators see them
+without their query, where a key may be.
+
+The project's own index was read as a server reads it, from the release
+v0.14.0, and believed by the signature of that release
+([`updates/index`](https://github.com/Mpaape/paapeos/blob/main/.github/live/updates/index.sh)).
 
 ## Apps from an index
 
@@ -184,9 +195,23 @@ in order and with their whiteouts:
 | What | Read from | Asked of OSV as |
 |---|---|---|
 | system packages | `etc/os-release`, `var/lib/dpkg/status`, `var/lib/dpkg/status.d/*`, `lib/apk/db/installed` | the distribution |
-| Python libraries | each `*.dist-info/METADATA`, except those of Debian's own packages (`usr/lib/python3/dist-packages`), which are checked as system packages | `PyPI` |
-| Node libraries | the `package.json` of each package under `node_modules` with a name and a version; not the application's own | `npm` |
+| Python libraries | each `*.dist-info/METADATA` that no package of the system owns | `PyPI` |
+| Node libraries | the `package.json` of each package under `node_modules` with a name and a version, that no package of the system owns; not the application's own | `npm` |
 | Rust crates | executables built with [`cargo auditable`](https://github.com/rust-secure-code/cargo-auditable): the crates of crates.io inside them | `crates.io` |
+
+A distribution repairs a library of its own packages without changing its
+version, so its own advisories answer for it and `PyPI`'s or `npm`'s would name
+what is already repaired. Owned means:
+
+- on Debian and Ubuntu, a Python library in `usr/lib/python3/dist-packages`;
+- on Alpine, a file that `lib/apk/db/installed` lists and that still has the
+  checksum written there: one that `pip` or `npm` replaced since counts as the
+  application's;
+- on Rocky Linux, AlmaLinux and others with `rpm`, a Python library whose
+  `INSTALLER` says `rpm`. A Node library that `rpm` installed cannot be told
+  from another without `rpm`'s database, which is not read, and is compared
+  with `npm`'s advisories: when one is listed, look for its CVE in the
+  distribution's own advisories, and skip the update when it is repaired there.
 
 Go, Java and other libraries, a Python package installed without
 `dist-info`, and a Rust program built without `cargo auditable` are not
@@ -194,6 +219,13 @@ seen. A `METADATA` or `package.json` over 4 MiB, an executable over 256 MiB,
 a list of crates over 8 MiB, more than 100 000 libraries in the files of one
 image or more than 20 000 packages in all are left out, and the coverage is
 `partial` and says so.
+
+Tried on hosted runners against real images, which `updates/contents` of the
+[live workflow](https://github.com/Mpaape/paapeos/blob/main/.github/live/updates/contents.sh)
+builds and pushes to a registry: Alpine 3.23.4 with its own `py3-pip`,
+`py3-urllib3` and `npm`, and Rocky Linux 9.7 with its own `python3-pip`. Of
+what `pip` and `npm` added, and of a program built with `cargo auditable`
+0.7.8, each library was read with its version; none of the systems' own was.
 
 Systems OSV is asked about: Debian, Ubuntu, Alpine, Rocky Linux and
 AlmaLinux, by `os-release` `ID` and `VERSION_ID`.
