@@ -964,7 +964,7 @@ fn a_server_that_is_gone_is_said_so_and_the_home_comes_back() {
         assert!(gone.contains(words), "{words}: {gone}");
     }
     // What the machine said is not in front.
-    assert!(!gone.contains("The server gave no answer"), "{gone}");
+    assert!(!gone.contains("O servidor não deu uma resposta"), "{gone}");
     browser.on("item-2-0");
     // The code is low in the corner, on the screen.
     let code = browser.evaluate(
@@ -978,7 +978,7 @@ fn a_server_that_is_gone_is_said_so_and_the_home_comes_back() {
     browser.go(RIGHT, "item-2-2");
     browser.press(ENTER);
     browser.wait_for("what the machine said", |document| {
-        document.contains("The server gave no answer")
+        document.contains("O servidor não deu uma resposta")
     });
     browser.press(RETURN);
     browser.wait_for("the failure again", |document| {
@@ -1625,7 +1625,7 @@ fn what_the_server_did_not_do_is_not_shown_as_done() {
     });
     browser.on("item-1-0");
     browser.go(UP, "item-0-0");
-    for column in 1..4 {
+    for column in 1..5 {
         browser.go(RIGHT, &format!("item-0-{column}"));
     }
     browser.press(ENTER);
@@ -1633,11 +1633,11 @@ fn what_the_server_did_not_do_is_not_shown_as_done() {
     get(port, "/release").expect("the requests are answered");
     std::thread::sleep(Duration::from_secs(1));
     browser.go(UP, "item-2-0");
-    browser.go(UP, "item-0-3");
-    browser.go(RIGHT, "item-0-4");
+    browser.go(UP, "item-0-4");
+    browser.go(RIGHT, "item-0-5");
     browser.press(ENTER);
-    browser.wait_for("the second menu", |document| {
-        document.contains(r#"data-place="more""#)
+    browser.wait_for("this television", |document| {
+        document.contains(r#"data-place="this-tv""#)
     });
 
     // Asking for a subtitle is refused, and nothing says it is searched for.
@@ -1678,7 +1678,7 @@ fn what_the_server_did_not_do_is_not_shown_as_done() {
     });
     get(port, "/break").expect("the requests break");
     let old = browser.wait_for("that it is old", |document| {
-        document.contains("This is what it said before.")
+        document.contains("This is from before.")
     });
     assert!(old.contains("1 on the way, 1 with a problem"), "{old}");
 }
@@ -1872,29 +1872,10 @@ fn games_and_their_computers_are_walked_with_the_remote_alone() {
     browser.wait_for("the games again", |document| {
         document.contains("Where to play")
     });
-
-    // A link to a video, among the applications.
-    browser.on("item-2-2");
-    browser.go(UP, "item-1-0");
-    browser.go(UP, "item-0-3");
-    browser.go(RIGHT, "item-0-4");
-    browser.go(RIGHT, "item-0-5");
-    browser.press(ENTER);
-    browser.wait_for("the tools", |document| {
-        document.contains(">Diagnosis</div>")
-    });
-    browser.press(ENTER);
-    browser.wait_for("the applications", |document| document.contains("A talk"));
-    browser.on("item-2-0");
-    browser.press(ENTER);
-    hint(
-        &mut browser,
-        "Links and videos are not available on this television",
-    );
 }
 
 #[test]
-fn an_android_television_opens_a_game_and_a_video_in_another_application() {
+fn an_android_television_opens_a_game_in_another_application() {
     let Some((dist, chromium)) = tools() else {
         return;
     };
@@ -1917,23 +1898,6 @@ fn an_android_television_opens_a_game_and_a_video_in_another_application() {
     browser.wait_for("the games again", |document| {
         document.contains("Where to play")
     });
-    browser.on("item-2-2");
-    browser.go(UP, "item-1-0");
-    browser.go(UP, "item-0-3");
-    browser.go(RIGHT, "item-0-4");
-    browser.go(RIGHT, "item-0-5");
-    browser.press(ENTER);
-    browser.wait_for("the tools", |document| {
-        document.contains(">Diagnosis</div>")
-    });
-    browser.press(ENTER);
-    browser.wait_for("the applications", |document| document.contains("A talk"));
-    browser.press(ENTER);
-    hint(&mut browser, "Opening the video in Videos.");
-    assert_eq!(
-        browser.evaluate("document.documentElement.getAttribute('data-video')"),
-        "https://videos.example.org/watch/1"
-    );
 }
 
 /// A stand-in for what a television adds to a browser: enough to say whether

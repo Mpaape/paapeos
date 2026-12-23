@@ -706,10 +706,15 @@ impl App {
             return self.lead(item, band.at_once());
         }
         match band {
-            Band::Bar(_) => self
-                .places()
-                .into_iter()
-                .nth(at.column)
+            // By its name: what the account may open may have changed since
+            // the bar was drawn, and the bar means what it says.
+            Band::Bar(tabs) => tabs
+                .get(at.column)
+                .and_then(|chosen| {
+                    self.places()
+                        .into_iter()
+                        .find(|(tab, _)| tab.name == chosen.name)
+                })
                 .map_or(Act::Nothing, |(_, place)| Act::Turn(place)),
             Band::Check(check) => Act::Run(check.probe),
             // A live or queued request already has a polling task.
