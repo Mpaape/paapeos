@@ -11,7 +11,8 @@ use paapeos_app_sdk::{
     HEADER_ROLE,
 };
 use paapeos_core::apps::{
-    ActionDeclaration, Entry, Given, Level, Placement, BUTTONS_MAX, COLUMNS_MAX, ROWS_MAX,
+    ActionDeclaration, Entry, Given, Level, Placement, BLOCKS_MAX, BUTTONS_MAX, COLUMNS_MAX,
+    ROWS_MAX,
 };
 use paapeos_core::model::{Principal, Role};
 use paapeos_core::presentation::ui::{Block, Cell, Command};
@@ -833,7 +834,7 @@ fn read_buttons(
 ) -> (usize, Vec<Dropped>) {
     let mut kept = 0;
     let mut dropped: Vec<Dropped> = Vec::new();
-    for block in blocks {
+    for (nth, block) in blocks.iter().enumerate() {
         let Block::Table { columns, rows, .. } = block else {
             continue;
         };
@@ -842,7 +843,9 @@ fn read_buttons(
                 let Cell::Command { label, command } = cell else {
                     continue;
                 };
-                let answer = if at >= ROWS_MAX {
+                let answer = if nth >= BLOCKS_MAX {
+                    Err((format!("a screen keeps {BLOCKS_MAX} blocks"), false))
+                } else if at >= ROWS_MAX {
                     Err((format!("a table keeps {ROWS_MAX} rows"), false))
                 } else if column >= columns.len().min(COLUMNS_MAX) {
                     Err(("it is outside the table's columns".into(), true))
@@ -1466,6 +1469,35 @@ audit = { verb = "quest.reset" }
             "warning: \"tick\" runs without a question",
         ] {
             assert!(said.contains(line), "{line}\n{said}");
+        }
+    }
+
+    /// What is past a limit of the core is not counted as shown.
+    #[test]
+    fn buttons_past_what_a_screen_keeps_are_not_counted() {
+        let manifest = Manifest::from_toml(HOUSE).unwrap();
+        let tick = paapeos_app_sdk::button(&manifest, "tick", [("quest", 3)]).unwrap();
+        let table = |rows: usize| Block::Table {
+            title: "Today".into(),
+            note: None,
+            columns: vec![paapeos_core::presentation::ui::Column::text("")],
+            rows: vec![vec![tick.clone()]; rows],
+        };
+        let seen = Seen {
+            person: Some("K".into()),
+            role: Some(Role::Member),
+            expect_buttons: false,
+        };
+        for (blocks, kept, why) in [
+            (vec![table(1); 33], 32, "a screen keeps 32 blocks"),
+            (vec![table(65)], 64, "a screen keeps 64 buttons"),
+        ] {
+            let mut buttons = Buttons::default();
+            let (left, dropped) = read_buttons(&manifest, &blocks, &seen, &mut buttons);
+            assert_eq!((left, buttons.kept), (kept, kept), "{why}");
+            assert_eq!(dropped.len(), 1, "{why}");
+            assert_eq!((dropped[0].why.as_str(), dropped[0].times), (why, 1));
+            assert!(!dropped[0].mistake, "{why}");
         }
     }
 }

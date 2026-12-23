@@ -9,6 +9,8 @@ use crate::sections::is_hidden_format;
 use serde_json::{Map, Value};
 use std::fmt;
 
+/// The most blocks of an app's screen that are read.
+pub const BLOCKS_MAX: usize = 32;
 /// The most buttons an app's screen keeps.
 pub const BUTTONS_MAX: usize = 64;
 /// The most rows a table of an app keeps.
