@@ -28,6 +28,16 @@ impl Service {
         }
     }
 
+    /// The generator the workflow `id` runs on, by its service's id.
+    pub(crate) fn workflow_service(&self, id: &str) -> Option<&str> {
+        let workflow = self
+            .studio
+            .workflows
+            .iter()
+            .find(|workflow| workflow.declaration.id == id)?;
+        Some(&self.generator_for(workflow)?.service)
+    }
+
     fn generator(&self, service: &str) -> Result<&GeneratorEntry, StudioError> {
         self.providers
             .images

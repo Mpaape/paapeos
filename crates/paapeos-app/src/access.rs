@@ -51,6 +51,23 @@ fn has_readers_of_its_own(capability: Capability) -> bool {
         )
 }
 
+/// Whether somebody may act on one service, and what says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    /// They may: a rule grants it, or none names the service for them and
+    /// their role acts.
+    Allowed,
+    /// No rule lets them, and neither does their role. Also said of a
+    /// service hidden from them, as of one that was never there.
+    ByRole,
+    /// They know the service, and the rule that shows it to them does not
+    /// grant its actions, whatever their role.
+    ByRule,
+    /// Their role acts, but this service is hidden from them: it is for the
+    /// use case to answer that there is none.
+    Hidden,
+}
+
 /// What one caller is granted of this server's services and links, holding
 /// only what differs from "everything": equal for callers who see the same.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -549,6 +566,43 @@ impl Service {
             .as_ref()
             .and_then(|view| view.visible.services.get(id))
             .is_some_and(|grant| grant.allows(Level::Operate, Some(capability)))
+    }
+
+    /// Whether `actor`, whose view this is, may carry out the actions of
+    /// `capability` on the service `id`: a rule that names the service for
+    /// them decides, `operate` allowing and less refusing whatever their
+    /// role; without one the role does. With no `capability` the action is
+    /// on the service itself, which a grant of only some of its capabilities
+    /// does not give.
+    #[must_use]
+    pub fn may_act_on(
+        &self,
+        actor: &Principal,
+        id: &str,
+        capability: Option<Capability>,
+    ) -> Decision {
+        let rule = self
+            .view
+            .as_ref()
+            .and_then(|view| view.visible.services.get(id));
+        if let Some(grant) = rule {
+            let whole = capability.is_some() || grant.only.is_empty();
+            if whole && grant.allows(Level::Operate, capability) {
+                return Decision::Allowed;
+            }
+            let shown = match capability {
+                Some(_) => grant.allows(Level::Read, capability),
+                None => grant.allows(Level::Discover, None),
+            };
+            if shown {
+                return Decision::ByRule;
+            }
+        }
+        match (actor.role.may_act(), rule) {
+            (false, _) => Decision::ByRole,
+            (true, Some(_)) => Decision::Hidden,
+            (true, None) => Decision::Allowed,
+        }
     }
 
     /// Whether the actions of `capability` on the service `id` are granted.

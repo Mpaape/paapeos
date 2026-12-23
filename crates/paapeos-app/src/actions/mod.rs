@@ -27,6 +27,7 @@
 
 pub mod catalog;
 pub mod operations;
+pub(crate) mod resource;
 mod security_calls;
 mod settings_calls;
 mod tagging;
