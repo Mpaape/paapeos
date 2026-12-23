@@ -257,12 +257,18 @@ pub(super) async fn search(shown: u32, server: String, query: String, token: Opt
         .unwrap_or_default();
     let url = format!("{server}/api/v1/media/requests/search?q={encoded}");
     let reply = net::json::<Search>("GET", &url, None, token.as_deref()).await;
+    let mut signed_out = false;
     with(|app| {
         if app.shown != shown {
             return;
         }
         if matches!(reply, Err(net::Failure::Status(403, _))) {
             app.account.refuse(Entry::Request);
+        }
+        if matches!(reply, Err(net::Failure::Status(401, _))) {
+            super::sign_out(app, &server);
+            signed_out = true;
+            return;
         }
         let bands = match reply {
             Ok(data) => results(data),
@@ -275,7 +281,10 @@ pub(super) async fn search(shown: u32, server: String, query: String, token: Opt
                 None,
                 true,
             )],
-            Err(error) => vec![message("Seerr", &error.words().0, None, true)],
+            Err(error) => {
+                super::failure::screen(app, &error);
+                return;
+            }
         };
         app.say(tr(
             "Select a result to see its details.",
@@ -283,6 +292,9 @@ pub(super) async fn search(shown: u32, server: String, query: String, token: Opt
         ));
         app.arrived(bands);
     });
+    if signed_out {
+        show();
+    }
 }
 
 pub(super) fn submit(request: Leads) {

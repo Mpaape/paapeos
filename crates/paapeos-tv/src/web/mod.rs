@@ -6,6 +6,7 @@
 //! [`crate::page`] and [`crate::draw`].
 
 mod detail;
+mod failure;
 mod follow;
 mod games;
 mod home;
@@ -20,6 +21,7 @@ mod watch;
 use crate::catalog::Library;
 use crate::diagnosis::{Check, Frames, Probe};
 use crate::draw::{self, Band, Tab};
+use crate::failure::{Action, Steps};
 use crate::focus::{self, Focus, Key, Outcome, Position};
 use crate::media::{Control, Target as MediaTarget};
 use crate::nav::{Account, Back, Entry, History, Whoami};
@@ -79,6 +81,8 @@ enum Place {
     /// The diagnosis page.
     Diagnosis,
     Media(MediaTarget),
+    /// A report of a failure kept from before, shown again for consent.
+    Report,
 }
 
 /// What `show` asks the server next.
@@ -175,6 +179,15 @@ struct App {
     kept: Vec<(Place, String, Vec<Band>)>,
     /// What is over the film, while one plays.
     controls: Controls,
+    /// The failure the screen shows in the place of what was asked for.
+    failure: Option<failure::Shown>,
+    /// How many times the place was asked again by itself.
+    tries: u32,
+    /// The place is being asked again by itself: nothing on the screen says
+    /// so.
+    quiet: bool,
+    /// The places visited, for a report.
+    steps: Steps,
 }
 
 /// How many places are remembered: more than anybody goes deep.
@@ -219,6 +232,8 @@ enum Act {
     Playback(Control),
     /// What the hand-over screen offers.
     Watch(Position),
+    /// A tile of the screen of a failure.
+    Failure(Action),
     Nothing,
 }
 
@@ -258,6 +273,9 @@ impl App {
     /// and says that it is coming. Only the first screen, which has nothing
     /// before it, is drawn with the words alone.
     fn wait(&mut self, text: &str) {
+        if self.quiet {
+            return;
+        }
         self.recalled = false;
         if self.drawn == 0 {
             let bands = self.framed(vec![message("", text, None, false)]);
@@ -289,6 +307,8 @@ impl App {
     /// Draws what the server sent for the current place. Rows that are
     /// already on the screen stay as they are, focus included.
     fn arrived(&mut self, bands: Vec<Band>) {
+        self.failure = None;
+        self.tries = 0;
         let bands = self.framed(bands);
         self.mark("busy", false);
         self.waiting = false;
@@ -435,6 +455,7 @@ impl App {
                 | Place::Media(_)
                 | Place::Diagnosis
         ) && !self.title.is_empty()
+            && self.failure.is_none()
             && !matches!(bands.first(), Some(Band::Part(Part::Row(row))) if row.title == self.title);
         if named {
             bands.insert(0, Band::Heading(self.title.clone()));
@@ -459,12 +480,28 @@ impl App {
             Place::Diagnosis => "diagnosis",
             Place::Media(MediaTarget::Film { .. } | MediaTarget::Here { .. }) => "film",
             Place::Media(_) => "library",
+            Place::Report => "report",
+        }
+    }
+
+    /// The place's name as a report says it.
+    fn place_name(&self) -> &'static str {
+        match self.place() {
+            "sign-in" => "sign_in",
+            name => name,
         }
     }
 
     /// Draws new bands. `arrived` is false for the sentence shown while the
     /// server is asked, which must not use up where focus should return.
     fn put(&mut self, bands: Vec<Band>, fresh: bool, arrived: bool) {
+        self.failure = None;
+        self.place_bands(bands, fresh, arrived);
+    }
+
+    /// The same, leaving [`App::failure`] as it is: its own screens are
+    /// drawn with it.
+    fn place_bands(&mut self, bands: Vec<Band>, fresh: bool, arrived: bool) {
         let bands = self.framed(bands);
         let lengths = draw::lengths(&bands);
         self.bands = bands;
@@ -508,6 +545,17 @@ impl App {
         if let Some(root) = self.document.document_element() {
             let _ = root.set_attribute("data-place", self.place());
         }
+        self.mark("failing", self.failure.is_some());
+        self.mark(
+            "sheet",
+            self.failure.as_ref().is_some_and(failure::Shown::sheet),
+        );
+        // A long title takes a smaller face, to leave room under it.
+        let long = self
+            .bands
+            .iter()
+            .any(|band| matches!(band, Band::Message { title, .. } if title.chars().count() > 34));
+        self.mark("long", long);
         if let Some(places) = self.element("places") {
             places.set_inner_html(&draw::bar_html(&self.bands));
         }
@@ -627,6 +675,11 @@ impl App {
         let Some(band) = self.bands.get(at.row) else {
             return Act::Nothing;
         };
+        if let Some(shown) = &self.failure {
+            if !matches!(band, Band::Bar(_)) {
+                return shown.action(at.column).map_or(Act::Nothing, Act::Failure);
+            }
+        }
         if let Some(item) = band.items().get(at.column) {
             return self.lead(item, band.at_once());
         }
@@ -710,6 +763,12 @@ fn show() {
         app.shown += 1;
         app.waiting = false;
         app.recalled = false;
+        if !app.quiet {
+            app.failure = None;
+            app.tries = 0;
+            let name = app.place_name();
+            app.steps.visit(name);
+        }
         for class in ["playing", "quiet", "paused", "choosing", "busy", "handover"] {
             app.mark(class, false);
         }
@@ -752,6 +811,12 @@ fn show() {
                 requests::details(app, item);
                 return None;
             }
+            Place::Report => {
+                app.title = String::new();
+                app.say("");
+                failure::kept(app);
+                return None;
+            }
             Place::Requests => return follow::show(app),
             Place::Games => return games::show(app),
             Place::Title {
@@ -785,13 +850,15 @@ fn show() {
                     app.put(bands, true, true);
                     return None;
                 };
-                let bands = vec![message(
-                    "Sign in to paapeOS",
-                    "Asking the server for a code\u{2026}",
-                    Some(server.clone()),
-                    false,
-                )];
-                app.put(bands, true, false);
+                if !app.quiet {
+                    let bands = vec![message(
+                        "Sign in to paapeOS",
+                        "Asking the server for a code\u{2026}",
+                        Some(server.clone()),
+                        false,
+                    )];
+                    app.put(bands, true, false);
+                }
                 return Some(Ask::SignIn(app.shown, server));
             }
             Place::Media(target) => {
@@ -861,6 +928,7 @@ fn show() {
         ))
     })
     .flatten();
+    with(|app| app.quiet = false);
     match ask {
         Some(Ask::Load(shown, server, target, credential)) => {
             spawn_local(load(shown, server, target, credential))
@@ -916,8 +984,8 @@ async fn load_media(shown: u32, server: String, target: MediaTarget, credential:
                 } else if app.stays() {
                     return false;
                 }
-                let (text, detail) = failure.words();
-                vec![message(tr("Library", "Biblioteca"), &text, detail, true)]
+                failure::screen(app, &failure);
+                return false;
             }
         };
         app.landed(bands);
@@ -961,7 +1029,7 @@ fn open_film(shown: u32, server: &str, title: &str, answer: Result<Vec<Band>, ne
             }
             // Why the film cannot play here, in its own words.
             Err(net::Failure::Unreadable(why)) => Next::Refused(why),
-            Err(failure) => Next::Refused(failure.words().0),
+            Err(failure) => Next::Refused(failure::line(app.place_name(), &failure)),
         }
     });
     match next {
@@ -1011,11 +1079,10 @@ async fn catalogue_home(shown: u32, server: String, credential: Option<String>) 
                 return true;
             }
             Err(failure) => {
-                if app.stays() {
-                    return false;
+                if !app.stays() {
+                    failure::screen(app, &failure);
                 }
-                let (text, detail) = failure.words();
-                vec![message(tr("Library", "Biblioteca"), &text, detail, true)]
+                return false;
             }
         };
         let bands = app.framed(bands);
@@ -1139,11 +1206,10 @@ async fn load(shown: u32, server: String, target: Target, credential: Option<Str
                 }
             }
             Err(failure) => {
-                if app.stays() {
-                    return false;
+                if !app.stays() {
+                    failure::screen(app, &failure);
                 }
-                let (text, detail) = failure.words();
-                vec![message(&server, &text, detail, true)]
+                return false;
             }
         };
         let bands = app.framed(bands);
@@ -1226,6 +1292,16 @@ fn signin_failed(shown: u32, title: &str, text: &str, detail: Option<String>) {
     });
 }
 
+/// The server could not be asked while signing in.
+fn signin_unanswered(shown: u32, failure: &net::Failure) {
+    with(|app| {
+        if app.shown == shown && *app.history.current() == Place::SignIn {
+            app.title = "Sign in".to_owned();
+            failure::screen(app, failure);
+        }
+    });
+}
+
 /// Persist a pending device grant just like the resulting session, scoped to
 /// its issuing server. Reloads must not allocate another slot in the queue.
 fn pending(server: &str) -> Option<DeviceAuthorization> {
@@ -1292,12 +1368,7 @@ async fn signin(shown: u32, server: String) {
                     break authorization;
                 }
                 Err(problem) => {
-                    signin_failed(
-                        shown,
-                        "Sign-in code unreadable",
-                        "The server's answer is not a code this build reads.",
-                        Some(problem.to_string()),
-                    );
+                    signin_unanswered(shown, &net::Failure::Unreadable(problem.to_string()));
                     return;
                 }
             },
@@ -1320,13 +1391,11 @@ async fn signin(shown: u32, server: String) {
                 js::sleep(60_000).await;
             }
             Ok((status, body)) => {
-                let (text, detail) = net::Failure::Status(status, body).words();
-                signin_failed(shown, "No sign-in code", &text, detail);
+                signin_unanswered(shown, &net::Failure::Status(status, body));
                 return;
             }
             Err(failure) => {
-                let (text, detail) = failure.words();
-                signin_failed(shown, "No sign-in code", &text, detail);
+                signin_unanswered(shown, &failure);
                 return;
             }
         }
@@ -1421,12 +1490,7 @@ async fn signin(shown: u32, server: String) {
                         return;
                     }
                     Err(problem) => {
-                        signin_failed(
-                            shown,
-                            "Sign-in unreadable",
-                            "The server's answer is not a credential this build reads.",
-                            Some(problem.to_string()),
-                        );
+                        signin_unanswered(shown, &net::Failure::Unreadable(problem.to_string()));
                         return;
                     }
                 }
@@ -1473,8 +1537,7 @@ async fn signin(shown: u32, server: String) {
                     }
                 },
                 Err(_) => {
-                    let (text, detail) = net::Failure::Status(status, body).words();
-                    signin_failed(shown, "No credential yet", &text, detail);
+                    signin_unanswered(shown, &net::Failure::Status(status, body));
                     return;
                 }
             },
@@ -1482,8 +1545,7 @@ async fn signin(shown: u32, server: String) {
             // still good until it expires.
             Err(net::Failure::NoAnswer(_)) => {}
             Err(failure) => {
-                let (text, detail) = failure.words();
-                signin_failed(shown, "No credential yet", &text, detail);
+                signin_unanswered(shown, &failure);
                 return;
             }
         }
@@ -1703,6 +1765,7 @@ fn activate(at: Position) {
         Some(Act::Request(request)) => requests::submit(request),
         Some(Act::Retry) => show(),
         Some(Act::Watch(at)) => watch::choose(at),
+        Some(Act::Failure(action)) => failure::choose(action, at),
         Some(Act::Nothing) | None => {}
     }
 }
@@ -1737,6 +1800,10 @@ fn on_click(event: web_sys::Event) {
 }
 
 fn back() {
+    // What a failure opened leads back to it, not out of the place.
+    if failure::close() {
+        return;
+    }
     if with(|app| {
         matches!(
             app.history.current(),
@@ -1857,6 +1924,13 @@ fn start() {
     let mut history = History::new(Place::Home);
     if settings.start_at_diagnosis {
         history.open(Place::Diagnosis, Position::default());
+    } else if settings
+        .server
+        .as_deref()
+        .and_then(failure::stored)
+        .is_some()
+    {
+        history.open(Place::Report, Position::default());
     }
 
     let key_down = Closure::<dyn FnMut(KeyboardEvent)>::new(|event: KeyboardEvent| on_key(&event));
@@ -1895,6 +1969,10 @@ fn start() {
             recalled: false,
             kept: Vec::new(),
             controls: Controls::default(),
+            failure: None,
+            tries: 0,
+            quiet: false,
+            steps: Steps::default(),
         });
     });
     ask_for_the_players_keys();

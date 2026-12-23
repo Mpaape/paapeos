@@ -1,6 +1,6 @@
 //! The home screen: the title to go on with, presented large, and the
 //! shelves of what the media servers hold.
-use super::{follow, games, message, net, tr, with};
+use super::{follow, games, net, tr, with};
 use crate::catalog::{self, Home};
 use crate::draw::Band;
 
@@ -13,9 +13,7 @@ pub(super) async fn load(shown: u32, server: &str, credential: Option<&str>) -> 
         Err(failure @ net::Failure::NoAnswer(_)) => {
             with(|app| {
                 if app.shown == shown && !app.stays() {
-                    let (text, detail) = failure.words();
-                    app.arrived(vec![message(server, &text, detail, true)]);
-                    app.say("");
+                    super::failure::screen(app, &failure);
                 }
             });
             return true;
