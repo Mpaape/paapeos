@@ -1735,6 +1735,14 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/api/v1/games/{service}/covers",
+            Api,
+            "Up to 24 covers in one answer, as base64 (?ids=1,2), for a client that cannot point an image at the server",
+            || get(games::covers),
+        )
+        .for_members(),
+        route(
+            "GET",
             "/api/v1/games/computers",
             Api,
             "The gaming computers: off, free or busy, the apps declared, whether one is being woken and whether the caller may wake it (ADR 50)",

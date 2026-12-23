@@ -8,6 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
+use base64::Engine as _;
 use paapeos_app::screens::games::{games as games_screen, games_library};
 use paapeos_core::games::GameQuery;
 use paapeos_core::ports::ProviderError;
@@ -92,6 +93,60 @@ pub(crate) async fn library_ui(
         Some(Err(why)) => refused(why),
         None => not_shown(),
     }
+}
+
+/// The most covers one request answers.
+const COVERS: usize = 24;
+
+/// Which covers are asked for, as numbers separated by commas.
+#[derive(serde::Deserialize)]
+pub(crate) struct Asked {
+    ids: String,
+}
+
+/// `GET /api/v1/games/{service}/covers`: several covers as text, for a client
+/// that cannot point an image at the server (a television). A game with no
+/// cover is named in `missing`; one whose cover could not be read is in
+/// neither list, to be asked again.
+pub(crate) async fn covers(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    Path(service): Path<String>,
+    Query(asked): Query<Asked>,
+) -> Response {
+    let ids: Result<Vec<u64>, _> = asked
+        .ids
+        .split(',')
+        .filter(|id| !id.is_empty())
+        .map(str::parse::<u64>)
+        .collect();
+    let ids = match ids {
+        Ok(ids) if ids.len() <= COVERS => ids,
+        _ => return refused("ids takes at most 24 numbers separated by commas"),
+    };
+    let asker = caller.asker();
+    let mut pictures = Vec::new();
+    let mut missing = Vec::new();
+    // A few at a time: the library is one small server.
+    for group in ids.chunks(6) {
+        let reads = group
+            .iter()
+            .map(|id| state.service.game_cover_for(&asker, &service, *id));
+        for (id, read) in group.iter().zip(futures::future::join_all(reads).await) {
+            match read {
+                Some(Ok(cover)) => {
+                    let data = base64::engine::general_purpose::STANDARD.encode(cover.bytes);
+                    pictures.push(serde_json::json!({
+                        "item": id.to_string(), "type": cover.content_type, "data": data
+                    }));
+                }
+                Some(Err(ProviderError::NotFound(_))) => missing.push(id.to_string()),
+                Some(Err(_)) => {}
+                None => return not_shown(),
+            }
+        }
+    }
+    Json(serde_json::json!({ "pictures": pictures, "missing": missing })).into_response()
 }
 
 /// `GET /api/v1/games/{service}/{id}/cover`: a picture the library holds,
