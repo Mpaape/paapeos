@@ -446,15 +446,7 @@ impl Updates {
                 Some(snapshots) => {
                     self.journal(&mut run, RunState::Snapshotting).await?;
                     match snapshots.snapshot(&item, &run.id).await {
-                        Ok(name) => {
-                            run.snapshot = Some(name);
-                            // It can take minutes: what somebody changed
-                            // since is not written over.
-                            if let Err(why) = unchanged(updater.as_ref(), &run).await {
-                                self.end(&mut run, RunState::Skipped, why).await?;
-                                return Ok(run);
-                            }
-                        }
+                        Ok(name) => run.snapshot = Some(name),
                         // The owner said it may go without one.
                         Err(error) if may_go_without => {
                             run.detail = Some(format!("no snapshot was taken: {error}"));
@@ -468,6 +460,12 @@ impl Updates {
                             .await?;
                             return Ok(run);
                         }
+                    }
+                    // It can take minutes, to fail as well: what somebody
+                    // changed since is not written over.
+                    if let Err(why) = unchanged(updater.as_ref(), &run).await {
+                        self.end(&mut run, RunState::Skipped, why).await?;
+                        return Ok(run);
                     }
                 }
                 None if may_go_without => {}
