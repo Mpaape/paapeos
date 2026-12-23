@@ -182,11 +182,11 @@ pub struct Apps {
     /// What the rules of `[access]` say of installed apps for the caller
     /// these are for (ADR 49); nothing for the whole.
     visible: Visible,
+    /// The value people's keys for apps are made with, once read.
+    salt: Arc<OnceLock<[u8; 32]>>,
     /// Whether who changes these apps changes only the ones they see: a
     /// program that does not administer the server.
     seen_only: bool,
-    /// The value people's keys for apps are made with, once read.
-    salt: Arc<OnceLock<[u8; 32]>>,
 }
 
 /// Who a widget's answer was made for, as far as the app was told.
@@ -292,8 +292,8 @@ impl Apps {
             screens: Arc::default(),
             due: Arc::default(),
             visible: Visible::default(),
-            seen_only: false,
             salt: Arc::default(),
+            seen_only: false,
         }
     }
 
