@@ -302,6 +302,11 @@ async fn a_member_reaches_only_the_routes_opened_to_members() {
         }
         let path = filled(route.path);
         let (status, body) = call(&lab, route.method, &path, MEMBER, None).await;
+        // The one exception: `/` leads a member to their home.
+        if (route.method, route.path) == ("GET", "/") {
+            assert_eq!(status, StatusCode::SEE_OTHER);
+            continue;
+        }
         assert_eq!(
             status,
             StatusCode::FORBIDDEN,

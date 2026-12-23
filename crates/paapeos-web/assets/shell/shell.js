@@ -13,6 +13,10 @@
   const csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
   /* the page came with a program's own credential: writes need no token */
   const bearer = !!document.querySelector('meta[name="paapeos-bearer"]');
+  /* in a browser the shell installs as the app (ADR 5); in a program's window no worker is left behind */
+  if (!bearer && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+  }
   const mqPhone = matchMedia('(max-width: 720px)');
   const mqDark = matchMedia('(prefers-color-scheme: dark)');
   const mqStill = matchMedia('(prefers-reduced-motion: reduce)');
@@ -34,14 +38,51 @@
   /* a copy of a line icon already on the page (drawn by the server) */
   const glyph = sel => { const g = $(sel); return g ? g.cloneNode(true) : document.createTextNode(''); };
 
-  function api(method, path, body) {
+  /* `limit`: how many milliseconds to wait, when the answer is a window's */
+  function api(method, path, body, limit) {
     const headers = { accept: 'application/json' };
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (csrf) headers['x-csrf-token'] = csrf;
     const lang = DATA.lang;
     if (lang) headers['accept-language'] = lang;
-    return fetch(path, { method, headers, credentials: 'same-origin', body: body === undefined ? undefined : JSON.stringify(body) })
-      .then(async r => ({ status: r.status, ok: r.ok, body: await r.json().catch(() => null) }));
+    const signal = limit && AbortSignal.timeout ? AbortSignal.timeout(limit) : undefined;
+    return fetch(path, { method, headers, credentials: 'same-origin', signal, body: body === undefined ? undefined : JSON.stringify(body) })
+      .then(async r => {
+        const said = await r.text().catch(e => { if (signal && signal.aborted) throw e; return ''; });
+        let json = null;
+        try { json = JSON.parse(said); } catch (e) { }
+        return { status: r.status, ok: r.ok, body: json, said };
+      });
+  }
+
+  /* ---------- what went wrong (ADR 60): the kinds, their words and what to do come from the
+     server, and are kept here for when it does not answer ---------- */
+  const FAILURES = 'paapeos.shell.failures';
+  let failures = null;
+  try { const kept = JSON.parse(localStorage.getItem(FAILURES)); if (kept && kept.lang === DATA.lang) failures = kept.table; } catch (e) { }
+  function readFailures() {
+    return api('GET', '/api/v1/failures').then(r => {
+      if (!r.ok || !r.body || !Array.isArray(r.body.kinds)) return;
+      failures = r.body;
+      try { localStorage.setItem(FAILURES, JSON.stringify({ lang: DATA.lang, table: failures })); } catch (e) { }
+    }).catch(() => null);
+  }
+  readFailures();
+  /* an answer that is not the one expected, or none (`lost` says how), as its kind and its code */
+  function failure(r, service) {
+    if (!failures) return null;
+    const status = (r && r.status) || 0;
+    const name = status ? failures.statuses[status] || failures.statuses[Math.floor(status / 100) + 'xx'] : (r && r.lost) || 'unreachable';
+    const kind = failures.kinds.find(k => k.kind === name);
+    if (!kind) return null;
+    const words = text => text.replaceAll('{service}', service || '');
+    return Object.assign({}, kind, { title: words(kind.title), text: words(kind.text), code: `${failures.clients.web}-${kind.letters}-${String(status).padStart(3, '0')}` });
+  }
+  /* the one line for a small thing that failed: the server's own words, or the kind's title */
+  function wrong(r, service) {
+    if (r && r.body && r.body.error) return r.body.error;
+    const f = failure(r, service);
+    return f && (service || f.kind !== 'service') ? f.title : T.failed;
   }
 
   /* ---------- form factor, clock, tooltips ---------- */
@@ -378,7 +419,7 @@
     async function load() {
       const r = await api('GET', '/api/v1/notifications?limit=' + (limit + 1)).catch(() => null);
       list.replaceChildren();
-      if (!r || !r.ok) { list.append(h('p', { class: 'none' }, r && r.status === 404 ? T.no_centre : T.failed)); return; }
+      if (!r || !r.ok) { list.append(h('p', { class: 'none' }, r && r.status === 404 ? T.no_centre : wrong(r))); return; }
       const all = (r.body.notifications || []);
       if (!all.length) { list.append(h('p', { class: 'none' }, T.nothing_new)); return; }
       all.slice(0, limit).forEach(n => {
@@ -546,7 +587,7 @@
     if (SHELL.back) SHELL.back();
   });
 
-  Object.assign(SHELL, { drawDots, h, api, layer, closeLayer, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, bearer, fmt });
+  Object.assign(SHELL, { drawDots, h, api, layer, closeLayer, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
   fit();
   syncMotion();
 })();
@@ -686,6 +727,8 @@
     const first = (sc.blocks || [])[0];
     if (!first || first.type !== 'hero') out.append(h('h2', { class: 'h1' }, sc.title));
     for (const b of sc.blocks || []) { const el = block(b, ctx); if (el) out.append(el); }
+    // A place with nothing in it says so quietly: that is no failure.
+    if (!(sc.blocks || []).length && S.failures()) out.append(h('p', { class: 'note' }, S.failures().empty));
     return out;
   }
 
@@ -719,32 +762,39 @@
   async function run(cmd, fields, ctx, from) {
     if (!S.csrf && !S.bearer) { S.toast(T.no_session); return; }
     const r = await api('POST', '/api/v1/commands', { command: cmd, fields }).catch(() => null);
-    if (!r || !r.body) { S.toast(T.failed); return; }
+    if (!r || !r.body) { S.toast(S.wrong(r, ctx && ctx.name)); return; }
     if (r.body.outcome === 'done') { S.toast(T.done); openPlace(r.body.target, ctx, true); return; }
     if (r.body.outcome === 'screen' && r.body.screen) { show(ctx, r.body.screen.title, screen(r.body.screen, ctx), r.status === 422); return; }
-    S.toast(r.body.error || T.failed);
+    S.toast(S.wrong(r, ctx && ctx.name));
     if (from && from.focus) from.focus();
   }
   async function openPlace(target, ctx, replace) {
     if (!target) return;
     if (target.kind === 'module' && target.module && !replace) { S.open('module:' + target.module, null, null); return; }
-    loading(ctx);
-    const r = await api('POST', '/api/v1/ui/open', target).catch(() => null);
-    if (r && r.body && r.body.blocks) show(ctx, r.body.title, screen(r.body, ctx), replace);
-    else failed(ctx);
+    if (!ctx) return;
+    await fill(ctx, () => read('POST', '/api/v1/ui/open', target), replace);
   }
 
   /* ---------- a window: a stack of views, back goes up one ---------- */
   function views(win) { return win.views; }
-  function show(win, title, node, replace) {
+  function show(win, title, node, replace, unasked) {
     if (!win) return;
     if (replace && win.views.length) win.views.pop();
     win.views.push({ title, node });
-    if (S.phone() && win.views.length > 1 && S.pushStep) S.pushStep();
-    paint(win);
+    // A failure drawn over a view took a step of the phone's history
+    // already: the view that comes in its place keeps it, or gives it back.
+    const stepped = win.stepped; win.stepped = false;
+    if (S.phone() && win.views.length > 1 && !stepped && S.pushStep) S.pushStep();
+    else if (stepped && win.views.length < 2 && S.dropStep) S.dropStep();
+    paint(win, unasked);
   }
-  function paint(win) {
+  /* whether the person is in this window, and not in another or in a layer */
+  const holds = win => win.el.classList.contains('on') && (!document.activeElement || document.activeElement === document.body || win.el.contains(document.activeElement));
+  function paint(win, unasked) {
     const v = win.views[win.views.length - 1];
+    settle(win); win.broken = null;
+    // A window that came back by itself takes nobody out of another one.
+    const focus = !unasked || holds(win);
     win.body.replaceChildren(v.node);
     win.title.textContent = v.title || win.name;
     // On a phone the app fills the screen: back is always there, and at
@@ -753,11 +803,83 @@
     win.el.setAttribute('aria-label', win.name);
     if (win.el.classList.contains('on')) $('#appname').textContent = win.name;
     const head = win.body.querySelector('h1,h2,.lead');
-    if (head) { head.setAttribute('tabindex', '-1'); head.focus({ preventScroll: true }); }
+    if (head) { head.setAttribute('tabindex', '-1'); if (focus) head.focus({ preventScroll: true }); }
   }
-  function loading(win) { if (win && win.body) win.body.replaceChildren(h('p', { class: 'note', role: 'status' }, T.loading)); }
-  function failed(win, status) { if (win && win.body) win.body.replaceChildren(h('p', { class: 'note', role: 'alert' }, status === 404 ? T.failed : T.failed)); }
+  /* ---------- what a window shows is asked for here, and so is what went wrong ---------- */
+  const PATIENCE = 45000, SLOW = 6000, AGAIN = [5000, 10000, 30000];
+  const read = (method, path, body) => api(method, path, body, PATIENCE).catch(e => ({ status: 0, body: null, lost: e.name === 'TimeoutError' ? 'slow' : 'unreachable', said: String(e.message || e) }));
+  /* nothing asked before may draw in the window any more */
+  function settle(win) { clearTimeout(win.again); win.turn = (win.turn || 0) + 1; return win.turn; }
+  function quietLine(win, text) { win.body.replaceChildren(h('p', { class: 'note', role: 'status' }, text)); }
+  /* asks, and draws the screen or the failure; `unasked` when the window asks
+     again by itself, and what is drawn stays until there is an answer */
+  async function fill(win, ask, replace, tries = 0, unasked = false) {
+    const turn = settle(win);
+    if (!unasked) quietLine(win, T.loading);
+    const late = unasked ? 0 : setTimeout(() => { if (win.turn === turn && S.failures()) quietLine(win, S.failures().slow); }, SLOW);
+    const r = await ask();
+    clearTimeout(late);
+    if (win.turn !== turn || W.get(win.key) !== win) return;
+    if (r.body && Array.isArray(r.body.blocks)) {
+      const was = win.broken;
+      show(win, r.body.title, screen(r.body, win), replace, unasked);
+      if (was) S.poll();
+      return;
+    }
+    failed(win, r, tries, unasked, (n, self) => fill(win, ask, replace, n, self));
+  }
+  function failed(win, r, tries, unasked, again) {
+    const f = S.failure(r, win.name);
+    if (f ? f.recovers : !r.status) win.again = setTimeout(() => { if (W.get(win.key) === win) again(tries + 1, true); }, AGAIN[Math.min(tries, AGAIN.length - 1)]);
+    const mark = f ? f.code : 'unnamed';
+    if (unasked && win.broken === mark) return;
+    const under = win.views.length > 0;
+    if (S.phone() && under && !win.stepped && S.pushStep) { win.stepped = true; S.pushStep(); }
+    const held = holds(win);
+    win.broken = mark;
+    win.back.hidden = !S.phone() && !under;
+    if (!r.status) S.poll();
+    if (!f) { S.readFailures(); win.body.replaceChildren(h('p', { class: 'note', role: 'alert' }, T.failed)); return; }
+    const words = S.failures().do;
+    const does = {
+      retry: () => again(0, false),
+      back: () => { if (!backOut(win)) closeWin(win); },
+      sign_in: () => { location.href = '/login?next=/shell'; },
+      // The state of the services is not among what a member reads.
+      status: S.DATA.lab ? e => S.services(e.currentTarget) : null,
+      report: S.failures().reports && S.report ? () => S.report(win, f) : null,
+    };
+    const keys = [...f.remedies, 'report'].filter(k => does[k]).map((k, i) => {
+      const b = h('button', { class: i ? 'btn' : 'btn acc', type: 'button', 'data-do': k }, words[k]);
+      b.addEventListener('click', does[k]);
+      return b;
+    });
+    const said = h('pre', { class: 'said', tabindex: '0', hidden: true }, [r.status ? 'HTTP ' + r.status : null, (r.body && r.body.error) || (r.said || '').trim().slice(0, 600)].filter(Boolean).join('\n'));
+    const details = h('button', { class: 'btn', type: 'button', 'data-do': 'details', 'aria-expanded': 'false' }, words.details);
+    details.addEventListener('click', () => { said.hidden = !said.hidden; details.setAttribute('aria-expanded', String(!said.hidden)); });
+    keys.push(details);
+    const acts = h('div', { class: 'acts' }, keys);
+    /* a remote has only arrows: they walk the actions */
+    acts.addEventListener('keydown', e => {
+      const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      const at = keys.indexOf(document.activeElement);
+      if (!by || e.altKey || at < 0) return;
+      e.preventDefault();
+      keys[(at + by + keys.length) % keys.length].focus();
+    });
+    win.body.replaceChildren(h('div', { class: 'fail', role: 'alert', 'data-kind': f.kind },
+      h('h2', { class: 'h1' }, f.title), h('p', {}, f.text), acts, h('p', { class: 'fcode' }, S.failures().code + ' ', h('code', {}, f.code)), said));
+    if (held) keys[0].focus({ preventScroll: true });
+  }
+  /* from a failure to the view it was drawn over */
+  function backOut(win) {
+    if (!win.broken || !win.views.length) return false;
+    if (win.stepped && S.dropStep) S.dropStep();
+    win.stepped = false;
+    paint(win); return true;
+  }
   function backIn(win) {
+    if (win && backOut(win)) return true;
     if (!win || win.views.length < 2) return false;
     win.views.pop(); paint(win); return true;
   }
@@ -820,7 +942,7 @@
     close.addEventListener('click', () => closeWin(win));
     min.addEventListener('click', () => minimize(win));
     back.addEventListener('click', () => backIn(win));
-    if (S.phone()) { min.hidden = true; close.hidden = true; back.hidden = false; back.addEventListener('click', () => { if (win.views.length < 2) closeWin(win); }, true); }
+    if (S.phone()) { min.hidden = true; close.hidden = true; back.hidden = false; back.addEventListener('click', () => { if (win.views.length < 2 && !(win.broken && win.views.length)) closeWin(win); }, true); }
     el.addEventListener('pointerdown', () => { if (!el.classList.contains('on')) focusWin(win); });
     el.addEventListener('focusin', () => { if (!el.classList.contains('on')) focusWin(win); });
     drag(win, tb);
@@ -873,10 +995,8 @@
   }
 
   async function loadScreen(win, path) {
-    loading(win);
-    const r = await api('GET', path).catch(() => null);
-    if (r && r.body && Array.isArray(r.body.blocks)) show(win, r.body.title, screen(r.body, win), true);
-    else { win.views = []; failed(win, r && r.status); }
+    win.views = [];
+    await fill(win, () => read('GET', path), true);
   }
 
   /* ---------- Services: by function or by machine, then the sheet of one service ---------- */
@@ -945,6 +1065,7 @@
   S.back = () => {
     const win = [...W.values()].sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
     if (!win) return;
+    win.stepped = false; // the browser took the step back itself
     if (!backIn(win)) { W.delete(win.key); win.el.remove(); dockMark(); $('#appname').textContent = ''; if (win.from && win.from.isConnected) win.from.focus(); }
   };
   S.escape = () => {
@@ -1085,7 +1206,7 @@
     async function refresh(extra = {}, refill = false) {
       const r = await check(Object.assign({ theme: read() }, extra));
       if (!r) return;
-      if (!r.ok) { err.hidden = false; err.textContent = (r.body && r.body.error) || T.failed; return; }
+      if (!r.ok) { err.hidden = false; err.textContent = S.wrong(r); return; }
       err.hidden = true;
       if (refill) fill(r.body.theme); else doc = r.body.theme;
       show(r.body);
@@ -1115,7 +1236,7 @@
       let parsed;
       try { parsed = JSON.parse(imp.querySelector('textarea').value); } catch (e) { S.toast(T.failed); return; }
       const r = await check({ theme: parsed });
-      if (!r || !r.ok) { S.toast((r && r.body && r.body.error) || T.failed); return; }
+      if (!r || !r.ok) { S.toast(S.wrong(r)); return; }
       editing = null; imp.hidden = true; form.hidden = false; form.querySelector('.ro').hidden = true;
       fill(r.body.theme); show(r.body); field('name').focus();
     });
@@ -1139,7 +1260,7 @@
     form.addEventListener('submit', async e => {
       e.preventDefault();
       const r = await check({ theme: read() });
-      if (!r || !r.ok) { err.hidden = false; err.textContent = (r && r.body && r.body.error) || T.failed; return; }
+      if (!r || !r.ok) { err.hidden = false; err.textContent = S.wrong(r); return; }
       const d = r.body.theme;
       let id = editing;
       const ok = await save(p => {

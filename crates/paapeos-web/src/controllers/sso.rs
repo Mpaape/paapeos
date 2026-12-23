@@ -293,6 +293,7 @@ pub(crate) async fn callback(
     // without the cookie. A page that moves on by itself starts a new,
     // same-site navigation, which carries it.
     let next = safe_local_path(&signed_in.next);
+    let next = crate::landing(&state, signed_in.principal.clone(), &next);
     let cx = state.ctx(&headers, &caller, None);
     moving_on(
         (

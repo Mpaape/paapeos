@@ -9,7 +9,8 @@
 //! - <https://repo.jellyfin.org/files/openapi/stable/jellyfin-openapi-10.9.11.json>
 //!   and `jellyfin-openapi-12.4.json` beside it:
 //!   - players: `GET /Sessions` (`Id`, `DeviceName`, `Client`,
-//!     `SupportsRemoteControl`, `PlayableMediaTypes`);
+//!     `SupportsRemoteControl`, `PlayableMediaTypes`), and what each plays
+//!     (`NowPlayingItem`: `Id`, `SeasonId`, `SeriesId`);
 //!   - playing on one: `POST /Sessions/{sessionId}/Playing` (`playCommand`,
 //!     `itemIds`, `startPositionTicks`);
 //!   - people: `GET /Users` (`isDisabled`);
@@ -175,6 +176,10 @@ impl MediaProvider for Jellyfin {
 
     async fn play_on(&self, player: &str, item: &str, resume: bool) -> ProviderResult<()> {
         self.start_on(player, item, resume).await
+    }
+
+    async fn plays(&self, player: &str, item: &str) -> ProviderResult<bool> {
+        players::parse_plays(&self.get("/Sessions", &[]).await?, player, item)
     }
 
     fn player_apps(&self) -> Vec<PlayerApp> {

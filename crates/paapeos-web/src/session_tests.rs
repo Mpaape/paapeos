@@ -234,6 +234,9 @@ impl paapeos_core::ports::MediaProvider for MediaFixture {
             )),
         }
     }
+    async fn plays(&self, player: &str, item: &str) -> ProviderResult<bool> {
+        Ok((player, item) == ("p1", "2"))
+    }
     fn player_apps(&self) -> Vec<paapeos_core::media_players::PlayerApp> {
         vec![paapeos_core::media_players::PlayerApp {
             platform: "tizen".into(),
@@ -622,6 +625,31 @@ async fn press(router: &Router, ticket: &str) -> Answer {
         &format!("ticket={ticket}"),
     )
     .await
+}
+
+#[tokio::test]
+async fn a_member_who_redeems_an_invitation_lands_on_their_home() {
+    let store = Arc::new(MemoryStore::default());
+    let router = server(&store, true, &both_tokens());
+    let bearer = format!("Bearer {OPERATOR}");
+    let invited = call_from(
+        &router,
+        OPERATOR_AT,
+        "POST",
+        INVITE,
+        &[
+            ("content-type", "application/json"),
+            ("authorization", &bearer),
+        ],
+        &serde_json::json!({"name":"Kid","role":"member"}).to_string(),
+    )
+    .await;
+    assert_eq!(invited.status, StatusCode::OK, "{}", invited.body);
+    let url = invited.json()["url"].as_str().unwrap().to_string();
+    let pressed = press(&router, url.split_once('#').unwrap().1).await;
+    assert_eq!(pressed.status, StatusCode::SEE_OTHER, "{}", pressed.body);
+    // No section is shown to members here: their devices.
+    assert_eq!(pressed.location(), "/sessions");
 }
 
 /// User agents of the programs that fetch a link pasted in a chat or a
@@ -2751,6 +2779,8 @@ async fn only_an_operator_s_own_proof_invites_a_device_for_someone() {
     let body = format!("csrf=forged&person=ana&token={OPERATOR}");
     let forged = call(&server, "POST", "/device/invite", &headers, &body).await;
     assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    let again = format!("href=\"{path}\"");
+    assert!(forged.body.contains(&again), "{}", forged.body);
     let (tv, _) = sign_in(&server, VIEWER, PHONE, true).await;
     let viewer = call(&server, "GET", path, &[("cookie", &tv)], "").await;
     assert_eq!(viewer.status, StatusCode::FORBIDDEN);

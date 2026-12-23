@@ -135,6 +135,23 @@ fn parse_players(body: &Value) -> ProviderResult<Vec<Player>> {
         .collect())
 }
 
+/// Whether `GET /Sessions` has `player` on `item`, or on an episode of the
+/// season or series `item` names.
+pub(super) fn parse_plays(body: &Value, player: &str, item: &str) -> ProviderResult<bool> {
+    const IDS: [&str; 3] = [
+        "/NowPlayingItem/Id",
+        "/NowPlayingItem/SeasonId",
+        "/NowPlayingItem/SeriesId",
+    ];
+    Ok(expect(Some(body), "jellyfin", "session")?
+        .iter()
+        .filter(|session| text(session, "/Id").as_deref() == Some(player))
+        .any(|session| {
+            IDS.iter()
+                .any(|id| text(session, id).as_deref() == Some(item))
+        }))
+}
+
 /// The kind of device, from the names the project's own applications give:
 /// `appName` in `tizen.js` and `webOS.js`, `clientName` in the Android ones.
 /// A browser is none of them, whatever it runs on: it is not the application

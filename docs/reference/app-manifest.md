@@ -162,7 +162,7 @@ At most 16.
 | `title`, `titles` | yes, no | 1 to 120 characters. |
 | `blocks` | yes | The block types it may send: `hero`, `table`, `cards`, `notice`. Not empty, no repeats. Any other block is dropped. |
 | `screen` | yes | The local id the app serves at `GET /paapeos/v1/screens/{screen}`. |
-| `refresh_seconds` | no | 10 to 86 400; 30 by default. How long the core reuses the answer. |
+| `refresh_seconds` | no | 10 to 86 400; 30 by default. How long the core reuses the answer, for the person it was given to: another person, or the same one with another role, makes the core ask again. |
 
 ## `[[actions]]`
 

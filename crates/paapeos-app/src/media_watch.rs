@@ -3,8 +3,9 @@
 //!
 //! A device about to open that application asks first: its page stops while
 //! the application is in front, so the server does the waiting. It looks for
-//! the player that appears, starts the title on it once, and keeps what came
-//! of it for the device to read when it is back.
+//! the player that appears, starts the title on it, asks the media server
+//! whether it plays, and keeps what came of it for the device to read when it
+//! is back.
 
 use crate::actions::operations::Operations;
 use crate::{ActionError, Admission, Service};
@@ -15,11 +16,13 @@ use paapeos_core::media_players::{Player, PlayerApp, PLATFORMS};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
 use paapeos_core::people::Asker;
 use paapeos_core::ports::{AuditLog, EventSink, MediaProvider, ProviderError, ProviderResult};
+use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::service::Capability;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
+use tokio::sync::oneshot;
 
 /// The action's name in the audit log.
 pub const WATCH_ACTION: &str = "media.watch";
@@ -29,31 +32,36 @@ const KEPT_MAX: usize = 64;
 const KEPT: Duration = Duration::from_secs(600);
 /// How long a player is given to start a title, when the time for one answer
 /// of a service is shorter: the media server waits for the player's own
-/// answer. A television gives up on this server after 12 s.
+/// answer.
 const STARTS_WITHIN: Duration = Duration::from_secs(10);
+/// How long a request waits to say at once that it was refused. After it the
+/// watch goes on alone: a device must open its application meanwhile, and a
+/// player whose application is closed answers nothing until then.
+const SAID_WITHIN: Duration = Duration::from_secs(3);
+/// Most commands of one watch.
+const COMMANDS_MAX: usize = 3;
 /// Most characters of an item's or a player's id.
 const ID_MAX: usize = 200;
 
 /// How long the server looks for the player of a device that is opening its
-/// application.
+/// application, and for the title on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Wait {
     /// Time between two looks; the first look waits too.
     pub interval: Duration,
-    /// When a player that was there before the request is taken for the
-    /// device that asked. Until then only one that appears is: another
-    /// television of the house may be the only one listed at first.
-    pub settle: Duration,
-    /// When it stops looking.
+    /// How long a player that took the command is given to show a session on
+    /// the title.
+    pub confirm: Duration,
+    /// When it stops looking, and sends no other command.
     pub deadline: Duration,
 }
 
 impl Default for Wait {
-    /// A look every second for 25 s; a player already there after 10 s.
+    /// A look every second for 25 s, and 10 s for the title to play.
     fn default() -> Wait {
         Wait {
             interval: Duration::from_secs(1),
-            settle: Duration::from_secs(10),
+            confirm: Duration::from_secs(10),
             deadline: Duration::from_secs(25),
         }
     }
@@ -109,11 +117,12 @@ fn resumes() -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WatchState {
-    /// The server looks for the player.
+    /// The server looks for the player, or for the title on it.
     Waiting,
-    /// The player accepted the title.
+    /// The player has a session on the title.
     Playing,
-    /// No player was found: the person chooses in the application.
+    /// No player was found, or it plays nothing: the person chooses in the
+    /// application.
     Open,
     /// The title was not started.
     Failed,
@@ -125,21 +134,36 @@ pub enum WatchState {
 pub enum WatchReason {
     /// No player appeared.
     NoPlayer,
-    /// More than one could be the caller's.
+    /// No player is known to be the caller's: it says which one is.
     Several,
+    /// The player took the command and showed no session on the title.
+    Unconfirmed,
     /// The player did not take the title.
     Refused,
     /// The media server could not be asked.
     Unreachable,
 }
 
-/// The player that took a title.
+/// The player a watch is about.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Playing {
-    /// Its id, to remember.
+    /// Its id, to remember once it plays.
     pub id: String,
     /// Its name.
     pub name: String,
+    /// The application's own name.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub product: String,
+}
+
+impl From<Player> for Playing {
+    fn from(player: Player) -> Playing {
+        Playing {
+            id: player.id,
+            name: player.name,
+            product: player.product,
+        }
+    }
 }
 
 /// What a request to watch answers.
@@ -151,9 +175,10 @@ pub struct WatchAnswer {
     pub state: WatchState,
     /// What to open on the caller's own device.
     pub app: Option<PlayerApp>,
-    /// The player, when it took the title at once.
+    /// The player that was named, when it is there.
     pub player: Option<Playing>,
-    /// How long the server looks for the player, in seconds.
+    /// How long the server looks for the player, in seconds; 0 when the watch
+    /// ended at once.
     pub wait_secs: u64,
     /// Why, when it failed at once.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -165,7 +190,8 @@ pub struct WatchAnswer {
 pub struct WatchStatus {
     /// Its state.
     pub state: WatchState,
-    /// The player that took the title.
+    /// The player the title was sent to, once there is one. It plays only
+    /// when the state says so.
     pub player: Option<Playing>,
     /// Why it did not play.
     pub reason: Option<WatchReason>,
@@ -174,10 +200,10 @@ pub struct WatchStatus {
 }
 
 impl WatchStatus {
-    fn waiting() -> WatchStatus {
+    fn waiting(player: Option<Player>) -> WatchStatus {
         WatchStatus {
             state: WatchState::Waiting,
-            player: None,
+            player: player.map(Playing::from),
             reason: None,
             players: Vec::new(),
         }
@@ -186,20 +212,53 @@ impl WatchStatus {
     fn playing(player: Player) -> WatchStatus {
         WatchStatus {
             state: WatchState::Playing,
-            player: Some(Playing {
-                id: player.id,
-                name: player.name,
-            }),
-            ..WatchStatus::waiting()
+            ..WatchStatus::waiting(Some(player))
         }
     }
 
-    fn ended(state: WatchState, reason: WatchReason, players: Vec<Player>) -> WatchStatus {
+    /// What a person reads of a title sent to another device, in `lang`.
+    #[must_use]
+    pub fn sentence(&self, lang: Lang) -> String {
+        let key = match (self.state, self.reason, &self.player) {
+            (WatchState::Waiting, _, Some(_)) => "media.watch.looking",
+            (WatchState::Waiting, _, None) => "media.watch.looking_unnamed",
+            (WatchState::Playing, ..) => "media.watch.playing",
+            (WatchState::Open, Some(WatchReason::Unconfirmed), Some(player)) => {
+                if player.product.is_empty() {
+                    "media.watch.open_unnamed"
+                } else {
+                    "media.watch.open"
+                }
+            }
+            (WatchState::Open, ..) => "media.watch.gone",
+            (WatchState::Failed, Some(WatchReason::Refused), Some(_)) => "media.watch.refused",
+            (WatchState::Failed, _, Some(_)) => "media.watch.silent",
+            (WatchState::Failed, _, None) => "media.watch.unreachable",
+        };
+        let text = text_of(lang, key);
+        match &self.player {
+            Some(player) => text
+                .replace("{application}", &player.product)
+                .replace("{player}", &player.name),
+            None => text.to_owned(),
+        }
+    }
+}
+
+/// The text `key` in `lang`.
+fn text_of(lang: Lang, key: &'static str) -> &'static str {
+    static TEXTS: LazyLock<Option<I18n>> = LazyLock::new(|| I18n::load().ok());
+    TEXTS.as_ref().map_or(key, |texts| texts.t(lang, key))
+}
+
+impl WatchAnswer {
+    /// The watch as it stood when it was answered.
+    pub(crate) fn status(&self) -> WatchStatus {
         WatchStatus {
-            state,
-            reason: Some(reason),
-            players,
-            player: None,
+            state: self.state,
+            player: self.player.clone(),
+            reason: self.reason,
+            players: Vec::new(),
         }
     }
 }
@@ -224,16 +283,19 @@ pub enum WatchError {
 /// Which player a request means, among those there now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Pick {
+    /// This one, which was named or appeared.
     One(Player),
-    Several(Vec<Player>),
+    /// None by itself: the person says which of these is theirs.
+    Ask(Vec<Player>),
     Nobody,
 }
 
 /// Chooses the player: the one asked for (`want`), when it is there, takes
 /// commands and is not known to be another kind of device; else, for a
-/// caller on `platform`, the one that appeared since `before`; else the only
-/// one of that platform. Without a platform only the one asked for will do:
-/// a title for one room never starts in another.
+/// caller on `platform`, the one that appeared since `before`. One that was
+/// there before and was not named is only ever a question, even alone: it may
+/// be in another room, and no time that passes says otherwise. Without a
+/// platform only the one asked for will do.
 fn pick(before: &[Player], now: &[Player], want: Option<&str>, platform: Option<&str>) -> Pick {
     let asked = now.iter().find(|player| {
         player.controllable
@@ -248,24 +310,75 @@ fn pick(before: &[Player], now: &[Player], want: Option<&str>, platform: Option<
     let Some(platform) = platform else {
         return Pick::Nobody;
     };
-    let fitting: Vec<&Player> = now
+    let (old, appeared): (Vec<Player>, Vec<Player>) = now
         .iter()
         .filter(|player| player.controllable && player.platform.as_deref() == Some(platform))
-        .collect();
-    let appeared: Vec<&Player> = fitting
-        .iter()
-        .copied()
-        .filter(|player| !holds(before, &player.id))
-        .collect();
-    let candidates = if appeared.is_empty() {
-        fitting
-    } else {
-        appeared
+        .cloned()
+        .partition(|player| holds(before, &player.id));
+    match (appeared.as_slice(), old.is_empty()) {
+        ([one], _) => Pick::One(one.clone()),
+        ([], true) => Pick::Nobody,
+        ([], false) => Pick::Ask(old),
+        _ => Pick::Ask(appeared),
+    }
+}
+
+/// Why a command that failed did.
+fn reason_of(error: &ProviderError) -> WatchReason {
+    match error {
+        ProviderError::Timeout(_) | ProviderError::Unreachable(_) => WatchReason::Unreachable,
+        _ => WatchReason::Refused,
+    }
+}
+
+/// How a watch that did not play ends, and why in the audit log's words:
+/// from what became of its commands (`Ok` is one the player took), and what
+/// the last look that was answered found (`None` when none was).
+fn end_of(
+    own: bool,
+    commands: &[ProviderResult<()>],
+    seen: Option<Pick>,
+) -> (WatchState, WatchReason, Vec<Player>, String) {
+    let end = |state, reason, why: &str| (state, reason, Vec::new(), why.to_string());
+    let Some(last) = commands.last() else {
+        return match seen {
+            None => end(
+                WatchState::Failed,
+                WatchReason::Unreachable,
+                "the players could not be read",
+            ),
+            Some(Pick::Ask(players)) => (
+                WatchState::Open,
+                WatchReason::Several,
+                players,
+                "no player is known to be the one that asked".into(),
+            ),
+            Some(_) => end(
+                WatchState::Open,
+                WatchReason::NoPlayer,
+                "no player appeared in time",
+            ),
+        };
     };
-    match candidates.as_slice() {
-        [] => Pick::Nobody,
-        [one] => Pick::One((*one).clone()),
-        several => Pick::Several(several.iter().map(|player| (*player).clone()).collect()),
+    if commands.iter().any(Result::is_ok) {
+        return end(
+            WatchState::Open,
+            WatchReason::Unconfirmed,
+            "the player took the command and nothing played",
+        );
+    }
+    let why = last
+        .as_ref()
+        .err()
+        .map_or_else(String::new, ToString::to_string);
+    let refused = |command: &ProviderResult<()>| matches!(command, Err(error) if reason_of(error) == WatchReason::Refused);
+    if commands.iter().all(refused) {
+        end(WatchState::Failed, WatchReason::Refused, &why)
+    } else if own && seen.is_some() {
+        // The media server answers, and the device opened the application.
+        end(WatchState::Open, WatchReason::Unconfirmed, &why)
+    } else {
+        end(WatchState::Failed, WatchReason::Unreachable, &why)
     }
 }
 
@@ -290,6 +403,8 @@ struct Kept {
     device: Option<String>,
     /// The device the title is for; a newer request for it replaces this one.
     place: String,
+    source: String,
+    item: String,
     since: Instant,
     status: WatchStatus,
 }
@@ -298,6 +413,13 @@ struct Kept {
 #[derive(Default)]
 pub(crate) struct Watches {
     kept: Mutex<VecDeque<Kept>>,
+}
+
+impl Kept {
+    /// Whether this caller may read it.
+    fn readable(&self, asker: &str, device: Option<&str>) -> bool {
+        self.asker == asker && (self.device.is_none() || self.device.as_deref() == device)
+    }
 }
 
 impl Watches {
@@ -312,7 +434,13 @@ impl Watches {
 
     /// Keeps a new watch, in the place of what still waits for the same
     /// device: two titles must not race for one player.
-    fn add(&self, asker: &str, device: Option<&str>, place: String) -> ProviderResult<String> {
+    fn add(
+        &self,
+        asker: &str,
+        device: Option<&str>,
+        place: String,
+        (source, item): (&str, &str),
+    ) -> ProviderResult<String> {
         let mut bytes = [0u8; 8];
         getrandom::fill(&mut bytes)
             .map_err(|_| ProviderError::Unreachable("no randomness for an id".into()))?;
@@ -329,8 +457,10 @@ impl Watches {
             asker: asker.to_string(),
             device: device.map(str::to_string),
             place,
+            source: source.to_string(),
+            item: item.to_string(),
             since: Instant::now(),
-            status: WatchStatus::waiting(),
+            status: WatchStatus::waiting(None),
         });
         Ok(id)
     }
@@ -351,10 +481,16 @@ impl Watches {
     fn read(&self, id: &str, asker: &str, device: Option<&str>) -> Option<WatchStatus> {
         self.lock()
             .iter()
+            .find(|watch| watch.id == id && watch.readable(asker, device))
+            .map(|watch| watch.status.clone())
+    }
+
+    fn latest(&self, asker: &str, source: &str, item: &str) -> Option<WatchStatus> {
+        self.lock()
+            .iter()
+            .rev()
             .find(|watch| {
-                watch.id == id
-                    && watch.asker == asker
-                    && (watch.device.is_none() || watch.device.as_deref() == device)
+                watch.source == source && watch.item == item && watch.readable(asker, None)
             })
             .map(|watch| watch.status.clone())
     }
@@ -432,85 +568,136 @@ impl Attempt {
         pick(before, now, self.request.player.as_deref(), platform)
     }
 
-    /// Starts the title on `player`, and ends the watch either way: it is
-    /// tried once.
-    async fn play(&self, player: Player) -> (WatchStatus, Result<(), WatchError>) {
+    /// Tells `player` to start the title.
+    async fn command(&self, player: &Player) -> ProviderResult<()> {
         let started = self
             .provider
             .play_on(&player.id, &self.request.item, self.request.resume);
-        let (status, outcome) = match timely(self.limit.max(STARTS_WITHIN), started).await {
-            Ok(()) => (WatchStatus::playing(player), AuditOutcome::Succeeded),
-            Err(error) => {
-                let reason = match error {
-                    ProviderError::Timeout(_) | ProviderError::Unreachable(_) => {
-                        WatchReason::Unreachable
-                    }
-                    _ => WatchReason::Refused,
-                };
-                (
-                    WatchStatus::ended(WatchState::Failed, reason, Vec::new()),
-                    AuditOutcome::Failed(error.to_string()),
-                )
-            }
-        };
-        let audited = self.end(status.clone(), outcome).await;
-        (status, audited)
+        timely(self.limit.max(STARTS_WITHIN), started).await
     }
 
-    async fn end(&self, status: WatchStatus, outcome: AuditOutcome) -> Result<(), WatchError> {
-        self.watches.set(&self.watch, status);
-        self.record.write(outcome).await
-    }
-
-    /// Looks for the player until it is there or the time is over. Nobody
-    /// is left to tell when the end cannot be audited.
-    async fn wait(self, before: Vec<Player>) {
-        let started = Instant::now();
-        let mut seen = None;
+    /// Whether the title plays on `player` within [`Wait::confirm`]; `None`
+    /// when a newer request took this one's place. A source that does not say
+    /// what plays leaves the command's own answer.
+    async fn confirmed(&self, player: &Player) -> Option<bool> {
+        let told = tokio::time::Instant::now();
         loop {
-            tokio::time::sleep(self.wait.interval).await;
-            let looked = self.players().await;
-            if self.watches.get(&self.watch).is_none() {
-                let replaced = "replaced by a newer request".to_string();
-                let _ = self.record.write(AuditOutcome::Failed(replaced)).await;
-                return;
+            if self.replaced().await {
+                return None;
             }
-            let over = started.elapsed() >= self.wait.deadline;
+            let left = self.wait.confirm.saturating_sub(told.elapsed());
+            let limit = self.limit.min(left.max(self.wait.interval));
+            let asked = self.provider.plays(&player.id, &self.request.item);
+            match timely(limit, asked).await {
+                Ok(true) | Err(ProviderError::Unsupported(_)) => return Some(true),
+                // One failed answer says nothing: the next may.
+                Ok(false) | Err(_) => {}
+            }
+            if told.elapsed() >= self.wait.confirm {
+                return Some(false);
+            }
+            tokio::time::sleep(self.wait.interval).await;
+        }
+    }
+
+    /// Whether a newer request took this one's place; written down when so.
+    async fn replaced(&self) -> bool {
+        let gone = self.watches.get(&self.watch).is_none();
+        if gone {
+            let why = "replaced by a newer request".to_string();
+            let _ = self.record.write(AuditOutcome::Failed(why)).await;
+        }
+        gone
+    }
+
+    async fn end(
+        &self,
+        status: WatchStatus,
+        outcome: AuditOutcome,
+    ) -> Result<WatchStatus, WatchError> {
+        self.watches.set(&self.watch, status.clone());
+        self.record.write(outcome).await.map(|()| status)
+    }
+
+    /// Looks for the player, tells it to start the title and asks whether it
+    /// does, until it plays or nothing more is to be tried. `first` hears of
+    /// an end that came with the first command and is dropped when the watch
+    /// goes on; later, nobody is left to tell when the end cannot be audited.
+    async fn run(
+        self,
+        before: Vec<Player>,
+        first: oneshot::Sender<Result<WatchStatus, WatchError>>,
+    ) {
+        let started = tokio::time::Instant::now();
+        let mut first = Some(first);
+        let mut commands = Vec::new();
+        // Whom the first command went to: no other player gets one.
+        let mut told: Option<Player> = None;
+        let mut seen = None;
+        let mut looked = Ok(before.clone());
+        loop {
             if let Ok(now) = looked {
-                let found = self.pick(&before, &now);
-                if let Pick::One(player) = &found {
-                    let sure = self.request.player.as_deref() == Some(player.id.as_str())
-                        || !holds(&before, &player.id)
-                        || started.elapsed() >= self.wait.settle;
-                    if sure {
-                        let _ = self.play(player.clone()).await;
-                        return;
+                let found = match &told {
+                    None => self.pick(&before, &now),
+                    Some(player) if holds(&now, &player.id) => Pick::One(player.clone()),
+                    Some(_) => Pick::Nobody,
+                };
+                let target = match &found {
+                    Pick::One(player) => Some(player.clone()),
+                    _ => None,
+                };
+                // What was there before the request is no look of this watch.
+                if first.is_none() {
+                    seen = Some(found);
+                }
+                if let Some(player) = target {
+                    self.watches
+                        .set(&self.watch, WatchStatus::waiting(Some(player.clone())));
+                    told = Some(player.clone());
+                    let answer = self.command(&player).await;
+                    let taken = answer.is_ok();
+                    let refused =
+                        matches!(&answer, Err(error) if reason_of(error) == WatchReason::Refused);
+                    commands.push(answer);
+                    if taken {
+                        first = None;
+                        match self.confirmed(&player).await {
+                            None => return,
+                            Some(true) => {
+                                let playing = WatchStatus::playing(player);
+                                let _ = self.end(playing, AuditOutcome::Succeeded).await;
+                                return;
+                            }
+                            Some(false) => {}
+                        }
+                    }
+                    // Said at once to whoever still waits for it.
+                    let at_once = refused && first.is_some();
+                    if !self.request.own || at_once || commands.len() >= COMMANDS_MAX {
+                        break;
                     }
                 }
-                seen = Some(found);
             }
-            if over {
-                let (status, why) = match seen {
-                    None => (
-                        WatchStatus::ended(
-                            WatchState::Failed,
-                            WatchReason::Unreachable,
-                            Vec::new(),
-                        ),
-                        "the players could not be read",
-                    ),
-                    Some(Pick::Several(players)) => (
-                        WatchStatus::ended(WatchState::Open, WatchReason::Several, players),
-                        "several players could be the one that asked",
-                    ),
-                    Some(_) => (
-                        WatchStatus::ended(WatchState::Open, WatchReason::NoPlayer, Vec::new()),
-                        "no player appeared in time",
-                    ),
-                };
-                let _ = self.end(status, AuditOutcome::Failed(why.into())).await;
+            first = None;
+            if started.elapsed() >= self.wait.deadline {
+                break;
+            }
+            tokio::time::sleep(self.wait.interval).await;
+            looked = self.players().await;
+            if self.replaced().await {
                 return;
             }
+        }
+        let (state, reason, players, why) = end_of(self.request.own, &commands, seen);
+        let status = WatchStatus {
+            state,
+            reason: Some(reason),
+            players,
+            player: told.map(Playing::from),
+        };
+        let ended = self.end(status, AuditOutcome::Failed(why)).await;
+        if let Some(first) = first {
+            let _ = first.send(ended);
         }
     }
 }
@@ -562,9 +749,11 @@ impl Service {
         })
     }
 
-    /// Starts `request` on a player of `source`: at once when it is there,
-    /// else as soon as it appears, within [`Wait::deadline`]. Only the
-    /// authentication layer may supply `device`, a verified live session.
+    /// Starts `request` on a player of `source`: at once when the one named is
+    /// there, else as soon as it appears, within [`Wait::deadline`]. The
+    /// answer is that the watch waits, or that it already failed; whether the
+    /// title plays is read later. Only the authentication layer may supply
+    /// `device`, a verified live session.
     ///
     /// # Errors
     ///
@@ -637,7 +826,7 @@ impl Service {
         };
         let watch = self
             .watches
-            .add(&who.name, own, place)
+            .add(&who.name, own, place, (source, &request.item))
             .map_err(WatchError::Upstream)?;
         let app = request.platform.as_deref().filter(|_| request.own);
         let mut answer = WatchAnswer {
@@ -660,34 +849,33 @@ impl Service {
             wait: self.watch_wait,
             limit: self.limit,
         };
-        // Only the player that was named is known to be the one at once.
         if let Pick::One(player) = attempt.pick(&before, &before) {
-            if attempt.request.player.as_deref() == Some(player.id.as_str()) {
-                let (status, audited) = attempt.play(player).await;
-                audited?;
-                answer.state = status.state;
-                answer.player = status.player;
-                answer.reason = status.reason;
-                answer.wait_secs = 0;
-                return Ok(answer);
-            }
+            answer.player = Some(player.into());
         }
         // The end is audited as the request that asked for it: the same
         // front end, reason and operation (ADR 22, ADR 23).
         let context = crate::audit::current();
         let operation = crate::actions::operation_now();
+        let (first, ended) = oneshot::channel();
         tokio::spawn(async move {
-            let wait = async move {
+            let run = async move {
                 match operation {
-                    Some(id) => crate::actions::within(&id, attempt.wait(before)).await,
-                    None => attempt.wait(before).await,
+                    Some(id) => crate::actions::within(&id, attempt.run(before, first)).await,
+                    None => attempt.run(before, first).await,
                 }
             };
             match context {
-                Some(context) => crate::audit::within(context, wait).await,
-                None => wait.await,
+                Some(context) => crate::audit::within(context, run).await,
+                None => run.await,
             }
         });
+        if let Ok(Ok(ended)) = tokio::time::timeout(SAID_WITHIN, ended).await {
+            let status = ended?;
+            answer.state = status.state;
+            answer.player = status.player;
+            answer.reason = status.reason;
+            answer.wait_secs = 0;
+        }
         Ok(answer)
     }
 
@@ -730,47 +918,55 @@ impl Service {
         self.watches.read(id, &asker.principal()?.name, device)
     }
 
-    /// Moves `operation`, which started the watch `id`, to its end.
-    pub(crate) fn follow_watch(&self, operation: &Operation, id: String) {
+    /// The newest watch this caller started for `item` of `source` on another
+    /// device, while it is kept.
+    #[must_use]
+    pub fn media_watch_latest(
+        &self,
+        asker: &Asker,
+        source: &str,
+        item: &str,
+    ) -> Option<WatchStatus> {
+        self.watches.latest(&asker.principal()?.name, source, item)
+    }
+
+    /// Moves `operation`, which started the watch `id`, to its end, and says
+    /// where it stands in `lang`.
+    pub(crate) fn follow_watch(&self, operation: &Operation, id: String, lang: Lang) {
         let (watches, wait) = (self.watches.clone(), self.watch_wait);
         let operations: Arc<Operations> = self.operations.clone();
         let operation = operation.id.clone();
         tokio::spawn(async move {
-            let (state, detail) = loop {
+            loop {
                 tokio::time::sleep(wait.interval).await;
-                let Some(status) = watches.get(&id) else {
-                    break (OperationState::Failed, "replaced by a newer request");
-                };
-                if let Some(end) = outcome_of(status.state, status.reason) {
-                    break end;
+                // Only a newer request takes a watch away this soon.
+                let (state, detail) = watches.get(&id).map_or_else(
+                    || {
+                        let replaced = text_of(lang, "media.watch.replaced");
+                        (OperationState::Failed, replaced.to_owned())
+                    },
+                    |status| (operation_state(&status), status.sentence(lang)),
+                );
+                operations.set(&operation, state, Some(detail), None, time::now_unix());
+                if state.is_final() {
+                    return;
                 }
-            };
-            operations.set(
-                &operation,
-                state,
-                Some(detail.to_string()),
-                None,
-                time::now_unix(),
-            );
+            }
         });
     }
 }
 
-/// How the operation of a watch in this state ended, once it has.
-pub(crate) fn outcome_of(
-    state: WatchState,
-    reason: Option<WatchReason>,
-) -> Option<(OperationState, &'static str)> {
-    let detail = match (state, reason) {
-        (WatchState::Waiting, _) => return None,
-        (WatchState::Playing, _) => {
-            return Some((OperationState::Succeeded, "the player took the title"))
+/// Where the operation of a watch on another device stands. An application
+/// left open for the person to choose the title in is no failure; a device
+/// that is not there is one.
+pub(crate) fn operation_state(status: &WatchStatus) -> OperationState {
+    match (status.state, status.reason) {
+        (WatchState::Waiting, _) => OperationState::Running,
+        (WatchState::Playing, _) | (WatchState::Open, Some(WatchReason::Unconfirmed)) => {
+            OperationState::Succeeded
         }
-        (_, Some(WatchReason::Refused)) => "the player did not take the title",
-        (_, Some(WatchReason::Unreachable)) => "the media server or the player did not answer",
-        _ => "the player did not appear in time",
-    };
-    Some((OperationState::Failed, detail))
+        (WatchState::Open | WatchState::Failed, _) => OperationState::Failed,
+    }
 }
 
 fn valid(request: &WatchRequest) -> Result<(), &'static str> {

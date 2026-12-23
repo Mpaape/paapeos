@@ -23,6 +23,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -42,6 +43,70 @@ enum Media {
     SlowHouse,
     /// The same, with a film presented large and an application to watch it.
     FilmHouse,
+    /// A house whose server also follows requests and asks for subtitles.
+    Following,
+    /// The same, whose requests wait for `/release`, and which takes no
+    /// request for a subtitle and says nothing of them after one. `/break`
+    /// makes what it says of requests unreadable.
+    Late,
+}
+
+/// What a server that follows requests has answered already.
+#[derive(Default)]
+struct Told {
+    requests: AtomicUsize,
+    asked_subtitle: AtomicBool,
+    released: AtomicBool,
+    broken: AtomicBool,
+}
+
+/// The same routes of a server that is late, and refuses.
+fn late(path: &str, post: bool, told: &Told) -> Option<String> {
+    let started = Instant::now();
+    match path.split('?').next().unwrap_or(path) {
+        "/release" => {
+            told.released.store(true, Ordering::SeqCst);
+            return Some("{}".to_owned());
+        }
+        "/break" => {
+            told.broken.store(true, Ordering::SeqCst);
+            return Some("{}".to_owned());
+        }
+        "/api/v1/media/requests" => {
+            if told.broken.load(Ordering::SeqCst) {
+                return Some("no answer".to_owned());
+            }
+            while !told.released.load(Ordering::SeqCst) && started.elapsed() < PATIENCE {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        "/api/v1/media/subtitles/subs" if post => {
+            told.asked_subtitle.store(true, Ordering::SeqCst);
+            return None;
+        }
+        "/api/v1/media/subtitles" if told.asked_subtitle.load(Ordering::SeqCst) => return None,
+        _ => {}
+    }
+    following(path, post, told)
+}
+
+/// The routes of requests and subtitles, whose answers change with time.
+fn following(path: &str, post: bool, told: &Told) -> Option<String> {
+    let route = path.split('?').next().unwrap_or(path);
+    Some(match route {
+        // The home and the place see it coming down; the next look, there.
+        "/api/v1/media/requests" => {
+            house::followed(told.requests.fetch_add(1, Ordering::SeqCst) >= 2)
+        }
+        "/api/v1/media/requests/search" => house::search(),
+        "/api/v1/media/catalog/films/title/luas-2-5" => house::episode(),
+        "/api/v1/media/subtitles" => house::subtitles(told.asked_subtitle.load(Ordering::SeqCst)),
+        "/api/v1/media/subtitles/subs" if post => {
+            told.asked_subtitle.store(true, Ordering::SeqCst);
+            r#"{"state":"searching"}"#.to_owned()
+        }
+        _ => return None,
+    })
 }
 
 /// Serves the files of `dist` and the answers about media. Any other path
@@ -51,11 +116,13 @@ fn serve(dist: PathBuf, media: Media) -> (u16, Posted) {
     let port = listener.local_addr().expect("an address").port();
     let posted = Posted::default();
     let kept = Arc::clone(&posted);
+    let told = Arc::new(Told::default());
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let dist = dist.clone();
             let kept = Arc::clone(&kept);
-            std::thread::spawn(move || answer(stream, &dist, media, &kept));
+            let told = Arc::clone(&told);
+            std::thread::spawn(move || answer(stream, &dist, media, &kept, &told));
         }
     });
     (port, posted)
@@ -67,6 +134,12 @@ fn watching(path: &str, body: &str) -> Option<&'static str> {
         "/api/v1/media/players" => {
             r#"{"sources":[{"id":"source-a","name":"Media source","players":[],"apps":[{"platform":"tizen","id":"org.example.films"}],"error":null},{"id":"films","name":"Living room","players":[],"apps":[{"platform":"tizen","id":"org.example.films"}],"error":null}]}"#
         }
+        "/api/v1/media/catalog/source-a/watch" if body.contains(r#""player":"p9""#) => {
+            r#"{"watch":"w_no","state":"failed","app":{"platform":"tizen","id":"org.example.films"},"player":{"id":"p9","name":"Attic"},"wait_secs":0,"reason":"refused"}"#
+        }
+        "/api/v1/media/catalog/source-a/watch" if body.contains(r#""player":"p2""#) => {
+            r#"{"watch":"w_three","state":"waiting","app":{"platform":"tizen","id":"org.example.films"},"player":{"id":"p2","name":"Bedroom"},"wait_secs":25}"#
+        }
         "/api/v1/media/catalog/source-a/watch" if body.contains("film-b") => {
             r#"{"watch":"w_two","state":"waiting","app":{"platform":"tizen","id":"org.example.films"},"player":null,"wait_secs":25}"#
         }
@@ -76,6 +149,9 @@ fn watching(path: &str, body: &str) -> Option<&'static str> {
         "/api/v1/media/watch/w_one" => {
             r#"{"state":"playing","player":{"id":"p1","name":"Living room"}}"#
         }
+        "/api/v1/media/watch/w_three" => {
+            r#"{"state":"open","player":{"id":"p2","name":"Bedroom"},"reason":"unconfirmed","players":[]}"#
+        }
         "/api/v1/media/watch/w_two" => {
             r#"{"state":"open","player":null,"reason":"several","players":[{"id":"p1","name":"Living room","product":"Films"},{"id":"p2","name":"Bedroom","product":"Films"}]}"#
         }
@@ -83,7 +159,7 @@ fn watching(path: &str, body: &str) -> Option<&'static str> {
     })
 }
 
-fn answer(mut stream: TcpStream, dist: &Path, media: Media, posted: &Posted) {
+fn answer(mut stream: TcpStream, dist: &Path, media: Media, posted: &Posted, told: &Told) {
     // The whole request is read before answering: closing a connection
     // with unread bytes resets it.
     let mut reader = BufReader::new(&stream);
@@ -120,6 +196,12 @@ fn answer(mut stream: TcpStream, dist: &Path, media: Media, posted: &Posted) {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
     let media = match path {
+        _ if media == Media::Following => {
+            following(path, line.starts_with("POST "), told).or_else(|| house::answer(path))
+        }
+        _ if media == Media::Late => {
+            late(path, line.starts_with("POST "), told).or_else(|| house::answer(path))
+        }
         "/api/v1/media/home" if media == Media::FilmHouse => Some(house::home_with_a_film()),
         _ if media == Media::FilmHouse => {
             house::answer(path).or_else(|| watching(path, &sent).map(str::to_owned))
@@ -804,6 +886,11 @@ fn a_house_is_walked_with_the_remote_alone() {
             && home.contains(r#"id="item-0-2">Films</div>"#),
         "{home}"
     );
+    // This server follows no requests: no entry, no row and no error.
+    assert!(
+        !home.contains(">Requests</div>") && !home.contains("Requests on their way"),
+        "{home}"
+    );
     // Five begun, five series and two films: each has its picture, and it
     // came from the server.
     eventually("the pictures of the home", || {
@@ -919,11 +1006,15 @@ fn a_house_is_walked_with_the_remote_alone() {
         document.contains("Continue watching")
     });
     browser.on("item-1-0");
-    // The search writes in its field at once, and Return leaves it.
+    // The search starts on its first letter; its field, over the letters,
+    // is written in with the keyboard of the television, and Return leaves.
     browser.go(UP, "item-0-0");
     for column in 1..4 {
         browser.go(RIGHT, &format!("item-0-{column}"));
     }
+    browser.press(ENTER);
+    browser.on("item-3-0");
+    browser.go(UP, "item-2-0");
     browser.press(ENTER);
     eventually("the field of the search", || {
         (browser.evaluate("document.activeElement.id") == "request-query").then_some(())
@@ -938,6 +1029,239 @@ fn a_house_is_walked_with_the_remote_alone() {
     browser.wait_for("the way out", |document| {
         document.contains("Press return again to leave paapeOS.")
     });
+}
+
+#[test]
+fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, posted) = serve(PathBuf::from(dist), Media::Following);
+    let mut browser = Browser::start(&chromium, "following");
+    browser.open(&format!(
+        "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
+    ));
+
+    // The home has a row of what is on its way, and the bar a place for it.
+    let home = browser.wait_for("the requests on the home", |document| {
+        document.contains("Requests on their way")
+            && document.contains("Downloading · 37% · 21 min left")
+            && document.contains(r#"id="item-0-3">Requests</div>"#)
+    });
+    assert!(home.contains("Stuck: the download stopped."), "{home}");
+    browser.on("item-1-0");
+    browser.go(UP, "item-0-0");
+    for column in 1..4 {
+        browser.go(RIGHT, &format!("item-0-{column}"));
+    }
+    browser.press(ENTER);
+    let requests = browser.wait_for("the requests", |document| {
+        document.contains("1 downloading, 1 on the way, 1 with a problem")
+    });
+    for words in [
+        "<b>37%</b>",
+        "21 min left",
+        "asked by ana",
+        ">Downloading</li>",
+    ] {
+        assert!(requests.contains(words), "{words}: {requests}");
+    }
+    browser.on("item-2-0");
+    browser.shot("tv-requests.png");
+
+    // The place asks again: the film is there, it says so, and it opens.
+    browser.wait_for("the arrival", |document| {
+        document.contains("Quilômetro 94 is available.") && document.contains(">Open</span>")
+    });
+    browser.on("item-2-0");
+    browser.shot("tv-requests-arrived.png");
+    browser.press(ENTER);
+    browser.wait_for("the film's page", |document| {
+        document.contains("<h1>Quilômetro 94</h1>") && document.contains("From the beginning")
+    });
+    browser.press(RETURN);
+    browser.wait_for("the requests again", |document| {
+        document.contains(r#"data-place="requests""#)
+    });
+    browser.on("item-2-0");
+
+    // What is stuck says why, and what can be done.
+    browser.go(DOWN, "item-3-0");
+    browser.press(ENTER);
+    let why = browser.wait_for("why it is stuck", |document| {
+        document.contains("The download has no peers.")
+    });
+    assert!(
+        why.contains("Stuck: the download stopped.")
+            && why.contains("You can wait, or ask the house's operator."),
+        "{why}"
+    );
+    browser.press(RETURN);
+    browser.wait_for("the requests once more", |document| {
+        document.contains(r#"data-place="requests""#)
+    });
+    browser.on("item-3-0");
+
+    // The episode of the home has a page, with its subtitles beside it.
+    browser.go(UP, "item-2-0");
+    browser.go(UP, "item-0-3");
+    for column in (0..3).rev() {
+        browser.go(LEFT, &format!("item-0-{column}"));
+    }
+    browser.press(ENTER);
+    browser.wait_for("the home from the bar", |document| {
+        document.contains("Continue watching")
+    });
+    browser.on("item-1-0");
+    browser.go(RIGHT, "item-1-1");
+    browser.go(RIGHT, "item-1-2");
+    browser.press(ENTER);
+    let episode = browser.wait_for("the subtitles of the episode", |document| {
+        document.contains("Subtitles: English")
+    });
+    assert!(episode.contains("Ask for Portuguese"), "{episode}");
+    browser.on("item-1-0");
+    browser.go(DOWN, "item-4-0");
+    browser.shot("tv-subtitles.png");
+    browser.press(ENTER);
+    browser.wait_for("the search for a subtitle", |document| {
+        document.contains("Searching for Portuguese…")
+    });
+    browser.wait_for("the subtitle found", |document| {
+        document.contains("Found: it is there when you watch.")
+    });
+    browser.shot("tv-subtitles-found.png");
+    let sent = posted.lock().expect("what was posted").clone();
+    let sent: Vec<serde_json::Value> = sent
+        .iter()
+        .filter_map(|body| serde_json::from_str(body).ok())
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            serde_json::json!({"kind": "episode", "tvdb": 12345, "season": 2, "episode": 5,
+            "language": "pt", "confirm": true})
+        ]
+    );
+
+    // The search, written with its own letters; asking is confirmed.
+    // Its button is gone, and focus is back on the page's actions.
+    browser.on("item-1-0");
+    browser.go(UP, "item-0-1");
+    for column in 2..5 {
+        browser.go(RIGHT, &format!("item-0-{column}"));
+    }
+    browser.press(ENTER);
+    browser.on("item-3-0");
+    browser.go(RIGHT, "item-3-1");
+    browser.go(RIGHT, "item-3-2");
+    browser.press(ENTER);
+    browser.go(DOWN, "item-4-0");
+    browser.go(DOWN, "item-5-0");
+    browser.go(RIGHT, "item-5-1");
+    browser.go(RIGHT, "item-5-2");
+    browser.press(ENTER);
+    browser.wait_for("the answers", |document| {
+        document.contains("The TV tells you when it arrives.")
+    });
+    assert_eq!(
+        browser.evaluate("document.getElementById('request-query').value"),
+        "co"
+    );
+    for column in 3..6 {
+        browser.go(RIGHT, &format!("item-5-{column}"));
+    }
+    browser.go(RIGHT, "item-10-0");
+    browser.shot("tv-search-answers.png");
+    browser.go(DOWN, "item-11-0");
+    browser.go(UP, "item-10-0");
+    browser.go(LEFT, "item-5-5");
+    browser.go(RIGHT, "item-10-0");
+    browser.press(ENTER);
+    let confirm = browser.wait_for("the confirmation", |document| {
+        document.contains("Request all seasons")
+    });
+    assert!(confirm.contains("Cancel</h3>"), "{confirm}");
+    browser.press(RETURN);
+    browser.wait_for("the answers again", |document| {
+        document.contains("The TV tells you when it arrives.")
+    });
+    browser.on("item-10-0");
+}
+
+#[test]
+fn what_the_server_did_not_do_is_not_shown_as_done() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, posted) = serve(PathBuf::from(dist), Media::Late);
+    let mut browser = Browser::start(&chromium, "late");
+    let page = format!("http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}");
+    browser.open(&page);
+
+    // The home is left before the server says that it follows requests: the
+    // bar on the screen keeps meaning what it says.
+    browser.wait_for("the home", |document| {
+        document.contains("Continue watching")
+    });
+    browser.on("item-1-0");
+    browser.go(UP, "item-0-0");
+    for column in 1..4 {
+        browser.go(RIGHT, &format!("item-0-{column}"));
+    }
+    browser.press(ENTER);
+    browser.on("item-3-0");
+    get(port, "/release").expect("the requests are answered");
+    std::thread::sleep(Duration::from_secs(1));
+    browser.go(UP, "item-2-0");
+    browser.go(UP, "item-0-3");
+    browser.go(RIGHT, "item-0-4");
+    browser.press(ENTER);
+    browser.wait_for("the second menu", |document| {
+        document.contains(r#"data-place="more""#)
+    });
+
+    // Asking for a subtitle is refused, and nothing says it is searched for.
+    browser.open(&page);
+    browser.wait_for("the requests on the home", |document| {
+        document.contains("Requests on their way")
+    });
+    browser.on("item-1-0");
+    browser.go(RIGHT, "item-1-1");
+    browser.go(RIGHT, "item-1-2");
+    browser.press(ENTER);
+    browser.wait_for("the subtitles of the episode", |document| {
+        document.contains("Ask for Portuguese")
+    });
+    browser.on("item-1-0");
+    browser.go(DOWN, "item-4-0");
+    browser.press(ENTER);
+    eventually("the request for a subtitle", || {
+        (!posted.lock().expect("what was posted").is_empty()).then_some(())
+    });
+    browser.wait_for("the language to ask for again", |document| {
+        document.contains("Ask for Portuguese") && !document.contains("Searching for Portuguese")
+    });
+
+    // The requests cannot be read any more: what is shown says it is old.
+    browser.open(&page);
+    browser.wait_for("the requests on the home again", |document| {
+        document.contains("Requests on their way")
+    });
+    browser.on("item-1-0");
+    browser.go(UP, "item-0-0");
+    for column in 1..4 {
+        browser.go(RIGHT, &format!("item-0-{column}"));
+    }
+    browser.press(ENTER);
+    browser.wait_for("the requests", |document| {
+        document.contains("1 on the way, 1 with a problem")
+    });
+    get(port, "/break").expect("the requests break");
+    let old = browser.wait_for("that it is old", |document| {
+        document.contains("This is what it said before.")
+    });
+    assert!(old.contains("1 on the way, 1 with a problem"), "{old}");
 }
 
 /// A stand-in for what a television adds to a browser: enough to say whether
@@ -1045,7 +1369,8 @@ fn handing_over(browser: &mut Browser, page: &str, server: &str, posted: &Posted
     browser.wait_for("the film handed to the chosen player", |document| {
         document.contains("Films app opened")
     });
-    assert_eq!(browser.evaluate(&key), "p2");
+    // Chosen, and not remembered: nothing played there yet.
+    assert_eq!(browser.evaluate(&key), "p1");
     let last = posted
         .lock()
         .expect("what was posted")
@@ -1053,6 +1378,27 @@ fn handing_over(browser: &mut Browser, page: &str, server: &str, posted: &Posted
         .cloned()
         .unwrap_or_default();
     assert!(last.contains(r#""player":"p2""#), "{last}");
+    // The application only opened: whoever was remembered is asked for again.
+    browser.evaluate(back_in_front);
+    browser.wait_for("the title to be chosen there", |document| {
+        document.contains("<h1>Films app is open: choose the title there.</h1>")
+    });
+    let left = browser.evaluate(&format!("String({key})"));
+    assert_eq!(left, "null");
+
+    // A player that refuses at once is said, and nothing is opened.
+    let remembers = format!("localStorage.setItem('paapeos-tv-player:{server}|source-a', 'p9')");
+    browser.evaluate(&remembers);
+    to_the_first_film(browser, &format!("{page}?server={server}"));
+    browser.press(ENTER);
+    let refused = browser.wait_for("the refusal", |document| {
+        document.contains("<h1>Films app refused the title.</h1>")
+            && document.contains("Play here")
+            && document.contains("Return")
+    });
+    assert!(!refused.contains("data-launched"), "{refused}");
+    let left = browser.evaluate(&format!("String({key})"));
+    assert_eq!(left, "null");
 
     // Not installed here: it plays here, without asking the server to watch.
     let asked = posted.lock().expect("what was posted").len();

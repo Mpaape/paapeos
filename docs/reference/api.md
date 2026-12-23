@@ -130,7 +130,9 @@ absent when the source does not say.
   whom a rule grants `operate` on the source.
 - `resume` goes on from where the title was left; `true` when absent.
 
-It answers `200` when the named player took the title at once, else `202`:
+It answers `202` while the watch goes on, also when the named player is there
+and took the command. `200` is a watch that ended at once: `state` is
+`failed`, with its `reason`, and the application is not worth opening.
 
 ```json
 { "watch": "w_3f9a1c0d2e4b5a67", "state": "waiting",
@@ -140,9 +142,11 @@ It answers `200` when the named player took the title at once, else `202`:
 
 The server then looks once a second, for `wait_secs`. It takes the player
 that was named or, for the caller's own device, the one of its platform that
-appears; one that was already there only after ten seconds, when it is the
-only one. The title is started once. A newer request for the same device
-replaces one that still waits.
+appears; never one that was already there and was not named. It tells the
+player to start the title and then asks the media server, for up to ten
+seconds more, whether it plays there. On the caller's own device a command
+that came to nothing is sent again while the time lasts, three times in all.
+A newer request for the same device replaces one that still waits.
 
 `GET /api/v1/media/watch/{id}` says where it stands, to the caller that
 asked, on the device that asked; anybody else gets `404`:
@@ -153,10 +157,14 @@ asked, on the device that asked; anybody else gets `404`:
 
 | `state` | Means |
 |---|---|
-| `waiting` | The server looks for the player |
-| `playing` | The player took the title: `player` is its `id`, to remember, and `name` |
-| `open` | No player was found: the person chooses in the application. `reason` is `no_player`, or `several` with the `players` to choose from |
-| `failed` | `reason` is `refused` (the player did not take it) or `unreachable` (the media server could not be asked). Also in the answer to the request, when it failed at once |
+| `waiting` | The server looks for the player, or for the title on it |
+| `playing` | The media server shows the title on the player: its `id` is the one to remember. An adapter that [does not confirm](adapters.md) leaves the player's own answer |
+| `open` | The person chooses in the application. `reason` is `no_player`; `several`, with the `players` to choose from, one included; or `unconfirmed`: the player took the command and nothing played |
+| `failed` | `reason` is `refused` (the player did not take it) or `unreachable` (the player or the media server did not answer). Also in the answer to the request, when it failed at once |
+
+`player` is the one the title was sent to (`id`, `name` and the application's
+`product`), in every state once there is one: only `playing` says that it
+plays.
 
 Every attempt is limited and audited as `media.watch`, with ids and no title.
 Watches are kept in memory for ten minutes, 64 at most. `422` is a request
@@ -394,6 +402,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/schema` | api | public | JSON Schema (draft 2020-12) of the public JSON types: screens, events, sections, the error envelope |
 | `GET` | `/api/v1/docs` | api | public | Every reference page compiled into this server: `{"pages": [{"slug", "title"}]}` |
 | `GET` | `/api/v1/docs/{slug}` | api | public | One reference page, as Markdown; 404 with the error envelope for a page it does not have |
+| `GET` | `/api/v1/failures` | api | public | What can go wrong and what to do about it, in the caller's language ([ADR 60](../adr/0060-failures-and-reports.md)): `kinds` (`kind`, `letters`, `remedies` with the one in front first, `recovers`, `title`, `text`, where `{service}` is the service's name), `statuses` (the kind of an HTTP status, by itself or by class such as `4xx`), `clients` (the letter each code begins with), the labels in `do`, `empty`, `slow`, `code`, and `reports`: whether this server takes reports |
 | `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the caller's name, role and kind |
 | `POST` | `/api/v1/device/invite` | api | act | Create a single-use device invitation with a personal operator token: of one's own ({name, role}), or of a person of the roster ({person}, ADR 44) |
 | `POST` | `/api/v1/device/enrol` | api | public | Redeem a single-use invitation for a native device credential |
@@ -924,7 +933,7 @@ a new build.
 | `confirm` | The question a person answers first, with `{param}` placeholders |
 | `destructive` | Whether it changes or removes something not easily put back |
 | `dry_run` | Whether it can be tried without changing anything |
-| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready; `media_watch`, until the player took the title) |
+| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready; `media_watch`, until the title was seen playing or the time is over) |
 | `source` | `{"kind": "native"}` or `{"kind": "app", "app": "<id>"}` |
 
 The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
