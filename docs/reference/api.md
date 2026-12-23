@@ -1154,7 +1154,7 @@ role is never raised by issuing a credential (403). Who is no operator
 issues only an `agent` or a `client` (403), and keeps at most 8 (409; revoke
 one first). `expires_in_days`: 1 to
 3650; never when absent. `reads`: what the program may read of the
-issuer's own things, `messages`, `photos`, `study` and `files` (ADR 31); nothing when
+issuer's own things, `messages`, `photos`, `study`, `files` and `apps` (ADR 31); nothing when
 absent. Only a person signed in as themselves grants it (403 for a program
 issuing for another), never for a machine's credential (400), and always
 the issuer's own: the grant reads for `owner`. An operator, or a person
@@ -1272,7 +1272,8 @@ A successful response is `{"approved":true}`. See [client sign-in](../how-to/bui
 for options. A missing, expired or already decided code returns 404.
 
 For a program, `"reads": ["messages"]` lets it read those of your own things:
-`messages`, `photos`, `study` or `files`, nothing when absent
+`messages`, `photos`, `study`, `files` or `apps` (your screens of installed apps
+and their buttons), nothing when absent
 ([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)). The grant reads
 for the token's holder, never for a name in the request, and is audited with
 the approval. With `messages` the program may also mark read and reply, and
