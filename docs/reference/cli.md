@@ -691,13 +691,13 @@ Your own bash or zsh, set up by settings. Needs no server. See [make the termina
 - `paapeos shell alias <name> [command]`: a short name; without a command, forgets it.
 - `paapeos shell init <bash|zsh>`: prints what the shell evaluates.
 
-### `paapeos tv pack --module <dir> [--server URL] [--ca-certificate PEM] [--probe-media URL] [--probe-app ID] [--stream-app ID] [--lang LANGUAGE] [--name NAME]`
+### `paapeos tv pack [--module <file|dir>] [--yes] [--server URL] [--ca-certificate PEM] [--probe-media URL] [--probe-app ID] [--stream-app ID] [--lang LANGUAGE] [--name NAME]`
 
-Makes the web package (`.wgt`) of the television prototype
+Makes the web package (`.wgt`) of the television application
 ([ADR 38](../adr/0038-television-client-on-tizen.md)), without a server.
-`paapeos tv pack-android --module <dir> [--server URL] [--probe-media URL]
-[--probe-app ID] [--stream-app ID] [--lang LANGUAGE] [--name NAME] [--package ID]
-[--sdk DIR] [--keystore FILE --key-alias ALIAS]`
+`paapeos tv pack-android [--module <file|dir>] [--yes] [--server URL] [--probe-media URL]
+[--probe-app ID] [--stream-app ID] [--lang LANGUAGE] [--name NAME] [--package-id ID]
+[--sdk DIR] [--keystore FILE --key-alias ALIAS | --unsigned]`
 makes the Android TV application (`.apk`) instead
 ([ADR 46](../adr/0046-television-client-on-android-tv.md)): the same page
 and module in a WebView host with a leanback entry, compiled, dexed and
@@ -711,9 +711,14 @@ paapeos tv pack --module dist --out paapeos-tv.wgt \
     --probe-media https://media.example.org/film.mkv --probe-app org.example.player
 ```
 
-`--module` is the directory `wasm-bindgen` wrote the module into; `--app`
-(by default `crates/paapeos-tv/app`) holds the page, the manifest and the
-style sheet. The server's address and what the diagnosis page tries are
+`--module` is the module file of a release, `paapeos-tv-module-<version>.zip`,
+or the directory `wasm-bindgen` wrote the module into. Without it the command
+asks, then downloads the file of its own version and uses it only when the
+release's `SHA256SUMS` is signed by the project's release workflow and lists
+it; `--yes` does not ask, and is needed where there is no terminal. `--app`
+is the directory of the page, the manifest and the style sheet: the module
+file's own, or `crates/paapeos-tv/app` for a directory. Without `--server` the
+television asks for the address when it starts. The server's address and what the diagnosis page tries are
 written into the package's copy of the page, and the manifest lets the
 application reach those origins and no other. `--stream-app` is the id of the
 application this television plays a gaming computer's stream with
@@ -727,13 +732,13 @@ same bytes. Sign the package in place with `paapeos tv sign --profile NAME FILE`
 then install it on the selected connected television with
 `paapeos tv install --serial SERIAL FILE`. Both use the Tizen Studio CLI,
 which can be selected with `--tizen FILE`. See
-[try the television prototype](../how-to/try-the-tv-prototype.md).
+[put paapeOS on a television](../how-to/try-the-tv-prototype.md).
 `paapeos tv deploy --tv IP FILE [--apps2samsung FILE]` signs and installs
 through an existing Apps2Samsung CLI setup. It accepts `--partner`,
 `--samsung-cert` and `--launch` for the selected profile and launch behavior.
-`pack-android` takes the same settings (with `--package` for the
+`pack-android` takes the same settings (with `--package-id` for the
 application id, `--android` for the host sources, `--sdk` for the SDK
-root) and signs what it makes.
+root) and signs what it makes, unless `--unsigned`.
 
 ### `paapeos completions <shell>`
 

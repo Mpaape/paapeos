@@ -46,7 +46,7 @@ crate documentation.
 - [Watch on another device](how-to/watch-on-another-device.md): send a title from the phone or the computer to the television
 - [Build a client app](how-to/build-a-client-app.md) for Android, desktop, Windows or Linux ([português](how-to/build-a-client-app.pt-BR.md))
 - [Run paapeOS as a desktop application](how-to/run-the-desktop-client.md) on Linux, Windows and macOS: the shell in its own window, signed in by approval, services in windows of their own
-- [Try the television prototype](how-to/try-the-tv-prototype.md): build, open in a browser, pack, sign and install on a Samsung television
+- [Put paapeOS on a television](how-to/try-the-tv-prototype.md): Android TV or Samsung, from a release, or built and packed by you
 - [Set up personal sections](how-to/set-up-personal-sections.md): finance, health, library and news, with who may see them
 - [Open the household to its people](how-to/open-the-household-to-its-people.md): each member's own messages, photos and decks, the house and the games, with buttons
 - [Read the failures people report](how-to/read-reports.md): what a report holds, where operators read it, solving one and opening an issue

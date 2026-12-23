@@ -43,16 +43,16 @@ apply; see also [CONTRIBUTING.md](CONTRIBUTING.md).
 | `crates/paapeos-store` | internal database (redb): users, tokens, audit, history |
 | `crates/paapeos-app` | use cases; composes ports |
 | `crates/paapeos-providers` | adapters to real services |
-| `crates/paapeos-provenance` | the offline check of a release's signature (ADR 43), for the server and the agent |
+| `crates/paapeos-provenance` | the offline check of a release's signature (ADR 43), for the server and the agent; with the feature `download`, a release's files once it holds |
 | `crates/paapeos-web` | HTTP API, MCP, web UI; route catalog is the single source |
 | `crates/paapeos-client` | Rust client for the API |
 | `crates/paapeos-cli` | `paapeos` command line and terminal UI |
 | `crates/paapeos-app-sdk` | the app SDK: write an app in Rust, outside this repository (public contract, ADR 21) |
 | `crates/paapeos-docs` | `docs/reference` compiled into the binaries, for `/api/v1/docs`, MCP resources and `paapeos docs` |
 | `crates/paapeos-agent` | `paapeos-agent`, the machine agent: joins a machine to the pool and runs its tasks (Linux, macOS, Windows) |
-| `crates/paapeos-release` | `paapeos-release`, run by the release workflow and never shipped: the winget manifest and the Homebrew formulas from a release's sums (ADR 43) |
+| `crates/paapeos-release` | `paapeos-release`, run by the release workflow and never shipped: the winget manifest and the Homebrew formulas from a release's sums (ADR 43), the update index (ADR 59) and the television's module file |
 | `crates/paapeos-service` | installs the two binaries as services of any system: a pure plan per system (systemd, OpenRC, launchd, Windows) and an executor that undoes a failed run |
-| `crates/paapeos-tv` | the television client (ADR 38, ADR 45): rules of focus and navigation in plain Rust, and a half compiled only for `wasm32-unknown-unknown`; `app/` holds its page, manifest and style, `android/` the Android TV host and manifest |
+| `crates/paapeos-tv` | the television client (ADR 38, ADR 45): rules of focus and navigation in plain Rust, and a half compiled only for `wasm32-unknown-unknown`; `app/` holds its page, manifest and style, `art/` the drawings of its icons, `android/` the Android TV host and manifest |
 | `crates/paapeos-desktop` | the desktop client (ADR 42): the shell in a window of the system's webview, sign-in by approval, the credential in the system's vault; the rules build anywhere, the window behind the `window` feature |
 | `crates/paaped` | the server binary; its `tests/` hold the end-to-end tests (a real server and real agents) |
 | `deploy/install` | the two entry scripts of the one-line installers (`install.sh`, `install.ps1`), served filled in by the server (ADR 43); the only product code that is not Rust |
