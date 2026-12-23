@@ -1039,6 +1039,15 @@ pub fn item(
             Cell::text(tx.t("updates.col.where")),
             Cell::text(managed),
         ]);
+        if report.lists_refreshed_at > 0 && report.lists_are_old() {
+            let (date, _) = day_and_time(report.lists_refreshed_at);
+            changes.push(vec![
+                Cell::text(tx.t("updates.lists")),
+                Cell::Warning {
+                    text: tx.t("updates.lists_old").replace("{date}", &date),
+                },
+            ]);
+        }
     }
     blocks.push(Block::Table {
         title: tx.t("updates.changes"),
@@ -1369,3 +1378,72 @@ mod tests {
         assert_eq!(sentence(vec![free()]).0, "1 update needs you");
     }
 }
+    /// The page of `status`, as text.
+    fn page(status: ItemStatus) -> String {
+        let i18n = I18n::load().unwrap();
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "Home lab",
+            adapters: &[],
+            caller: None,
+            asker: &paapeos_core::people::NOBODY,
+        };
+        serde_json::to_string(&super::item(&tx, &Ok(status), &[], true, false)).unwrap()
+    }
+
+    #[test]
+    fn an_items_flaws_come_with_what_was_read() {
+        let found = |coverage| ItemStatus {
+            advisories: vec![Advisory {
+                id: "CVE-2026-0001".into(),
+                aliases: Vec::new(),
+                package: "openssl".into(),
+                severity: Default::default(),
+                fixed: Vec::new(),
+                exploited: None,
+                epss: None,
+                summary: String::new(),
+                url: None,
+            }],
+            coverage,
+            ..app("notes", Fit::Fits)
+        };
+        let partial = page(found(Coverage::Partial {
+            at: 1,
+            reason: "a layer was too large to read".into(),
+        }));
+        assert!(partial.contains("CVE-2026-0001"));
+        assert!(
+            partial.contains("Partly checked: a layer was too large to read"),
+            "{partial}"
+        );
+        let whole = page(found(Coverage::Checked {
+            scope: SCOPE_LIBRARIES.into(),
+            at: 1,
+        }));
+        assert!(whole.contains("Not read: Go, Java"), "{whole}");
+    }
+
+    #[test]
+    fn a_machines_page_says_when_its_package_lists_are_old() {
+        let of = |refreshed| {
+            let mut status = app("nas", Fit::Fits);
+            status.candidate = None;
+            status.installed.installed = Installed::Packages(PackageReport {
+                at: 1_797_501_600,
+                lists_refreshed_at: refreshed,
+                ..PackageReport::default()
+            });
+            page(status)
+        };
+        let old = of(1_789_000_000);
+        assert!(
+            old.contains("The package lists are from 2026-09-10: newer updates may exist."),
+            "{old}"
+        );
+        for quiet in [1_797_501_000, 0] {
+            assert!(!of(quiet).contains("The package lists are from"));
+        }
+    }
+

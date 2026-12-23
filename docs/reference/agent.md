@@ -62,7 +62,8 @@ them after the connection returns.
 
 When the server keeps package reports (`[updates]` is on), a heartbeat also
 carries the system's packages and pending updates: the first time, when the
-package database changes, and once a day, never on every beat. See
+package database changes, and once a day, never on every beat; after an hour
+when the package manager did not say what waits, as while it is busy. See
 [updates](updates.md).
 
 A sample of a machine with a battery says its charge, whether it is on

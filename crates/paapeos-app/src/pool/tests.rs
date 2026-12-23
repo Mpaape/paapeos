@@ -2150,6 +2150,66 @@ async fn package_reports_stay_out_of_the_machine_record_and_are_written_only_whe
     assert!(plain.package_report(agent.id).await.is_none());
 }
 
+#[tokio::test]
+async fn what_waits_on_a_machine_outlives_a_restart_of_its_agent() {
+    use paapeos_core::updates::packages::PendingPackage;
+    let store = Arc::new(MemoryStore::default());
+    let clock = Arc::new(ManualClock::new(T0));
+    let pool = Pool::new(store.clone(), store.clone(), clock.clone(), settings())
+        .with_package_reports(store.clone());
+    let mut with_packages = registration("nas");
+    with_packages.packages = Some(report("3.0.11-1"));
+    let mut agent = Agent::enrol_as(&pool, with_packages).await;
+    // An agent of before says that nothing waits, and did not ask.
+    let kept = pool.package_report(agent.id).await.unwrap();
+    assert!(kept.pending_unknown && kept.pending.is_empty());
+
+    let mut asked = report("3.0.11-1");
+    asked.pending = vec![PendingPackage {
+        name: "libssl3".into(),
+        installed: "3.0.11-1".into(),
+        candidate: "3.0.15-1".into(),
+        security: true,
+    }];
+    asked.lists_refreshed_at = T0 - 60;
+    asked.can_apply = true;
+    let beat = |agent: &mut Agent, packages| HeartbeatRequest {
+        incarnation: agent.incarnation,
+        sample: agent.sample(),
+        held: Vec::new(),
+        packages: Some(packages),
+        maintenance: None,
+    };
+    let first = beat(&mut agent, asked.clone());
+    pool.heartbeat(agent.id, first).await.unwrap();
+
+    // It starts again, and its administrator no longer allows them.
+    let mut registered = report("3.0.11-1");
+    registered.lists_refreshed_at = T0;
+    registered.reboot_required = true;
+    agent.registration.packages = Some(registered.clone());
+    clock.advance(60);
+    agent.session(&pool).await;
+    let kept = pool.package_report(agent.id).await.unwrap();
+    assert_eq!(kept.pending, asked.pending);
+    assert!(!kept.pending_unknown);
+    // The lists that said what waits are the ones of then.
+    assert_eq!(kept.lists_refreshed_at, asked.lists_refreshed_at);
+    assert!(kept.reboot_required && !kept.can_apply);
+
+    // Once a package changed, nobody knows until it is asked.
+    registered.packages = report("3.0.15-1").packages;
+    agent.registration.packages = Some(registered.clone());
+    agent.session(&pool).await;
+    let kept = pool.package_report(agent.id).await.unwrap();
+    assert!(kept.pending_unknown && kept.pending.is_empty());
+    assert_eq!(kept.packages, registered.packages);
+    let next = beat(&mut agent, registered);
+    pool.heartbeat(agent.id, next).await.unwrap();
+    let kept = pool.package_report(agent.id).await.unwrap();
+    assert!(!kept.pending_unknown);
+}
+
 /// A release that is signed, or one that is not.
 struct Signed(bool);
 

@@ -40,8 +40,11 @@ update from a security archive counts as a security one, and `apk version` on
 Alpine, which marks none, so advisories decide there. The answer is only as
 new as the package lists, which `apt-get update` or `apk update` refreshes
 with root: the agent's report says when that was (`lists_refreshed_at`, `0`
-when there are none), and no screen shows it yet. The agent does not refresh
-them; an update of the machine does ([below](#packages-of-a-machine)).
+when there are none), and the machine's page says so when they are more than a
+day old. An agent that starts tells what is installed before it asks, so what
+waits is then what was last known, or unknown when the packages changed. The
+agent does not refresh the lists; an update of the machine does
+([below](#packages-of-a-machine)).
 `can_apply` in the report says whether the machine's administrator lets paapeOS
 install them. When the package manager fails or has no lists, the item says that newer
 versions could not be looked for, and what waits is unknown.

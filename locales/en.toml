@@ -2371,6 +2371,8 @@
 "updates.managed" = "Declared in git: a change request is proposed"
 "updates.restart" = "Restart"
 "updates.restart_text" = "The machine waits for a restart. paapeOS does not restart it."
+"updates.lists" = "Package lists"
+"updates.lists_old" = "The package lists are from {date}: newer updates may exist."
 "updates.allow" = "To let paapeOS install them, run on the machine (Linux with systemd)"
 "updates.advisories" = "Vulnerabilities"
 "updates.advisories_note" = "From the advisory databases; their words, not ours."

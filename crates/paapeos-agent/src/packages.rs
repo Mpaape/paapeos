@@ -16,6 +16,8 @@ use tokio::time::Instant;
 
 /// How long a report that nothing changed is good for.
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// When a package manager that did not answer, busy as a rule, is asked again.
+const HOUR: Duration = Duration::from_secs(60 * 60);
 /// How long the package manager may take to say what is pending: it is slow
 /// on a small computer.
 const SIMULATION_LIMIT: Duration = Duration::from_secs(120);
@@ -33,7 +35,8 @@ fn read(root: &Path, path: &str) -> Option<String> {
 }
 
 /// What the system under `root` (`/` for this machine) has installed, or
-/// `None` when no database this build reads is there.
+/// `None` when no database this build reads is there. What is pending is
+/// unknown in it: [`current`] asks the package manager.
 #[must_use]
 pub fn report(root: &Path, now: u64) -> Option<PackageReport> {
     let os = read(root, "etc/os-release")
@@ -57,7 +60,7 @@ pub fn report(root: &Path, now: u64) -> Option<PackageReport> {
         at: now,
         lists_refreshed_at: lists_refreshed_at(root, format),
         can_apply: false,
-        pending_unknown: false,
+        pending_unknown: true,
         unread: None,
     })
 }
@@ -106,15 +109,41 @@ pub fn changed_at(root: &Path) -> Option<SystemTime> {
     modified(root, "var/lib/dpkg/status").or_else(|| modified(root, "lib/apk/db/installed"))
 }
 
-/// Whether to report again at `now`: nothing was reported yet, the database
-/// changed since (`sent` says when it had last changed, and when that was
-/// reported), or a day passed.
-pub(crate) fn due(
-    sent: Option<(Option<SystemTime>, Instant)>,
+/// The last report, as far as the next one goes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Sent {
+    /// When the database had last changed.
     changed: Option<SystemTime>,
-    now: Instant,
-) -> bool {
-    sent.is_none_or(|(was, at)| was != changed || now.duration_since(at) >= DAY)
+    at: Instant,
+    /// Whether the package manager said what is pending, or has no lists to
+    /// say it from.
+    answered: bool,
+}
+
+impl Sent {
+    /// `report`, read at `at` over a database that had `changed` then.
+    pub(crate) fn new(
+        report: Option<&PackageReport>,
+        changed: Option<SystemTime>,
+        at: Instant,
+    ) -> Sent {
+        Sent {
+            changed,
+            at,
+            answered: report
+                .is_none_or(|report| !report.pending_unknown || report.lists_refreshed_at == 0),
+        }
+    }
+}
+
+/// Whether to report again at `now`: nothing was reported yet, the database
+/// changed since, or a day passed; an hour, when the package manager did not
+/// answer.
+pub(crate) fn due(sent: Option<Sent>, changed: Option<SystemTime>, now: Instant) -> bool {
+    sent.is_none_or(|sent| {
+        let good_for = if sent.answered { DAY } else { HOUR };
+        sent.changed != changed || now.duration_since(sent.at) >= good_for
+    })
 }
 
 /// What the package manager of this machine would update; `None` when it
@@ -181,6 +210,7 @@ mod tests {
         assert_eq!(report.format, "dpkg");
         assert_eq!(report.packages.len(), 1);
         assert!(report.reboot_required);
+        assert!(report.pending_unknown, "nobody asked the package manager");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -270,9 +300,26 @@ ca-certificates-bundle-20230506-r0      < 20261020-r0
         let now = Instant::now();
         let changed = Some(UNIX_EPOCH);
         let later = Some(UNIX_EPOCH + Duration::from_secs(1));
+        let sent = |report: &PackageReport| Some(Sent::new(Some(report), changed, now));
+        let mut report = PackageReport {
+            lists_refreshed_at: 1,
+            ..PackageReport::default()
+        };
         assert!(due(None, changed, now));
-        assert!(!due(Some((changed, now)), changed, now + DAY / 2));
-        assert!(due(Some((changed, now)), later, now));
-        assert!(due(Some((changed, now)), changed, now + DAY));
+        assert!(!due(sent(&report), changed, now + DAY / 2));
+        assert!(due(sent(&report), later, now));
+        assert!(due(sent(&report), changed, now + DAY));
+        // The package manager was busy: it is asked again in an hour.
+        report.pending_unknown = true;
+        assert!(!due(sent(&report), changed, now + HOUR / 2));
+        assert!(due(sent(&report), changed, now + HOUR));
+        // Without lists there is nothing it could say.
+        report.lists_refreshed_at = 0;
+        assert!(!due(sent(&report), changed, now + DAY / 2));
+        assert!(!due(
+            Some(Sent::new(None, changed, now)),
+            changed,
+            now + DAY / 2
+        ));
     }
 }

@@ -49,6 +49,32 @@ impl Pool {
         }
     }
 
+    /// Keeps the report that came with a registration of `machine`. Its agent
+    /// reads what is installed for it and does not ask the package manager,
+    /// whatever one of before 0.14 says: what waits stays what was last
+    /// known, with how old the lists were that said it, while the same
+    /// packages are installed, and is unknown otherwise.
+    pub(super) async fn keep_registered(&self, machine: MachineId, report: Option<PackageReport>) {
+        let Some(mut report) = report else {
+            return;
+        };
+        match self.package_report(machine).await {
+            Some(kept)
+                if (&kept.os, &kept.format, &kept.packages)
+                    == (&report.os, &report.format, &report.packages) =>
+            {
+                report.pending = kept.pending;
+                report.pending_unknown = kept.pending_unknown;
+                report.lists_refreshed_at = kept.lists_refreshed_at;
+            }
+            _ => {
+                report.pending.clear();
+                report.pending_unknown = true;
+            }
+        }
+        self.keep_packages(machine, Some(report)).await;
+    }
+
     /// The last package report of `machine`, when one was kept.
     pub async fn package_report(&self, machine: MachineId) -> Option<PackageReport> {
         let state = self.packages.as_ref()?;
