@@ -457,7 +457,7 @@ A refusal names its kind, and for a manifest the field at fault: `refused (inval
 
 ### `paapeos app [new|validate|check|index]`
 
-Writing an app ([write an app from zero](../how-to/write-an-app-from-zero.md)). None of the three needs a paapeOS server or a token.
+Writing an app ([write an app from zero](../how-to/write-an-app-from-zero.md)). None of the four needs a paapeOS server or a token.
 
 - `paapeos app new <dir> [--id ID] [--sdk-path PATH]`: writes a new app into a directory that does not exist or is empty: `Cargo.toml` (a workspace of its own, on `paapeos-app-sdk`), `paapeos-app.toml`, `src/main.rs` with one screen, and `.gitignore`. The id is the directory's name unless `--id` gives one; the manifest is validated before anything is written. The SDK is this command's release from git (`tag = "v<version>"`), or the path given. `--json`: `{"id", "files"}`.
 - `paapeos app validate [<dir or file>]`: reads `paapeos-app.toml` (in the directory, `.` by default, or the file given) and checks every rule of the manifest that does not depend on an installation. Exit code 6, with the field and the rule, when one is broken; the section must still exist where the app is installed. `--json`: the manifest as an app serves it.
